@@ -44,8 +44,7 @@ function Test-IsVirtualBoxGuest {
             [string]$system.Manufacturer,
             [string]$system.Model,
             [string]$bios.Manufacturer,
-            [string]$bios.SMBIOSBIOSVersion,
-            [string]$bios.SerialNumber
+            [string]$bios.SMBIOSBIOSVersion
         ) -join " "
         return ($identityText -match "VirtualBox|innotek")
     }
@@ -166,7 +165,7 @@ function Get-DiskSnapshot {
     return [pscustomobject]@{
         disk_number = [int]$disk.Number
         friendly_name = [string]$disk.FriendlyName
-        serial_number = [string]$disk.SerialNumber
+        serial_sha256 = ConvertTo-HardwareIdHash ([string]$disk.SerialNumber)
         bus_type = [string]$disk.BusType
         partition_style = [string]$disk.PartitionStyle
         size_bytes = [uint64]$disk.Size
@@ -329,8 +328,8 @@ try {
     if ([int]$after.disk_number -ne [int]$DiskNumber) {
         throw "Postcondition failed: after snapshot disk number $($after.disk_number) does not match target $DiskNumber."
     }
-    if ($before.serial_number -ne $after.serial_number) {
-        throw "Postcondition failed: disk identity changed during run (before serial '$($before.serial_number)', after serial '$($after.serial_number)')."
+    if ($before.serial_sha256 -ne $after.serial_sha256) {
+        throw "Postcondition failed: disk identity changed during run (its serial's hash changed)."
     }
     if ($after.partition_style -ne "GPT") {
         throw "Postcondition failed: disk is not GPT after operations (got '$($after.partition_style)')."

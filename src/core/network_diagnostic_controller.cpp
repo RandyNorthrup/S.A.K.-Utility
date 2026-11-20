@@ -13,17 +13,21 @@
 #include "sak/ethernet_config_manager.h"
 #include "sak/firewall_rule_auditor.h"
 #include "sak/format_utils.h"
+#include "sak/hosted_job_thread.h"
 #include "sak/layout_constants.h"
 #include "sak/network_adapter_inspector.h"
 #include "sak/network_diagnostic_report_generator.h"
 #include "sak/network_share_browser.h"
 #include "sak/port_scanner.h"
+#include "sak/thread_custody.h"
 #include "sak/wifi_analyzer.h"
 
+#include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QHostAddress>
 #include <QMetaObject>
-#include <QSemaphore>
+#include <QPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
@@ -44,7 +48,14 @@ constexpr double kBitsPerByte = 8.0;
 constexpr double kMegabit = 1'000'000.0;
 constexpr unsigned char kBytePatternMask = 0xFF;
 constexpr int kLanUploadPumpIntervalMs = 20;
+// How long teardown waits, for every operation thread together, after cancel() before it hands a
+// thread still running to ThreadCustody (cleanupAllThreads).
+constexpr int kWorkerStopWaitMs = 5000;
 constexpr int kLanUploadConnectTimeoutMs = sak::kTimeoutProcessShortMs;
+// Past an upload's duration and connect timeout, how long its job may still take before it is
+// asked to stop, and how long it then has (it polls the cancel flag every pump interval).
+constexpr int kLanUploadOverrunGraceMs = 30'000;
+constexpr int kLanUploadStopGraceMs = 5000;
 constexpr int kLanSocketQueueBlocks = 64;
 // Upper bounds for LAN transfer parameters. A non-GUI API caller (the GUI spinboxes are
 // already bounded) must not pass values that overflow the int block buffer
@@ -74,6 +85,26 @@ constexpr int kLanReceiveMaxSessionMs = kLanReceiveMaxSessionSec *
 // TU-local flag suffices; runLanUpload() clears it before each new transfer.
 std::atomic<bool> g_lanUploadCancelled{false};
 
+// Posts each report to the application object, where it runs against @p controller only if that
+// still exists: a worker thread can outlive its controller (retained in ThreadCustody), so it must
+// never reach it directly. The controller lives on the application thread, where the guarded
+// pointer is read.
+using ControllerReport = std::function<void(NetworkDiagnosticController&)>;
+std::function<void(ControllerReport)> controllerReporter(NetworkDiagnosticController* controller) {
+    Q_ASSERT(controller->thread() == QCoreApplication::instance()->thread());
+    const QPointer<NetworkDiagnosticController> guarded(controller);
+    return [guarded](ControllerReport report) {
+        QMetaObject::invokeMethod(
+            QCoreApplication::instance(),
+            [guarded, report = std::move(report)] {
+                if (guarded) {
+                    report(*guarded);
+                }
+            },
+            Qt::QueuedConnection);
+    };
+}
+
 // Drain and drop any client sockets queued behind the one already being served, enforcing the
 // single-client cap even if several peers connect within one event-loop turn.
 void rejectExtraPendingClients(QTcpServer* server) {
@@ -89,16 +120,16 @@ void rejectExtraPendingClients(QTcpServer* server) {
 // to execute on a worker thread. They are listed here in member declaration order.
 NetworkDiagnosticController::NetworkDiagnosticController(QObject* parent)
     : QObject(parent)
-    , m_adapterInspector(std::make_unique<NetworkAdapterInspector>())
-    , m_connectivityTester(std::make_unique<ConnectivityTester>())
-    , m_dnsTool(std::make_unique<DnsDiagnosticTool>())
-    , m_portScanner(std::make_unique<PortScanner>())
-    , m_bandwidthTester(std::make_unique<BandwidthTester>())
-    , m_wifiAnalyzer(std::make_unique<WiFiAnalyzer>())
+    , m_adapter_inspector(std::make_shared<NetworkAdapterInspector>())
+    , m_connectivity_tester(std::make_shared<ConnectivityTester>())
+    , m_dns_tool(std::make_shared<DnsDiagnosticTool>())
+    , m_port_scanner(std::make_shared<PortScanner>())
+    , m_bandwidth_tester(std::make_shared<BandwidthTester>())
+    , m_wifi_analyzer(std::make_shared<WiFiAnalyzer>())
     , m_connectionMonitor(std::make_unique<ActiveConnectionsMonitor>())
-    , m_firewallAuditor(std::make_unique<FirewallRuleAuditor>())
-    , m_shareBrowser(std::make_unique<NetworkShareBrowser>())
-    , m_reportGenerator(std::make_unique<NetworkDiagnosticReportGenerator>()) {
+    , m_firewall_auditor(std::make_shared<FirewallRuleAuditor>())
+    , m_share_browser(std::make_shared<NetworkShareBrowser>())
+    , m_report_generator(std::make_shared<NetworkDiagnosticReportGenerator>()) {
     // Left in the body deliberately, and NOT because the init list could not take it: this is
     // the last unique_ptr member declared, so an init-list entry would construct at exactly the
     // same point. It is the one worker with a QObject parent, and moving a `this`-parented
@@ -115,7 +146,7 @@ NetworkDiagnosticController::~NetworkDiagnosticController() {
 
     // Ensure workers with timers are stopped
     m_connectionMonitor->stopMonitoring();
-    m_wifiAnalyzer->stopContinuousScan();
+    m_wifi_analyzer->stopContinuousScan();
 }
 
 NetworkDiagnosticController::State NetworkDiagnosticController::currentState() const {
@@ -198,22 +229,15 @@ void NetworkDiagnosticController::runOnThread(std::function<void()> work,
     // "not run" marker if the run fails or yields nothing, instead of silently omitting it.
     m_attemptedOps.insert(operationState);
 
-    cleanupThread(operationState);
+    cleanupThread(operationState, kWorkerStopWaitMs);
     addOperation(operationState);
 
-    auto* thread = new QThread(this);
-    m_workerThreads.insert(operationState, thread);
-
-    // NOTE: No context object -> DirectConnection -> runs in emitting thread (worker).
-    // Capture thread pointer locally to avoid racing with cleanupThread(). By design the
-    // worker QObject keeps its controller-thread affinity while work() runs synchronously
-    // and blocking on the worker thread; results cross back via queued AutoConnection
-    // signals. This is an intentional blocking-synchronous invocation, not an off-affinity
-    // event-driven use, so the affinity boundary is safe here.
-    QObject::connect(thread, &QThread::started, [thread, work]() {
-        work();
-        thread->quit();  // Exit event loop so thread finishes
-    });
+    // The thread owns `work` and everything it captured: released past its stop deadline, it is
+    // retained in ThreadCustody with them, never terminated and never waited on without bound.
+    // By design the worker QObject keeps this thread's affinity while work() runs synchronously
+    // on the worker thread; results cross back through queued AutoConnection signals.
+    QThread* const thread = QThread::create(std::move(work));
+    m_worker_threads.insert(operationState, thread);
 
     // Auto-cleanup when thread finishes, then the caller's continuation (on this thread).
     QObject::connect(thread, &QThread::finished, this, [this, operationState, afterFinished]() {
@@ -226,34 +250,23 @@ void NetworkDiagnosticController::runOnThread(std::function<void()> work,
     thread->start();
 }
 
-void NetworkDiagnosticController::cleanupThread(State op) {
-    auto it = m_workerThreads.find(op);
-    if (it == m_workerThreads.end()) {
+void NetworkDiagnosticController::cleanupThread(State op, int stop_wait_ms) {
+    QThread* const thread = m_worker_threads.take(op);
+    if (thread == nullptr) {
         return;
     }
-    QThread* thread = it.value();
-    if (thread->isRunning()) {
-        thread->quit();
-        // We MUST join the worker before returning: the worker's work() lambda dereferences
-        // this controller's unique_ptr members (m_connectivityTester, m_dnsTool, ...), which
-        // are freed immediately after ~NetworkDiagnosticController returns. Detaching a still-
-        // running thread would leave it executing on freed workers (use-after-free). cancel()
-        // is issued before teardown and every worker has a bounded internal timeout, so the
-        // cooperative stop is guaranteed to return; blocking here is the fail-closed choice
-        // (a bounded shutdown delay) over a UAF. terminate() is never used -- it would kill a
-        // worker mid-syscall and corrupt shared state or leak held locks.
-        // SAK-ALLOW-BLOCKING: cancel is issued before teardown and every worker has a
-        // bounded internal timeout, so the cooperative stop is guaranteed to return.
-        thread->wait();
-    }
-    thread->deleteLater();
-    m_workerThreads.erase(it);
+    // Every worker polls the cancel issued before teardown and has a bounded internal timeout,
+    // so a thread normally finishes well within stop_wait_ms. One that does not is reported and
+    // retained with the work it runs -- which holds the worker object it uses -- instead of being
+    // joined without bound on this (the GUI) thread; terminate() is never used.
+    ThreadCustody::release(std::unique_ptr<QThread>(thread), {}, stop_wait_ms);
 }
 
 void NetworkDiagnosticController::cleanupAllThreads() {
-    const auto states = m_workerThreads.keys();
+    const QDeadlineTimer deadline(kWorkerStopWaitMs);
+    const auto states = m_worker_threads.keys();
     for (auto op : states) {
-        cleanupThread(op);
+        cleanupThread(op, static_cast<int>(std::max<qint64>(deadline.remainingTime(), 0)));
     }
 }
 
@@ -320,9 +333,9 @@ void NetworkDiagnosticController::connectWorkerSignals() {
 
 void NetworkDiagnosticController::connectAdapterInspectorSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
-    Q_ASSERT(m_adapterInspector);
+    Q_ASSERT(m_adapter_inspector);
     connect(
-        m_adapterInspector.get(),
+        m_adapter_inspector.get(),
         &NetworkAdapterInspector::scanComplete,
         this,
         [this](QVector<NetworkAdapterInfo> adapters) {
@@ -332,7 +345,7 @@ void NetworkDiagnosticController::connectAdapterInspectorSignals() {
                 QStringLiteral("Adapter scan complete: %1 adapters found").arg(adapters.size()));
             removeOperation(State::ScanningAdapters);
         });
-    connect(m_adapterInspector.get(),
+    connect(m_adapter_inspector.get(),
             &NetworkAdapterInspector::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
@@ -340,12 +353,12 @@ void NetworkDiagnosticController::connectAdapterInspectorSignals() {
 
 void NetworkDiagnosticController::connectConnectivityTesterSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
-    Q_ASSERT(m_connectivityTester);
-    connect(m_connectivityTester.get(),
+    Q_ASSERT(m_connectivity_tester);
+    connect(m_connectivity_tester.get(),
             &ConnectivityTester::pingReply,
             this,
             &NetworkDiagnosticController::pingReplyReceived);
-    connect(m_connectivityTester.get(),
+    connect(m_connectivity_tester.get(),
             &ConnectivityTester::pingComplete,
             this,
             [this](PingResult result) {
@@ -358,11 +371,11 @@ void NetworkDiagnosticController::connectConnectivityTesterSignals() {
                 removeOperation(State::RunningPing);
             });
 
-    connect(m_connectivityTester.get(),
+    connect(m_connectivity_tester.get(),
             &ConnectivityTester::tracerouteHop,
             this,
             &NetworkDiagnosticController::tracerouteHopReceived);
-    connect(m_connectivityTester.get(),
+    connect(m_connectivity_tester.get(),
             &ConnectivityTester::tracerouteComplete,
             this,
             [this](TracerouteResult result) {
@@ -374,11 +387,11 @@ void NetworkDiagnosticController::connectConnectivityTesterSignals() {
                 removeOperation(State::RunningTraceroute);
             });
 
-    connect(m_connectivityTester.get(),
+    connect(m_connectivity_tester.get(),
             &ConnectivityTester::mtrUpdate,
             this,
             &NetworkDiagnosticController::mtrUpdateReceived);
-    connect(m_connectivityTester.get(),
+    connect(m_connectivity_tester.get(),
             &ConnectivityTester::mtrComplete,
             this,
             [this](MtrResult result) {
@@ -389,7 +402,7 @@ void NetworkDiagnosticController::connectConnectivityTesterSignals() {
                 removeOperation(State::RunningMtr);
             });
 
-    connect(m_connectivityTester.get(),
+    connect(m_connectivity_tester.get(),
             &ConnectivityTester::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
@@ -397,18 +410,20 @@ void NetworkDiagnosticController::connectConnectivityTesterSignals() {
 
 void NetworkDiagnosticController::connectDnsToolSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
-    Q_ASSERT(m_dnsTool);
-    connect(
-        m_dnsTool.get(), &DnsDiagnosticTool::queryComplete, this, [this](DnsQueryResult result) {
-            m_cachedDns.append(result);
-            Q_EMIT dnsQueryComplete(result);
-            Q_EMIT logOutput(QStringLiteral("DNS query for %1 (%2): %3 answers in %4 ms")
-                                 .arg(result.queryName, result.recordType)
-                                 .arg(result.answers.size())
-                                 .arg(result.responseTimeMs, 0, 'f', 1));
-            removeOperation(State::RunningDnsQuery);
-        });
-    connect(m_dnsTool.get(),
+    Q_ASSERT(m_dns_tool);
+    connect(m_dns_tool.get(),
+            &DnsDiagnosticTool::queryComplete,
+            this,
+            [this](const DnsQueryResult& result) {
+                m_cachedDns.append(result);
+                Q_EMIT dnsQueryComplete(result);
+                Q_EMIT logOutput(QStringLiteral("DNS query for %1 (%2): %3 answers in %4 ms")
+                                     .arg(result.queryName, result.recordType)
+                                     .arg(result.answers.size())
+                                     .arg(result.responseTimeMs, 0, 'f', 1));
+                removeOperation(State::RunningDnsQuery);
+            });
+    connect(m_dns_tool.get(),
             &DnsDiagnosticTool::comparisonComplete,
             this,
             [this](DnsServerComparison comparison) {
@@ -420,15 +435,15 @@ void NetworkDiagnosticController::connectDnsToolSignals() {
                         .arg(comparison.allAgree ? QStringLiteral("YES") : QStringLiteral("NO")));
                 removeOperation(State::RunningDnsQuery);
             });
-    connect(m_dnsTool.get(),
+    connect(m_dns_tool.get(),
             &DnsDiagnosticTool::dnsCacheResults,
             this,
             &NetworkDiagnosticController::dnsCacheResults);
-    connect(m_dnsTool.get(),
+    connect(m_dns_tool.get(),
             &DnsDiagnosticTool::dnsCacheFlushed,
             this,
             &NetworkDiagnosticController::dnsCacheFlushed);
-    connect(m_dnsTool.get(),
+    connect(m_dns_tool.get(),
             &DnsDiagnosticTool::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
@@ -436,16 +451,16 @@ void NetworkDiagnosticController::connectDnsToolSignals() {
 
 void NetworkDiagnosticController::connectPortScannerSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
-    Q_ASSERT(m_portScanner);
-    connect(m_portScanner.get(),
+    Q_ASSERT(m_port_scanner);
+    connect(m_port_scanner.get(),
             &PortScanner::portScanned,
             this,
             &NetworkDiagnosticController::portScannedResult);
-    connect(m_portScanner.get(),
+    connect(m_port_scanner.get(),
             &PortScanner::scanProgress,
             this,
             &NetworkDiagnosticController::portScanProgress);
-    connect(m_portScanner.get(),
+    connect(m_port_scanner.get(),
             &PortScanner::scanComplete,
             this,
             [this](QVector<PortScanResult> results) {
@@ -462,7 +477,7 @@ void NetworkDiagnosticController::connectPortScannerSignals() {
                                      .arg(openCount));
                 removeOperation(State::ScanningPorts);
             });
-    connect(m_portScanner.get(),
+    connect(m_port_scanner.get(),
             &PortScanner::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
@@ -470,20 +485,27 @@ void NetworkDiagnosticController::connectPortScannerSignals() {
 
 void NetworkDiagnosticController::connectBandwidthTesterSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
-    Q_ASSERT(m_bandwidthTester);
-    connect(m_bandwidthTester.get(),
+    Q_ASSERT(m_bandwidth_tester);
+    connect(m_bandwidth_tester.get(),
             &BandwidthTester::serverStarted,
             this,
             &NetworkDiagnosticController::iperfServerStarted);
-    connect(m_bandwidthTester.get(),
+    connect(m_bandwidth_tester.get(),
             &BandwidthTester::serverStopped,
             this,
             &NetworkDiagnosticController::iperfServerStopped);
-    connect(m_bandwidthTester.get(),
+    connect(m_bandwidth_tester.get(),
+            &BandwidthTester::serverTestServed,
+            this,
+            [this](const IperfServedTest& test) {
+                Q_EMIT logOutput(QStringLiteral("iPerf3 server: %1").arg(servedTestText(test)));
+                Q_EMIT iperfServerTestServed(test);
+            });
+    connect(m_bandwidth_tester.get(),
             &BandwidthTester::testProgress,
             this,
             &NetworkDiagnosticController::bandwidthProgress);
-    connect(m_bandwidthTester.get(),
+    connect(m_bandwidth_tester.get(),
             &BandwidthTester::testComplete,
             this,
             [this](const BandwidthTestResult& result) {
@@ -492,7 +514,7 @@ void NetworkDiagnosticController::connectBandwidthTesterSignals() {
                 Q_EMIT logOutput(iperfLogLine(result));
                 removeOperation(State::RunningBandwidthTest);
             });
-    connect(m_bandwidthTester.get(),
+    connect(m_bandwidth_tester.get(),
             &BandwidthTester::httpSpeedTestComplete,
             this,
             [this](double dl, double ul, double latency) {
@@ -506,7 +528,7 @@ void NetworkDiagnosticController::connectBandwidthTesterSignals() {
             &NetworkDiagnosticController::httpSpeedComplete,
             this,
             &NetworkDiagnosticController::cacheHttpSpeedResult);
-    connect(m_bandwidthTester.get(),
+    connect(m_bandwidth_tester.get(),
             &BandwidthTester::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
@@ -520,6 +542,14 @@ QString NetworkDiagnosticController::iperfLogLine(const BandwidthTestResult& res
     return QStringLiteral("Bandwidth test: DL %1 Mbps, UL %2 Mbps")
         .arg(result.downloadMbps, 0, 'f', kNetworkMetricPrecision)
         .arg(result.uploadMbps, 0, 'f', kNetworkMetricPrecision);
+}
+
+QString NetworkDiagnosticController::servedTestText(const IperfServedTest& test) {
+    return QStringLiteral("served a %1 test from %2: received %3 Mbps, sent %4 Mbps over %5 s")
+        .arg(test.protocol, test.client_address)
+        .arg(test.received_mbps, 0, 'f', 1)
+        .arg(test.sent_mbps, 0, 'f', 1)
+        .arg(test.duration_sec, 0, 'f', 1);
 }
 
 QString NetworkDiagnosticController::httpSpeedLogLine(double downloadMbps,
@@ -556,8 +586,8 @@ void NetworkDiagnosticController::cacheHttpSpeedResult(double downloadMbps,
 
 void NetworkDiagnosticController::connectWifiAnalyzerSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
-    Q_ASSERT(m_wifiAnalyzer);
-    connect(m_wifiAnalyzer.get(),
+    Q_ASSERT(m_wifi_analyzer);
+    connect(m_wifi_analyzer.get(),
             &WiFiAnalyzer::scanComplete,
             this,
             [this](QVector<WiFiNetworkInfo> networks) {
@@ -571,7 +601,7 @@ void NetworkDiagnosticController::connectWifiAnalyzerSignals() {
                     QStringLiteral("Wi-Fi scan complete: %1 networks found").arg(networks.size()));
                 removeOperation(State::ScanningWiFi);
             });
-    connect(m_wifiAnalyzer.get(),
+    connect(m_wifi_analyzer.get(),
             &WiFiAnalyzer::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
@@ -593,8 +623,8 @@ void NetworkDiagnosticController::connectConnectionMonitorSignals() {
 
 void NetworkDiagnosticController::connectFirewallAuditorSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
-    Q_ASSERT(m_firewallAuditor);
-    connect(m_firewallAuditor.get(),
+    Q_ASSERT(m_firewall_auditor);
+    connect(m_firewall_auditor.get(),
             &FirewallRuleAuditor::auditComplete,
             this,
             [this](QVector<FirewallRule> rules,
@@ -610,7 +640,7 @@ void NetworkDiagnosticController::connectFirewallAuditorSignals() {
                                      .arg(gaps.size()));
                 removeOperation(State::AuditingFirewall);
             });
-    connect(m_firewallAuditor.get(),
+    connect(m_firewall_auditor.get(),
             &FirewallRuleAuditor::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
@@ -618,8 +648,8 @@ void NetworkDiagnosticController::connectFirewallAuditorSignals() {
 
 void NetworkDiagnosticController::connectShareBrowserSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
-    Q_ASSERT(m_shareBrowser);
-    connect(m_shareBrowser.get(),
+    Q_ASSERT(m_share_browser);
+    connect(m_share_browser.get(),
             &NetworkShareBrowser::discoveryComplete,
             this,
             [this](QVector<NetworkShareInfo> shares) {
@@ -633,7 +663,7 @@ void NetworkDiagnosticController::connectShareBrowserSignals() {
     // the report, which would then present a truncated list as this host's share inventory. The
     // cache was already dropped by clearCacheFor() when the run started, so leaving it untouched
     // is the fail-closed action -- surface the reason and end the operation.
-    connect(m_shareBrowser.get(),
+    connect(m_share_browser.get(),
             &NetworkShareBrowser::discoveryFailed,
             this,
             [this](QVector<NetworkShareInfo> partialShares, QString reason) {
@@ -644,14 +674,14 @@ void NetworkDiagnosticController::connectShareBrowserSignals() {
                                      .arg(partialShares.size()));
                 removeOperation(State::BrowsingShares);
             });
-    connect(m_shareBrowser.get(),
+    connect(m_share_browser.get(),
             &NetworkShareBrowser::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
 }
 
 void NetworkDiagnosticController::connectReportGeneratorSignals() {
-    connect(m_reportGenerator.get(),
+    connect(m_report_generator.get(),
             &NetworkDiagnosticReportGenerator::reportGenerated,
             this,
             [this](QString path) {
@@ -659,7 +689,7 @@ void NetworkDiagnosticController::connectReportGeneratorSignals() {
                 Q_EMIT logOutput(QStringLiteral("Report generated: %1").arg(path));
                 removeOperation(State::GeneratingReport);
             });
-    connect(m_reportGenerator.get(),
+    connect(m_report_generator.get(),
             &NetworkDiagnosticReportGenerator::errorOccurred,
             this,
             &NetworkDiagnosticController::errorOccurred);
@@ -682,7 +712,11 @@ void NetworkDiagnosticController::connectEthernetConfigManagerSignals() {
 
 void NetworkDiagnosticController::scanAdapters() {
     Q_EMIT statusMessage(QStringLiteral("Scanning network adapters..."), 0);
-    runOnThread([this]() { m_adapterInspector->scan(); }, State::ScanningAdapters);
+    // Only a scan that will start clears a cancel: one still running stays cancelled.
+    if (!isWorkerGroupBusy(State::ScanningAdapters)) {
+        m_adapter_inspector->resetCancel();
+    }
+    runOnThread([inspector = m_adapter_inspector] { inspector->scan(); }, State::ScanningAdapters);
 }
 
 void NetworkDiagnosticController::ping(const PingParams& params) {
@@ -705,7 +739,8 @@ void NetworkDiagnosticController::ping(const PingParams& params) {
     config.packetSizeBytes = params.packet_size;
     config.ttl = params.ttl;
 
-    runOnThread([this, config]() { m_connectivityTester->ping(config); }, State::RunningPing);
+    runOnThread([tester = m_connectivity_tester, config] { tester->ping(config); },
+                State::RunningPing);
 }
 
 void NetworkDiagnosticController::traceroute(
@@ -726,7 +761,7 @@ void NetworkDiagnosticController::traceroute(
     config.probesPerHop = probesPerHop;
     config.resolveHostnames = resolveHostnames;
 
-    runOnThread([this, config]() { m_connectivityTester->traceroute(config); },
+    runOnThread([tester = m_connectivity_tester, config] { tester->traceroute(config); },
                 State::RunningTraceroute);
 }
 
@@ -747,7 +782,8 @@ void NetworkDiagnosticController::mtr(
     config.maxHops = maxHops;
     config.timeoutMs = timeoutMs;
 
-    runOnThread([this, config]() { m_connectivityTester->mtr(config); }, State::RunningMtr);
+    runOnThread([tester = m_connectivity_tester, config] { tester->mtr(config); },
+                State::RunningMtr);
 }
 
 void NetworkDiagnosticController::dnsQuery(const QString& hostname,
@@ -761,8 +797,8 @@ void NetworkDiagnosticController::dnsQuery(const QString& hostname,
     Q_EMIT statusMessage(QStringLiteral("Querying DNS for %1...").arg(hostname), 0);
 
     runOnThread(
-        [this, hostname, recordType, dnsServer]() {
-            m_dnsTool->query(hostname, recordType, dnsServer);
+        [dns = m_dns_tool, hostname, recordType, dnsServer] {
+            dns->query(hostname, recordType, dnsServer);
         },
         State::RunningDnsQuery);
 }
@@ -776,8 +812,9 @@ void NetworkDiagnosticController::dnsReverseLookup(const QString& ipAddress,
 
     Q_EMIT statusMessage(QStringLiteral("Reverse DNS lookup for %1...").arg(ipAddress), 0);
 
-    runOnThread([this, ipAddress, dnsServer]() { m_dnsTool->reverseLookup(ipAddress, dnsServer); },
-                State::RunningDnsQuery);
+    runOnThread(
+        [dns = m_dns_tool, ipAddress, dnsServer] { dns->reverseLookup(ipAddress, dnsServer); },
+        State::RunningDnsQuery);
 }
 
 void NetworkDiagnosticController::dnsCompare(const QString& hostname,
@@ -793,8 +830,8 @@ void NetworkDiagnosticController::dnsCompare(const QString& hostname,
         QStringLiteral("Comparing %1 DNS servers for %2").arg(servers.size()).arg(hostname));
 
     runOnThread(
-        [this, hostname, recordType, servers]() {
-            m_dnsTool->compareServers(hostname, recordType, servers);
+        [dns = m_dns_tool, hostname, recordType, servers] {
+            dns->compareServers(hostname, recordType, servers);
         },
         State::RunningDnsQuery);
 }
@@ -802,13 +839,13 @@ void NetworkDiagnosticController::dnsCompare(const QString& hostname,
 void NetworkDiagnosticController::dnsInspectCache() {
     Q_EMIT statusMessage(QStringLiteral("Inspecting DNS cache..."), 0);
 
-    runOnThread([this]() { m_dnsTool->inspectDnsCache(); }, State::RunningDnsQuery);
+    runOnThread([dns = m_dns_tool] { dns->inspectDnsCache(); }, State::RunningDnsQuery);
 }
 
 void NetworkDiagnosticController::dnsFlushCache() {
     Q_EMIT statusMessage(QStringLiteral("Flushing DNS cache..."), 0);
 
-    runOnThread([this]() { m_dnsTool->flushDnsCache(); }, State::RunningDnsQuery);
+    runOnThread([dns = m_dns_tool] { dns->flushDnsCache(); }, State::RunningDnsQuery);
 }
 
 void NetworkDiagnosticController::scanPorts(const PortScanParams& params) {
@@ -829,7 +866,8 @@ void NetworkDiagnosticController::scanPorts(const PortScanParams& params) {
     Q_EMIT statusMessage(QStringLiteral("Scanning ports on %1...").arg(params.target), 0);
     Q_EMIT logOutput(QStringLiteral("Starting port scan on %1").arg(params.target));
 
-    runOnThread([this, config]() { m_portScanner->scan(config); }, State::ScanningPorts);
+    runOnThread([scanner = m_port_scanner, config] { scanner->scan(config); },
+                State::ScanningPorts);
 }
 
 void NetworkDiagnosticController::startIperfServer(uint16_t port,
@@ -838,7 +876,7 @@ void NetworkDiagnosticController::startIperfServer(uint16_t port,
         m_serverStartRecorder(QStringLiteral("iPerf3"), port, bind_address);
         return;
     }
-    m_bandwidthTester->startIperfServer(port, bind_address);
+    m_bandwidth_tester->startIperfServer(port, bind_address);
 }
 
 QVector<NetworkDiagnosticController::ServerListenChoice>
@@ -881,11 +919,11 @@ int NetworkDiagnosticController::preferredListenChoice(const QVector<ServerListe
 }
 
 void NetworkDiagnosticController::stopIperfServer() {
-    m_bandwidthTester->stopIperfServer();
+    m_bandwidth_tester->stopIperfServer();
 }
 
 bool NetworkDiagnosticController::isIperfServerRunning() const {
-    return m_bandwidthTester->isServerRunning();
+    return m_bandwidth_tester->isServerRunning();
 }
 
 void NetworkDiagnosticController::runBandwidthTest(const BandwidthTestParams& params) {
@@ -910,7 +948,7 @@ void NetworkDiagnosticController::runBandwidthTest(const BandwidthTestParams& pa
                          .arg(params.duration_sec)
                          .arg(params.streams));
 
-    runOnThread([this, config]() { m_bandwidthTester->runIperfTest(config); },
+    runOnThread([tester = m_bandwidth_tester, config] { tester->runIperfTest(config); },
                 State::RunningBandwidthTest);
 }
 
@@ -918,13 +956,14 @@ void NetworkDiagnosticController::runHttpSpeedTest() {
     Q_EMIT statusMessage(QStringLiteral("Running HTTP speed test..."), 0);
     Q_EMIT logOutput(QStringLiteral("Starting HTTP-based speed test"));
 
-    runOnThread([this]() { m_bandwidthTester->runHttpSpeedTest(); }, State::RunningBandwidthTest);
+    runOnThread([tester = m_bandwidth_tester] { tester->runHttpSpeedTest(); },
+                State::RunningBandwidthTest);
 }
 
 void NetworkDiagnosticController::scanWiFi() {
     Q_EMIT statusMessage(QStringLiteral("Scanning Wi-Fi networks..."), 0);
 
-    runOnThread([this]() { m_wifiAnalyzer->scan(); }, State::ScanningWiFi);
+    runOnThread([analyzer = m_wifi_analyzer] { analyzer->scan(); }, State::ScanningWiFi);
 }
 
 void NetworkDiagnosticController::startContinuousWiFiScan(int intervalMs) {
@@ -946,7 +985,7 @@ void NetworkDiagnosticController::startContinuousWiFiScan(int intervalMs) {
     // so the worker and the GUI-thread timer never touch the analyzer at the same time.
     m_continuousWiFiIntervalMs = intervalMs;
     m_continuousWiFiRequested = true;
-    runOnThread([this]() { m_wifiAnalyzer->scan(); },
+    runOnThread([analyzer = m_wifi_analyzer] { analyzer->scan(); },
                 State::ScanningWiFi,
                 [this]() { beginContinuousWiFiRefresh(); });
 }
@@ -956,18 +995,18 @@ void NetworkDiagnosticController::beginContinuousWiFiRefresh() {
         return;  // stopped while the first scan was still running
     }
     addOperation(State::ScanningWiFi);
-    m_wifiAnalyzer->startContinuousScan(m_continuousWiFiIntervalMs);
+    m_wifi_analyzer->startContinuousScan(m_continuousWiFiIntervalMs);
 }
 
 void NetworkDiagnosticController::stopContinuousWiFiScan() {
     m_continuousWiFiRequested = false;
-    m_wifiAnalyzer->stopContinuousScan();
+    m_wifi_analyzer->stopContinuousScan();
     removeOperation(State::ScanningWiFi);
     Q_EMIT logOutput(QStringLiteral("Continuous Wi-Fi scan stopped"));
 }
 
 bool NetworkDiagnosticController::isWiFiAvailable() const {
-    return m_wifiAnalyzer->isWiFiAvailable();
+    return m_wifi_analyzer->isWiFiAvailable();
 }
 
 void NetworkDiagnosticController::startConnectionMonitor(
@@ -1000,12 +1039,12 @@ void NetworkDiagnosticController::auditFirewall() {
     Q_EMIT statusMessage(QStringLiteral("Auditing firewall rules..."), 0);
     Q_EMIT logOutput(QStringLiteral("Starting firewall audit"));
 
-    runOnThread([this]() { m_firewallAuditor->fullAudit(); }, State::AuditingFirewall);
+    runOnThread([auditor = m_firewall_auditor] { auditor->fullAudit(); }, State::AuditingFirewall);
 }
 
 void NetworkDiagnosticController::discoverShares(const QString& hostname) {
     // The constructor make_unique's m_shareBrowser and nothing ever resets it.
-    Q_ASSERT(m_shareBrowser);
+    Q_ASSERT(m_share_browser);
     if (hostname.trimmed().isEmpty()) {
         Q_EMIT errorOccurred(QStringLiteral("Share discovery hostname cannot be empty"));
         return;
@@ -1014,7 +1053,7 @@ void NetworkDiagnosticController::discoverShares(const QString& hostname) {
     Q_EMIT statusMessage(QStringLiteral("Discovering shares on %1...").arg(hostname), 0);
     Q_EMIT logOutput(QStringLiteral("Discovering network shares on %1").arg(hostname));
 
-    runOnThread([this, hostname]() { m_shareBrowser->discoverShares(hostname); },
+    runOnThread([browser = m_share_browser, hostname] { browser->discoverShares(hostname); },
                 State::BrowsingShares);
 }
 
@@ -1226,17 +1265,18 @@ struct LanUploadRequest {
     std::function<void(double, double, qint64)> progress;
 };
 
+// Where the upload writes its outcome (state runLanUpload shares with the job) and how it says
+// it is done.
 struct LanUploadSinks {
     LanUploadOutcome* outcome{nullptr};
-    QSemaphore* done{nullptr};
-    QThread* owner_thread{nullptr};
+    HostedJobDone done;
 };
 
 class LanUploadWorker final : public QObject {
 public:
     LanUploadWorker(LanUploadRequest request, LanUploadSinks sinks)
         : m_request(std::move(request))
-        , m_sinks(sinks)
+        , m_sinks(std::move(std::move(sinks)))
         , m_socket(new QTcpSocket(this))
         , m_connectTimer(new QTimer(this))
         , m_durationTimer(new QTimer(this))
@@ -1272,8 +1312,7 @@ private:
         m_sinks.outcome->speed_samples = m_speedSamples;
         m_socket->disconnectFromHost();
         m_socket->deleteLater();
-        m_sinks.owner_thread->quit();
-        m_sinks.done->release();
+        m_sinks.done();
     }
 
     void report() {
@@ -1402,26 +1441,42 @@ static LanUploadOutcome runLanUpload(const QString& targetAddr,
     // Clear any cancel request left from a prior transfer so this run starts uncancelled; only
     // one LAN upload runs at a time, so this cannot race a concurrent transfer.
     g_lanUploadCancelled.store(false, std::memory_order_release);
-    LanUploadOutcome outcome;
-    QThread thread;
-    QSemaphore done;
-    auto* worker =
-        new LanUploadWorker({.target_addr = targetAddr,
-                             .port = port,
-                             .duration_sec = durationSec,
-                             .block_size_kb = blockSizeKB,
-                             .progress = progress},
-                            {.outcome = &outcome, .done = &done, .owner_thread = &thread});
-    worker->moveToThread(&thread);
-    QObject::connect(&thread, &QThread::finished, worker, &QObject::deleteLater);
-    QObject::connect(&thread, &QThread::started, worker, [worker]() { worker->start(); });
-    thread.start();
-    done.acquire();
-    // SAK-ALLOW-BLOCKING: `thread` is a stack local destroyed on return, and ~QThread on
-    // a live thread aborts the process, so this join is not optional. The upload worker
-    // has already released `done`, so nothing is left to run.
-    thread.wait();
-    return outcome;
+    // The job ends itself: at its duration, at its connect timeout, on a socket error, or within
+    // one pump interval of a cancel. The budget covers a job stuck past all of those, which is
+    // then reported and contained rather than joined. `progress` only posts to the controller's
+    // thread, so it needs no gate.
+    const auto outcome = std::make_shared<LanUploadOutcome>();
+    const LanUploadRequest request{
+        .target_addr = targetAddr,
+        .port = port,
+        .duration_sec = durationSec,
+        .block_size_kb = blockSizeKB,
+        .progress = progress,
+    };
+    const HostedJobEnd end = runHostedJob(
+        [outcome, request](QObject* context, const HostedJobDone& done) {
+            auto* worker = new LanUploadWorker(request, {.outcome = outcome.get(), .done = done});
+            worker->setParent(context);
+            worker->start();
+        },
+        outcome,
+        {
+            .budget_ms = (durationSec * static_cast<int>(kNetworkMillisecondsPerSecond)) +
+                         kLanUploadConnectTimeoutMs + kLanUploadOverrunGraceMs,
+            .should_cancel = [] { return g_lanUploadCancelled.load(std::memory_order_acquire); },
+            .request_stop = nullptr,
+            .stop_grace_ms = kLanUploadStopGraceMs,
+            .what = QStringLiteral("LAN upload to %1:%2").arg(targetAddr).arg(port),
+            .gate = nullptr,
+        });
+    if (end == HostedJobEnd::Finished) {
+        return std::move(*outcome);
+    }
+    LanUploadOutcome abandoned;
+    abandoned.error = g_lanUploadCancelled.load(std::memory_order_acquire)
+                          ? QStringLiteral("LAN transfer test cancelled")
+                          : QStringLiteral("LAN transfer test did not finish in time");
+    return abandoned;
 }
 
 void NetworkDiagnosticController::finalizeLanTransfer(const LanTransferData& data) {
@@ -1484,26 +1539,36 @@ void NetworkDiagnosticController::runLanTransferTest(const QString& targetAddr,
                          .arg(blockSizeKB));
     Q_EMIT statusMessage(QStringLiteral("Running LAN transfer speed test..."), 0);
 
+    // The upload's thread may outlive this controller (a thread past its stop deadline at
+    // teardown is retained in ThreadCustody), so it reports through controllerReporter(), never
+    // through `this`.
+    const auto post = controllerReporter(this);
     runOnThread(
-        [this, targetAddr, port, durationSec, blockSizeKB]() {
-            const LanUploadOutcome outcome =
-                runLanUpload(targetAddr,
-                             port,
-                             durationSec,
-                             blockSizeKB,
-                             [this](double currentMbps, double elapsedSec, qint64 bytes) {
-                                 Q_EMIT lanTransferProgress(currentMbps, elapsedSec, bytes);
-                             });
+        [post, targetAddr, port, durationSec, blockSizeKB] {
+            const LanUploadOutcome outcome = runLanUpload(
+                targetAddr,
+                port,
+                durationSec,
+                blockSizeKB,
+                [post](double current_mbps, double elapsed_sec, qint64 bytes) {
+                    post([=](NetworkDiagnosticController& owner) {
+                        Q_EMIT owner.lanTransferProgress(current_mbps, elapsed_sec, bytes);
+                    });
+                });
             if (!outcome.success) {
-                Q_EMIT errorOccurred(outcome.error);
+                post([error = outcome.error](NetworkDiagnosticController& owner) {
+                    Q_EMIT owner.errorOccurred(error);
+                });
                 return;
             }
-            finalizeLanTransfer({.target_addr = targetAddr,
-                                 .port = port,
-                                 .total_sent = outcome.total_sent,
-                                 .elapsed_ms = outcome.elapsed_ms,
-                                 .peak_mbps = outcome.peak_mbps,
-                                 .speed_samples = outcome.speed_samples});
+            post([data = LanTransferData{
+                      .target_addr = targetAddr,
+                      .port = port,
+                      .total_sent = outcome.total_sent,
+                      .elapsed_ms = outcome.elapsed_ms,
+                      .peak_mbps = outcome.peak_mbps,
+                      .speed_samples = outcome.speed_samples,
+                  }](NetworkDiagnosticController& owner) { owner.finalizeLanTransfer(data); });
         },
         State::RunningLanTransfer);
 }
@@ -1550,23 +1615,23 @@ void NetworkDiagnosticController::populateBasicReportSections(
 
     if (!m_cachedAdapters.isEmpty()) {
         sections.insert(S::AdapterConfig);
-        m_reportGenerator->setAdapterData(m_cachedAdapters);
+        m_report_generator->setAdapterData(m_cachedAdapters);
     }
     if (m_cachedPing.sent > 0) {
         sections.insert(S::PingResults);
-        m_reportGenerator->setPingData(m_cachedPing);
+        m_report_generator->setPingData(m_cachedPing);
     }
     if (!m_cachedTraceroute.hops.isEmpty()) {
         sections.insert(S::TracerouteResults);
-        m_reportGenerator->setTracerouteData(m_cachedTraceroute);
+        m_report_generator->setTracerouteData(m_cachedTraceroute);
     }
     if (!m_cachedDns.isEmpty()) {
         sections.insert(S::DnsResults);
-        m_reportGenerator->setDnsData(m_cachedDns);
+        m_report_generator->setDnsData(m_cachedDns);
     }
     if (!m_cachedPortScan.isEmpty()) {
         sections.insert(S::PortScanResults);
-        m_reportGenerator->setPortScanData(m_cachedPortScan);
+        m_report_generator->setPortScanData(m_cachedPortScan);
     }
 }
 
@@ -1576,25 +1641,25 @@ void NetworkDiagnosticController::populateAdvancedReportSections(
 
     if (m_cachedBandwidth.hasMeasurement()) {
         sections.insert(S::BandwidthResults);
-        m_reportGenerator->setBandwidthData(m_cachedBandwidth);
+        m_report_generator->setBandwidthData(m_cachedBandwidth);
     }
     if (!m_cachedWifi.isEmpty()) {
         sections.insert(S::WiFiAnalysis);
-        m_reportGenerator->setWiFiData(m_cachedWifi);
+        m_report_generator->setWiFiData(m_cachedWifi);
     }
     if (!m_cachedFirewallRules.isEmpty()) {
         sections.insert(S::FirewallAudit);
-        m_reportGenerator->setFirewallData(m_cachedFirewallRules,
-                                           m_cachedFirewallConflicts,
-                                           m_cachedFirewallGaps);
+        m_report_generator->setFirewallData(m_cachedFirewallRules,
+                                            m_cachedFirewallConflicts,
+                                            m_cachedFirewallGaps);
     }
     if (!m_cachedConnections.isEmpty()) {
         sections.insert(S::ActiveConnections);
-        m_reportGenerator->setConnectionData(m_cachedConnections);
+        m_report_generator->setConnectionData(m_cachedConnections);
     }
     if (!m_cachedShares.isEmpty()) {
         sections.insert(S::NetworkShares);
-        m_reportGenerator->setShareData(m_cachedShares);
+        m_report_generator->setShareData(m_cachedShares);
     }
 }
 
@@ -1619,26 +1684,26 @@ void NetworkDiagnosticController::generateReport(const QString& outputPath,
         return;
     }
 
-    m_reportGenerator->setTechnicianName(technician);
-    m_reportGenerator->setTicketNumber(ticket);
-    m_reportGenerator->setNotes(notes);
+    m_report_generator->setTechnicianName(technician);
+    m_report_generator->setTicketNumber(ticket);
+    m_report_generator->setNotes(notes);
 
     // Sections with data render fully; sections whose diagnostic was attempted but produced
     // nothing (failed / empty) render an explicit "not run" marker instead of vanishing.
     const auto withData = populateReportSections();
     auto notRun = attemptedReportSections();
     notRun.subtract(withData);
-    m_reportGenerator->setIncludedSections(withData);
-    m_reportGenerator->setNotRunSections(notRun);
+    m_report_generator->setIncludedSections(withData);
+    m_report_generator->setNotRunSections(notRun);
 
     Q_EMIT statusMessage(QStringLiteral("Generating report..."), 0);
 
     runOnThread(
-        [this, outputPath, is_json]() {
+        [generator = m_report_generator, outputPath, is_json] {
             if (is_json) {
-                m_reportGenerator->generateJson(outputPath);
+                generator->generateJson(outputPath);
             } else {
-                m_reportGenerator->generateHtml(outputPath);
+                generator->generateHtml(outputPath);
             }
         },
         State::GeneratingReport);
@@ -1684,23 +1749,45 @@ void NetworkDiagnosticController::restoreEthernetSettings(const QString& filePat
     Q_EMIT logOutput(
         QStringLiteral("Restoring settings from: %1 to adapter: %2").arg(filePath, targetAdapter));
 
-    auto snapshot = m_ethernetConfigManager->loadFromFile(filePath);
+    const EthernetConfigSnapshot snapshot = m_ethernetConfigManager->loadFromFile(filePath);
     if (!snapshot.isValid()) {
         Q_EMIT errorOccurred(QStringLiteral("Failed to load backup from: %1").arg(filePath));
         return;
     }
 
-    const bool success = m_ethernetConfigManager->restoreSettings(snapshot, targetAdapter);
-    Q_EMIT ethernetRestoreComplete(success);
+    // The netsh calls, and a DHCP restore's renew and wait for a lease, run off the GUI thread,
+    // on a manager of their own; the thread may outlive this controller (retained in
+    // ThreadCustody), so it reports through controllerReporter(), never through `this`.
+    const auto post = controllerReporter(this);
+    runOnThread(
+        [post, snapshot, targetAdapter] {
+            EthernetConfigManager restorer;
+            QObject::connect(
+                &restorer, &EthernetConfigManager::logOutput, &restorer, [post](QString line) {
+                    post([line](NetworkDiagnosticController& owner) {
+                        Q_EMIT owner.logOutput(line);
+                    });
+                });
+            QObject::connect(
+                &restorer, &EthernetConfigManager::errorOccurred, &restorer, [post](QString error) {
+                    post([error](NetworkDiagnosticController& owner) {
+                        Q_EMIT owner.errorOccurred(error);
+                    });
+                });
+            const bool success = restorer.restoreSettings(snapshot, targetAdapter);
+            post([success](NetworkDiagnosticController& owner) {
+                owner.finishEthernetRestore(success);
+            });
+        },
+        State::RestoringEthernet);
+}
 
-    if (success) {
-        Q_EMIT statusMessage(QStringLiteral("Adapter settings restored successfully"),
-                             sak::kTimerStatusDefaultMs);
-    } else {
-        Q_EMIT statusMessage(QStringLiteral(
-                                 "Some settings failed to restore -- check log for details"),
-                             sak::kTimerStatusDefaultMs);
-    }
+void NetworkDiagnosticController::finishEthernetRestore(bool success) {
+    Q_EMIT ethernetRestoreComplete(success);
+    Q_EMIT statusMessage(success ? QStringLiteral("Adapter settings restored successfully")
+                                 : QStringLiteral("Some settings failed to restore -- check log "
+                                                  "for details"),
+                         sak::kTimerStatusDefaultMs);
 }
 
 QPair<QString, QString> NetworkDiagnosticController::ethernetBackupIdentity(
@@ -1716,15 +1803,16 @@ QStringList NetworkDiagnosticController::listEthernetAdapters() const {
 void NetworkDiagnosticController::cancel() {
     // Both are make_unique'd by the constructor and are never reset, so they outlive every
     // call to cancel() (including the one in the destructor body).
-    Q_ASSERT(m_connectivityTester);
-    Q_ASSERT(m_dnsTool);
-    m_connectivityTester->cancel();
-    m_dnsTool->cancel();
-    m_portScanner->cancel();
-    m_bandwidthTester->cancel();
-    m_firewallAuditor->cancel();
-    m_shareBrowser->cancel();
-    m_wifiAnalyzer->stopContinuousScan();
+    Q_ASSERT(m_connectivity_tester);
+    Q_ASSERT(m_dns_tool);
+    m_adapter_inspector->cancel();
+    m_connectivity_tester->cancel();
+    m_dns_tool->cancel();
+    m_port_scanner->cancel();
+    m_bandwidth_tester->cancel();
+    m_firewall_auditor->cancel();
+    m_share_browser->cancel();
+    m_wifi_analyzer->stopContinuousScan();
     m_connectionMonitor->stopMonitoring();
     // Signal any in-flight LAN upload worker to abort promptly (it polls this in pump());
     // otherwise teardown would block on cleanupThread()'s join until the duration timer fires
@@ -1738,7 +1826,7 @@ void NetworkDiagnosticController::cancel() {
     // Worker threads will removeOperation via QThread::finished.
     auto ops = m_activeOps;
     for (auto op : ops) {
-        if (!m_workerThreads.contains(op) || !m_workerThreads.value(op)->isRunning()) {
+        if (!m_worker_threads.contains(op) || !m_worker_threads.value(op)->isRunning()) {
             removeOperation(op);
         }
     }

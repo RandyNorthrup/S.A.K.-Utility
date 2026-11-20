@@ -79,7 +79,7 @@ public:
      *         is encrypted and no password was supplied -- a caller must not read the
      *         absence of an immediate error as a started run.
      */
-    bool startRestore(const QString& backupPath,
+    bool startRestore(const QString& backup_path,
                       const BackupManifest& manifest,
                       const QVector<UserMapping>& mappings,
                       const RestoreConfig& config,
@@ -94,7 +94,7 @@ public:
     enum class PermissionAction {
         StripPermissions,
         PreserveOriginal,
-        AssignOwnership
+        AssignOwnership,
     };
 
     /// Pure decision (no Win32) for applyPermissions. AssignToDestination with a
@@ -112,7 +112,7 @@ public:
     /// @p sources never excludes. Pure decision, exposed for unit testing.
     /// @p is_file: a row that splits its path with another speaks only for its own files, never
     /// for a folder, which may hold files of both.
-    [[nodiscard]] static bool isAppDataPathExcluded(const QString& profileRelativePath,
+    [[nodiscard]] static bool isAppDataPathExcluded(const QString& profile_relative_path,
                                                     const QVector<AppDataSourceInfo>& sources,
                                                     bool is_file = false);
 
@@ -120,7 +120,7 @@ public:
     enum class RestoredFileCheck {
         Matches,
         Differs,
-        Unreadable
+        Unreadable,
     };
 
     /// Compare the restored @p filePath with what it should hold: @p plainDigest (the SHA-256 the
@@ -171,7 +171,7 @@ Q_SIGNALS:
      * @param message Message text
      * @param isWarning true if warning, false if info
      */
-    void logMessage(const QString& message, bool isWarning);
+    void logMessage(const QString& message, bool is_warning);
 
     /**
      * @brief Restore completed
@@ -208,20 +208,20 @@ private:
     ///        post-restore integrity re-check keeps restoreUser under the length cap). Returns
     ///        false only on cancellation; per-folder failures increment m_filesErrored.
     bool restoreUserFolders(const UserMapping& mapping,
-                            const BackupUserData& sourceUser,
+                            const BackupUserData& source_user,
                             const QString& sourcePath,
-                            const QString& destProfilePath);
+                            const QString& dest_profile_path);
     /// @brief True unless @p folder was unticked on the folder or application data pages.
     [[nodiscard]] bool folderIsToBeRestored(const FolderSelection& folder) const;
     /// @brief True when @p folder sits inside another folder this run restores.
     [[nodiscard]] bool insideAnotherRestoredFolder(const BackupUserData& user,
                                                    const FolderSelection& folder) const;
     /// @brief Resolve the destination profile directory based on merge mode
-    bool resolveDestinationProfilePath(const UserMapping& mapping, QString& destProfilePath);
+    bool resolveDestinationProfilePath(const UserMapping& mapping, QString& dest_profile_path);
     bool resolveCreateNewUser(const UserMapping& mapping,
                               const QString& systemDrive,
-                              QString& destProfilePath);
-    bool resolveExistingUser(const UserMapping& mapping, QString& destProfilePath);
+                              QString& dest_profile_path);
+    bool resolveExistingUser(const UserMapping& mapping, QString& dest_profile_path);
     bool restoreFolder(const FolderSelection& folder,
                        const QString& sourcePath,
                        const QString& destPath);
@@ -229,21 +229,21 @@ private:
     /// @brief Set permissions on a restored file and verify it. Keeps a replaced original only if
     ///        either step fails, in which case it goes back in place.
     bool settleRestoredFile(const QString& source,
-                            const QString& finalDestPath,
+                            const QString& final_dest_path,
                             const QString& movedAsideOriginal,
                             const QByteArray& plainDigest);
     /// @brief Resolve file conflict according to m_conflictMode
     /// @return true if copy should proceed, false if file was skipped
     bool resolveFileConflict(const QString& source,
-                             const QFileInfo& destInfo,
+                             const QFileInfo& dest_info,
                              qint64 size,
-                             QString& finalDestPath);
-    [[nodiscard]] QString generateConflictRenamePath(const QFileInfo& destInfo);
+                             QString& final_dest_path);
+    [[nodiscard]] QString generateConflictRenamePath(const QFileInfo& dest_info);
     /// @brief Accept a rename candidate into finalDestPath, or fail closed (count an
     ///        error, return false) when the candidate is empty (rename exhausted).
     bool applyRenameTarget(const QString& candidate,
-                           const QFileInfo& destInfo,
-                           QString& finalDestPath);
+                           const QFileInfo& dest_info,
+                           QString& final_dest_path);
     bool applyPermissions(const QString& filePath, const QString& destinationUser);
     /// Win32 ownership assignment for AssignToDestination, with strip fallback if the
     /// SID cannot be resolved or ownership cannot be taken.
@@ -273,7 +273,7 @@ private:
                     const QByteArray& plainDigest);
     /// @brief The size of the original behind a stored entry. Falls back to @p storedSize when a
     ///        container's header cannot be read; decoding it will fail and report that.
-    [[nodiscard]] qint64 originalBackupFileSize(const QString& source, qint64 storedSize) const;
+    [[nodiscard]] qint64 originalBackupFileSize(const QString& source, qint64 stored_size) const;
     /// @brief SHA-256 a file's contents into @p outDigest; false if it cannot be read
     static bool hashFile(const QString& filePath, QByteArray& outDigest);
     /// @param profileRelativeDir Path of @p destDir relative to the profile root
@@ -282,13 +282,13 @@ private:
     bool copyDirectory(const QString& sourceDir,
                        const QString& destDir,
                        const FolderSelection& folderConfig,
-                       const QString& profileRelativeDir);
+                       const QString& profile_relative_dir);
     /// Copy one directory entry (reparse-guarded recurse for a dir, conflict-resolved
     /// copy for a file). Errors are accumulated into m_filesErrored.
     void copyDirectoryEntry(const QFileInfo& entry,
-                            const QString& destItem,
+                            const QString& dest_item,
                             const FolderSelection& folderConfig,
-                            const QString& entryRelative);
+                            const QString& entry_relative);
 
     // -- Network restore (WiFi / Ethernet) + AppData selection --------------
 
@@ -313,34 +313,34 @@ private:
     bool runNetshLogged(const QString& netsh, const QStringList& args, const QString& adapter);
 
     // Data
-    QString m_backupPath;
+    QString m_backup_path;
     BackupManifest m_manifest;
     QVector<UserMapping> m_mappings;
     // Selections forwarded from the restore wizard's WiFi/Ethernet/AppData pages.
-    QVector<WifiProfileInfo> m_wifiProfiles;
-    QVector<EthernetConfigInfo> m_ethernetConfigs;
-    QVector<AppDataSourceInfo> m_appDataSources;
-    QVector<FolderRestoreChoice> m_folderChoices;
+    QVector<WifiProfileInfo> m_wifi_profiles;
+    QVector<EthernetConfigInfo> m_ethernet_configs;
+    QVector<AppDataSourceInfo> m_app_data_sources;
+    QVector<FolderRestoreChoice> m_folder_choices;
     /// True while restoring a source from the Application Data page; see resolveFileConflict.
-    bool m_restoringAppData{false};
+    bool m_restoring_app_data{false};
     /// Replace Destination for the mapping in progress: files the backup also has are overwritten
     /// and the conflict rule does not apply. Set per mapping.
-    bool m_replacingExistingFiles{false};
+    bool m_replacing_existing_files{false};
     /// Effective destination username of the mapping currently being restored, set
     /// at the top of restoreUser(). Passed to applyPermissions so
     /// PermissionMode::AssignToDestination actually assigns ownership to the target
     /// user instead of always falling back to stripping permissions (B7-21). Safe as
     /// a member: restore runs one mapping at a time on the worker thread.
-    QString m_currentDestUser;
+    QString m_current_dest_user;
     /// Canonical destination profile root for the mapping currently being restored, resolved
     /// once in restoreUser(). Every copied entry's realized parent directory must stay under
     /// it, so an ancestor junction planted after mkpath cannot redirect the write out of the
     /// profile (the leaf reparse check alone misses ancestor redirection). Set per mapping.
-    QString m_currentProfileRoot;
-    ConflictResolution m_conflictMode{ConflictResolution::SkipDuplicate};
-    PermissionMode m_permissionMode{PermissionMode::StripAll};
+    QString m_current_profile_root;
+    ConflictResolution m_conflict_mode{ConflictResolution::SkipDuplicate};
+    PermissionMode m_permission_mode{PermissionMode::StripAll};
     bool m_verify{false};
-    bool m_createBackup{false};
+    bool m_create_backup{false};
     QString m_password;
 
     // Progress tracking
@@ -353,25 +353,25 @@ private:
     std::atomic<bool> m_configured{false};
     QMutex m_mutex;
 
-    qint64 m_totalBytesToRestore{0};
+    qint64 m_total_bytes_to_restore{0};
     qint64 m_bytesRestored{0};
-    int m_totalUsersToRestore{0};
-    int m_completedUsers{0};
-    int m_totalFilesToRestore{0};
-    int m_filesRestored{0};
-    int m_filesSkipped{0};
+    int m_total_users_to_restore{0};
+    int m_completed_users{0};
+    int m_total_files_to_restore{0};
+    int m_files_restored{0};
+    int m_files_skipped{0};
     int m_filesErrored{0};
     // Network settings are their own step: a profile or adapter not applied is not a file error.
-    int m_networkApplied{0};
+    int m_network_applied{0};
     QStringList m_networkNotApplied;
     // Progress-throttle watermarks as members, not function-static locals, so two
     // restore instances never share/race the throttle state (B7-34).
-    int m_lastProgressFileCount{0};
-    qint64 m_lastProgressByteCount{0};
+    int m_last_progress_file_count{0};
+    qint64 m_last_progress_byte_count{0};
 
     // Instances
-    SmartFileFilter* m_fileFilter;
-    PermissionManager* m_permissionManager;
+    SmartFileFilter* m_file_filter;
+    PermissionManager* m_permission_manager;
 };
 
 }  // namespace sak

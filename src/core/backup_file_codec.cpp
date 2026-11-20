@@ -437,9 +437,11 @@ auto writeBackupFile(const QString& source_path,
         sink.discard();
         return std::unexpected(closed.error());
     }
-    return BackupCodecResult{.plain_bytes = tally.bytes,
-                             .stored_bytes = sink.bytesWritten(),
-                             .plain_sha256 = tally.sha256.result()};
+    return BackupCodecResult{
+        .plain_bytes = tally.bytes,
+        .stored_bytes = sink.bytesWritten(),
+        .plain_sha256 = tally.sha256.result(),
+    };
 }
 
 namespace {
@@ -504,7 +506,7 @@ auto consumePlaintext(ReadContext* ctx, const QByteArray& plain)
             return std::unexpected(error_code::corrupted_data);
         }
     } else {
-        out = body;
+        out = std::move(body);
     }
     if (out.isEmpty()) {
         return {};
@@ -647,7 +649,7 @@ auto readBackupFile(const QString& source_path,
     ctx.source = &source;
     ctx.staged = &staged->device();
 
-    auto fail = [&staged](error_code code) -> std::expected<BackupCodecResult, error_code> {
+    const auto fail = [&staged](error_code code) -> std::expected<BackupCodecResult, error_code> {
         staged->discard();
         return std::unexpected(code);
     };
@@ -667,9 +669,11 @@ auto readBackupFile(const QString& source_path,
     if (auto published = publishStaged(&*staged); !published.has_value()) {
         return fail(published.error());
     }
-    return BackupCodecResult{.plain_bytes = ctx.plain_bytes,
-                             .stored_bytes = QFileInfo(source_path).size(),
-                             .plain_sha256 = ctx.plain_hash.result()};
+    return BackupCodecResult{
+        .plain_bytes = ctx.plain_bytes,
+        .stored_bytes = QFileInfo(source_path).size(),
+        .plain_sha256 = ctx.plain_hash.result(),
+    };
 }
 
 auto decodeBackupFileDigest(const QString& source_path,
@@ -697,9 +701,11 @@ auto decodeBackupFileDigest(const QString& source_path,
     if (auto verified = verifyDecoded(ctx); !verified.has_value()) {
         return std::unexpected(verified.error());
     }
-    return BackupCodecResult{.plain_bytes = ctx.plain_bytes,
-                             .stored_bytes = QFileInfo(source_path).size(),
-                             .plain_sha256 = ctx.plain_hash.result()};
+    return BackupCodecResult{
+        .plain_bytes = ctx.plain_bytes,
+        .stored_bytes = QFileInfo(source_path).size(),
+        .plain_sha256 = ctx.plain_hash.result(),
+    };
 }
 
 bool backupPasswordOpens(const QString& backup_root, const QString& password) {

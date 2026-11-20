@@ -1,0 +1,21 @@
+{
+  "kind": "step",
+  "title": "Back up the BitLocker recovery keys",
+  "sub": "Before any change that could send the PC into BitLocker recovery",
+  "body": "Save the recovery key of every BitLocker-protected volume with S.A.K.'s BitLocker key backup. A firmware, boot, disk or motherboard change can stop the PC at the BitLocker recovery screen, and without the key the data cannot be read. If no volume is protected, the step says so; record that. Keep the key files in the job's backup location, then hand them to the customer or store them as the shop's policy says. Never paste a key into notes, chat or the report.",
+  "checks": [
+    "Every protected volume has a saved key file, or the run says no volume is protected",
+    "The key files are kept where only the customer and the shop can reach them"
+  ],
+  "action": {
+    "tool": "sak_app_action",
+    "operation": "run",
+    "args": {
+      "id": "action.bitlocker_key_backup",
+      "args": {}
+    }
+  },
+  "risk": "system_change",
+  "evidence": "The folder holding the key files and the volumes they cover. Never the key itself.",
+  "origin": "Built-in workflow written for S.A.K. 0.10.0."
+}

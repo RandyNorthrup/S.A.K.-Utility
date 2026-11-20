@@ -50,11 +50,11 @@ namespace sak {
 /// traversal move the target out of the directory the string names. A leading separator
 /// yields an empty first segment ("\\dir\\x" is relative to the CURRENT drive), so it is
 /// refused here too. @p slashPath must already be in screeningPathForm.
-[[nodiscard]] inline bool pathSegmentsAreLiteral(const QString& slashPath) {
-    if (slashPath.contains(QLatin1String("//"))) {
+[[nodiscard]] inline bool pathSegmentsAreLiteral(const QString& slash_path) {
+    if (slash_path.contains(QLatin1String("//"))) {
         return false;
     }
-    const QStringList segments = slashPath.split(QLatin1Char('/'));
+    const QStringList segments = slash_path.split(QLatin1Char('/'));
     return std::none_of(segments.cbegin(), segments.cend(), [](const QString& segment) {
         return segment.isEmpty() || segment == QLatin1String(".") || segment == QLatin1String("..");
     });
@@ -67,15 +67,15 @@ namespace sak {
 /// the bare volume root "C:/" (nothing on a whole volume may become a target), and an
 /// alternate-data-stream suffix ("C:/dir/f.txt:payload.exe", which would otherwise satisfy
 /// an extension check). @p slashPath must already be in screeningPathForm.
-[[nodiscard]] inline bool driveQualifiedPath(const QString& slashPath) {
+[[nodiscard]] inline bool driveQualifiedPath(const QString& slash_path) {
     constexpr int kDriveRootLength = 3;      // "X:/"
     constexpr int kDriveSeparatorIndex = 2;  // '/' at index 2 of "X:/"
-    if (slashPath.size() <= kDriveRootLength || !slashPath.at(0).isLetter() ||
-        slashPath.at(1) != QLatin1Char(':') ||
-        slashPath.at(kDriveSeparatorIndex) != QLatin1Char('/')) {
+    if (slash_path.size() <= kDriveRootLength || !slash_path.at(0).isLetter() ||
+        slash_path.at(1) != QLatin1Char(':') ||
+        slash_path.at(kDriveSeparatorIndex) != QLatin1Char('/')) {
         return false;
     }
-    return slashPath.indexOf(QLatin1Char(':'), kDriveRootLength) < 0;
+    return slash_path.indexOf(QLatin1Char(':'), kDriveRootLength) < 0;
 }
 
 /// @brief The combined screen every untrusted path token must pass before it may name

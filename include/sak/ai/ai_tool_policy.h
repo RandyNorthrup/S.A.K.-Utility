@@ -58,6 +58,17 @@ struct AiToolPolicyDecision {
     // Callers must require an explicit human confirmation for these even in
     // unattended mode -- they can destroy the system or data irreversibly.
     bool catastrophic_change{false};
+    // Set when a shell command's real action cannot be read from its text: encoded or
+    // indirected (commandLooksObfuscated), a script file it runs, or something it downloads and
+    // runs in the same command (commandLooksUninspectable). Unattended refuses these outright
+    // (owner ruling 2026-11-19, U1); no other mode reads it.
+    bool uninspectable{false};
+    // Set when catastrophic_change came ONLY from the indirection classifier
+    // (commandLooksObfuscated: a `& $tool` call, a concatenated verb) and the command's text names
+    // nothing catastrophic itself. The permission judge lifts that escalation for a pinned built-in
+    // workflow step (AiCommandProvenance) and for nothing else; text that is catastrophic keeps its
+    // gate.
+    bool catastrophic_from_indirection_only{false};
     QString reason;
 };
 
@@ -70,6 +81,9 @@ struct AiToolPolicyDecision {
 // hide their true action from the risk classifier. Treated as risky so they get
 // the lease/restore-point/approval path instead of slipping through fail-open.
 [[nodiscard]] bool commandLooksObfuscated(const QString& preview);
+// A command whose real action the policy cannot read from its text: an obfuscated one, one that
+// runs a script file (its contents are not in the command), or one that downloads and then runs.
+[[nodiscard]] bool commandLooksUninspectable(const QString& preview);
 // Catastrophic/irreversible operations (see AiToolPolicyDecision::catastrophic).
 [[nodiscard]] bool commandLooksCatastrophic(const QString& preview);
 [[nodiscard]] AiToolPolicyDecision evaluateToolPolicy(AiToolPolicy policy,

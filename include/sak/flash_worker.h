@@ -23,7 +23,7 @@ namespace sak {
 enum class ValidationMode {
     Full,    ///< Read and verify every byte (most reliable)
     Sample,  ///< Verify random samples (faster, less thorough)
-    Skip     ///< No verification (fastest)
+    Skip,    ///< No verification (fastest)
 };
 
 /// @brief Maps the persisted image-flasher validation setting to a ValidationMode.
@@ -120,19 +120,19 @@ public:
      * @brief Get target device path
      * @return Device path
      */
-    QString targetDevice() const { return m_targetDevice; }
+    QString targetDevice() const { return m_target_device; }
 
     /**
      * @brief Get total bytes written
      * @return Bytes written
      */
-    qint64 bytesWritten() const { return m_bytesWritten.load(std::memory_order_relaxed); }
+    qint64 bytesWritten() const { return m_bytes_written.load(std::memory_order_relaxed); }
 
     /**
      * @brief Get write speed
      * @return Speed in MB/s
      */
-    double speedMBps() const { return m_speedMBps.load(std::memory_order_relaxed); }
+    double speedMBps() const { return m_speed_m_bps.load(std::memory_order_relaxed); }
 
     /**
      * @brief Enable/disable verification
@@ -169,12 +169,12 @@ public:
      * body, and against the loss of the non-positive-size guard (R5-G18-4). Touched only from
      * the owning thread before the flash starts, so no synchronization is needed.
      */
-    [[nodiscard]] qint64 bufferSize() const { return m_bufferSize; }
+    [[nodiscard]] qint64 bufferSize() const { return m_buffer_size; }
 
     /// @brief Size this worker's image source reports, or -1 with no source or an unknown size.
     ///        Read-only, for the same reason as bufferSize(): the coordinator hands a measured size
     ///        to each worker's source, and this is what makes that observable.
-    [[nodiscard]] qint64 imageSize() const { return m_imageSource ? m_imageSource->size() : -1; }
+    [[nodiscard]] qint64 imageSize() const { return m_image_source ? m_image_source->size() : -1; }
 
     /// @brief Whether @p incoming more bytes still fit inside an image of @p total bytes after
     ///        @p written have gone out. False means the source has grown since the capacity gate
@@ -337,20 +337,20 @@ private:
     void updateSpeed(qint64 bytes_written);
     void updateVerificationProgress(qint64 bytes_verified, qint64 total_bytes);
 
-    std::unique_ptr<ImageSource> m_imageSource;
-    QString m_targetDevice;
-    QString m_sourceChecksum;  // Cached source checksum
+    std::unique_ptr<ImageSource> m_image_source;
+    QString m_target_device;
+    QString m_source_checksum;  // Cached source checksum
     HANDLE m_deviceHandle;
 
-    std::atomic<qint64> m_bytesWritten;
+    std::atomic<qint64> m_bytes_written;
     qint64 m_totalBytes;
     /// Decompressed (unpadded) content length actually written; the meaningful
     /// prefix a full verify must hash. Distinct from m_bytesWritten, which counts
     /// the sector-padding tail as well.
     qint64 m_contentBytesWritten;
-    std::atomic<double> m_speedMBps;
-    qint64 m_bufferSize;
-    qint64 m_sectorSize;  ///< Target logical sector size; 512 until queryDeviceSectorSize()
+    std::atomic<double> m_speed_m_bps;
+    qint64 m_buffer_size;
+    qint64 m_sector_size;  ///< Target logical sector size; 512 until queryDeviceSectorSize()
     bool m_verificationEnabled;
     sak::ValidationMode m_validationMode;
 

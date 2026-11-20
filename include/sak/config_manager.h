@@ -135,9 +135,9 @@ public:
 
     /// Outcome of reconciling a persisted schema version against this build.
     enum class SchemaVersionState {
-        Current,    ///< Stored == current: no change, byte-identical read.
-        Migrated,   ///< Stored < current: stamped forward, all values preserved.
-        FromFuture  ///< Stored > current: newer build wrote it; preserved, unhealthy.
+        Current,     ///< Stored == current: no change, byte-identical read.
+        Migrated,    ///< Stored < current: stamped forward, all values preserved.
+        FromFuture,  ///< Stored > current: newer build wrote it; preserved, unhealthy.
     };
 
     /// Reconcile the persisted schema version against kCurrentSchemaVersion.
@@ -192,6 +192,12 @@ public:
     /// set reads as "system"; the setter refuses one.
     [[nodiscard]] QString getThemePreference() const;
     void setThemePreference(const QString& preference);
+
+    /// The web host's GPU setting (W-D12): off by default, so pages render in software and
+    /// nothing is written outside S.A.K.'s folder. Only a stored "true" reads as on. Read once at
+    /// start-up (WebHostRuntime::applyRenderPreference); an elevated run ignores it.
+    [[nodiscard]] bool getWebHostPrefersGpu() const;
+    void setWebHostPrefersGpu(bool prefers_gpu);
 
 private:
     explicit ConfigManager(QObject* parent = nullptr);

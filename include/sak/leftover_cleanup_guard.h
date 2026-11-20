@@ -4,6 +4,7 @@
 #pragma once
 
 #include "sak/app_action_guards.h"
+#include "sak/own_file_entry.h"
 
 #include <QChar>
 #include <QDir>
@@ -251,6 +252,18 @@ inline constexpr int kMaxCleanupPathLength = 4096;
                    normalizedSubkey.startsWith(candidate + QLatin1Char('\\'));
         });
     return prefix == prefixes.cend() ? QString() : *prefix;
+}
+
+/// A key of another ordinary account, "HKU\<S-1-5-21-...>\rest", as the same key would be named in
+/// that account's own session, "HKCU\rest", so every screen judges it by the rules HKCU keys get
+/// (owner ruling 2026-11-17). Any other path, the bare account key and its _Classes hive included,
+/// as it is: the screens refuse those.
+[[nodiscard]] inline QString accountKeyAsCurrentUser(const QString& path) {
+    static const QRegularExpression kAccountKey(
+        QStringLiteral(R"(^(?:HKU|HKEY_USERS)\\S-1-5-21(?:-\d+)+\\(.+)$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = kAccountKey.match(path.trimmed());
+    return match.hasMatch() ? QStringLiteral("HKCU\\") + match.captured(1) : path;
 }
 
 /// Screen a registry KEY-tree deletion (RegDeleteTreeW deletes the key and ALL subkeys).
@@ -579,6 +592,13 @@ inline constexpr int kMaxCleanupPathLength = 4096;
     return kRegex;
 }
 
+/// Whether the leaf @p path is a reparse point of any kind (symbolic link, junction, mount point,
+/// app execution alias, cloud placeholder...), read fresh from its own attributes, never followed.
+/// A .lnk shortcut carries no reparse point: it is an ordinary file and passes.
+[[nodiscard]] inline bool cleanupLeafIsLink(const QString& path) {
+    return ownEntryIsReparsePoint(path);
+}
+
 /// Screen a file/folder deletion. Reuses the shared UNC/device + reparse screens (so a
 /// symlink/junction target -- leaf or ancestor -- cannot leak an NTLM hash or escape the check),
 /// then refuses drive roots, the Windows system tree, and shared system/user root directories.
@@ -606,9 +626,13 @@ inline constexpr int kMaxCleanupPathLength = 4096;
     if (isNetworkOrDevicePath(path)) {
         return QStringLiteral("refusing a UNC/device path");
     }
-    const bool reparseUnsafe = allowLeafReparsePoint ? pathHasReparsePointAncestor(path)
-                                                     : pathReparseUnsafe(path);
-    if (reparseUnsafe) {
+    // Ancestors first (pathHasReparsePointAncestor reads each one's own attributes, root to leaf),
+    // then the leaf by its own attributes: any reparse point, and NOT a .lnk shortcut, which Qt's
+    // isSymLink() (and so pathReparseUnsafe) counts as a link. A shortcut is an ordinary file,
+    // opened and deleted as itself; refusing it left every Start Menu shortcut behind.
+    const bool reparse_unsafe = pathHasReparsePointAncestor(path) ||
+                                (!allowLeafReparsePoint && cleanupLeafIsLink(path));
+    if (reparse_unsafe) {
         return QStringLiteral("refusing a symlink/junction path (or one nested under one)");
     }
     if (cleanupHasShortNameComponent(path)) {
@@ -711,6 +735,292 @@ inline constexpr int kMaxCleanupPathLength = 4096;
         return QStringLiteral(
             "delete target was redirected from the validated path (possible junction/symlink "
             "swap)");
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared items: what holds other programs' things side by side, by its name alone.
+//
+// The lists below are ported from WinAppMigrator (MIT, Copyright (c) 2026 Randy Northrup;
+// crates/winappmigrator-core/src/install_source.rs SHARED_FOLDER_NAMES, near_match.rs
+// NEVER_OFFERED and its companions, registry_scan.rs SHARED_REGISTRY_KEYS; see
+// THIRD_PARTY_LICENSES.md). WinAppMigrator uses them to keep a migration from TAKING another
+// program's things; here they keep an uninstall cleanup from DELETING them. A leftover named by
+// one of these is kept whatever matched it: these folders and keys are never one program's.
+// ---------------------------------------------------------------------------------------------
+
+/// Folder names that hold unrelated things side by side (WinAppMigrator SHARED_FOLDER_NAMES).
+/// One of these is never a program's own folder, however many of its files sit under it.
+[[nodiscard]] inline const QSet<QString>& cleanupSharedFolderNames() {
+    static const QSet<QString> kNames = {
+        QStringLiteral("program files"),
+        QStringLiteral("program files (x86)"),
+        QStringLiteral("program files (arm)"),
+        QStringLiteral("programdata"),
+        QStringLiteral("common files"),
+        QStringLiteral("microsoft shared"),
+        QStringLiteral("appdata"),
+        QStringLiteral("local"),
+        QStringLiteral("locallow"),
+        QStringLiteral("roaming"),
+        QStringLiteral("programs"),
+        QStringLiteral("users"),
+        QStringLiteral("public"),
+        QStringLiteral("documents"),
+        QStringLiteral("desktop"),
+        QStringLiteral("microsoft"),
+        QStringLiteral("windows"),
+        QStringLiteral("package cache"),
+    };
+    return kNames;
+}
+
+/// Folder names that are Windows' or everyone's (WinAppMigrator NEVER_OFFERED), compared with
+/// the whole name, ignoring case.
+[[nodiscard]] inline const QSet<QString>& cleanupNeverOwnedFolderNames() {
+    // clang-format off
+    static const QSet<QString> kNames = {
+        QStringLiteral("application data"), QStringLiteral("cache"),
+        QStringLiteral("common files"), QStringLiteral("crashdumps"),
+        QStringLiteral("desktop"), QStringLiteral("documents"),
+        QStringLiteral("dotnet"), QStringLiteral("drivers"),
+        QStringLiteral("iis"), QStringLiteral("iis express"),
+        QStringLiteral("installer"), QStringLiteral("installshield installation information"),
+        QStringLiteral("internet explorer"), QStringLiteral("local"),
+        QStringLiteral("locallow"), QStringLiteral("logs"),
+        QStringLiteral("microsoft"), QStringLiteral("microsoft shared"),
+        QStringLiteral("microsoft.net"), QStringLiteral("modifiablewindowsapps"),
+        QStringLiteral("msbuild"), QStringLiteral("oem"),
+        QStringLiteral("package cache"), QStringLiteral("packages"),
+        QStringLiteral("program files"), QStringLiteral("program files (arm)"),
+        QStringLiteral("program files (x86)"), QStringLiteral("programdata"),
+        QStringLiteral("public"), QStringLiteral("reference assemblies"),
+        QStringLiteral("regid.1991-06.com.microsoft"), QStringLiteral("roaming"),
+        QStringLiteral("softwaredistribution"), QStringLiteral("ssh"),
+        QStringLiteral("start menu"), QStringLiteral("startup"),
+        QStringLiteral("system32"), QStringLiteral("syswow64"),
+        QStringLiteral("temp"), QStringLiteral("templates"),
+        QStringLiteral("tmp"), QStringLiteral("uninstall information"),
+        QStringLiteral("users"), QStringLiteral("usoprivate"),
+        QStringLiteral("usoshared"), QStringLiteral("windows"),
+        QStringLiteral("windowsapps"), QStringLiteral("windowspowershell"),
+    };
+    // clang-format on
+    return kNames;
+}
+
+/// Windows' own folders go by these (WinAppMigrator NEVER_OFFERED_PREFIXES), such as
+/// "Windows Defender", "Windows NT" and "Windows.old".
+[[nodiscard]] inline const QStringList& cleanupNeverOwnedFolderPrefixes() {
+    static const QStringList kPrefixes = {
+        QStringLiteral("windows "),
+        QStringLiteral("windows.old"),
+    };
+    return kPrefixes;
+}
+
+/// Nothing below one of these is any one program's, whatever it is called (WinAppMigrator
+/// NEVER_OFFERED_BELOW). Not "Common Files", where a vendor can keep what only its own products
+/// use.
+[[nodiscard]] inline const QSet<QString>& cleanupNeverOwnedBelow() {
+    static const QSet<QString> kNames = {
+        QStringLiteral("dotnet"),
+        QStringLiteral("installshield installation information"),
+        QStringLiteral("internet explorer"),
+        QStringLiteral("microsoft"),
+        QStringLiteral("microsoft shared"),
+        QStringLiteral("microsoft.net"),
+        QStringLiteral("windows"),
+        QStringLiteral("windowsapps"),
+        QStringLiteral("windowspowershell"),
+    };
+    return kNames;
+}
+
+/// What is in "Common Files" and of no one vendor, with everything in it (WinAppMigrator
+/// NEVER_OFFERED_IN_COMMON_FILES).
+[[nodiscard]] inline const QSet<QString>& cleanupSharedInCommonFiles() {
+    static const QSet<QString> kNames = {
+        QStringLiteral("designer"),
+        QStringLiteral("installshield"),
+        QStringLiteral("merge modules"),
+        QStringLiteral("odbc"),
+        QStringLiteral("services"),
+        QStringLiteral("speechengines"),
+        QStringLiteral("system"),
+    };
+    return kNames;
+}
+
+/// @p path split into lower-cased segments, '\' or '/' separated, trailing dots and spaces dropped
+/// as Windows drops them, the drive first.
+[[nodiscard]] inline QStringList cleanupLowerSegments(const QString& path) {
+    QString text = path.trimmed();
+    text.replace(QLatin1Char('/'), QLatin1Char('\\'));
+    QStringList segments = text.split(QLatin1Char('\\'), Qt::SkipEmptyParts);
+    for (QString& segment : segments) {
+        while (segment.endsWith(QLatin1Char('.')) || segment.endsWith(QLatin1Char(' '))) {
+            segment.chop(1);
+        }
+        segment = segment.toLower();
+    }
+    return segments;
+}
+
+/// Whether @p name (lower case) says by itself that a folder is Windows' or everyone's.
+[[nodiscard]] inline bool cleanupNameIsEveryones(const QString& name) {
+    return cleanupNeverOwnedFolderNames().contains(name) ||
+           cleanupSharedFolderNames().contains(name) ||
+           std::ranges::any_of(cleanupNeverOwnedFolderPrefixes(),
+                               [&name](const QString& prefix) { return name.startsWith(prefix); });
+}
+
+/// Where the folders that may say a path is everyone's start: after a Start Menu
+/// ("...\Microsoft\Windows\Start Menu\"), whose Programs and Startup folders hold each program's
+/// own shortcuts and folders below a Microsoft folder; the drive's first folder otherwise.
+[[nodiscard]] inline qsizetype cleanupFirstOwnerSegment(const QStringList& segments) {
+    constexpr qsizetype kStartMenuDepth = 2;  // "microsoft\windows" above "start menu"
+    for (qsizetype index = kStartMenuDepth; index < segments.size(); ++index) {
+        if (segments.at(index) == QLatin1String("start menu") &&
+            segments.at(index - 1) == QLatin1String("windows") &&
+            segments.at(index - kStartMenuDepth) == QLatin1String("microsoft")) {
+            return index + 1;
+        }
+    }
+    return 1;
+}
+
+/// Whether a folder above the last segment of @p segments says everything below it is Windows'
+/// or everyone's. The segment after "users" is an account's name, which is up to whoever named it.
+[[nodiscard]] inline QString cleanupEveryonesAncestor(const QStringList& segments) {
+    for (qsizetype index = cleanupFirstOwnerSegment(segments); index + 1 < segments.size();
+         ++index) {
+        const QString& above = segments.at(index);
+        const bool is_an_account = segments.at(index - 1) == QLatin1String("users");
+        if (is_an_account) {
+            continue;
+        }
+        const bool below_a_name = cleanupNeverOwnedBelow().contains(above) ||
+                                  std::ranges::any_of(cleanupNeverOwnedFolderPrefixes(),
+                                                      [&above](const QString& prefix) {
+                                                          return above.startsWith(prefix);
+                                                      });
+        const bool in_common_files = above == QLatin1String("common files") &&
+                                     cleanupSharedInCommonFiles().contains(segments.at(index + 1));
+        if (below_a_name || in_common_files) {
+            return above;
+        }
+    }
+    return {};
+}
+
+/// Why a file or folder leftover is kept for its name alone, or empty when its name says nothing
+/// against it. A folder is kept when its own name is Windows' or everyone's; a file or folder is
+/// kept when a folder above it is. A Start Menu's own folders ("Programs", "Startup") are kept,
+/// and what is below them is each program's.
+[[nodiscard]] inline QString sharedPathNameRefusal(const QString& path, bool is_folder) {
+    const QStringList segments = cleanupLowerSegments(path);
+    constexpr qsizetype kDriveAndOneFolder = 2;
+    if (segments.size() < kDriveAndOneFolder) {
+        return QStringLiteral("kept: a drive is never a program's");
+    }
+    if (is_folder && cleanupNameIsEveryones(segments.constLast())) {
+        return QStringLiteral("kept: a folder named \"%1\" holds what is Windows' or everyone's")
+            .arg(segments.constLast());
+    }
+    const QString ancestor = cleanupEveryonesAncestor(segments);
+    if (!ancestor.isEmpty()) {
+        return QStringLiteral("kept: it is inside \"%1\", which is Windows' or everyone's")
+            .arg(ancestor);
+    }
+    return {};
+}
+
+/// Keys that hold every program's entries side by side (WinAppMigrator SHARED_REGISTRY_KEYS),
+/// written below a hive with no WOW6432Node: a whole one of these is never one program's. A
+/// single value in one still is.
+[[nodiscard]] inline const QSet<QString>& cleanupSharedRegistryKeys() {
+    // clang-format off
+    static const QSet<QString> kKeys = {
+        QStringLiteral("software"),
+        QStringLiteral("software\\classes"),
+        QStringLiteral("software\\classes\\clsid"),
+        QStringLiteral("software\\classes\\interface"),
+        QStringLiteral("software\\classes\\typelib"),
+        QStringLiteral("software\\classes\\appid"),
+        QStringLiteral("software\\classes\\applications"),
+        QStringLiteral("software\\classes\\directory"),
+        QStringLiteral("software\\classes\\directory\\background"),
+        QStringLiteral("software\\classes\\directory\\background\\shell"),
+        QStringLiteral("software\\classes\\directory\\shell"),
+        QStringLiteral("software\\classes\\*"),
+        QStringLiteral("software\\classes\\*\\shell"),
+        QStringLiteral("software\\clients"),
+        QStringLiteral("software\\microsoft"),
+        QStringLiteral("software\\microsoft\\windows"),
+        QStringLiteral("software\\microsoft\\windows\\currentversion"),
+        QStringLiteral("software\\microsoft\\windows\\currentversion\\app paths"),
+        QStringLiteral("software\\microsoft\\windows\\currentversion\\explorer"),
+        QStringLiteral("software\\microsoft\\windows\\currentversion\\run"),
+        QStringLiteral("software\\microsoft\\windows\\currentversion\\runonce"),
+        QStringLiteral("software\\microsoft\\windows\\currentversion\\shareddlls"),
+        QStringLiteral("software\\microsoft\\windows\\currentversion\\uninstall"),
+        QStringLiteral("software\\microsoft\\windows nt"),
+        QStringLiteral("software\\microsoft\\windows nt\\currentversion"),
+        QStringLiteral("software\\policies"),
+        QStringLiteral("software\\registeredapplications"),
+    };
+    // clang-format on
+    return kKeys;
+}
+
+/// @p fullKeyPath ("HKLM\...", "HKCU\...", "HKCR\...") as the shared-key rules compare it:
+/// lower case, below the hive, with HKCR read as software\classes and every WOW6432Node dropped,
+/// since both views hold every program's entries the same way. Empty for any other hive.
+[[nodiscard]] inline QString cleanupPlainRegistryKey(const QString& full_key_path) {
+    QString subkey;
+    if (!cleanupRegistryHive(full_key_path.trimmed(), subkey)) {
+        return {};
+    }
+    QStringList parts = cleanupNormalizedSubkey(subkey).split(QLatin1Char('\\'));
+    parts.removeAll(QStringLiteral("wow6432node"));
+    QString plain = parts.join(QLatin1Char('\\'));
+    if (full_key_path.trimmed().startsWith(QLatin1String("HKCR\\"), Qt::CaseInsensitive)) {
+        plain = plain.isEmpty() ? QStringLiteral("software\\classes")
+                                : QStringLiteral("software\\classes\\") + plain;
+    }
+    return plain;
+}
+
+/// Why deleting registry key @p fullKeyPath with everything in it would take what is other
+/// programs' too, or empty. Refused: every key in cleanupSharedRegistryKeys; a file type's key
+/// (".txt") and anything in it, whose lists (OpenWithProgids, ...) carry other programs' lines;
+/// and a class's "shell" or "shellex" container, or a shellex handler list such as
+/// ContextMenuHandlers, which hold every program's verbs and handlers. A program's own verb
+/// ("*\shell\HxD") or handler ("*\shellex\ContextMenuHandlers\HxD") is one program's and stays
+/// allowed (WinAppMigrator refuses those too; it carries them by what they run instead).
+[[nodiscard]] inline QString sharedRegistryKeyRefusal(const QString& full_key_path) {
+    const QString plain = cleanupPlainRegistryKey(full_key_path);
+    if (plain.isEmpty()) {
+        return {};
+    }
+    if (cleanupSharedRegistryKeys().contains(plain)) {
+        return QStringLiteral("kept: this key holds every program's entries side by side");
+    }
+    const QString classes_prefix = QStringLiteral("software\\classes\\");
+    if (!plain.startsWith(classes_prefix)) {
+        return {};
+    }
+    const QStringList below = plain.mid(classes_prefix.size()).split(QLatin1Char('\\'));
+    if (below.constFirst().startsWith(QLatin1Char('.'))) {
+        return QStringLiteral("kept: a file type's key lists what other programs registered too");
+    }
+    const bool shell_container = below.size() == 2 && (below.at(1) == QLatin1String("shell") ||
+                                                       below.at(1) == QLatin1String("shellex"));
+    const bool handler_list = below.size() == 3 && below.at(1) == QLatin1String("shellex");
+    if (shell_container || handler_list) {
+        return QStringLiteral("kept: this key holds every program's verbs or shell handlers");
     }
     return {};
 }

@@ -65,8 +65,8 @@ namespace detail {
 /// case-INSENSITIVE, so the same value under a different casing must match) but whitespace
 /// PRESERVED
 /// ("Foo " and "Foo" are distinct values).
-[[nodiscard]] inline QString valueBody(const QString& valueName) {
-    return valueName.toLower();
+[[nodiscard]] inline QString valueBody(const QString& value_name) {
+    return value_name.toLower();
 }
 
 /// Scheduled-task identity BODY: leading backslash + separator style normalized, lower-cased.

@@ -177,7 +177,9 @@ struct FileManagementDirectoryExportResult {
     int directories_created{0};
     int symlinks_skipped{0};
     int capped_files{0};     ///< Raw files truncated at the per-file read window.
-    int entries_skipped{0};  ///< Entries dropped by the depth or per-directory bound.
+    int entries_skipped{0};  ///< Items not copied: unsafe-named and special entries, plus the
+                             ///< items a depth-guard or memory-budget stop left behind (a stop
+                             ///< also records a blocker, so ok is false).
     uint64_t bytes_written{0};
     QStringList blockers;
     QStringList warnings;
@@ -211,7 +213,9 @@ struct FileManagementDirectoryImportResult {
     int files_imported{0};
     int directories_created{0};  ///< Child directories created (the root is not counted).
     int symlinks_skipped{0};
-    int entries_skipped{0};      ///< Entries dropped by the depth or per-directory bound.
+    int entries_skipped{0};      ///< Items not copied: special entries, plus the items a
+                                 ///< depth-guard or memory-budget stop left behind (a stop
+                                 ///< also records a blocker, so ok is false).
     uint64_t bytes_written{0};
     QStringList blockers;
     QStringList warnings;

@@ -172,21 +172,15 @@ FileExplorerPropertiesDialog::FileExplorerPropertiesDialog(FileManagementTarget 
 }
 
 FileExplorerPropertiesDialog::~FileExplorerPropertiesDialog() {
-    // QtConcurrent::run futures ignore QFuture::cancel(), so flip the shared flag
-    // first: the walk's lister and the hash loop check it and bail, letting the
-    // waits below return promptly instead of freezing the GUI on close.
+    // QtConcurrent::run futures ignore QFuture::cancel(), so flip the shared flag: the walk's
+    // lister and the hash loop check it and bail. Neither is waited for: their tasks hold only
+    // copies of the target, the entries and this flag (startSizeCalculation,
+    // startHashCalculation), never the dialog, and their results go to their own futures, which
+    // the watchers only observe -- destroying a watcher detaches it. Waiting here froze the GUI
+    // thread on close for as long as one slow folder or read took.
     if (auto flag = property(kScanCancelProperty).value<std::shared_ptr<std::atomic_bool>>()) {
         flag->store(true);
     }
-    m_size_watcher.cancel();
-    m_hash_watcher.cancel();
-    // SAK-ALLOW-BLOCKING: the shared cancel flag set above is polled by the directory
-    // walk's lister and by the hash loop, so both return promptly. The watchers are
-    // members destroyed on return, so abandoning the wait would free them under a
-    // running task.
-    m_size_watcher.waitForFinished();
-    // SAK-ALLOW-BLOCKING: same contract as the size watcher above.
-    m_hash_watcher.waitForFinished();
 }
 
 QString FileExplorerPropertiesDialog::editedName() const {

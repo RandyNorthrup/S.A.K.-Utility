@@ -60,7 +60,7 @@ enum class WifiKeyMaterial {
     /// for profiles whose key Windows agrees to decrypt for this token. Ask for this ONLY when a
     /// human is about to be shown or handed the key -- it is what the WiFi panel's "add known
     /// networks" does, because re-deploying a network elsewhere needs the actual passphrase.
-    Plaintext
+    Plaintext,
 };
 
 /// @brief Scan all Windows WiFi profiles using the native WLAN API (wlanapi).

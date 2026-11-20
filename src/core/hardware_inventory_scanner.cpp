@@ -19,6 +19,8 @@
 #include <QStorageInfo>
 #include <QTimeZone>
 
+#include <cstdint>
+
 #include <Windows.h>
 
 #include <dxgi.h>
@@ -191,7 +193,7 @@ HardwareInventoryScanner::HardwareInventoryScanner(QObject* parent) : QObject(pa
 
 void HardwareInventoryScanner::scan() {
     m_cancelled.store(false, std::memory_order_relaxed);
-    m_wmiQueryFailed = false;
+    m_wmi_query_failed = false;
     Q_EMIT scanStarted();
 
     m_inventory = HardwareInventory{};
@@ -199,7 +201,7 @@ void HardwareInventoryScanner::scan() {
     // A cancelled checkpoint must still emit a TERMINAL signal or a UI awaiting
     // completion hangs forever: surface the cancel via errorOccurred (never a
     // clean scanComplete-as-success) then the terminal scanComplete with partials.
-    const auto cancelled = [this]() -> bool {
+    const auto cancelled = [this] -> bool {
         if (!m_cancelled.load(std::memory_order_relaxed)) {
             return false;
         }
@@ -252,7 +254,7 @@ void HardwareInventoryScanner::scan() {
     queryOsInfo();
 
     Q_EMIT scanProgress(kScanProgressComplete, "Scan complete");
-    if (m_wmiQueryFailed) {
+    if (m_wmi_query_failed) {
         logWarning("Hardware inventory scan completed with at least one WMI query failure");
     } else {
         logInfo("Hardware inventory scan completed successfully");
@@ -265,7 +267,7 @@ void HardwareInventoryScanner::scanCpu() {
     // stays true, wmiQuery's process is torn down as "cancelled", and finishScan
     // reports an empty inventory as a clean success (fail-open).
     m_cancelled.store(false, std::memory_order_relaxed);
-    m_wmiQueryFailed = false;
+    m_wmi_query_failed = false;
     Q_EMIT scanStarted();
     m_inventory.cpu = queryCpu();
     finishScan();
@@ -273,7 +275,7 @@ void HardwareInventoryScanner::scanCpu() {
 
 void HardwareInventoryScanner::scanMemory() {
     m_cancelled.store(false, std::memory_order_relaxed);
-    m_wmiQueryFailed = false;
+    m_wmi_query_failed = false;
     Q_EMIT scanStarted();
     m_inventory.memory = queryMemory();
     finishScan();
@@ -281,7 +283,7 @@ void HardwareInventoryScanner::scanMemory() {
 
 void HardwareInventoryScanner::scanStorage() {
     m_cancelled.store(false, std::memory_order_relaxed);
-    m_wmiQueryFailed = false;
+    m_wmi_query_failed = false;
     Q_EMIT scanStarted();
     m_inventory.storage = queryStorage();
     finishScan();
@@ -289,7 +291,7 @@ void HardwareInventoryScanner::scanStorage() {
 
 void HardwareInventoryScanner::scanGpu() {
     m_cancelled.store(false, std::memory_order_relaxed);
-    m_wmiQueryFailed = false;
+    m_wmi_query_failed = false;
     Q_EMIT scanStarted();
     m_inventory.gpus = queryGpu();
     finishScan();
@@ -297,7 +299,7 @@ void HardwareInventoryScanner::scanGpu() {
 
 void HardwareInventoryScanner::scanBattery() {
     m_cancelled.store(false, std::memory_order_relaxed);
-    m_wmiQueryFailed = false;
+    m_wmi_query_failed = false;
     Q_EMIT scanStarted();
     m_inventory.battery = queryBattery();
     finishScan();
@@ -317,9 +319,9 @@ uint64_t HardwareInventoryScanner::uptimeSecondsSinceBoot(const QString& boot_ti
     // The boot time, not GetTickCount64, so uptime includes sleep and hibernation. Windows
     // PowerShell's ConvertTo-Json writes a date as "/Date(ms)/", which the CIM-only parse turned
     // into 0, and every PC showed "0 min".
-    static const QRegularExpression json_date(QStringLiteral(R"(^/Date\((-?\d+)\)/$)"));
+    static const QRegularExpression kJsonDate(QStringLiteral(R"(^/Date\((-?\d+)\)/$)"));
     QDateTime boot;
-    if (const auto match = json_date.match(boot_time); match.hasMatch()) {
+    if (const auto match = kJsonDate.match(boot_time); match.hasMatch()) {
         boot = QDateTime::fromMSecsSinceEpoch(match.captured(1).toLongLong(), QTimeZone::UTC);
     } else {
         constexpr int kCimDateTimeSecondsWidth = 14;  // yyyyMMddHHmmss
@@ -354,18 +356,20 @@ QVector<QVariantMap> HardwareInventoryScanner::wmiQuery(const QString& wmi_class
     if (ps_exe.isEmpty()) {
         logError("WMI query for class {} aborted: system powershell.exe not resolvable",
                  wmi_class.toStdString());
-        m_wmiQueryFailed = true;
+        m_wmi_query_failed = true;
         return {};
     }
 
     const auto result =
         sak::runProcess(ps_exe,
-                        {QStringLiteral("-NoProfile"),
-                         QStringLiteral("-NoLogo"),
-                         QStringLiteral("-Command"),
-                         ps_command},
+                        {
+                            QStringLiteral("-NoProfile"),
+                            QStringLiteral("-NoLogo"),
+                            QStringLiteral("-Command"),
+                            ps_command,
+                        },
                         timeout_ms,
-                        [this]() { return m_cancelled.load(std::memory_order_relaxed); });
+                        [this] { return m_cancelled.load(std::memory_order_relaxed); });
 
     bool parse_failed = false;
     QVector<QVariantMap> results;
@@ -384,7 +388,7 @@ QVector<QVariantMap> HardwareInventoryScanner::wmiQuery(const QString& wmi_class
     // instead of a silent success. An empty-but-successful result is fine.
     if (wmiQueryIsReportableFailure(
             result.timed_out, result.cancelled, result.exit_code, parse_failed)) {
-        m_wmiQueryFailed = true;
+        m_wmi_query_failed = true;
     }
 
     return results;
@@ -393,11 +397,11 @@ QVector<QVariantMap> HardwareInventoryScanner::wmiQuery(const QString& wmi_class
 bool HardwareInventoryScanner::wmiQueryIsReportableFailure(bool timedOut,
                                                            bool cancelled,
                                                            int exitCode,
-                                                           bool jsonParseFailed) {
+                                                           bool json_parse_failed) {
     if (cancelled) {
         return false;  // user aborted the scan -- not a data-integrity failure
     }
-    return timedOut || exitCode != 0 || jsonParseFailed;
+    return timedOut || exitCode != 0 || json_parse_failed;
 }
 
 QVector<QVariantMap> HardwareInventoryScanner::jsonDocToVariantMaps(const QJsonDocument& doc) {
@@ -425,7 +429,7 @@ void HardwareInventoryScanner::finishScan() {
         // terminal error, never a clean scanComplete-as-success over data the
         // query was torn down mid-read.
         Q_EMIT errorOccurred(QStringLiteral("Hardware inventory scan cancelled"));
-    } else if (m_wmiQueryFailed) {
+    } else if (m_wmi_query_failed) {
         Q_EMIT errorOccurred(
             "One or more hardware queries failed; the inventory may be incomplete.");
     }
@@ -440,23 +444,25 @@ CpuInfo HardwareInventoryScanner::queryCpu() {
     CpuInfo info;
 
     const auto results = wmiQuery("Win32_Processor",
-                                  {"Name",
-                                   "Manufacturer",
-                                   "NumberOfCores",
-                                   "NumberOfLogicalProcessors",
-                                   "MaxClockSpeed",
-                                   "L2CacheSize",
-                                   "L3CacheSize",
-                                   "SocketDesignation",
-                                   "Architecture",
-                                   "LoadPercentage"});
+                                  {
+                                      "Name",
+                                      "Manufacturer",
+                                      "NumberOfCores",
+                                      "NumberOfLogicalProcessors",
+                                      "MaxClockSpeed",
+                                      "L2CacheSize",
+                                      "L3CacheSize",
+                                      "SocketDesignation",
+                                      "Architecture",
+                                      "LoadPercentage",
+                                  });
 
     if (results.isEmpty()) {
         // Every system has a processor: an empty Win32_Processor result with a
         // clean exit is a failed query, not a legitimately empty class. Flag it so
         // the scan reports an incomplete inventory instead of a silent success.
         logWarning("No CPU information returned from WMI");
-        m_wmiQueryFailed = true;
+        m_wmi_query_failed = true;
         return info;
     }
 
@@ -513,19 +519,21 @@ MemorySummary HardwareInventoryScanner::queryMemory() {
     } else {
         logWarning("GlobalMemoryStatusEx failed ({}); total/available memory unknown",
                    GetLastError());
-        m_wmiQueryFailed = true;
+        m_wmi_query_failed = true;
     }
 
     // Per-module info from WMI
     const auto results = wmiQuery("Win32_PhysicalMemory",
-                                  {"Manufacturer",
-                                   "PartNumber",
-                                   "Capacity",
-                                   "Speed",
-                                   "SMBIOSMemoryType",
-                                   "FormFactor",
-                                   "DeviceLocator",
-                                   "SerialNumber"});
+                                  {
+                                      "Manufacturer",
+                                      "PartNumber",
+                                      "Capacity",
+                                      "Speed",
+                                      "SMBIOSMemoryType",
+                                      "FormFactor",
+                                      "DeviceLocator",
+                                      "SerialNumber",
+                                  });
 
     summary.modules.reserve(results.size());
     uint32_t slot_index = 0;
@@ -607,24 +615,26 @@ MemoryModuleInfo HardwareInventoryScanner::parseMemoryModule(const QVariantMap& 
 
 QString HardwareInventoryScanner::storageBusName(int bus_type) {
     // STORAGE_BUS_TYPE (winioctl.h), which MSFT_PhysicalDisk.BusType carries.
-    static const QHash<int, QString> kNames{{1, QStringLiteral("SCSI")},
-                                            {2, QStringLiteral("ATAPI")},
-                                            {3, QStringLiteral("ATA")},
-                                            {4, QStringLiteral("IEEE 1394")},
-                                            {5, QStringLiteral("SSA")},
-                                            {6, QStringLiteral("Fibre Channel")},
-                                            {7, QStringLiteral("USB")},
-                                            {8, QStringLiteral("RAID")},
-                                            {9, QStringLiteral("iSCSI")},
-                                            {10, QStringLiteral("SAS")},
-                                            {11, QStringLiteral("SATA")},
-                                            {12, QStringLiteral("SD")},
-                                            {13, QStringLiteral("MMC")},
-                                            {15, QStringLiteral("Virtual")},
-                                            {16, QStringLiteral("Storage Spaces")},
-                                            {17, QStringLiteral("NVMe")},
-                                            {18, QStringLiteral("SCM")},
-                                            {19, QStringLiteral("UFS")}};
+    static const QHash<int, QString> kNames{
+        {1, QStringLiteral("SCSI")},
+        {2, QStringLiteral("ATAPI")},
+        {3, QStringLiteral("ATA")},
+        {4, QStringLiteral("IEEE 1394")},
+        {5, QStringLiteral("SSA")},
+        {6, QStringLiteral("Fibre Channel")},
+        {7, QStringLiteral("USB")},
+        {8, QStringLiteral("RAID")},
+        {9, QStringLiteral("iSCSI")},
+        {10, QStringLiteral("SAS")},
+        {11, QStringLiteral("SATA")},
+        {12, QStringLiteral("SD")},
+        {13, QStringLiteral("MMC")},
+        {15, QStringLiteral("Virtual")},
+        {16, QStringLiteral("Storage Spaces")},
+        {17, QStringLiteral("NVMe")},
+        {18, QStringLiteral("SCM")},
+        {19, QStringLiteral("UFS")},
+    };
     return kNames.value(bus_type);
 }
 
@@ -662,13 +672,15 @@ QVector<StorageDeviceInfo> HardwareInventoryScanner::queryPhysicalDisks() {
     }
 
     const auto results = wmiQuery("Win32_DiskDrive",
-                                  {"Model",
-                                   "SerialNumber",
-                                   "Size",
-                                   "InterfaceType",
-                                   "MediaType",
-                                   "FirmwareRevision",
-                                   "Index"});
+                                  {
+                                      "Model",
+                                      "SerialNumber",
+                                      "Size",
+                                      "InterfaceType",
+                                      "MediaType",
+                                      "FirmwareRevision",
+                                      "Index",
+                                  });
 
     QVector<StorageDeviceInfo> devices;
     devices.reserve(results.size());
@@ -722,25 +734,27 @@ QHash<QString, uint32_t> HardwareInventoryScanner::queryVolumeDiskMap() {
     const QString ps_exe = sak::systemPowerShellPath();
     if (ps_exe.isEmpty()) {
         logWarning("Volume-to-disk mapping query aborted: system powershell.exe not resolvable");
-        m_wmiQueryFailed = true;
+        m_wmi_query_failed = true;
         return {};
     }
 
     const auto result =
         sak::runProcess(ps_exe,
-                        {QStringLiteral("-NoProfile"),
-                         QStringLiteral("-NoLogo"),
-                         QStringLiteral("-Command"),
-                         script},
+                        {
+                            QStringLiteral("-NoProfile"),
+                            QStringLiteral("-NoLogo"),
+                            QStringLiteral("-Command"),
+                            script,
+                        },
                         kDefaultWmiQueryTimeoutMs,
-                        [this]() { return m_cancelled.load(std::memory_order_relaxed); });
+                        [this] { return m_cancelled.load(std::memory_order_relaxed); });
 
     if (!result.succeeded()) {
         // Flag a genuine failure (not a user cancel) so the inventory is reported
         // incomplete instead of silently leaving partitions unassigned as if clean,
         // matching wmiQuery's failure convention.
         if (!result.cancelled) {
-            m_wmiQueryFailed = true;
+            m_wmi_query_failed = true;
         }
         logWarning("Volume-to-disk mapping query failed (exit code {})", result.exit_code);
         return {};
@@ -818,12 +832,14 @@ QVector<GpuInfo> HardwareInventoryScanner::queryGpu() {
 
     // Enrich with driver info from WMI
     const auto wmi_gpus = wmiQuery("Win32_VideoController",
-                                   {"Name",
-                                    "DriverVersion",
-                                    "DriverDate",
-                                    "CurrentHorizontalResolution",
-                                    "CurrentVerticalResolution",
-                                    "CurrentRefreshRate"});
+                                   {
+                                       "Name",
+                                       "DriverVersion",
+                                       "DriverDate",
+                                       "CurrentHorizontalResolution",
+                                       "CurrentVerticalResolution",
+                                       "CurrentRefreshRate",
+                                   });
 
     // Attach WMI driver metadata to the matching adapter BY NAME, not by array
     // index: DXGI skips software adapters while Win32_VideoController lists all,
@@ -875,7 +891,7 @@ void HardwareInventoryScanner::enumerateDxgiAdapters(QVector<GpuInfo>& gpus) {
         if (FAILED(hr) || (adapter == nullptr)) {
             logWarning("DXGI EnumAdapters1 failed at index {} (hr {:#x})",
                        i,
-                       static_cast<unsigned long>(hr));
+                       static_cast<std::uint32_t>(hr));
             break;
         }
 
@@ -963,11 +979,13 @@ BatteryInfo HardwareInventoryScanner::queryBattery() {
     }
 
     const auto batteries = wmiQuery("Win32_Battery",
-                                    {"Name",
-                                     "DesignCapacity",
-                                     "FullChargeCapacity",
-                                     "EstimatedChargeRemaining",
-                                     "BatteryStatus"});
+                                    {
+                                        "Name",
+                                        "DesignCapacity",
+                                        "FullChargeCapacity",
+                                        "EstimatedChargeRemaining",
+                                        "BatteryStatus",
+                                    });
 
     if (!batteries.isEmpty()) {
         const auto& bat = batteries.first();
@@ -1000,7 +1018,7 @@ void HardwareInventoryScanner::queryOsInfo() {
         // clean exit is a failed query. Flag it so the scan reports an incomplete
         // inventory rather than a silent success with blank OS fields.
         logWarning("No OS information returned from WMI");
-        m_wmiQueryFailed = true;
+        m_wmi_query_failed = true;
         return;
     }
 

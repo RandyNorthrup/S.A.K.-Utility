@@ -204,19 +204,19 @@ bool parentWithinCanonicalRoot(const QString& canonicalRoot, const QString& item
     if (canonicalRoot.isEmpty()) {
         return false;
     }
-    const QString canonicalParent = no_follow::resolvedPath(QFileInfo(item).absolutePath());
-    if (canonicalParent.isEmpty()) {
+    const QString canonical_parent = no_follow::resolvedPath(QFileInfo(item).absolutePath());
+    if (canonical_parent.isEmpty()) {
         return false;
     }
-    return no_follow::pathIsSameOrBelow(canonicalParent, canonicalRoot);
+    return no_follow::pathIsSameOrBelow(canonical_parent, canonicalRoot);
 }
 }  // namespace
 
 UserProfileBackupWorker::UserProfileBackupWorker(QObject* parent)
     : QThread(parent)
     , m_fileFilter(new SmartFileFilter())
-    , m_appDataFilter(new SmartFileFilter())
-    , m_activeFilter(m_fileFilter)
+    , m_app_data_filter(new SmartFileFilter())
+    , m_active_filter(m_fileFilter)
     , m_permissionManager(new PermissionManager()) {}
 
 UserProfileBackupWorker::~UserProfileBackupWorker() {
@@ -228,13 +228,13 @@ UserProfileBackupWorker::~UserProfileBackupWorker() {
         ThreadCustody::joinOrFailInDestructor(*this, kTimeoutThreadShutdownMs);
     }
     delete m_fileFilter;
-    delete m_appDataFilter;
+    delete m_app_data_filter;
     delete m_permissionManager;
 }
 
 void UserProfileBackupWorker::applySmartFilterRules(const SmartFilter& smartFilter) {
     m_fileFilter->setRules(smartFilter);
-    m_appDataFilter->setRules(smartFilter.forApplicationData());
+    m_app_data_filter->setRules(smartFilter.forApplicationData());
     // An exclude pattern that fails to compile is dropped, so files the user meant
     // to exclude WILL be backed up (fail-open). Surface it rather than silently
     // backing up what they asked to skip (B8-23).
@@ -287,30 +287,30 @@ void UserProfileBackupWorker::startBackup(const BackupManifest& manifest,
     m_manifest = manifest;
     m_users = users;
     m_destinationPath = destinationPath;
-    m_smartFilter = smartFilter;
-    m_permissionMode = options.permission_mode;
+    m_smart_filter = smartFilter;
+    m_permission_mode = options.permission_mode;
     m_codec.compress = options.compress;
     m_codec.compression_level = options.compression_level;
     m_codec.encrypt = options.encrypt;
     m_codec.password = options.password;
     m_verify = options.verify;
-    m_filesVerified = 0;
+    m_files_verified = 0;
     m_manifest.compressed = options.compress;
     m_manifest.encrypted = options.encrypt;
 
     m_cancelled = false;
     m_bytesCopied = 0;
-    m_totalUsersToBackup = 0;
-    m_completedUsers = 0;
-    m_filesCopied = 0;
-    m_filesSkipped = 0;
+    m_total_users_to_backup = 0;
+    m_completed_users = 0;
+    m_files_copied = 0;
+    m_files_skipped = 0;
     m_filesErrored = 0;
-    m_filesElevationSkipped = 0;
-    m_lastProgressFileCount = 0;
-    m_lastProgressByteCount = 0;
+    m_files_elevation_skipped = 0;
+    m_last_progress_file_count = 0;
+    m_last_progress_byte_count = 0;
     m_currentUserProfile.clear();
-    m_currentSourceRoot.clear();
-    m_currentDestRoot.clear();
+    m_current_source_root.clear();
+    m_current_dest_root.clear();
 
     applySmartFilterRules(smartFilter);
 
@@ -352,7 +352,7 @@ void UserProfileBackupWorker::run() {
     // requirement to compare against (an empty total would always pass).
     Q_EMIT logMessage(tr("Calculating total size..."), false);
     m_totalBytesToCopy = calculateTotalSize();
-    Q_EMIT overallProgress(0, m_totalUsersToBackup, 0, m_totalBytesToCopy);
+    Q_EMIT overallProgress(0, m_total_users_to_backup, 0, m_totalBytesToCopy);
     Q_EMIT logMessage(tr("Total estimated size: %1").arg(sak::formatBytes(m_totalBytesToCopy)),
                       false);
 
@@ -395,7 +395,7 @@ void UserProfileBackupWorker::addAppDataFolders() {
             Q_EMIT logMessage(
                 tr("Skipping application data (requires elevation): %1").arg(user.username), true);
             Q_EMIT elevationSkipped(user.profile_path, QString());
-            m_filesElevationSkipped++;
+            m_files_elevation_skipped++;
             continue;
         }
         for (const AppDataSourceInfo& source : m_manifest.app_data_sources) {
@@ -417,7 +417,7 @@ void UserProfileBackupWorker::addAppDataFolder(UserProfile& user, const AppDataS
         return;
     }
     const AppDataMeasure measure =
-        measureAppDataSource(source, user.profile_path, *m_appDataFilter, &m_cancelled);
+        measureAppDataSource(source, user.profile_path, *m_app_data_filter, &m_cancelled);
     if (!measure.exists) {
         return;  // This user does not have that program's data, which is not a failure.
     }
@@ -436,25 +436,25 @@ void UserProfileBackupWorker::addAppDataFolder(UserProfile& user, const AppDataS
 void UserProfileBackupWorker::prepareForFolder(const UserProfile& user,
                                                const FolderSelection& folder) {
     const bool is_app_data = folder.type == FolderType::ApplicationData;
-    m_activeFilter = is_app_data ? m_appDataFilter : m_fileFilter;
-    m_leaveStoredFiles = is_app_data &&
-                         std::ranges::any_of(user.folder_selections, [&folder](const auto& other) {
-                             return other.selected && other.type != FolderType::ApplicationData &&
-                                    backupPathIsWithin(folder.relative_path, other.relative_path);
-                         });
+    m_active_filter = is_app_data ? m_app_data_filter : m_fileFilter;
+    m_leave_stored_files =
+        is_app_data && std::ranges::any_of(user.folder_selections, [&folder](const auto& other) {
+            return other.selected && other.type != FolderType::ApplicationData &&
+                   backupPathIsWithin(folder.relative_path, other.relative_path);
+        });
 }
 
 void UserProfileBackupWorker::warnAboutLargeFolders() {
-    if (!m_smartFilter.enable_folder_size_limit) {
+    if (!m_smart_filter.enable_folder_size_limit) {
         return;
     }
-    const QString limit = formatBytes(m_smartFilter.max_folder_size_bytes);
+    const QString limit = formatBytes(m_smart_filter.max_folder_size_bytes);
     for (const UserProfile& user : m_users) {
         if (!user.is_selected) {
             continue;
         }
         for (const FolderSelection& folder : user.folder_selections) {
-            if (folder.selected && folder.size_bytes > m_smartFilter.max_folder_size_bytes) {
+            if (folder.selected && folder.size_bytes > m_smart_filter.max_folder_size_bytes) {
                 Q_EMIT logMessage(tr("%1 for %2 is about %3, over the %4 you set. It will still "
                                      "be backed up.")
                                       .arg(folder.display_name,
@@ -497,9 +497,9 @@ void UserProfileBackupWorker::backupAllUsers() {
             }
         }
 
-        ++m_completedUsers;
+        ++m_completed_users;
         Q_EMIT overallProgress(
-            m_completedUsers, m_totalUsersToBackup, m_bytesCopied, m_totalBytesToCopy);
+            m_completed_users, m_total_users_to_backup, m_bytesCopied, m_totalBytesToCopy);
     }
 }
 
@@ -515,7 +515,7 @@ void UserProfileBackupWorker::emitBackupSummary() {
     // any hard error OR an elevation-required skip means the backup is incomplete
     // (some selected data was not captured), so it must not read as a clean success
     // (B7-20). Intentional filter skips (m_filesSkipped: caches, *.tmp) do not count.
-    const bool success = (m_filesErrored == 0) && (m_filesElevationSkipped == 0) && manifestSaved;
+    const bool success = (m_filesErrored == 0) && (m_files_elevation_skipped == 0) && manifestSaved;
     const QString headline = success         ? tr("Backup complete!")
                              : manifestSaved ? tr("Backup finished, but not everything was copied.")
                                              : tr("Backup failed: the manifest was not saved.");
@@ -528,9 +528,9 @@ void UserProfileBackupWorker::emitBackupSummary() {
         tr("%1\nFiles copied: %2\nItems skipped (filters and Windows links): %3\n"
            "Skipped (elevation required): %4\nErrors: %5\nTotal size: %6")
             .arg(headline)
-            .arg(m_filesCopied)
-            .arg(m_filesSkipped)
-            .arg(m_filesElevationSkipped)
+            .arg(m_files_copied)
+            .arg(m_files_skipped)
+            .arg(m_files_elevation_skipped)
             .arg(m_filesErrored)
             .arg(sak::formatBytes(static_cast<qint64>(m_bytesCopied)));
 
@@ -538,9 +538,9 @@ void UserProfileBackupWorker::emitBackupSummary() {
     // here as well, each appeared twice, and "=== Backup Complete ===" stood over a failed run.
     if (m_verify) {
         Q_EMIT logMessage(tr("Checked %1 against %2")
-                              .arg(countOf(m_filesVerified, tr("stored file"), tr("stored files")),
-                                   m_filesVerified == 1 ? tr("its original")
-                                                        : tr("their originals")),
+                              .arg(countOf(m_files_verified, tr("stored file"), tr("stored files")),
+                                   m_files_verified == 1 ? tr("its original")
+                                                         : tr("their originals")),
                           false);
     }
     Q_EMIT backupComplete(success, summary, m_manifest);
@@ -566,9 +566,9 @@ bool UserProfileBackupWorker::backupUser(const UserProfile& user, const QString&
     // ancestor directory that is (or becomes) a junction cannot redirect a read out of the profile
     // or a write out of the backup, mirroring the restore worker's destinationParentWithinRoot
     // (R5-P7-36). Fail closed if either root cannot be resolved.
-    m_currentSourceRoot = no_follow::resolvedPath(user.profile_path);
-    m_currentDestRoot = no_follow::resolvedPath(userBackupPath);
-    if (m_currentSourceRoot.isEmpty() || m_currentDestRoot.isEmpty()) {
+    m_current_source_root = no_follow::resolvedPath(user.profile_path);
+    m_current_dest_root = no_follow::resolvedPath(userBackupPath);
+    if (m_current_source_root.isEmpty() || m_current_dest_root.isEmpty()) {
         Q_EMIT logMessage(
             tr("Unable to resolve canonical backup roots for user: %1").arg(user.username), true);
         ++m_filesErrored;
@@ -676,10 +676,10 @@ bool UserProfileBackupWorker::copyDirectory(const QString& sourceDir,
     const QFileInfo sourceDirInfo(sourceDir);
     const QString& currentUserProfile = m_currentUserProfile;
 
-    if (m_activeFilter->shouldExcludeFolder(sourceDirInfo, currentUserProfile)) {
-        const QString reason = m_activeFilter->getExclusionReason(sourceDirInfo);
+    if (m_active_filter->shouldExcludeFolder(sourceDirInfo, currentUserProfile)) {
+        const QString reason = m_active_filter->getExclusionReason(sourceDirInfo);
         Q_EMIT logMessage(tr("Skipping folder: %1 (%2)").arg(sourceDir, reason), false);
-        m_filesSkipped++;
+        m_files_skipped++;
         return true;  // Not an error, just skipped
     }
 
@@ -687,7 +687,7 @@ bool UserProfileBackupWorker::copyDirectory(const QString& sourceDir,
     if (!canReadPath(sourceDir)) {
         Q_EMIT logMessage(tr("Skipping folder (requires elevation): %1").arg(sourceDir), true);
         Q_EMIT elevationSkipped(sourceDir, QString());
-        m_filesElevationSkipped++;
+        m_files_elevation_skipped++;
         return true;
     }
 
@@ -734,7 +734,7 @@ bool UserProfileBackupWorker::skipWindowsCompatibilityLink(const QString& source
                          "not a folder of its own")
                           .arg(sourceItem),
                       false);
-    ++m_filesSkipped;
+    ++m_files_skipped;
     return true;
 }
 
@@ -770,8 +770,8 @@ void UserProfileBackupWorker::copyDirectoryEntry(const QString& sourceItem,
     // reparse check above misses an ANCESTOR directory that is (or became) a junction after it was
     // descended into, which would redirect this read out of the profile or this write out of the
     // backup. Fail closed on any escape (R5-P7-36).
-    if (!parentWithinCanonicalRoot(m_currentSourceRoot, sourceItem) ||
-        !parentWithinCanonicalRoot(m_currentDestRoot, destItem)) {
+    if (!parentWithinCanonicalRoot(m_current_source_root, sourceItem) ||
+        !parentWithinCanonicalRoot(m_current_dest_root, destItem)) {
         Q_EMIT logMessage(
             tr("Refusing entry: path escapes the pinned backup root (reparse point): %1")
                 .arg(sourceItem),
@@ -794,19 +794,19 @@ void UserProfileBackupWorker::copyDirectoryEntry(const QString& sourceItem,
 
 bool UserProfileBackupWorker::fileIsSkipped(const QFileInfo& sourceInfo, qint64 fileSize) {
     // Apply smart filtering
-    if (m_activeFilter->shouldExcludeFile(sourceInfo, m_currentUserProfile)) {
-        const QString reason = m_activeFilter->getExclusionReason(sourceInfo);
+    if (m_active_filter->shouldExcludeFile(sourceInfo, m_currentUserProfile)) {
+        const QString reason = m_active_filter->getExclusionReason(sourceInfo);
         Q_EMIT logMessage(tr("Skipping file: %1 (%2)").arg(sourceInfo.fileName(), reason), false);
-        m_filesSkipped++;
+        m_files_skipped++;
         return true;  // Not an error
     }
 
     // Check size limit
-    if (m_activeFilter->exceedsSizeLimit(fileSize)) {
+    if (m_active_filter->exceedsSizeLimit(fileSize)) {
         Q_EMIT logMessage(tr("Skipping large file: %1 (%2)")
                               .arg(sourceInfo.fileName(), sak::formatBytes(fileSize)),
                           true);
-        m_filesSkipped++;
+        m_files_skipped++;
         return true;
     }
 
@@ -820,7 +820,7 @@ bool UserProfileBackupWorker::fileIsSkipped(const QFileInfo& sourceInfo, qint64 
         Q_EMIT logMessage(tr("Skipping file (requires elevation): %1").arg(sourceInfo.fileName()),
                           true);
         Q_EMIT elevationSkipped(sourcePath, owner);
-        m_filesElevationSkipped++;
+        m_files_elevation_skipped++;
         return true;
     }
     return false;
@@ -838,7 +838,7 @@ bool UserProfileBackupWorker::copyFileWithFiltering(const QString& sourcePath,
         return true;
     }
 
-    if (m_leaveStoredFiles && QFileInfo::exists(destPath)) {
+    if (m_leave_stored_files && QFileInfo::exists(destPath)) {
         return true;
     }
 
@@ -868,7 +868,7 @@ bool UserProfileBackupWorker::copyFileWithFiltering(const QString& sourcePath,
     }
 
     // Update progress
-    m_filesCopied++;
+    m_files_copied++;
     updateProgress(fileSize);
 
     return true;
@@ -898,7 +898,7 @@ bool UserProfileBackupWorker::verifyStoredFile(const QString& sourcePath,
                                                const QString& destPath,
                                                const QByteArray& plainSha256) {
     if (storedFileMatches(sourcePath, destPath, plainSha256, m_codec.password)) {
-        ++m_filesVerified;
+        ++m_files_verified;
         return true;
     }
     // A program still writing to the file gets here too, which is as much a problem for a backup
@@ -959,7 +959,7 @@ bool UserProfileBackupWorker::applyPermissions(const QString& filePath) {
     // asserted - an empty one fails inside the permission manager and is
     // reported.
     Q_ASSERT(m_permissionManager);
-    switch (m_permissionMode) {
+    switch (m_permission_mode) {
     case PermissionMode::StripAll:
         return m_permissionManager->stripPermissions(filePath);
 
@@ -1009,7 +1009,7 @@ bool UserProfileBackupWorker::saveManifest() {
         std::ranges::copy_if(user.folder_selections,
                              std::back_inserter(userData.backed_up_folders),
                              [](const FolderSelection& folder) { return folder.selected; });
-        userData.permissions_mode = m_permissionMode;
+        userData.permissions_mode = m_permission_mode;
         // Digest the user's backed-up payload so restore can detect corruption or
         // tampering of the stored files (B7-13).
         userData.checksum_sha256 =
@@ -1036,21 +1036,21 @@ qint64 UserProfileBackupWorker::accumulateUserFolderSizes(const UserProfile& use
             continue;
         }
         size += folder.size_bytes;
-        m_totalFilesToCopy += folder.file_count;
+        m_total_files_to_copy += folder.file_count;
     }
     return size;
 }
 
 qint64 UserProfileBackupWorker::calculateTotalSize() {
     qint64 totalSize = 0;
-    m_totalFilesToCopy = 0;
-    m_totalUsersToBackup = 0;
+    m_total_files_to_copy = 0;
+    m_total_users_to_backup = 0;
 
     for (const auto& user : m_users) {
         if (!user.is_selected) {
             continue;
         }
-        ++m_totalUsersToBackup;
+        ++m_total_users_to_backup;
         totalSize += accumulateUserFolderSizes(user);
     }
 
@@ -1063,14 +1063,14 @@ void UserProfileBackupWorker::updateProgress(qint64 bytesAdded) {
     Q_ASSERT(bytesAdded >= 0);
     m_bytesCopied += bytesAdded;
 
-    if (m_filesCopied - m_lastProgressFileCount >= kProgressEmitFileInterval ||
-        m_bytesCopied - m_lastProgressByteCount >= kProgressEmitByteInterval) {
+    if (m_files_copied - m_last_progress_file_count >= kProgressEmitFileInterval ||
+        m_bytesCopied - m_last_progress_byte_count >= kProgressEmitByteInterval) {
         Q_EMIT overallProgress(
-            m_completedUsers, m_totalUsersToBackup, m_bytesCopied, m_totalBytesToCopy);
-        Q_EMIT fileProgress(m_filesCopied, m_totalFilesToCopy);
+            m_completed_users, m_total_users_to_backup, m_bytesCopied, m_totalBytesToCopy);
+        Q_EMIT fileProgress(m_files_copied, m_total_files_to_copy);
 
-        m_lastProgressFileCount = m_filesCopied;
-        m_lastProgressByteCount = m_bytesCopied;
+        m_last_progress_file_count = m_files_copied;
+        m_last_progress_byte_count = m_bytesCopied;
     }
 }
 

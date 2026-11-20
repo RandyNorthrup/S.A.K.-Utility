@@ -78,6 +78,10 @@ public:
     /// install/uninstall. Any tool on none of the classifier lists is confirmed as well (see
     /// planWin32McpCall), so this list is the named subset, not the whole gate.
     [[nodiscard]] static bool isWin32InputTool(const QString& tool_name);
+    /// Tools that drive the browser through the bridge (browser_* except browser_extension_*).
+    /// They all run in one server process, the browser host, because the browser session --
+    /// held tabs and element refs -- lives there; see populateWin32Plan.
+    [[nodiscard]] static bool isWin32BrowserBridgeTool(const QString& tool_name);
     /// Builds the MCP child environment for @p security_profile. Fails CLOSED (empty
     /// environment, error_message set) on an unrecognized profile, on a provider manifest whose
     /// "environment" is not an object of strings, and on any manifest entry that would redirect

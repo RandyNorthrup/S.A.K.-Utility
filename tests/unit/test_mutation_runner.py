@@ -29,6 +29,9 @@ RUNNER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RUNNER)
 
 PROCESS_TERMINATE_ACCESS = 0x0001
+# setUp replaces the freshness proof (no executables exist under the temporary tree); the tests
+# of the proof itself call the real one.
+REAL_REQUIRE_FRESH = RUNNER._require_fresh
 PROBE_EXIT_WAIT_MS = 5000
 
 
@@ -46,6 +49,7 @@ class MutationRunnerTests(unittest.TestCase):
             "COMMAND_SEQUENCE": 0,
             "UNCONFIRMED_CHILD_PID": None,
             "RUN_MANIFEST": None,
+            "_require_fresh": lambda *_args: None,
         }.items():
             replacement = patch.object(RUNNER, name, value)
             replacement.start()
@@ -304,6 +308,36 @@ class MutationRunnerTests(unittest.TestCase):
                 RUNNER._recover()
         self.assertEqual(self.source.read_bytes(), before)
         self.assertTrue(RUNNER.SENTINEL_PATH.exists())
+
+    def test_denied_query_of_a_job_verified_command_pid_is_a_foreign_process(self):
+        # A standard-user run on a shared machine: the PID a finished, job-verified command had is
+        # now another account's process, which this token cannot open. Not ours; recovery goes on.
+        self.arm_mutated_fixture()
+        self.update_manifest(lambda manifest: manifest.update(commands=[
+            {"state": "quiescent", "pid": 12345, "created": 1, "active_processes": 0}]))
+        real_open = RUNNER.KERNEL.OpenProcess
+
+        def open_process(access, inherit, pid):
+            if pid == 12345:
+                ctypes.set_last_error(RUNNER.ERROR_ACCESS_DENIED)
+                return None
+            return real_open(access, inherit, pid)
+
+        with patch.object(RUNNER.KERNEL, "OpenProcess", side_effect=open_process):
+            self.assertIsNone(RUNNER._process_identity(12345, denied_is_foreign=True))
+            with self.assertRaises(RUNNER.HarnessError):
+                RUNNER._process_identity(12345)
+
+        def identity(pid, denied_is_foreign=False):
+            if pid != 12345:
+                return {"pid": pid, "created": 1, "running": False}
+            if denied_is_foreign:
+                return None
+            raise RUNNER.HarnessError("OpenProcess(12345) failed (Windows error 5)")
+
+        with patch.object(RUNNER, "_process_identity", side_effect=identity):
+            self.assertEqual(RUNNER._recover(), 0)
+        self.assert_restored()
 
     def assert_uncertain_command_refused(self, state):
         self.arm_mutated_fixture()
@@ -720,6 +754,141 @@ class MutationRunnerTests(unittest.TestCase):
             "int probe() {\n    return 1;\n}\n", "return 1;\r\n}", "return 0;\r\n}")
         self.assertEqual(find, "return 1;\n}")
         self.assertEqual(replacement, "return 0;\n}")
+
+    def run_sweep(self, builds, tests):
+        path = self.catalog()
+        report = self.root / "sweep" / "report.json"
+        calls = []
+
+        def record_test(*args, **kwargs):
+            calls.append(kwargs.get("sweep"))
+            outcome = tests.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with patch.object(sys, "argv", ["runner", str(path), "--sweep-report", str(report)]), \
+                patch.object(RUNNER, "_build", side_effect=builds), \
+                patch.object(RUNNER, "_test_passes", side_effect=record_test):
+            code = RUNNER.main()
+        return code, json.loads(report.read_text(encoding="utf-8")), calls
+
+    def test_sweep_records_a_noncompiling_mutant_as_stillborn(self):
+        code, report, _ = self.run_sweep([True, False, True], [True])
+        self.assertEqual(code, 0)
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["results"], [{"id": "wrong-result", "verdict": "STILLBORN"}])
+        self.assert_restored()
+
+    def test_sweep_survivor_is_a_result_not_a_failure(self):
+        code, report, calls = self.run_sweep([True, True, True], [True, True])
+        self.assertEqual(code, 0)
+        self.assertEqual(report["results"], [{"id": "wrong-result", "verdict": "SURVIVED"}])
+        self.assertEqual(calls, [None, True], "only the mutant's run uses sweep verdicts")
+        self.assert_restored()
+
+    def test_sweep_still_refuses_a_failing_baseline(self):
+        path = self.catalog()
+        report = self.root / "sweep" / "report.json"
+        with patch.object(sys, "argv", ["runner", str(path), "--sweep-report", str(report)]), \
+                patch.object(RUNNER, "_build", side_effect=[True, True]), \
+                patch.object(RUNNER, "_test_passes", side_effect=[False]):
+            self.assertEqual(RUNNER.main(), 2)
+        self.assertFalse(report.exists())
+        self.assert_restored()
+
+    def test_sweep_infrastructure_error_keeps_the_partial_report_incomplete(self):
+        path = self.catalog()
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        second = dict(catalog["mutants"][0], id="second", find="int probe", replace="long probe")
+        catalog["mutants"].append(second)
+        path.write_text(json.dumps(catalog), encoding="utf-8")
+        report = self.root / "sweep" / "report.json"
+        with patch.object(sys, "argv", ["runner", str(path), "--sweep-report", str(report)]), \
+                patch.object(RUNNER, "_build", side_effect=[True, True, True, True]), \
+                patch.object(RUNNER, "_test_passes",
+                             side_effect=[True, False, RUNNER.HarnessError("ctest vanished")]):
+            with self.assertRaisesRegex(RUNNER.HarnessError, "ctest vanished"):
+                RUNNER.main()
+        partial = json.loads(report.read_text(encoding="utf-8"))
+        self.assertFalse(partial["complete"])
+        self.assertEqual(partial["results"], [{"id": "wrong-result", "verdict": "KILLED"}])
+        self.assert_restored()
+
+    def test_sweep_counts_a_crash_as_killed_where_a_catalog_run_calls_it_infrastructure(self):
+        def crashed_run(cmd, _timeout, _log_path):
+            report = Path(cmd[cmd.index("--output-junit") + 1])
+            report.write_text('<testsuite><testcase name="probe" status="fail">'
+                              '<failure message="SEGFAULT"/></testcase></testsuite>',
+                              encoding="utf-8")
+            return 8
+
+        with patch.object(RUNNER, "_run", side_effect=crashed_run):
+            self.assertFalse(RUNNER._test_passes("build", "Release", "^probe$", sweep=True))
+            with self.assertRaisesRegex(RUNNER.HarnessError, "infrastructure failure"):
+                RUNNER._test_passes("build", "Release", "^probe$")
+
+    def fresh_exe(self, relative, age_ns=0):
+        path = self.root / "build" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"MZ")
+        stamp = time.time_ns() - age_ns
+        os.utime(path, ns=(stamp, stamp))
+        return path
+
+    def test_fresh_build_is_accepted(self):
+        since = time.time_ns() - 10_000_000_000
+        self.fresh_exe("tests/RelWithDebInfo/test_a.exe")
+        self.fresh_exe("tests/RelWithDebInfo/test_b.exe")
+        REAL_REQUIRE_FRESH("build", "RelWithDebInfo", ["test_a", "test_b"], since)
+
+    def test_executable_older_than_the_mutant_stops_the_run(self):
+        self.fresh_exe("tests/RelWithDebInfo/test_a.exe", age_ns=60_000_000_000)
+        with self.assertRaisesRegex(RUNNER.HarnessError, "older than the mutant"):
+            REAL_REQUIRE_FRESH("build", "RelWithDebInfo", "test_a", time.time_ns() - 1_000_000_000)
+
+    def test_missing_executable_stops_the_run(self):
+        with self.assertRaisesRegex(RUNNER.HarnessError, "Cannot find test_a.exe"):
+            REAL_REQUIRE_FRESH("build", "RelWithDebInfo", "test_a", time.time_ns())
+
+    def test_another_configurations_copy_is_not_the_evidence(self):
+        since = time.time_ns() - 10_000_000_000
+        self.fresh_exe("Release/test_a.exe", age_ns=60_000_000_000)
+        self.fresh_exe("tests/RelWithDebInfo/test_a.exe")
+        REAL_REQUIRE_FRESH("build", "RelWithDebInfo", "test_a", since)
+        self.fresh_exe("tests/RelWithDebInfo/test_a.exe", age_ns=60_000_000_000)
+        with self.assertRaisesRegex(RUNNER.HarnessError, "older than the mutant"):
+            REAL_REQUIRE_FRESH("build", "RelWithDebInfo", "test_a", since)
+
+    def test_the_copy_beside_the_program_is_the_evidence(self):
+        # An older layout's copy under tests/ is not what CTest runs once the test sits beside the
+        # program; a stale one there must neither pass nor stop a fresh build.
+        since = time.time_ns() - 10_000_000_000
+        self.fresh_exe("tests/RelWithDebInfo/test_a.exe", age_ns=60_000_000_000)
+        self.fresh_exe("RelWithDebInfo/test_a.exe")
+        REAL_REQUIRE_FRESH("build", "RelWithDebInfo", "test_a", since)
+        self.fresh_exe("RelWithDebInfo/test_a.exe", age_ns=60_000_000_000)
+        self.fresh_exe("tests/RelWithDebInfo/test_a.exe")
+        with self.assertRaisesRegex(RUNNER.HarnessError, "older than the mutant"):
+            REAL_REQUIRE_FRESH("build", "RelWithDebInfo", "test_a", since)
+
+    def test_every_compiled_mutant_is_proven_fresh_before_its_tests(self):
+        fresh = []
+        with patch.object(RUNNER, "_require_fresh",
+                          side_effect=lambda *args: fresh.append(args)):
+            self.run_catalog([True, True, True], [True, False])
+        self.assertEqual(len(fresh), 1, "the mutant's build, not the baseline or the restore")
+        self.assertEqual(fresh[0][:3], ("build", "Release", "probe"))
+        self.assertIsInstance(fresh[0][3], int)
+
+    def test_test_target_list_builds_every_target(self):
+        commands = []
+        with patch.object(RUNNER, "_run", side_effect=lambda cmd, *_: commands.append(cmd) or 0), \
+                patch.object(RUNNER, "_next_log_path", return_value=self.root / "build.log"):
+            self.assertTrue(RUNNER._build("build", "Release", ["test_a", "test_b"]))
+        self.assertEqual(commands[0][-3:], ["--target", "test_a", "test_b"])
+        with self.assertRaisesRegex(RUNNER.HarnessError, "target name"):
+            RUNNER._build("build", "Release", ["test_a; rm"])
 
     def test_noncompiling_mutant_is_error_not_coverage(self):
         with self.assertRaisesRegex(RUNNER.HarnessError, "did not compile"):

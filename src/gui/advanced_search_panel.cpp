@@ -7,13 +7,17 @@
 #include "sak/advanced_search_panel.h"
 
 #include "sak/advanced_search_controller.h"
+#include "sak/app_paths.h"
+#include "sak/button_label_layout.h"
 #include "sak/detachable_log_window.h"
 #include "sak/layout_constants.h"
+#include "sak/location_picker.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/multi_select_menu.h"
+#include "sak/panel_chrome.h"
 #include "sak/process_runner.h"
 #include "sak/regex_pattern_library.h"
-#include "sak/storage_inventory_worker.h"
 #include "sak/style_constants.h"
 #include "sak/view_empty_state.h"
 #include "sak/widget_helpers.h"
@@ -21,17 +25,14 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QFormLayout>
 #include <QFrame>
-#include <QFutureWatcher>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -40,9 +41,7 @@
 #include <QScrollArea>
 #include <QSet>
 #include <QShowEvent>
-#include <QSignalBlocker>
 #include <QSpinBox>
-#include <QtConcurrent>
 #include <QTextBlock>
 #include <QTextBlockFormat>
 #include <QTextCursor>
@@ -50,7 +49,6 @@
 #include <QTextEdit>
 #include <QTextStream>
 #include <QTreeWidget>
-#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -144,8 +142,8 @@ constexpr int kPreviewHeaderLines = 4;
 
 /// A wrapped preview line goes on under its text, not under its ">>>" and number: the gutter is
 /// each numbered line's hanging indent (review 5, Z21).
-void hangWrappedPreviewLines(QTextEdit* preview) {
-    QTextDocument* doc = preview->document();
+void hangWrappedPreviewLines(const QTextEdit* preview) {
+    const QTextDocument* doc = preview->document();
     const QTextBlock first = doc->findBlockByNumber(kPreviewHeaderLines);
     if (!first.isValid()) {
         return;
@@ -232,8 +230,11 @@ SearchBarRow2Ui buildSearchBarRow2(AdvancedSearchPanel* panel,
     setAccessible(ui.context_lines_combo, QObject::tr("Context lines"));
     row->addWidget(ui.context_lines_combo);
 
-    ui.regex_patterns_button = new QPushButton(QObject::tr("Regex Patterns \u25BE"), panel);
+    ui.regex_patterns_button = new QPushButton(QObject::tr("Regex Patterns"), panel);
     ui.regex_patterns_button->setStyleSheet(ui::kSecondaryButtonStyle);
+    // It opens its pattern menu itself, so it takes the menu chevron the layout draws for a
+    // menu button (the one outlined chevron, not a filled triangle in its text).
+    ui.regex_patterns_button->setProperty(ui::kOpensMenuProperty, true);
     ui.regex_patterns_button->setToolTip(QObject::tr("Select built-in or custom regex patterns"));
     setAccessible(ui.regex_patterns_button,
                   QObject::tr("Regex Patterns"),
@@ -439,7 +440,7 @@ QVector<FileSortEntry> buildSortedFileEntries(
 }
 
 void populateSortedResultsTree(QTreeWidget* tree,
-                               QWidget* icon_source,
+                               const QWidget* icon_source,
                                const QVector<FileSortEntry>& sorted_files) {
     tree->setUpdatesEnabled(false);
     for (const auto& entry : sorted_files) {
@@ -602,6 +603,21 @@ void populateMetadataTree(QTreeWidget* tree, const QMap<QString, QString>& metad
     }
 }
 
+/// The shell's Properties dialog for @p file_path. W-D9: the working directory is named, never
+/// this process's of the moment (data\webwd while a page's QtWebEngine objects are made, W-D7).
+void showShellProperties(const QString& file_path) {
+    const QString native = QDir::toNativeSeparators(file_path);
+    const QString directory = QDir::toNativeSeparators(sak::app_paths::childWorkingDirectory());
+    SHELLEXECUTEINFOW sei = {};
+    sei.cbSize = sizeof(SHELLEXECUTEINFOW);
+    sei.fMask = SEE_MASK_INVOKEIDLIST;
+    sei.lpVerb = L"properties";
+    sei.lpFile = reinterpret_cast<LPCWSTR>(native.utf16());
+    sei.lpDirectory = reinterpret_cast<LPCWSTR>(directory.utf16());
+    sei.nShow = SW_SHOW;
+    ShellExecuteExW(&sei);
+}
+
 }  // namespace
 
 // -- Construction / Destruction ----------------------------------------------
@@ -672,7 +688,7 @@ void AdvancedSearchPanel::setupUi() {
 
     createSearchBar(main_layout);
     createThreePanelSplitter(main_layout);
-    createStatusBar(main_layout);
+    createFooterActions();
     createRegexPatternMenu();
 }
 
@@ -680,6 +696,9 @@ void AdvancedSearchPanel::createSearchBar(QVBoxLayout* layout) {
     Q_ASSERT(m_controller);
     auto* search_group = new QGroupBox(tr("Search"), this);
     auto* search_layout = new QVBoxLayout(search_group);
+    // The theme pads a group box (UI standard section 2).
+    search_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     search_layout->setSpacing(ui::kSpacingSmall);
 
     createSearchTargetRow(search_layout);
@@ -729,88 +748,35 @@ void AdvancedSearchPanel::createSearchBar(QVBoxLayout* layout) {
 
     layout->addWidget(search_group);
 
-    populateSearchTargets(FileManagementFileSystemBridge::mountedTargets());
+    // The first list, read now as the target list was; the tree is built from it once it exists.
+    m_location->reloadFastTargets();
 
     connectSearchBarSignals();
 }
 
 void AdvancedSearchPanel::createSearchTargetRow(QVBoxLayout* search_layout) {
-    auto* target_row = new QHBoxLayout();
-    target_row->setSpacing(ui::kSpacingSmall);
-    m_target_combo = new QComboBox(this);
-    m_target_combo->setAccessibleName(tr("Advanced search filesystem target"));
-    m_target_combo->setToolTip(tr("Choose a mounted volume or supported raw/image file system"));
-    target_row->addWidget(m_target_combo, 1);
-
-    m_target_refresh_button = new QPushButton(tr("Refresh"), this);
-    m_target_refresh_button->setAccessibleName(tr("Refresh mounted search targets"));
-    m_target_refresh_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    target_row->addWidget(m_target_refresh_button);
-
-    m_target_scan_button = new QPushButton(tr("Scan Disks"), this);
-    m_target_scan_button->setAccessibleName(tr("Scan Disks"));
-    m_target_scan_button->setAccessibleDescription(tr("Scan disk and partition search targets"));
-    m_target_scan_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    target_row->addWidget(m_target_scan_button);
-
-    m_target_manual_button = new QPushButton(tr("Add Raw/Image"), this);
-    m_target_manual_button->setAccessibleName(tr("Add Raw/Image"));
-    m_target_manual_button->setAccessibleDescription(tr("Add raw or image search target"));
-    m_target_manual_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    target_row->addWidget(m_target_manual_button);
-    search_layout->addLayout(target_row);
+    // One row: the folder or target to search, its list (with Scan disks and Add raw disk or
+    // image at the top) and Browse (sak::LocationPicker).
+    m_location = new LocationPicker(this);
+    m_location->setAccessibleNames(tr("Advanced search filesystem target"),
+                                   tr("The folder to search, or a mounted volume or supported "
+                                      "raw/image file system"));
+    m_location->setBrowseCaption(tr("Select Folder to Search"));
+    search_layout->addWidget(m_location);
 }
 
 void AdvancedSearchPanel::connectSearchBarSignals() {
     // Connect search actions
     connect(m_search_button, &QPushButton::clicked, this, &AdvancedSearchPanel::onSearchClicked);
     connect(m_stop_button, &QPushButton::clicked, this, &AdvancedSearchPanel::onStopClicked);
-    connect(m_regex_patterns_button,
-            &QPushButton::clicked,
-            this,
-            &AdvancedSearchPanel::onRegexPatternsClicked);
-    connect(m_target_combo, &QComboBox::currentIndexChanged, this, [this](int) {
-        populateFileExplorerRoot();
+    // The Regex Patterns button opens its menu through sak::MultiSelectMenu
+    // (createRegexPatternMenu).
+    connect(m_location, &LocationPicker::locationChanged, this, [this] {
+        if (m_file_explorer != nullptr) {
+            populateFileExplorerRoot();
+        }
     });
-    connect(m_target_refresh_button, &QPushButton::clicked, this, [this]() {
-        populateSearchTargets(FileManagementFileSystemBridge::mountedTargets());
-        Q_EMIT statusMessage(tr("Mounted search targets refreshed"), sak::kTimerStatusMessageMs);
-    });
-    connect(m_target_scan_button, &QPushButton::clicked, this, [this]() {
-        // Run the (potentially multi-second) disk/partition enumeration off the GUI thread so
-        // the panel does not freeze. Disable only the scan button (re-entrancy guard) rather
-        // than the whole panel; the heap watcher is parented to this and self-deletes on
-        // finish, so it is lifetime-safe if the panel closes mid-scan. scanCurrentSystem is a
-        // bounded system enumeration with no cooperative-cancel hook, so this closes the
-        // GUI-thread freeze (there is no long carve to abort).
-        Q_EMIT statusMessage(tr("Scanning disk and partition search targets..."), 0);
-        m_target_scan_button->setEnabled(false);
-        auto* watcher = new QFutureWatcher<PartitionInventory>(this);
-        connect(watcher, &QFutureWatcher<PartitionInventory>::finished, this, [this, watcher]() {
-            const auto inventory = watcher->result();
-            watcher->deleteLater();
-            m_target_scan_button->setEnabled(true);
-            populateSearchTargets(FileManagementFileSystemBridge::targetsFromInventory(inventory));
-            if (inventory.hasPartitionEnumerationFailure() || !inventory.warnings.isEmpty()) {
-                // Enumeration was not faithful (a disk's partitions failed to enumerate, or the
-                // scan recorded warnings), so the target list is incomplete. Report it as such
-                // instead of a clean "scanned" that hides the missing volumes.
-                Q_EMIT statusMessage(
-                    tr("Search targets scanned with warnings; some disks may be missing"),
-                    sak::kTimerStatusDefaultMs);
-            } else {
-                Q_EMIT statusMessage(tr("Search targets scanned"), sak::kTimerStatusDefaultMs);
-            }
-        });
-        watcher->setFuture(
-            QtConcurrent::run([]() { return StorageInventoryWorker::scanCurrentSystem(); }));
-    });
-    connect(m_target_manual_button,
-            &QPushButton::clicked,
-            this,
-            &AdvancedSearchPanel::addManualSearchTarget,
-            Qt::QueuedConnection);
-
+    connect(m_location, &LocationPicker::statusMessage, this, &AdvancedSearchPanel::statusMessage);
     // Enter key triggers search
     connect(m_search_combo->lineEdit(),
             &QLineEdit::returnPressed,
@@ -844,11 +810,16 @@ void AdvancedSearchPanel::createFileExplorer() {
         sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     container_layout->setSpacing(ui::kSpacingTight);
 
+    // Each pane's header row is one row height, so the three boxes start on one line (UI
+    // standard, side-by-side panes): this one held a label alone and its tree stood 15 px higher.
+    auto* header_row = new QHBoxLayout();
+    header_row->addStrut(ui::kUiFieldHeight);
     auto* header_label = new QLabel(tr("File Explorer:"), container);
     QFont header_font = header_label->font();
     header_font.setBold(true);
     header_label->setFont(header_font);
-    container_layout->addWidget(header_label);
+    header_row->addWidget(header_label);
+    container_layout->addLayout(header_row);
 
     m_file_explorer = new QTreeWidget(container);
     m_file_explorer->setHeaderHidden(true);
@@ -885,15 +856,12 @@ void AdvancedSearchPanel::createResultsTree() {
 
     // Header with sort combo
     auto* header_row = new QHBoxLayout();
+    header_row->addStrut(ui::kUiFieldHeight);  // one row height, as every pane's header row
     auto* header_label = new QLabel(tr("Search Results:"), container);
     QFont header_font = header_label->font();
     header_font.setBold(true);
     header_label->setFont(header_font);
     header_row->addWidget(header_label);
-
-    m_results_count_label = new QLabel(container);
-    m_results_count_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
-    header_row->addWidget(m_results_count_label);
 
     header_row->addStretch();
 
@@ -954,8 +922,9 @@ void AdvancedSearchPanel::createPreviewPane() {
         sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     container_layout->setSpacing(ui::kSpacingTight);
 
-    // Header with match navigation
+    // Header with match navigation, one row height as every pane's header row.
     auto* header_row = new QHBoxLayout();
+    header_row->addStrut(ui::kUiFieldHeight);
 
     m_preview_header_label = new QLabel(tr("Preview:"), container);
     QFont header_font = m_preview_header_label->font();
@@ -965,7 +934,10 @@ void AdvancedSearchPanel::createPreviewPane() {
 
     header_row->addStretch();
 
-    m_prev_match_button = new QPushButton(QStringLiteral("\u25C4"), container);
+    // The outlined chevrons every selector uses, not filled triangles in the text.
+    m_prev_match_button = new QPushButton(container);
+    m_prev_match_button->setIcon(ui::selectorChevronLeftToolButtonIcon());
+    m_prev_match_button->setIconSize(QSize(ui::kUiIconCompact, ui::kUiIconCompact));
     m_prev_match_button->setFixedSize(kMatchNavButtonSize, kMatchNavButtonSize);
     m_prev_match_button->setToolTip(tr("Previous match"));
     m_prev_match_button->setEnabled(false);
@@ -974,11 +946,16 @@ void AdvancedSearchPanel::createPreviewPane() {
     header_row->addWidget(m_prev_match_button);
 
     m_match_counter_label = new QLabel(container);
+    m_match_counter_label->setObjectName(QStringLiteral("advancedSearchMatchCounter"));
+    // The "2/7" between the arrows is part of the match navigator, the one count a panel keeps.
+    m_match_counter_label->setProperty(sak::kCountInControlProperty, true);
     m_match_counter_label->setMinimumWidth(kMatchCounterMinWidth);
     m_match_counter_label->setAlignment(Qt::AlignCenter);
     header_row->addWidget(m_match_counter_label);
 
-    m_next_match_button = new QPushButton(QStringLiteral("\u25BA"), container);  // >
+    m_next_match_button = new QPushButton(container);
+    m_next_match_button->setIcon(ui::selectorChevronRightToolButtonIcon());
+    m_next_match_button->setIconSize(QSize(ui::kUiIconCompact, ui::kUiIconCompact));
     m_next_match_button->setFixedSize(kMatchNavButtonSize, kMatchNavButtonSize);
     m_next_match_button->setToolTip(tr("Next match"));
     m_next_match_button->setEnabled(false);
@@ -1005,31 +982,28 @@ void AdvancedSearchPanel::createPreviewPane() {
     connect(m_next_match_button, &QPushButton::clicked, this, &AdvancedSearchPanel::onNextMatch);
 }
 
-void AdvancedSearchPanel::createStatusBar(QVBoxLayout* layout) {
-    Q_ASSERT(layout);
-    auto* status_row = new QHBoxLayout();
-    status_row->setContentsMargins(
-        sak::ui::kMarginNone, sak::ui::kSpacingTight, sak::ui::kMarginNone, sak::ui::kMarginNone);
-
+void AdvancedSearchPanel::createFooterActions() {
+    // Settings sits in the page's Log footer row, not in a row of its own under the results.
     m_preferences_button = new QPushButton(tr("Settings"), this);
+    m_preferences_button->setObjectName(QStringLiteral("advancedSearchSettingsButton"));
     m_preferences_button->setToolTip(tr("Search settings (max results, file sizes, etc.)"));
     m_preferences_button->setAccessibleName(tr("Search settings"));
     m_preferences_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    status_row->addWidget(m_preferences_button);
+    PanelChrome::of(this)->addFooterWidget(m_preferences_button, FooterRole::Action);
     connect(m_preferences_button,
             &QPushButton::clicked,
             this,
             &AdvancedSearchPanel::onPreferencesClicked,
             Qt::QueuedConnection);
-
-    status_row->addStretch();
-
-    layout->addLayout(status_row);
 }
 
 void AdvancedSearchPanel::createRegexPatternMenu() {
     Q_ASSERT(m_controller);
     m_regex_menu = new QMenu(this);
+
+    // Check boxes that stay open while toggled, and the button's "(N)" (owner, 2026-11-20).
+    MultiSelectMenu::attach(m_regex_menu)
+        ->bindButton(m_regex_patterns_button, tr("Regex Patterns"));
 
     const auto* library = m_controller->patternLibrary();
     const auto builtins = library->builtinPatterns();
@@ -1042,7 +1016,6 @@ void AdvancedSearchPanel::createRegexPatternMenu() {
 
         connect(action, &QAction::toggled, this, [this, key = pattern.key](bool checked) {
             m_controller->patternLibrary()->setPatternEnabled(key, checked);
-            updateRegexPatternsButton();
         });
     }
 
@@ -1062,13 +1035,12 @@ void AdvancedSearchPanel::createRegexPatternMenu() {
 
             connect(action, &QAction::toggled, this, [this, key = pattern.key](bool checked) {
                 m_controller->patternLibrary()->setPatternEnabled(key, checked);
-                updateRegexPatternsButton();
             });
         }
     }
 
     m_regex_menu->addSeparator();
-    auto* clear_action = m_regex_menu->addAction(tr("Clear All"));
+    const auto* clear_action = m_regex_menu->addAction(tr("Clear All"));
     connect(clear_action, &QAction::triggered, this, [this]() {
         m_controller->patternLibrary()->clearAll();
         // Refresh menu checkmarks
@@ -1077,90 +1049,13 @@ void AdvancedSearchPanel::createRegexPatternMenu() {
                 action->setChecked(false);
             }
         }
-        updateRegexPatternsButton();
     });
 }
 
 // -- File Explorer Population ------------------------------------------------
 
-void AdvancedSearchPanel::populateSearchTargets(QVector<FileManagementTarget> targets) {
-    m_search_targets = std::move(targets);
-    if (m_target_combo == nullptr) {
-        return;
-    }
-    const QSignalBlocker blocker(m_target_combo);
-    m_target_combo->clear();
-    for (const auto& target : m_search_targets) {
-        m_target_combo->addItem(target.label);
-    }
-    if (!m_search_targets.isEmpty()) {
-        m_target_combo->setCurrentIndex(0);
-    }
-    if (m_file_explorer != nullptr) {
-        populateFileExplorerRoot();
-    }
-}
-
-void AdvancedSearchPanel::addManualSearchTarget() {
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Add Raw or Image Search Target"));
-    dialog.setMinimumWidth(sak::kDialogWidthLarge);
-    auto* layout = new QFormLayout(&dialog);
-
-    auto* path = new QLineEdit(&dialog);
-    path->setAccessibleName(tr("Raw or image search target path"));
-    auto* browse = new QPushButton(tr("Browse"), &dialog);
-    browse->setStyleSheet(ui::kSecondaryButtonStyle);
-    auto* path_row = new QHBoxLayout();
-    path_row->addWidget(path, 1);
-    path_row->addWidget(browse);
-    layout->addRow(tr("Target path:"), path_row);
-
-    auto* fs = new QComboBox(&dialog);
-    fs->addItems({QStringLiteral("ext2"),
-                  QStringLiteral("ext3"),
-                  QStringLiteral("ext4"),
-                  QStringLiteral("HFS+"),
-                  QStringLiteral("HFSX"),
-                  QStringLiteral("APFS"),
-                  QStringLiteral("XFS"),
-                  QStringLiteral("Btrfs")});
-    fs->setAccessibleName(tr("Manual search target file system"));
-    layout->addRow(tr("File system:"), fs);
-
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Add Target"));
-    layout->addRow(buttons);
-    connect(
-        browse,
-        &QPushButton::clicked,
-        &dialog,
-        [this, path]() {
-            const QString file = QFileDialog::getOpenFileName(this,
-                                                              tr("Select Raw or Image Target"));
-            if (!file.isEmpty()) {
-                path->setText(file);
-            }
-        },
-        Qt::QueuedConnection);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-
-    if (dialog.exec() != QDialog::Accepted || path->text().trimmed().isEmpty()) {
-        return;
-    }
-    m_search_targets.append(
-        FileManagementFileSystemBridge::manualTarget(path->text(), fs->currentText()));
-    m_target_combo->addItem(m_search_targets.constLast().label);
-    m_target_combo->setCurrentIndex(static_cast<int>(m_search_targets.size() - 1));
-}
-
 FileManagementTarget AdvancedSearchPanel::currentSearchTarget() const {
-    const int index = (m_target_combo != nullptr) ? m_target_combo->currentIndex() : -1;
-    if (index < 0 || index >= m_search_targets.size()) {
-        return {};
-    }
-    return m_search_targets.at(index);
+    return (m_location != nullptr) ? m_location->currentTarget() : FileManagementTarget{};
 }
 
 void AdvancedSearchPanel::populateFileExplorerRoot() {
@@ -1180,11 +1075,21 @@ void AdvancedSearchPanel::populateFileExplorerRoot() {
         return;
     }
 
+    // A local location is the folder typed or chosen (the target's root when a target was
+    // chosen); another target is its root.
     auto* root_item = new QTreeWidgetItem(m_file_explorer);
-    root_item->setText(0, target.label);
+    const bool chosen_target = QString::compare(m_location->location(),
+                                                LocationPicker::displayText(target),
+                                                Qt::CaseInsensitive) == 0;
+    root_item->setText(0,
+                       (chosen_target || !target.local_file_system)
+                           ? target.label
+                           : QDir::toNativeSeparators(m_location->location()));
     root_item->setData(0,
                        Qt::UserRole,
-                       target.local_file_system ? target.root_path : QStringLiteral("/"));
+                       target.local_file_system
+                           ? QDir::cleanPath(QDir::fromNativeSeparators(m_location->location()))
+                           : QStringLiteral("/"));
     root_item->setData(0, Qt::UserRole + 1, true);
     root_item->setIcon(0,
                        style()->standardIcon(target.local_file_system ? QStyle::SP_DriveHDIcon
@@ -1240,7 +1145,7 @@ void AdvancedSearchPanel::addPlaceholderChild(QTreeWidgetItem* parent_item) {
 
 void AdvancedSearchPanel::removePlaceholderChildren(QTreeWidgetItem* parent_item) {
     for (int i = parent_item->childCount() - 1; i >= 0; --i) {
-        auto* child = parent_item->child(i);
+        const auto* child = parent_item->child(i);
         if (child->text(0) == kPlaceholderText) {
             delete parent_item->takeChild(i);
         }
@@ -1280,13 +1185,6 @@ void AdvancedSearchPanel::onStopClicked() {
     m_controller->cancelSearch();
 }
 
-void AdvancedSearchPanel::onRegexPatternsClicked() {
-    if (m_regex_menu != nullptr) {
-        m_regex_menu->popup(
-            m_regex_patterns_button->mapToGlobal(QPoint(0, m_regex_patterns_button->height())));
-    }
-}
-
 void AdvancedSearchPanel::onPreferencesClicked() {
     Q_ASSERT(m_controller);
     Q_ASSERT(m_context_lines_combo);
@@ -1309,7 +1207,7 @@ SearchConfig AdvancedSearchPanel::buildSearchConfig() const {
     SearchConfig config;
 
     // Get selected directory from file explorer
-    auto* selected_item = m_file_explorer->currentItem();
+    const auto* selected_item = m_file_explorer->currentItem();
     if (selected_item != nullptr) {
         config.root_path = selected_item->data(0, Qt::UserRole).toString();
     }
@@ -1437,15 +1335,15 @@ void AdvancedSearchPanel::onResultsReceived(QVector<sak::SearchMatch> matches) {
 }
 
 void AdvancedSearchPanel::onSearchFinished(int total_matches, int total_files, bool complete) {
-    Q_ASSERT(m_results_count_label);
     setSearchRunning(false);
     Q_EMIT statusMessage(tr("Found %1 matches in %2 files").arg(total_matches).arg(total_files),
                          sak::kTimerStatusDefaultMs);
     // The run is over, whatever it found. (0, 0) is the busy indicator, so a search with no
     // matches left the status bar's bar running beside its message (review 2, N6).
     Q_EMIT progressUpdate(sak::kPercentMax, sak::kPercentMax);
-    m_results_count_label->setText(
-        tr("(%1 matches, %2 files)").arg(total_matches).arg(total_files));
+    // The run's totals are the panel's status, shown in the main window's status bar.
+    PanelChrome::of(this)->setPrimary(
+        tr("%1 matches, %2 files").arg(total_matches).arg(total_files));
     // Lift the loading overlay; the shared empty state shows "No matches found."
     // automatically when the run ends with zero rows in the results tree.
     if (m_results_empty != nullptr) {
@@ -1519,7 +1417,7 @@ void AdvancedSearchPanel::onFileExplorerItemExpanded(QTreeWidgetItem* item) {
 
 void AdvancedSearchPanel::onFileExplorerContextMenu(const QPoint& pos) {
     Q_ASSERT(m_file_explorer);
-    auto* item = m_file_explorer->itemAt(pos);
+    const auto* item = m_file_explorer->itemAt(pos);
     if (item == nullptr) {
         return;
     }
@@ -1531,12 +1429,14 @@ void AdvancedSearchPanel::onFileExplorerContextMenu(const QPoint& pos) {
 
     auto* open_dir_action = menu.addAction(tr("Open in Explorer"));
     open_dir_action->setEnabled(target.local_file_system);
-    connect(open_dir_action, &QAction::triggered, this, [path]() {
-        QDesktopServices::openUrl(
-            QUrl::fromLocalFile(QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath()));
+    connect(open_dir_action, &QAction::triggered, this, [this, path] {
+        const QString folder = QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath();
+        if (auto opened = sak::openLocalPathInShell(folder); !opened) {
+            sak::showOpenFailureLogged(this, opened.error());
+        }
     });
 
-    auto* copy_path_action = menu.addAction(tr("Copy Path"));
+    const auto* copy_path_action = menu.addAction(tr("Copy Path"));
     connect(copy_path_action, &QAction::triggered, this, [path]() {
         QApplication::clipboard()->setText(path);
     });
@@ -1575,13 +1475,15 @@ void AdvancedSearchPanel::onResultItemDoubleClicked(QTreeWidgetItem* item, int /
 
     const QString file_path = item->data(0, Qt::UserRole).toString();
     if (!file_path.isEmpty() && currentSearchTarget().local_file_system) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(file_path));
+        if (auto opened = sak::openLocalPathInShell(file_path); !opened) {
+            sak::showOpenFailureLogged(this, opened.error());
+        }
     }
 }
 
 void AdvancedSearchPanel::onResultContextMenu(const QPoint& pos) {
     Q_ASSERT(m_results_tree);
-    auto* item = m_results_tree->itemAt(pos);
+    const auto* item = m_results_tree->itemAt(pos);
     if (item == nullptr) {
         return;
     }
@@ -1592,8 +1494,10 @@ void AdvancedSearchPanel::onResultContextMenu(const QPoint& pos) {
 
     auto* open_action = menu.addAction(tr("Open File"));
     open_action->setEnabled(currentSearchTarget().local_file_system);
-    connect(open_action, &QAction::triggered, this, [file_path]() {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(file_path));
+    connect(open_action, &QAction::triggered, this, [this, file_path] {
+        if (auto opened = sak::openLocalPathInShell(file_path); !opened) {
+            sak::showOpenFailureLogged(this, opened.error());
+        }
     });
 
     auto* open_dir_action = menu.addAction(tr("Open Directory"));
@@ -1602,24 +1506,22 @@ void AdvancedSearchPanel::onResultContextMenu(const QPoint& pos) {
         open_dir_action,
         &QAction::triggered,
         this,
-        [this, file_path]() {
+        [this, file_path] {
             const QString native = QDir::toNativeSeparators(file_path);
-            // explorer.exe by absolute Windows-directory path (it is NOT in System32): a bare
-            // name is resolved through the CreateProcess search order like any other launch.
-            if (!sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"),
-                                               {QStringLiteral("/select,") + native})) {
+            // Explorer at the user's level, by its absolute Windows-directory path.
+            if (auto opened = sak::openInExplorer({QStringLiteral("/select,") + native}); !opened) {
                 const QString failure =
                     tr("Could not open the selected file's directory in File Explorer.");
                 logMessage(failure);
                 Q_EMIT statusMessage(failure, sak::kTimerStatusDefaultMs);
-                sak::showWarningLogged(this, tr("Open Directory"), failure);
+                sak::showOpenFailureLogged(this, failure + QStringLiteral("\n\n") + opened.error());
             }
         },
         Qt::QueuedConnection);
 
     menu.addSeparator();
 
-    auto* view_meta_action = menu.addAction(tr("View Metadata"));
+    const auto* view_meta_action = menu.addAction(tr("View Metadata"));
     connect(
         view_meta_action,
         &QAction::triggered,
@@ -1630,19 +1532,12 @@ void AdvancedSearchPanel::onResultContextMenu(const QPoint& pos) {
     auto* view_props_action = menu.addAction(tr("View Properties"));
     view_props_action->setEnabled(currentSearchTarget().local_file_system);
     connect(view_props_action, &QAction::triggered, this, [file_path]() {
-        const QString native = QDir::toNativeSeparators(file_path);
-        SHELLEXECUTEINFOW sei = {};
-        sei.cbSize = sizeof(SHELLEXECUTEINFOW);
-        sei.fMask = SEE_MASK_INVOKEIDLIST;
-        sei.lpVerb = L"properties";
-        sei.lpFile = reinterpret_cast<LPCWSTR>(native.utf16());
-        sei.nShow = SW_SHOW;
-        ShellExecuteExW(&sei);
+        showShellProperties(file_path);
     });
 
     menu.addSeparator();
 
-    auto* copy_path_action = menu.addAction(tr("Copy Path"));
+    const auto* copy_path_action = menu.addAction(tr("Copy Path"));
     connect(copy_path_action, &QAction::triggered, this, [file_path]() {
         QApplication::clipboard()->setText(file_path);
     });
@@ -1665,7 +1560,7 @@ void AdvancedSearchPanel::clearResults() {
     m_current_matches.clear();
     m_current_preview_file.clear();
     m_current_match_index = -1;
-    m_results_count_label->clear();
+    PanelChrome::of(this)->clearStatus();
     m_match_counter_label->clear();
     m_preview_header_label->setText(tr("Preview:"));
     m_prev_match_button->setEnabled(false);
@@ -2073,15 +1968,6 @@ void AdvancedSearchPanel::setSearchRunning(bool running) {
 
 void AdvancedSearchPanel::logMessage(const QString& message) {
     Q_EMIT logOutput(message);
-}
-
-void AdvancedSearchPanel::updateRegexPatternsButton() {
-    const int count = m_controller->patternLibrary()->activeCount();
-    if (count > 0) {
-        m_regex_patterns_button->setText(tr("Regex Patterns (%1) \u25BE").arg(count));
-    } else {
-        m_regex_patterns_button->setText(tr("Regex Patterns \u25BE"));
-    }
 }
 
 }  // namespace sak

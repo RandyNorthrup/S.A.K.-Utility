@@ -1,0 +1,405 @@
+{
+ "provider": "openai",
+ "step": "cache-call-2",
+ "capturedAt": "2026-10-04",
+ "billed": true,
+ "request": {
+  "method": "POST",
+  "url": "https://api.openai.com/v1/responses",
+  "headers": {
+   "authorization": "<redacted>",
+   "content-type": "application/json"
+  },
+  "body": {
+   "model": "gpt-5.6-luna",
+   "instructions": "Cache probe for openai.\nProbe rule 1: when a request mentions item 1, answer briefly, name the source of each fact, and never invent a value for field 1 or option 7.\nProbe rule 2: when a request mentions item 2, answer briefly, name the source of each fact, and never invent a value for field 2 or option 14.\nProbe rule 3: when a request mentions item 3, answer briefly, name the source of each fact, and never invent a value for field 3 or option 21.\nProbe rule 4: when a request mentions item 4, answer briefly, name the source of each fact, and never invent a value for field 4 or option 5.\nProbe rule 5: when a request mentions item 5, answer briefly, name the source of each fact, and never invent a value for field 5 or option 12.\nProbe rule 6: when a request mentions item 6, answer briefly, name the source of each fact, and never invent a value for field 6 or option 19.\nProbe rule 7: when a request mentions item 7, answer briefly, name the source of each fact, and never invent a value for field 7 or option 3.\nProbe rule 8: when a request mentions item 8, answer briefly, name the source of each fact, and never invent a value for field 8 or option 10.\nProbe rule 9: when a request mentions item 9, answer briefly, name the source of each fact, and never invent a value for field 9 or option 17.\nProbe rule 10: when a request mentions item 10, answer briefly, name the source of each fact, and never invent a value for field 10 or option 1.\nProbe rule 11: when a request mentions item 11, answer briefly, name the source of each fact, and never invent a value for field 11 or option 8.\nProbe rule 12: when a request mentions item 12, answer briefly, name the source of each fact, and never invent a value for field 12 or option 15.\nProbe rule 13: when a request mentions item 13, answer briefly, name the source of each fact, and never invent a value for field 13 or option 22.\nProbe rule 14: when a request mentions item 14, answer briefly, name the source of each fact, and never invent a value for field 14 or option 6.\nProbe rule 15: when a request mentions item 15, answer briefly, name the source of each fact, and never invent a value for field 15 or option 13.\nProbe rule 16: when a request mentions item 16, answer briefly, name the source of each fact, and never invent a value for field 16 or option 20.\nProbe rule 17: when a request mentions item 17, answer briefly, name the source of each fact, and never invent a value for field 0 or option 4.\nProbe rule 18: when a request mentions item 18, answer briefly, name the source of each fact, and never invent a value for field 1 or option 11.\nProbe rule 19: when a request mentions item 19, answer briefly, name the source of each fact, and never invent a value for field 2 or option 18.\nProbe rule 20: when a request mentions item 20, answer briefly, name the source of each fact, and never invent a value for field 3 or option 2.\nProbe rule 21: when a request mentions item 21, answer briefly, name the source of each fact, and never invent a value for field 4 or option 9.\nProbe rule 22: when a request mentions item 22, answer briefly, name the source of each fact, and never invent a value for field 5 or option 16.\nProbe rule 23: when a request mentions item 23, answer briefly, name the source of each fact, and never invent a value for field 6 or option 0.\nProbe rule 24: when a request mentions item 24, answer briefly, name the source of each fact, and never invent a value for field 7 or option 7.\nProbe rule 25: when a request mentions item 25, answer briefly, name the source of each fact, and never invent a value for field 8 or option 14.\nProbe rule 26: when a request mentions item 26, answer briefly, name the source of each fact, and never invent a value for field 9 or option 21.\nProbe rule 27: when a request mentions item 27, answer briefly, name the source of each fact, and never invent a value for field 10 or option 5.\nProbe rule 28: when a request mentions item 28, answer briefly, name the source of each fact, and never invent a value for field 11 or option 12.\nProbe rule 29: when a request mentions item 29, answer briefly, name the source of each fact, and never invent a value for field 12 or option 19.\nProbe rule 30: when a request mentions item 30, answer briefly, name the source of each fact, and never invent a value for field 13 or option 3.\nProbe rule 31: when a request mentions item 31, answer briefly, name the source of each fact, and never invent a value for field 14 or option 10.\nProbe rule 32: when a request mentions item 32, answer briefly, name the source of each fact, and never invent a value for field 15 or option 17.\nProbe rule 33: when a request mentions item 33, answer briefly, name the source of each fact, and never invent a value for field 16 or option 1.\nProbe rule 34: when a request mentions item 34, answer briefly, name the source of each fact, and never invent a value for field 0 or option 8.\nProbe rule 35: when a request mentions item 35, answer briefly, name the source of each fact, and never invent a value for field 1 or option 15.\nProbe rule 36: when a request mentions item 36, answer briefly, name the source of each fact, and never invent a value for field 2 or option 22.\nProbe rule 37: when a request mentions item 37, answer briefly, name the source of each fact, and never invent a value for field 3 or option 6.\nProbe rule 38: when a request mentions item 38, answer briefly, name the source of each fact, and never invent a value for field 4 or option 13.\nProbe rule 39: when a request mentions item 39, answer briefly, name the source of each fact, and never invent a value for field 5 or option 20.\nProbe rule 40: when a request mentions item 40, answer briefly, name the source of each fact, and never invent a value for field 6 or option 4.\nProbe rule 41: when a request mentions item 41, answer briefly, name the source of each fact, and never invent a value for field 7 or option 11.\nProbe rule 42: when a request mentions item 42, answer briefly, name the source of each fact, and never invent a value for field 8 or option 18.",
+   "input": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "Reply with the single word OK."
+      }
+     ]
+    }
+   ],
+   "stream": true,
+   "store": false,
+   "max_output_tokens": 256,
+   "prompt_cache_key": "m95-cache-openai",
+   "reasoning": {
+    "effort": "low"
+   }
+  }
+ },
+ "response": {
+  "status": 200,
+  "headers": {
+   "access-control-expose-headers": "X-Request-ID, CF-Ray, CF-Ray",
+   "alt-svc": "h3=\":443\"; ma=86400",
+   "cf-cache-status": "DYNAMIC",
+   "cf-ray": "a457b42d99dfaf67-LAX",
+   "connection": "keep-alive",
+   "content-type": "text/event-stream; charset=utf-8",
+   "date": "Sun, 04 Oct 2026 22:43:09 GMT",
+   "openai-organization": "<redacted>",
+   "openai-processing-ms": "220",
+   "openai-project": "<redacted>",
+   "openai-version": "2020-10-01",
+   "server": "cloudflare",
+   "set-cookie": "<redacted>",
+   "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+   "transfer-encoding": "chunked",
+   "x-content-type-options": "nosniff",
+   "x-ratelimit-limit-requests": "500",
+   "x-ratelimit-limit-tokens": "500000",
+   "x-ratelimit-remaining-requests": "499",
+   "x-ratelimit-remaining-tokens": "498280",
+   "x-ratelimit-reset-requests": "120ms",
+   "x-ratelimit-reset-tokens": "206ms",
+   "x-request-id": "req_bbca6cd799f044abb58b6cf1fdc45808"
+  },
+  "events": [
+   {
+    "event": "response.created",
+    "data": {
+     "type": "response.created",
+     "response": {
+      "id": "resp_0b5d572fd3270d62016ac2d67d260c87d0a570bbede3c6e5e8",
+      "object": "response",
+      "created_at": 1791153789,
+      "status": "in_progress",
+      "access_programs": null,
+      "background": false,
+      "completed_at": null,
+      "error": null,
+      "frequency_penalty": 0,
+      "incomplete_details": null,
+      "instructions": "Cache probe for openai.\nProbe rule 1: when a request mentions item 1, answer briefly, name the source of each fact, and never invent a value for field 1 or option 7.\nProbe rule 2: when a request mentions item 2, answer briefly, name the source of each fact, and never invent a value for field 2 or option 14.\nProbe rule 3: when a request mentions item 3, answer briefly, name the source of each fact, and never invent a value for field 3 or option 21.\nProbe rule 4: when a request mentions item 4, answer briefly, name the source of each fact, and never invent a value for field 4 or option 5.\nProbe rule 5: when a request mentions item 5, answer briefly, name the source of each fact, and never invent a value for field 5 or option 12.\nProbe rule 6: when a request mentions item 6, answer briefly, name the source of each fact, and never invent a value for field 6 or option 19.\nProbe rule 7: when a request mentions item 7, answer briefly, name the source of each fact, and never invent a value for field 7 or option 3.\nProbe rule 8: when a request mentions item 8, answer briefly, name the source of each fact, and never invent a value for field 8 or option 10.\nProbe rule 9: when a request mentions item 9, answer briefly, name the source of each fact, and never invent a value for field 9 or option 17.\nProbe rule 10: when a request mentions item 10, answer briefly, name the source of each fact, and never invent a value for field 10 or option 1.\nProbe rule 11: when a request mentions item 11, answer briefly, name the source of each fact, and never invent a value for field 11 or option 8.\nProbe rule 12: when a request mentions item 12, answer briefly, name the source of each fact, and never invent a value for field 12 or option 15.\nProbe rule 13: when a request mentions item 13, answer briefly, name the source of each fact, and never invent a value for field 13 or option 22.\nProbe rule 14: when a request mentions item 14, answer briefly, name the source of each fact, and never invent a value for field 14 or option 6.\nProbe rule 15: when a request mentions item 15, answer briefly, name the source of each fact, and never invent a value for field 15 or option 13.\nProbe rule 16: when a request mentions item 16, answer briefly, name the source of each fact, and never invent a value for field 16 or option 20.\nProbe rule 17: when a request mentions item 17, answer briefly, name the source of each fact, and never invent a value for field 0 or option 4.\nProbe rule 18: when a request mentions item 18, answer briefly, name the source of each fact, and never invent a value for field 1 or option 11.\nProbe rule 19: when a request mentions item 19, answer briefly, name the source of each fact, and never invent a value for field 2 or option 18.\nProbe rule 20: when a request mentions item 20, answer briefly, name the source of each fact, and never invent a value for field 3 or option 2.\nProbe rule 21: when a request mentions item 21, answer briefly, name the source of each fact, and never invent a value for field 4 or option 9.\nProbe rule 22: when a request mentions item 22, answer briefly, name the source of each fact, and never invent a value for field 5 or option 16.\nProbe rule 23: when a request mentions item 23, answer briefly, name the source of each fact, and never invent a value for field 6 or option 0.\nProbe rule 24: when a request mentions item 24, answer briefly, name the source of each fact, and never invent a value for field 7 or option 7.\nProbe rule 25: when a request mentions item 25, answer briefly, name the source of each fact, and never invent a value for field 8 or option 14.\nProbe rule 26: when a request mentions item 26, answer briefly, name the source of each fact, and never invent a value for field 9 or option 21.\nProbe rule 27: when a request mentions item 27, answer briefly, name the source of each fact, and never invent a value for field 10 or option 5.\nProbe rule 28: when a request mentions item 28, answer briefly, name the source of each fact, and never invent a value for field 11 or option 12.\nProbe rule 29: when a request mentions item 29, answer briefly, name the source of each fact, and never invent a value for field 12 or option 19.\nProbe rule 30: when a request mentions item 30, answer briefly, name the source of each fact, and never invent a value for field 13 or option 3.\nProbe rule 31: when a request mentions item 31, answer briefly, name the source of each fact, and never invent a value for field 14 or option 10.\nProbe rule 32: when a request mentions item 32, answer briefly, name the source of each fact, and never invent a value for field 15 or option 17.\nProbe rule 33: when a request mentions item 33, answer briefly, name the source of each fact, and never invent a value for field 16 or option 1.\nProbe rule 34: when a request mentions item 34, answer briefly, name the source of each fact, and never invent a value for field 0 or option 8.\nProbe rule 35: when a request mentions item 35, answer briefly, name the source of each fact, and never invent a value for field 1 or option 15.\nProbe rule 36: when a request mentions item 36, answer briefly, name the source of each fact, and never invent a value for field 2 or option 22.\nProbe rule 37: when a request mentions item 37, answer briefly, name the source of each fact, and never invent a value for field 3 or option 6.\nProbe rule 38: when a request mentions item 38, answer briefly, name the source of each fact, and never invent a value for field 4 or option 13.\nProbe rule 39: when a request mentions item 39, answer briefly, name the source of each fact, and never invent a value for field 5 or option 20.\nProbe rule 40: when a request mentions item 40, answer briefly, name the source of each fact, and never invent a value for field 6 or option 4.\nProbe rule 41: when a request mentions item 41, answer briefly, name the source of each fact, and never invent a value for field 7 or option 11.\nProbe rule 42: when a request mentions item 42, answer briefly, name the source of each fact, and never invent a value for field 8 or option 18.",
+      "max_output_tokens": 256,
+      "max_tool_calls": null,
+      "model": "gpt-5.6-luna",
+      "moderation": null,
+      "output": [],
+      "parallel_tool_calls": true,
+      "presence_penalty": 0,
+      "previous_response_id": null,
+      "prompt_cache_key": "m95-cache-openai",
+      "prompt_cache_retention": "24h",
+      "reasoning": {
+       "context": "all_turns",
+       "effort": "low",
+       "mode": "standard",
+       "summary": null
+      },
+      "safety_identifier": null,
+      "service_tier": "auto",
+      "store": false,
+      "temperature": 1,
+      "text": {
+       "format": {
+        "type": "text"
+       },
+       "verbosity": "medium"
+      },
+      "tool_choice": "auto",
+      "tool_usage": {
+       "image_gen": {
+        "input_tokens": 0,
+        "input_tokens_details": {
+         "image_tokens": 0,
+         "text_tokens": 0
+        },
+        "output_tokens": 0,
+        "output_tokens_details": {
+         "image_tokens": 0,
+         "text_tokens": 0
+        },
+        "total_tokens": 0
+       },
+       "web_search": {
+        "num_requests": 0
+       }
+      },
+      "tools": [],
+      "top_logprobs": 0,
+      "top_p": 0.98,
+      "truncation": "disabled",
+      "usage": null,
+      "user": null,
+      "metadata": {}
+     },
+     "sequence_number": 0
+    }
+   },
+   {
+    "event": "response.in_progress",
+    "data": {
+     "type": "response.in_progress",
+     "response": {
+      "id": "resp_0b5d572fd3270d62016ac2d67d260c87d0a570bbede3c6e5e8",
+      "object": "response",
+      "created_at": 1791153789,
+      "status": "in_progress",
+      "access_programs": null,
+      "background": false,
+      "completed_at": null,
+      "error": null,
+      "frequency_penalty": 0,
+      "incomplete_details": null,
+      "instructions": "Cache probe for openai.\nProbe rule 1: when a request mentions item 1, answer briefly, name the source of each fact, and never invent a value for field 1 or option 7.\nProbe rule 2: when a request mentions item 2, answer briefly, name the source of each fact, and never invent a value for field 2 or option 14.\nProbe rule 3: when a request mentions item 3, answer briefly, name the source of each fact, and never invent a value for field 3 or option 21.\nProbe rule 4: when a request mentions item 4, answer briefly, name the source of each fact, and never invent a value for field 4 or option 5.\nProbe rule 5: when a request mentions item 5, answer briefly, name the source of each fact, and never invent a value for field 5 or option 12.\nProbe rule 6: when a request mentions item 6, answer briefly, name the source of each fact, and never invent a value for field 6 or option 19.\nProbe rule 7: when a request mentions item 7, answer briefly, name the source of each fact, and never invent a value for field 7 or option 3.\nProbe rule 8: when a request mentions item 8, answer briefly, name the source of each fact, and never invent a value for field 8 or option 10.\nProbe rule 9: when a request mentions item 9, answer briefly, name the source of each fact, and never invent a value for field 9 or option 17.\nProbe rule 10: when a request mentions item 10, answer briefly, name the source of each fact, and never invent a value for field 10 or option 1.\nProbe rule 11: when a request mentions item 11, answer briefly, name the source of each fact, and never invent a value for field 11 or option 8.\nProbe rule 12: when a request mentions item 12, answer briefly, name the source of each fact, and never invent a value for field 12 or option 15.\nProbe rule 13: when a request mentions item 13, answer briefly, name the source of each fact, and never invent a value for field 13 or option 22.\nProbe rule 14: when a request mentions item 14, answer briefly, name the source of each fact, and never invent a value for field 14 or option 6.\nProbe rule 15: when a request mentions item 15, answer briefly, name the source of each fact, and never invent a value for field 15 or option 13.\nProbe rule 16: when a request mentions item 16, answer briefly, name the source of each fact, and never invent a value for field 16 or option 20.\nProbe rule 17: when a request mentions item 17, answer briefly, name the source of each fact, and never invent a value for field 0 or option 4.\nProbe rule 18: when a request mentions item 18, answer briefly, name the source of each fact, and never invent a value for field 1 or option 11.\nProbe rule 19: when a request mentions item 19, answer briefly, name the source of each fact, and never invent a value for field 2 or option 18.\nProbe rule 20: when a request mentions item 20, answer briefly, name the source of each fact, and never invent a value for field 3 or option 2.\nProbe rule 21: when a request mentions item 21, answer briefly, name the source of each fact, and never invent a value for field 4 or option 9.\nProbe rule 22: when a request mentions item 22, answer briefly, name the source of each fact, and never invent a value for field 5 or option 16.\nProbe rule 23: when a request mentions item 23, answer briefly, name the source of each fact, and never invent a value for field 6 or option 0.\nProbe rule 24: when a request mentions item 24, answer briefly, name the source of each fact, and never invent a value for field 7 or option 7.\nProbe rule 25: when a request mentions item 25, answer briefly, name the source of each fact, and never invent a value for field 8 or option 14.\nProbe rule 26: when a request mentions item 26, answer briefly, name the source of each fact, and never invent a value for field 9 or option 21.\nProbe rule 27: when a request mentions item 27, answer briefly, name the source of each fact, and never invent a value for field 10 or option 5.\nProbe rule 28: when a request mentions item 28, answer briefly, name the source of each fact, and never invent a value for field 11 or option 12.\nProbe rule 29: when a request mentions item 29, answer briefly, name the source of each fact, and never invent a value for field 12 or option 19.\nProbe rule 30: when a request mentions item 30, answer briefly, name the source of each fact, and never invent a value for field 13 or option 3.\nProbe rule 31: when a request mentions item 31, answer briefly, name the source of each fact, and never invent a value for field 14 or option 10.\nProbe rule 32: when a request mentions item 32, answer briefly, name the source of each fact, and never invent a value for field 15 or option 17.\nProbe rule 33: when a request mentions item 33, answer briefly, name the source of each fact, and never invent a value for field 16 or option 1.\nProbe rule 34: when a request mentions item 34, answer briefly, name the source of each fact, and never invent a value for field 0 or option 8.\nProbe rule 35: when a request mentions item 35, answer briefly, name the source of each fact, and never invent a value for field 1 or option 15.\nProbe rule 36: when a request mentions item 36, answer briefly, name the source of each fact, and never invent a value for field 2 or option 22.\nProbe rule 37: when a request mentions item 37, answer briefly, name the source of each fact, and never invent a value for field 3 or option 6.\nProbe rule 38: when a request mentions item 38, answer briefly, name the source of each fact, and never invent a value for field 4 or option 13.\nProbe rule 39: when a request mentions item 39, answer briefly, name the source of each fact, and never invent a value for field 5 or option 20.\nProbe rule 40: when a request mentions item 40, answer briefly, name the source of each fact, and never invent a value for field 6 or option 4.\nProbe rule 41: when a request mentions item 41, answer briefly, name the source of each fact, and never invent a value for field 7 or option 11.\nProbe rule 42: when a request mentions item 42, answer briefly, name the source of each fact, and never invent a value for field 8 or option 18.",
+      "max_output_tokens": 256,
+      "max_tool_calls": null,
+      "model": "gpt-5.6-luna",
+      "moderation": null,
+      "output": [],
+      "parallel_tool_calls": true,
+      "presence_penalty": 0,
+      "previous_response_id": null,
+      "prompt_cache_key": "m95-cache-openai",
+      "prompt_cache_retention": "24h",
+      "reasoning": {
+       "context": "all_turns",
+       "effort": "low",
+       "mode": "standard",
+       "summary": null
+      },
+      "safety_identifier": null,
+      "service_tier": "auto",
+      "store": false,
+      "temperature": 1,
+      "text": {
+       "format": {
+        "type": "text"
+       },
+       "verbosity": "medium"
+      },
+      "tool_choice": "auto",
+      "tool_usage": {
+       "image_gen": {
+        "input_tokens": 0,
+        "input_tokens_details": {
+         "image_tokens": 0,
+         "text_tokens": 0
+        },
+        "output_tokens": 0,
+        "output_tokens_details": {
+         "image_tokens": 0,
+         "text_tokens": 0
+        },
+        "total_tokens": 0
+       },
+       "web_search": {
+        "num_requests": 0
+       }
+      },
+      "tools": [],
+      "top_logprobs": 0,
+      "top_p": 0.98,
+      "truncation": "disabled",
+      "usage": null,
+      "user": null,
+      "metadata": {}
+     },
+     "sequence_number": 1
+    }
+   },
+   {
+    "event": "response.output_item.added",
+    "data": {
+     "type": "response.output_item.added",
+     "item": {
+      "id": "msg_0b5d572fd3270d62016ac2d67db5c087d0aaffe5e2ead61892",
+      "type": "message",
+      "status": "in_progress",
+      "content": [],
+      "phase": "final_answer",
+      "role": "assistant"
+     },
+     "output_index": 0,
+     "sequence_number": 2
+    }
+   },
+   {
+    "event": "response.content_part.added",
+    "data": {
+     "type": "response.content_part.added",
+     "content_index": 0,
+     "item_id": "msg_0b5d572fd3270d62016ac2d67db5c087d0aaffe5e2ead61892",
+     "output_index": 0,
+     "part": {
+      "type": "output_text",
+      "annotations": [],
+      "logprobs": [],
+      "text": ""
+     },
+     "sequence_number": 3
+    }
+   },
+   {
+    "event": "response.output_text.delta",
+    "data": {
+     "type": "response.output_text.delta",
+     "content_index": 0,
+     "delta": "OK",
+     "item_id": "msg_0b5d572fd3270d62016ac2d67db5c087d0aaffe5e2ead61892",
+     "logprobs": [],
+     "obfuscation": "fbOBaKOpfM1t3M",
+     "output_index": 0,
+     "sequence_number": 4
+    }
+   },
+   {
+    "event": "response.output_text.done",
+    "data": {
+     "type": "response.output_text.done",
+     "content_index": 0,
+     "item_id": "msg_0b5d572fd3270d62016ac2d67db5c087d0aaffe5e2ead61892",
+     "logprobs": [],
+     "output_index": 0,
+     "sequence_number": 5,
+     "text": "OK"
+    }
+   },
+   {
+    "event": "response.content_part.done",
+    "data": {
+     "type": "response.content_part.done",
+     "content_index": 0,
+     "item_id": "msg_0b5d572fd3270d62016ac2d67db5c087d0aaffe5e2ead61892",
+     "output_index": 0,
+     "part": {
+      "type": "output_text",
+      "annotations": [],
+      "logprobs": [],
+      "text": "OK"
+     },
+     "sequence_number": 6
+    }
+   },
+   {
+    "event": "response.output_item.done",
+    "data": {
+     "type": "response.output_item.done",
+     "item": {
+      "id": "msg_0b5d572fd3270d62016ac2d67db5c087d0aaffe5e2ead61892",
+      "type": "message",
+      "status": "completed",
+      "content": [
+       {
+        "type": "output_text",
+        "annotations": [],
+        "logprobs": [],
+        "text": "OK"
+       }
+      ],
+      "phase": "final_answer",
+      "role": "assistant"
+     },
+     "output_index": 0,
+     "sequence_number": 7
+    }
+   },
+   {
+    "event": "response.completed",
+    "data": {
+     "type": "response.completed",
+     "response": {
+      "id": "resp_0b5d572fd3270d62016ac2d67d260c87d0a570bbede3c6e5e8",
+      "object": "response",
+      "created_at": 1791153789,
+      "status": "completed",
+      "access_programs": null,
+      "background": false,
+      "completed_at": 1791153789,
+      "error": null,
+      "frequency_penalty": 0,
+      "incomplete_details": null,
+      "instructions": "Cache probe for openai.\nProbe rule 1: when a request mentions item 1, answer briefly, name the source of each fact, and never invent a value for field 1 or option 7.\nProbe rule 2: when a request mentions item 2, answer briefly, name the source of each fact, and never invent a value for field 2 or option 14.\nProbe rule 3: when a request mentions item 3, answer briefly, name the source of each fact, and never invent a value for field 3 or option 21.\nProbe rule 4: when a request mentions item 4, answer briefly, name the source of each fact, and never invent a value for field 4 or option 5.\nProbe rule 5: when a request mentions item 5, answer briefly, name the source of each fact, and never invent a value for field 5 or option 12.\nProbe rule 6: when a request mentions item 6, answer briefly, name the source of each fact, and never invent a value for field 6 or option 19.\nProbe rule 7: when a request mentions item 7, answer briefly, name the source of each fact, and never invent a value for field 7 or option 3.\nProbe rule 8: when a request mentions item 8, answer briefly, name the source of each fact, and never invent a value for field 8 or option 10.\nProbe rule 9: when a request mentions item 9, answer briefly, name the source of each fact, and never invent a value for field 9 or option 17.\nProbe rule 10: when a request mentions item 10, answer briefly, name the source of each fact, and never invent a value for field 10 or option 1.\nProbe rule 11: when a request mentions item 11, answer briefly, name the source of each fact, and never invent a value for field 11 or option 8.\nProbe rule 12: when a request mentions item 12, answer briefly, name the source of each fact, and never invent a value for field 12 or option 15.\nProbe rule 13: when a request mentions item 13, answer briefly, name the source of each fact, and never invent a value for field 13 or option 22.\nProbe rule 14: when a request mentions item 14, answer briefly, name the source of each fact, and never invent a value for field 14 or option 6.\nProbe rule 15: when a request mentions item 15, answer briefly, name the source of each fact, and never invent a value for field 15 or option 13.\nProbe rule 16: when a request mentions item 16, answer briefly, name the source of each fact, and never invent a value for field 16 or option 20.\nProbe rule 17: when a request mentions item 17, answer briefly, name the source of each fact, and never invent a value for field 0 or option 4.\nProbe rule 18: when a request mentions item 18, answer briefly, name the source of each fact, and never invent a value for field 1 or option 11.\nProbe rule 19: when a request mentions item 19, answer briefly, name the source of each fact, and never invent a value for field 2 or option 18.\nProbe rule 20: when a request mentions item 20, answer briefly, name the source of each fact, and never invent a value for field 3 or option 2.\nProbe rule 21: when a request mentions item 21, answer briefly, name the source of each fact, and never invent a value for field 4 or option 9.\nProbe rule 22: when a request mentions item 22, answer briefly, name the source of each fact, and never invent a value for field 5 or option 16.\nProbe rule 23: when a request mentions item 23, answer briefly, name the source of each fact, and never invent a value for field 6 or option 0.\nProbe rule 24: when a request mentions item 24, answer briefly, name the source of each fact, and never invent a value for field 7 or option 7.\nProbe rule 25: when a request mentions item 25, answer briefly, name the source of each fact, and never invent a value for field 8 or option 14.\nProbe rule 26: when a request mentions item 26, answer briefly, name the source of each fact, and never invent a value for field 9 or option 21.\nProbe rule 27: when a request mentions item 27, answer briefly, name the source of each fact, and never invent a value for field 10 or option 5.\nProbe rule 28: when a request mentions item 28, answer briefly, name the source of each fact, and never invent a value for field 11 or option 12.\nProbe rule 29: when a request mentions item 29, answer briefly, name the source of each fact, and never invent a value for field 12 or option 19.\nProbe rule 30: when a request mentions item 30, answer briefly, name the source of each fact, and never invent a value for field 13 or option 3.\nProbe rule 31: when a request mentions item 31, answer briefly, name the source of each fact, and never invent a value for field 14 or option 10.\nProbe rule 32: when a request mentions item 32, answer briefly, name the source of each fact, and never invent a value for field 15 or option 17.\nProbe rule 33: when a request mentions item 33, answer briefly, name the source of each fact, and never invent a value for field 16 or option 1.\nProbe rule 34: when a request mentions item 34, answer briefly, name the source of each fact, and never invent a value for field 0 or option 8.\nProbe rule 35: when a request mentions item 35, answer briefly, name the source of each fact, and never invent a value for field 1 or option 15.\nProbe rule 36: when a request mentions item 36, answer briefly, name the source of each fact, and never invent a value for field 2 or option 22.\nProbe rule 37: when a request mentions item 37, answer briefly, name the source of each fact, and never invent a value for field 3 or option 6.\nProbe rule 38: when a request mentions item 38, answer briefly, name the source of each fact, and never invent a value for field 4 or option 13.\nProbe rule 39: when a request mentions item 39, answer briefly, name the source of each fact, and never invent a value for field 5 or option 20.\nProbe rule 40: when a request mentions item 40, answer briefly, name the source of each fact, and never invent a value for field 6 or option 4.\nProbe rule 41: when a request mentions item 41, answer briefly, name the source of each fact, and never invent a value for field 7 or option 11.\nProbe rule 42: when a request mentions item 42, answer briefly, name the source of each fact, and never invent a value for field 8 or option 18.",
+      "max_output_tokens": 256,
+      "max_tool_calls": null,
+      "model": "gpt-5.6-luna",
+      "moderation": null,
+      "output": [
+       {
+        "id": "msg_0b5d572fd3270d62016ac2d67db5c087d0aaffe5e2ead61892",
+        "type": "message",
+        "status": "completed",
+        "content": [
+         {
+          "type": "output_text",
+          "annotations": [],
+          "logprobs": [],
+          "text": "OK"
+         }
+        ],
+        "phase": "final_answer",
+        "role": "assistant"
+       }
+      ],
+      "parallel_tool_calls": true,
+      "presence_penalty": 0,
+      "previous_response_id": null,
+      "prompt_cache_key": "m95-cache-openai",
+      "prompt_cache_retention": "24h",
+      "reasoning": {
+       "context": "all_turns",
+       "effort": "low",
+       "mode": "standard",
+       "summary": null
+      },
+      "safety_identifier": null,
+      "service_tier": "default",
+      "store": false,
+      "temperature": 1,
+      "text": {
+       "format": {
+        "type": "text"
+       },
+       "verbosity": "medium"
+      },
+      "tool_choice": "auto",
+      "tool_usage": {
+       "image_gen": {
+        "input_tokens": 0,
+        "input_tokens_details": {
+         "image_tokens": 0,
+         "text_tokens": 0
+        },
+        "output_tokens": 0,
+        "output_tokens_details": {
+         "image_tokens": 0,
+         "text_tokens": 0
+        },
+        "total_tokens": 0
+       },
+       "web_search": {
+        "num_requests": 0
+       }
+      },
+      "tools": [],
+      "top_logprobs": 0,
+      "top_p": 0.98,
+      "truncation": "disabled",
+      "usage": {
+       "input_tokens": 1577,
+       "input_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 1574
+       },
+       "output_tokens": 5,
+       "output_tokens_details": {
+        "reasoning_tokens": 0
+       },
+       "total_tokens": 1582
+      },
+      "user": null,
+      "metadata": {}
+     },
+     "sequence_number": 8
+    }
+   }
+  ]
+ }
+}

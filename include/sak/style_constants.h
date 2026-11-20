@@ -55,8 +55,8 @@ constexpr int kFontSizeSmall = 8;     ///< Sub-labels, fine print
 
 constexpr int kButtonStyleReserveChars = 900;
 constexpr int kToolButtonMenuIndicatorOffsetPx = -4;
-constexpr auto kButtonPaddingDefaultCss = "8px 20px";
-constexpr auto kButtonPaddingCompactCss = "8px 14px";
+constexpr auto kButtonPaddingDefaultCss = "6px 20px";
+constexpr auto kButtonPaddingCompactCss = "6px 14px";
 constexpr auto kButtonPaddingSlimCss = "5px 14px";
 constexpr auto kButtonPaddingNoneCss = "0px";  ///< A button sized to one glyph
 
@@ -66,10 +66,20 @@ constexpr int kUiIconTiny = 12;
 constexpr int kUiIconCompact = 14;
 constexpr int kUiIconSmall = 16;
 constexpr int kUiIconMedium = 20;
+/// Space between a button's icon and its text (button_label_layout.h). Logical pixels: Qt's
+/// high-DPI scaling makes it 10 device pixels at 125% and 12 at 150%. Qt's own label left about 2.
+constexpr int kUiIconTextGap = 8;
+/// Space between an icon-only menu button's icon and its chevron.
+constexpr int kUiIconChevronGap = kSpacingTight;
+/// A button's menu chevron: the outlined selector chevron at the spin boxes' arrow size.
+constexpr int kUiMenuChevronSize = kUiIconTiny;
 constexpr int kUiButtonSizeInline = 28;
 constexpr int kUiButtonSizeMicro = 18;
 constexpr int kUiButtonHeightMini = 30;
-constexpr int kUiButtonHeightDialog = 34;
+constexpr int kUiButtonHeightDialog = 32;  ///< = kUiFieldHeight: every text button
+/// Every single-line field (line edit, combo box, spin, date and time box) and the buttons on its
+/// row (field_height_policy.h): the File Explorer address bar and search box among them.
+constexpr int kUiFieldHeight = 32;
 constexpr int kUiProgressBarHeight = 18;
 constexpr int kUiSeparatorWidth = 1;
 constexpr int kUiWidthNoMinimum = 0;
@@ -86,16 +96,30 @@ constexpr int kUiTabScrollButtonHeight = kUiButtonHeightMini;
 constexpr int kUiTabScrollIconSize = kUiIconCompact;
 constexpr int kUiTabScrollAreaWidth = (kUiTabScrollButtonWidth * 2) + (kUiSelectorButtonMargin * 4);
 constexpr int kUiGroupBoxBorderRadius = kCssRadiusXLargePx;
-constexpr int kUiGroupBoxTitleMarginTop = kMarginMedium;
-constexpr int kUiGroupBoxContentPaddingTop = kMarginMedium;
-constexpr int kUiGroupBoxContentPaddingHorizontal = kSpacingDefault;
-constexpr int kUiGroupBoxContentPaddingBottom = kSpacingDefault;
-constexpr int kUiGroupBoxTitlePaddingHorizontal = kMarginSmall;
+/// The group-box title is a legend notched into the top border (owner, 2026-11-19): the border
+/// line runs through the middle of the title's line, so the space above the border is half the
+/// title's line, measured from the font (windows11_theme.cpp, groupBoxTitleMarginTop).
+/// test_theme_widget_states and test_ui_uniformity check the title centre against the border.
+/// Below the border: the title's lower half and a gap of 7 before the first row.
+constexpr int kUiGroupBoxContentPaddingTop = kMarginLarge;
+/// Sides and bottom, and the title's inset from the box's left edge (clear of the 10 px corner).
+constexpr int kUiGroupBoxContentPaddingHorizontal = kMarginMedium;
+constexpr int kUiGroupBoxContentPaddingBottom = kMarginMedium;
+/// The gap the border leaves on each side of the title's text.
+constexpr int kUiGroupBoxTitlePaddingHorizontal = kSpacingSmall;
 /// Vertical padding of a spin box or date edit: one pixel less than a combo's or line edit's 6,
 /// because the text box inside a spin box carries its own margin. With it the two are one height.
 constexpr int kUiSpinBoxPaddingVerticalPx = 5;
 constexpr int kUiSpinBoxStepperWidth = kUiSelectorButtonWidth;
 constexpr int kUiSpinBoxStepperMargin = kUiSelectorButtonMargin;
+/// Scroll bars are thin pills (owner, 2026-11-19): an 8 px bar in a 2 px margin, 12 across, the
+/// track and the handle both rounded to half the bar.
+constexpr int kUiScrollBarThickness = kMarginSmall;
+constexpr int kUiScrollBarMargin = kMarginTiny;
+constexpr int kUiScrollBarRadius = kUiScrollBarThickness / 2;
+/// A header row's outer ends round to the view's inner corner: the 10 px frame less its 1 px border
+/// and 4 px padding is 5; 6 is the nearest radius token and leaves no corner of the band showing.
+constexpr int kUiHeaderEndRadius = kCssRadiusMediumPx;
 inline const QString kIconSelectorChevronDown =
     QStringLiteral(":/icons/icons/icons8-selector-chevron-down.svg");
 inline const QString kIconSelectorChevronDownDark =
@@ -120,10 +144,14 @@ inline const QString kIconSelectorChevronLeftOnTone =
     QStringLiteral(":/icons/icons/icons8-selector-chevron-left-on-tone.svg");
 inline const QString kIconSelectorChevronRightOnTone =
     QStringLiteral(":/icons/icons/icons8-selector-chevron-right-on-tone.svg");
-inline const QString kIconSelectorCalendar =
-    QStringLiteral(":/icons/icons/icons8-selector-calendar.svg");
-inline const QString kIconSelectorCalendarDark =
-    QStringLiteral(":/icons/icons/icons8-selector-calendar-dark.svg");
+/// A tree's branch chevrons: one solid 2-unit stroke in the selector set's colour, drawn for a
+/// 12 px box (S.A.K.'s own drawings, resources/icons/branch-chevron-*.svg). The set's outlined
+/// chevrons, scaled to 12 px, antialiased into a faint grey ghost (4.17:1 in light at 1x).
+/// Plain literals, so that nothing can throw while the program's statics are built.
+constexpr auto kIconBranchChevronRight = ":/icons/icons/branch-chevron-right.svg";
+constexpr auto kIconBranchChevronRightDark = ":/icons/icons/branch-chevron-right-dark.svg";
+constexpr auto kIconBranchChevronDown = ":/icons/icons/branch-chevron-down.svg";
+constexpr auto kIconBranchChevronDownDark = ":/icons/icons/branch-chevron-down-dark.svg";
 inline const QString kIconSelectorCheck = QStringLiteral(":/icons/icons/icons8-selector-check.svg");
 /// The white tick and dash on a checked or partly checked box. A style sheet cannot load a data:
 /// URL, so the inline SVG that was there drew a filled square with no tick.
@@ -321,7 +349,7 @@ inline constexpr auto kWindows11ThemeBaseAndChromeStyles = R"SAK(
             background-color: %3;
         }
 
-        QDialog, QGroupBox {
+        QDialog {
             background-color: %4;
         }
 
@@ -457,19 +485,23 @@ inline constexpr auto kWindows11ThemeInputStyles = R"SAK(
     )SAK";
 
 inline constexpr auto kWindows11ThemeIndicatorStyles = R"SAK(
-        QCheckBox::indicator, QRadioButton::indicator, QAbstractItemView::indicator {
+        QCheckBox::indicator, QRadioButton::indicator, QAbstractItemView::indicator,
+            QMenu[sakMultiSelectMenu="true"]::indicator {
             width: %1px;
             height: %1px;
         }
 
-        /* One check box everywhere: a QCheckBox and a check box in a list, table or tree. */
-        QCheckBox::indicator, QAbstractItemView::indicator {
+        /* One check box everywhere: a QCheckBox, a check box in a list, table or tree, and an
+           entry of a multi-select menu (sak::MultiSelectMenu), drawn empty when off. */
+        QCheckBox::indicator, QAbstractItemView::indicator,
+            QMenu[sakMultiSelectMenu="true"]::indicator {
             border: 1px solid %2;
             border-radius: %3px;
             background: %4;
         }
 
-        QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {
+        QCheckBox::indicator:checked, QAbstractItemView::indicator:checked,
+            QMenu[sakMultiSelectMenu="true"]::indicator:checked {
             background: %5;
             border: 1px solid %6;
             image: url(%8);
@@ -515,17 +547,26 @@ inline constexpr auto kWindows11ThemeProgressStyles = R"SAK(
     )SAK";
 
 inline constexpr auto kWindows11ThemeContainerAndTableStyles = R"SAK(
+        /* A legend notched into the top border, as a fieldset draws it. The group has no fill of its
+           own: the border is what sets it apart. Qt clips the border where the title is and paints
+           the group's fill inside the border only, so a fill showed under the title's lower half
+           and the page above it, a two-tone patch that read as a misplaced tab (owner,
+           2026-11-19). The title starts at the content inset, clear of the rounded corner. Its
+           rule names no background: Qt clips the border out of the title's box only while the
+           title has no background or an opaque one, and "background: transparent" drew the line
+           straight through the text. */
         QGroupBox {
             border: 1px solid %1;
             border-radius: %11px;
             margin-top: %12px;
             padding: %13px %14px %15px %14px;
-            background-color: %17;
+            background-color: transparent;
         }
 
         QGroupBox::title {
             subcontrol-origin: margin;
             subcontrol-position: top left;
+            left: %14px;
             padding: 0px %16px;
             color: %2;
         }
@@ -537,9 +578,26 @@ inline constexpr auto kWindows11ThemeContainerAndTableStyles = R"SAK(
         }
 
         /* A header keeps one weight: a table highlighted (bolded) every section while a row was
-           selected, which trees and lists never did. */
+           selected, which trees and lists never did. Its own widget has no fill, so the rounded
+           ends below show the view behind them, not a square corner. */
         QHeaderView {
             qproperty-highlightSections: false;
+            background: transparent;
+        }
+
+        /* The header row sits flush in its rounded view: the first and the last visible section
+           round their outer top corners (owner, 2026-11-19). Qt counts only visible sections. */
+        QHeaderView::section:horizontal:first {
+            border-top-left-radius: %17px;
+        }
+
+        QHeaderView::section:horizontal:last {
+            border-top-right-radius: %17px;
+        }
+
+        QHeaderView::section:horizontal:only-one {
+            border-top-left-radius: %17px;
+            border-top-right-radius: %17px;
         }
 
         QTableView, QListView, QTreeView {
@@ -551,6 +609,37 @@ inline constexpr auto kWindows11ThemeContainerAndTableStyles = R"SAK(
             selection-color: %8;
             padding: 4px;
             outline: 0;
+        }
+
+        /* A row is one band, viewport edge to edge, painted under the cells by the item view rows
+           painter (sak/item_view_rows.h), stripe, hover and selection alike. So a cell takes no
+           alternate fill of its own (an opaque one hid the hover band in a table's other cells),
+           and a selected cell is the band's own opaque colour. */
+        QTableView, QListView, QTreeView {
+            alternate-background-color: transparent;
+        }
+
+        /* A check-box view that keeps a selection mode (sak::ui::kCheckBoxSelectionProperty): its
+           check boxes are the selection, so a selected row is drawn as any other. */
+        QAbstractItemView[sakCheckBoxSelection="true"] {
+            selection-background-color: transparent;
+        }
+
+        QAbstractItemView[sakCheckBoxSelection="true"]::item:selected {
+            background: transparent;
+        }
+
+        /* A check-box view whose code also reads the selection (sak::ui::kSubtleSelectionProperty,
+           kept by the row painter): its band is a subtle shade, not the accent, so a selected row
+           is not taken for a ticked one. Its selected cells are transparent over that band and
+           keep the view's normal text colour. */
+        QAbstractItemView[sakSubtleSelection="true"] {
+            selection-background-color: transparent;
+            selection-color: %18;
+        }
+
+        QAbstractItemView[sakSubtleSelection="true"]::item:selected {
+            background: transparent;
         }
 
         QAbstractItemView::item {
@@ -620,10 +709,20 @@ inline constexpr auto kWindows11ThemeSliderDisabledStyles = R"SAK(
     )SAK";
 
 inline constexpr auto kWindows11ThemeScrollBarStyles = R"SAK(
+        /* Thin pills (owner, 2026-11-19): the track a faint tint, rounded as the handle is. */
+        QScrollBar:vertical {
+            width: %5px;
+        }
+
+        QScrollBar:horizontal {
+            height: %5px;
+        }
+
         QScrollBar:vertical, QScrollBar:horizontal {
-            background: transparent;
+            background: %6;
             border: none;
-            margin: 2px;
+            border-radius: %7px;
+            margin: %8px;
         }
 
         QScrollBar::groove:vertical, QScrollBar::groove:horizontal {
@@ -633,7 +732,7 @@ inline constexpr auto kWindows11ThemeScrollBarStyles = R"SAK(
 
         QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
             background: %1;
-            border-radius: 6px;
+            border-radius: %7px;
             min-height: 32px;
             min-width: 32px;
         }
@@ -682,7 +781,7 @@ inline constexpr auto kWindows11DarkBaseChromeStyles = R"SAK(
             background-color: %3;
         }
 
-        QDialog, QGroupBox {
+        QDialog {
             background-color: %4;
         }
 
@@ -763,7 +862,8 @@ inline constexpr auto kWindows11DarkTabAndInputStyles = R"SAK(
             color: %13;
         }
 
-        QCheckBox::indicator, QAbstractItemView::indicator {
+        QCheckBox::indicator, QAbstractItemView::indicator,
+            QMenu[sakMultiSelectMenu="true"]::indicator {
             border: 1px solid %9;
             background: %5;
         }
@@ -795,7 +895,7 @@ inline constexpr auto kWindows11DarkProgressStyles = R"SAK(
 inline constexpr auto kWindows11DarkContainerAndViewStyles = R"SAK(
         QGroupBox {
             border: 1px solid %1;
-            background-color: %9;
+            background-color: transparent;
         }
 
         QGroupBox::title {
@@ -805,6 +905,14 @@ inline constexpr auto kWindows11DarkContainerAndViewStyles = R"SAK(
         QHeaderView::section {
             background-color: %3;
             color: %2;
+        }
+
+        QHeaderView {
+            background: transparent;
+        }
+
+        QScrollBar:vertical, QScrollBar:horizontal {
+            background: %9;
         }
 
         QTableView, QListView, QTreeView {
@@ -818,6 +926,12 @@ inline constexpr auto kWindows11DarkContainerAndViewStyles = R"SAK(
 
         QAbstractItemView::item:selected {
             background: %6;
+        }
+
+        /* The light sheet's subtle selection rule outranks the view rule above; its text is the
+           dark theme's own. */
+        QAbstractItemView[sakSubtleSelection="true"] {
+            selection-color: %5;
         }
 
         QSplitter::handle {
@@ -1020,66 +1134,78 @@ inline QString actionButtonStyle(const char* selector,
     return style;
 }
 
-inline constexpr ButtonTone kPrimaryButtonTone{kColorPrimaryButtonNormalTop,
-                                               kColorPrimaryButtonNormalMiddle,
-                                               kColorPrimaryButtonNormalBottom,
-                                               kColorPrimaryButtonHoverTop,
-                                               kColorPrimaryButtonHoverMiddle,
-                                               kColorPrimaryButtonHoverBottom,
-                                               kColorPrimaryButtonPressedTop,
-                                               kColorPrimaryButtonPressedMiddle,
-                                               kColorPrimaryButtonPressedBottom,
-                                               kColorPrimaryButtonBorder};
-inline constexpr ButtonTone kSecondaryButtonTone{kColorSecondaryButtonNormalTop,
-                                                 kColorSecondaryButtonNormalMiddle,
-                                                 kColorSecondaryButtonNormalBottom,
-                                                 kColorSecondaryButtonHoverTop,
-                                                 kColorSecondaryButtonHoverMiddle,
-                                                 kColorSecondaryButtonHoverBottom,
-                                                 kColorSecondaryButtonPressedTop,
-                                                 kColorSecondaryButtonPressedMiddle,
-                                                 kColorSecondaryButtonPressedBottom,
-                                                 kColorSecondaryButtonBorder};
-inline constexpr ButtonTone kSuccessButtonTone{kColorSuccessButtonNormalTop,
-                                               kColorSuccessButtonNormalMiddle,
-                                               kColorSuccessButtonNormalBottom,
-                                               kColorSuccessButtonHoverTop,
-                                               kColorSuccessButtonHoverMiddle,
-                                               kColorSuccessButtonHoverBottom,
-                                               kColorSuccessButtonPressedTop,
-                                               kColorSuccessButtonPressedMiddle,
-                                               kColorSuccessButtonPressedBottom,
-                                               kColorSuccessButtonBorder};
-inline constexpr ButtonTone kDangerButtonTone{kColorDangerButtonNormalTop,
-                                              kColorDangerButtonNormalMiddle,
-                                              kColorDangerButtonNormalBottom,
-                                              kColorDangerButtonHoverTop,
-                                              kColorDangerButtonHoverMiddle,
-                                              kColorDangerButtonHoverBottom,
-                                              kColorDangerButtonPressedTop,
-                                              kColorDangerButtonPressedMiddle,
-                                              kColorDangerButtonPressedBottom,
-                                              kColorDangerButtonBorder};
-inline constexpr ButtonTone kPauseButtonTone{kColorPauseButtonNormalTop,
-                                             kColorPauseButtonNormalMiddle,
-                                             kColorPauseButtonNormalBottom,
-                                             kColorPauseButtonHoverTop,
-                                             kColorPauseButtonHoverMiddle,
-                                             kColorPauseButtonHoverBottom,
-                                             kColorPauseButtonPressedTop,
-                                             kColorPauseButtonPressedMiddle,
-                                             kColorPauseButtonPressedBottom,
-                                             kColorPauseButtonBorder};
-inline constexpr ButtonTone kDiscordButtonTone{kColorDiscordButtonNormalTop,
-                                               kColorDiscordButtonNormalMiddle,
-                                               kColorDiscordButtonNormalBottom,
-                                               kColorDiscordButtonHoverTop,
-                                               kColorDiscordButtonHoverMiddle,
-                                               kColorDiscordButtonHoverBottom,
-                                               kColorDiscordButtonPressedTop,
-                                               kColorDiscordButtonPressedMiddle,
-                                               kColorDiscordButtonPressedBottom,
-                                               kColorDiscordButtonBorder};
+inline constexpr ButtonTone kPrimaryButtonTone{
+    .normalTop = kColorPrimaryButtonNormalTop,
+    .normalMiddle = kColorPrimaryButtonNormalMiddle,
+    .normalBottom = kColorPrimaryButtonNormalBottom,
+    .hoverTop = kColorPrimaryButtonHoverTop,
+    .hoverMiddle = kColorPrimaryButtonHoverMiddle,
+    .hoverBottom = kColorPrimaryButtonHoverBottom,
+    .pressedTop = kColorPrimaryButtonPressedTop,
+    .pressedMiddle = kColorPrimaryButtonPressedMiddle,
+    .pressedBottom = kColorPrimaryButtonPressedBottom,
+    .border = kColorPrimaryButtonBorder,
+};
+inline constexpr ButtonTone kSecondaryButtonTone{
+    .normalTop = kColorSecondaryButtonNormalTop,
+    .normalMiddle = kColorSecondaryButtonNormalMiddle,
+    .normalBottom = kColorSecondaryButtonNormalBottom,
+    .hoverTop = kColorSecondaryButtonHoverTop,
+    .hoverMiddle = kColorSecondaryButtonHoverMiddle,
+    .hoverBottom = kColorSecondaryButtonHoverBottom,
+    .pressedTop = kColorSecondaryButtonPressedTop,
+    .pressedMiddle = kColorSecondaryButtonPressedMiddle,
+    .pressedBottom = kColorSecondaryButtonPressedBottom,
+    .border = kColorSecondaryButtonBorder,
+};
+inline constexpr ButtonTone kSuccessButtonTone{
+    .normalTop = kColorSuccessButtonNormalTop,
+    .normalMiddle = kColorSuccessButtonNormalMiddle,
+    .normalBottom = kColorSuccessButtonNormalBottom,
+    .hoverTop = kColorSuccessButtonHoverTop,
+    .hoverMiddle = kColorSuccessButtonHoverMiddle,
+    .hoverBottom = kColorSuccessButtonHoverBottom,
+    .pressedTop = kColorSuccessButtonPressedTop,
+    .pressedMiddle = kColorSuccessButtonPressedMiddle,
+    .pressedBottom = kColorSuccessButtonPressedBottom,
+    .border = kColorSuccessButtonBorder,
+};
+inline constexpr ButtonTone kDangerButtonTone{
+    .normalTop = kColorDangerButtonNormalTop,
+    .normalMiddle = kColorDangerButtonNormalMiddle,
+    .normalBottom = kColorDangerButtonNormalBottom,
+    .hoverTop = kColorDangerButtonHoverTop,
+    .hoverMiddle = kColorDangerButtonHoverMiddle,
+    .hoverBottom = kColorDangerButtonHoverBottom,
+    .pressedTop = kColorDangerButtonPressedTop,
+    .pressedMiddle = kColorDangerButtonPressedMiddle,
+    .pressedBottom = kColorDangerButtonPressedBottom,
+    .border = kColorDangerButtonBorder,
+};
+inline constexpr ButtonTone kPauseButtonTone{
+    .normalTop = kColorPauseButtonNormalTop,
+    .normalMiddle = kColorPauseButtonNormalMiddle,
+    .normalBottom = kColorPauseButtonNormalBottom,
+    .hoverTop = kColorPauseButtonHoverTop,
+    .hoverMiddle = kColorPauseButtonHoverMiddle,
+    .hoverBottom = kColorPauseButtonHoverBottom,
+    .pressedTop = kColorPauseButtonPressedTop,
+    .pressedMiddle = kColorPauseButtonPressedMiddle,
+    .pressedBottom = kColorPauseButtonPressedBottom,
+    .border = kColorPauseButtonBorder,
+};
+inline constexpr ButtonTone kDiscordButtonTone{
+    .normalTop = kColorDiscordButtonNormalTop,
+    .normalMiddle = kColorDiscordButtonNormalMiddle,
+    .normalBottom = kColorDiscordButtonNormalBottom,
+    .hoverTop = kColorDiscordButtonHoverTop,
+    .hoverMiddle = kColorDiscordButtonHoverMiddle,
+    .hoverBottom = kColorDiscordButtonHoverBottom,
+    .pressedTop = kColorDiscordButtonPressedTop,
+    .pressedMiddle = kColorDiscordButtonPressedMiddle,
+    .pressedBottom = kColorDiscordButtonPressedBottom,
+    .border = kColorDiscordButtonBorder,
+};
 
 inline QString colorWithAlpha(const char* color, double alpha) {
     const QColor qcolor(QString::fromLatin1(color));
@@ -1096,20 +1222,20 @@ struct CssColorAlias {
 };
 
 inline constexpr CssColorAlias kCssColorAliases[] = {
-    {kColorTextPrimary, "palette(window-text)"},
-    {kColorTextHeading, "palette(window-text)"},
-    {kColorTextBody, "palette(text)"},
-    {kColorTextSecondary, "palette(text)"},
-    {kColorTextMuted, "palette(midlight)"},
-    {kColorTextDisabled, "palette(midlight)"},
-    {kColorBgWhite, "palette(base)"},
-    {kColorBgSurface, "palette(alternate-base)"},
-    {kColorBgInfoPanel, "palette(alternate-base)"},
-    {kColorNoteGray, "palette(alternate-base)"},
-    {kColorBgPage, "palette(window)"},
-    {kColorBgPageHover, "palette(window)"},
-    {kColorBorderDefault, "palette(mid)"},
-    {kColorBorderMuted, "palette(mid)"},
+    {.token = kColorTextPrimary, .css = "palette(window-text)"},
+    {.token = kColorTextHeading, .css = "palette(window-text)"},
+    {.token = kColorTextBody, .css = "palette(text)"},
+    {.token = kColorTextSecondary, .css = "palette(text)"},
+    {.token = kColorTextMuted, .css = "palette(midlight)"},
+    {.token = kColorTextDisabled, .css = "palette(midlight)"},
+    {.token = kColorBgWhite, .css = "palette(base)"},
+    {.token = kColorBgSurface, .css = "palette(alternate-base)"},
+    {.token = kColorBgInfoPanel, .css = "palette(alternate-base)"},
+    {.token = kColorNoteGray, .css = "palette(alternate-base)"},
+    {.token = kColorBgPage, .css = "palette(window)"},
+    {.token = kColorBgPageHover, .css = "palette(window)"},
+    {.token = kColorBorderDefault, .css = "palette(mid)"},
+    {.token = kColorBorderMuted, .css = "palette(mid)"},
 };
 
 struct HtmlPaletteAlias {
@@ -1118,19 +1244,19 @@ struct HtmlPaletteAlias {
 };
 
 inline constexpr HtmlPaletteAlias kHtmlPaletteAliases[] = {
-    {kColorTextPrimary, QPalette::WindowText},
-    {kColorTextHeading, QPalette::WindowText},
-    {kColorTextBody, QPalette::Text},
-    {kColorTextSecondary, QPalette::Text},
-    {kColorTextMuted, QPalette::Midlight},
-    {kColorTextDisabled, QPalette::Midlight},
-    {kColorBgWhite, QPalette::Base},
-    {kColorBgSurface, QPalette::AlternateBase},
-    {kColorBgInfoPanel, QPalette::AlternateBase},
-    {kColorBgPage, QPalette::Window},
-    {kColorBgPageHover, QPalette::Window},
-    {kColorBorderDefault, QPalette::Mid},
-    {kColorBorderMuted, QPalette::Mid},
+    {.token = kColorTextPrimary, .role = QPalette::WindowText},
+    {.token = kColorTextHeading, .role = QPalette::WindowText},
+    {.token = kColorTextBody, .role = QPalette::Text},
+    {.token = kColorTextSecondary, .role = QPalette::Text},
+    {.token = kColorTextMuted, .role = QPalette::Midlight},
+    {.token = kColorTextDisabled, .role = QPalette::Midlight},
+    {.token = kColorBgWhite, .role = QPalette::Base},
+    {.token = kColorBgSurface, .role = QPalette::AlternateBase},
+    {.token = kColorBgInfoPanel, .role = QPalette::AlternateBase},
+    {.token = kColorBgPage, .role = QPalette::Window},
+    {.token = kColorBgPageHover, .role = QPalette::Window},
+    {.token = kColorBorderDefault, .role = QPalette::Mid},
+    {.token = kColorBorderMuted, .role = QPalette::Mid},
 };
 
 struct DarkHtmlAlias {
@@ -1139,26 +1265,26 @@ struct DarkHtmlAlias {
 };
 
 inline constexpr DarkHtmlAlias kDarkHtmlAliases[] = {
-    {kColorNoteBlue, kColorDarkNoteBlue},
-    {kColorNoteGreen, kColorDarkNoteGreen},
-    {kColorNotePink, kColorDarkNotePink},
-    {kColorNoteYellow, kColorDarkNoteYellow},
-    {kColorNoteGray, kColorDarkNoteGray},
-    {kColorBgWarningPanel, kColorDarkBgWarningPanel},
-    {kColorBgErrorPanel, kColorDarkBgErrorPanel},
+    {.lightToken = kColorNoteBlue, .darkToken = kColorDarkNoteBlue},
+    {.lightToken = kColorNoteGreen, .darkToken = kColorDarkNoteGreen},
+    {.lightToken = kColorNotePink, .darkToken = kColorDarkNotePink},
+    {.lightToken = kColorNoteYellow, .darkToken = kColorDarkNoteYellow},
+    {.lightToken = kColorNoteGray, .darkToken = kColorDarkNoteGray},
+    {.lightToken = kColorBgWarningPanel, .darkToken = kColorDarkBgWarningPanel},
+    {.lightToken = kColorBgErrorPanel, .darkToken = kColorDarkBgErrorPanel},
 };
 
 /// Status text colours whose light value (darkened for WCAG AA on the light page) is too dark for
 /// the dark theme's surfaces. kStatusColorSuccess, kStatusColorError and kColorPrimaryDark share
 /// values listed here.
 inline constexpr DarkHtmlAlias kDarkStatusTextAliases[] = {
-    {kColorSuccess, kColorDarkStatusSuccess},
-    {kStatusColorWarning, kColorDarkStatusWarning},
-    {kColorWarning, kColorDarkWarning},
-    {kColorError, kColorDarkStatusError},
-    {kStatusColorRunning, kColorDarkStatusRunning},
-    {kColorAccentPurple, kColorDarkAccentPurple},
-    {kColorErrorText, kColorDarkErrorText},
+    {.lightToken = kColorSuccess, .darkToken = kColorDarkStatusSuccess},
+    {.lightToken = kStatusColorWarning, .darkToken = kColorDarkStatusWarning},
+    {.lightToken = kColorWarning, .darkToken = kColorDarkWarning},
+    {.lightToken = kColorError, .darkToken = kColorDarkStatusError},
+    {.lightToken = kStatusColorRunning, .darkToken = kColorDarkStatusRunning},
+    {.lightToken = kColorAccentPurple, .darkToken = kColorDarkAccentPurple},
+    {.lightToken = kColorErrorText, .darkToken = kColorDarkErrorText},
 };
 
 /// The dark theme's own value for a light-only token: a tint or panel fill (kDarkHtmlAliases) or
@@ -1268,13 +1394,49 @@ inline QString spinBoxSelectorStyle(const QString& border,
            selectorIconStyle(kSelectorSpinDownArrow, down_icon_path, kUiIconTiny);
 }
 
+/// A date edit's popup button is a drop-down: it takes the combo box's chevron, not a calendar
+/// glyph (coordinator, 2026-11-23; UI standard section 8).
 inline QString datePickerSelectorStyle(const QString& border,
                                        const QString& background,
                                        const QString& hover_background,
-                                       const QString& calendar_icon_path) {
+                                       const QString& down_icon_path) {
     return selectorDropDownStyle(
                kSelectorDatePickerDropDown, border, background, hover_background) +
-           selectorIconStyle(kSelectorDatePickerDownArrow, calendar_icon_path);
+           selectorIconStyle(kSelectorDatePickerDownArrow, down_icon_path);
+}
+
+/// One theme's drawings of the chevron set, for the arrows Qt would otherwise draw itself.
+struct ChevronIconPaths {
+    QString up;
+    QString down;
+    /// A tree's branch, closed and open: the solid single-stroke pair.
+    QString branch_closed;
+    QString branch_open;
+};
+
+/// The arrows Qt would otherwise draw natively take the chevron set (UI standard section 8): a
+/// header's sort indicator, at the right of its text and vertically centred; a tree's branch,
+/// right when closed and down when open; a menu button's indicator; a split button's arrow.
+/// @p branch_padding: the padding that brings a tree's branch area to the 12 px indicator size.
+/// Qt scales an SVG branch image to the branch's contents rect, so the padding is what is left of
+/// the style's indentation around 12 px (see branchChevronPadding).
+inline QString chevronArrowStyles(const ChevronIconPaths& icons, int branch_padding) {
+    return QStringLiteral(
+               "QHeaderView::up-arrow { image: url(\"%1\"); width: %4px; height: %4px; "
+               "subcontrol-origin: padding; subcontrol-position: center right; }"
+               "QHeaderView::down-arrow { image: url(\"%2\"); width: %4px; height: %4px; "
+               "subcontrol-origin: padding; subcontrol-position: center right; }"
+               "QTreeView::branch:closed:has-children { image: url(\"%3\"); padding: %5px; }"
+               "QTreeView::branch:open:has-children { image: url(\"%6\"); padding: %5px; }"
+               "QPushButton::menu-indicator, QToolButton::menu-indicator { image: url(\"%2\"); "
+               "width: %4px; height: %4px; }"
+               "QToolButton::menu-arrow { image: url(\"%2\"); width: %4px; height: %4px; }")
+        .arg(icons.up,
+             icons.down,
+             icons.branch_closed,
+             QString::number(kUiIconTiny),
+             QString::number(branch_padding),
+             icons.branch_open);
 }
 
 inline QString calendarPopupSelectorStyle(const CalendarPopupSelectorTone& tone) {
@@ -1349,7 +1511,7 @@ inline QString htmlColor(const char* color) {
 /// (kDarkHtmlAliases), or the token itself. Call it when painting, not once at construction, so
 /// a theme change shows on the next repaint.
 inline QColor themedColor(const char* token) {
-    return QColor(htmlColor(token));
+    return {htmlColor(token)};
 }
 
 inline QString htmlBrowserDocumentStyleSheet() {
@@ -1690,7 +1852,8 @@ inline QString transparentHoverButtonStyle(const char* hover_color) {
 inline QString emailContentBrowserStyle() {
     return QStringLiteral(
                "QTextBrowser { font-family: 'Segoe UI', sans-serif; "
-               "font-size: 13px; padding: %1px; background: %2; }")
+               "font-size: %1pt; padding: %2px; background: %3; }")
+        .arg(kFontSizeBody)
         .arg(kCssPaddingLargePx)
         .arg(cssColor(kColorBgWhite));
 }
@@ -1708,22 +1871,6 @@ inline QString imagePreviewStyle(const char* background, const char* border) {
         .arg(kCssBorderWidthDefaultPx)
         .arg(cssColor(border))
         .arg(kCssPaddingSmallPx);
-}
-
-inline QString groupBoxPanelStyle(const char* text_color, const char* border) {
-    return QStringLiteral(
-               "QGroupBox { font-weight: 600; color: %1; border: %2px solid %3; "
-               "border-radius: %4px; margin-top: %5px; padding-top: %6px; }"
-               "QGroupBox::title { subcontrol-origin: margin; left: %7px; "
-               "padding: 0 %8px; }")
-        .arg(cssColor(text_color))
-        .arg(kCssBorderWidthDefaultPx)
-        .arg(cssColor(border))
-        .arg(kCssRadiusLargePx)
-        .arg(kUiGroupBoxTitleMarginTop)
-        .arg(kUiGroupBoxContentPaddingTop)
-        .arg(kSpacingDefault)
-        .arg(kSpacingSmall);
 }
 
 inline QString infoPopupFrameStyle() {
@@ -1820,18 +1967,6 @@ inline QString partitionActionTextLinkStyle() {
         .arg(cssColor(kColorPrimaryDark))
         .arg(colorWithAlpha(kColorPrimary, kPartitionActionTextLinkPressedAlpha))
         .arg(cssColor(kColorTextMuted));
-}
-
-inline QString elevationBannerStyle() {
-    return QStringLiteral(
-               "QFrame#elevationBanner { background-color: %1; border: %2px solid %3; "
-               "border-radius: %4px; padding: %5px %6px; }")
-        .arg(cssColor(kColorBgInfoPanel))
-        .arg(kCssBorderWidthDefaultPx)
-        .arg(QString::fromLatin1(kColorPrimary))
-        .arg(kCssRadiusMediumPx)
-        .arg(kSpacingTight)
-        .arg(kSpacingMedium);
 }
 
 inline QString panelSubtitleStyle() {
@@ -2091,15 +2226,13 @@ inline QString checkboxColorStyle(const char* color) {
     return QStringLiteral("QCheckBox { color: %1; }").arg(cssColor(color));
 }
 
+/// A selected event takes the theme's row band (sak/item_view_rows.h): a primary fill of its own
+/// stopped at the last column, and the band past it was the theme's colour.
 inline QString calendarEventTableStyle() {
-    return QStringLiteral(
-               "QTableWidget { border: %1px solid %2; font-size: %3pt; }"
-               "QTableWidget::item:selected { background: %4; color: %5; }")
+    return QStringLiteral("QTableWidget { border: %1px solid %2; font-size: %3pt; }")
         .arg(kCssBorderWidthDefaultPx)
         .arg(cssColor(kColorBorderDefault))
-        .arg(kFontSizeSmall)
-        .arg(QString::fromLatin1(kColorPrimary))
-        .arg(QString::fromLatin1(kColorButtonTextOnTone));
+        .arg(kFontSizeSmall);
 }
 
 /// The workflow details pane is about 290 px wide. A workflow's name at the section size wrapped to
@@ -2149,6 +2282,15 @@ inline QString leftBorderStyle(const char* border) {
 
 inline QString passwordRevealButtonStyle() {
     return QStringLiteral("QToolButton { border: none; background: transparent; }");
+}
+
+/// The same padding on every side of each push or tool button a dynamic property marks true, so an
+/// icon-only button's icon sits centred in its square (field_height_policy's icon-only buttons on
+/// a field row).
+inline QString propertyButtonPaddingStyle(const char* property, int padding_px) {
+    return QStringLiteral("QPushButton[%1=\"true\"], QToolButton[%1=\"true\"] { padding: %2px; }")
+        .arg(QLatin1String(property))
+        .arg(padding_px);
 }
 
 inline const QString kFontWeightSemiboldStyle = fontWeightStyle(kFontWeightSemibold);

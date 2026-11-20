@@ -16,6 +16,7 @@ if ($ArchiveOnly -and $SkipArchiveContracts) {
 }
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 . (Join-Path $ProjectRoot "scripts\path_reparse_guard.ps1")
+. (Join-Path $ProjectRoot "scripts\web_engine_package_files.ps1")
 $requestedBuildDirectory = if ([string]::IsNullOrWhiteSpace($BuildDirectory)) {
     Join-Path $ProjectRoot "build"
 } elseif ([IO.Path]::IsPathRooted($BuildDirectory)) {
@@ -89,10 +90,10 @@ function Copy-StageFixtureBuildInputs([string]$SourceRoot, [string]$DestinationR
     [void](Assert-StageDirectDirectoryPath -Path $DestinationRoot `
         -Description 'Portable-stage fixture destination' -RequireExisting $true)
     $runtimeDirectories = @('platforms', 'styles', 'imageformats', 'iconengines',
-        'tls', 'networkinformation', 'generic', 'tools', 'data')
+        'tls', 'networkinformation', 'generic', 'tools', 'data', 'browser-extension')
     $runtimeFiles = @('sak_utility.exe', 'sak_elevated_helper.exe',
         'sak_apfs_writer_cli.exe', 'sak_hfs_writer_cli.exe',
-        'sak_browser_control.crx', 'sak_splash.png', 'icon.ico')
+        'sak_splash.png', 'icon.ico')
     foreach ($sourceItem in (Get-ChildItem -LiteralPath $SourceRoot -Force -ErrorAction Stop)) {
         if ($sourceItem.PSIsContainer) {
             if ($runtimeDirectories -notcontains $sourceItem.Name) { continue }
@@ -239,8 +240,12 @@ function New-ArchiveContractFixture {
     $name = "ArchiveContract"
     $package = Join-Path $fixtureBuild $name
     # The archive refuses a package without any of these (sak_script_types.dll since 2026-11-11:
-    # the scripts' own types, held and pinned with the rest of the program).
-    $files = @("sak_utility.exe", "sak_elevated_helper.exe", "sak_script_types.dll")
+    # the scripts' own types, held and pinned with the rest of the program; sak_web_host_policy.dll
+    # since R5: the program imports it; the web host's glue, Qt WebEngine's runtime and Chromium's
+    # notices since W3: a release carries the web host).
+    $files = @("sak_utility.exe", "sak_elevated_helper.exe", "sak_script_types.dll",
+        "sak_web_host_policy.dll", $SakWebHostGlue, "CHROMIUM_NOTICES.txt") +
+        @($WebEnginePackageFiles | ForEach-Object { $_.Replace('\', '/') })
     foreach ($relative in $files) {
         $path = Join-Path $package $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
@@ -261,6 +266,12 @@ function Get-ArchiveContractTree {
     }) -join "`n")
 }
 
+# The scripts create_release_archive.ps1 dot-sources, beside a copy of it in a drill folder.
+function Copy-ArchiveScriptSiblings([string]$Destination) {
+    foreach ($sibling in 'path_reparse_guard.ps1', 'web_engine_package_files.ps1') {
+        Copy-Item -LiteralPath (Join-Path $ProjectRoot "scripts/$sibling") -Destination $Destination -ErrorAction Stop
+    }
+}
 function Invoke-ArchiveContractChild {
     param([hashtable]$Fixture, [switch]$Clean, [switch]$Recover, [string]$ArchiveOverride = "")
     $selectedArchive = if ([string]::IsNullOrWhiteSpace($ArchiveOverride)) { $archiveScript } else { $ArchiveOverride }
@@ -284,8 +295,7 @@ function Test-ReleaseArchiveCompressionFailurePreservesOutputs {
     $drill = New-StageContractDirectory $Root
     $copiedArchive = Join-Path $drill 'create_release_archive.ps1'
     Copy-Item -LiteralPath $archiveScript -Destination $copiedArchive -ErrorAction Stop
-    Copy-Item -LiteralPath (Join-Path $ProjectRoot 'scripts/path_reparse_guard.ps1') `
-        -Destination $drill -ErrorAction Stop
+    Copy-ArchiveScriptSiblings $drill
     $source = Get-Content -LiteralPath $copiedArchive -Raw
     $anchor = "Compress-Archive -Path (Join-Path `$candidatePackage '*') -DestinationPath `$candidateZip"
     Assert-StageContract ([regex]::Matches($source, [regex]::Escape($anchor)).Count -eq 1) `
@@ -373,8 +383,7 @@ function Test-ReleaseArchiveNewNamePublishFailurePreservesPriorRelease {
     $drill = New-StageContractDirectory $Root
     $copiedArchive = Join-Path $drill 'create_release_archive.ps1'
     Copy-Item -LiteralPath $archiveScript -Destination $copiedArchive -ErrorAction Stop
-    Copy-Item -LiteralPath (Join-Path $ProjectRoot 'scripts/path_reparse_guard.ps1') `
-        -Destination $drill -ErrorAction Stop
+    Copy-ArchiveScriptSiblings $drill
     $source = Get-Content -LiteralPath $copiedArchive -Raw
     $anchor = '    Publish-ArchiveOutput $candidateChecksums $checksumsPath'
     Assert-StageContract ([regex]::Matches($source, [regex]::Escape($anchor)).Count -eq 1) `
@@ -404,8 +413,7 @@ function Test-ReleaseArchivePublishFailurePreservesOutputs {
         $drill = New-StageContractDirectory $Root
         $copiedArchive = Join-Path $drill 'create_release_archive.ps1'
         Copy-Item -LiteralPath $archiveScript -Destination $copiedArchive -ErrorAction Stop
-        Copy-Item -LiteralPath (Join-Path $ProjectRoot 'scripts/path_reparse_guard.ps1') `
-            -Destination $drill -ErrorAction Stop
+        Copy-ArchiveScriptSiblings $drill
         $source = Get-Content -LiteralPath $copiedArchive -Raw
         $anchor = if ($kind -eq 'zip') {
             '    Publish-ArchiveOutput $candidateZip $zipPath'
@@ -521,8 +529,7 @@ function Test-ReleaseArchiveLockCreateRacePreservesForeignLock([string]$Root,
     $drill = New-StageContractDirectory $Root
     $copiedArchive = Join-Path $drill 'create_release_archive.ps1'
     Copy-Item -LiteralPath $archiveScript -Destination $copiedArchive -ErrorAction Stop
-    Copy-Item -LiteralPath (Join-Path $ProjectRoot 'scripts/path_reparse_guard.ps1') `
-        -Destination $drill -ErrorAction Stop
+    Copy-ArchiveScriptSiblings $drill
     $source = Get-Content -LiteralPath $copiedArchive -Raw
     $anchor = '    $lockStream = [IO.File]::Open($lockPath,'
     Assert-StageContract ([regex]::Matches($source, [regex]::Escape($anchor)).Count -eq 1) (
@@ -556,8 +563,7 @@ function New-ArchiveCrashMutant([string]$Root, [string]$Anchor) {
     $drill = New-StageContractDirectory $Root
     $copiedArchive = Join-Path $drill 'create_release_archive.ps1'
     Copy-Item -LiteralPath $archiveScript -Destination $copiedArchive -ErrorAction Stop
-    Copy-Item -LiteralPath (Join-Path $ProjectRoot 'scripts/path_reparse_guard.ps1') `
-        -Destination $drill -ErrorAction Stop
+    Copy-ArchiveScriptSiblings $drill
     $source = Get-Content -LiteralPath $copiedArchive -Raw
     Assert-StageContract ([regex]::Matches($source, [regex]::Escape($Anchor)).Count -eq 1) (
         'Archive hard-crash mutation anchor is missing or duplicated')
@@ -731,8 +737,7 @@ function Test-ReleaseArchiveRecoveryGuardMutants([string]$Root) {
         $drill = New-StageContractDirectory $Root
         $copiedArchive = Join-Path $drill 'create_release_archive.ps1'
         Copy-Item -LiteralPath $archiveScript -Destination $copiedArchive -ErrorAction Stop
-        Copy-Item -LiteralPath (Join-Path $ProjectRoot 'scripts/path_reparse_guard.ps1') `
-            -Destination $drill -ErrorAction Stop
+        Copy-ArchiveScriptSiblings $drill
         $source = Get-Content -LiteralPath $copiedArchive -Raw
         Assert-StageContract ([regex]::Matches($source, [regex]::Escape($case.from)).Count -eq 1) (
             "Archive recovery guard mutant target is not unique: $($case.name)")
@@ -826,11 +831,15 @@ function Test-ReleaseArchiveCrashRefusal {
 
 function Test-ReleaseArchivePreflightPreservation {
     param([string]$Root)
-    foreach ($kind in @('chocolatey-log', 'missing-required')) {
+    # A release carries the web host: without its glue, a file of Qt WebEngine's runtime or Chromium's notices the
+    # package is refused, naming the file (W3).
+    $missingCases = [ordered]@{ 'missing-required' = 'sak_utility.exe'; 'missing-web-host-glue' = 'sak_web_host.dll'
+        'missing-web-engine-runtime' = 'resources/icudtl.dat'; 'missing-chromium-notices' = 'CHROMIUM_NOTICES.txt' }
+    foreach ($kind in @('chocolatey-log') + @($missingCases.Keys)) {
         $fixture = New-ArchiveContractFixture $Root
-        if ($kind -eq 'missing-required') {
-            Remove-Item -LiteralPath (Join-Path $fixture.package 'sak_utility.exe') -Force -ErrorAction Stop
-            $expected = 'Refusing to archive package missing required file'
+        if ($missingCases.Contains($kind)) {
+            Remove-Item -LiteralPath (Join-Path $fixture.package $missingCases[$kind]) -Force -ErrorAction Stop
+            $expected = 'Refusing to archive package missing required file: ' + $missingCases[$kind].Replace('/', '\')
         } else {
             $logs = Join-Path $fixture.package 'tools/chocolatey/logs'
             New-Item -ItemType Directory -Path $logs -Force -ErrorAction Stop | Out-Null
@@ -923,7 +932,9 @@ function Test-PortableRuntimeSelection {
     }
     $repoRootPath = $ProjectRoot
     $WindeployqtPath = "C:\selected\windeployqt.exe"
+    $stagesWebHost = $true
     . ([scriptblock]::Create($deployCalls[0].Extent.Text))
+    Assert-StageContract ($Script:QtDeployArguments.WithWebEngine -eq $true) "Qt deployment was not told the package carries the web host glue"
     Assert-StageContract ($Script:QtDeployArguments.ApplicationPath -ceq (Join-Path $packageRoot "sak_utility.exe")) "Qt deployment did not target the staged executable"
     Assert-StageContract ($Script:QtDeployArguments.WindeployqtPath -ceq "C:\selected\windeployqt.exe") "Qt deployment lost the selected windeployqt"
     $calls = @($ast.FindAll({ param($node)
@@ -965,6 +976,11 @@ function New-QtPlanFixture {
         @{ source = (Join-Path $bin "icuuc78.dll"); target = $destination },
         @{ source = (Join-Path ([Environment]::SystemDirectory) "icuuc.dll"); target = $destination }
     )
+    # Chromium's developer tools, which the plan leaves out by name (deploy_qt_runtime.ps1).
+    $resources = Join-Path $qtRoot "resources"
+    New-Item -ItemType Directory -Path $resources -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText((Join-Path $resources "qtwebengine_devtools_resources.pak"), "devtools fixture")
+    $files += @{ source = (Join-Path $resources "qtwebengine_devtools_resources.pak"); target = (Join-Path $destination "resources") }
     $plan = @{ files = $files } | ConvertTo-Json -Depth 5 | ConvertFrom-Json
     return @{ context = $context; plan = $plan; root = $fixture }
 }
@@ -972,24 +988,74 @@ function Copy-QtPlanObject {
     param([object]$Plan)
     return $Plan | ConvertTo-Json -Depth 6 | ConvertFrom-Json
 }
+# The plan windeployqt 6.11.3 wrote for sak_utility.exe with the web host glue beside it, one invocation, kept as it
+# came with its two roots replaced (tests/fixtures/qt_plans): 66 entries, 37 distinct, the program's 29 listed again
+# after QtWebEngineProcess.exe. Validated against stand-in files, it is 36 copies to 36 destinations (the 37th, the
+# developer tools pak, is left out), Qt WebEngine's helper beside the program and its resources and en-US locale
+# where Chromium looks for them.
+function Test-RecordedWebEnginePlan {
+    param([string]$Root)
+    $recorded = Join-Path $ProjectRoot "tests\fixtures\qt_plans\windeployqt-6.11.3-webengine.json"
+    $fixture = New-QtPlanFixture $Root
+    $qtRoot = $fixture.context.qt_root
+    $destination = Join-Path $fixture.root "recorded"
+    New-Item -ItemType Directory -Path $destination -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText((Join-Path $destination "sak_utility.exe"), "ordinary app fixture")
+    $text = (Get-Content -LiteralPath $recorded -Raw -ErrorAction Stop).Replace('<QT>', $qtRoot.Replace('\', '\\')).Replace('<APP>', $destination.Replace('\', '\\'))
+    $plan = $text | ConvertFrom-Json -ErrorAction Stop
+    Assert-StageContract ($plan.files.Count -eq 66) "The recorded Qt WebEngine plan is not the 66-entry plan windeployqt wrote"
+    foreach ($source in @($plan.files.source | Sort-Object -Unique)) {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $source) -Force -ErrorAction Stop | Out-Null
+        if (-not (Test-Path -LiteralPath $source)) { [IO.File]::WriteAllText($source, "recorded plan stand-in") }
+    }
+    $context = Get-QtDeploymentContext (Join-Path $qtRoot "bin\windeployqt.exe") (Join-Path $destination "sak_utility.exe")
+    $validated = Get-ValidatedQtDeploymentPlan $plan $context
+    $targets = @($validated.files | ForEach-Object { $_.target.Substring($destination.Length + 1) })
+    Assert-StageContract ($targets.Count -eq 36 -and @($targets | Sort-Object -Unique).Count -eq 36) "The recorded Qt WebEngine plan did not validate to 36 copies: $($targets.Count)"
+    foreach ($expected in @("Qt6WebEngineCore.dll", "QtWebEngineProcess.exe", "resources\icudtl.dat", "resources\v8_context_snapshot.bin",
+            "translations\qtwebengine_locales\en-US.pak")) {
+        Assert-StageContract ($targets -contains $expected) "The recorded Qt WebEngine plan lost $expected"
+    }
+    Assert-StageContract (-not @($targets | Where-Object { $_ -like '*devtools*' })) "The recorded Qt WebEngine plan kept the developer tools"
+    Write-Host 'PASS the recorded Qt WebEngine plan validates to one copy of each file'
+}
+# windeployqt 6.11.3 reads QtWebEngineProcess.exe where it will deploy it even in --dry-run: the helper is placed
+# from the selected Qt first, byte for byte, and the plan must name exactly that copy (deploy_qt_runtime.ps1).
+function Test-QtWebEngineHelperPlacement {
+    param([hashtable]$Fixture, [hashtable]$Context)
+    Expect-StageFailure { Install-QtWebEngineHelperForPlanning $Context } "helper is missing from the Qt installation"
+    $source = Join-Path $Context.qt_root "bin\QtWebEngineProcess.exe"
+    [IO.File]::WriteAllText($source, "ordinary Qt WebEngine helper fixture")
+    $helper = Install-QtWebEngineHelperForPlanning $Context
+    Assert-StageContract ((Get-FileHash -LiteralPath $helper.target).Hash -ceq (Get-FileHash -LiteralPath $source).Hash) "The placed Qt WebEngine helper is not the Qt installation's"
+    Expect-StageFailure { Assert-QtPlanDeploysHelper $Fixture.plan $helper } "does not deploy the placed Qt WebEngine helper"
+    $named = Copy-QtPlanObject $Fixture.plan
+    $named.files += [pscustomobject]@{ source = $source; target = $helper.target }
+    Assert-QtPlanDeploysHelper $named $helper
+    Remove-Item -LiteralPath $helper.target, $source -Force -ErrorAction Stop
+    Write-Host 'PASS the Qt WebEngine helper is placed from the selected Qt and must be the copy the plan names'
+}
 function Test-QtInstallPlan {
     param([string]$Text, [string]$Root)
     . Import-StageFunctions $Text @(
         "Test-IsSystemDll", "Assert-NoPackageSystemDlls", "Assert-QtDeployment",
         "Get-QtDeploymentFullPath", "Test-QtDeploymentChildPath", "Assert-QtDeploymentDirectPath",
-        "Get-QtDeploymentContext", "Get-ValidatedQtDeploymentPlan", "Copy-QtRuntimePlan"
+        "Get-QtDeploymentContext", "Get-ValidatedQtDeploymentPlan", "Copy-QtRuntimePlan",
+        "Test-QtPlanLeftOut", "Install-QtWebEngineHelperForPlanning", "Assert-QtPlanDeploysHelper"
     )
     $MaximumQtPlanEntries = 4096
     Assert-StageContract ((Get-QtDeploymentFullPath 'C:\') -ceq 'C:\') "Drive-qualified root lost its separator"
     $fixture = New-QtPlanFixture $Root
     $context = Get-QtDeploymentContext $fixture.context.tool $fixture.context.application
     $plan = Get-ValidatedQtDeploymentPlan $fixture.plan $context
+    Assert-StageContract (-not @($plan.files | Where-Object { [IO.Path]::GetFileName([string]$_.source) -like 'qtwebengine_devtools_resources*' })) "Validated plan kept Chromium's developer tools"
     Assert-StageContract ($plan.files.Count -eq 3 -and $plan.windows_provided.Count -eq 1 -and $plan.windows_provided[0] -ieq "icuuc.dll") "Validated plan did not separate OS ICU from private ICU"
     Copy-QtRuntimePlan $plan $context
     foreach ($name in @("Qt6Core.dll", "icuuc78.dll", "platforms\qwindows.dll")) {
         Assert-StageContract (Test-Path -LiteralPath (Join-Path $context.destination $name) -PathType Leaf) "Validated copy omitted runtime/plugin: $name"
     }
     Assert-StageContract (-not (Test-Path -LiteralPath (Join-Path $context.destination "icuuc.dll"))) "Validated copy packaged an OS shim"
+    Assert-StageContract (-not (Test-Path -LiteralPath (Join-Path $context.destination "resources\qtwebengine_devtools_resources.pak"))) "Validated copy packaged Chromium's developer tools"
     $debugCore = Join-Path $context.qt_root "bin\Qt6Cored.dll"
     [IO.File]::WriteAllText($debugCore, "ordinary debug Core fixture")
     $debugPlan = Copy-QtPlanObject $fixture.plan
@@ -1007,9 +1073,20 @@ function Test-QtInstallPlan {
     $bad = Copy-QtPlanObject $fixture.plan
     $bad.files[1].source = $outside
     Expect-StageFailure { Get-ValidatedQtDeploymentPlan $bad $context } "source escaped"
+    # windeployqt 6.11.3 repeats every entry of a plan that reaches Qt WebEngine (tests/fixtures/qt_plans): an
+    # identical repeat is one copy, and the same destination from a second source is refused.
+    $repeat = Copy-QtPlanObject $fixture.plan
+    $repeat.files += $repeat.files[1]
+    $once = @((Get-ValidatedQtDeploymentPlan $repeat $context).files | Where-Object { $_.target.EndsWith('\platforms\qwindows.dll') })
+    Assert-StageContract ($once.Count -eq 1) "An identical repeated Qt plan entry was not planned exactly once"
+    $otherPlugins = Join-Path $context.qt_root "plugins\other"
+    New-Item -ItemType Directory -Path $otherPlugins -Force -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText((Join-Path $otherPlugins "qwindows.dll"), "a second qwindows fixture")
     $bad = Copy-QtPlanObject $fixture.plan
-    $bad.files += $bad.files[1]
+    $bad.files += [pscustomobject]@{ source = (Join-Path $otherPlugins "qwindows.dll"); target = $bad.files[1].target }
     Expect-StageFailure { Get-ValidatedQtDeploymentPlan $bad $context } "duplicate destination"
+    Test-QtWebEngineHelperPlacement $fixture $context
+    Test-RecordedWebEnginePlan $Root
     $bad = Copy-QtPlanObject $fixture.plan
     $bad.files[0].target = Join-Path $context.destination "platforms"
     Expect-StageFailure { Get-ValidatedQtDeploymentPlan $bad $context } "Core runtime must be deployed next"
@@ -1121,7 +1198,8 @@ function Test-QtPlannerInvocation {
     # The plan leaves out what the packaged app never loads (deploy_qt_runtime.ps1 says why).
     $expected = @("--dry-run", "--json", "--no-translations", "--no-compiler-runtime",
         "--no-opengl-sw", "--no-system-d3d-compiler", "--no-system-dxc-compiler",
-        "--skip-plugin-types", "generic,networkinformation", "--exclude-plugins", "qcertonlybackend",
+        "--skip-plugin-types", "generic,networkinformation,qmltooling,position",
+        "--exclude-plugins", "qcertonlybackend",
         $context.application)
     Assert-StageContract (($Script:PlannerArgs -join "|") -ceq ($expected -join "|")) "Planner arguments changed debug/release auto-detection or dry-run planning"
     $Script:PlannerExit = 7
@@ -1131,58 +1209,101 @@ function Test-QtPlannerInvocation {
     Expect-StageFailure { Get-QtRuntimePlan $context } "planning failed"
 }
 
+function Test-NeverShippedRefused {
+    param([string]$StageText, [string]$Root)
+    . Import-StageFunctions $StageText @('Assert-PackageCarriesNothingNeverShipped')
+    $calls = @((Get-StageAst $StageText).FindAll({ param($node)
+        $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -ceq 'Assert-PackageCarriesNothingNeverShipped'
+    }, $true))
+    Assert-StageContract ($calls.Count -eq 1) 'Portable stager no longer checks for files it never ships'
+    $clean = New-StageContractDirectory $Root
+    New-Item -ItemType Directory -Path (Join-Path $clean 'plugins\platforms') -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText((Join-Path $clean 'plugins\platforms\qwindows.dll'), 'fixture')
+    Assert-PackageCarriesNothingNeverShipped $clean
+    foreach ($planted in @('qml\qmltooling\qmldbg_debugger.dll', 'plugins\position\qtposition_nmea.dll',
+            'position\qtposition_positionpoll.dll', 'position\qtposition_winrt.dll',
+            'resources\qtwebengine_devtools_resources.pak')) {
+        $package = New-StageContractDirectory $Root
+        $path = Join-Path $package $planted
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -ErrorAction Stop | Out-Null
+        [IO.File]::WriteAllText($path, 'fixture')
+        Expect-StageFailure { Assert-PackageCarriesNothingNeverShipped $package } 'Staged package carries files it never ships'
+    }
+}
 function Test-PortableBrowserExtension {
     param([string]$StageText, [string]$SmokeText, [string]$Root)
     $fixture = New-StageContractDirectory $Root
     $buildRoot = New-StageContractDirectory $fixture
     $packageRoot = New-StageContractDirectory $fixture
-    $sourceCrx = Join-Path $Script:buildRoot 'sak_browser_control.crx'
-    Copy-Item -LiteralPath $sourceCrx -Destination $buildRoot -ErrorAction Stop
-    . Import-StageFunctions $StageText @('Copy-RequiredFile')
+    # The build stages the vendored, hash-locked shared extension as browser-extension; the fixture
+    # takes the same bytes from the tree.
+    $sourceFolder = Join-Path $buildRoot 'browser-extension'
+    Copy-Item -LiteralPath (Join-Path $ProjectRoot 'browser\shared-extension') -Destination $sourceFolder -Recurse -ErrorAction Stop
+    . Import-StageFunctions $StageText @('Copy-DirectoryExcludingBuildScratch')
     $ast = Get-StageAst $StageText
     $copies = @($ast.FindAll({ param($node)
-        $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -ceq 'Copy-RequiredFile' -and
-            $node.Extent.Text.Contains('"sak_browser_control.crx"')
+        $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -ceq 'Copy-DirectoryExcludingBuildScratch' -and
+            $node.Extent.Text.Contains('"browser-extension"')
     }, $true))
-    Assert-StageContract ($copies.Count -eq 1) 'Portable stager omitted required signed browser extension copy'
+    Assert-StageContract ($copies.Count -eq 1) 'Portable stager omitted the browser-extension folder copy'
     . ([scriptblock]::Create($copies[0].Extent.Text))
-    $stagedCrx = Join-Path $packageRoot 'sak_browser_control.crx'
-    Assert-StageContract ((Get-FileHash -LiteralPath $sourceCrx -Algorithm SHA256).Hash -ceq
-        (Get-FileHash -LiteralPath $stagedCrx -Algorithm SHA256).Hash) 'Portable stage changed signed browser extension bytes'
+    $staged = Join-Path $packageRoot 'browser-extension'
+    $sourceFiles = @(Get-ChildItem -LiteralPath $sourceFolder -Recurse -File | ForEach-Object { $_.FullName.Substring($sourceFolder.Length) } | Sort-Object)
+    $stagedFiles = @(Get-ChildItem -LiteralPath $staged -Recurse -File | ForEach-Object { $_.FullName.Substring($staged.Length) } | Sort-Object)
+    Assert-StageContract ($sourceFiles.Count -gt 0 -and (($sourceFiles -join '|') -ceq ($stagedFiles -join '|'))) 'Portable stage changed the browser-extension file set'
+    foreach ($relative in $sourceFiles) {
+        Assert-StageContract ((Get-FileHash -LiteralPath (Join-Path $sourceFolder $relative)).Hash -ceq
+            (Get-FileHash -LiteralPath (Join-Path $staged $relative)).Hash) "Portable stage changed browser-extension bytes: $relative"
+    }
+    Assert-StageContract (Test-Path -LiteralPath (Join-Path $staged 'manifest.json') -PathType Leaf) 'Portable stage omitted the browser-extension manifest'
     $buildRoot = New-StageContractDirectory $fixture
-    Expect-StageFailure { . ([scriptblock]::Create($copies[0].Extent.Text)) } 'Required file missing'
+    Expect-StageFailure { . ([scriptblock]::Create($copies[0].Extent.Text)) } 'directory missing'
     $critical = @($ast.FindAll({ param($node)
         $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$critical'
     }, $true))
     Assert-StageContract ($critical.Count -eq 1) 'Expected one staging critical-artifact list'
     . ([scriptblock]::Create($critical[0].Extent.Text))
-    Assert-StageContract ($critical -contains 'sak_browser_control.crx') 'Staging critical check omitted browser extension'
+    Assert-StageContract ($critical -contains 'browser-extension/manifest.json') 'Staging critical check omitted browser extension'
+    # A private key anywhere in the package is refused by the stager's own check.
+    $keyChecks = @($ast.FindAll({ param($node)
+        $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$keyFiles'
+    }, $true))
+    Assert-StageContract ($keyChecks.Count -eq 1) 'Staging omitted the private-key check'
+    $keyRefusal = @($ast.FindAll({ param($node)
+        $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -ceq '$keyFiles'
+    }, $true))
+    Assert-StageContract ($keyRefusal.Count -eq 1) 'Staging omitted the private-key refusal'
+    Set-Content -LiteralPath (Join-Path $staged 'signing-key.pem') -Value 'not-a-real-key-fixture' -ErrorAction Stop
+    Expect-StageFailure { . ([scriptblock]::Create($keyChecks[0].Extent.Text + "`n" + $keyRefusal[0].Extent.Text)) } 'A private-key file is in the package'
     $smokeAst = Get-StageAst $SmokeText
     $required = @($smokeAst.FindAll({ param($node)
         $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$required'
     }, $true))
     Assert-StageContract ($required.Count -eq 1) 'Expected one portable-smoke artifact list'
     . ([scriptblock]::Create($required[0].Extent.Text))
-    Assert-StageContract ($required -contains 'sak_browser_control.crx') 'Portable smoke omitted browser extension'
+    Assert-StageContract ($required -contains 'browser-extension/manifest.json') 'Portable smoke omitted browser extension'
+    Assert-StageContract ($SmokeText.Contains("Fail 'a private-key file is in the package'")) 'Portable smoke omitted the private-key check'
 }
 
 function Invoke-BrowserPackagingGuardDrills {
     param([string]$StageText, [string]$SmokeText, [string]$Root)
     Test-PortableBrowserExtension $StageText $SmokeText $Root
     $drills = @(
-        @{ name = 'browser-extension-copy'; target = 'stage'; from = 'Copy-RequiredFile (Join-Path $buildRoot "sak_browser_control.crx") $packageRoot'; expected = 'omitted required signed browser extension copy' },
-        @{ name = 'browser-extension-stage-critical'; target = 'stage'; from = '    "sak_browser_control.crx",'; expected = 'Staging critical check omitted browser extension' },
-        @{ name = 'browser-extension-smoke-critical'; target = 'smoke'; from = "    'sak_browser_control.crx',"; expected = 'Portable smoke omitted browser extension' }
+        @{ name = 'browser-extension-copy'; target = 'stage'; from = 'Copy-DirectoryExcludingBuildScratch (Join-Path $buildRoot "browser-extension") (Join-Path $packageRoot "browser-extension") "browser-extension/"'; to = ''; expected = 'omitted the browser-extension folder copy' },
+        @{ name = 'browser-extension-stage-critical'; target = 'stage'; from = '    "browser-extension/manifest.json",'; to = ''; expected = 'Staging critical check omitted browser extension' },
+        @{ name = 'browser-extension-stage-key-refusal'; target = 'stage'; from = 'Where-Object { $_.Extension -in ".pem", ".p12", ".pfx" })'; to = 'Where-Object { $false })'; expected = "Expected 'A private-key file is in the package'" },
+        @{ name = 'browser-extension-smoke-critical'; target = 'smoke'; from = "    'browser-extension/manifest.json',"; to = ''; expected = 'Portable smoke omitted browser extension' },
+        @{ name = 'browser-extension-smoke-key-refusal'; target = 'smoke'; from = "    Fail 'a private-key file is in the package'"; to = ''; expected = 'Portable smoke omitted the private-key check' }
     )
     foreach ($drill in $drills) {
         $source = if ($drill.target -eq 'stage') { $StageText } else { $SmokeText }
         Assert-StageContract ($source.Contains($drill.from)) "Browser packaging mutation anchor missing: $($drill.name)"
-        $mutantStage = if ($drill.target -eq 'stage') { $source.Replace($drill.from, '') } else { $StageText }
-        $mutantSmoke = if ($drill.target -eq 'smoke') { $source.Replace($drill.from, '') } else { $SmokeText }
+        $mutantStage = if ($drill.target -eq 'stage') { $source.Replace($drill.from, $drill.to) } else { $StageText }
+        $mutantSmoke = if ($drill.target -eq 'smoke') { $source.Replace($drill.from, $drill.to) } else { $SmokeText }
         Expect-StageFailure { Test-PortableBrowserExtension $mutantStage $mutantSmoke $Root } $drill.expected
         Write-Host "KILLED $($drill.name)"
     }
-    Write-Host 'PASS signed browser extension bytes, required input and both package gates'
+    Write-Host 'PASS browser-extension folder bytes, required input, both package gates and the private-key refusal'
 }
 
 function Invoke-QtPackagingGuardDrills {
@@ -1205,7 +1326,9 @@ function Invoke-QtPackagingGuardDrills {
         @{ name = "plan-source-boundary"; from = '(Test-QtDeploymentChildPath $source $Context.qt_root)'; to = '($source.Length -gt 0)'; expected = "Expected 'source escaped'" },
         @{ name = "plan-os-source-authority"; from = '((Split-Path -Parent $source).Equals($Context.system_directory, [StringComparison]::OrdinalIgnoreCase))'; to = '($source.Length -gt 0)'; expected = "Expected 'OS-named Qt dependency'" },
         @{ name = "plan-private-icu-preserved"; from = 'return $systemDlls -contains $lower'; to = 'return ($systemDlls -contains $lower) -or $lower.StartsWith("icu")'; expected = "OS-named Qt dependency" },
-        @{ name = "plan-unique-targets"; from = '($targets.Add($target))'; to = '($targets.Add($target) -or $targets.Contains($target))'; expected = "Expected 'duplicate destination'" },
+        @{ name = "plan-helper-named"; from = '($named.Count -eq 1) "Qt plan does not deploy'; to = '($named.Count -ge 0) "Qt plan does not deploy'; expected = "Expected 'does not deploy the placed Qt WebEngine helper'" },
+        @{ name = "plan-unique-targets"; from = '($targets[$target].Equals($source, [StringComparison]::OrdinalIgnoreCase))'; to = '($targets[$target].Length -gt 0)'; expected = "Expected 'duplicate destination'" },
+        @{ name = "plan-identical-repeat-once"; from = '($targets[$target].Equals($source, [StringComparison]::OrdinalIgnoreCase))'; to = '($targets[$target].Equals($target, [StringComparison]::OrdinalIgnoreCase))'; expected = "Qt plan has duplicate destination files" },
         @{ name = "plan-core-placement"; from = '($cores[0].target_directory.Equals($Context.destination, [StringComparison]::OrdinalIgnoreCase))'; to = '($cores[0].target_directory.Length -gt 0)'; expected = "Expected 'Core runtime must be deployed next'" },
         @{ name = "plan-relocatable-required"; from = '\brelocatable\b'; to = '\bwinsdkicu\b'; expected = "Expected 'relocatable Qt build'" },
         @{ name = "plan-reparse-refusal"; from = '(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)'; to = '(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ge 0)'; expected = "Expected 'Reparse path'" },
@@ -1240,6 +1363,25 @@ foreach ($required in $requiredInputs) {
 }
 if (-not $ArchiveOnly -and (Test-Path -LiteralPath $packageRoot)) {
     throw "Portable-stage regression target unexpectedly exists: $packageRoot"
+}
+# Every Chocolatey shim marker (*.ignore) in the staged package is empty: winget's archive scan
+# flagged the release ZIP for a 2-byte one (winget-pkgs PR #482924). The stager refuses a marker
+# with content, naming it, in any case of the extension.
+function Test-ShimMarkerContract([string]$StageText, [string]$Root) {
+    . Import-StageFunctions $StageText @('Assert-ShimMarkersEmpty')
+    $package = New-StageContractDirectory $Root
+    $redirects = Join-Path $package 'tools\chocolatey\redirects'
+    New-Item -ItemType Directory -Force -Path $redirects -ErrorAction Stop | Out-Null
+    $marker = Join-Path $redirects 'choco.exe.ignore'
+    [IO.File]::WriteAllBytes((Join-Path $package 'tools\chocolatey\choco.exe.ignore'), [byte[]]@())
+    [IO.File]::WriteAllBytes($marker, [byte[]]@())
+    Assert-StageContract ((Assert-ShimMarkersEmpty $package) -eq 2) 'Shim marker check did not find both empty markers'
+    [IO.File]::WriteAllBytes($marker, [byte[]](13, 10))
+    Expect-StageFailure { Assert-ShimMarkersEmpty $package } 'tools\chocolatey\redirects\choco.exe.ignore (2 bytes)'
+    Remove-Item -LiteralPath $marker -ErrorAction Stop
+    [IO.File]::WriteAllBytes((Join-Path $redirects 'SHIM.EXE.IGNORE'), [byte[]](32))
+    Expect-StageFailure { Assert-ShimMarkersEmpty $package } 'SHIM.EXE.IGNORE (1 bytes)'
+    Write-Host 'PASS every shim marker in the staged package must be empty'
 }
 $archiveTarget = Join-Path $buildRoot "$packageName-Windows-x64.zip"
 $checksumTarget = Join-Path $buildRoot "SHA256SUMS.txt"
@@ -1307,9 +1449,11 @@ if (Test-Path -LiteralPath $buildIcuPath -PathType Leaf) {
     $proofHashes[$buildIcuPath] = (Get-FileHash -LiteralPath $buildIcuPath -Algorithm SHA256).Hash
 }
 Test-PortableRuntimeSelection $stageText $contractRoot
+Test-NeverShippedRefused $stageText $contractRoot
 Test-QtInstallPlan $deploymentText $contractRoot
 Test-QtPlannerInvocation $deploymentText
 Invoke-BrowserPackagingGuardDrills $stageText (Get-Content -LiteralPath (Join-Path $ProjectRoot 'scripts\verify_portable_release_smoke.ps1') -Raw) $contractRoot
+Test-ShimMarkerContract $stageText $contractRoot
 Test-ActualQtPlan
 Invoke-QtPackagingGuardDrills $stageText $deploymentText $contractRoot
 foreach ($path in $proofHashes.Keys) {
@@ -1367,7 +1511,7 @@ try {
 
     foreach ($relative in @(
             "sak_utility.exe",
-            "sak_browser_control.crx",
+            "browser-extension\manifest.json",
             "tools\filesystem\manifest.json",
             "Qt6Core.dll",
             "platforms\qwindows.dll")) {
@@ -1399,6 +1543,13 @@ try {
     Assert-StageContract ((Test-Path -LiteralPath $chocolateyLogs -PathType Container) -and
         @(Get-ChildItem -LiteralPath $chocolateyLogs -Force -ErrorAction Stop).Count -eq 0) `
         "Portable stage retained Chocolatey runtime logs: $chocolateyLogs"
+    # The real bundle's shim markers, redirects\choco.exe.ignore among them, all staged and empty.
+    $stagedMarkers = @(Get-ChildItem -LiteralPath $stagePackageRoot -Recurse -File -Force -ErrorAction Stop |
+        Where-Object { $_.Extension -ieq '.ignore' })
+    $redirectMarker = Join-Path $stagePackageRoot 'tools\chocolatey\redirects\choco.exe.ignore'
+    Assert-StageContract ((Test-Path -LiteralPath $redirectMarker -PathType Leaf) -and
+        @($stagedMarkers | Where-Object { $_.Length -ne 0 }).Count -eq 0) `
+        "Portable stage shipped a shim marker with content, or not this one: $redirectMarker"
     foreach ($relative in @('tools\chocolatey\bin\_processed.txt', 'tools\chocolatey\bin\RefreshEnv.cmd')) {
         Assert-StageContract (-not (Test-Path -LiteralPath (Join-Path $stagePackageRoot $relative))) `
             "Portable stage shipped Chocolatey runtime state: $relative"
@@ -1406,9 +1557,17 @@ try {
     # Files nothing in the package loads (deploy_qt_runtime.ps1 and the runtime list in the stager
     # say why), and the ones the app does load.
     foreach ($relative in @('opengl32sw.dll', 'D3Dcompiler_47.dll', 'concrt140.dll', 'msvcp140_codecvt_ids.dll',
-            'generic', 'networkinformation', 'tls\qcertonlybackend.dll')) {
+            'generic', 'networkinformation', 'tls\qcertonlybackend.dll', 'qmltooling', 'position')) {
         Assert-StageContract (-not (Test-Path -LiteralPath (Join-Path $stagePackageRoot $relative))) `
             "Portable stage shipped a file the app never loads: $relative"
+    }
+    # A build with the web host stages its glue and Qt WebEngine's whole runtime (W3).
+    if (Test-Path -LiteralPath (Join-Path $buildRoot $SakWebHostGlue) -PathType Leaf) {
+        foreach ($relative in @($SakWebHostGlue, 'CHROMIUM_NOTICES.txt') + $WebEnginePackageFiles) {
+            Assert-StageContract (Test-Path -LiteralPath (Join-Path $stagePackageRoot $relative) -PathType Leaf) `
+                "Portable stage omitted the web host's runtime: $relative"
+        }
+        Write-Host "PASS the staged package carries the web host's glue and Qt WebEngine's runtime"
     }
     foreach ($relative in @('tls\qschannelbackend.dll', 'styles\qmodernwindowsstyle.dll', 'iconengines\qsvgicon.dll',
             'imageformats\qsvg.dll', 'imageformats\qjpeg.dll', 'imageformats\qgif.dll', 'imageformats\qico.dll',

@@ -320,9 +320,11 @@ private:
     void aggregateSmartHealth();
     void aggregateStressTest();
 
-    // Workers (created on-demand)
-    std::unique_ptr<HardwareInventoryScanner> m_hardware_scanner;
-    std::unique_ptr<SmartDiskAnalyzer> m_smart_analyzer;
+    // Workers (created on-demand). The two scanners run as pool tasks that cannot be joined
+    // within a bound, so they are shared and parentless: a scan still running when the controller
+    // goes away keeps its scanner alive in sak::ThreadCustody (retainFuture) until it ends.
+    std::shared_ptr<HardwareInventoryScanner> m_hardware_scanner;
+    std::shared_ptr<SmartDiskAnalyzer> m_smart_analyzer;
     WorkerPtr<CpuBenchmarkWorker> m_cpu_benchmark;
     WorkerPtr<DiskBenchmarkWorker> m_disk_benchmark;
     WorkerPtr<MemoryBenchmarkWorker> m_memory_benchmark;
@@ -347,7 +349,8 @@ private:
     ///        avoid reporting AllPassed over a run with unsuccessful steps.
     QStringList m_suite_failures;
 
-    // Async operation futures (prevent fire-and-forget)
+    // Async operation futures (prevent fire-and-forget). Each task holds only a raw pointer to
+    // its scanner; the controller -- or custody, after it -- owns the scanner.
     QFuture<void> m_hw_scan_future;
     QFuture<void> m_smart_analysis_future;
 

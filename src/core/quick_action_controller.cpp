@@ -14,12 +14,14 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QTextStream>
+#include <QTimer>
 
 #include <algorithm>
 #include <array>
@@ -203,27 +205,40 @@ QuickActionController::~QuickActionController() {
     if (m_current_elevated && m_broker) {
         m_broker->cancelCurrentTask();
     }
-    retireThreadOnDestroy();
+    retireThreadsOnDestroy();
     // m_broker, unless custody took it, is destroyed with the controller; ~ElevationBroker shuts
     // the helper down.
 }
 
-void QuickActionController::retireThreadOnDestroy() {
-    QThread* const running = std::exchange(m_thread, nullptr);
-    if (running == nullptr) {
-        return;
+void QuickActionController::retireThreadsOnDestroy() {
+    // One bound for the running worker and every retiring one together: teardown never waits
+    // longer than kThreadShutdownWaitMs in all.
+    const QDeadlineTimer deadline(kThreadShutdownWaitMs);
+    const auto remaining = [&deadline] {
+        return static_cast<int>(std::max<qint64>(deadline.remainingTime(), 0));
+    };
+    if (QThread* const running = std::exchange(m_thread, nullptr); running != nullptr) {
+        retainOrDestroyThread(running, m_current_action, m_current_elevated, remaining());
     }
-    running->quit();
-    if (running->wait(kThreadShutdownWaitMs)) {
-        delete running;  // deleteLater would never fire: no event loop runs during teardown.
+    for (const RetiringRun& retiring : std::exchange(m_retiring, {})) {
+        retainOrDestroyThread(retiring.thread, retiring.action, false, remaining());
+    }
+}
+
+void QuickActionController::retainOrDestroyThread(QThread* thread,
+                                                  QuickAction* action,
+                                                  bool elevated,
+                                                  int wait_ms) {
+    thread->quit();
+    if (thread->wait(QDeadlineTimer(wait_ms))) {
+        delete thread;  // deleteLater would never fire: no event loop runs during teardown.
         return;
     }
     // Overran: never terminated and never waited on without bound -- reported, and retained
     // with everything it uses until it finishes.
     auto retained = std::make_shared<RetainedActionRun>();
-    running->setParent(nullptr);
-    retained->thread.reset(running);
-    QuickAction* const action = m_current_action;
+    thread->setParent(nullptr);
+    retained->thread.reset(thread);
     const auto owned = std::ranges::find_if(m_actions, [action](const auto& candidate) {
         return candidate.get() == action;
     });
@@ -231,11 +246,11 @@ void QuickActionController::retireThreadOnDestroy() {
         retained->action = std::move(*owned);
         m_actions.erase(owned);
     }
-    if (m_current_elevated) {
+    if (elevated) {
         retained->broker = std::move(m_broker);
     }
     ThreadCustody::retain(
-        running,
+        thread,
         retained,
         QStringLiteral("QuickAction thread for '%1' still running %2 ms after its stop request")
             .arg(action != nullptr ? action->name() : QStringLiteral("unknown"))
@@ -310,10 +325,25 @@ void QuickActionController::requestRun(const QuickActionRun& run) {
             QuickAction::ActionStatus::Failed);
         return;
     }
+    const RetiringRun* const retiring = retiringRunOf(run.action_name);
+    if (retiring != nullptr && retiring->overran) {
+        finishUnstarted(run,
+                        notReturnedMessage(run.action_name),
+                        QuickAction::ActionStatus::Failed);
+        return;
+    }
     if (m_current.has_value()) {
         m_queue.enqueue(run);
         logRun(run, QStringLiteral("Queued behind %1").arg(m_current->action_name));
         Q_EMIT runQueued(run, m_current->action_name);
+        return;
+    }
+    if (retiring != nullptr) {
+        // Its previous run has finished but that run's thread has not returned the action yet;
+        // it starts as soon as it does (onRunThreadFinished).
+        m_queue.enqueue(run);
+        logRun(run, QStringLiteral("Waiting for the previous run to return"));
+        Q_EMIT runQueued(run, run.action_name);
         return;
     }
     startRun(run);
@@ -398,6 +428,7 @@ void QuickActionController::startInProcess(QuickAction* action) {
         }
     });
     connect(m_thread, &QThread::started, action, &QuickAction::execute);
+    watchRunThread(m_thread);
     m_thread->start();
 }
 
@@ -485,21 +516,98 @@ void QuickActionController::startElevated(QuickAction* action) {
             finishCurrent(outcome->result, outcome->status);
         }
     });
+    watchRunThread(thread);
     thread->start();
 }
 
-void QuickActionController::joinCurrentThread() {
-    QThread* thread = std::exchange(m_thread, nullptr);
+void QuickActionController::watchRunThread(QThread* thread) {
+    // Connected last, so on an elevated run it is delivered after the handler above that reports
+    // the result; an in-process run reports through executionComplete, which its action emits
+    // before execute() returns and so is queued here ahead of this.
+    connect(thread, &QThread::finished, this, [this, thread] { onRunThreadFinished(thread); });
+}
+
+void QuickActionController::retireCurrentThread(QuickAction* action) {
+    QThread* const thread = std::exchange(m_thread, nullptr);
     if (thread == nullptr) {
         return;
     }
+    // Not joined: the run has reported, so only its return path is left, and an action that
+    // lingers there must not freeze this (the GUI) thread. The action cannot run again until the
+    // thread's finished() has moved it back here -- the next run's moveToThread() is only legal
+    // from the thread it lives in -- so its next run waits for onRunThreadFinished().
     thread->quit();
-    // SAK-ALLOW-BLOCKING: load-bearing. The in-process thread's finished handler moves the
-    // action back to the controller's thread, and the next run calls action->moveToThread() --
-    // which is only legal once that has happened. The run has already reported its completion,
-    // so only its return path remains.
-    thread->wait();
-    thread->deleteLater();
+    const quint64 id = m_next_retiring_id++;
+    m_retiring.push_back(RetiringRun{.id = id, .thread = thread, .action = action});
+    QTimer::singleShot(kThreadShutdownWaitMs, this, [this, id] { onRetiringOverrun(id); });
+}
+
+void QuickActionController::onRunThreadFinished(QThread* thread) {
+    const auto retiring = std::ranges::find(m_retiring, thread, &RetiringRun::thread);
+    if (retiring != m_retiring.end()) {
+        if (retiring->overran) {
+            writeLogLine(logLine(retiring->action->name(),
+                                 QStringLiteral("The previous run has returned; the action is "
+                                                "available again")));
+        }
+        m_retiring.erase(retiring);
+        thread->deleteLater();
+        startNextQueued();
+        return;
+    }
+    if (thread == m_thread && m_current_action != nullptr) {
+        // The action's execute() returned without reporting a result: fail the run rather than
+        // leave the queue waiting on it forever.
+        m_thread = nullptr;
+        thread->deleteLater();
+        const QuickAction::ExecutionResult result =
+            failedResult(QStringLiteral("The action ended without reporting a result"));
+        m_current_action->applyExecutionResult(result, QuickAction::ActionStatus::Failed);
+        finishCurrent(result, QuickAction::ActionStatus::Failed);
+    }
+}
+
+void QuickActionController::onRetiringOverrun(quint64 retiring_id) {
+    const auto retiring = std::ranges::find(m_retiring, retiring_id, &RetiringRun::id);
+    if (retiring == m_retiring.end()) {
+        return;  // Returned in time.
+    }
+    retiring->overran = true;
+    const QString action_name = retiring->action->name();
+    logError(
+        "QuickAction thread for '{}' has not returned {} ms after its run finished; the "
+        "action refuses runs until it does",
+        action_name.toStdString(),
+        kThreadShutdownWaitMs);
+    writeLogLine(logLine(action_name, notReturnedMessage(action_name)));
+    QList<QuickActionRun> refused;
+    QQueue<QuickActionRun> kept;
+    for (const QuickActionRun& queued : std::as_const(m_queue)) {
+        if (queued.action_name == action_name) {
+            refused << queued;
+        } else {
+            kept.enqueue(queued);
+        }
+    }
+    m_queue = std::move(kept);
+    for (const QuickActionRun& run : std::as_const(refused)) {
+        finishUnstarted(run, notReturnedMessage(action_name), QuickAction::ActionStatus::Failed);
+    }
+}
+
+const QuickActionController::RetiringRun* QuickActionController::retiringRunOf(
+    const QString& action_name) const {
+    const QuickAction* const action = getAction(action_name);
+    const auto retiring = std::ranges::find(m_retiring, action, &RetiringRun::action);
+    return retiring == m_retiring.end() ? nullptr : &*retiring;
+}
+
+QString QuickActionController::notReturnedMessage(const QString& action_name) {
+    return QStringLiteral(
+               "The previous run of %1 has not returned after %2 s; it cannot run again until it "
+               "does")
+        .arg(action_name)
+        .arg(kThreadShutdownWaitMs / kMillisecondsPerSecond);
 }
 
 QString QuickActionController::completionLine(const QuickAction::ExecutionResult& result) {
@@ -521,11 +629,11 @@ void QuickActionController::finishCurrent(const QuickAction::ExecutionResult& re
         return;
     }
     const QuickActionRun run = *std::exchange(m_current, std::nullopt);
-    m_current_action = nullptr;
+    QuickAction* const action = std::exchange(m_current_action, nullptr);
     m_current_elevated = false;
-    // Joined before the public signal: a slot on runFinished may request a new run, and that
-    // run's fresh thread must not be the one torn down here.
-    joinCurrentThread();
+    // Retired before the public signal: a slot on runFinished may request a new run, and that
+    // run's fresh thread must not be the one retired here.
+    retireCurrentThread(action);
 
     if (result.success) {
         logRun(run, completionLine(result));
@@ -552,10 +660,21 @@ void QuickActionController::finishUnstarted(const QuickActionRun& run,
 
 void QuickActionController::startNextQueued() {
     // A slot on runFinished may already have started a run; the queue then waits for that one.
-    if (m_current.has_value() || m_queue.isEmpty()) {
+    if (m_current.has_value()) {
         return;
     }
-    startRun(m_queue.dequeue());
+    // The first run whose action is free: one waiting for its own previous run to return stays
+    // queued without holding up the runs of other actions behind it.
+    const auto next = std::ranges::find_if(m_queue, [this](const QuickActionRun& queued) {
+        return retiringRunOf(queued.action_name) == nullptr;
+    });
+    if (next == m_queue.end()) {
+        return;
+    }
+    // Moved out, not referred to: the erase below ends *next.
+    const QuickActionRun run = std::move(*next);
+    m_queue.erase(next);
+    startRun(run);
 }
 
 QString QuickActionController::logLine(const QString& action_name, const QString& message) {

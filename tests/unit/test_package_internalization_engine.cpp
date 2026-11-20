@@ -63,6 +63,7 @@ private Q_SLOTS:
     void resetWorkFolder_neverFollowsAJunction();
     void downloadVerifiedFile_stagesInTheRunFolderTheAppSetsAtStartup();
     void downloadVerifiedFile_needsRoomForItsDeclaredSize();
+    void downloadVerifiedFile_isNeverWrittenThroughAJunction();
 };
 
 namespace {
@@ -1085,6 +1086,45 @@ void TestPackageInternalizationEngine::downloadVerifiedFile_needsRoomForItsDecla
         second.url(QStringLiteral("setup.exe")), target, *digest, {});
     QVERIFY2(taken.ok, qPrintable(taken.error));
     QCOMPARE(fileSha256(target), sha256);
+}
+
+// Owner ruling 2026-11-11: the verified copy is staged in its folder held without following a
+// link. With the output folder a junction to another folder, a download that passes its digest is
+// still refused, and nothing lands where the junction points (QSaveFile wrote through it).
+void TestPackageInternalizationEngine::downloadVerifiedFile_isNeverWrittenThroughAJunction() {
+    constexpr qint64 kBodyBytes = 1024 * 1024;
+    const QByteArray sha256 = sak::test::LoopbackHttpServer::patternSha256(kBodyBytes);
+    const auto digest = PackageInternalizationEngine::installerDigest(
+        QString::fromLatin1(sha256.toHex()), QStringLiteral("sha256"));
+    QVERIFY(digest.has_value());
+    QTemporaryDir root;
+    QTemporaryDir run_temp;
+    QVERIFY(root.isValid() && run_temp.isValid());
+    const ScopedProcessTemp process_temp(run_temp.path());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString picked = root.filePath(QStringLiteral("picked"));
+    QVERIFY(sak::test::createJunction(picked, canary));
+    const sak::test::LoopbackHttpServer server(kBodyBytes);
+    QVERIFY(server.listening());
+
+    const auto download =
+        PackageInternalizationEngine::downloadVerifiedFile(server.url(QStringLiteral("setup.exe")),
+                                                           picked + QStringLiteral("/setup.exe"),
+                                                           *digest,
+                                                           {});
+    QVERIFY(!download.ok);
+    QVERIFY2(download.error.startsWith(QStringLiteral("Cannot write file")),
+             qPrintable(download.error));
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the download was written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
+    QVERIFY(stagedDownloadsIn(run_temp.path()).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestPackageInternalizationEngine)

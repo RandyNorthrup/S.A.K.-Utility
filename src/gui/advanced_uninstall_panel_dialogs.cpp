@@ -64,6 +64,8 @@ QString programSourceLabel(sak::ProgramInfo::Source source) {
         return QObject::tr("UWP App");
     case sak::ProgramInfo::Source::Provisioned:
         return QObject::tr("Provisioned UWP");
+    case sak::ProgramInfo::Source::RegistryHKU:
+        return QObject::tr("Win32 (another account)");
     }
     return {};
 }

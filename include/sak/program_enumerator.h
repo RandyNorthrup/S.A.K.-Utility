@@ -23,6 +23,8 @@ class TestProgramEnumerator;
 
 namespace sak {
 
+class SystemRecords;
+
 /// @brief Enumerates installed programs from registry (HKLM/HKCU/WOW64) and UWP
 ///
 /// Provides comprehensive program listing with metadata including display name,
@@ -120,6 +122,9 @@ Q_SIGNALS:
 private:
     /// @brief Scan Win32 programs from all registry hives
     QVector<ProgramInfo> scanRegistryPrograms();
+
+    /// @brief Programs of the accounts nobody is signed in to, each hive leased for the read
+    QVector<ProgramInfo> scanUnloadedAccounts(const SystemRecords& records);
 
     /// @brief Scan a single registry hive's Uninstall key
     QVector<ProgramInfo> scanRegistryHive(HKEY hive,

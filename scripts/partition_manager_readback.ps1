@@ -166,6 +166,18 @@ function Test-RbInVirtualBox {
     return ($Facts.model -ceq 'VirtualBox' -and $Facts.manufacturer -match 'innotek')
 }
 
+function Test-RbInHyperV {
+    # A Hyper-V guest (v0.9.4: the Windows 10 certification rig on testpc1). Windows reports exactly these.
+    param([Parameter(Mandatory = $true)] [object]$Facts)
+    return ($Facts.model -ceq 'Virtual Machine' -and $Facts.manufacturer -ceq 'Microsoft Corporation')
+}
+
+function Test-RbInRigVm {
+    # A certification rig's own VM: VirtualBox on the macOS rig, or Hyper-V on testpc1.
+    param([Parameter(Mandatory = $true)] [object]$Facts)
+    return ((Test-RbInVirtualBox -Facts $Facts) -or (Test-RbInHyperV -Facts $Facts))
+}
+
 function Get-RbDisposableMachineWords {
     # What a person types to say this machine, and only this one, may be changed.
     param([Parameter(Mandatory = $true)] [object]$Facts)
@@ -175,13 +187,13 @@ function Get-RbDisposableMachineWords {
 function Get-RbMachineRefusal {
     <#
     .SYNOPSIS
-        Why this machine may not run the rows. Empty if it may: a VirtualBox guest, or a physical PC
+        Why this machine may not run the rows. Empty if it may: a rig VM (VirtualBox or Hyper-V), or a physical PC
         that a person named as disposable, by its own id and in typed words that name it.
     #>
     param([Parameter(Mandatory = $true)] [object]$Facts, [AllowNull()] [object]$Approval)
-    if (Test-RbInVirtualBox -Facts $Facts) { return '' }
+    if (Test-RbInRigVm -Facts $Facts) { return '' }
     $name = "$($Facts.manufacturer) $($Facts.model)"
-    if ($null -eq $Approval) { return "This runs only in a VirtualBox certification VM, or on a physical PC named as disposable, not on '$name'." }
+    if ($null -eq $Approval) { return "This runs only in a certification rig VM (VirtualBox or Hyper-V), or on a physical PC named as disposable, not on '$name'." }
     # Boards with no id of their own report these, and two such boards would look like one machine.
     if ($Facts.uuid -notmatch '^[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}$' -or $Facts.uuid -match '^(0{8}-0{4}-0{4}-0{4}-0{12}|F{8}-F{4}-F{4}-F{4}-F{12})$') {
         return "'$name' has no id of its own ('$($Facts.uuid)'), so an approval cannot name it."
@@ -265,7 +277,7 @@ function Get-RbVolumeFacts {
         free_bytes = [uint64]$volume.SizeRemaining
         cluster_bytes = [uint64]$wmi.BlockSize
         health = "$($volume.HealthStatus)"
-        serial_number = '{0:X8}' -f [uint32]$wmi.SerialNumber
+        serial_number = '{0:X8}' -f [uint32]$wmi.SerialNumber  # raw-identifier-ok: a filesystem's volume serial, made by the row, not hardware
     }
 }
 
@@ -279,9 +291,9 @@ function Get-RbDiskFacts {
     $disk = Get-Disk -Number $DiskNumber -ErrorAction SilentlyContinue
     if ($disk) {
         return [pscustomobject]@{
-            model = "$($disk.FriendlyName)"; serial = "$($disk.SerialNumber)".Trim(); bus_type = "$($disk.BusType)"
+            model = "$($disk.FriendlyName)"; serial = "$($disk.SerialNumber)".Trim(); bus_type = "$($disk.BusType)"  # raw-identifier-ok: matched in memory; snapshots leave it out
             size_bytes = [uint64]$disk.Size; sector_bytes = [int]$disk.LogicalSectorSize
-            partition_style = "$($disk.PartitionStyle)"; is_offline = [bool]$disk.IsOffline; unique_id = "$($disk.UniqueId)".Trim()
+            partition_style = "$($disk.PartitionStyle)"; is_offline = [bool]$disk.IsOffline; unique_id = "$($disk.UniqueId)".Trim()  # raw-identifier-ok: matched in memory
             listed_by_get_disk = $true
         }
     }
@@ -298,7 +310,7 @@ function Get-RbDiskFacts {
         ([BitConverter]::ToUInt32($first, 440)).ToString('x8')
     }
     return [pscustomobject]@{
-        model = "$($drive.Model)"; serial = "$($drive.SerialNumber)".Trim(); bus_type = "$($drive.InterfaceType)"
+        model = "$($drive.Model)"; serial = "$($drive.SerialNumber)".Trim(); bus_type = "$($drive.InterfaceType)"  # raw-identifier-ok: matched in memory
         size_bytes = (Get-RbDeviceLengthBytes -DiskNumber $DiskNumber); sector_bytes = [int]$drive.BytesPerSector
         partition_style = if ($gpt) { 'GPT' } else { 'MBR' }; is_offline = $false; unique_id = "dynamic:$id"
         listed_by_get_disk = $false
@@ -326,6 +338,85 @@ public static class RbDeviceLength {
     }
     $stream = [IO.File]::Open("\\.\PhysicalDrive$DiskNumber", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
     try { return [uint64][RbDeviceLength]::Of($stream.SafeFileHandle) } finally { $stream.Dispose() }
+}
+
+function ConvertFrom-RbSanitizeStatus {
+    <#
+    .SYNOPSIS
+        What an NVMe drive's Sanitize Status log page (0x81) says: SPROG (bytes 0-1, progress of 65536)
+        and SSTAT bits 2:0, the result of its most recent sanitize. Pure, so it is tested without a drive.
+    #>
+    param([Parameter(Mandatory = $true)] [byte[]]$Page)
+    if ($Page.Count -lt 4) { throw 'A Sanitize Status log page is at least 4 bytes' }
+    $results = @{ 0 = 'never'; 1 = 'completed'; 2 = 'in-progress'; 3 = 'failed'; 4 = 'completed-no-deallocate' }
+    $state = [int]([BitConverter]::ToUInt16($Page, 2) -band 0x7)
+    return [pscustomobject]@{
+        last_result = if ($results.ContainsKey($state)) { $results[$state] } else { "unknown-$state" }
+        progress_percent = [Math]::Round([BitConverter]::ToUInt16($Page, 0) * 100.0 / 65536, 1)
+    }
+}
+
+function ConvertFrom-RbSanitizeCapabilities {
+    # The methods SANICAP (Identify Controller bytes 328-331) offers, as the app's scripts name them.
+    param([Parameter(Mandatory = $true)] [uint32]$Sanicap)
+    $methods = @()
+    if ($Sanicap -band 1) { $methods += 'crypto-erase' }
+    if ($Sanicap -band 2) { $methods += 'block-erase' }
+    if ($Sanicap -band 4) { $methods += 'overwrite' }
+    return ($methods -join ',')
+}
+
+function Get-RbNvmeSanitize {
+    <#
+    .SYNOPSIS
+        An NVMe drive's own account of Sanitize, read past the app: which methods it offers (Identify
+        Controller SANICAP) and its Sanitize Status log page. IOCTL_STORAGE_QUERY_PROPERTY's protocol
+        query, read-only: it sends no sanitize command.
+    #>
+    param([Parameter(Mandatory = $true)] [int]$DiskNumber)
+    if (-not ('RbNvmeQuery' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class RbNvmeQuery {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, byte[] input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
+    // StorageAdapterProtocolSpecificProperty, ProtocolTypeNvme; dataType 1 = Identify, 2 = Log Page.
+    public static byte[] Query(SafeFileHandle handle, int dataType, int value, int length) {
+        const int header = 8, specific = 40;
+        byte[] request = new byte[header + specific + length];
+        BitConverter.GetBytes(49).CopyTo(request, 0);
+        BitConverter.GetBytes(0).CopyTo(request, 4);
+        BitConverter.GetBytes(3).CopyTo(request, 8);
+        BitConverter.GetBytes(dataType).CopyTo(request, 12);
+        BitConverter.GetBytes(value).CopyTo(request, 16);
+        BitConverter.GetBytes(0).CopyTo(request, 20);
+        BitConverter.GetBytes(specific).CopyTo(request, 24);
+        BitConverter.GetBytes(length).CopyTo(request, 28);
+        byte[] reply = new byte[request.Length];
+        int returned;
+        if (!DeviceIoControl(handle, 0x002D1400, request, request.Length, reply, reply.Length, out returned, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        int offset = BitConverter.ToInt32(reply, header + 16);
+        byte[] data = new byte[length];
+        Array.Copy(reply, header + offset, data, 0, length);
+        return data;
+    }
+}
+'@
+    }
+    $stream = [IO.File]::Open("\\.\PhysicalDrive$DiskNumber", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $identify = [RbNvmeQuery]::Query($stream.SafeFileHandle, 1, 1, 4096)
+        $page = [RbNvmeQuery]::Query($stream.SafeFileHandle, 2, 0x81, 512)
+    } finally { $stream.Dispose() }
+    $status = ConvertFrom-RbSanitizeStatus -Page $page
+    return [pscustomobject]@{
+        capabilities = ConvertFrom-RbSanitizeCapabilities -Sanicap ([BitConverter]::ToUInt32($identify, 328))
+        last_result = $status.last_result
+        progress_percent = $status.progress_percent
+    }
 }
 
 function Get-RbDiskSnapshot {

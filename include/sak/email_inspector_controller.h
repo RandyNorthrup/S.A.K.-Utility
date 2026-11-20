@@ -8,11 +8,16 @@
 
 #include "sak/email_types.h"
 
-#include <QFutureSynchronizer>
+#include <QFuture>
+#include <QFutureWatcher>
+#include <QHash>
+#include <QList>
 #include <QObject>
 #include <QSet>
 
+#include <atomic>
 #include <functional>
+#include <list>
 #include <memory>
 
 class PstParser;
@@ -22,10 +27,41 @@ class EmailExportWorker;
 class EmailProfileManager;
 class EmailReportGenerator;
 class EmailAttachmentsBrowserDialogTests;
+class EmailToolsViewsTests;
+
+/// A background read of the first page of several folders and the full records of chosen kinds
+/// of item, for a view that needs them all at once (the Calendar and Contacts dialogs).
+struct EmailFolderReadRequest {
+    QVector<uint64_t> folder_ids;
+    int per_folder_limit{0};
+    /// The kinds of item whose full record is read too.
+    QVector<sak::EmailItemType> detail_types;
+    /// At most this many records are read, in folder order; 0 for no limit.
+    int max_details{0};
+};
+
+/// One folder's page, as folderItemsLoaded hands it out.
+struct EmailFolderReadPage {
+    uint64_t folder_id{0};
+    QVector<sak::PstItemSummary> items;
+    int total{0};
+};
+
+/// What a background folder read found. Records that could not be read are left out, as a
+/// failed single read was.
+struct EmailFolderReadResult {
+    QVector<EmailFolderReadPage> pages;
+    QHash<uint64_t, sak::PstItemDetail> details;
+    /// Why a folder could not be read; nothing else here is complete then.
+    QString error;
+    /// The read was stopped before it finished.
+    bool stopped{false};
+};
 
 class EmailInspectorController : public QObject {
     Q_OBJECT
     friend class EmailAttachmentsBrowserDialogTests;
+    friend class EmailToolsViewsTests;
 
 public:
     /// Controller state machine
@@ -40,7 +76,8 @@ public:
         DiscoveringProfiles,
         BackingUp,
         Restoring,
-        GeneratingReport
+        GeneratingReport,
+        ReadingFolders,
     };
     Q_ENUM(State)
 
@@ -85,6 +122,14 @@ public:
     /// Load attachment content
     void loadAttachmentContent(uint64_t message_node_id, int attachment_index);
 
+    /// Read several folders' first pages and the records @p request names on a worker thread,
+    /// reporting foldersReadProgress and then foldersRead. PST and OST files only. While it runs
+    /// the controller is ReadingFolders, so navigation waits for it.
+    void readFoldersWithDetails(const EmailFolderReadRequest& request);
+
+    /// Ask the read readFoldersWithDetails started to stop; it reports foldersRead, stopped.
+    void stopFolderRead();
+
     // ====================================================================
     // Search
     // ====================================================================
@@ -126,7 +171,11 @@ public:
     // Cancel / State
     // ====================================================================
 
-    /// Cancel the current operation
+    /// Cancel the current operation.
+    ///
+    /// Never waits on the calling (GUI) thread: the parsers and workers are told to stop, and
+    /// while a background task is still returning the controller keeps its current state, so
+    /// new work stays refused, and settles at Idle once the last task has returned.
     void cancelOperation();
 
     /// Get the current state
@@ -149,6 +198,10 @@ Q_SIGNALS:
     /// Terminal failure for the exact item requested by loadItemDetail.
     void itemDetailFailed(uint64_t item_id, QString error);
     void itemPropertiesLoaded(uint64_t item_id, QVector<sak::MapiProperty> properties);
+    /// readFoldersWithDetails' progress: @p done of @p total records read.
+    void foldersReadProgress(int done, int total);
+    /// readFoldersWithDetails' outcome.
+    void foldersRead(EmailFolderReadResult result);
     void attachmentContentReady(uint64_t message_id, int index, QByteArray data, QString filename);
     /// Emitted when a specific attachment's content could NOT be produced (extract
     /// failure, or a request refused because an operation was already in progress).
@@ -191,17 +244,29 @@ Q_SIGNALS:
 
 private:
     void setState(State new_state);
+    void finishFolderRead(const EmailFolderReadResult& result);
     /// True when a tracked background task (search/export/profile/report) or a file
     /// open is in flight. Navigation must be refused in these states because it would
     /// race the same parser QFile that the background task is reading (B7-B).
     [[nodiscard]] bool isBusyWithBackgroundOp() const;
     void runTracked(std::function<void()> task);
+    [[nodiscard]] bool hasRunningTasks() const;
+    /// Idle with no background task still returning: a file may be opened.
+    [[nodiscard]] bool isQuiescent() const;
+    void onTrackedTaskFinished();
+    void cancelEngines();
+    void finishCancel();
+    void closeParsers();
     void connectPstSignals();
     void connectMboxSignals();
     void connectSearchSignals();
     void connectExportSignals();
     void connectProfileSignals();
     void handleParserError(const QString& error);
+    /// The parser's open results, queued from the worker thread the open runs on.
+    void onPstFileOpened(const sak::PstFileInfo& info);
+    void onPstFolderTreeLoaded(const sak::PstFolderTree& tree);
+    [[nodiscard]] bool pstOpenStillWanted() const;
     State m_state = State::Idle;
 
     // Identity of the one in-flight navigation request. Parser errorOccurred carries
@@ -221,18 +286,27 @@ private:
     };
     FileType m_file_type = FileType::None;
 
-    // Workers
-    std::unique_ptr<PstParser> m_pst_parser;
-    std::unique_ptr<MboxParser> m_mbox_parser;
-    std::unique_ptr<EmailSearchWorker> m_search_worker;
-    std::unique_ptr<EmailExportWorker> m_export_worker;
-    std::unique_ptr<EmailProfileManager> m_profile_manager;
+    // Workers. Shared and parentless: a background task reaches them through raw pointers, so a
+    // controller going away while one still runs hands them to sak::ThreadCustody with the task.
+    std::shared_ptr<PstParser> m_pst_parser;
+    std::shared_ptr<MboxParser> m_mbox_parser;
+    std::shared_ptr<EmailSearchWorker> m_search_worker;
+    std::shared_ptr<EmailExportWorker> m_export_worker;
+    std::shared_ptr<EmailProfileManager> m_profile_manager;
     std::unique_ptr<EmailReportGenerator> m_report_generator;
 
-    /// Retains every detached QtConcurrent::run future so cancelOperation() (and
-    /// thus the destructor) can block until no background thread is still using
-    /// the parsers/workers before they are destroyed.
-    QFutureSynchronizer<void> m_tasks;
+    /// Every background task's future, so Cancel, Close and teardown know what still runs. None
+    /// is ever waited for on this thread: a task still running at teardown goes to custody.
+    QList<QFuture<void>> m_tasks;
+    /// One watcher per tracked task, erased once its finished signal has been handled; a list,
+    /// so each keeps its place while others come and go.
+    std::list<QFutureWatcher<void>> m_task_watchers;
+    /// A Cancel is settling: Idle once the last task returns.
+    bool m_cancelling{false};
+    /// That Cancel stopped an open (a store's or a mailbox's), which is abandoned when it settles.
+    bool m_abandon_open{false};
+    /// A Close is waiting for the last task to return before it closes the parsers.
+    bool m_close_pending{false};
 
     // Cached data for reports
     sak::PstFileInfo m_cached_file_info;
@@ -241,4 +315,6 @@ private:
     QVector<sak::EmailExportResult> m_cached_exports;
     int m_search_count = 0;
     int m_total_search_hits = 0;
+    /// Set by stopFolderRead(); shared with the read in flight, never the controller itself.
+    std::shared_ptr<std::atomic_bool> m_folder_read_stop;
 };

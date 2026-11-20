@@ -36,7 +36,7 @@ public:
     enum class State {
         Idle,
         Searching,
-        Cancelled
+        Cancelled,
     };
 
     explicit AdvancedSearchController(QObject* parent = nullptr);
@@ -93,7 +93,7 @@ public:
 
 Q_SIGNALS:
     /// @brief Emitted when controller state changes
-    void stateChanged(sak::AdvancedSearchController::State newState);
+    void stateChanged(sak::AdvancedSearchController::State new_state);
 
     /// @brief Emitted when search starts
     void searchStarted(const QString& pattern);
@@ -140,7 +140,7 @@ private Q_SLOTS:
 private:
     QStringList m_incomplete_reasons;
     /// @brief Transition to a new state
-    void setState(State newState);
+    void setState(State new_state);
 
     /// @brief Clean up the current worker
     void cleanupWorker();

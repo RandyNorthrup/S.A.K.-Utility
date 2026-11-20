@@ -103,7 +103,7 @@ void OstConversionWorker::convert(const QString& source_path, const OstConversio
         return;
     }
 
-    auto parser = openSourceParser(source_path, result);
+    const auto parser = openSourceParser(source_path, result);
     if (!parser) {
         return;
     }
@@ -642,7 +642,7 @@ bool OstConversionWorker::writeItemMbox(const PstItemDetail& item,
         return false;
     }
 
-    auto write_result = m_mbox_writer->writeMessage(item, attachment_data, folder_path);
+    const auto write_result = m_mbox_writer->writeMessage(item, attachment_data, folder_path);
     if (!write_result.has_value()) {
         ++result.items_failed;
         result.errors.append("Failed to write MBOX for: " + item.subject);

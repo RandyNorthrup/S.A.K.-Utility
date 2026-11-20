@@ -1,0 +1,1157 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "sak/ai_chat/ai_chat_session_host.h"
+
+#include "sak/ai/agent/ai_chat_report.h"
+#include "sak/ai/agent/ai_chat_run_routes.h"
+#include "sak/ai/agent/ai_session_tool_definitions.h"
+#include "sak/ai/ai_conversation_store.h"
+#include "sak/ai/ai_model_selection.h"
+#include "sak/ai_chat/ai_chat_web_view.h"
+#include "sak/ai_chat/ai_chat_workflow_chip.h"
+#include "sak/ai_chat/ai_native_confirm_dialog.h"
+#include "sak/ai_chat/ai_vault_unlock_dialog.h"
+#include "sak/app_action_guards.h"
+#include "sak/drive_root_type.h"
+#include "sak/logger.h"
+#include "sak/no_follow_fs.h"
+#include "sak/style_constants.h"
+
+#include <QCoreApplication>
+#include <QDate>
+#include <QDir>
+#include <QFileDialog>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPaintEvent>
+#include <QShowEvent>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <utility>
+
+namespace sak::ai {
+
+namespace {
+
+/// The page's settings gear (the bundle's own name for it, D-C12).
+constexpr QLatin1StringView kHostActionChatSettings{"openMuseSettings"};
+/// The page's provider actions: both are what the Accounts dialog is for.
+constexpr QLatin1StringView kHostActionAddProvider{"addModelProvider"};
+constexpr QLatin1StringView kHostActionManageModels{"manageModels"};
+
+/// The model-facing reason of a call stopped because its chat closed.
+constexpr QLatin1StringView kChatClosedReason{"cancelled: the chat was closed"};
+
+QString attachDialogTitle(AiChatContextKind kind) {
+    switch (kind) {
+    case AiChatContextKind::Image:
+        return QCoreApplication::translate("AiChatSessionHost", "Attach pictures");
+    case AiChatContextKind::Instruction:
+        return QCoreApplication::translate("AiChatSessionHost", "Add instruction files");
+    case AiChatContextKind::File:
+    case AiChatContextKind::Pdf:
+        break;
+    }
+    return QCoreApplication::translate("AiChatSessionHost", "Attach files");
+}
+
+/// The dialog's file types for @p kind (the AI Assistant's own lists); an instruction file is a
+/// Markdown file and nothing else.
+QString attachDialogFilter(AiChatContextKind kind) {
+    switch (kind) {
+    case AiChatContextKind::Image:
+        return QCoreApplication::translate("AiChatSessionHost",
+                                           "Pictures (*.png *.jpg *.jpeg *.webp *.gif)");
+    case AiChatContextKind::Instruction:
+        return QCoreApplication::translate("AiChatSessionHost", "Markdown instructions (*.md)");
+    case AiChatContextKind::File:
+    case AiChatContextKind::Pdf:
+        break;
+    }
+    return QCoreApplication::translate(
+        "AiChatSessionHost",
+        "Context files (*.png *.jpg *.jpeg *.webp *.gif *.pdf *.txt *.md *.log *.json *.csv *.xml "
+        "*.ini *.ps1 *.bat *.cmd *.doc *.docx);;All files (*.*)");
+}
+
+QString noChatOpen() {
+    return QCoreApplication::translate("AiChatSessionHost",
+                                       "No chat is open, so nothing can be attached.");
+}
+
+QJsonObject catalogEntryJson(const AiChatWorkflowEntry& entry) {
+    return QJsonObject{
+        {QStringLiteral("id"), entry.flow_id},
+        {QStringLiteral("name"), entry.name},
+        {QStringLiteral("summary"), entry.summary},
+        {QStringLiteral("inputs"), entry.inputs},
+    };
+}
+
+}  // namespace
+
+QString aiChatWorkflowCatalogText(const QList<AiChatWorkflowEntry>& entries) {
+    if (entries.isEmpty()) {
+        return {};
+    }
+    const qsizetype listed = std::min(entries.size(), kAiChatWorkflowCatalogMaxEntries);
+    QJsonArray workflows;
+    for (qsizetype index = 0; index < listed; ++index) {
+        workflows.append(catalogEntryJson(entries.at(index)));
+    }
+    QJsonObject catalog{{QStringLiteral("workflows"), workflows}};
+    if (entries.size() > listed) {
+        catalog.insert(QStringLiteral("omitted"), entries.size() - listed);
+    }
+    return QString(kAiChatWorkflowCatalogLabel) + QLatin1Char('\n') +
+           QString::fromUtf8(QJsonDocument(catalog).toJson(QJsonDocument::Compact));
+}
+
+QString aiChatInertLinkText(const QString& href) {
+    QString plain;
+    plain.reserve(std::min(href.size(), kAiChatRefusedLinkShownChars));
+    bool cut = false;
+    for (const QChar character : href) {
+        const QChar::Category category = character.category();
+        if (category == QChar::Other_Control || category == QChar::Other_Format) {
+            continue;
+        }
+        if (plain.size() == kAiChatRefusedLinkShownChars) {
+            cut = true;
+            break;
+        }
+        plain += character;
+    }
+    plain.replace(QStringLiteral("http"), QStringLiteral("hxxp"), Qt::CaseInsensitive);
+    plain.replace(QLatin1Char(':'), QStringLiteral("[:]"));
+    plain.replace(QLatin1Char('.'), QStringLiteral("[.]"));
+    // The cut's mark after the defang, so it reads as three dots, not three defanged ones.
+    if (cut) {
+        plain += QStringLiteral("...");
+    }
+    return plain;
+}
+
+// ======================================================================
+// AiChatSessionHost
+// ======================================================================
+
+AiChatSessionHost::AiChatSessionHost(AiChatSessionHostDeps deps, QObject* parent)
+    : QObject(parent), m_deps(std::move(deps)) {
+    Q_ASSERT(m_deps.client != nullptr && m_deps.credentials != nullptr);
+    Q_ASSERT(m_deps.selection != nullptr && m_deps.vendors != nullptr);
+    Q_ASSERT(m_deps.policy_for && m_deps.open_chat_store);
+    Q_ASSERT(m_deps.presenters.open_accounts && m_deps.presenters.open_chat_settings);
+    Q_ASSERT(m_deps.presenters.confirm_unattended && m_deps.presenters.open_web_url);
+    m_access_mode = m_deps.initial_access_mode;
+    m_unattended_confirmed = m_deps.initial_unattended_confirmed;
+    m_approvals = std::make_unique<AiApprovalService>([this] { return approvalContext(); });
+    // A high-stakes question is answered only here, natively (D-C27). The service logs a refused
+    // answer itself, and the question then stays open.
+    m_native_presenter = std::make_unique<AiNativeConfirmDialogPresenter>(
+        m_deps.window, [this](const QString& approval_id, const QString& choice_id) {
+            const auto decided =
+                m_approvals->decide(approval_id, choice_id, QString(), AiApprovalChannel::Native);
+            if (!decided) {
+                logWarning("AI chat: the native confirmation for {} was not taken: {}",
+                           approval_id.toStdString(),
+                           aiApprovalErrorText(decided.error()).toStdString());
+            }
+        });
+    m_approvals->setNativePresenter(m_native_presenter.get());
+    m_vault_presenter = std::make_unique<AiVaultUnlockDialogPresenter>(m_deps.window);
+    m_forwarder = std::make_unique<AiChatForwardingSession>();
+    // H5's open question cards: every open chat's snapshot reaches the page whole (the forwarder
+    // gives this sink to each chat it is bound to, and drops what a closed chat still sends).
+    m_forwarder->setOpenQuestionsSink(
+        [this](const AiOpenQuestionsSnapshot& snapshot) { postOpenQuestions(snapshot); });
+    connect(m_forwarder.get(),
+            &AiChatForwardingSession::actionOffered,
+            this,
+            &AiChatSessionHost::handleSessionAction);
+    if (m_deps.make_runner) {
+        m_runner = m_deps.make_runner();
+    }
+    if (!m_runner) {
+        logWarning("AI chat: no tool runner was made, so no chat can open");
+    }
+}
+
+AiChatSessionHost::~AiChatSessionHost() {
+    // A view's controller lets go of the forwarder when it is destroyed: the views go first.
+    for (const QPointer<AiChatWebView>& view : std::exchange(m_views, {})) {
+        delete view.data();
+    }
+    closeChat();
+    m_approvals->setNativePresenter(nullptr);
+    if (m_runner) {
+        m_runner->cancelAll(QString(kChatClosedReason));
+        if (m_runner->inFlightCount() > 0) {
+            logError("AI chat: {} tool calls were still settling when the chat's runner went",
+                     m_runner->inFlightCount());
+        }
+    }
+}
+
+AiAgentSession* AiChatSessionHost::session() {
+    if (!m_bundle && m_session_error.isEmpty()) {
+        openChat();
+    }
+    return m_bundle ? &m_bundle->session() : nullptr;
+}
+
+IAiAgentSession* AiChatSessionHost::chatSession() {
+    static_cast<void>(session());
+    return m_forwarder.get();
+}
+
+void AiChatSessionHost::startNewChat() {
+    // A new chat on the one switch path. One that cannot open is never installed: the open chat
+    // stays open, and the page is told why.
+    auto next = makeNewChat();
+    if (!next) {
+        if (m_bundle) {
+            Q_EMIT noticeRequested(QString(kAiNoticeLevelWarning),
+                                   tr("A new chat could not start: %1").arg(next.error()));
+            return;
+        }
+        m_session_error = next.error();
+        m_forwarder->setUnboundReason(m_session_error);
+        return;
+    }
+    installBundle(std::move(*next), std::nullopt);
+}
+
+void AiChatSessionHost::postOpenChatState() {
+    // On a chat's open, in this order: its id (sessionInfo), the picker's catalog, and its cards.
+    // The page keys its cards on the id and drops cards of another chat, so a snapshot the new
+    // chat published while it opened (before the page knew its id) is posted again after it.
+    // Then the attachment generation the chat opened with (surfaceState).
+    postSessionInfo(currentModelId());
+    postSelectionCatalog();
+    if (!m_open_questions.isEmpty()) {
+        for (const QPointer<AiChatWebView>& view : std::as_const(m_views)) {
+            if (!view.isNull()) {
+                view->postOpenQuestions(m_open_questions);
+            }
+        }
+    }
+    postSurfaceState();
+}
+
+void AiChatSessionHost::postSurfaceState(const AiChatWebView* only) {
+    const QString chat_id = openChatId();
+    if (chat_id.isEmpty()) {
+        return;
+    }
+    for (const QPointer<AiChatWebView>& view : std::as_const(m_views)) {
+        if (!view.isNull() && (only == nullptr || view.data() == only)) {
+            view->postSurfaceState(chat_id, m_attachment_epoch);
+        }
+    }
+}
+
+QString AiChatSessionHost::currentModelId() const {
+    return pickerCatalog().catalog.selection.model_id.value_or(QString());
+}
+
+void AiChatSessionHost::postSessionInfo(const QString& model_id, const AiChatWebView* only) {
+    // The one place a sessionInfo is posted. No chat open: none, so the page shows no chat's id.
+    const QString chat_id = openChatId();
+    if (chat_id.isEmpty()) {
+        return;
+    }
+    m_session_info_model = model_id;
+    for (const QPointer<AiChatWebView>& view : std::as_const(m_views)) {
+        if (!view.isNull() && (only == nullptr || view.data() == only)) {
+            view->postSessionInfo(model_id, chat_id);
+        }
+    }
+}
+
+const AiChatSessionServices* AiChatSessionHost::chatServices() const {
+    return m_services.get();
+}
+
+void AiChatSessionHost::openChat() {
+    auto next = makeNewChat();
+    if (!next) {
+        m_session_error = next.error();
+        m_forwarder->setUnboundReason(m_session_error);
+        return;
+    }
+    installBundle(std::move(*next), std::nullopt);
+}
+
+std::expected<AiChatSessionHost::OpenedChat, QString> AiChatSessionHost::makeNewChat() {
+    if (!m_runner) {
+        logError("AI chat: no chat opened: there is no tool runner");
+        return std::unexpected(
+            tr("The AI Assistant cannot run its tools in this build, so a chat cannot start."));
+    }
+    auto store = m_deps.open_chat_store();
+    if (!store) {
+        logError("AI chat: no chat opened: {}", store.error().toStdString());
+        return std::unexpected(
+            tr("The chat could not be saved, so it cannot start: %1").arg(store.error()));
+    }
+    OpenedChat next{.bundle = nullptr, .store = std::move(*store), .services = nullptr};
+    next.services = std::make_unique<AiChatSessionServices>(servicesFor(next.store));
+    next.bundle = std::make_unique<AiChatSessionBundle>(*next.services);
+    // A new chat (the store's session was just started): its item log and question cards start
+    // with it, before the first message (H6, H5).
+    next.bundle->startNewChat();
+    return next;
+}
+
+void AiChatSessionHost::installBundle(OpenedChat next, std::optional<qint64> page_epoch) {
+    // The old turn stops while its events still reach the page; then nothing of it can, and only
+    // then is each page reset (once) and the old chat closed. The views and pages stay.
+    const bool had_chat = m_bundle != nullptr;
+    if (had_chat) {
+        m_bundle->session().stop();
+    }
+    m_forwarder->unbind();
+    resetBoundPages();
+    detachRunRoutes();
+    // The old chat closes here: its bundle first, then (a new chat's) its services and store.
+    m_bundle = std::move(next.bundle);
+    if (next.store) {
+        m_services = std::move(next.services);
+        m_store = std::move(next.store);
+    }
+    m_session_error.clear();
+    attachRunRoutes();
+    m_forwarder->bind(&m_bundle->session(), &m_bundle->session());
+    // A turn that ends may leave calls waiting (a Stop hands them back), or take them all.
+    connect(&m_bundle->session(),
+            &AiAgentSession::turnFinished,
+            this,
+            &AiChatSessionHost::refreshResumeActions);
+    // A chat change: what the page sent for the chat before is that chat's, not this one's.
+    if (had_chat) {
+        advanceAttachmentEpoch(page_epoch);
+    }
+    postOpenChatState();
+    // The report actions show only this chat's report, and Resume only its waiting calls.
+    setChatOnReportBars();
+    refreshResumeActions();
+    Q_EMIT sessionChanged(&m_bundle->session());
+}
+
+void AiChatSessionHost::attachRunRoutes() {
+    // H5: a workflow run of this chat reaches its session tools by the chat's id.
+    if (m_deps.run_routes != nullptr) {
+        m_routed_chat_id = m_store->currentSessionId();
+        if (!m_deps.run_routes->attach(m_routed_chat_id, &m_bundle->sessionTools())) {
+            m_routed_chat_id.clear();
+        }
+    }
+}
+
+void AiChatSessionHost::detachRunRoutes() {
+    if (m_deps.run_routes != nullptr && !m_routed_chat_id.isEmpty()) {
+        m_deps.run_routes->detach(m_routed_chat_id);
+    }
+    m_routed_chat_id.clear();
+}
+
+std::optional<QString> AiChatSessionHost::switchRefusal(const QString& action) const {
+    if (!m_bundle) {
+        return tr("No chat is open, so there is nothing to %1.").arg(action);
+    }
+    if (m_bundle->session().isRunning()) {
+        return tr("Wait for the reply to finish, then %1 the chat.").arg(action);
+    }
+    if (m_bundle->compaction().isRunning()) {
+        return tr("Wait for the chat to finish compacting, then %1 it.").arg(action);
+    }
+    return std::nullopt;
+}
+
+std::optional<QString> AiChatSessionHost::madeChatRefusal() const {
+    if (!m_deps.made_chat_opened || !m_store) {
+        return std::nullopt;
+    }
+    const auto opened = m_deps.made_chat_opened(m_store->currentSessionId());
+    return opened ? std::nullopt : std::optional<QString>(opened.error());
+}
+
+QString AiChatSessionHost::keepSourceOpen(const QString& source_id,
+                                          const QString& action,
+                                          const QString& reason) {
+    // A copy that was made but did not open leaves the store on it: back to the source, so the
+    // open chat stays the open chat (its bundle, forwarder, cards and chip were never touched).
+    if (m_store && m_store->currentSessionId() != source_id) {
+        QString error;
+        if (!m_store->openSession(source_id, &error)) {
+            logError("AI chat: the chat {} could not be made the open chat again: {}",
+                     source_id.toStdString(),
+                     error.toStdString());
+        }
+    }
+    logWarning("AI chat: {} the chat was refused: {}", action.toStdString(), reason.toStdString());
+    return reason;
+}
+
+std::expected<void, QString> AiChatSessionHost::forkOpenChat(
+    const std::optional<QString>& last_turn_id, std::optional<qint64> page_epoch) {
+    const QString action = tr("fork");
+    if (const auto refused = switchRefusal(action)) {
+        return std::unexpected(keepSourceOpen(openChatId(), action, *refused));
+    }
+    const QString source = openChatId();
+    auto forked = m_bundle->fork(last_turn_id);
+    if (!forked) {
+        return std::unexpected(keepSourceOpen(source, action, forked.error()));
+    }
+    if (const auto refused = madeChatRefusal()) {
+        // The made chat closes before the source is made the open chat again.
+        forked->reset();
+        return std::unexpected(keepSourceOpen(source, action, *refused));
+    }
+    installBundle(OpenedChat{.bundle = std::move(*forked), .store = {}, .services = {}},
+                  page_epoch);
+    return {};
+}
+
+std::expected<QString, QString> AiChatSessionHost::rewindOpenChat(
+    const AiRewindRequest& request, std::optional<qint64> page_epoch) {
+    const QString action = tr("rewind");
+    if (const auto refused = switchRefusal(action)) {
+        return std::unexpected(keepSourceOpen(openChatId(), action, *refused));
+    }
+    const QString source = openChatId();
+    if (request.source_session_id != source) {
+        return std::unexpected(keepSourceOpen(
+            source,
+            action,
+            tr("That message belongs to another chat, so this one was not rewound.")));
+    }
+    QString draft;
+    auto rewound = m_bundle->rewind(request, &draft);
+    if (!rewound) {
+        return std::unexpected(keepSourceOpen(source, action, rewound.error()));
+    }
+    if (const auto refused = madeChatRefusal()) {
+        rewound->reset();
+        return std::unexpected(keepSourceOpen(source, action, *refused));
+    }
+    installBundle(OpenedChat{.bundle = std::move(*rewound), .store = {}, .services = {}},
+                  page_epoch);
+    return draft;
+}
+
+void AiChatSessionHost::advanceAttachmentEpoch(std::optional<qint64> page_epoch) {
+    const qint64 next = m_attachment_epoch + 1;
+    if (!page_epoch || *page_epoch <= next) {
+        m_attachment_epoch = next;
+        return;
+    }
+    if (*page_epoch - m_attachment_epoch > kAiChatMaxAttachmentEpochAdvance) {
+        logWarning(
+            "AI chat: the page's attachment generation {} is too far past the host's {}; "
+            "not taken",
+            *page_epoch,
+            m_attachment_epoch);
+        m_attachment_epoch = next;
+        return;
+    }
+    m_attachment_epoch = *page_epoch;
+}
+
+AiChatEpochVerdict AiChatSessionHost::admitAttachmentEpoch(std::optional<qint64> page_epoch) {
+    if (!page_epoch || *page_epoch == m_attachment_epoch) {
+        return AiChatEpochVerdict::Current;
+    }
+    if (*page_epoch < m_attachment_epoch) {
+        logInfo(
+            "AI chat: an attachment of attachment generation {} came after the chat changed "
+            "(now {}); attached to neither chat",
+            *page_epoch,
+            m_attachment_epoch);
+        return AiChatEpochVerdict::Stale;
+    }
+    if (*page_epoch - m_attachment_epoch > kAiChatMaxAttachmentEpochAdvance) {
+        logWarning("AI chat: an attachment's generation {} is too far past the host's {}; refused",
+                   *page_epoch,
+                   m_attachment_epoch);
+        return AiChatEpochVerdict::Refused;
+    }
+    m_attachment_epoch = *page_epoch;
+    return AiChatEpochVerdict::Current;
+}
+
+void AiChatSessionHost::closeChat() {
+    // The forwarder lets go of the session before the session (the bundle) goes, and so do the
+    // run routes of its session tools.
+    m_forwarder->unbind();
+    detachRunRoutes();
+    m_bundle.reset();
+    m_services.reset();
+    m_store.reset();
+}
+
+AiChatSessionServices AiChatSessionHost::servicesFor(std::shared_ptr<ConversationStore> store) {
+    return AiChatSessionServices{
+        .client = m_deps.client,
+        .runner = m_runner.get(),
+        .approvals = m_approvals.get(),
+        .credentials = m_deps.credentials,
+        .vault_presenter = m_vault_presenter.get(),
+        .store = std::move(store),
+        .take_turn_settings =
+            [this] { return aiTurnSettingsFromSelection(*m_deps.selection, m_access_mode); },
+        .prompt_input = [this](AiAccessMode mode) { return promptInput(mode); },
+        // H5's ask_user and todo_write, and H7's recall_output (the bundle answers it from the
+        // chat's own compacted history), offered in every mode (H4 T1).
+        .session_tools = [] { return aiSessionToolDefinitions(/*offer_recall=*/true); },
+        .tool_context = [this](const AiToolRoundInput& round) { return toolContextFor(round); },
+        .item_log_failure =
+            [this](const QString& reason) {
+                Q_EMIT noticeRequested(
+                    QString(kAiNoticeLevelWarning),
+                    tr("This chat's history could not be saved: %1").arg(reason));
+            },
+        // The workflows the Workflows tab's chat runs list (their catalog()); none until joined.
+        .flow_listed = m_deps.flow_listed,
+        .path_allowed = [](const QString& path) { return aiChatAttachPathAllowed(path); },
+    };
+}
+
+bool aiChatAttachPathAllowed(const QString& path) {
+    if (path.trimmed().isEmpty() || sak::isNetworkOrDevicePath(path) ||
+        !QDir::isAbsolutePath(path)) {
+        return false;
+    }
+    const QString real = sak::no_follow::resolvedPath(path);
+    if (real.isEmpty() || sak::isNetworkOrDevicePath(real)) {
+        return false;
+    }
+    return sak::isLocalDriveType(sak::rootDriveType(real));
+}
+
+AiChatAttachmentHost AiChatSessionHost::attachmentHost(QWidget* window) {
+    const QPointer<QWidget> owner(window);
+    using Added = std::expected<AiChatContextItem, QString>;
+    return AiChatAttachmentHost{
+        .choose =
+            [owner](AiChatContextKind kind) {
+                return QFileDialog::getOpenFileNames(
+                    owner.data(), attachDialogTitle(kind), QString(), attachDialogFilter(kind));
+            },
+        .add = [this](const QString& path, AiChatContextKind kind) -> Added {
+            AiChatContextStore* store = context();
+            return store != nullptr ? store->add(path, kind) : Added(std::unexpected(noChatOpen()));
+        },
+        .paste = [this](const QByteArray& bytes) -> Added {
+            AiChatContextStore* store = context();
+            return store != nullptr ? store->addPastedImage(bytes)
+                                    : Added(std::unexpected(noChatOpen()));
+        },
+        .remove = [this](const QString& id) -> std::expected<void, QString> {
+            AiChatContextStore* store = context();
+            if (store == nullptr) {
+                return std::unexpected(noChatOpen());
+            }
+            return store->remove(id);
+        },
+        .chat_id =
+            [this] {
+                const AiChatContextStore* store = context();
+                return store != nullptr ? store->chatId() : QString();
+            },
+        .admit_epoch =
+            [this](std::optional<qint64> page_epoch) { return admitAttachmentEpoch(page_epoch); },
+    };
+}
+
+bool AiChatSessionHost::leaseManagerAvailable() const {
+    return m_runner && m_deps.lease_manager_available && m_deps.lease_manager_available();
+}
+
+void AiChatSessionHost::setHostElevated(bool elevated) {
+    m_host_elevated = elevated;
+    if (m_runner && m_deps.set_host_elevated) {
+        m_deps.set_host_elevated(*m_runner, elevated);
+    }
+}
+
+bool AiChatSessionHost::hasToolCallsInFlight() const {
+    return m_runner && m_runner->inFlightCount() > 0;
+}
+
+void AiChatSessionHost::stopForTeardown() {
+    if (m_bundle) {
+        m_bundle->session().stop();
+    }
+    if (m_runner) {
+        m_runner->cancelAll(QString(kChatClosedReason));
+    }
+}
+
+void AiChatSessionHost::recordCommand(const AiToolCallContext& context,
+                                      const QString& preview,
+                                      const QJsonObject& result_json) {
+    // The check and the write in one GUI-thread call, so no chat can open between them.
+    if (!m_store || context.session_id.isEmpty() ||
+        m_store->currentSessionId() != context.session_id) {
+        logWarning("AI chat: a command record was dropped: the chat it ran for is no longer open");
+        return;
+    }
+    QString error;
+    if (!m_store->appendCommand(preview, result_json, &error)) {
+        logWarning("AI chat: the command record could not be written: {}", error.toStdString());
+        Q_EMIT noticeRequested(QString(kAiNoticeLevelWarning),
+                               tr("The record of a command could not be saved: %1").arg(error));
+    }
+}
+
+AiApprovalContext AiChatSessionHost::approvalContext() const {
+    return AiApprovalContext{
+        .mode = m_access_mode,
+        .unattended_confirmed = m_unattended_confirmed,
+        .lease_manager_available = leaseManagerAvailable(),
+    };
+}
+
+AiSystemPromptInput AiChatSessionHost::promptInput(AiAccessMode mode) const {
+    AiSystemPromptInput input;
+    input.mode = mode;
+    input.today = QDate::currentDate().toString(Qt::ISODate);
+    // Only the Workflows engine's own list: its ids are the ones run_workflow takes.
+    if (m_deps.workflow_catalog) {
+        input.workflow_catalog = aiChatWorkflowCatalogText(m_deps.workflow_catalog());
+    }
+    if (m_deps.skill_catalog) {
+        input.skill_catalog = m_deps.skill_catalog();
+    }
+    return input;
+}
+
+AiToolCallContext AiChatSessionHost::toolContextFor(const AiToolRoundInput& round) const {
+    AiToolCallContext context;
+    if (m_store) {
+        context.session_id = m_store->currentSessionId();
+        context.session_store = m_store->sessionSnapshot();
+    }
+    context.access_mode = round.mode;
+    context.session_policy = m_deps.policy_for(round.mode);
+    context.user_message = round.user_message;
+    return context;
+}
+
+// ======================================================================
+// What the chat asks of the host
+// ======================================================================
+
+void AiChatSessionHost::bindChatView(AiChatWebView& view) {
+    m_views.append(QPointer<AiChatWebView>(&view));
+    connect(&view, &AiChatWebView::hostActionRequested, this, &AiChatSessionHost::handleHostAction);
+    connect(&view,
+            &AiChatWebView::accountsRequested,
+            this,
+            &AiChatSessionHost::handleAccountsRequested);
+    connect(
+        &view, &AiChatWebView::externalLinkRequested, this, &AiChatSessionHost::handleExternalLink);
+    // The page's openExternal: its href exactly as the page wrote it.
+    connect(
+        &view, &AiChatWebView::externalHrefRequested, this, &AiChatSessionHost::handleExternalHref);
+    // Queued: the new chat starts after the page's own call has returned.
+    connect(&view,
+            &AiChatWebView::newConversationRequested,
+            this,
+            &AiChatSessionHost::startNewChat,
+            Qt::QueuedConnection);
+    connect(this,
+            &AiChatSessionHost::noticeRequested,
+            &view,
+            [&view](const QString& level, const QString& text) {
+                if (AiChatController* controller = view.controller()) {
+                    controller->postNotice(level, text);
+                }
+            });
+    connectPickers(view);
+    if (aiAccessModeIsValid(m_access_mode)) {
+        view.setAccessMode(m_access_mode);
+    }
+    // The open chat's id first (this view only), then the catalog, then its cards.
+    postSessionInfo(currentModelId(), &view);
+    postSelectionCatalog();
+    // The open chat's cards, when it published them before this view was bound.
+    if (!m_open_questions.isEmpty()) {
+        view.postOpenQuestions(m_open_questions);
+    }
+    // The attachment generation now: a page bound after a chat change starts counting from it.
+    postSurfaceState(&view);
+}
+
+AiChatControllerOptions AiChatSessionHost::chatViewOptions(AiChatControllerOptions options) {
+    // The page's /report: the OPEN chat's report (the next chat's after a new chat), in its
+    // reports folder; the page names a format, never a place. The host may go before a view
+    // it did not bind: then nothing is written, and the page is told why.
+    options.write_report = [host = QPointer<AiChatSessionHost>(this)](
+                               AiReportFormat format) -> std::expected<QString, QString> {
+        if (host.isNull()) {
+            return std::unexpected(
+                AiChatSessionHost::tr("The chat has closed, so no report was written."));
+        }
+        return host->writeReport(format);
+    };
+    // D-C24: the open chat's attached workflow (the chip), never one the page names.
+    options.attached_workflow = AiChatAttachedWorkflowHost{
+        .take =
+            [host = QPointer<AiChatSessionHost>(this)] {
+                return host.isNull() ? std::optional<QString>() : host->takeWorkflowForSend();
+            },
+        .sent =
+            [host = QPointer<AiChatSessionHost>(this)](const QString& flow_id) {
+                if (!host.isNull()) {
+                    host->workflowSent(flow_id);
+                }
+            },
+    };
+    // H6: a user message's fork and rewind, of the OPEN chat; the new chat opens in the same page.
+    options.fork_session = [host = QPointer<AiChatSessionHost>(this)](
+                               const std::optional<QString>& last_turn_id,
+                               std::optional<qint64> epoch) -> std::expected<void, QString> {
+        if (host.isNull()) {
+            return std::unexpected(
+                AiChatSessionHost::tr("The chat has closed, so it was not forked."));
+        }
+        return host->forkOpenChat(last_turn_id, epoch);
+    };
+    options.rewind_conversation =
+        [host = QPointer<AiChatSessionHost>(
+             this)](const AiRewindRequest& request,
+                    std::optional<qint64> epoch) -> std::expected<QString, QString> {
+        if (host.isNull()) {
+            return std::unexpected(
+                AiChatSessionHost::tr("The chat has closed, so it was not rewound."));
+        }
+        return host->rewindOpenChat(request, epoch);
+    };
+    return options;
+}
+
+AiChatResumeAction* AiChatSessionHost::addResumeAction(AiChatWebView& view) {
+    // In the view's one footer row, beside the report actions; shown while calls wait.
+    auto* action = new AiChatResumeAction(&view, [host = QPointer<AiChatSessionHost>(this)] {
+        if (!host.isNull()) {
+            host->resumeWaitingCalls();
+        }
+    });
+    m_resume_actions.append(QPointer<AiChatResumeAction>(action));
+    action->setWaiting(waitingCallCount());
+    return action;
+}
+
+qsizetype AiChatSessionHost::waitingCallCount() const {
+    return m_bundle ? m_bundle->session().pendingResumeCalls().size() : 0;
+}
+
+void AiChatSessionHost::refreshResumeActions() {
+    const qsizetype waiting = waitingCallCount();
+    for (const QPointer<AiChatResumeAction>& action : std::as_const(m_resume_actions)) {
+        if (!action.isNull()) {
+            action->setWaiting(waiting);
+        }
+    }
+}
+
+void AiChatSessionHost::resumeWaitingCalls() {
+    if (!m_bundle) {
+        logWarning("AI chat: Resume was asked for with no chat open");
+        Q_EMIT noticeRequested(QString(kAiNoticeLevelWarning),
+                               tr("No chat is open, so nothing was resumed."));
+        return;
+    }
+    // Each call is judged again under the mode of now (the session's resume sends them through
+    // the tool stage and the approval service); none runs on an old decision.
+    const auto resumed = m_bundle->session().resume();
+    if (!resumed) {
+        logWarning("AI chat: resuming the waiting calls was refused: {}",
+                   resumed.error().toStdString());
+        Q_EMIT noticeRequested(
+            QString(kAiNoticeLevelWarning),
+            tr("Resuming the waiting tool calls was not taken: %1").arg(resumed.error()));
+    }
+    refreshResumeActions();
+}
+
+std::expected<QString, QString> AiChatSessionHost::writeReport(AiReportFormat format) const {
+    if (!m_bundle) {
+        // No chat could open: the page is told why, as a send is.
+        return std::unexpected(m_session_error.isEmpty() ? QString(kAiChatReportNoChat)
+                                                         : m_session_error);
+    }
+    return m_bundle->writeReport(format);
+}
+
+AiChatReportBar* AiChatSessionHost::addReportBar(AiChatWebView& view,
+                                                 AiChatReportBar::PickPath pick,
+                                                 AiChatReportBar::OpenPath open) {
+    // The bar puts its own actions in the view's footer row, hidden until a report.
+    auto* bar = new AiChatReportBar(&view, std::move(pick), std::move(open));
+    bar->setChat(openChatId());
+    m_report_bars.append(QPointer<AiChatReportBar>(bar));
+    // Only the path the host wrote (AiChatController::reportWritten), never one the page sent.
+    connect(&view, &AiChatWebView::reportWritten, bar, &AiChatReportBar::showReport);
+    return bar;
+}
+
+QString AiChatSessionHost::openChatId() const {
+    return m_bundle && m_store ? m_store->currentSessionId() : QString();
+}
+
+void AiChatSessionHost::setChatOnReportBars() {
+    const QString chat_id = openChatId();
+    for (const QPointer<AiChatReportBar>& bar : std::as_const(m_report_bars)) {
+        if (!bar.isNull()) {
+            bar->setChat(chat_id);
+        }
+    }
+}
+
+// ======================================================================
+// D-C24: the workflow attached to a chat's next message, host-native (AiChatWorkflowChip)
+// ======================================================================
+
+std::optional<AiChatWorkflowEntry> AiChatSessionHost::catalogEntry(const QString& flow_id) const {
+    if (!m_deps.workflow_catalog || flow_id.isEmpty()) {
+        return std::nullopt;
+    }
+    const QList<AiChatWorkflowEntry> catalog = m_deps.workflow_catalog();
+    const auto found = std::ranges::find(catalog, flow_id, &AiChatWorkflowEntry::flow_id);
+    if (found == catalog.end()) {
+        return std::nullopt;
+    }
+    return *found;
+}
+
+std::expected<void, QString> AiChatSessionHost::attachWorkflow(const QString& flow_id) {
+    const QString chat_id = openChatId();
+    if (chat_id.isEmpty()) {
+        return std::unexpected(tr("No chat is open, so no workflow can be attached."));
+    }
+    const std::optional<AiChatWorkflowEntry> entry = catalogEntry(flow_id);
+    if (!entry.has_value()) {
+        return std::unexpected(tr("That workflow is not in the Workflows tab."));
+    }
+    m_attached_workflows.insert(chat_id, *entry);
+    showAttachedWorkflow();
+    return {};
+}
+
+void AiChatSessionHost::detachWorkflow() {
+    m_attached_workflows.remove(openChatId());
+    showAttachedWorkflow();
+}
+
+std::optional<AiChatWorkflowEntry> AiChatSessionHost::attachedWorkflow() const {
+    const auto found = m_attached_workflows.constFind(openChatId());
+    if (found == m_attached_workflows.cend()) {
+        return std::nullopt;
+    }
+    return *found;
+}
+
+std::optional<QString> AiChatSessionHost::takeWorkflowForSend() {
+    const std::optional<AiChatWorkflowEntry> attached = attachedWorkflow();
+    if (!attached.has_value()) {
+        return std::nullopt;
+    }
+    if (!catalogEntry(attached->flow_id).has_value()) {
+        // Deleted in the Workflows tab since it was attached: taken off, and said before the
+        // send goes without it, never a silent failure.
+        detachWorkflow();
+        logWarning(
+            "AI chat: the attached workflow {} is no longer in the catalog; the message "
+            "goes without it",
+            attached->flow_id.toStdString());
+        Q_EMIT noticeRequested(
+            QString(kAiNoticeLevelWarning),
+            tr("The workflow \"%1\" is no longer in the Workflows tab, so it was taken off this "
+               "message, which goes without it.")
+                .arg(attached->name));
+        return std::nullopt;
+    }
+    return attached->flow_id;
+}
+
+void AiChatSessionHost::workflowSent(const QString& flow_id) {
+    const std::optional<AiChatWorkflowEntry> attached = attachedWorkflow();
+    if (attached.has_value() && attached->flow_id == flow_id) {
+        detachWorkflow();
+    }
+}
+
+AiChatWorkflowChip* AiChatSessionHost::addWorkflowChip(AiChatWebView& view) {
+    auto* chip = new AiChatWorkflowChip(&view, m_deps.workflow_catalog);
+    m_workflow_chips.append(QPointer<AiChatWorkflowChip>(chip));
+    connect(chip, &AiChatWorkflowChip::attachRequested, this, [this](const QString& flow_id) {
+        const std::expected<void, QString> attached = attachWorkflow(flow_id);
+        if (!attached) {
+            logWarning("AI chat: the workflow {} was not attached: {}",
+                       flow_id.toStdString(),
+                       attached.error().toStdString());
+            Q_EMIT noticeRequested(QString(kAiNoticeLevelWarning), attached.error());
+        }
+    });
+    connect(chip, &AiChatWorkflowChip::removeRequested, this, &AiChatSessionHost::detachWorkflow);
+    // "+ Add workflow..." opens the Workflows tab's import and create, and attaches nothing.
+    connect(chip, &AiChatWorkflowChip::addWorkflowRequested, this, [this] {
+        if (!m_deps.presenters.open_workflow_add) {
+            logWarning("AI chat: \"+ Add workflow...\" has nothing to open in this window");
+            return;
+        }
+        m_deps.presenters.open_workflow_add();
+    });
+    // Each chat shows its own attached workflow (keyed on openChatId()), a new chat none.
+    connect(this, &AiChatSessionHost::sessionChanged, chip, [this, chip] {
+        chip->showAttached(attachedWorkflow());
+    });
+    chip->showAttached(attachedWorkflow());
+    return chip;
+}
+
+void AiChatSessionHost::showAttachedWorkflow() {
+    const std::optional<AiChatWorkflowEntry> attached = attachedWorkflow();
+    for (const QPointer<AiChatWorkflowChip>& chip : std::as_const(m_workflow_chips)) {
+        if (!chip.isNull()) {
+            chip->showAttached(attached);
+        }
+    }
+}
+
+void AiChatSessionHost::connectPickers(AiChatWebView& view) const {
+    // Queued: Unattended's native confirmation never runs inside the page's own call.
+    connect(&view,
+            &AiChatWebView::accessModeRequested,
+            this,
+            &AiChatSessionHost::handleAccessModeRequested,
+            Qt::QueuedConnection);
+    connect(&view,
+            &AiChatWebView::selectionRequested,
+            this,
+            &AiChatSessionHost::handleSelectionRequested);
+}
+
+void AiChatSessionHost::resetBoundPages() {
+    // The view, not its controller: a Retry replaces the controller, and the view keeps the reset
+    // and the mode for the next one. The old chat's cards and id go with it; the next chat's id,
+    // the catalog and its cards follow once it is open (postOpenChatState).
+    m_open_questions = QJsonObject();
+    for (const QPointer<AiChatWebView>& view : std::as_const(m_views)) {
+        if (!view.isNull()) {
+            view->postConversationCleared();
+        }
+    }
+    setModeOnViews(m_access_mode);
+}
+
+void AiChatSessionHost::postOpenQuestions(const AiOpenQuestionsSnapshot& snapshot) {
+    m_open_questions = aiOpenQuestionsMessageJson(snapshot);
+    for (const QPointer<AiChatWebView>& view : std::as_const(m_views)) {
+        if (!view.isNull()) {
+            view->postOpenQuestions(m_open_questions);
+        }
+    }
+}
+
+void AiChatSessionHost::setModeOnViews(AiAccessMode mode) {
+    if (!aiAccessModeIsValid(mode)) {
+        logWarning("AI chat: no valid access mode to show on the page");
+        return;
+    }
+    for (const QPointer<AiChatWebView>& view : std::as_const(m_views)) {
+        if (!view.isNull()) {
+            view->setAccessMode(mode);
+        }
+    }
+}
+
+// ======================================================================
+// The mode and the provider and model pickers
+// ======================================================================
+
+void AiChatSessionHost::handleAccessModeRequested(AiAccessMode mode) {
+    if (!aiAccessModeIsValid(mode)) {
+        logWarning("AI chat: the page picked an access mode that is not valid");
+        return;
+    }
+    const bool unattended = mode == AiAccessMode::UnattendedFullAccess;
+    if (unattended && !m_deps.presenters.confirm_unattended()) {
+        logInfo("AI chat: Unattended Full Access was declined; the mode stays as it was");
+        return;
+    }
+    m_access_mode = mode;
+    m_unattended_confirmed = m_unattended_confirmed || unattended;
+    setModeOnViews(mode);
+    Q_EMIT accessModeChanged(mode);
+}
+
+void AiChatSessionHost::handleSelectionRequested(const AiChatSelection& pick) {
+    const auto applied = aiChatApplyPick(*m_deps.selection, m_offered, pick);
+    if (!applied) {
+        logWarning("AI chat: the page's model pick was refused: {}", applied.error().toStdString());
+    }
+    postSelectionCatalog();
+    Q_EMIT selectionChanged();
+}
+
+AiChatPickerCatalog AiChatSessionHost::pickerCatalog() const {
+    return aiChatPickerCatalogFor(
+        aiChatPickerSourceOf(*m_deps.selection, *m_deps.vendors, m_deps.endpoints));
+}
+
+void AiChatSessionHost::postSelectionCatalog() {
+    AiChatPickerCatalog now = pickerCatalog();
+    if (now.left_out != m_left_out) {
+        for (const QString& reason : std::as_const(now.left_out)) {
+            logWarning("AI chat: {}", reason.toStdString());
+        }
+        m_left_out = now.left_out;
+    }
+    m_offered = std::move(now.catalog);
+    // The pick changed the model: the page's sessionInfo says so first (same chat id), so the
+    // two never disagree.
+    const QString model_id = m_offered.selection.model_id.value_or(QString());
+    if (model_id != m_session_info_model) {
+        postSessionInfo(model_id);
+    }
+    for (const QPointer<AiChatWebView>& view : std::as_const(m_views)) {
+        if (!view.isNull()) {
+            view->postSelectionCatalog(m_offered);
+        }
+    }
+}
+
+void AiChatSessionHost::handleSessionAction(AiSessionAction action) {
+    switch (action) {
+    case AiSessionAction::OpenProviders:
+        m_deps.presenters.open_accounts(AiChatAccountsFocus::Providers);
+        return;
+    case AiSessionAction::RaiseSpendCap:
+        m_deps.presenters.open_accounts(AiChatAccountsFocus::SpendCap);
+        return;
+    case AiSessionAction::Compact:
+        compactOpenChat();
+        return;
+    }
+    logError("AI chat: the session offered an action the host does not know ({})",
+             static_cast<int>(action));
+}
+
+void AiChatSessionHost::compactOpenChat() {
+    if (!m_bundle) {
+        logWarning("AI chat: compacting was offered with no chat open");
+        return;
+    }
+    const auto compacted = m_bundle->session().compact();
+    if (!compacted) {
+        logWarning("AI chat: compacting the conversation was refused: {}",
+                   compacted.error().toStdString());
+        Q_EMIT noticeRequested(
+            QString(kAiNoticeLevelWarning),
+            tr("Compacting the conversation was not taken: %1").arg(compacted.error()));
+    }
+}
+
+void AiChatSessionHost::handleHostAction(const QString& action) {
+    if (action == kHostActionChatSettings) {
+        m_deps.presenters.open_chat_settings();
+        return;
+    }
+    if (action == kHostActionAddProvider || action == kHostActionManageModels) {
+        m_deps.presenters.open_accounts(AiChatAccountsFocus::Providers);
+        return;
+    }
+    logWarning("AI chat: the page asked for host action '{}', which S.A.K. does not offer",
+               action.toStdString());
+}
+
+void AiChatSessionHost::handleExternalLink(const QUrl& url) {
+    handleExternalHref(url.toString(QUrl::FullyEncoded));
+}
+
+void AiChatSessionHost::handleExternalHref(const QString& href) {
+    // The scheme is read off the exact string, then the strict parse must agree with it.
+    const bool web_scheme = href.startsWith(QLatin1String("https://")) ||
+                            href.startsWith(QLatin1String("http://"));
+    const QUrl url(href, QUrl::StrictMode);
+    if (!web_scheme || !url.isValid() || url.host().isEmpty()) {
+        refuseLink(href, tr("The chat opens only web links, so this link was not opened: %1"));
+        return;
+    }
+    if (!url.userInfo().isEmpty()) {
+        refuseLink(href,
+                   tr("The chat does not open a link that carries a user name or password: %1"));
+        return;
+    }
+    // The page's own string, unchanged: never the parse's rewrite of it. A failure is the
+    // opener's to show (a logged warning with the reason, after the press returns), so the page
+    // is told nothing more here; the host notes only that it failed, never the link.
+    if (const auto opened = m_deps.presenters.open_web_url(href); !opened) {
+        logInfo("AI chat: a web link from the chat was not opened; the opener showed why");
+    }
+}
+
+void AiChatSessionHost::refuseLink(const QString& href, const QString& reason) {
+    // Only the scheme is logged: the rest of a refused link can carry anything.
+    const QString scheme = QUrl(href, QUrl::StrictMode).scheme();
+    logWarning("AI chat: a '{}' link was refused",
+               scheme.isEmpty() ? std::string("(no scheme)") : scheme.toStdString());
+    Q_EMIT noticeRequested(QString(kAiNoticeLevelWarning), reason.arg(aiChatInertLinkText(href)));
+}
+
+void AiChatSessionHost::handleAccountsRequested() {
+    m_deps.presenters.open_accounts(AiChatAccountsFocus::Providers);
+}
+
+// ======================================================================
+// AiChatDeferredPage
+// ======================================================================
+
+AiChatDeferredPage::AiChatDeferredPage(Build build, QWidget* parent)
+    : QWidget(parent), m_build(std::move(build)) {
+    Q_ASSERT(m_build);
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
+    layout->setSpacing(ui::kSpacingNone);
+}
+
+void AiChatDeferredPage::setContent(QWidget* content) {
+    delete m_content.data();
+    m_content = content;
+    if (content != nullptr) {
+        layout()->addWidget(content);
+        content->show();
+    }
+}
+
+void AiChatDeferredPage::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    m_shown = true;
+    update();
+}
+
+void AiChatDeferredPage::paintEvent(QPaintEvent* event) {
+    QWidget::paintEvent(event);
+    if (!m_shown || m_built || m_queued) {
+        return;
+    }
+    // Once: the window has painted with this page in it; build on the next turn of the loop.
+    m_queued = true;
+    QTimer::singleShot(0, this, &AiChatDeferredPage::buildNow);
+}
+
+void AiChatDeferredPage::buildNow() {
+    m_built = true;
+    setContent(m_build(this));
+}
+
+}  // namespace sak::ai

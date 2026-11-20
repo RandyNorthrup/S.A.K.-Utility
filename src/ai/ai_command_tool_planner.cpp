@@ -37,17 +37,19 @@ bool isDisplayHazardChar(QChar ch) {
     // Categories, not a hand-maintained code-point list. That covers every C0/C1 control,
     // every line/paragraph separator, every bidi/zero-width format character (including
     // U+061C ARABIC LETTER MARK, which the old list missed), and unpaired UTF-16 surrogates.
-    constexpr std::array kHazardCategories{QChar::Mark_NonSpacing,
-                                           QChar::Mark_SpacingCombining,
-                                           QChar::Mark_Enclosing,
-                                           QChar::Separator_Space,
-                                           QChar::Separator_Line,
-                                           QChar::Separator_Paragraph,
-                                           QChar::Other_Control,
-                                           QChar::Other_Format,
-                                           QChar::Other_PrivateUse,
-                                           QChar::Other_NotAssigned,
-                                           QChar::Other_Surrogate};
+    constexpr std::array kHazardCategories{
+        QChar::Mark_NonSpacing,
+        QChar::Mark_SpacingCombining,
+        QChar::Mark_Enclosing,
+        QChar::Separator_Space,
+        QChar::Separator_Line,
+        QChar::Separator_Paragraph,
+        QChar::Other_Control,
+        QChar::Other_Format,
+        QChar::Other_PrivateUse,
+        QChar::Other_NotAssigned,
+        QChar::Other_Surrogate,
+    };
     return ch != QLatin1Char(' ') &&
            std::ranges::find(kHazardCategories, ch.category()) != kHazardCategories.end();
 }
@@ -109,9 +111,8 @@ QString sanitizeForPreview(const QString& value) {
     out.reserve(value.size());
     for (qsizetype i = 0; i < value.size(); ++i) {
         const QChar ch = value.at(i);
-        if (isDisplayHazardChar(ch)) {
-            out += escapeDisplayHazardChar(ch);
-        } else if (ch == QLatin1Char('<') && generatedEscapeTokenAt(value, i)) {
+        if (isDisplayHazardChar(ch) ||
+            (ch == QLatin1Char('<') && generatedEscapeTokenAt(value, i))) {
             out += escapeDisplayHazardChar(ch);
         } else {
             out += ch;

@@ -30,7 +30,12 @@ class RegexPatternLibrary : public QObject {
     Q_OBJECT
 
 public:
+    /// @brief Keep the custom patterns in data/config/custom_regex_patterns.json.
     explicit RegexPatternLibrary(QObject* parent = nullptr);
+    /// @brief Keep the custom patterns in @p storage_file, an absolute path. Its folder is created
+    ///        when missing and held without following a link; when that fails (or the path is
+    ///        empty or relative) persistence is disabled and only the built-in patterns work.
+    explicit RegexPatternLibrary(const QString& storage_file, QObject* parent = nullptr);
     ~RegexPatternLibrary() override = default;
 
     // Disable copy/move

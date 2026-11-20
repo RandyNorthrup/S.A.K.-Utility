@@ -6,14 +6,19 @@
 
 #include "sak/app_installation_panel.h"
 #include "sak/app_installation_worker.h"
+#include "sak/chocolatey_manager.h"
+#include "sak/migration_report.h"
 #include "sak/offline_deployment_worker.h"
 #include "sak/package_internalization_engine.h"
+#include "sak/process_runner.h"
 #include "sak/style_constants.h"
+#include "sak/thread_custody.h"
 
 #include <QAbstractButton>
 #include <QApplication>
 #include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
@@ -21,13 +26,16 @@
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QSignalSpy>
+#include <QStandardItemModel>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
+#include <optional>
 
 namespace {
 
@@ -107,6 +115,11 @@ private Q_SLOTS:
     void offlineRefusalIsSaidInView();
     void offlineDeployFillsOnlyItsBuildButton();
     void anOnlineRunThatInstalledNothingLeavesNoProgressBar();
+    void teardownLeavesARunningSearchToCustody();
+    void teardownLeavesARunningInstallQueueToCustody();
+    void teardownLeavesARunningOfflineInstallToCustody();
+    void uninstallSelectedFollowsTheSelectionAndAnyRunningOperation();
+    void noElevationBannerAboveTheTabs();
 };
 
 void AppInstallationPanelTests::cleanup() {
@@ -356,6 +369,193 @@ void AppInstallationPanelTests::offlineDeployFillsOnlyItsBuildButton() {
     sak::AppInstallationPanel panel;
     QCOMPARE(panel.m_buildBundleButton->styleSheet(), sak::ui::kPrimaryButtonStyle);
     QCOMPARE(panel.m_installFromBundleButton->styleSheet(), sak::ui::kSecondaryButtonStyle);
+}
+
+// Teardown joined the search futures on the GUI thread without bound, and their tasks reached the
+// panel through `this`. A search stuck in choco now leaves teardown at once: it is cancelled and
+// kept, with the manager it uses, in custody until it returns.
+void AppInstallationPanelTests::teardownLeavesARunningSearchToCustody() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kReapTimeoutMs = 60'000;
+    std::atomic<bool> entered{false};
+    std::atomic<bool> may_return{false};
+    std::atomic<bool> returned{false};
+    // A choco search that does not return until the test lets it: a process stuck past its
+    // own cancel.
+    const sak::ScopedProcessFaultInjector stuck_search(
+        [&entered, &may_return, &returned](
+            const QString&, const QStringList& args) -> std::optional<sak::ProcessResult> {
+            if (!args.contains(QStringLiteral("search"))) {
+                return std::nullopt;
+            }
+            entered.store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!may_return.load() && safety.elapsed() < kSafetyMs) {
+                QThread::msleep(5);
+            }
+            returned.store(true);
+            return sak::ProcessResult{};
+        });
+    auto panel = std::make_unique<sak::AppInstallationPanel>();
+    QVERIFY2(panel->m_choco_manager->isInitialized(), "the staged choco.exe did not initialize");
+    QPointer<sak::ChocolateyManager> manager(panel->m_choco_manager.get());
+    panel->m_searchEdit->setText(QStringLiteral("git"));
+    panel->onSearch();
+    QTRY_VERIFY_WITH_TIMEOUT(entered.load(), kReapTimeoutMs);
+
+    const int custody_before = sak::ThreadCustody::retainedCount();
+    panel.reset();
+    QVERIFY2(!returned.load(), "teardown waited for the search");
+    QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before + 1);
+    QVERIFY2(!manager.isNull(), "the manager was freed underneath its running search");
+
+    may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(sak::ThreadCustody::retainedCount(), custody_before, kReapTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(manager.isNull(), kReapTimeoutMs);
+}
+
+// The install worker's destructor joined its queue on the GUI thread without bound once the panel
+// let go of it, and the queue's task reaches the worker through `this`. A queue still installing
+// at teardown now stays, with the worker, in custody until it returns.
+void AppInstallationPanelTests::teardownLeavesARunningInstallQueueToCustody() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kEnterTimeoutMs = 60'000;
+    constexpr int kReapTimeoutMs = 60'000;
+    std::atomic<bool> entered{false};
+    std::atomic<bool> may_return{false};
+    std::atomic<bool> returned{false};
+    // A choco install that does not return until the test lets it.
+    const sak::ScopedProcessFaultInjector stuck_install(
+        [&entered, &may_return, &returned](
+            const QString&, const QStringList& args) -> std::optional<sak::ProcessResult> {
+            if (!args.contains(QStringLiteral("install"))) {
+                return std::nullopt;
+            }
+            entered.store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!may_return.load() && safety.elapsed() < kSafetyMs) {
+                QThread::msleep(5);
+            }
+            returned.store(true);
+            return sak::ProcessResult{};
+        });
+    auto panel = std::make_unique<sak::AppInstallationPanel>();
+    QPointer<sak::AppInstallationWorker> worker(panel->m_worker.get());
+    auto report = std::make_shared<sak::MigrationReport>();
+    sak::MigrationReport::MigrationEntry entry;
+    entry.app_name = QStringLiteral("L2 Test App");
+    entry.choco_package = QStringLiteral("l2-test-package");
+    entry.selected = true;
+    entry.available = true;
+    entry.status = QStringLiteral("pending");
+    report->addEntry(entry);
+    QCOMPARE(panel->m_worker->startMigration(report, 1), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(entered.load(), kEnterTimeoutMs);
+
+    const int custody_before = sak::ThreadCustody::retainedCount();
+    panel.reset();
+    QVERIFY2(!returned.load(), "teardown waited for the install queue");
+    QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before + 1);
+    QVERIFY2(!worker.isNull(), "the worker was freed underneath its running queue");
+
+    may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(sak::ThreadCustody::retainedCount(), custody_before, kReapTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(worker.isNull(), kReapTimeoutMs);
+}
+
+// The offline deployment worker's destructor joined its operation on the GUI thread without bound
+// once the panel let go of it, and the operation reaches the worker through `this`. An offline
+// install stuck in choco at teardown now stays, with the worker, in custody until it returns.
+void AppInstallationPanelTests::teardownLeavesARunningOfflineInstallToCustody() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kEnterTimeoutMs = 60'000;
+    constexpr int kReapTimeoutMs = 60'000;
+    std::atomic<bool> entered{false};
+    std::atomic<bool> may_return{false};
+    std::atomic<bool> returned{false};
+    const sak::ScopedProcessFaultInjector stuck_install(
+        [&entered, &may_return, &returned](
+            const QString&, const QStringList& args) -> std::optional<sak::ProcessResult> {
+            if (!args.contains(QStringLiteral("install"))) {
+                return std::nullopt;
+            }
+            entered.store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!may_return.load() && safety.elapsed() < kSafetyMs) {
+                QThread::msleep(5);
+            }
+            returned.store(true);
+            return sak::ProcessResult{};
+        });
+    // A Thin Bundle of one package: its install is one choco install from the feed.
+    QTemporaryDir bundle;
+    QVERIFY(bundle.isValid());
+    const QString manifest = bundle.filePath(QStringLiteral("manifest.json"));
+    {
+        QFile file(manifest);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(
+            "{\"manifest_version\":\"1.0\",\"payload_mode\":\"list\","
+            "\"packages\":[{\"package_id\":\"7zip\",\"version\":\"24.0\"}]}");
+    }
+    auto panel = std::make_unique<sak::AppInstallationPanel>();
+    QPointer<sak::OfflineDeploymentWorker> worker(panel->m_offline_worker.get());
+    panel->m_offline_worker->installFromBundle(manifest, QString(), false);
+    QTRY_VERIFY_WITH_TIMEOUT(entered.load(), kEnterTimeoutMs);
+
+    const int custody_before = sak::ThreadCustody::retainedCount();
+    panel.reset();
+    QVERIFY2(!returned.load(), "teardown waited for the offline install");
+    QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before + 1);
+    QVERIFY2(!worker.isNull(), "the worker was freed underneath its running install");
+
+    may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(sak::ThreadCustody::retainedCount(), custody_before, kReapTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(worker.isNull(), kReapTimeoutMs);
+}
+
+// L5's live run (v0.9.3): Application Management could install a Chocolatey package but not
+// uninstall one. The button acts on the selected search result, and like every package control it
+// is off while any package operation runs (an uninstall included).
+void AppInstallationPanelTests::uninstallSelectedFollowsTheSelectionAndAnyRunningOperation() {
+    sak::AppInstallationPanel panel;
+    QVERIFY(panel.m_uninstall_selected_button != nullptr);
+    QVERIFY(!panel.m_uninstall_selected_button->isEnabled());
+    QList<QStandardItem*> row;
+    for (int column = 0; column < panel.m_onlineResultsModel->columnCount(); ++column) {
+        row.append(new QStandardItem(column == 0 ? QStringLiteral("jq") : QString()));
+    }
+    panel.m_onlineResultsModel->appendRow(row);
+    panel.m_onlineResultsTable->selectRow(0);
+    QVERIFY(panel.m_uninstall_selected_button->isEnabled());
+
+    panel.m_uninstall_in_progress = true;
+    QVERIFY(panel.packageOperationInFlight());
+    panel.refreshPackageOperationControls();
+    QVERIFY(!panel.m_uninstall_selected_button->isEnabled());
+    QVERIFY(!panel.m_addToQueueButton->isEnabled());
+
+    // When it ends, the row is still selected and its buttons come back (the live run found them
+    // left off until the selection changed).
+    panel.m_uninstall_in_progress = false;
+    panel.refreshPackageOperationControls();
+    QVERIFY(panel.m_uninstall_selected_button->isEnabled());
+    QVERIFY(panel.m_addToQueueButton->isEnabled());
+}
+
+// The "Some operations on this tab require administrator privileges" banner above the tabs is gone
+// (owner, 2026-11-19): the status bar's elevation indicator and Run as Admin say it. It showed only
+// when not elevated, so the text is checked too: that holds on an elevated run as well.
+void AppInstallationPanelTests::noElevationBannerAboveTheTabs() {
+    sak::AppInstallationPanel panel;
+    QVERIFY(panel.findChild<QWidget*>(QStringLiteral("elevationBanner")) == nullptr);
+    for (const QLabel* label : panel.findChildren<QLabel*>()) {
+        QVERIFY2(!label->text().contains(QStringLiteral("require administrator")),
+                 qPrintable(label->text()));
+    }
 }
 
 QTEST_MAIN(AppInstallationPanelTests)

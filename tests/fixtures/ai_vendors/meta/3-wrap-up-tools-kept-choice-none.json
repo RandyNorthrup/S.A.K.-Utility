@@ -1,0 +1,76 @@
+{
+ "provider": "meta",
+ "step": "3-wrap-up-tools-kept-choice-none",
+ "capturedAt": "2026-10-12",
+ "billed": false,
+ "source": "prior research's Meta tool-round capture 3-wrap-up-tools-kept-choice-none (MIT, same owner, f3941b85), converted to this schema; no headers were recorded",
+ "request": {
+  "method": "POST",
+  "url": "https://api.meta.ai/v1/responses",
+  "body": {
+   "model": "muse-spark-1.3-contributor",
+   "max_output_tokens": 400,
+   "store": false,
+   "tools": [
+    {
+     "type": "function",
+     "name": "read_file",
+     "description": "Read a file.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path"
+      ]
+     }
+    }
+   ],
+   "tool_choice": "none",
+   "input": [
+    {
+     "role": "user",
+     "content": "Read the file a.txt with the tool, then tell me what it says."
+    },
+    {
+     "type": "reasoning",
+     "id": "rs_6acd3bc711516b4d15094682:rs_a3d76650-bf96-4f59-8136-402353278444",
+     "encrypted_content": "Q-PaDgHTM3YrFj1JFsdX8vRhjK8Tf2F1OtrDOGdR2FHXDipU3diJrzl51lTCAvu0X2wUXMiPl_EAQLjvBb8-epSjuHUWLcsciDRA7RLEUQW1PkW8sDZPWtSZsiyCtLkaI3eN6qvF5rEkeGTMNW2eOoXdW69pzSxOXBq8yYAgScRiWiwoH3B358-BXwxCyIZtPQPlnsHQyuLcSDoNfLP1sNEl-dyCNkJX70HpENQhG85sxDxZ-HFLThpEw61uvKPd_6MmUIDcfg38U8aiGTQHCILM1uKqsKztpThjr6CeNnw7Zq9kxnYMI5klMt3u9LAF8Fw-gopT7FrSSDfGfZ7m0niwCJyYB87LjBJXN1mGegRIy0PoDR2-uP9NiOYlbz5abPlVCQ4oYK5llBX4_-w72uHh4QFmkBZEqebrwnyaGDYnAniC2t6fQXp9z_pBnbvrrnuPVFB8gcjtxJ4Um6qkL7w2ISp_F8qBVdwYBSJmlBydn9PtoKxVyUADcXllGhySlyfTs1I6Q3KkHHMvglf47H2QQocR4T49EdkByeGzdAxs2vkiYJTc0qMooN331VN2aYeO4D_EqP7kVeUzfMjoxUfVZWgoingHn80NJo3oWdBk-XhZWXodX1jtRCDoFXrmlOXANtUEx4rLKis83ubfP0uhwxOPvy9NSImtAjeC8udjozT_Uo2wQcuoiNEop1LVgp_QV-WnyJ0Y8bcmHF4Xk_3imKHSEspxIXWxFlPa8oic6CP5FC-eLdjgZ28vbUUdR_kwdp4Yr2XsagNWaiFE07Zi4FKxywHpdeF9nc1-3DgCr5dLCX1FKcDQ7_SZuWO8sTgv3W_6nGsOWXSlPyoMAY67I1GoRpxnGSzDE5XYPP1WdE-qpx1qzRExcnkhuAkS5uqR6XBYOB17OEQGOAObDZUlVGEUJeZCtvF-6t_ego9kwmhSOMNfY8YiXRTKxtGKr30tgmz-0SY3T-DLoOhLeLyye-W5Og8wGsSnD5g0y3M-tQOfXnZQazldbbFCMixuqHvhImquPvhw0t6A07eTZ0ZaizQN4N9DJq3f2pXQI-Jw0DL_zs9nseZqeJ5IAuD-YcnRRV7bdVTVYjrKh4uhcELW2HNGrP26v3Ldm3-oEavGuvj9QXIiu4TGfhD5uKbFdOGnRKntyXuNtI7aJ10DjpuxoiFiENLUKdemKGYaquOMDa3RP7qqLu_MqXEK_bDUdz9A7GUZr6RY0WakCvc3gunVfgnqzREQwX3QsXzOlfMxIa9HpMf6ZDJhXqn8CRAg_rrJnbSSXH-qQNx2Ytzw6YX9V1VLls6wmbzhMGZXCTx8X3exQf2x7FWXq0t_OaYdPACv6UU-kgdcP9Vav49IK5wWd7vIK-f8wc11jHx5d-8_7S9pvHrAfmvhrmIdLeKZHeJmuLg6tnyuf-a6u8FtvtUh_gVdl4qm1k4Chhu_K5k2L3OrzJGKNWvvQVDEw60p_S3yr4nGLV1PI-_6hUNkIu-2_D2p0TvbAbyrDkEaqawC6B64axj-ox2XC2GowEPAWKRTwJfp_yMsZMvZYM078ajOUdZsnlAD0vmqD61Vatqokz-I3RxXO6zuEjlgW_PweqXbk9atdBIEyTOiEvj_J-vKuLbhUkictnvK6Mh-pDz7lxbPO-kTCV5eUUAHRocUk_j4zIS__lXcPhTOj1FUqKHg5i8IR6AxOICEOvD3P8ROfnQffPGo6E9GvkNcanWaml8wAJazJ3aqGiaKegp40b2yAHp-TXVgJ63oCaorA_r5NvWEBV06T9xaamuusu2ZWKvVn23-8ZDPDznS_J-RF6r_8nrl_VguK4Brlx4IUiPRoBQy1vVIsjSTudVAHcLWBaHBTN_kQlYOqzciMJUh5sTOb4_dVBsiN_UbUOhkt9bJ6_3R9wWF5lFVz74gcbhSdLD-iUeTuWEgWszBS9x0IHWxl8Hu5E49g6bR4dfnyvm6-NTY-pml7dtc56RlyOz1tbz7C2puGKRTKS6QY-YynKhidXM_Y_Qq7SPYewGRywjBLyEhDQPKqAztcGHRbunEg0FiP3cU55OmlVVRLJfofjCm_yQYrj7vOENbNiq7izhkN9NZl1NMHJ4pv2j6WSDfYe38sIELqhhj0ELRR-Zf-50dXGCyICmHyCqf6huwUe_LlajHozuqb1j4VFFPN_DzgACybVIliMJlOaclLX4MAPipv9ZjVyXyLczJtCfjvSI7qUoHHdS6vSSF8m5Z02DS00oaHVoZGnc4rbhOQL-HwZiXSWSbZfwKM62P1LvEP16OEItACd3tphjQHh1ZjyATXFQ6qF-Ffxgs6HzdZ2I7YG33yj6bye8s2QliIxrNP2hdMYF3OYb2149z8fedMNR6YXJEYcn-40yJuWu9T1YUf6TSe8WZDKGg5zq59ru_QGbXz9DNmgRjqTEvL7ntEfMrv9I7faqiucXLdDaGvJlDhbAY8E9UrlcAr6DIWqrs83jybGQjahhwBkX5yxBlW9vNqfJh0Z3PjfrLK4-Pxrrxkc3ivM1vDBawu9KeMOq5Bgh4pY2DrHAWwMhdIbnuOVdSiO_crsHf294p122haa7cDF7eiiwoPJnUVnU5R-xbRTfFU_QLHLG5-IRk5Qc4_Op_BWgOg8_V0qlNrumXZyEBPcle8rA2K2Jnu7qupJ2WTCb2KO18U1wLqG22oDIMmx8z75jJ6s78yt69DOLPCRTnIqM_ag84_zrvZWjVeqvLFJj8hfM4andwROZB0BekwRJ8pS0PVtfuJAq8ZmGLxgE1R-D2co6nBYAuHfmBUiM",
+     "summary": [],
+     "status": "completed"
+    },
+    {
+     "type": "function_call",
+     "id": "fc_bdc33355-65d7-4943-846a-f92f97d8e537",
+     "call_id": "call_bdc33355-65d7-4943-846a-f92f97d8e537",
+     "name": "read_file",
+     "arguments": "{\"path\":\"a.txt\"}",
+     "status": "completed"
+    },
+    {
+     "type": "function_call_output",
+     "call_id": "call_bdc33355-65d7-4943-846a-f92f97d8e537",
+     "output": "hello from a.txt"
+    },
+    {
+     "role": "developer",
+     "content": "You have reached the limit of model calls for this turn. Without calling any tool, say in one sentence what you did and what remains."
+    }
+   ]
+  }
+ },
+ "response": {
+  "status": 400,
+  "body": {
+   "error": {
+    "code": null,
+    "message": "only `\"auto\"` is supported for `tool_choice`. `\"none\"`, `\"required\"`, and named function choices are not currently supported",
+    "param": "tool_choice",
+    "type": "invalid_request_error"
+   }
+  }
+ }
+}

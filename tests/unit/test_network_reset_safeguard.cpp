@@ -17,6 +17,8 @@
 #include "sak/network_adapter_admin.h"
 #include "sak/network_reset_safeguard.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -125,6 +127,7 @@ private Q_SLOTS:
     void aOneItemListWrittenAsTextIsRead();
     void backupFileRoundTrips();
     void backupRefusesAnEmptyFolder();
+    void backupIsNeverWrittenThroughAJunction();
 
     // -- the confirmation (S1) --------------------------------------------
     void confirmationNamesEachAdapterSetUpByHand();
@@ -345,6 +348,29 @@ void TestNetworkResetSafeguard::backupFileRoundTrips() {
 
 void TestNetworkResetSafeguard::backupRefusesAnEmptyFolder() {
     QVERIFY(!sak::saveNetworkCapture(captureOf({staticEthernet()}), QString()).has_value());
+}
+
+// Owner ruling 2026-11-11: the backup folder (in the data folder, which an elevated process
+// writes) is held without following a link. With that folder a junction to another folder, the
+// backup is refused and nothing lands where the junction points (QSaveFile wrote through it).
+void TestNetworkResetSafeguard::backupIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString backups = root.filePath(QStringLiteral("network-backups"));
+    QVERIFY(sak::test::createJunction(backups, canary));
+
+    const auto saved = sak::saveNetworkCapture(captureOf({staticEthernet()}), backups);
+    QVERIFY2(!saved.has_value(), qPrintable(saved ? *saved : QString()));
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the backup was written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
 }
 
 // ---------------------------------------------------------------------------

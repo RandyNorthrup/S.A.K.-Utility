@@ -199,7 +199,11 @@ private:
     QEventLoop m_loop;
     QObject m_ctx;
     QTimer m_cancel_poll;
-    AppActionResult m_result{false, QStringLiteral("Action did not complete"), {}};
+    AppActionResult m_result{
+        .success = false,
+        .message = QStringLiteral("Action did not complete"),
+        .data = {},
+    };
     bool m_done{false};
     bool m_stop_requested{false};
     int m_timeout_ms;

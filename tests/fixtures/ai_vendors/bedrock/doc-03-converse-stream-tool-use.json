@@ -1,0 +1,35 @@
+{
+  "provider": "bedrock",
+  "step": "doc-03-converse-stream-tool-use",
+  "capturedAt": null,
+  "billed": false,
+  "source": "Written from AWS's documented shapes, NOT a capture (no AWS credential exists; the bedrock row stays fixture:false until S.A.K. records one): the ConverseStream events of the Amazon Bedrock API reference (docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html and ConverseStreamOutput: messageStart, contentBlockStart with start.toolUse, contentBlockDelta with delta.text or delta.toolUse.input as partial JSON, contentBlockStop, messageStop with stopReason, metadata with usage and metrics), each sent as an event-stream message whose :event-type names it; text blocks get no contentBlockStart. The 'p' fields are the padding Bedrock adds to stream payloads. Read 2026-11-21",
+  "request": {
+    "method": "POST",
+    "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse-stream",
+    "headers": {
+      "Authorization": "<redacted>",
+      "Content-Type": "application/json",
+      "Accept": "application/vnd.amazon.eventstream"
+    },
+    "body": {
+      "messages": [{"role": "user", "content": [{"text": "Check the system information."}]}]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {"Content-Type": "application/vnd.amazon.eventstream"},
+    "events": [
+      {"event": "messageStart", "data": {"p": "abcdefgh", "role": "assistant"}},
+      {"event": "contentBlockDelta", "data": {"p": "abc", "contentBlockIndex": 0, "delta": {"text": "Reading "}}},
+      {"event": "contentBlockDelta", "data": {"p": "abcdef", "contentBlockIndex": 0, "delta": {"text": "it now."}}},
+      {"event": "contentBlockStop", "data": {"p": "ab", "contentBlockIndex": 0}},
+      {"event": "contentBlockStart", "data": {"p": "abcd", "contentBlockIndex": 1, "start": {"toolUse": {"toolUseId": "tooluse_Xb4s8qQZRzCw1NQ9yPZXcA", "name": "get_system_info"}}}},
+      {"event": "contentBlockDelta", "data": {"p": "a", "contentBlockIndex": 1, "delta": {"toolUse": {"input": "{\"detail\":"}}}},
+      {"event": "contentBlockDelta", "data": {"p": "abcdefg", "contentBlockIndex": 1, "delta": {"toolUse": {"input": " \"summary\"}"}}}},
+      {"event": "contentBlockStop", "data": {"p": "abc", "contentBlockIndex": 1}},
+      {"event": "messageStop", "data": {"p": "abcde", "stopReason": "tool_use"}},
+      {"event": "metadata", "data": {"p": "ab", "usage": {"inputTokens": 120, "outputTokens": 44, "totalTokens": 164}, "metrics": {"latencyMs": 911}}}
+    ]
+  }
+}

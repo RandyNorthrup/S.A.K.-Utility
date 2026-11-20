@@ -222,7 +222,19 @@ void Product::callback() {}
             encoding="ascii",
         )
         errors_path = self.root / "qr_reveal_errors.txt"
+        # The live translation unit that uses the QR header. Checked first, so a change that moves
+        # the header's use elsewhere fails here by name instead of proving nothing below.
         source = PROJECT_ROOT / "src" / "gui" / "wifi_manager_panel.cpp"
+        self.assertIn('#include "qrcodegen.hpp"', source.read_text(encoding="utf-8"))
+        # The canary is a translation unit of the test's own with an include that cannot resolve.
+        # Its report proves this run reports a missing include at all, so the QR header's absence
+        # from the report means it resolved. It used to be the panel's own "wifi_manager_panel.moc",
+        # and the reveal check went red when the panel no longer had a Q_OBJECT class (L14 13a0d61e).
+        canary = self.root / "reveal_canary.cpp"
+        canary.write_text(
+            '#include "reveal_canary.moc"\n\nint revealCanary() {\n    return 0;\n}\n',
+            encoding="ascii",
+        )
         result = subprocess.run(
             [
                 powershell,
@@ -235,8 +247,9 @@ void Product::callback() {}
                 "-ErrorsFile",
                 str(errors_path),
                 "-SuppressFindingOutput",
-                "-Files",
+                # Unnamed: -File binds every remaining value to -Files only when the name is left out.
                 str(source),
+                str(canary),
             ],
             cwd=PROJECT_ROOT,
             check=False,
@@ -246,7 +259,7 @@ void Product::callback() {}
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         findings = errors_path.read_text(encoding="utf-8", errors="replace")
-        self.assertIn('Include file: "wifi_manager_panel.moc" not found.', findings)
+        self.assertIn('Include file: "reveal_canary.moc" not found.', findings)
         self.assertNotIn('Include file: "qrcodegen.hpp" not found.', findings)
         self.assertIn("Active checkers:", findings)
 

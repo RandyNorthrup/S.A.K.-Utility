@@ -1,0 +1,17 @@
+{
+  "_comment": "v0.9.4 lane L11 (coordinator decision 2026-11-17): every process-runner caller but servicing's DISM /Mount-Image keeps the program's whole family in its kill-on-close Job. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/runner_keeps_families_contained.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_process_runner",
+  "ctest_regex": "^test_process_runner$",
+  "mutants": [
+    {
+      "id": "every run lets children leave",
+      "file": "src/core/process_runner.cpp",
+      "find": "request.options.children_leave_job ? JobChildren::MayLeave : JobChildren::Contained",
+      "replace": "!request.options.children_leave_job ? JobChildren::MayLeave : JobChildren::Contained",
+      "expect": "killed",
+      "why": "A default run's lingering child would escape the Job instead of being reported: the 'descendants remained' test fails."
+    }
+  ]
+}

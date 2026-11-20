@@ -40,6 +40,7 @@
 #include <array>
 #include <functional>
 #include <stop_token>
+#include <utility>
 
 class QJsonArray;
 class QComboBox;
@@ -77,21 +78,21 @@ enum class FileExplorerOccupant {
     Vacant,
     File,
     Directory,
-    Unknown
+    Unknown,
 };
 
 /// What a redo of a create should do about the path it wants to recreate.
 enum class FileExplorerRedoCreateAction {
     Create,
     SkipIdentical,
-    Block
+    Block,
 };
 
 /// Whether an undo-delete may remove the on-disk entry.
 enum class FileExplorerHistoryDeleteVerdict {
     Delete,
     Skip,
-    Block
+    Block,
 };
 
 /// Pure decision for redoing a create: a create produced an empty file (or a
@@ -177,7 +178,6 @@ private:
     void setupUi();
     void buildCommandAndNavBars(QWidget* center, QVBoxLayout* center_layout);
     void buildContentArea(QWidget* center, QVBoxLayout* center_layout);
-    void buildStatusRow(QVBoxLayout* root_layout);
     /// Right-click history flyout on Back/Forward (Files BackHistoryFlyout).
     void showHistoryMenu(bool back, const QPoint& global_pos);
     /// Steps the pane history several entries at once, then loads once.
@@ -203,7 +203,8 @@ private:
     void showTabContextMenu(const QPoint& point);
     /// direction: -1 close left of index, +1 close right, 0 close others.
     void closeTabsRelative(int index, int direction);
-    /// Files status bar col0: "N items | N selected | size".
+    /// Files status bar col0, in the main window's status bar (sak::PanelChrome): the active
+    /// pane's status as the primary, "N items" and "N selected  size" after it.
     void updateStatusCounts();
     /// Sidebar section visibility (Files SidebarContextMenu toggles).
     [[nodiscard]] bool sidebarSectionVisible(const QString& section_id) const;
@@ -239,6 +240,10 @@ private:
     void appendSidebarHeader(const QString& text);
     void appendSidebarTarget(const FileManagementTarget& target, int target_index);
     void selectTargetById(const QString& target_id);
+    /// The first sidebar place row whose target index @p matches, as {row, target index}, or
+    /// {-1, -1}.
+    [[nodiscard]] std::pair<int, int> sidebarTargetRowWhere(
+        const std::function<bool(int)>& matches) const;
     void rememberRecentTarget(const QString& target_id);
     void loadSidebarState();
     void saveSidebarState() const;
@@ -279,7 +284,7 @@ private:
         None,
         File,
         Directory,
-        Unknown
+        Unknown,
     };
     /// Clipboard payload gathered for a paste: host (local) source paths, or raw-target
     /// source items tagged with the source target identity. `move` mirrors the
@@ -297,7 +302,7 @@ private:
     enum class PasteCollisionChoice {
         GenerateNew,
         Replace,
-        Skip
+        Skip,
     };
     struct PasteCollisionPolicy {
         PasteCollisionChoice choice{PasteCollisionChoice::GenerateNew};
@@ -555,15 +560,16 @@ private:
                                                       const QString& path);
     /// Moves one leaf up into the flatten root; false when it was refused as a
     /// special entry, skipped as a collision, or failed to rename.
-    bool flattenEntryIntoRoot(const FileManagementTarget& target,
-                              const QString& root,
-                              const FileManagementEntry& entry,
-                              QStringList* blockers);
-    int flattenFolderTree(const FileManagementTarget& target,
-                          const QString& root,
-                          const QString& current,
-                          int depth,
-                          QStringList* blockers);
+    static bool flattenEntryIntoRoot(const FileManagementTarget& target,
+                                     const QString& root,
+                                     const FileManagementEntry& entry,
+                                     QStringList* blockers);
+    /// Static so Flatten can run on a worker thread: it reaches files through the bridge only.
+    static int flattenFolderTree(const FileManagementTarget& target,
+                                 const QString& root,
+                                 const QString& current,
+                                 int depth,
+                                 QStringList* blockers);
     static void removeEmptiedSubfolder(const FileManagementTarget& target,
                                        const QString& path,
                                        QStringList* blockers);
@@ -590,11 +596,25 @@ private:
         bool move{false};
         bool same_target{false};
     };
-    void applyHistoryTransferItem(const HistoryTransferLeg& leg,
-                                  bool directory,
-                                  const QString& from_path,
-                                  const QString& to_path,
-                                  QStringList* blockers);
+    /// What replaying a history transfer left to say: blockers for the person, the engines'
+    /// warnings for the log.
+    struct HistoryReplayOutcome {
+        QStringList blockers;
+        QStringList warnings;
+    };
+    /// The paths a replayed transfer reads from, and the folder it writes into.
+    static QPair<QStringList, QString> historyReplayPaths(const FileExplorerStorageHistory& history,
+                                                          bool undo);
+    /// Replays @p items along @p leg. Static so it can run on a worker thread: it reaches files
+    /// and engines only.
+    static HistoryReplayOutcome replayHistoryTransfer(const QVector<FileExplorerHistoryItem>& items,
+                                                      const HistoryTransferLeg& leg,
+                                                      bool undo);
+    static void applyHistoryTransferItem(const HistoryTransferLeg& leg,
+                                         bool directory,
+                                         const QString& from_path,
+                                         const QString& to_path,
+                                         HistoryReplayOutcome* outcome);
     /// Files: a replayed history operation posts its own terminal card.
     void postHistoryCard(FileExplorerOperationType operation,
                          const QStringList& sources,
@@ -682,7 +702,7 @@ private:
         Dialog,
         Here,
         Smart,
-        ChildFolder
+        ChildFolder,
     };
     [[nodiscard]] QString selectionArchiveBaseName() const;
     void compressSelectionToZip();
@@ -768,8 +788,10 @@ private:
                                                  const FileExplorerSelection& selection) const;
     void deleteSelectionWithConfirmation(bool permanent);
     [[nodiscard]] int resolveSidebarTargetIndex(QListWidgetItem* item) const;
+    /// @p once_per_volume lists each place once, by its root, whichever source offered it.
     void appendSidebarTargetsWhere(const QString& title,
-                                   bool (*predicate)(const FileManagementTarget&));
+                                   bool (*predicate)(const FileManagementTarget&),
+                                   bool once_per_volume = false);
     void appendSidebarTargetsById(const QString& title,
                                   const QStringList& target_ids,
                                   bool warn_when_missing = false);
@@ -797,11 +819,9 @@ private:
     void rememberSearchQuery(const QString& query);
     void showCommandPalette();
     void updateDetailsPane();
-    [[nodiscard]] QString composeStatusText(const FileManagementTarget& target,
-                                            const FileExplorerSelection& selection) const;
-    /// A pane footer's first line: target, file system, selection count, write state.
-    [[nodiscard]] QString paneSummaryText(const FileManagementTarget& target,
-                                          qsizetype selected) const;
+    [[nodiscard]] QString composeStatusText(const FileManagementTarget& target) const;
+    /// A pane's status: target, file system, provider and access.
+    [[nodiscard]] QString paneSummaryText(const FileManagementTarget& target) const;
     void updatePreviewPane(const FileManagementTarget& target,
                            const FileExplorerSelection& selection);
     /// Finished handler for the off-thread preview read: drops a superseded
@@ -840,8 +860,10 @@ private:
     void updateActionButtons();
     void logMessage(const QString& message);
     void buildTabBar(QVBoxLayout* center_layout);
-    /// @brief Give the tab bar's auto-generated close buttons accessible names.
-    void nameTabCloseButtons();
+    /// @brief Give every tab the explorer's close button (a theme-tinted X, inset from the tab's
+    /// edge as far as its text is), named for screen readers with the tab it closes.
+    void installTabCloseButtons();
+    [[nodiscard]] QToolButton* makeTabCloseButton();
     void ensureSecondPane();
     void activatePane(int index);
     /// Drop the selection of the pane that is NOT @p active_index (Files
@@ -908,10 +930,6 @@ private:
     QAction* m_view_stack_action{nullptr};
     QAction* m_view_checkboxes_action{nullptr};
     QSlider* m_view_size_slider{nullptr};
-    QLabel* m_summary_label{nullptr};
-    QLabel* m_items_count_label{nullptr};
-    QLabel* m_selection_count_label{nullptr};
-    QLabel* m_status_label{nullptr};
     QPlainTextEdit* m_preview_text{nullptr};
     FileExplorerDetailsText* m_properties_text{nullptr};
     FileExplorerDetailsText* m_safety_text{nullptr};

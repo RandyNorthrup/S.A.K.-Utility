@@ -8,8 +8,11 @@
 #include "sak/advanced_uninstall_controller.h"
 #include "sak/leftover_scanner.h"
 
+#include "../support/shell_shortcut_fixture.h"
+
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -19,10 +22,13 @@
 #include <type_traits>
 #include <vector>
 
+#include <windows.h>
+
 using sak::LeftoverItem;
 using sak::LeftoverScanner;
 using sak::ProgramInfo;
 using sak::ScanLevel;
+using sak::test::saveShellShortcut;
 
 // Free decision seams defined (external linkage) in leftover_scanner.cpp. Forward-declared here so
 // the security-critical parse/fail-closed logic can be exercised without netsh or a live registry.
@@ -42,11 +48,13 @@ private Q_SLOTS:
     // -- Construction --
     void construction_safe();
     void construction_moderate();
+    void scan_shortcutIsFoundAndSizedAsItself();
     void construction_advanced();
     void construction_notCopyable();
 
     // -- File System Scanning --
     void scan_findsMatchingFolder();
+    void scan_keepsAFolderAnotherInstalledProductUses();
     void scan_namesAProgramWithNoInstallLocationByItsUninstallerFolder();
     void scan_findsAnMsiProductsSettingsByItsNameWithoutTheArchitectureTag();
     void scan_nameOnlyMatchIsRefusedWhileAnotherProgramHasThatName();
@@ -85,6 +93,7 @@ private Q_SLOTS:
     void firewallDump_englishParsesReliable();
     void firewallDump_localizedMarksUnreliable();
     void firewallDump_emptyIsHonestNotUnreliable();
+    void reliability_namesEachIncompletePhase();
 
     // -- Firewall rule identity capture (narrows the delete to ONE rule) --
     void firewallField_directionLowercased();
@@ -124,6 +133,28 @@ private Q_SLOTS:
 
 namespace {
 
+using sak::SharedEvidenceExclusions;
+using sak::SharedItemEvidence;
+
+// Evidence that nothing else installed uses anything: complete, and empty. A scan here must not
+// depend on what is installed on the PC the suite runs on.
+SharedItemEvidence nothingShared(const SharedEvidenceExclusions& /*exclusions*/,
+                                 const std::atomic<bool>& /*stop*/) {
+    SharedItemEvidence evidence;
+    evidence.installer_records_complete = true;
+    evidence.shared_dlls_complete = true;
+    evidence.programs_complete = true;
+    return evidence;
+}
+
+// What ties a program into Windows, found nowhere: the live scan reads every service, COM class and
+// task of the PC the suite runs on (windows_integration_scan has its own suite, on a fake).
+QVector<LeftoverItem> noIntegrations(const sak::ProgramOwnership& /*owned*/,
+                                     const std::atomic<bool>& /*stop*/,
+                                     sak::IntegrationReadGaps& /*gaps*/) {
+    return {};
+}
+
 /// Create a program info suitable for testing
 ProgramInfo makeTestProgram(const QString& name,
                             const QString& publisher = {},
@@ -160,6 +191,37 @@ private:
     const char* m_name;
     bool m_had;
     QByteArray m_saved;
+};
+
+/// A key of the test's own under HKCU\Software, removed with what is under it on destruction: a
+/// key that exists and that no other program shares (HKCU\Software itself is every program's).
+class ScopedCurrentUserKey {
+public:
+    explicit ScopedCurrentUserKey(const QString& path) : m_path(path) {
+        HKEY key = nullptr;
+        m_made = RegCreateKeyExW(HKEY_CURRENT_USER,
+                                 reinterpret_cast<LPCWSTR>(m_path.utf16()),
+                                 0,
+                                 nullptr,
+                                 0,
+                                 KEY_WRITE,
+                                 nullptr,
+                                 &key,
+                                 nullptr) == ERROR_SUCCESS;
+        if (key != nullptr) {
+            RegCloseKey(key);
+        }
+    }
+    ~ScopedCurrentUserKey() {
+        RegDeleteTreeW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(m_path.utf16()));
+    }
+    ScopedCurrentUserKey(const ScopedCurrentUserKey&) = delete;
+    ScopedCurrentUserKey& operator=(const ScopedCurrentUserKey&) = delete;
+    [[nodiscard]] bool made() const { return m_made; }
+
+private:
+    QString m_path;
+    bool m_made = false;
 };
 
 /// Create a scan-root directory whose name contains "AppData" so an exact-name match found beneath
@@ -221,6 +283,8 @@ void verifyProgramFilesOperandAloneClassifiesSafe() {
 
     ProgramInfo onlyProg = makeTestProgram("ProgFilesOnlyZZ");
     LeftoverScanner onlyScanner(onlyProg, ScanLevel::Moderate);
+    onlyScanner.setSharedEvidenceProvider(nothingShared);
+    onlyScanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> onlyStop{false};
     // Bind the results: findByPath returns a pointer INTO the returned vector, so the
     // scan() temporary must outlive the dereferences below.
@@ -307,6 +371,8 @@ void LeftoverScannerTests::construction_safe() {
     QVERIFY(QDir(root).mkdir(QStringLiteral("LevelGateAppZZ")));
     ProgramInfo prog = makeTestProgram(QStringLiteral("LevelGateAppZZ"));
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
     // Safe never walks ProgramFiles, so the planted match is invisible at this level.
     QVERIFY(scanner.scan(stop).isEmpty());
@@ -322,9 +388,48 @@ void LeftoverScannerTests::construction_moderate() {
         QDir::toNativeSeparators(QDir(root).filePath(QStringLiteral("LevelGateAppZZ")));
     ProgramInfo prog = makeTestProgram(QStringLiteral("LevelGateAppZZ"));
     LeftoverScanner scanner(prog, ScanLevel::Moderate);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
     // Moderate adds ProgramFiles to the walked roots, so the same folder is now found.
     QVERIFY2(findByPath(scanner.scan(stop), folderPath) != nullptr, qPrintable(folderPath));
+}
+
+void LeftoverScannerTests::scan_shortcutIsFoundAndSizedAsItself() {
+    // Qt lists a .lnk shortcut only while the program it opens exists, and sizes it as that
+    // program. The leftover shortcut is the one whose program the uninstaller removed: it must be
+    // found, and sized as the small file it is.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString root = QDir::toNativeSeparators(
+        makeProgramFilesScanRoot(QFileInfo(tempDir.path()).canonicalFilePath()));
+    const ScopedEnv programFiles("ProgramFiles", root);
+    const QString program = root + QStringLiteral("\\ShortcutAppZZ-program.exe");
+    const QString shortcut = root + QStringLiteral("\\ShortcutAppZZ.lnk");
+    constexpr qsizetype kProgramBytes = 64 * 1024;
+    {
+        QFile exe(program);
+        QVERIFY(exe.open(QIODevice::WriteOnly));
+        QVERIFY(exe.write(QByteArray(kProgramBytes, 'x')) == kProgramBytes);
+    }
+    QVERIFY(saveShellShortcut(shortcut, program));
+    ProgramInfo prog = makeTestProgram(QStringLiteral("ShortcutAppZZ"));
+    std::atomic<bool> stop{false};
+
+    LeftoverScanner present(prog, ScanLevel::Moderate);
+    present.setSharedEvidenceProvider(nothingShared);
+    present.setIntegrationScanner(noIntegrations);
+    const QVector<LeftoverItem> first = present.scan(stop);
+    const LeftoverItem* found = findByPath(first, shortcut);
+    QVERIFY2(found != nullptr, qPrintable(shortcut));
+    QVERIFY2(found->sizeBytes > 0 && found->sizeBytes < kProgramBytes,
+             qPrintable(QString::number(found->sizeBytes)));
+
+    QVERIFY(QFile::remove(program));  // the uninstaller removed the program
+    LeftoverScanner after(prog, ScanLevel::Moderate);
+    after.setSharedEvidenceProvider(nothingShared);
+    after.setIntegrationScanner(noIntegrations);
+    QVERIFY2(findByPath(after.scan(stop), shortcut) != nullptr, qPrintable(shortcut));
 }
 
 void LeftoverScannerTests::construction_advanced() {
@@ -339,9 +444,13 @@ void LeftoverScannerTests::construction_advanced() {
     std::atomic<bool> stop{false};
     // CommonProgramFiles is Advanced-only, so Moderate must NOT see it and Advanced must.
     LeftoverScanner moderate(prog, ScanLevel::Moderate);
+    moderate.setSharedEvidenceProvider(nothingShared);
+    moderate.setIntegrationScanner(noIntegrations);
     QVERIFY2(findByPath(moderate.scan(stop), folderPath) == nullptr,
              "CommonProgramFiles is Advanced-only");
     LeftoverScanner advanced(prog, ScanLevel::Advanced);
+    advanced.setSharedEvidenceProvider(nothingShared);
+    advanced.setIntegrationScanner(noIntegrations);
     QVERIFY2(findByPath(advanced.scan(stop), folderPath) != nullptr, qPrintable(folderPath));
 }
 
@@ -375,6 +484,8 @@ void LeftoverScannerTests::scan_namesAProgramWithNoInstallLocationByItsUninstall
     QCOMPARE(LeftoverScanner::uninstallerFolderName(prog), QStringLiteral("notepad++"));
 
     LeftoverScanner scanner(prog, ScanLevel::Safe, {});
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
     const QString folder =
         QDir::toNativeSeparators(QDir(root).filePath(QStringLiteral("Notepad++")));
@@ -445,6 +556,8 @@ void LeftoverScannerTests::scan_findsAnMsiProductsSettingsByItsNameWithoutTheArc
     // The program itself may still be listed (a preview runs before the uninstall): it is not
     // "another program with that name".
     LeftoverScanner scanner(prog, ScanLevel::Safe, {}, {prog});
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
     const auto results = scanner.scan(stop);
     const LeftoverItem* found = findByPath(results, settings);
@@ -483,6 +596,8 @@ void LeftoverScannerTests::scan_nameOnlyMatchIsRefusedWhileAnotherProgramHasThat
                       .isEmpty(),
                  qPrintable(other.displayName));
         LeftoverScanner scanner(prog, ScanLevel::Safe, {}, {prog, other});
+        scanner.setSharedEvidenceProvider(nothingShared);
+        scanner.setIntegrationScanner(noIntegrations);
         std::atomic<bool> stop{false};
         QVERIFY2(findByPath(scanner.scan(stop), settings) == nullptr,
                  qPrintable(other.displayName));
@@ -515,6 +630,8 @@ void LeftoverScannerTests::scan_autoCleanLeavesNameOnlyMatchesAlone() {
     const ScopedEnv programData("ProgramData", empty);
 
     LeftoverScanner scanner(notepadPlusPlusMsi(), ScanLevel::Safe, {}, {});
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
     const auto results = scanner.scan(stop);
     QVERIFY2(findByPath(results, settings) != nullptr, qPrintable(settings));
@@ -580,6 +697,8 @@ void LeftoverScannerTests::installFolderFromComponentPaths_namesTheProductsOwnFo
     located.installLocation = LeftoverScanner::installFolderFromComponentPaths(notepad,
                                                                                located.displayName);
     LeftoverScanner scanner(located, ScanLevel::Safe, {}, {});
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
     const auto results = scanner.scan(stop);
     const LeftoverItem* found = findByPath(results, settings);
@@ -616,6 +735,8 @@ void LeftoverScannerTests::scan_findsMatchingFolder() {
 
     ProgramInfo prog = makeTestProgram("SuperEditor");
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -658,6 +779,8 @@ void LeftoverScannerTests::scan_findsMatchingFile() {
 
     ProgramInfo prog = makeTestProgram("SuperEditor");
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -681,6 +804,8 @@ void LeftoverScannerTests::scan_ignoresNonMatchingFolder() {
     ProgramInfo prog = makeTestProgram("UniqueXYZ123456");
 
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     auto results = scanner.scan(stop);
@@ -705,6 +830,8 @@ void LeftoverScannerTests::scan_safeLevelSkipsRegistry() {
     std::atomic<bool> stop{false};
 
     LeftoverScanner safe(prog, ScanLevel::Safe);
+    safe.setSharedEvidenceProvider(nothingShared);
+    safe.setIntegrationScanner(noIntegrations);
     const auto safeResults = safe.scan(stop);
 
     // At Safe the registry phase is skipped entirely and the unique display name matches
@@ -724,12 +851,18 @@ void LeftoverScannerTests::scan_safeLevelSkipsRegistry() {
     // or by a checkKey that can never open anything -- coverage reports its success arm as
     // unreached across the entire suite.
     LeftoverScanner moderate(prog, ScanLevel::Moderate);
+    moderate.setSharedEvidenceProvider(nothingShared);
+    moderate.setIntegrationScanner(noIntegrations);
     const auto moderateResults = moderate.scan(stop);
     const LeftoverItem* key = findByPath(moderateResults, uninstallKey);
     QVERIFY2(key != nullptr,
              qPrintable(QStringLiteral("Moderate did not report %1").arg(uninstallKey)));
     QCOMPARE(key->type, LeftoverItem::Type::RegistryKey);
-    QCOMPARE(key->description, QStringLiteral("Program uninstall key still exists"));
+    // Found, and kept: HKLM\SOFTWARE\Microsoft holds every program's entries side by side.
+    QCOMPARE(key->description,
+             QStringLiteral("Program uninstall key still exists -- kept: this key holds every "
+                            "program's entries side by side"));
+    QVERIFY(!key->deletable);
 }
 
 void LeftoverScannerTests::scan_cancellationStopsScan() {
@@ -751,11 +884,15 @@ void LeftoverScannerTests::scan_cancellationStopsScan() {
 
     std::atomic<bool> running{false};
     LeftoverScanner control(prog, ScanLevel::Advanced);
+    control.setSharedEvidenceProvider(nothingShared);
+    control.setIntegrationScanner(noIntegrations);
     const auto controlResults = control.scan(running);
     QVERIFY2(findByPath(controlResults, folderPath) != nullptr,
              qPrintable(QStringLiteral("uncancelled scan must find %1").arg(folderPath)));
 
     LeftoverScanner scanner(prog, ScanLevel::Advanced);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{true};  // Already stopped!
 
     int callbackCount = 0;
@@ -785,6 +922,8 @@ void LeftoverScannerTests::scan_progressCallbackInvoked() {
 
     ProgramInfo prog = makeTestProgram("CallbackAppZZ");
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     int callbackCount = 0;
@@ -817,27 +956,31 @@ void LeftoverScannerTests::scan_preSelectsSafeItems() {
     // so the `else` arm below was dead and the risk half of the pre-selection rule was never
     // falsified anywhere in the suite (coverage measures that operand as never once false).
     const QString root = makeAppDataScanRoot(tempDir.path());
-    // All three Safe-level roots are redirected: the "Microsoft" match below must not pick up
-    // the host's real AppData\Microsoft / ProgramData\Microsoft (nor walk those huge trees).
+    // All three Safe-level roots are redirected: the "WinSxS" match below must not pick up
+    // anything of the host's (nor walk its trees).
     const ScopedEnv appData("APPDATA", root);
     const ScopedEnv localAppData("LOCALAPPDATA", root);
     const ScopedEnv programData("ProgramData", root);
     QVERIFY(QDir(root).mkdir(QStringLiteral("PreselectAppZZ")));
     // A shared-container LEAF name: classifyRisk makes it Risky while deletable stays true.
-    QVERIFY(QDir(root).mkdir(QStringLiteral("Microsoft")));
+    // ("Microsoft" was this fixture until the shared-item rules began keeping a folder by that
+    // name outright; WinSxS is in classifyRisk's list and in none of those rules.)
+    QVERIFY(QDir(root).mkdir(QStringLiteral("WinSxS")));
     const QString folderPath =
         QDir::toNativeSeparators(QDir(root).filePath(QStringLiteral("PreselectAppZZ")));
     const QString sharedPath =
-        QDir::toNativeSeparators(QDir(root).filePath(QStringLiteral("Microsoft")));
+        QDir::toNativeSeparators(QDir(root).filePath(QStringLiteral("WinSxS")));
 
-    // A NON-EXISTENT install location whose leaf is "Microsoft" contributes no item of its own
+    // A NON-EXISTENT install location whose leaf is "WinSxS" contributes no item of its own
     // (a path that does not exist is dropped) but seeds the exact-name set, so the planted
     // shared-container folder is matched too.
-    ProgramInfo prog = makeTestProgram(
-        QStringLiteral("PreselectAppZZ"),
-        {},
-        QDir::toNativeSeparators(QDir(root).filePath(QStringLiteral("Absent/Microsoft"))));
+    ProgramInfo prog = makeTestProgram(QStringLiteral("PreselectAppZZ"),
+                                       {},
+                                       QDir::toNativeSeparators(
+                                           QDir(root).filePath(QStringLiteral("Absent/WinSxS"))));
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -886,6 +1029,8 @@ void LeftoverScannerTests::scan_matchesProgramNameExact() {
 
     ProgramInfo prog = makeTestProgram("ExactMatchAppZZ");
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -910,7 +1055,13 @@ void LeftoverScannerTests::scan_matchesProgramNameCaseInsensitive() {
     ProgramInfo prog1 = makeTestProgram("CASETESTAPPZZ");
     ProgramInfo prog2 = makeTestProgram("casetestappzz");
     LeftoverScanner scanner1(prog1, ScanLevel::Safe);
+    scanner1.setSharedEvidenceProvider(nothingShared);
+    scanner1.setIntegrationScanner(noIntegrations);
+    // Both on the same fixed evidence: a scanner left on the live reader judged the folder by
+    // what is installed on the PC the suite runs on (Risky on GitHub's runner, 2026-11-28).
     LeftoverScanner scanner2(prog2, ScanLevel::Safe);
+    scanner2.setSharedEvidenceProvider(nothingShared);
+    scanner2.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results1 = scanner1.scan(stop);
@@ -946,6 +1097,8 @@ void LeftoverScannerTests::scan_matchesConcatenatedName() {
 
     ProgramInfo prog = makeTestProgram("Test App XYZ");
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -989,6 +1142,8 @@ void LeftoverScannerTests::scan_skipsCommonWords() {
 
     ProgramInfo prog = makeTestProgram("The Free Player");
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -1021,6 +1176,8 @@ void LeftoverScannerTests::scan_matchesInstallDirName() {
     ProgramInfo prog = makeTestProgram("MySpecialApp");
     prog.installLocation = "C:\\Program Files\\SpecialAppDirZZ";
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -1055,6 +1212,8 @@ void LeftoverScannerTests::scan_safeInAppData() {
 
     ProgramInfo prog = makeTestProgram("AppDataSafeZZ");
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -1088,6 +1247,8 @@ void LeftoverScannerTests::scan_safeInProgramFiles() {
 
     ProgramInfo prog = makeTestProgram("ProgFilesSafeZZ");
     LeftoverScanner scanner(prog, ScanLevel::Moderate);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     const auto results = scanner.scan(stop);
@@ -1122,33 +1283,75 @@ void LeftoverScannerTests::scan_registryKeySafe() {
         ProgramInfo prog = makeTestProgram(QStringLiteral("RegSharedAppZZ"));
         prog.registryKeyPath = QStringLiteral("HKLM\\SOFTWARE\\Microsoft");
         LeftoverScanner scanner(prog, ScanLevel::Moderate);
+        scanner.setSharedEvidenceProvider(nothingShared);
+        scanner.setIntegrationScanner(noIntegrations);
 
         const auto results = scanner.scan(stop);
         const LeftoverItem* found = findByPath(results,
                                                QStringLiteral("HKLM\\SOFTWARE\\Microsoft"));
         QVERIFY2(found != nullptr, "HKLM\\SOFTWARE\\Microsoft is readable on every Windows host");
         QCOMPARE(found->type, LeftoverItem::Type::RegistryKey);
-        QCOMPARE(found->description, QStringLiteral("Program uninstall key still exists"));
+        // The shared-key rule keeps it whole (leftover_cleanup_guard.h's SHARED_REGISTRY_KEYS).
+        QCOMPARE(found->description,
+                 QStringLiteral("Program uninstall key still exists -- kept: this key holds every "
+                                "program's entries side by side"));
+        QVERIFY(!found->deletable);
         // The shared-container rule matches the subkey LEAF name, so this must not be Safe.
         QCOMPARE(found->risk, LeftoverItem::RiskLevel::Risky);
         QVERIFY(!found->selected);
     }
 
     // (2) A non-shared key still classifies Safe and IS pre-selected, so the Risky pin above
-    //     cannot be satisfied by a blanket Risky.
+    //     cannot be satisfied by a blanket Risky. It is a key of the test's own: HKCU\Software,
+    //     which this used, is every program's and is now kept whole.
     {
+        const ScopedCurrentUserKey own(QStringLiteral("Software\\RegOwnAppZZ"));
+        QVERIFY(own.made());
         ProgramInfo prog = makeTestProgram(QStringLiteral("RegOwnAppZZ"));
-        prog.registryKeyPath = QStringLiteral("HKCU\\Software");
+        prog.registryKeyPath = QStringLiteral("HKCU\\Software\\RegOwnAppZZ");
         LeftoverScanner scanner(prog, ScanLevel::Moderate);
+        scanner.setSharedEvidenceProvider(nothingShared);
+        scanner.setIntegrationScanner(noIntegrations);
 
         const auto results = scanner.scan(stop);
-        const LeftoverItem* found = findByPath(results, QStringLiteral("HKCU\\Software"));
-        QVERIFY2(found != nullptr, "HKCU\\Software exists for every loaded user hive");
+        const LeftoverItem* found = findByPath(results,
+                                               QStringLiteral("HKCU\\Software\\RegOwnAppZZ"));
+        QVERIFY2(found != nullptr, "the test's own key exists");
         QCOMPARE(found->type, LeftoverItem::Type::RegistryKey);
         QCOMPARE(found->risk, LeftoverItem::RiskLevel::Safe);
         QVERIFY(found->deletable);
         QVERIFY(found->selected);
     }
+}
+
+void LeftoverScannerTests::scan_keepsAFolderAnotherInstalledProductUses() {
+    // Every found item goes through the shared-item rules: a folder Windows Installer says holds
+    // another installed product's file is shown, never offered for deletion.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString root = makeAppDataScanRoot(tempDir.path());
+    const ScopedEnv localAppData("LOCALAPPDATA", root);
+    QVERIFY(QDir(root).mkdir(QStringLiteral("SuperEditor")));
+    const QString folderPath =
+        QDir::toNativeSeparators(QDir(root).filePath(QStringLiteral("SuperEditor")));
+
+    LeftoverScanner scanner(makeTestProgram("SuperEditor"), ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(
+        [folderPath](const SharedEvidenceExclusions& exclusions, const std::atomic<bool>& stop) {
+            SharedItemEvidence evidence = nothingShared(exclusions, stop);
+            evidence.files_of_other_products = {
+                sak::comparableRecordPath(folderPath + QStringLiteral("\\shared.dll"))};
+            return evidence;
+        });
+    std::atomic<bool> stop{false};
+    const auto results = scanner.scan(stop);
+    const LeftoverItem* found = findByPath(results, folderPath);
+    QVERIFY(found != nullptr);
+    QVERIFY(!found->deletable);
+    QVERIFY(!found->selected);
+    QCOMPARE(found->risk, LeftoverItem::RiskLevel::Risky);
+    QVERIFY2(found->description.contains(QStringLiteral("Windows Installer")),
+             qPrintable(found->description));
 }
 
 void LeftoverScannerTests::scan_serviceScanAtAdvanced() {
@@ -1158,6 +1361,8 @@ void LeftoverScannerTests::scan_serviceScanAtAdvanced() {
     // Safe level - should not scan services
     {
         LeftoverScanner scanner(prog, ScanLevel::Safe);
+        scanner.setSharedEvidenceProvider(nothingShared);
+        scanner.setIntegrationScanner(noIntegrations);
         std::atomic<bool> stop{false};
         auto results = scanner.scan(stop);
 
@@ -1177,6 +1382,8 @@ void LeftoverScannerTests::scan_serviceScanAtAdvanced() {
     // Moderate level - should not scan services
     {
         LeftoverScanner scanner(prog, ScanLevel::Moderate);
+        scanner.setSharedEvidenceProvider(nothingShared);
+        scanner.setIntegrationScanner(noIntegrations);
         std::atomic<bool> stop{false};
         auto results = scanner.scan(stop);
 
@@ -1197,6 +1404,8 @@ void LeftoverScannerTests::scan_emptyProgram_noResults() {
     ProgramInfo prog;  // All fields empty
 
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
 
     auto results = scanner.scan(stop);
@@ -1231,6 +1440,8 @@ void LeftoverScannerTests::scan_emptyPublisher_noPublisherPatterns() {
     // the scan's reach on exactly the programs that record no publisher.
     ProgramInfo anonymous = makeTestProgram("UniqueTestApp99999");  // publisher left empty
     LeftoverScanner anonymousScanner(anonymous, ScanLevel::Safe);
+    anonymousScanner.setSharedEvidenceProvider(nothingShared);
+    anonymousScanner.setIntegrationScanner(noIntegrations);
     const auto anonymousResults = anonymousScanner.scan(stop);
     QVERIFY2(findByPath(anonymousResults, nestedNative) == nullptr,
              "an empty publisher must not authorize a publisher\\product descent");
@@ -1243,6 +1454,8 @@ void LeftoverScannerTests::scan_emptyPublisher_noPublisherPatterns() {
     // thing in the suite that executes the descent at all.
     ProgramInfo attributed = makeTestProgram("UniqueTestApp99999", QStringLiteral("SomeVendor"));
     LeftoverScanner attributedScanner(attributed, ScanLevel::Safe);
+    attributedScanner.setSharedEvidenceProvider(nothingShared);
+    attributedScanner.setIntegrationScanner(noIntegrations);
     const auto attributedResults = attributedScanner.scan(stop);
     const LeftoverItem* found = findByPath(attributedResults, nestedNative);
     QVERIFY2(found != nullptr,
@@ -1383,6 +1596,32 @@ void LeftoverScannerTests::firewallDump_emptyIsHonestNotUnreliable() {
 // -- Firewall rule identity capture ------------------------------------------
 // applyFirewallField pulls the dir=/profile=/program= identity off a netsh rule block so
 // cleanup deletes only the ONE matching rule instead of every rule sharing the name.
+
+// The first live run (2026-11-17): "one or more phases failed" did not say which, so neither the
+// technician nor the developer could tell what to look at.
+void LeftoverScannerTests::reliability_namesEachIncompletePhase() {
+    sak::LeftoverScanReliability all_read;
+    QVERIFY(all_read.allOk());
+    QVERIFY(all_read.failedPhases().isEmpty());
+
+    sak::LeftoverScanReliability gaps;
+    gaps.registry_ok = false;
+    gaps.integration_ok = false;
+    gaps.integration_gap = QStringLiteral("HKLM\\SYSTEM\\CurrentControlSet\\Services");
+    QVERIFY(!gaps.allOk());
+    QCOMPARE(gaps.failedPhases(),
+             (QStringList{QStringLiteral("registry snapshot"),
+                          QStringLiteral("Windows integration "
+                                         "(HKLM\\SYSTEM\\CurrentControlSet\\Services)")}));
+
+    // The registry snapshot names what it could not read, too.
+    sak::LeftoverScanReliability registry;
+    registry.registry_ok = false;
+    registry.registry_gap = QStringLiteral("HKLM\\SOFTWARE\\Locked: access denied");
+    QCOMPARE(
+        registry.failedPhases(),
+        (QStringList{QStringLiteral("registry snapshot (HKLM\\SOFTWARE\\Locked: access denied)")}));
+}
 
 void LeftoverScannerTests::firewallField_directionLowercased() {
     LeftoverItem item;
@@ -1740,6 +1979,8 @@ void LeftoverScannerTests::scan_installLocationTiedToProgram_isDeletable() {
     // a deletable, pre-selected Safe candidate.
     ProgramInfo prog = makeTestProgram(QStringLiteral("ZephyrLeftoverApp"), {}, location);
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
     const auto results = scanner.scan(stop);
 
@@ -1763,6 +2004,8 @@ void LeftoverScannerTests::scan_installLocationNotTiedToProgram_isReportOnly() {
     // PRE-SELECTED for an admin-run recursive delete. It must now be report-only.
     ProgramInfo prog = makeTestProgram(QStringLiteral("ZephyrLeftoverApp"), {}, location);
     LeftoverScanner scanner(prog, ScanLevel::Safe);
+    scanner.setSharedEvidenceProvider(nothingShared);
+    scanner.setIntegrationScanner(noIntegrations);
     std::atomic<bool> stop{false};
     const auto results = scanner.scan(stop);
 
@@ -1788,6 +2031,8 @@ void LeftoverScannerTests::scan_installLocationUnpinnable_yieldsNoCandidate() {
                                     QStringLiteral("C:\\")}) {
         ProgramInfo prog = makeTestProgram(QStringLiteral("ZephyrLeftoverApp"), {}, location);
         LeftoverScanner scanner(prog, ScanLevel::Safe);
+        scanner.setSharedEvidenceProvider(nothingShared);
+        scanner.setIntegrationScanner(noIntegrations);
         std::atomic<bool> stop{false};
         const auto results = scanner.scan(stop);
         // The slot's own comment says "yields NO item at all", but the assertion only proved

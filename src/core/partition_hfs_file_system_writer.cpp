@@ -9,9 +9,33 @@
 
 #include "sak/partition_hfs_internal.h"
 
+#include <functional>
+#include <utility>
+
 namespace sak {
 
 namespace {
+
+#ifdef SAK_PARTITION_FS_TEST_HOOKS
+// Test-only seam (installed via PartitionHfsFileSystemWriter::setDurableFlushHookForTesting):
+// when set, it replaces every checked durable flush the writer runs -- the engine's issue #9 write
+// barriers around the volume and journal header writes, and the final flush -- so a unit test can
+// record where each flush falls among the writes, or fail one. It does not exist in the product.
+std::function<bool(QIODevice*, QString*)>& hfsDurableFlushOverride() {
+    static std::function<bool(QIODevice*, QString*)> injected;
+    return injected;
+}
+#endif
+
+// The checked durable flush (Qt buffers, then FlushFileBuffers), with the test-only seam.
+bool hfsWriterDurableFlush(QIODevice* device, QString* error_message) {
+#ifdef SAK_PARTITION_FS_TEST_HOOKS
+    if (const auto& injected = hfsDurableFlushOverride()) {
+        return injected(device, error_message);
+    }
+#endif
+    return flushDeviceBuffers(device, error_message);
+}
 
 // Shared raw-target gate for every *FromImage wrapper: reject an empty path,
 // enforce the image-only hardware gate for raw devices, then open read/write.
@@ -37,10 +61,11 @@ namespace {
         return nullptr;
     }
 
-    QString openError;
-    auto image = openFileOrRawDeviceReadWrite(image_path, &openError);
+    QString open_error;
+    auto image = openFileOrRawDeviceReadWrite(image_path, &open_error);
     if (!image) {
-        blockers->append(QStringLiteral("Unable to open HFS+ image read/write: %1").arg(openError));
+        blockers->append(
+            QStringLiteral("Unable to open HFS+ image read/write: %1").arg(open_error));
     }
     return image;
 }
@@ -53,10 +78,10 @@ namespace {
 // reported as success. Fail closed: only flush a write that itself reported no blocker.
 template <typename ResultT>
 [[nodiscard]] ResultT flushHfsImageWrite(QIODevice* image, ResultT result) {
-    QString flushError;
-    if (result.blockers.isEmpty() && !flushDeviceBuffers(image, &flushError)) {
+    QString flush_error;
+    if (result.blockers.isEmpty() && !hfsWriterDurableFlush(image, &flush_error)) {
         result.blockers.append(
-            QStringLiteral("HFS+ image durable flush failed: %1").arg(flushError));
+            QStringLiteral("HFS+ image durable flush failed: %1").arg(flush_error));
         result.ok = false;
     }
     return result;
@@ -69,7 +94,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::overwriteFileSameSize(
     const QString& path,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -88,7 +113,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::overwriteFileSameSizeF
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("same-size writer"), &result.blockers);
     if (!image) {
         return result;
@@ -101,7 +126,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replaceFileWithinAlloc
     const QString& path,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -120,7 +145,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replaceFileWithinAlloc
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("allocated-block writer"), &result.blockers);
     if (!image) {
         return result;
@@ -134,7 +159,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replaceResourceForkWit
     const QString& path,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -154,7 +179,7 @@ PartitionHfsFileSystemWriter::replaceResourceForkWithinAllocatedBlocksFromImage(
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("resource-fork writer"), &result.blockers);
     if (!image) {
         return result;
@@ -168,7 +193,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replaceFileWithAllocat
     const QString& path,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -187,7 +212,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replaceFileWithAllocat
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("allocation-growth writer"), &result.blockers);
     if (!image) {
         return result;
@@ -201,7 +226,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replaceResourceForkWit
     const QString& path,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -217,7 +242,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replaceCompressedFileC
     const QString& path,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -236,7 +261,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replaceCompressedFileC
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("compressed-file writer"), &result.blockers);
     if (!image) {
         return result;
@@ -254,10 +279,11 @@ PartitionHfsFileSystemWriter::replaceResourceForkWithAllocationGrowthFromImage(
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(image_path,
-                                         options,
-                                         QStringLiteral("resource-fork allocation-growth writer"),
-                                         &result.blockers);
+    const auto image =
+        openImageTargetForWrite(image_path,
+                                options,
+                                QStringLiteral("resource-fork allocation-growth writer"),
+                                &result.blockers);
     if (!image) {
         return result;
     }
@@ -267,7 +293,7 @@ PartitionHfsFileSystemWriter::replaceResourceForkWithAllocationGrowthFromImage(
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::truncateFileWithinAllocatedBlocks(
     QIODevice* device, const QString& path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -284,7 +310,7 @@ PartitionHfsFileSystemWriter::truncateFileWithinAllocatedBlocksFromImage(
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("truncate writer"), &result.blockers);
     if (!image) {
         return result;
@@ -295,7 +321,7 @@ PartitionHfsFileSystemWriter::truncateFileWithinAllocatedBlocksFromImage(
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::truncateResourceForkWithinAllocatedBlocks(
     QIODevice* device, const QString& path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -312,7 +338,7 @@ PartitionHfsFileSystemWriter::truncateResourceForkWithinAllocatedBlocksFromImage
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("resource-fork truncate writer"), &result.blockers);
     if (!image) {
         return result;
@@ -326,7 +352,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::renameOrMoveCatalogEnt
     const QString& source_path,
     const QString& destination_path,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = source_path.trimmed();
@@ -348,7 +374,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::renameOrMoveCatalogEnt
     PartitionHfsFileWriteResult result;
     result.path = source_path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("catalog rename/move"), &result.blockers);
     if (!image) {
         return result;
@@ -359,7 +385,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::renameOrMoveCatalogEnt
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createEmptyFile(
     QIODevice* device, const QString& path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.blockers.append(
@@ -374,7 +400,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createEmptyFileFromIma
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("empty-file create"), &result.blockers);
     if (!image) {
         return result;
@@ -387,7 +413,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createFileWithData(
     const QString& path,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -406,7 +432,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createFileWithDataFrom
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("file create"), &result.blockers);
     if (!image) {
         return result;
@@ -420,7 +446,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createFileFromHostPath
     const QString& host_file_path,
     uint64_t size,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -440,7 +466,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createFileFromHostPath
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("file create"), &result.blockers);
     if (!image) {
         return result;
@@ -455,7 +481,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createSymlink(
     const QString& path,
     const QString& target,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = path.trimmed();
@@ -474,7 +500,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createSymlinkFromImage
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("symlink create"), &result.blockers);
     if (!image) {
         return result;
@@ -487,7 +513,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createHardlink(
     const QString& existing_path,
     const QString& link_path,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = link_path.trimmed();
@@ -507,7 +533,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createHardlinkFromImag
     PartitionHfsFileWriteResult result;
     result.path = link_path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("hard-link create"), &result.blockers);
     if (!image) {
         return result;
@@ -518,7 +544,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createHardlinkFromImag
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteHardlink(
     QIODevice* device, const QString& link_path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = link_path.trimmed();
@@ -537,7 +563,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteHardlinkFromImag
     PartitionHfsFileWriteResult result;
     result.path = link_path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("hard-link delete"), &result.blockers);
     if (!image) {
         return result;
@@ -547,7 +573,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteHardlinkFromImag
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteEmptyFile(
     QIODevice* device, const QString& path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.blockers.append(
@@ -562,7 +588,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteEmptyFileFromIma
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("empty-file delete"), &result.blockers);
     if (!image) {
         return result;
@@ -572,7 +598,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteEmptyFileFromIma
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteFileAndReleaseAllocatedBlocks(
     QIODevice* device, const QString& path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.blockers.append(
@@ -588,7 +614,7 @@ PartitionHfsFileSystemWriter::deleteFileAndReleaseAllocatedBlocksFromImage(
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("allocated-file delete"), &result.blockers);
     if (!image) {
         return result;
@@ -599,7 +625,7 @@ PartitionHfsFileSystemWriter::deleteFileAndReleaseAllocatedBlocksFromImage(
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteFolderTreeAndReleaseAllocatedBlocks(
     QIODevice* device, const QString& path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.blockers.append(
@@ -615,7 +641,7 @@ PartitionHfsFileSystemWriter::deleteFolderTreeAndReleaseAllocatedBlocksFromImage
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("folder-tree delete"), &result.blockers);
     if (!image) {
         return result;
@@ -626,7 +652,7 @@ PartitionHfsFileSystemWriter::deleteFolderTreeAndReleaseAllocatedBlocksFromImage
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createEmptyFolder(
     QIODevice* device, const QString& path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.blockers.append(
@@ -641,7 +667,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createEmptyFolderFromI
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("empty-folder create"), &result.blockers);
     if (!image) {
         return result;
@@ -651,7 +677,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::createEmptyFolderFromI
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteEmptyFolder(
     QIODevice* device, const QString& path, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.blockers.append(
@@ -666,7 +692,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::deleteEmptyFolderFromI
     PartitionHfsFileWriteResult result;
     result.path = path.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("empty-folder delete"), &result.blockers);
     if (!image) {
         return result;
@@ -680,7 +706,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::createInlineAttri
     const QString& attribute_name,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsAttributeWriteResult result;
         result.file_id = file_id;
@@ -702,7 +728,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::createInlineAttri
     result.file_id = file_id;
     result.attribute_name = attribute_name.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("inline attribute writer"), &result.blockers);
     if (!image) {
         return result;
@@ -714,7 +740,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::createInlineAttri
 
 PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replayJournal(
     QIODevice* device, const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsFileWriteResult result;
         result.path = QStringLiteral("(journal)");
@@ -730,7 +756,7 @@ PartitionHfsFileWriteResult PartitionHfsFileSystemWriter::replayJournalFromImage
     PartitionHfsFileWriteResult result;
     result.path = QStringLiteral("(journal)");
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("journal replay"), &result.blockers);
     if (!image) {
         return result;
@@ -744,7 +770,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::createForkAttribu
     const QString& attribute_name,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsAttributeWriteResult result;
         result.file_id = file_id;
@@ -766,7 +792,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::createForkAttribu
     result.file_id = file_id;
     result.attribute_name = attribute_name.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("inline attribute writer"), &result.blockers);
     if (!image) {
         return result;
@@ -780,7 +806,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::deleteAttributeVa
     uint32_t file_id,
     const QString& attribute_name,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsAttributeWriteResult result;
         result.file_id = file_id;
@@ -801,7 +827,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::deleteAttributeVa
     result.file_id = file_id;
     result.attribute_name = attribute_name.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("inline attribute writer"), &result.blockers);
     if (!image) {
         return result;
@@ -816,7 +842,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::replaceInlineAttr
     const QString& attribute_name,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsAttributeWriteResult result;
         result.file_id = file_id;
@@ -838,7 +864,7 @@ PartitionHfsAttributeWriteResult PartitionHfsFileSystemWriter::replaceInlineAttr
     result.file_id = file_id;
     result.attribute_name = attribute_name.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("inline attribute writer"), &result.blockers);
     if (!image) {
         return result;
@@ -855,7 +881,7 @@ PartitionHfsFileSystemWriter::replaceForkAttributeValueWithinAllocatedBlocks(
     const QString& attribute_name,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsAttributeWriteResult result;
         result.file_id = file_id;
@@ -879,7 +905,7 @@ PartitionHfsFileSystemWriter::replaceForkAttributeValueWithinAllocatedBlocksFrom
     result.file_id = file_id;
     result.attribute_name = attribute_name.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(
+    const auto image = openImageTargetForWrite(
         image_path, options, QStringLiteral("fork attribute writer"), &result.blockers);
     if (!image) {
         return result;
@@ -896,7 +922,7 @@ PartitionHfsFileSystemWriter::replaceForkAttributeValueWithAllocationGrowth(
     const QString& attribute_name,
     const QByteArray& data,
     const PartitionHfsFileWriteOptions& options) {
-    HfsReader reader(device);
+    HfsReader reader(device, &hfsWriterDurableFlush);
     if (!reader.load()) {
         PartitionHfsAttributeWriteResult result;
         result.file_id = file_id;
@@ -920,10 +946,11 @@ PartitionHfsFileSystemWriter::replaceForkAttributeValueWithAllocationGrowthFromI
     result.file_id = file_id;
     result.attribute_name = attribute_name.trimmed();
     result.evidence_id = options.evidence_id;
-    auto image = openImageTargetForWrite(image_path,
-                                         options,
-                                         QStringLiteral("fork attribute allocation-growth writer"),
-                                         &result.blockers);
+    const auto image =
+        openImageTargetForWrite(image_path,
+                                options,
+                                QStringLiteral("fork attribute allocation-growth writer"),
+                                &result.blockers);
     if (!image) {
         return result;
     }
@@ -931,5 +958,12 @@ PartitionHfsFileSystemWriter::replaceForkAttributeValueWithAllocationGrowthFromI
                               replaceForkAttributeValueWithAllocationGrowth(
                                   image.get(), file_id, attribute_name, data, options));
 }
+
+#ifdef SAK_PARTITION_FS_TEST_HOOKS
+void PartitionHfsFileSystemWriter::setDurableFlushHookForTesting(
+    std::function<bool(QIODevice*, QString*)> hook) {
+    hfsDurableFlushOverride() = std::move(hook);
+}
+#endif  // SAK_PARTITION_FS_TEST_HOOKS
 
 }  // namespace sak

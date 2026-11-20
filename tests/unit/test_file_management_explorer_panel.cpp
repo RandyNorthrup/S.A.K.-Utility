@@ -6,8 +6,11 @@
 
 #include "sak/accessibility_audit.h"
 #include "sak/advanced_search_panel.h"
+#include "sak/button_label_layout.h"
 #include "sak/file_explorer_archive_service.h"
 #include "sak/file_explorer_breadcrumb.h"
+#include "sak/file_explorer_command_bar.h"
+#include "sak/file_explorer_command_registry.h"
 #include "sak/file_explorer_details_pane.h"
 #include "sak/file_explorer_details_view.h"
 #include "sak/file_explorer_icon_registry.h"
@@ -18,14 +21,24 @@
 #include "sak/file_explorer_properties_dialog.h"
 #include "sak/file_explorer_sidebar.h"
 #include "sak/file_explorer_sort_filter_model.h"
+#include "sak/file_explorer_status_center_widget.h"
+#include "sak/file_explorer_style.h"
 #include "sak/file_explorer_style_constants.h"
 #include "sak/file_explorer_tag_store.h"
 #include "sak/file_explorer_transfer_worker.h"
 #include "sak/file_management_explorer_panel.h"
 #include "sak/format_utils.h"
+#include "sak/item_view_rows.h"
+#include "sak/layout_constants.h"
+#include "sak/multi_select_menu.h"
+#include "sak/organizer_panel.h"
+#include "sak/panel_chrome.h"
+#include "sak/path_view_policy.h"
 #include "sak/portable_settings.h"
 #include "sak/rich_text_safety.h"
+#include "sak/section_separator.h"
 #include "sak/style_constants.h"
+#include "sak/whole_tabs_tab_bar.h"
 #include "sak/windows11_theme.h"
 
 #include <QAbstractItemView>
@@ -42,16 +55,20 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFontMetricsF>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QHash>
 #include <QHeaderView>
+#include <QHoverEvent>
 #include <QIcon>
 #include <QImage>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -65,16 +82,22 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
+#include <QProxyStyle>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QShortcut>
+#include <QSizeF>
 #include <QSlider>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyle>
+#include <QStyleOption>
 #include <QTabBar>
 #include <QTableView>
+#include <QtConcurrent>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -82,11 +105,14 @@
 #include <QTextDocumentFragment>
 #include <QTextEdit>
 #include <QTextLayout>
+#include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QtTest/QtTest>
 #include <QUrl>
+#include <QVBoxLayout>
 
 #include <algorithm>
 #include <array>
@@ -108,6 +134,24 @@ DirectoryLister makeCancelableLister(DirectoryLister base,
 }  // namespace sak
 
 namespace {
+
+// A drag event's position as its constructor takes it: Qt 6.12 adds QDragEnterEvent(QPointF, ...)
+// and deprecates the QPoint one (an error under /WX); Qt 6.11.3, the release Qt, has only the
+// QPoint one.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+QPointF dragEventPos(const QPointF& pos) {
+    return pos;
+}
+#else
+QPoint dragEventPos(const QPointF& pos) {
+    return pos.toPoint();
+}
+#endif
+
+// The tab row's glyphs (the close X, the "+") read at 4.5:1 on their tab or button. WCAG's floor
+// for a graphic is 3:1, but the fixed mid-grey X (#808080) the owner could barely see is about
+// 3.7:1 on a dark tab, so 3:1 would not tell it from the fix.
+constexpr double kTabGlyphContrastFloor = 4.5;
 
 template <typename Widget>
 Widget* child(QWidget* parent, const char* name) {
@@ -141,6 +185,31 @@ QStringList collectContextMenuTexts(QWidget* target) {
     return collectContextMenuTextsAt(target, target->rect().center());
 }
 
+// Unticks @p title in a details view header's column menu, as the technician does. False when the
+// menu did not offer it ticked.
+bool untickHeaderMenuEntry(QHeaderView* header, const QString& title) {
+    bool unticked = false;
+    QTimer::singleShot(0, [&unticked, &title]() {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menu == nullptr) {
+            return;
+        }
+        for (QAction* action : menu->actions()) {
+            if (action->text() == title && action->isChecked()) {
+                action->setChecked(false);
+                unticked = true;
+            }
+        }
+        menu->close();
+    });
+    QWidget* target = header->viewport();
+    const QPoint point = target->rect().center();
+    QContextMenuEvent event(QContextMenuEvent::Mouse, point, target->mapToGlobal(point));
+    QApplication::sendEvent(target, &event);
+    QApplication::processEvents();
+    return unticked;
+}
+
 bool containsTextStartingWith(const QStringList& texts, const QString& prefix) {
     return std::any_of(texts.cbegin(), texts.cend(), [&](const QString& text) {
         return text.startsWith(prefix);
@@ -160,6 +229,12 @@ bool hasVisiblePixel(const QPixmap& pixmap) {
         }
     }
     return false;
+}
+
+/// A view whose item check boxes mirror its selection, so it keeps the accent selection band
+/// (sak/item_view_rows.h).
+bool followsSelection(const QAbstractItemView* view) {
+    return view->property(sak::ui::kCheckBoxesFollowSelectionProperty).toBool();
 }
 
 QAction* actionStartingWith(QMenu* menu, const QString& prefix) {
@@ -274,6 +349,166 @@ double contrastBetween(const QColor& a, const QColor& b) {
     const double la = luminance(a);
     const double lb = luminance(b);
     return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+// A channel sum this far from a tab's own background is text or glyph ink.
+constexpr int kTabInkThreshold = 90;
+// A pixel this close to the tab outline's colour is the outline.
+constexpr int kTabEdgeColourTolerance = 30;
+// Half the height of the band a tab's text and X are looked for in: the X's ink is 8 px tall.
+constexpr int kTabTextBandHalfPx = 4;
+
+/// @p widget as it shows in its window: a transparent tab or a faint fill over the page behind it.
+QImage grabInWindow(QWidget& widget) {
+    QWidget* window = widget.window();
+    const QRect area(widget.mapTo(window, QPoint(0, 0)), widget.size());
+    return window->grab(area).toImage().convertToFormat(QImage::Format_ARGB32);
+}
+
+QString themeName(sak::ui::AppThemeMode mode) {
+    return mode == sak::ui::AppThemeMode::Dark ? QStringLiteral("dark") : QStringLiteral("light");
+}
+
+/// One tab's ink: where its text starts and its close X ends, each as a distance from the tab's
+/// visible edge (the end edge is before the tab's own gap), and the X's strongest contrast.
+struct TabInk {
+    QColor background;
+    int text_first = -1;
+    int x_last = -1;
+    double start_gap = 0.0;
+    double end_gap = 0.0;
+    double x_contrast = 0.0;
+};
+
+TabInk measureTabInk(const QImage& bar, const QTabBar& tabs, int index, const QWidget& close) {
+    const qreal dpr = tabs.devicePixelRatio();
+    const QRect tab = tabs.tabRect(index);
+    TabInk ink;
+    // The tab's own background, just inside its start edge, on the text's row.
+    ink.background = bar.pixelColor(qRound((tab.left() + 3) * dpr), qRound(tab.center().y() * dpr));
+    // The text's band only: above it a selected tab's rounded corners curve into the first and last
+    // columns, which are not content.
+    const int band = qRound(kTabTextBandHalfPx * dpr);
+    const int top = qRound(tab.center().y() * dpr) - band;
+    const int bottom = qRound(tab.center().y() * dpr) + band;
+    const int close_left = qRound(close.geometry().left() * dpr);
+    for (int x = qRound((tab.left() + 2) * dpr); x < qRound((tab.right() + 1) * dpr); ++x) {
+        for (int y = top; y < bottom; ++y) {
+            const QColor pixel = bar.pixelColor(x, y);
+            const int away = std::abs(pixel.red() - ink.background.red()) +
+                             std::abs(pixel.green() - ink.background.green()) +
+                             std::abs(pixel.blue() - ink.background.blue());
+            // A selected tab's own outline (palette(mid)) is the tab's edge, not its content.
+            const QColor edge = tabs.palette().color(QPalette::Mid);
+            const int from_edge = std::abs(pixel.red() - edge.red()) +
+                                  std::abs(pixel.green() - edge.green()) +
+                                  std::abs(pixel.blue() - edge.blue());
+            if (away <= kTabInkThreshold || from_edge <= kTabEdgeColourTolerance) {
+                continue;
+            }
+            if (x < close_left) {
+                ink.text_first = ink.text_first < 0 ? x : ink.text_first;
+            } else {
+                ink.x_last = std::max(ink.x_last, x);
+                ink.x_contrast = std::max(ink.x_contrast, contrastBetween(pixel, ink.background));
+            }
+        }
+    }
+    ink.start_gap = (ink.text_first / dpr) - tab.left();
+    ink.end_gap = (tab.right() + 1 - sak::ui::kExplorerTabGapPx) - ((ink.x_last + 1) / dpr);
+    return ink;
+}
+
+/// Both buttons a tab's height on the tabs' centre line, the "+" square, and each the tabs' own
+/// gap from them.
+QStringList tabRowGeometryProblems(const QTabBar& tabs, const QWidget& plus, const QWidget& menu) {
+    QStringList wrong;
+    const QRect bar = tabs.geometry();
+    const int tab_height = tabs.tabRect(0).height();
+    const int tab_center = bar.top() + tabs.tabRect(0).center().y();
+    if (plus.height() != tab_height || plus.width() != tab_height || menu.height() != tab_height) {
+        wrong << QStringLiteral("+ %1x%2, tab actions height %3, tab height %4")
+                     .arg(plus.width())
+                     .arg(plus.height())
+                     .arg(menu.height())
+                     .arg(tab_height);
+    }
+    if (std::abs(plus.geometry().center().y() - tab_center) > 1 ||
+        std::abs(menu.geometry().center().y() - tab_center) > 1) {
+        wrong << QStringLiteral("a button off the tabs' centre line");
+    }
+    const int last_edge = bar.left() + tabs.tabRect(tabs.count() - 1).right() -
+                          sak::ui::kExplorerTabGapPx;
+    const int inter_tab = tabs.count() > 1
+                              ? tabs.tabRect(1).left() -
+                                    (tabs.tabRect(0).right() - sak::ui::kExplorerTabGapPx) - 1
+                              : sak::ui::kExplorerTabGapPx;
+    const int plus_gap = plus.geometry().left() - last_edge - 1;
+    const int menu_gap = bar.left() + tabs.tabRect(0).left() - menu.geometry().right() - 1;
+    if (plus_gap != inter_tab || menu_gap != inter_tab) {
+        wrong << QStringLiteral("gaps: + %1, tab actions %2, between tabs %3")
+                     .arg(plus_gap)
+                     .arg(menu_gap)
+                     .arg(inter_tab);
+    }
+    return wrong;
+}
+
+/// The "+": its ink is centred and reads at kTabGlyphContrastFloor on the button's background.
+QStringList plusGlyphProblems(QWidget& plus) {
+    const qreal dpr = plus.devicePixelRatio();
+    const QImage image = grabInWindow(plus);
+    const QColor background = image.pixelColor(image.width() / 2, qRound(4 * dpr));
+    const int inset = qRound(6 * dpr);
+    double contrast = 0.0;
+    int ink_left = -1;
+    int ink_right = -1;
+    for (int y = inset; y < image.height() - inset; ++y) {
+        for (int x = inset; x < image.width() - inset; ++x) {
+            const double here = contrastBetween(image.pixelColor(x, y), background);
+            contrast = std::max(contrast, here);
+            if (here >= 2.0) {
+                ink_left = ink_left < 0 ? x : std::min(ink_left, x);
+                ink_right = std::max(ink_right, x);
+            }
+        }
+    }
+    QStringList wrong;
+    if (contrast < kTabGlyphContrastFloor) {
+        wrong << QStringLiteral("+ contrast %1:1").arg(contrast, 0, 'f', 2);
+    }
+    if (std::abs(ink_left - (image.width() - 1 - ink_right)) > std::ceil(dpr) + 1) {
+        wrong << QStringLiteral("+ not centred: ink %1 px from the left, %2 from the right of %3")
+                     .arg(ink_left)
+                     .arg(image.width() - 1 - ink_right)
+                     .arg(image.width());
+    }
+    return wrong;
+}
+
+/// The tab-actions button shows its icon (left half) and its chevron (right half), not a bare
+/// chevron in a corner.
+QStringList tabActionsGlyphProblems(QWidget& menu) {
+    const qreal dpr = menu.devicePixelRatio();
+    const QImage image = grabInWindow(menu);
+    const QColor background = image.pixelColor(image.width() / 2, qRound(3 * dpr));
+    int left_half = 0;
+    int right_half = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = qRound(3 * dpr); x < image.width() - qRound(3 * dpr); ++x) {
+            if (contrastBetween(image.pixelColor(x, y), background) >= 3.0) {
+                (x < image.width() / 2 ? left_half : right_half) += 1;
+            }
+        }
+    }
+    QStringList wrong;
+    if (left_half == 0) {
+        wrong << QStringLiteral("no tab-actions icon drawn");
+    }
+    if (right_half == 0) {
+        wrong << QStringLiteral("no tab-actions chevron drawn");
+    }
+    return wrong;
 }
 
 // Mean perceived luminance (0..255) of the pixels an icon actually inks, ignoring
@@ -539,6 +774,26 @@ bool selectRowStable(QTableView* table, const QString& name_fragment) {
         5000);
 }
 
+// The explorer's section of the main window's status bar (sak::PanelChrome): its primary.
+QString chromePrimary(const QWidget& panel) {
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(&panel);
+    return chrome == nullptr ? QString() : chrome->primary();
+}
+
+// The text of the explorer's status-bar secondary @p key, or empty when it has none.
+QString chromeSecondary(const QWidget& panel, const QString& key) {
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(&panel);
+    if (chrome == nullptr) {
+        return {};
+    }
+    for (const sak::StatusSecondaryItem& item : chrome->secondaries()) {
+        if (item.key == key) {
+            return item.text;
+        }
+    }
+    return {};
+}
+
 // Let the panel's async listings settle: a late model reset would clear
 // selections and race whatever the test does next.
 bool waitForListingQuiescence(QTableView* table) {
@@ -552,11 +807,6 @@ bool waitForListingQuiescence(QTableView* table) {
         5000);
 }
 
-// The first selectable TARGET row. Target rows are the only selectable sidebar
-// entries carrying a capability badge ("Label  [Writable]"); Home and Tag rows
-// carry plain text, and stale-favorite rows are Qt::NoItemFlags. This used to key
-// on a newline, which stopped identifying anything once the row became one line
-// to match the Files sidebar template.
 // One Safety-pane expectation: the manual image target to add, and the verdict the
 // pane must then show for it.
 struct SafetyPaneCase {
@@ -637,18 +887,987 @@ void buildSafetyPaneCases(const QDir& root, QVector<SafetyPaneCase>* cases) {
     }
 }
 
+// A sidebar place (TARGET) row: selectable, and SidebarEntryKind::Target (1) in
+// kSidebarKindRole (Qt::UserRole + 1). Home and Tag rows are other kinds, and headers and
+// stale-favorite rows are Qt::NoItemFlags. Place rows were once told apart by their
+// "Label  [Writable]" badge, which only the exceptions carry now, in a role of their own.
+bool isSidebarTargetRow(const QListWidgetItem* item) {
+    return item != nullptr && item->flags().testFlag(Qt::ItemIsSelectable) &&
+           item->data(Qt::UserRole + 1).toInt() == 1;
+}
+
+// A place row's index in the panel's targets (kTargetIndexRole = Qt::UserRole + 2).
+int sidebarTargetIndex(const QListWidgetItem* item) {
+    return item->data(Qt::UserRole + 2).toInt();
+}
+
+// The first selectable TARGET row.
 int firstTargetRow(QListWidget* list) {
     if (!list) {
         return -1;
     }
     for (int row = 0; row < list->count(); ++row) {
-        const auto* item = list->item(row);
-        if (item && item->flags().testFlag(Qt::ItemIsSelectable) &&
-            item->text().contains(QStringLiteral("  ["))) {
+        if (isSidebarTargetRow(list->item(row))) {
             return row;
         }
     }
     return -1;
+}
+
+// The sidebar's sections in order: each header's title and the rows under it.
+struct SidebarSection {
+    QString title;
+    QList<QListWidgetItem*> rows;
+};
+
+QList<SidebarSection> sidebarSections(QListWidget* list) {
+    QList<SidebarSection> sections;
+    for (int row = 0; row < list->count(); ++row) {
+        QListWidgetItem* item = list->item(row);
+        if (sak::ui::isSectionHeader(item)) {
+            sections.append(SidebarSection{.title = item->text(), .rows = {}});
+        } else if (!sections.isEmpty()) {
+            sections.last().rows.append(item);
+        }
+    }
+    return sections;
+}
+
+QStringList sidebarSectionTitles(QListWidget* list) {
+    QStringList titles;
+    for (const SidebarSection& section : sidebarSections(list)) {
+        titles.append(section.title);
+    }
+    return titles;
+}
+
+QList<QListWidgetItem*> sidebarHeaders(QListWidget* list) {
+    QList<QListWidgetItem*> headers;
+    for (int row = 0; row < list->count(); ++row) {
+        if (sak::ui::isSectionHeader(list->item(row))) {
+            headers.append(list->item(row));
+        }
+    }
+    return headers;
+}
+
+// The places the sidebar tests offer, by index. The drive is offered twice, as the mounted
+// volume and as the partition a drive scan found, with one root in another spelling. A second
+// drive is read-only; a native partition with no drive letter, a raw image and a writable APFS
+// image fill the other sections. Only the first drive is ever opened.
+enum SidebarFixtureIndex {
+    kFixtureDrive = 0,
+    kFixtureScannedDrive,
+    kFixtureReadOnlyDrive,
+    kFixturePartition,
+    kFixtureImage,
+    kFixtureMacImage,
+};
+
+QVector<sak::FileManagementTarget> sidebarFixtureTargets() {
+    const QString drive_root = deterministicLocalRoot().path();
+    sak::FileManagementTarget drive = localTarget(drive_root, QStringLiteral("Local Disk (T:)"));
+    drive.id = QStringLiteral("volume:%1").arg(drive_root);
+    sak::FileManagementTarget scanned = localTarget(drive_root,
+                                                    QStringLiteral("Disk 0 Partition 3 - NTFS"));
+    scanned.id = QStringLiteral("disk:0:partition:3");
+    scanned.root_path = QDir::toNativeSeparators(drive.root_path).toUpper();
+    sak::FileManagementTarget read_only = localTarget(deterministicSecondLocalRoot().path(),
+                                                      QStringLiteral("Backup (U:)"));
+    read_only.id = QStringLiteral("volume:backup");
+    read_only.read_only = true;
+    read_only.can_write_files = false;
+    sak::FileManagementTarget partition;
+    partition.id = QStringLiteral("disk:7:partition:2");
+    partition.label = QStringLiteral("Disk 7 Partition 2 - NTFS");
+    partition.root_path = QStringLiteral("disk7-partition2");
+    partition.file_system = QStringLiteral("NTFS");
+    partition.kind = sak::FileManagementTargetKind::Partition;
+    partition.local_file_system = true;  // NTFS: a native file system makes it browsable
+    sak::FileManagementTarget image;
+    image.id = QStringLiteral("manual:ext4:disk.img");
+    image.label = QStringLiteral("ext4 target - disk.img");
+    image.root_path = QStringLiteral("C:/sak-sidebar-fixture/disk.img");
+    image.file_system = QStringLiteral("ext4");
+    image.kind = sak::FileManagementTargetKind::ImageFile;
+    image.local_file_system = false;
+    image.read_only = true;
+    sak::FileManagementTarget mac_image = image;
+    mac_image.id = QStringLiteral("manual:apfs:mac.img");
+    mac_image.label = QStringLiteral("APFS target - mac.img");
+    mac_image.root_path = QStringLiteral("C:/sak-sidebar-fixture/mac.img");
+    mac_image.file_system = QStringLiteral("APFS");
+    mac_image.can_write_files = true;
+    return {drive, scanned, read_only, partition, image, mac_image};
+}
+
+// The sidebar's viewport as drawn, over white so that every pixel is opaque.
+QImage sidebarShot(QListWidget* list) {
+    const QImage drawn = list->viewport()->grab().toImage();
+    QImage shot(drawn.size(), QImage::Format_RGB32);
+    shot.fill(Qt::white);
+    QPainter painter(&shot);
+    painter.drawImage(0, 0, drawn);
+    painter.end();
+    return shot;
+}
+
+int colourDistance(const QColor& first, const QColor& second) {
+    return std::abs(first.red() - second.red()) + std::abs(first.green() - second.green()) +
+           std::abs(first.blue() - second.blue());
+}
+
+// What is drawn in a rect: its leftmost pixel unlike the background (the rect's top-right
+// corner), and the pixel least like it -- for text, a stroke the pen covers whole.
+struct SidebarInk {
+    int left{-1};
+    QColor strongest;
+};
+
+SidebarInk sidebarInkIn(const QImage& shot, const QRect& area) {
+    constexpr int kInkThreshold = 48;
+    const QRect rect = area & shot.rect();
+    SidebarInk ink;
+    if (rect.isEmpty()) {
+        return ink;
+    }
+    const QColor background = shot.pixelColor(rect.right() - 1, rect.top());
+    int strongest = 0;
+    for (int y = rect.top(); y <= rect.bottom(); ++y) {
+        for (int x = rect.left(); x <= rect.right(); ++x) {
+            const QColor colour = shot.pixelColor(x, y);
+            const int distance = colourDistance(colour, background);
+            if (distance > kInkThreshold && (ink.left < 0 || x < ink.left)) {
+                ink.left = x;
+            }
+            if (distance > strongest) {
+                strongest = distance;
+                ink.strongest = colour;
+            }
+        }
+    }
+    return ink;
+}
+
+// A header row less the space and separator line above its title.
+QRect sidebarHeaderTitleArea(const QRect& row) {
+    return row.adjusted(
+        0, sak::ui::kSectionSeparatorSpaceAbove + sak::ui::kUiSeparatorWidth + 1, 0, 0);
+}
+
+// A channel sum this far from a command button's own background is its icon's or chevron's ink.
+constexpr int kCommandBarInkThreshold = 48;
+
+/// The buttons of the command bar's row, left to right, without its separators and stretch.
+QList<QAbstractButton*> commandRowButtons(const QWidget& bar) {
+    QList<QAbstractButton*> buttons;
+    const QLayout* row = bar.layout();
+    for (int index = 0; row != nullptr && index < row->count(); ++index) {
+        auto* button = qobject_cast<QAbstractButton*>(row->itemAt(index)->widget());
+        if (button != nullptr && button->isVisible()) {
+            buttons << button;
+        }
+    }
+    return buttons;
+}
+
+// A pixel of an icon's own drawing at least this opaque is its ink, not its anti-aliased edge.
+constexpr int kIconDrawingInkAlpha = 128;
+
+/// The box of @p image's pixels unlike @p background; null for none.
+QRect inkBounds(const QImage& image, const QColor& background) {
+    QRect bounds;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (colourDistance(image.pixelColor(x, y), background) > kCommandBarInkThreshold) {
+                bounds |= QRect(x, y, 1, 1);
+            }
+        }
+    }
+    return bounds;
+}
+
+/// The box of @p drawing's (an icon's own pixmap) ink pixels; null for none.
+QRect iconDrawingInkBounds(const QImage& drawing) {
+    QRect bounds;
+    for (int y = 0; y < drawing.height(); ++y) {
+        for (int x = 0; x < drawing.width(); ++x) {
+            if (qAlpha(drawing.pixel(x, y)) >= kIconDrawingInkAlpha) {
+                bounds |= QRect(x, y, 1, 1);
+            }
+        }
+    }
+    return bounds;
+}
+
+QString rectText(const QRect& rect) {
+    return QStringLiteral("(%1, %2) %3 x %4")
+        .arg(rect.x())
+        .arg(rect.y())
+        .arg(rect.width())
+        .arg(rect.height());
+}
+
+/// The commands of the command bar's row, left to right, in the row or not, without More.
+QList<QAbstractButton*> commandBarCommands(const sak::FileExplorerCommandBar& bar) {
+    QList<QAbstractButton*> buttons;
+    const QLayout* row = bar.layout();
+    for (int index = 0; row != nullptr && index < row->count(); ++index) {
+        auto* button = qobject_cast<QAbstractButton*>(row->itemAt(index)->widget());
+        if (button != nullptr && button != bar.moreButton()) {
+            buttons << button;
+        }
+    }
+    return buttons;
+}
+
+/// The More menu's entry for the command named @p object_name, as it was last built; null for none.
+QAction* moreMenuEntry(const sak::FileExplorerCommandBar& bar, const QString& object_name) {
+    for (QAction* action : bar.moreMenu()->actions()) {
+        if (!action->isSeparator() && action->data().toString() == object_name) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+/// Makes the command bar @p width px wide and lets its overflow and layout settle; false if the
+/// bar never got that wide.
+bool setCommandBarWidth(sak::FileExplorerCommandBar& bar, const int width) {
+    bar.setFixedWidth(width);
+    if (!QTest::qWaitFor([&bar, width]() { return bar.width() == width; })) {
+        return false;
+    }
+    // Hiding and showing commands posts layout requests: run them so the row is laid out anew.
+    QCoreApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+    bar.layout()->activate();
+    return true;
+}
+
+/// What is wrong with the command bar's row at its current width: a button narrower than its size
+/// hint, past the bar's edge, or closer than the row's spacing to the one before it.
+QStringList commandRowGeometryProblems(const sak::FileExplorerCommandBar& bar, const QString& at) {
+    QStringList problems;
+    const QList<QAbstractButton*> row = commandRowButtons(bar);
+    for (qsizetype index = 0; index < row.size(); ++index) {
+        const QAbstractButton* button = row.at(index);
+        const QRect box = button->geometry();
+        const int hinted = std::min(button->sizeHint().width(), button->maximumWidth());
+        if (box.width() < hinted) {
+            problems << at + QStringLiteral("%1 is %2 px, its size hint %3")
+                                 .arg(button->objectName())
+                                 .arg(box.width())
+                                 .arg(hinted);
+        }
+        if (box.left() < 0 || box.right() >= bar.width()) {
+            problems << at + QStringLiteral("%1 at %2 is outside the bar")
+                                 .arg(button->objectName(), rectText(box));
+        }
+        const QAbstractButton* before = index > 0 ? row.at(index - 1) : nullptr;
+        const int gap = before != nullptr ? box.left() - before->geometry().right() - 1 : 0;
+        if (before != nullptr && gap < sak::ui::kSpacingMedium) {
+            problems << at + QStringLiteral("%1 and %2 %3 px apart")
+                                 .arg(before->objectName(), button->objectName())
+                                 .arg(gap);
+        }
+    }
+    return problems;
+}
+
+/// The object names of the commands the bar has hidden from its row, in row order.
+QStringList hiddenCommandNames(const sak::FileExplorerCommandBar& bar) {
+    QStringList hidden;
+    for (const QAbstractButton* button : commandBarCommands(bar)) {
+        if (button->isHidden()) {
+            hidden << button->objectName();
+        }
+    }
+    return hidden;
+}
+
+/// A separator at either end of the More menu, or beside another.
+QStringList moreMenuSeparatorProblems(const sak::FileExplorerCommandBar& bar, const QString& at) {
+    QStringList problems;
+    const QList<QAction*> actions = bar.moreMenu()->actions();
+    for (qsizetype index = 0; index < actions.size(); ++index) {
+        const bool at_an_end = index == 0 || index == actions.size() - 1;
+        if (actions.at(index)->isSeparator() &&
+            (at_an_end || actions.at(index - 1)->isSeparator())) {
+            problems << at + QStringLiteral("a separator dangles in the More menu");
+        }
+    }
+    return problems;
+}
+
+/// The command each item-command button runs, for the shortcut its More entry shows.
+constexpr std::array<std::pair<const char*, sak::FileExplorerCommandId>, 7> kItemCommandButtons{{
+    {"fileExplorerCutButton", sak::FileExplorerCommandId::CutItems},
+    {"fileExplorerCopyButton", sak::FileExplorerCommandId::CopyItems},
+    {"fileExplorerPasteButton", sak::FileExplorerCommandId::Paste},
+    {"fileExplorerRenameButton", sak::FileExplorerCommandId::Rename},
+    {"fileExplorerDeleteButton", sak::FileExplorerCommandId::Delete},
+    {"fileExplorerPropertiesButton", sak::FileExplorerCommandId::Properties},
+    {"fileExplorerDetailsToggleButton", sak::FileExplorerCommandId::TogglePreviewPane},
+}};
+
+/// The registry's shortcut for the item command @p object_name runs; empty for a flyout.
+QKeySequence itemCommandShortcut(const QString& object_name) {
+    for (const auto& [name, id] : kItemCommandButtons) {
+        if (object_name == QLatin1String(name)) {
+            return QKeySequence(sak::FileExplorerCommandRegistry::command(id).shortcut);
+        }
+    }
+    return {};
+}
+
+/// The object names of the commands in the More menu, built as it opens, in its order.
+QStringList moreMenuEntryNames(const sak::FileExplorerCommandBar& bar) {
+    Q_EMIT bar.moreMenu()->aboutToShow();
+    QStringList entries;
+    for (const QAction* action : bar.moreMenu()->actions()) {
+        if (!action->isSeparator()) {
+            entries << action->data().toString();
+        }
+    }
+    return entries;
+}
+
+/// A More entry with no text or icon, or not enabled, checked or with the shortcut its command
+/// has.
+QStringList moreEntryProblems(const sak::FileExplorerCommandBar& bar,
+                              const QAction& action,
+                              const QString& at) {
+    QStringList problems;
+    const QString name = action.data().toString();
+    const auto* button = bar.findChild<QAbstractButton*>(name);
+    if (action.text().trimmed().isEmpty() || action.icon().isNull()) {
+        problems << at + QStringLiteral("%1's More entry has no text or no icon").arg(name);
+    }
+    if (button == nullptr || action.isEnabled() != button->isEnabled() ||
+        action.isChecked() != button->isChecked()) {
+        problems << at +
+                        QStringLiteral("%1's More entry is not enabled or checked as its button is")
+                            .arg(name);
+    }
+    if (action.shortcut() != itemCommandShortcut(name)) {
+        problems << at + QStringLiteral("%1's More entry shows the shortcut \"%2\", not \"%3\"")
+                             .arg(name,
+                                  action.shortcut().toString(),
+                                  itemCommandShortcut(name).toString());
+    }
+    return problems;
+}
+
+/// The More menu, built as it opens, not holding exactly @p hidden in row order, a wrong entry,
+/// or a dangling separator.
+QStringList moreMenuEntryProblems(const sak::FileExplorerCommandBar& bar,
+                                  const QStringList& hidden,
+                                  const QString& at) {
+    QStringList problems;
+    const QStringList entries = moreMenuEntryNames(bar);
+    for (const QAction* action : bar.moreMenu()->actions()) {
+        if (!action->isSeparator()) {
+            problems << moreEntryProblems(bar, *action, at);
+        }
+    }
+    if (entries != hidden) {
+        problems << at + QStringLiteral("More holds [%1], the row hides [%2]")
+                             .arg(entries.join(QStringLiteral(", ")),
+                                  hidden.join(QStringLiteral(", ")));
+    }
+    return problems << moreMenuSeparatorProblems(bar, at);
+}
+
+/// Every command reachable and in its order: the row's shown commands followed by the More menu's
+/// entries are all the bar's commands, in row order.
+QStringList commandOrderProblems(const sak::FileExplorerCommandBar& bar, const QString& at) {
+    QStringList reachable;
+    for (const QAbstractButton* button : commandRowButtons(bar)) {
+        if (button != bar.moreButton()) {
+            reachable << button->objectName();
+        }
+    }
+    reachable << moreMenuEntryNames(bar);
+    QStringList all;
+    for (const QAbstractButton* button : commandBarCommands(bar)) {
+        all << button->objectName();
+    }
+    if (reachable == all) {
+        return {};
+    }
+    return {at + QStringLiteral("the row then More list [%1], the commands are [%2]")
+                     .arg(reachable.join(QStringLiteral(", ")), all.join(QStringLiteral(", ")))};
+}
+
+/// UI standard s15's More button, while shown: a text "More" with the menu chevron and no icon, as
+/// tall as the row's other text button (New). Its width is textMenuButtonWidthProblems'.
+QStringList moreButtonProblems(const sak::FileExplorerCommandBar& bar, const QString& at) {
+    const QToolButton* more = bar.moreButton();
+    if (more->isHidden()) {
+        return {};
+    }
+    QStringList problems;
+    if (more->text() != QStringLiteral("More") || !more->icon().isNull() ||
+        sak::ui::buttonLabelKind(more) != sak::ui::ButtonLabelKind::TextAndChevron) {
+        problems << at + QStringLiteral("More is not a text \"More\" with a chevron: \"%1\"")
+                             .arg(more->text());
+    }
+    const auto* text_button =
+        bar.findChild<const QToolButton*>(QStringLiteral("fileExplorerNewButton"));
+    const int text_height = text_button != nullptr ? text_button->height() : -1;
+    if (more->height() != text_height) {
+        problems << at + QStringLiteral("More is %1 px tall, not %2 (New's)")
+                             .arg(more->height())
+                             .arg(text_height);
+    }
+    return problems;
+}
+
+/// A text menu button (New, View, and More while shown) narrower than its label as the button
+/// label layout draws it -- the icon and kUiIconTextGap, the text, kUiIconChevronGap and the menu
+/// chevron -- with the chrome inset at each end: squeezed, its chevron ran into its text. Worked
+/// out here from the tokens and the font, not from the bar's own sizing.
+QStringList textMenuButtonWidthProblems(const sak::FileExplorerCommandBar& bar, const QString& at) {
+    QStringList problems;
+    for (const QToolButton* button : {bar.newButton(), bar.viewButton(), bar.moreButton()}) {
+        if (button->isHidden()) {
+            continue;
+        }
+        const int icon =
+            button->icon().isNull() ? 0 : button->iconSize().width() + sak::ui::kUiIconTextGap;
+        const int label = icon + button->fontMetrics().horizontalAdvance(button->text()) +
+                          sak::ui::kUiIconChevronGap + sak::ui::kUiMenuChevronSize;
+        const int needed = (2 * sak::ui::kExplorerChromeButtonInsetXPx) + label;
+        if (button->width() < needed) {
+            problems << at + QStringLiteral("%1 is %2 px, its label and chevron need %3")
+                                 .arg(button->objectName())
+                                 .arg(button->width())
+                                 .arg(needed);
+        }
+    }
+    return problems;
+}
+
+/// The row's separator shown with no item command beside it, or hidden with one.
+QStringList commandSeparatorProblems(const sak::FileExplorerCommandBar& bar, const QString& at) {
+    bool item_command_shown = false;
+    for (const QAbstractButton* button : {bar.cutButton(),
+                                          bar.copyButton(),
+                                          bar.pasteButton(),
+                                          bar.renameButton(),
+                                          bar.deleteButton(),
+                                          bar.propertiesButton()}) {
+        item_command_shown = item_command_shown || !button->isHidden();
+    }
+    const auto* separator = bar.findChild<QFrame*>(QStringLiteral("fileExplorerCommandSeparator"));
+    if (separator != nullptr && separator->isHidden() != item_command_shown) {
+        return {};
+    }
+    return {at + QStringLiteral("the row's separator is %1 with%2 an item command shown")
+                     .arg(separator != nullptr && separator->isHidden() ? QStringLiteral("hidden")
+                                                                        : QStringLiteral("shown"),
+                          item_command_shown ? QString() : QStringLiteral("out"))};
+}
+
+/// What is wrong with the command bar's row and More menu at its current width: the row's
+/// geometry, New gone, More shown with nothing hidden or hidden with something hidden, its
+/// entries, the text menu buttons' room for their chevrons, and the row's separator.
+QStringList commandBarOverflowProblems(const sak::FileExplorerCommandBar& bar) {
+    const QString at = QStringLiteral("at %1 px, ").arg(bar.width());
+    QStringList problems = commandRowGeometryProblems(bar, at);
+    const QStringList hidden = hiddenCommandNames(bar);
+    if (bar.newButton()->isHidden()) {
+        problems << at + QStringLiteral("New left the row");
+    }
+    if (bar.moreButton()->isHidden() != hidden.isEmpty()) {
+        problems << at + QStringLiteral("More is %1 with [%2] hidden")
+                             .arg(bar.moreButton()->isHidden() ? QStringLiteral("hidden")
+                                                               : QStringLiteral("shown"),
+                                  hidden.join(QStringLiteral(", ")));
+    }
+    return problems << moreMenuEntryProblems(bar, hidden, at) << commandOrderProblems(bar, at)
+                    << moreButtonProblems(bar, at) << textMenuButtonWidthProblems(bar, at)
+                    << commandSeparatorProblems(bar, at);
+}
+
+// The owner's shot: the main window at 1x, 1028 px wide, with the File Explorer's details pane
+// open.
+constexpr int kShotMainWindowWidthPx = 1028;
+// A main window wide enough for the whole command bar beside the sidebar and the details pane.
+constexpr int kWideMainWindowWidthPx = 1600;
+
+// The narrow-width sweep's step: fine enough that every number of hidden commands is visited
+// (each command and the gap after it is wider than this).
+constexpr int kCommandBarSweepStepPx = 6;
+
+// A side pane's default width is its minimum to within a pixel (the splitter rounds).
+constexpr int kShellSizeTolerancePx = 1;
+// How far the simulated user drags the sidebar's handle: well inside the sidebar's range.
+constexpr int kUserSidebarDragPx = 40;
+
+/// Shows the explorer as it sits in the app (MainWindow::setupUi's document-mode tab widget, File
+/// Management, its File Explorer sub-tab) in @p window, @p width px wide; nullptr if it never
+/// showed.
+sak::FileManagementExplorerPanel* showExplorerInMainWindow(sak::WholeTabsTabWidget& window,
+                                                           const int width) {
+    window.setDocumentMode(true);
+    auto* organizer = new sak::OrganizerPanel;
+    window.addTab(organizer, QStringLiteral("File Management"));
+    window.resize(width, sak::kMainWindowInitH);
+    window.show();
+    auto* explorer = organizer->findChild<sak::FileManagementExplorerPanel*>();
+    if (!QTest::qWaitForWindowExposed(&window) || explorer == nullptr) {
+        return nullptr;
+    }
+    for (QTabWidget* tabs : organizer->findChildren<QTabWidget*>()) {
+        if (tabs->indexOf(explorer) >= 0) {
+            tabs->setCurrentWidget(explorer);
+        }
+    }
+    return QTest::qWaitFor([explorer]() { return explorer->isVisible(); }) ? explorer : nullptr;
+}
+
+/// Resizes the main window to @p width and runs the layout requests that follow; false if it
+/// never got that wide.
+bool resizeMainWindow(QWidget& window, const int width) {
+    window.resize(width, sak::kMainWindowInitH);
+    if (!QTest::qWaitFor([&window, width]() { return window.width() == width; })) {
+        return false;
+    }
+    QCoreApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+    return true;
+}
+
+/// The explorer's shell: the splitter, its side panes, and the centre that holds the command bar
+/// and the file list.
+struct ExplorerShell {
+    QSplitter* splitter{nullptr};
+    sak::FileExplorerSidebar* sidebar{nullptr};
+    QWidget* centre{nullptr};
+    sak::FileExplorerDetailsPane* details{nullptr};
+    sak::FileExplorerCommandBar* bar{nullptr};
+
+    [[nodiscard]] bool complete() const {
+        return splitter != nullptr && sidebar != nullptr && centre != nullptr &&
+               details != nullptr && bar != nullptr && sidebar->parentWidget() == splitter &&
+               centre->parentWidget() == splitter;
+    }
+};
+
+ExplorerShell explorerShell(const sak::FileManagementExplorerPanel& explorer) {
+    ExplorerShell shell;
+    shell.sidebar = explorer.findChild<sak::FileExplorerSidebar*>();
+    shell.details = explorer.findChild<sak::FileExplorerDetailsPane*>();
+    shell.bar = explorer.findChild<sak::FileExplorerCommandBar*>();
+    shell.splitter = shell.details != nullptr
+                         ? qobject_cast<QSplitter*>(shell.details->parentWidget())
+                         : nullptr;
+    shell.centre = shell.bar != nullptr ? shell.bar->parentWidget() : nullptr;
+    return shell;
+}
+
+/// The shell's widths as text, for failure messages.
+QString shellSizesText(const QSplitter& splitter) {
+    QStringList widths;
+    for (const int width : splitter.sizes()) {
+        widths << QString::number(width);
+    }
+    return QStringLiteral("the shell is %1 px, its panes [%2]")
+        .arg(splitter.width())
+        .arg(widths.join(QStringLiteral(", ")));
+}
+
+/// What the centre has when it takes the shell's whole width but the side panes and the handles.
+int centreRestPx(const ExplorerShell& shell) {
+    const QSplitter& splitter = *shell.splitter;
+    return splitter.contentsRect().width() - shell.sidebar->width() - shell.details->width() -
+           splitter.handle(splitter.indexOf(shell.centre))->width() -
+           splitter.handle(splitter.indexOf(shell.details))->width();
+}
+
+/// After the user drags the sidebar's handle, growing the window and shrinking it back keeps the
+/// user's side-pane sizes: the default sizes are not put back over them.
+void verifyShellKeepsTheUsersSizes(QWidget& window,
+                                   const ExplorerShell& shell,
+                                   const QString& which) {
+    QSplitter& splitter = *shell.splitter;
+    const int sidebar_index = splitter.indexOf(shell.sidebar);
+    const int centre_index = splitter.indexOf(shell.centre);
+    QList<int> sizes = splitter.sizes();
+    sizes[sidebar_index] += kUserSidebarDragPx;
+    sizes[centre_index] -= kUserSidebarDragPx;
+    splitter.setSizes(sizes);
+    // A handle drag (the protected QSplitter::moveSplitter) ends with this signal.
+    Q_EMIT splitter.splitterMoved(shell.centre->x(), centre_index);
+    const int user_sidebar = shell.sidebar->width();
+    const int user_details = shell.details->width();
+    QVERIFY2(std::abs(user_sidebar - sak::kFileExplorerSidebarMinW - kUserSidebarDragPx) <=
+                 kShellSizeTolerancePx,
+             qPrintable(which + QStringLiteral("the drag did not take: ") +
+                        shellSizesText(splitter)));
+    for (const int width : {kWideMainWindowWidthPx, kShotMainWindowWidthPx}) {
+        const int centre_before = shell.centre->width();
+        QVERIFY(resizeMainWindow(window, width));
+        const QString at = which + QStringLiteral("window %1 px: ").arg(width);
+        QTRY_VERIFY2(shell.centre->width() != centre_before,
+                     qPrintable(at + QStringLiteral("the centre did not follow; ") +
+                                shellSizesText(splitter)));
+        QVERIFY2(std::abs(shell.sidebar->width() - user_sidebar) <= kShellSizeTolerancePx &&
+                     std::abs(shell.details->width() - user_details) <= kShellSizeTolerancePx,
+                 qPrintable(at +
+                            QStringLiteral("the user's sidebar %1 and details pane %2 px, ")
+                                .arg(user_sidebar)
+                                .arg(user_details) +
+                            shellSizesText(splitter)));
+    }
+}
+
+/// Wide: every command is in the row, More is hidden and named, and a button with text has its
+/// size hint as its minimum, so no layout squeezes it.
+void verifyCommandBarWholeRow(const sak::FileExplorerCommandBar& bar, const QString& which) {
+    QVERIFY2(bar.width() >= bar.sizeHint().width(),
+             qPrintable(which + QStringLiteral("the bar is %1 px, its commands need %2")
+                                    .arg(bar.width())
+                                    .arg(bar.sizeHint().width())));
+    QVERIFY2(bar.moreButton()->isHidden(), qPrintable(which + QStringLiteral("More")));
+    for (const QAbstractButton* button : commandBarCommands(bar)) {
+        QVERIFY2(button->isVisible(), qPrintable(which + button->objectName()));
+    }
+    QVERIFY2(!bar.moreButton()->accessibleName().trimmed().isEmpty(), qPrintable(which));
+    for (const QToolButton* button : {bar.newButton(), bar.viewButton()}) {
+        QVERIFY2(button->minimumWidth() >= button->sizeHint().width(),
+                 qPrintable(which + QStringLiteral("%1 may shrink to %2 px of %3")
+                                        .arg(button->objectName())
+                                        .arg(button->minimumWidth())
+                                        .arg(button->sizeHint().width())));
+    }
+}
+
+/// From the bar's narrowest to its whole row: at each width the row and More are right, no command
+/// that was in the row leaves it, and at the end every command is in the row and More is hidden.
+void verifyCommandsReturnAsTheBarGrows(sak::FileExplorerCommandBar& bar, const QString& which) {
+    const int full = bar.sizeHint().width();
+    QStringList wrong;
+    qsizetype hidden_before = commandBarCommands(bar).size();
+    for (int width = bar.minimumSizeHint().width(); width < full; width += kCommandBarSweepStepPx) {
+        QVERIFY2(setCommandBarWidth(bar, width), qPrintable(which + QString::number(width)));
+        wrong << commandBarOverflowProblems(bar);
+        const qsizetype hidden = hiddenCommandNames(bar).size();
+        if (hidden > hidden_before) {
+            wrong << QStringLiteral("at %1 px, %2 commands hidden, %3 a step narrower")
+                         .arg(width)
+                         .arg(hidden)
+                         .arg(hidden_before);
+        }
+        hidden_before = hidden;
+    }
+    QVERIFY(setCommandBarWidth(bar, full));
+    wrong << commandBarOverflowProblems(bar);
+    QVERIFY2(wrong.isEmpty(), qPrintable(which + wrong.join(QStringLiteral("; "))));
+    QVERIFY2(bar.moreButton()->isHidden() && hiddenCommandNames(bar).isEmpty(),
+             qPrintable(which + QStringLiteral("at the whole row's width, hidden: ") +
+                        hiddenCommandNames(bar).join(QStringLiteral(", "))));
+}
+
+/// With every command in the More menu, its entries act as the buttons do: the details-pane
+/// toggle's entry clicks it, and View's entry is the View flyout's own menu, whose List switches
+/// the layout.
+void verifyMoreEntriesActAsTheirButtons(sak::FileManagementExplorerPanel& panel,
+                                        const sak::FileExplorerCommandBar& bar,
+                                        const QString& which) {
+    QVERIFY2(bar.detailsToggleButton()->isHidden(), qPrintable(which));
+    Q_EMIT bar.moreMenu()->aboutToShow();
+    auto* details = panel.findChild<sak::FileExplorerDetailsPane*>();
+    QVERIFY(details);
+    const bool details_shown = details->isVisible();
+    QAction* toggle = moreMenuEntry(bar, QStringLiteral("fileExplorerDetailsToggleButton"));
+    QVERIFY2(toggle != nullptr && toggle->isEnabled(), qPrintable(which));
+    toggle->trigger();
+    QTRY_COMPARE(details->isVisible(), !details_shown);
+
+    QAction* view_entry = moreMenuEntry(bar, QStringLiteral("fileExplorerViewButton"));
+    QVERIFY2(view_entry != nullptr && view_entry->menu() != nullptr &&
+                 view_entry->menu() == bar.viewButton()->menu(),
+             qPrintable(which + QStringLiteral("View's entry is not its menu")));
+    auto* pane = panel.findChild<sak::FileExplorerPane*>();
+    QVERIFY(pane);
+    QVERIFY(pane->viewMode() != sak::FileExplorerViewMode::List);
+    QAction* list = actionStartingWith(view_entry->menu(), QStringLiteral("List"));
+    QVERIFY2(list != nullptr && list->isEnabled(), qPrintable(which));
+    list->trigger();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    QTRY_COMPARE(pane->viewMode(), sak::FileExplorerViewMode::List);
+}
+
+/// The reference for a button's icon is its drawing at the device size the button draws it: one
+/// handed back larger (at 150 %, a 24 px request came back 36 px) is shrunk to fit, and its ink no
+/// longer measures the button's. Empty when @p drawing is that size.
+QString iconDrawingSizeProblem(const QAbstractButton& button, const QImage& drawing, qreal dpr) {
+    const QSize device_icon = (QSizeF(button.iconSize()) * dpr).toSize();
+    if (drawing.size() == device_icon) {
+        return {};
+    }
+    return QStringLiteral("%1: its icon's drawing is %2 x %3 device px, not %4 x %5")
+        .arg(button.objectName())
+        .arg(drawing.width())
+        .arg(drawing.height())
+        .arg(device_icon.width())
+        .arg(device_icon.height());
+}
+
+/// A command button with only an icon: exactly the compact kUiButtonSizeInline square (or @p side
+/// square: an address-row button is kUiFieldHeight), the style's contents box exactly its icon's
+/// box in the middle (so Qt draws the icon whole there), and its icon's ink where that box puts
+/// it: centred within 1 px both ways, measured against where the icon's own drawing has ink, so a
+/// glyph that leaves more room on one side of its box still passes.
+QStringList iconOnlyButtonProblems(QAbstractButton& button,
+                                   const int side = sak::ui::kUiButtonSizeInline) {
+    QStringList wrong;
+    const QSize icon = button.iconSize();
+    if (button.size() != QSize(side, side)) {
+        wrong << QStringLiteral("%1 is %2 x %3 px, not %4 square")
+                     .arg(button.objectName())
+                     .arg(button.width())
+                     .arg(button.height())
+                     .arg(side);
+    }
+    QStyleOptionButton option;
+    option.initFrom(&button);
+    option.icon = button.icon();
+    option.iconSize = icon;
+    const QRect contents =
+        button.style()->subElementRect(QStyle::SE_PushButtonContents, &option, &button);
+    const QRect centred(
+        QPoint((button.width() - icon.width()) / 2, (button.height() - icon.height()) / 2), icon);
+    if (contents != centred) {
+        wrong << QStringLiteral("%1 lays its icon out in %2, not %3")
+                     .arg(button.objectName(), rectText(contents), rectText(centred));
+    }
+    // A focus frame is not the icon's ink.
+    button.clearFocus();
+    const qreal dpr = button.devicePixelRatio();
+    const QImage image = grabInWindow(button);
+    const QRect drawn = inkBounds(image, image.pixelColor(image.width() / 2, qRound(dpr)));
+    const QImage drawing =
+        button.icon().pixmap(icon, dpr).toImage().convertToFormat(QImage::Format_ARGB32);
+    const QString drawing_size = iconDrawingSizeProblem(button, drawing, dpr);
+    if (!drawing_size.isEmpty()) {
+        return wrong << drawing_size;
+    }
+    const QRect glyph = iconDrawingInkBounds(drawing);
+    if (drawn.isNull() || glyph.isNull()) {
+        wrong << QStringLiteral("%1 draws no icon").arg(button.objectName());
+        return wrong;
+    }
+    const auto centre = [](int first, int last) {
+        return (first + last + 1) / 2.0;
+    };
+    const double off_x =
+        centre(drawn.left(), drawn.right()) -
+        (((image.width() - drawing.width()) / 2.0) + centre(glyph.left(), glyph.right()));
+    const double off_y =
+        centre(drawn.top(), drawn.bottom()) -
+        (((image.height() - drawing.height()) / 2.0) + centre(glyph.top(), glyph.bottom()));
+    if (std::abs(off_x) > dpr || std::abs(off_y) > dpr) {
+        wrong << QStringLiteral("%1: icon %2, %3 px off centre")
+                     .arg(button.objectName())
+                     .arg(off_x / dpr)
+                     .arg(off_y / dpr);
+    }
+    // Drawn whole: the ink is no smaller than the drawing's, give or take its faint edge.
+    const int edge = static_cast<int>(std::ceil(dpr));
+    if (drawn.width() < glyph.width() - edge || drawn.height() < glyph.height() - edge) {
+        wrong << QStringLiteral("%1: icon ink %2 x %3, its drawing's %4 x %5: clipped")
+                     .arg(button.objectName())
+                     .arg(drawn.width())
+                     .arg(drawn.height())
+                     .arg(glyph.width())
+                     .arg(glyph.height());
+    }
+    return wrong;
+}
+
+/// A command button with no text. One with only an icon is the compact square
+/// (iconOnlyButtonProblems). A flyout is as wide as its icon, the gap and the menu chevron with
+/// the chrome style's side inset at each end, and its ink keeps that inset inside both edges: its
+/// icon's from the left, its chevron's from the right.
+QStringList commandButtonPaddingProblems(QAbstractButton& button) {
+    const bool flyout = sak::ui::buttonLabelKind(&button) ==
+                        sak::ui::ButtonLabelKind::IconAndChevron;
+    if (!flyout) {
+        return iconOnlyButtonProblems(button);
+    }
+    const int label = button.iconSize().width() + sak::ui::kUiIconChevronGap +
+                      sak::ui::kUiMenuChevronSize;
+    const int expected = sak::ui::kExplorerChromeButtonInsetXPx + label +
+                         sak::ui::kExplorerChromeButtonInsetXPx;
+    QStringList wrong;
+    if (button.width() != expected) {
+        wrong << QStringLiteral("%1 is %2 px wide, not %3")
+                     .arg(button.objectName())
+                     .arg(button.width())
+                     .arg(expected);
+    }
+    // Where the icon and chevron land inside this width is the button label layout's, which this
+    // binary does not install (installing it app-wide here changes other tests' pixels):
+    // test_button_label_layout paddedMenuButtonKeepsIconAndChevronInsideItsPadding checks the same
+    // style and width keep both inside the padding.
+    return wrong;
+}
+
+/// What is wrong with one sidebar footer button's label: one with @p full_name (Scan Disks, Add
+/// Raw/Image) is icon-only, with that name in its accessible name and its tooltip -- each has an
+/// icon of its own, so the owner's rule (2026-11-21) makes them icon-only, not stacked text; any
+/// other shows its whole label (at least its size hint wide) or is icon-only with an accessible
+/// name and a tooltip; and an icon-only one is exactly the compact square with its icon whole in
+/// the middle (iconOnlyButtonProblems).
+QStringList footerButtonLabelProblems(QAbstractButton& button, const QString& full_name) {
+    const QString name = button.objectName();
+    if (!button.text().isEmpty()) {
+        if (!full_name.isEmpty()) {
+            return {QStringLiteral("%1 shows \"%2\"; it is icon-only").arg(name, button.text())};
+        }
+        if (button.width() < button.sizeHint().width()) {
+            return {QStringLiteral("%1 shows \"%2\" in %3 px, its whole label needs %4")
+                        .arg(name, button.text())
+                        .arg(button.width())
+                        .arg(button.sizeHint().width())};
+        }
+        return {};
+    }
+    QStringList wrong;
+    const bool named = !button.accessibleName().trimmed().isEmpty() &&
+                       !button.toolTip().trimmed().isEmpty();
+    const bool full = full_name.isEmpty() || (button.accessibleName() == full_name &&
+                                              button.toolTip().contains(full_name));
+    if (!named || !full) {
+        wrong << QStringLiteral(
+                     "%1 is icon-only but its accessible name \"%2\" and tooltip "
+                     "\"%3\" do not both name it \"%4\"")
+                     .arg(name, button.accessibleName(), button.toolTip(), full_name);
+    }
+    return wrong << iconOnlyButtonProblems(button);
+}
+
+/// What is wrong with the sidebar footer's buttons as they show: each lies inside the footer and
+/// the footer's inside the sidebar (nothing clipped), and its label is whole or it is icon-only
+/// and named in full (footerButtonLabelProblems). Scan Disks and Add Raw/Image must both be shown.
+QStringList sidebarFooterProblems(sak::FileExplorerSidebar& sidebar) {
+    auto* footer = sidebar.findChild<QWidget*>(QStringLiteral("fileExplorerSidebarFooter"));
+    if (footer == nullptr) {
+        return {QStringLiteral("the sidebar has no footer")};
+    }
+    // The label each button showed as text, which it now names in full.
+    const QHash<QString, QString> full_names{
+        {QStringLiteral("fileExplorerScanDisksButton"), QStringLiteral("Scan Disks")},
+        {QStringLiteral("fileExplorerAddRawImageButton"), QStringLiteral("Add Raw/Image")},
+    };
+    QStringList wrong;
+    QStringList shown;
+    for (QAbstractButton* button :
+         footer->findChildren<QAbstractButton*>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (!button->isVisible()) {
+            continue;
+        }
+        shown << button->objectName();
+        const QRect in_sidebar(button->mapTo(&sidebar, QPoint(0, 0)), button->size());
+        if (!footer->rect().contains(button->geometry()) || !sidebar.rect().contains(in_sidebar)) {
+            wrong << QStringLiteral("%1 at %2 is not inside the %3 px sidebar")
+                         .arg(button->objectName(), rectText(in_sidebar))
+                         .arg(sidebar.width());
+        }
+        wrong << footerButtonLabelProblems(*button, full_names.value(button->objectName()));
+    }
+    for (auto it = full_names.cbegin(); it != full_names.cend(); ++it) {
+        if (!shown.contains(it.key())) {
+            wrong << QStringLiteral("%1 is not shown").arg(it.key());
+        }
+    }
+    return wrong;
+}
+
+/// The sidebar footer's buttons in order: Scan Disks, Add Raw/Image, the settings button.
+QList<QPushButton*> sidebarFooterButtons(const sak::FileExplorerSidebar& sidebar) {
+    return {sidebar.scanDisksButton(), sidebar.addManualButton(), sidebar.settingsButton()};
+}
+
+/// What is wrong with the sidebar footer in the compact rail: each button is shown, exactly the
+/// compact kUiButtonSizeInline square, inside the rail and centred across it (within a pixel), and
+/// below the one before it (one per row).
+QStringList compactRailFooterProblems(sak::FileExplorerSidebar& sidebar) {
+    QStringList wrong;
+    int previous_bottom = -1;
+    for (QPushButton* button : sidebarFooterButtons(sidebar)) {
+        const QRect in_rail(button->mapTo(&sidebar, QPoint(0, 0)), button->size());
+        const QString at = QStringLiteral("%1 at %2").arg(button->objectName(), rectText(in_rail));
+        if (!button->isVisible() || !sidebar.rect().contains(in_rail)) {
+            wrong << at +
+                         QStringLiteral(" is not shown inside the %1 px rail").arg(sidebar.width());
+        }
+        if (button->size() != QSize(sak::ui::kUiButtonSizeInline, sak::ui::kUiButtonSizeInline)) {
+            wrong << at + QStringLiteral(" is not %1 px square").arg(sak::ui::kUiButtonSizeInline);
+        }
+        const int room_right = sidebar.width() - (in_rail.right() + 1);
+        if (std::abs(in_rail.left() - room_right) > 1) {
+            wrong << at + QStringLiteral(" is not centred in the %1 px rail").arg(sidebar.width());
+        }
+        if (in_rail.top() <= previous_bottom) {
+            wrong << at + QStringLiteral(" is not below the button before it");
+        }
+        previous_bottom = in_rail.bottom();
+    }
+    return wrong;
+}
+
+/// What is wrong with the gaps in a dense row (Qt::Horizontal) or column (Qt::Vertical) of
+/// compact buttons, in order: each is shown, and every two neighbours are exactly kSpacingSmall
+/// apart (UI standard s1).
+QStringList denseButtonGapProblems(const QList<const QWidget*>& buttons,
+                                   const Qt::Orientation orientation) {
+    QStringList wrong;
+    for (qsizetype index = 0; index < buttons.size(); ++index) {
+        const QWidget* button = buttons.at(index);
+        if (button == nullptr || !button->isVisible()) {
+            wrong << QStringLiteral("button %1 is not shown").arg(index);
+            return wrong;
+        }
+        if (index == 0) {
+            continue;
+        }
+        const QWidget* before = buttons.at(index - 1);
+        const QRect here(button->mapTo(button->window(), QPoint(0, 0)), button->size());
+        const QRect there(before->mapTo(before->window(), QPoint(0, 0)), before->size());
+        const int gap = orientation == Qt::Horizontal ? here.left() - there.right() - 1
+                                                      : here.top() - there.bottom() - 1;
+        if (gap != sak::ui::kSpacingSmall) {
+            wrong << QStringLiteral("%1 and %2 %3 px apart, not %4")
+                         .arg(before->objectName(), button->objectName())
+                         .arg(gap)
+                         .arg(sak::ui::kSpacingSmall);
+        }
+    }
+    return wrong;
+}
+
+/// What is wrong with the sidebar footer out of the rail: its buttons one row, left to right, on
+/// one top line.
+QStringList footerRowProblems(const sak::FileExplorerSidebar& sidebar) {
+    QStringList wrong;
+    const QPushButton* before = nullptr;
+    for (const QPushButton* button : sidebarFooterButtons(sidebar)) {
+        if (before != nullptr && (button->geometry().top() != before->geometry().top() ||
+                                  button->geometry().left() <= before->geometry().right())) {
+            wrong << QStringLiteral("%1 at %2 is not in a row after %3 at %4")
+                         .arg(button->objectName(),
+                              rectText(button->geometry()),
+                              before->objectName(),
+                              rectText(before->geometry()));
+        }
+        before = button;
+    }
+    return wrong;
 }
 
 void verifyShellCoreWidgetsExist(sak::FileManagementExplorerPanel& panel) {
@@ -658,7 +1877,6 @@ void verifyShellCoreWidgetsExist(sak::FileManagementExplorerPanel& panel) {
     QVERIFY(child<QStackedWidget>(&panel, "fileExplorerAddressStack"));
     QVERIFY(child<sak::FileExplorerBreadcrumb>(&panel, "fileExplorerBreadcrumb"));
     QVERIFY(child<QWidget>(&panel, "fileExplorerTabRow"));
-    QVERIFY(child<QWidget>(&panel, "fileExplorerStatusRow"));
     QVERIFY(child<QWidget>(&panel, "fileExplorerSidebarFooter"));
     QVERIFY(child<QPushButton>(&panel, "fileExplorerScanDisksButton"));
     QVERIFY(child<QPushButton>(&panel, "fileExplorerAddRawImageButton"));
@@ -684,8 +1902,6 @@ void verifyShellCoreWidgetsExist(sak::FileManagementExplorerPanel& panel) {
     QVERIFY(child<QPushButton>(&panel, "fileExplorerRenameButton"));
     QVERIFY(child<QPushButton>(&panel, "fileExplorerDeleteButton"));
     QVERIFY(child<QToolButton>(&panel, "fileExplorerViewButton"));
-    QVERIFY(child<QLabel>(&panel, "fileExplorerSummaryLabel"));
-    QVERIFY(child<QLabel>(&panel, "fileExplorerStatusLabel"));
 }
 
 void verifyShellDetailsAndPreviewPanes(sak::FileManagementExplorerPanel& panel) {
@@ -897,7 +2113,6 @@ void verifyAllDescriptorIconsRenderVisiblePixels() {
 }
 
 void verifyShellAccessibilityAndIcons(sak::FileManagementExplorerPanel& panel) {
-    auto* summary = child<QLabel>(&panel, "fileExplorerSummaryLabel");
     auto* sidebarToggle = child<QPushButton>(&panel, "fileExplorerSidebarToggleButton");
     auto* detailsToggle = child<QPushButton>(&panel, "fileExplorerDetailsToggleButton");
     auto* search = child<QPushButton>(&panel, "fileExplorerSearchButton");
@@ -910,9 +2125,6 @@ void verifyShellAccessibilityAndIcons(sak::FileManagementExplorerPanel& panel) {
     auto* rename = child<QPushButton>(&panel, "fileExplorerRenameButton");
     auto* deleteButton = child<QPushButton>(&panel, "fileExplorerDeleteButton");
     auto* view = child<QToolButton>(&panel, "fileExplorerViewButton");
-    // It reads its own text to a screen reader, and says what it is in its description.
-    QVERIFY(summary->accessibleName().isEmpty());
-    QVERIFY(!summary->accessibleDescription().isEmpty());
     QVERIFY(!sidebarToggle->accessibleName().isEmpty());
     QVERIFY(!detailsToggle->toolTip().isEmpty());
     QVERIFY(!search->toolTip().isEmpty());
@@ -981,12 +2193,38 @@ void verifyNoColumnChangedInsideThePass(const HeaderPassProbe& probe) {
                             .arg(probe.changed_inside_pass.join(QStringLiteral(", ")))));
 }
 
+/// Keeps the style option each item-view cell was drawn with, by column: what the delegate made of
+/// the view's own word wrap and elide mode.
+class ItemOptionRecorder final : public QProxyStyle {
+public:
+    void drawControl(ControlElement element,
+                     const QStyleOption* option,
+                     QPainter* painter,
+                     const QWidget* widget) const override {
+        if (element == CE_ItemViewItem) {
+            if (const auto* item = qstyleoption_cast<const QStyleOptionViewItem*>(option)) {
+                m_drawn.insert(item->index.column(), *item);
+            }
+        }
+        QProxyStyle::drawControl(element, option, painter, widget);
+    }
+
+    [[nodiscard]] bool drew(int column) const { return m_drawn.contains(column); }
+    [[nodiscard]] QStyleOptionViewItem drawnIn(int column) const { return m_drawn.value(column); }
+
+private:
+    mutable QHash<int, QStyleOptionViewItem> m_drawn;
+};
+
 }  // namespace
 
 class FileManagementExplorerPanelTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    // Item 7: closing Properties never waits for its size or hash calculation.
+    void propertiesCloseDoesNotWaitForItsCalculation();
+
     void initTestCase() {
         QCoreApplication::setOrganizationName(QStringLiteral("SAKUtilityTests"));
         QCoreApplication::setApplicationName(QStringLiteral("FileExplorerPanelTests"));
@@ -1013,8 +2251,7 @@ private Q_SLOTS:
         const QString expected_root = comparablePath(deterministicLocalRoot().path());
         for (int row = 0; row < target_list->count(); ++row) {
             const auto* item = target_list->item(row);
-            if (item && item->flags().testFlag(Qt::ItemIsSelectable) &&
-                item->text().contains(QStringLiteral("  ["))) {
+            if (isSidebarTargetRow(item)) {
                 target_list->setCurrentRow(row);
                 QVERIFY(QTest::qWaitFor([path_edit, &expected_root]() {
                     return comparablePath(path_edit->text()) == expected_root;
@@ -1022,8 +2259,8 @@ private Q_SLOTS:
                 selectable_targets += 1;
             }
         }
-        // Home and the Local section both route to the sole injected target.
-        QCOMPARE(selectable_targets, 2);
+        // The sole injected target is one row, under Mounted Volumes ("This PC" listed it again).
+        QCOMPARE(selectable_targets, 1);
         QVERIFY2(selectLocalTargetRow(target_list, path_edit, deterministicLocalRoot().path()) >= 0,
                  "Explicit temporary target was replaced by mounted host discovery.");
     }
@@ -1220,6 +2457,107 @@ private Q_SLOTS:
         QVERIFY(view.isColumnHidden(Model::PathColumn));
     }
 
+    void detailsViewLastColumnFillsAfterAnOldSavedState() {
+        // A header state saved when the last column did not stretch and Path stretched (an older
+        // build) must not take the stretch or Path's resizing away again when the view is shown and
+        // restores it: the gate's "last column does not fill the row" and "Path is not
+        // user-resizable (mode 1)" came and went with the shared settings file (EMAIL's chain8,
+        // INTDRY round 3).
+        using Model = sak::FileExplorerItemModel;
+        Model model;
+        model.setEntries({testEntry(QStringLiteral("docs"), true)});
+        const auto forget_columns = qScopeGuard([] {
+            sak::PortableSettings saved;
+            saved.beginGroup(QStringLiteral("FileExplorerDetailsView"));
+            saved.remove(QString());
+            saved.endGroup();
+            saved.sync();
+        });
+        {
+            QTableView old_view;
+            old_view.setModel(&model);
+            old_view.horizontalHeader()->setStretchLastSection(false);
+            old_view.horizontalHeader()->setSectionResizeMode(Model::PathColumn,
+                                                              QHeaderView::Stretch);
+            sak::PortableSettings settings;
+            settings.beginGroup(QStringLiteral("FileExplorerDetailsView"));
+            settings.remove(QString());
+            settings.setValue(QStringLiteral("HeaderState"),
+                              old_view.horizontalHeader()->saveState());
+            settings.endGroup();
+            settings.sync();
+        }
+        sak::FileExplorerDetailsView view;
+        view.setModel(&model);
+        view.resize(1000, 400);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QCoreApplication::processEvents();
+        QVERIFY2(view.horizontalHeader()->stretchLastSection(),
+                 "the restore on show took the last column's stretch away");
+        for (int column = 0; column < model.columnCount(); ++column) {
+            QVERIFY2(view.horizontalHeader()->sectionResizeMode(column) == QHeaderView::Interactive,
+                     qPrintable(
+                         QStringLiteral("column %1 is not the user's to resize").arg(column)));
+        }
+    }
+
+    void detailsViewPathColumnShowsWholePathsAndKeepsCopy() {
+        // UI standard, path columns: one line, shortened in the middle so the drive and the file
+        // name both stay, the whole path as the tooltip. A PathItemDelegate on Path alone: Name
+        // keeps the view's own eliding, and Ctrl+C stays the explorer's copy of the files.
+        sak::PortableSettings settings;
+        settings.beginGroup(QStringLiteral("FileExplorerDetailsView"));
+        settings.remove(QString());
+        settings.endGroup();
+        settings.sync();
+
+        using Model = sak::FileExplorerItemModel;
+        ItemOptionRecorder recorder;
+        sak::FileManagementEntry entry = testEntry(QStringLiteral("Northwind invoice.pdf"), false);
+        entry.path = QStringLiteral(
+            "D:\\Archive 2019\\Customer mail\\Quarterly reports\\"
+            "Northwind invoice.pdf");
+        Model model;
+        model.setEntries({entry});
+        const auto forget_columns = qScopeGuard([] {
+            sak::PortableSettings saved;
+            saved.beginGroup(QStringLiteral("FileExplorerDetailsView"));
+            saved.remove(QString());
+            saved.endGroup();
+            saved.sync();
+        });
+        sak::FileExplorerDetailsView view;
+        view.setStyle(&recorder);
+        view.setModel(&model);
+        view.resize(1000, 400);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        view.setColumnHidden(Model::PathColumn, false);
+        QVERIFY(!view.isColumnHidden(Model::PathColumn));
+        // Shown, Path keeps room of its own: Name takes what the others leave, and Path stretched
+        // into nothing, every path a lone "...".
+        QTRY_VERIFY2(
+            view.columnWidth(Model::PathColumn) >= sak::ui::kExplorerPathColumnMinWidthPx,
+            qPrintable(
+                QStringLiteral("Path is %1 px wide").arg(view.columnWidth(Model::PathColumn))));
+        static_cast<void>(view.grab());
+
+        QVERIFY2(recorder.drew(Model::PathColumn), "the Path column was not drawn");
+        const QStyleOptionViewItem path = recorder.drawnIn(Model::PathColumn);
+        QCOMPARE(path.text, entry.path);
+        QCOMPARE(path.textElideMode, Qt::ElideMiddle);
+        QVERIFY2(view.wordWrap() && !path.features.testFlag(QStyleOptionViewItem::WrapText),
+                 "a path wraps after its drive in a word-wrapping view");
+        QCOMPARE(model.index(0, Model::PathColumn).data(Qt::ToolTipRole).toString(), entry.path);
+        QVERIFY2(recorder.drew(Model::NameColumn), "the Name column was not drawn");
+        QCOMPARE(recorder.drawnIn(Model::NameColumn).textElideMode, view.textElideMode());
+        for (const QShortcut* shortcut : view.findChildren<QShortcut*>()) {
+            QVERIFY2(shortcut->key() != QKeySequence(QKeySequence::Copy),
+                     "a path Ctrl+C on the details view takes the explorer's copy of the files");
+        }
+    }
+
     void itemModelIconProviderDecoratesNameColumnOnly() {
         sak::FileExplorerItemModel model;
         model.setEntries(
@@ -1398,50 +2736,120 @@ private Q_SLOTS:
         return total / static_cast<double>(rendered.width() * rendered.height());
     }
 
-    void statusRowLabelsRenderWithoutClipping() {
-        // M12 Visual QA lane ("no clipped text"), made mechanical. A QLabel does not
-        // elide -- it clips -- so a status label narrower than its own text loses
-        // characters silently. The desktop capture showed exactly that at 1280 with
-        // the info pane open: "29 item(s" and "85 item(s) - Local - local fil".
+    // The owner (2026-11-19): the explorer draws no status row, pane status line, count or "Ready"
+    // label of its own; they are in the main window's status bar (sak::PanelChrome).
+    void explorerDrawsNoStatusRowOfItsOwn() {
         DeterministicExplorerPanel panel;
         panel.resize(1280, 800);
         panel.show();
         QVERIFY(QTest::qWaitForWindowExposed(&panel));
         auto* targetList = child<QListWidget>(&panel, "fileExplorerTargetList");
-        auto* pathEdit = child<QLineEdit>(&panel, "fileExplorerPathEdit");
         auto* table = child<QTableView>(&panel, "fileExplorerTable");
         QVERIFY(targetList);
-        QVERIFY(pathEdit);
         QVERIFY(table);
         const int row = firstTargetRow(targetList);
         QVERIFY2(row >= 0, "Injected temporary local target row is missing.");
         targetList->setCurrentRow(row);
         QVERIFY(waitForListingQuiescence(table));
-        QApplication::processEvents();
 
-        for (const QString& name : {QStringLiteral("fileExplorerItemsCountLabel"),
-                                    QStringLiteral("fileExplorerSummaryLabel"),
-                                    QStringLiteral("fileExplorerStatusLabel")}) {
-            auto* label = panel.findChild<QLabel*>(name);
-            QVERIFY2(label != nullptr, qPrintable(name));
-            if (!label->isVisible() || label->text().trimmed().isEmpty()) {
-                continue;
-            }
-            // Measure the CONTENT box, not the widget: the status labels carry an
-            // 8px style-sheet padding on each side, and a sizeHint()-versus-width()
-            // check passes while those 16px are eating the last characters.
-            const int available = label->contentsRect().width();
-            const int needed = label->fontMetrics().horizontalAdvance(label->text());
-            QVERIFY2(available >= needed,
-                     qPrintable(QStringLiteral("%1 has %2px of content box but needs %3px "
-                                               "for \"%4\" (widget %5px, sizeHint %6px)")
-                                    .arg(name)
-                                    .arg(available)
-                                    .arg(needed)
-                                    .arg(label->text())
-                                    .arg(label->width())
-                                    .arg(label->sizeHint().width())));
+        for (const QString& name : {QStringLiteral("fileExplorerStatusRow"),
+                                    QStringLiteral("fileExplorerStatusLabel"),
+                                    QStringLiteral("fileExplorerItemsCountLabel"),
+                                    QStringLiteral("fileExplorerSelectionCountLabel"),
+                                    QStringLiteral("fileExplorerSummaryLabel")}) {
+            QVERIFY2(panel.findChild<QWidget*>(name) == nullptr, qPrintable(name));
         }
+        static const QRegularExpression kCountOrIdle(
+            QStringLiteral(R"(^(\d[\d,]*\s+(items?|selected)\b|(Ready|Idle)\.?$))"),
+            QRegularExpression::CaseInsensitiveOption);
+        for (const QLabel* label : panel.findChildren<QLabel*>()) {
+            QVERIFY2(!label->isVisibleTo(&panel) || !kCountOrIdle.match(label->text()).hasMatch(),
+                     qPrintable(label->objectName() + QStringLiteral(": ") + label->text()));
+        }
+        // In their place the pane's status is the status bar's primary, never "Ready".
+        QTRY_VERIFY(!chromePrimary(panel).isEmpty());
+        QVERIFY2(!chromePrimary(panel).contains(QStringLiteral("Ready")),
+                 qPrintable(chromePrimary(panel)));
+    }
+
+    // A folder holding "sub/inner.txt" and "top.txt", listed in the explorer's only pane.
+    static bool openStatusFixture(DeterministicExplorerPanel& panel, const QDir& root) {
+        if (!root.mkpath(QStringLiteral("sub"))) {
+            return false;
+        }
+        for (const QString& relative :
+             {QStringLiteral("top.txt"), QStringLiteral("sub/inner.txt")}) {
+            QFile file(root.filePath(relative));
+            if (!file.open(QIODevice::WriteOnly) || file.write("status fixture") <= 0) {
+                return false;
+            }
+        }
+        auto* targetList = child<QListWidget>(&panel, "fileExplorerTargetList");
+        auto* pathEdit = child<QLineEdit>(&panel, "fileExplorerPathEdit");
+        auto* table = child<QTableView>(&panel, "fileExplorerTable");
+        if (targetList == nullptr || pathEdit == nullptr || table == nullptr) {
+            return false;
+        }
+        return selectLocalTargetRow(targetList, pathEdit, deterministicLocalRoot().path()) >= 0 &&
+               navigateAndFindRow(pathEdit, table, root.path(), QStringLiteral("top.txt")) >= 0 &&
+               waitForListingQuiescence(table);
+    }
+
+    // The status bar's primary is the pane's target, provider and access, and its "items"
+    // secondary is the folder's count, following each navigation.
+    void statusBarItemsCountFollowsNavigation() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.path());
+        DeterministicExplorerPanel panel;
+        panel.resize(1280, 800);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        QVERIFY(openStatusFixture(panel, root));
+
+        QTRY_COMPARE(chromeSecondary(panel, QStringLiteral("items")), QStringLiteral("2 items"));
+        QTRY_VERIFY2(chromePrimary(panel).startsWith(QStringLiteral("Test local target | ")),
+                     qPrintable(chromePrimary(panel)));
+        QVERIFY2(chromePrimary(panel).contains(QStringLiteral("local file API")),
+                 qPrintable(chromePrimary(panel)));
+
+        auto* pathEdit = child<QLineEdit>(&panel, "fileExplorerPathEdit");
+        auto* table = child<QTableView>(&panel, "fileExplorerTable");
+        QVERIFY(navigateAndFindRow(pathEdit,
+                                   table,
+                                   root.filePath(QStringLiteral("sub")),
+                                   QStringLiteral("inner.txt")) >= 0);
+        QTRY_COMPARE(chromeSecondary(panel, QStringLiteral("items")), QStringLiteral("1 item"));
+    }
+
+    // The "selected" secondary carries the selection's count and size, and goes when nothing is
+    // selected (Files hides its selection readout).
+    void statusBarSelectionItemFollowsSelection() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.path());
+        DeterministicExplorerPanel panel;
+        panel.resize(1280, 800);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        QVERIFY(openStatusFixture(panel, root));
+        QTRY_VERIFY(chromeSecondary(panel, QStringLiteral("selected")).isEmpty());
+
+        auto* table = child<QTableView>(&panel, "fileExplorerTable");
+        QVERIFY(selectRowStable(table, QStringLiteral("top.txt")));
+        const QString size = sak::FileExplorerItemModel::sizeText(
+            static_cast<uint64_t>(QFileInfo(root.filePath(QStringLiteral("top.txt"))).size()));
+        QTRY_VERIFY2(chromeSecondary(panel, QStringLiteral("selected"))
+                         .startsWith(QStringLiteral("1 item selected")),
+                     qPrintable(chromeSecondary(panel, QStringLiteral("selected"))));
+        QVERIFY2(chromeSecondary(panel, QStringLiteral("selected")).contains(size),
+                 qPrintable(chromeSecondary(panel, QStringLiteral("selected")) +
+                            QStringLiteral(" / ") + size));
+
+        table->selectionModel()->clearSelection();
+        QTRY_VERIFY2(chromeSecondary(panel, QStringLiteral("selected")).isEmpty(),
+                     qPrintable(chromeSecondary(panel, QStringLiteral("selected"))));
+        QCOMPARE(chromeSecondary(panel, QStringLiteral("items")), QStringLiteral("2 items"));
     }
 
     void commandBarIconsAndLabelsAreConsistent() {
@@ -1508,6 +2916,594 @@ private Q_SLOTS:
         }
     }
 
+    // The selection flyout was 31 px tall beside 28 px item commands: the style-sheet style adds
+    // 3 px to a tool button's contents. Every button in the command bar with no text (an icon, or
+    // an icon and a menu chevron) is the UI standard's compact button, kUiButtonSizeInline tall
+    // and at least as wide, under the real theme in both themes.
+    void commandBarIconOnlyButtonsAreCompact() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            sak::FileManagementExplorerPanel panel;
+            panel.resize(1920, 800);  // wide enough that no command overflows into More
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            auto* bar = child<QWidget>(&panel, "fileExplorerCommandBar");
+            QVERIFY(bar);
+            QStringList checked;
+            QStringList wrong;
+            for (QAbstractButton* button : bar->findChildren<QAbstractButton*>()) {
+                if (!button->isVisible() || !button->text().isEmpty()) {
+                    continue;
+                }
+                checked << button->objectName();
+                if (button->height() != sak::ui::kUiButtonSizeInline ||
+                    button->width() < sak::ui::kUiButtonSizeInline) {
+                    wrong << QStringLiteral("%1 is %2x%3")
+                                 .arg(button->objectName())
+                                 .arg(button->width())
+                                 .arg(button->height());
+                }
+            }
+            const QString which = themeName(mode);
+            QVERIFY2(checked.contains(QStringLiteral("fileExplorerSelectionButton")) &&
+                         checked.contains(QStringLiteral("fileExplorerSortButton")) &&
+                         checked.contains(QStringLiteral("fileExplorerCutButton")),
+                     qPrintable(which + QStringLiteral(": checked ") +
+                                checked.join(QStringLiteral(", "))));
+            QVERIFY2(
+                wrong.isEmpty(),
+                qPrintable(
+                    which +
+                    QStringLiteral(" theme, not %1 px tall: ").arg(sak::ui::kUiButtonSizeInline) +
+                    wrong.join(QStringLiteral(", "))));
+        }
+    }
+
+    // The selection flyout's chevron met the sort icon: Qt's size hint counts no chevron for an
+    // instant-popup menu, so the flyout's icon and chevron ran into its edges. Under the real
+    // theme in both themes, every two buttons of the command row are at least the row's spacing
+    // apart; a flyout is its label with the chrome inset at each end, its ink inside that inset;
+    // and a button with only an icon is the compact square with its icon whole in the middle.
+    // UI standard s15 (lane L14b's ruling, 2026-11-20): the command bar's buttons of every height
+    // (text buttons, 28 px flyouts and icon-only squares) sit on one vertical centre line, both
+    // themes, at full width and with the row overflowing into More.
+    void commandBarButtonsShareOneCentreLine() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            sak::FileManagementExplorerPanel panel;
+            for (const int width : {1280, 760}) {
+                panel.resize(width, 760);
+                panel.show();
+                QVERIFY(QTest::qWaitForWindowExposed(&panel));
+                QApplication::processEvents();
+                auto* bar = child<QWidget>(&panel, "fileExplorerCommandBar");
+                QVERIFY(bar);
+                QStringList off;
+                int reference = -1;
+                QString reference_name;
+                for (const QAbstractButton* button :
+                     bar->findChildren<QAbstractButton*>(QString(), Qt::FindDirectChildrenOnly)) {
+                    if (!button->isVisible()) {
+                        continue;
+                    }
+                    // Twice the centre, so an odd height's half pixel is not rounded away.
+                    const int centre2 = (2 * button->geometry().top()) + button->height();
+                    if (reference < 0) {
+                        reference = centre2;
+                        reference_name = button->objectName();
+                    } else if (std::abs(centre2 - reference) > 2) {
+                        off << QStringLiteral("%1 (centre %2) vs %3 (centre %4)")
+                                   .arg(button->objectName())
+                                   .arg(centre2 / 2.0)
+                                   .arg(reference_name)
+                                   .arg(reference / 2.0);
+                    }
+                }
+                QVERIFY2(off.isEmpty(),
+                         qPrintable(
+                             QStringLiteral("%1 theme, %2 px: ").arg(themeName(mode)).arg(width) +
+                             off.join(QStringLiteral("; "))));
+            }
+        }
+    }
+
+    void commandBarButtonsKeepTheirPaddingAndSpacing() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            sak::FileManagementExplorerPanel panel;
+            panel.resize(1920, 800);  // wide enough that no command overflows into More
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            auto* bar = child<QWidget>(&panel, "fileExplorerCommandBar");
+            QVERIFY(bar);
+            const QString which = themeName(mode);
+            const QList<QAbstractButton*> row = commandRowButtons(*bar);
+            QStringList wrong;
+            QStringList flyouts;
+            for (qsizetype index = 0; index < row.size(); ++index) {
+                QAbstractButton* button = row.at(index);
+                if (index > 0) {
+                    const QAbstractButton* before = row.at(index - 1);
+                    const int gap = button->geometry().left() - before->geometry().right() - 1;
+                    if (gap < sak::ui::kSpacingMedium) {
+                        wrong << QStringLiteral("%1 and %2 %3 px apart")
+                                     .arg(before->objectName(), button->objectName())
+                                     .arg(gap);
+                    }
+                }
+                if (!button->text().isEmpty()) {
+                    continue;
+                }
+                if (sak::ui::buttonLabelKind(button) == sak::ui::ButtonLabelKind::IconAndChevron) {
+                    flyouts << button->objectName();
+                }
+                wrong << commandButtonPaddingProblems(*button);
+            }
+            QVERIFY2(flyouts.contains(QStringLiteral("fileExplorerSelectionButton")) &&
+                         flyouts.contains(QStringLiteral("fileExplorerSortButton")),
+                     qPrintable(which + QStringLiteral(": flyouts ") +
+                                flyouts.join(QStringLiteral(", "))));
+            QVERIFY2(wrong.isEmpty(),
+                     qPrintable(which + QStringLiteral(" theme: ") +
+                                wrong.join(QStringLiteral("; "))));
+        }
+    }
+
+    // The command bar was wider than its pane in a 1028 px window with the details pane open, so
+    // Qt squeezed "+ New" past its left edge and ran the New and View chevrons into their text.
+    // UI standard s15: commands that do not fit leave the row from its end for a "More" menu
+    // button, and no button is narrower than its size hint. Under the real theme in both themes:
+    // wide, every command is in the row and More is hidden; at every width down to the bar's
+    // minimum, the row's buttons keep their size hints and gaps inside the bar and More holds
+    // exactly the hidden commands; and a command chosen in More does what its button does.
+    void commandBarOverflowsIntoMoreWhenNarrow() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            resetExplorerPanelSettings();
+            DeterministicExplorerPanel panel;
+            panel.resize(1600, 900);
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            auto* bar = panel.findChild<sak::FileExplorerCommandBar*>();
+            QVERIFY(bar);
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            verifyCommandBarWholeRow(*bar, which);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+
+            const int full = bar->sizeHint().width();
+            const int narrowest = bar->minimumSizeHint().width();
+            QVERIFY2(narrowest < full, qPrintable(which + QString::number(narrowest)));
+            QStringList wrong;
+            for (int width = full; width > narrowest; width -= kCommandBarSweepStepPx) {
+                QVERIFY2(setCommandBarWidth(*bar, width),
+                         qPrintable(which + QString::number(width)));
+                wrong << commandBarOverflowProblems(*bar);
+            }
+            QVERIFY(setCommandBarWidth(*bar, narrowest));
+            wrong << commandBarOverflowProblems(*bar);
+            QVERIFY2(wrong.isEmpty(), qPrintable(which + wrong.join(QStringLiteral("; "))));
+
+            // A pixel short of the whole row, the overflow engages, from the row's end.
+            QVERIFY(setCommandBarWidth(*bar, full - 1));
+            QVERIFY2(bar->detailsToggleButton()->isHidden() && !bar->moreButton()->isHidden(),
+                     qPrintable(which + QStringLiteral("no overflow a pixel short")));
+
+            // Growing again, commands come back from More to the row, never leave it, until
+            // everything fits and More hides.
+            verifyCommandsReturnAsTheBarGrows(*bar, which);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+
+            // At the narrowest only New and More are left.
+            QVERIFY(setCommandBarWidth(*bar, narrowest));
+            verifyMoreEntriesActAsTheirButtons(panel, *bar, which);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+        }
+    }
+
+    // The owner's shot: in the 1x main window, 1028 px wide, with the details pane open, the
+    // command bar was wider than its pane and squeezed "+ New" and the View chevron. The explorer
+    // sits as it does in the app (the main window's document-mode tab widget, File Management,
+    // its File Explorer sub-tab). Under the real theme in both themes, there and in the narrowest
+    // main window: no button squeezed, gaps kept, every command in the row or in More and in its
+    // order; then widening the window brings every command back to the row and hides More.
+    void commandBarFitsTheExplorerInTheShotMainWindow() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            resetExplorerPanelSettings();
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            sak::WholeTabsTabWidget window;  // MainWindow::setupUi's central widget
+            auto* explorer = showExplorerInMainWindow(window, kShotMainWindowWidthPx);
+            QVERIFY(explorer);
+            auto* bar = explorer->findChild<sak::FileExplorerCommandBar*>();
+            auto* details = explorer->findChild<sak::FileExplorerDetailsPane*>();
+            QVERIFY(bar);
+            QVERIFY(details);
+
+            QStringList wrong;
+            for (const int width : {kShotMainWindowWidthPx, sak::kMainWindowMinW}) {
+                QVERIFY(resizeMainWindow(window, width));
+                if (width == kShotMainWindowWidthPx) {
+                    QVERIFY2(details->isVisible(),
+                             qPrintable(which + QStringLiteral("the details pane is closed at ") +
+                                        QString::number(explorer->width())));
+                }
+                const QString at = QStringLiteral("window %1 px: ").arg(width);
+                for (const QString& problem : commandBarOverflowProblems(*bar)) {
+                    wrong << at + problem;
+                }
+            }
+            QVERIFY2(wrong.isEmpty(), qPrintable(which + wrong.join(QStringLiteral("; "))));
+
+            window.resize(kWideMainWindowWidthPx, sak::kMainWindowInitH);
+            QTRY_VERIFY2(bar->moreButton()->isHidden(),
+                         qPrintable(which + QStringLiteral("More still shown, hiding ") +
+                                    hiddenCommandNames(*bar).join(QStringLiteral(", "))));
+            QVERIFY2(hiddenCommandNames(*bar).isEmpty(), qPrintable(which));
+            QVERIFY2(commandBarOverflowProblems(*bar).isEmpty(),
+                     qPrintable(which +
+                                commandBarOverflowProblems(*bar).join(QStringLiteral("; "))));
+        }
+    }
+
+    // Once the command bar could overflow into More, the owner's shot (the 1x main window,
+    // 1028 px wide, details pane open) had the file list at about 160 px: QSplitter gave the
+    // sidebar its size hint and the details pane its maximum. The file list is the main area.
+    // Under the real theme in both themes: each side pane starts at its minimum and the centre
+    // takes the rest; and once the user has dragged a handle, resizing the window keeps their
+    // sizes.
+    void shellStartsTheSidePanesAtTheirMinimumsInTheShotMainWindow() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            resetExplorerPanelSettings();
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            sak::WholeTabsTabWidget window;  // MainWindow::setupUi's central widget
+            auto* explorer = showExplorerInMainWindow(window, kShotMainWindowWidthPx);
+            QVERIFY2(explorer, qPrintable(which));
+            const ExplorerShell shell = explorerShell(*explorer);
+            QVERIFY2(shell.complete(), qPrintable(which));
+            QVERIFY(resizeMainWindow(window, kShotMainWindowWidthPx));
+            QTRY_VERIFY2(shell.sidebar->isVisible() && shell.details->isVisible(),
+                         qPrintable(which + QStringLiteral("a side pane is closed at %1 px")
+                                                .arg(explorer->width())));
+            QTRY_VERIFY2(std::abs(shell.sidebar->width() - sak::kFileExplorerSidebarMinW) <=
+                                 kShellSizeTolerancePx &&
+                             std::abs(shell.details->width() - sak::kFileExplorerDetailsPaneMinW) <=
+                                 kShellSizeTolerancePx,
+                         qPrintable(which + shellSizesText(*shell.splitter)));
+            QVERIFY2(std::abs(shell.centre->width() - centreRestPx(shell)) <= kShellSizeTolerancePx,
+                     qPrintable(which +
+                                QStringLiteral("the centre is not the rest (%1 px): ")
+                                    .arg(centreRestPx(shell)) +
+                                shellSizesText(*shell.splitter)));
+
+            verifyShellKeepsTheUsersSizes(window, shell, which);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+        }
+    }
+
+    // Owner (2026-11-21, lane L14b's role table): the navigation buttons (sidebar toggle, back,
+    // forward, up, refresh) are a dense row of compact buttons, UI standard s1's kSpacingSmall
+    // apart; they were 4 px apart. Under the real theme in both themes, every two neighbours are
+    // exactly that far apart.
+    // The icon-only padding (kExplorerIconOnlyButtonPaddingPx) is worked out for a kUiIconSmall
+    // icon, so the shared sizing gives every button it sizes that icon size: a larger one would
+    // be clipped inside the 28 px square.
+    void explorerIconOnlySizingUsesTheSmallIcon() {
+        QWidget container;
+        auto* button = new QToolButton(&container);
+        button->setIcon(sak::FileExplorerIconRegistry::iconForKey(QStringLiteral("plus")));
+        button->setIconSize(QSize(sak::ui::kUiIconSmall * 2, sak::ui::kUiIconSmall * 2));
+        sak::ui::sizeExplorerIconOnlyButtons(&container);
+        QCOMPARE(button->iconSize(), QSize(sak::ui::kUiIconSmall, sak::ui::kUiIconSmall));
+        QCOMPARE(button->size(), QSize(sak::ui::kUiButtonSizeInline, sak::ui::kUiButtonSizeInline));
+    }
+
+    void omnibarNavigationButtonsAreSmallSpacingApart() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            DeterministicExplorerPanel panel;
+            panel.resize(1600, 800);  // wide enough that the omnibar is not in its narrow mode
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+            auto* omnibar = panel.findChild<sak::FileExplorerOmnibar*>();
+            QVERIFY2(omnibar, qPrintable(which));
+            const QList<const QPushButton*> row{omnibar->sidebarToggleButton(),
+                                                omnibar->backButton(),
+                                                omnibar->forwardButton(),
+                                                omnibar->upButton(),
+                                                omnibar->refreshButton()};
+            QStringList wrong;
+            for (qsizetype index = 0; index < row.size(); ++index) {
+                const QPushButton* button = row.at(index);
+                QVERIFY2(button != nullptr && button->isVisible(),
+                         qPrintable(
+                             which +
+                             QStringLiteral("navigation button %1 is not shown").arg(index)));
+                if (index == 0) {
+                    continue;
+                }
+                const QPushButton* before = row.at(index - 1);
+                const int gap = button->geometry().left() - before->geometry().right() - 1;
+                if (gap != sak::ui::kSpacingSmall) {
+                    wrong << QStringLiteral("%1 and %2 %3 px apart")
+                                 .arg(before->objectName(), button->objectName())
+                                 .arg(gap);
+                }
+            }
+            QVERIFY2(wrong.isEmpty(),
+                     qPrintable(which + QStringLiteral("not %1 px: ").arg(sak::ui::kSpacingSmall) +
+                                wrong.join(QStringLiteral("; "))));
+        }
+    }
+
+    // Owner (2026-11-22, lane L14b's gate): the search, command palette and status-centre
+    // buttons at the address row's end are a dense row of compact buttons too, kSpacingSmall
+    // apart; they were the address bar's 4 px apart. Under the real theme in both themes, every
+    // two neighbours are exactly that far apart.
+    void omnibarSearchClusterButtonsAreSmallSpacingApart() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            DeterministicExplorerPanel panel;
+            panel.resize(1600, 800);  // wide enough that the omnibar is not in its narrow mode
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+            auto* omnibar = panel.findChild<sak::FileExplorerOmnibar*>();
+            QVERIFY2(omnibar, qPrintable(which));
+            const QStringList wrong = denseButtonGapProblems(
+                {omnibar->searchButton(), omnibar->commandButton(), omnibar->statusCenterButton()},
+                Qt::Horizontal);
+            QVERIFY2(wrong.isEmpty(),
+                     qPrintable(which + QStringLiteral("address row cluster: ") +
+                                wrong.join(QStringLiteral("; "))));
+        }
+    }
+
+    // Owner (2026-11-22, lane L14b's gate): the sidebar footer's buttons are a dense row of
+    // compact buttons, and in the compact rail a column of them, kSpacingSmall apart; they were
+    // kSpacingTight. Under the real theme in both themes: out of the rail Scan Disks and Add
+    // Raw/Image are exactly that far apart (the settings button sits at the row's far end), and
+    // in the rail every two neighbours down the column are.
+    void sidebarFooterButtonsAreSmallSpacingApart() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            resetExplorerPanelSettings();
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            DeterministicExplorerPanel panel;
+            panel.resize(1280, 760);
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+            auto* sidebar = panel.findChild<sak::FileExplorerSidebar*>();
+            QVERIFY2(sidebar != nullptr && sidebar->isVisible(), qPrintable(which));
+
+            const QList<const QWidget*> row{sidebar->scanDisksButton(), sidebar->addManualButton()};
+            QTRY_VERIFY2(
+                denseButtonGapProblems(row, Qt::Horizontal).isEmpty(),
+                qPrintable(which + QStringLiteral("footer row: ") +
+                           denseButtonGapProblems(row, Qt::Horizontal).join(QStringLiteral("; "))));
+
+            sidebar->setCompact(true);
+            const QList<const QWidget*> column{sidebar->scanDisksButton(),
+                                               sidebar->addManualButton(),
+                                               sidebar->settingsButton()};
+            // The footer's new height reaches the sidebar's layout through posted layout requests.
+            QTRY_VERIFY2(
+                compactRailFooterProblems(*sidebar).isEmpty() &&
+                    denseButtonGapProblems(column, Qt::Vertical).isEmpty(),
+                qPrintable(
+                    which + QStringLiteral("compact rail column: ") +
+                    denseButtonGapProblems(column, Qt::Vertical).join(QStringLiteral("; "))));
+            sidebar->setCompact(false);
+        }
+    }
+
+    // Owner (2026-11-21): truncation is a finding app-wide, and the sidebar footer's "Scan Disks"
+    // and "Add Raw/Image" were cut short at the sidebar's minimum width. Under the real theme in
+    // both themes, with the sidebar at kFileExplorerSidebarMinW in the shot main window (and again
+    // at scale 1.5 as test_file_management_explorer_panel_footer_scaled): each footer button shows
+    // its whole label or is icon-only with its full name in its tooltip and accessible name, none
+    // is clipped, and an icon-only one is exactly kUiButtonSizeInline square with its icon whole
+    // in the middle (sidebarFooterProblems).
+    void sidebarFooterButtonsAreWholeAtTheSidebarMinimum() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            resetExplorerPanelSettings();
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            sak::WholeTabsTabWidget window;  // MainWindow::setupUi's central widget
+            auto* explorer = showExplorerInMainWindow(window, kShotMainWindowWidthPx);
+            QVERIFY2(explorer, qPrintable(which));
+            const ExplorerShell shell = explorerShell(*explorer);
+            QVERIFY2(shell.complete(), qPrintable(which));
+            QVERIFY(resizeMainWindow(window, kShotMainWindowWidthPx));
+            QTRY_VERIFY2(shell.sidebar->isVisible() &&
+                             std::abs(shell.sidebar->width() - sak::kFileExplorerSidebarMinW) <=
+                                 kShellSizeTolerancePx,
+                         qPrintable(which + shellSizesText(*shell.splitter)));
+            const QStringList wrong = sidebarFooterProblems(*shell.sidebar);
+            QVERIFY2(wrong.isEmpty(),
+                     qPrintable(which +
+                                QStringLiteral("sidebar %1 px: ").arg(shell.sidebar->width()) +
+                                wrong.join(QStringLiteral("; "))));
+        }
+    }
+
+    // The 56 px compact rail clipped the sidebar footer's three 28 px buttons, side by side in a
+    // row wider than the rail (owner: truncation is a finding app-wide). Under the real theme in
+    // both themes: in the rail each footer button is 28 x 28, inside the rail, centred and one per
+    // row; out of the rail they are one row again.
+    void sidebarFooterStacksInTheCompactRail() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            resetExplorerPanelSettings();
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            DeterministicExplorerPanel panel;
+            panel.resize(1280, 760);
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            auto* sidebar = panel.findChild<sak::FileExplorerSidebar*>();
+            QVERIFY2(sidebar != nullptr && sidebar->isVisible(), qPrintable(which));
+
+            sidebar->setCompact(true);
+            QTRY_VERIFY2(sidebar->width() == sidebar->maximumWidth(),
+                         qPrintable(which + QStringLiteral("the rail is %1 px, not %2")
+                                                .arg(sidebar->width())
+                                                .arg(sidebar->maximumWidth())));
+            // The footer's new height reaches the sidebar's layout through posted layout requests.
+            QTRY_VERIFY2(compactRailFooterProblems(*sidebar).isEmpty(),
+                         qPrintable(
+                             which + QStringLiteral("compact rail: ") +
+                             compactRailFooterProblems(*sidebar).join(QStringLiteral("; "))));
+
+            sidebar->setCompact(false);
+            QTRY_VERIFY2(sidebar->width() >= sidebar->minimumWidth() &&
+                             footerRowProblems(*sidebar).isEmpty(),
+                         qPrintable(which + QStringLiteral("expanded: ") +
+                                    footerRowProblems(*sidebar).join(QStringLiteral("; "))));
+        }
+    }
+
+    // Owner (2026-11-21, lane L14b's icon-button report): an icon-only button is the compact
+    // kUiButtonSizeInline square, or the kUiFieldHeight square on a single-line field's row, with
+    // a tooltip and an accessible name. The address row's buttons, beside the path and search
+    // fields, were Files' 36 x 32; the settings button, in the sidebar footer (no field on its
+    // row), was 40 x 28. Under the real theme in both themes (and again at scale 1.5 as
+    // test_file_management_explorer_panel_footer_scaled): each address-row button, the narrow
+    // mode's "..." among them, is exactly kUiFieldHeight square, the settings button exactly
+    // kUiButtonSizeInline square, each named and with its icon whole and centred within 1 px
+    // (iconOnlyButtonProblems). The "..." still opens its menu, now without a chevron.
+    void explorerIconButtonsAreSquareForTheirRow() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            resetExplorerPanelSettings();
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            DeterministicExplorerPanel panel;
+            panel.resize(1600, 800);  // wide enough that the omnibar is not in its narrow mode
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+            auto* omnibar = panel.findChild<sak::FileExplorerOmnibar*>();
+            auto* sidebar = panel.findChild<sak::FileExplorerSidebar*>();
+            QVERIFY2(omnibar != nullptr && sidebar != nullptr, qPrintable(which));
+            const auto check = [&which](QAbstractButton* button, const int side) {
+                QStringList wrong;
+                if (button == nullptr || !button->isVisible()) {
+                    return QStringList{which + QStringLiteral("a button is not shown")};
+                }
+                if (button->toolTip().trimmed().isEmpty() ||
+                    button->accessibleName().trimmed().isEmpty()) {
+                    wrong << QStringLiteral("%1 has no tooltip or accessible name")
+                                 .arg(button->objectName());
+                }
+                return wrong << iconOnlyButtonProblems(*button, side);
+            };
+            QStringList wrong;
+            const QList<QAbstractButton*> address_row{
+                omnibar->sidebarToggleButton(),
+                omnibar->backButton(),
+                omnibar->forwardButton(),
+                omnibar->upButton(),
+                omnibar->refreshButton(),
+                omnibar->searchButton(),
+                omnibar->commandButton(),
+                child<QPushButton>(&panel, "fileExplorerStatusCenterButton")};
+            for (QAbstractButton* button : address_row) {
+                wrong << check(button, sak::ui::kUiFieldHeight);
+            }
+            wrong << check(sidebar->settingsButton(), sak::ui::kUiButtonSizeInline);
+
+            omnibar->setNarrowMode(true);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+            auto* overflow = child<QPushButton>(&panel, "fileExplorerNavOverflowButton");
+            QVERIFY2(overflow != nullptr, qPrintable(which));
+            QTRY_VERIFY2(overflow->isVisible(), qPrintable(which));
+            wrong << check(overflow, sak::ui::kUiFieldHeight);
+            QVERIFY2(wrong.isEmpty(), qPrintable(which + wrong.join(QStringLiteral("; "))));
+
+            auto* overflow_menu = overflow->findChild<QMenu*>();
+            QVERIFY2(overflow_menu != nullptr, qPrintable(which));
+            overflow->click();
+            QTRY_VERIFY2(overflow_menu->isVisible(),
+                         qPrintable(which + QStringLiteral("the \"...\" opened no menu")));
+            overflow_menu->hide();
+            omnibar->setNarrowMode(false);
+        }
+    }
+
+    // Below the sidebar's collapse breakpoint the side panes close, and a centre still narrower
+    // than the command bar's row overflows into More as in a narrow pane (the default sizing must
+    // not stop it). The main window is made as wide as the row plus what sits around the
+    // explorer, so the explorer is the row's width and its centre, inside its margins, narrower.
+    void commandBarOverflowsBelowTheSidebarBreakpointInTheMainWindow() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            resetExplorerPanelSettings();
+            const QString which = themeName(mode) + QStringLiteral(" theme: ");
+            sak::WholeTabsTabWidget window;  // MainWindow::setupUi's central widget
+            auto* explorer = showExplorerInMainWindow(window, kShotMainWindowWidthPx);
+            QVERIFY2(explorer, qPrintable(which));
+            const ExplorerShell shell = explorerShell(*explorer);
+            QVERIFY2(shell.complete(), qPrintable(which));
+            QVERIFY(resizeMainWindow(window, kShotMainWindowWidthPx));
+            const int row = shell.bar->sizeHint().width();
+            const int around_explorer = window.width() - explorer->width();
+            QVERIFY(resizeMainWindow(window, row + around_explorer));
+            QTRY_VERIFY2(
+                !shell.sidebar->isVisible() && !shell.details->isVisible(),
+                qPrintable(which +
+                           QStringLiteral("a side pane is open at %1 px").arg(explorer->width())));
+            QTRY_VERIFY2(shell.centre->width() < row,
+                         qPrintable(which + QStringLiteral("the centre is %1 px, the row %2")
+                                                .arg(shell.centre->width())
+                                                .arg(row)));
+            QTRY_VERIFY2(
+                !shell.bar->moreButton()->isHidden(),
+                qPrintable(
+                    which +
+                    QStringLiteral("no overflow at %1 px of %2").arg(shell.bar->width()).arg(row)));
+            QVERIFY2(commandBarOverflowProblems(*shell.bar).isEmpty(),
+                     qPrintable(which +
+                                commandBarOverflowProblems(*shell.bar).join(QStringLiteral("; "))));
+        }
+    }
+
     void layoutPickerExposesFunctionalViewModesWithoutMilestoneText() {
         sak::FileManagementExplorerPanel panel;
         panel.resize(1280, 760);
@@ -1561,7 +3557,18 @@ private Q_SLOTS:
         auto* view = child<QToolButton>(&panel, "fileExplorerViewButton");
         QVERIFY(view);
         QVERIFY(view->menu());
-        QVERIFY(view->isVisible());
+        // UI standard s15: at this width View may have moved into the command bar's More menu;
+        // the layout picker stays usable as long as its menu is reachable there.
+        if (!view->isVisible()) {
+            auto* bar = panel.findChild<sak::FileExplorerCommandBar*>();
+            QVERIFY(bar != nullptr && bar->moreButton()->isVisible());
+            bar->moreButton()->menu()->aboutToShow();
+            bool reachable = false;
+            for (const QAction* entry : bar->moreButton()->menu()->actions()) {
+                reachable = reachable || entry->menu() == view->menu();
+            }
+            QVERIFY2(reachable, "the View menu is neither on the row nor in More");
+        }
         QVERIFY(actionStartingWith(view->menu(), QStringLiteral("Details")));
         QVERIFY(actionStartingWith(view->menu(), QStringLiteral("List")));
         QVERIFY(actionStartingWith(view->menu(), QStringLiteral("Grid")));
@@ -1597,6 +3604,8 @@ private Q_SLOTS:
         QVERIFY(cards);
         QVERIFY(columns);
         QVERIFY(columnsPreview);
+        // Their item check boxes mirror the selection: a selected row keeps the accent band.
+        QVERIFY(followsSelection(table) && followsSelection(list) && followsSelection(columns));
 
         auto* listAction = actionStartingWith(view->menu(), QStringLiteral("List"));
         QVERIFY2(listAction && listAction->isEnabled(),
@@ -2518,6 +4527,38 @@ private Q_SLOTS:
         QCOMPARE(reset.count(), 2);
     }
 
+    // L13: the "(N matches, M files)" label beside "Search Results:" and the row under the
+    // results that held only Settings are gone. The totals are the panel's status in the main
+    // window's status bar, Settings is a footer action, and the match navigator's "2/7" stays.
+    void advancedSearchStatusAndSettingsGoToThePageChrome() {
+        sak::AdvancedSearchPanel panel;
+        QVERIFY(QMetaObject::invokeMethod(&panel,
+                                          "onSearchFinished",
+                                          Qt::DirectConnection,
+                                          Q_ARG(int, 12),
+                                          Q_ARG(int, 3),
+                                          Q_ARG(bool, true)));
+        const auto* chrome = sak::PanelChrome::find(&panel);
+        QVERIFY(chrome != nullptr);
+        QCOMPARE(chrome->primary(), QStringLiteral("12 matches, 3 files"));
+        // No label repeats the count ("No matches found." is the empty state, not a count).
+        static const QRegularExpression count_text(QStringLiteral("\\d+ match"));
+        for (const auto* label : panel.findChildren<QLabel*>()) {
+            QVERIFY2(!label->text().contains(count_text), qPrintable(label->text()));
+        }
+
+        QVERIFY(chrome->footerActions() != nullptr);
+        auto* settings = chrome->footerActions()->findChild<QPushButton*>(
+            QStringLiteral("advancedSearchSettingsButton"));
+        QVERIFY(settings != nullptr);
+        QCOMPARE(settings->property(sak::kFooterRoleProperty).toInt(),
+                 static_cast<int>(sak::FooterRole::Action));
+
+        auto* counter = panel.findChild<QLabel*>(QStringLiteral("advancedSearchMatchCounter"));
+        QVERIFY(counter != nullptr);
+        QVERIFY(counter->property(sak::kCountInControlProperty).toBool());
+    }
+
     // Review 2 (S21): results read "C:/SAK-Samples/Docs/...".
     void searchResultsShowWindowsPaths() {
         sak::AdvancedSearchPanel panel;
@@ -2701,7 +4742,7 @@ private Q_SLOTS:
         }
         QVERIFY2(tag_row, "tag row did not render in the sidebar");
         const QPointF drop_pos = targetList->visualItemRect(tag_row).center();
-        QDragEnterEvent enter(drop_pos,
+        QDragEnterEvent enter(dragEventPos(drop_pos),
                               Qt::CopyAction | Qt::MoveAction | Qt::LinkAction,
                               &drag_mime,
                               Qt::NoButton,
@@ -2749,7 +4790,7 @@ private Q_SLOTS:
                               QByteArrayLiteral("0"));
         const QPointF drop_pos = targetList->visualItemRect(second_favorite).center();
         QDragEnterEvent enter(
-            drop_pos, Qt::MoveAction, &favorite_mime, Qt::NoButton, Qt::NoModifier);
+            dragEventPos(drop_pos), Qt::MoveAction, &favorite_mime, Qt::NoButton, Qt::NoModifier);
         QVERIFY(QApplication::sendEvent(targetList->viewport(), &enter));
         QVERIFY(enter.isAccepted());
         QDropEvent drop(drop_pos, Qt::MoveAction, &favorite_mime, Qt::NoButton, Qt::NoModifier);
@@ -2780,7 +4821,18 @@ private Q_SLOTS:
     }
 
     void sidebarGroupsExposeFilesLikeTargets() {
-        sak::FileManagementExplorerPanel panel;
+        // An empty section is left out, so every section is given a place: a pin and a recent
+        // visit for Favorites and Recent, and the fixture's partition, images and APFS image.
+        const QVector<sak::FileManagementTarget> targets = sidebarFixtureTargets();
+        sak::PortableSettings settings;
+        settings.beginGroup(QStringLiteral("FileManagementExplorer"));
+        settings.setValue(QStringLiteral("FavoriteTargetIds"),
+                          QStringList{targets.at(kFixtureReadOnlyDrive).id});
+        settings.setValue(QStringLiteral("RecentTargetIds"),
+                          QStringList{targets.at(kFixtureReadOnlyDrive).id});
+        settings.endGroup();
+        settings.sync();
+        DeterministicExplorerPanel panel(targets);
         panel.resize(1280, 760);
         panel.show();
         QVERIFY(QTest::qWaitForWindowExposed(&panel));
@@ -2788,19 +4840,425 @@ private Q_SLOTS:
         auto* targetList = child<QListWidget>(&panel, "fileExplorerTargetList");
         QVERIFY(targetList);
 
-        QStringList labels;
-        for (int row = 0; row < targetList->count(); ++row) {
-            labels.append(targetList->item(row)->text());
-        }
+        const QStringList titles = sidebarSectionTitles(targetList);
+        QCOMPARE(titles,
+                 (QStringList{QStringLiteral("Home"),
+                              QStringLiteral("Favorites"),
+                              QStringLiteral("Mounted Volumes"),
+                              QStringLiteral("Disks and Partitions"),
+                              QStringLiteral("Raw Images"),
+                              QStringLiteral("Recent"),
+                              QStringLiteral("Writable Mac Disks")}));
+    }
 
-        QVERIFY(labels.contains(QStringLiteral("Home")));
-        QVERIFY(labels.contains(QStringLiteral("Favorites")));
-        QVERIFY(labels.contains(QStringLiteral("This PC")));
-        QVERIFY(labels.contains(QStringLiteral("Mounted Volumes")));
-        QVERIFY(labels.contains(QStringLiteral("Disks and Partitions")));
-        QVERIFY(labels.contains(QStringLiteral("Raw Images")));
-        QVERIFY(labels.contains(QStringLiteral("Recent")));
-        QVERIFY(labels.contains(QStringLiteral("Writable Mac Disks")));
+    // L13b: "This PC" listed every local place a second time, under Mounted Volumes too.
+    void sidebarHasNoThisPcSection() {
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const QStringList titles = sidebarSectionTitles(list);
+        QVERIFY2(!titles.contains(QStringLiteral("This PC")),
+                 qPrintable(titles.join(QStringLiteral(", "))));
+        QVERIFY2(titles.contains(QStringLiteral("Mounted Volumes")),
+                 qPrintable(titles.join(QStringLiteral(", "))));
+    }
+
+    // L13b: a drive two sources offer (the mounted volume, and the partition a drive scan found,
+    // with one root) is listed once, under the first source's name; no place repeats outside the
+    // sections that repeat places on purpose (Favorites, Recent, Writable Mac Disks).
+    void mountedVolumesListEachDriveOnce() {
+        const QVector<sak::FileManagementTarget> targets = sidebarFixtureTargets();
+        DeterministicExplorerPanel panel(targets);
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const QStringList shortcuts{QStringLiteral("Favorites"),
+                                    QStringLiteral("Recent"),
+                                    QStringLiteral("Writable Mac Disks")};
+        QHash<QString, int> rows_per_place;
+        QList<int> mounted;
+        for (const SidebarSection& section : sidebarSections(list)) {
+            if (shortcuts.contains(section.title)) {
+                continue;
+            }
+            for (const QListWidgetItem* item : section.rows) {
+                if (!isSidebarTargetRow(item)) {
+                    continue;
+                }
+                const int index = sidebarTargetIndex(item);
+                QVERIFY(index >= 0 && index < targets.size());
+                rows_per_place[comparablePath(targets.at(index).root_path).toCaseFolded()] += 1;
+                if (section.title == QStringLiteral("Mounted Volumes")) {
+                    mounted.append(index);
+                }
+            }
+        }
+        for (auto place = rows_per_place.cbegin(); place != rows_per_place.cend(); ++place) {
+            QVERIFY2(
+                place.value() == 1,
+                qPrintable(
+                    QStringLiteral("%1 is listed %2 times").arg(place.key()).arg(place.value())));
+        }
+        QCOMPARE(mounted, (QList<int>{kFixtureDrive, kFixtureReadOnlyDrive}));
+    }
+
+    // L13b: a partition with no drive letter is not a mounted volume, even when a native file
+    // system makes it browsable; it is listed under Disks and Partitions only.
+    void aDriveLetterlessPartitionIsListedOnlyUnderDisksAndPartitions() {
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        QStringList holding;
+        for (const SidebarSection& section : sidebarSections(list)) {
+            for (const QListWidgetItem* item : section.rows) {
+                if (isSidebarTargetRow(item) && sidebarTargetIndex(item) == kFixturePartition) {
+                    holding.append(section.title);
+                }
+            }
+        }
+        QCOMPARE(holding, QStringList{QStringLiteral("Disks and Partitions")});
+    }
+
+    // L13b: a section header is a title, not a place: neither selectable nor enabled, so
+    // keyboard navigation and the row painter pass over it.
+    void sidebarSectionHeadersCannotBeSelected() {
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const QList<QListWidgetItem*> headers = sidebarHeaders(list);
+        QVERIFY(headers.size() > 1);
+        for (const QListWidgetItem* header : headers) {
+            QVERIFY2(header->flags() == Qt::ItemFlags(Qt::NoItemFlags), qPrintable(header->text()));
+        }
+    }
+
+    // L13b: a header's title is smaller than the places under it, and semibold.
+    void sidebarSectionHeadersAreSmallerAndSemibold() {
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        // A place row carries no font of its own: it is drawn in the list's, the theme's body text.
+        const int place = firstTargetRow(list);
+        QVERIFY(place >= 0);
+        QVERIFY(list->item(place)->data(Qt::FontRole).isNull());
+        const QFont header = sak::ui::sectionHeaderFont(list->font());
+        QVERIFY2(header.pointSizeF() < list->font().pointSizeF(),
+                 qPrintable(QStringLiteral("header %1 pt, places %2 pt")
+                                .arg(header.pointSizeF())
+                                .arg(list->font().pointSizeF())));
+        QCOMPARE(header.weight(), QFont::DemiBold);
+    }
+
+    // L13b: a header's title is muted, so the places under it read first.
+    void sidebarSectionHeadersAreMuted() {
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const QImage shot = sidebarShot(list);
+        const QList<QListWidgetItem*> headers = sidebarHeaders(list);
+        QVERIFY(!headers.isEmpty());
+        const SidebarInk ink =
+            sidebarInkIn(shot, sidebarHeaderTitleArea(list->visualItemRect(headers.first())));
+        QVERIFY2(ink.left >= 0, "the first header's title was not drawn");
+        constexpr int kSameColour = 40;
+        const QColor muted = sak::ui::themedColor(sak::ui::kColorTextMuted);
+        QVERIFY2(colourDistance(ink.strongest, muted) <= kSameColour,
+                 qPrintable(ink.strongest.name() + QStringLiteral(" against ") + muted.name()));
+    }
+
+    // L13b: a section title starts left of the icons of the places under it.
+    void sidebarSectionTitlesStartLeftOfTheirPlaces() {
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const QImage shot = sidebarShot(list);
+        const SidebarInk title = sidebarInkIn(
+            shot, sidebarHeaderTitleArea(list->visualItemRect(sidebarHeaders(list).first())));
+        // The read-only drive's row: not the current one, so no selection is drawn under it.
+        const QListWidgetItem* place = nullptr;
+        for (int row = 0; row < list->count() && place == nullptr; ++row) {
+            if (isSidebarTargetRow(list->item(row)) &&
+                sidebarTargetIndex(list->item(row)) == kFixtureReadOnlyDrive) {
+                place = list->item(row);
+            }
+        }
+        QVERIFY(place != nullptr);
+        const SidebarInk icon = sidebarInkIn(shot, list->visualItemRect(place));
+        QVERIFY(title.left >= 0 && icon.left >= 0);
+        QVERIFY2(title.left < icon.left,
+                 qPrintable(QStringLiteral("title at x %1, place icon at x %2")
+                                .arg(title.left)
+                                .arg(icon.left)));
+    }
+
+    // L13b: every place row is one height and every header row another, whatever the row holds
+    // (an icon, a badge, an offline pin).
+    void sidebarRowsAreOneHeightPerKind() {
+        sak::PortableSettings settings;
+        settings.beginGroup(QStringLiteral("FileManagementExplorer"));
+        settings.setValue(QStringLiteral("FavoriteTargetIds"),
+                          QStringList{QStringLiteral("disk:99:partition:9")});
+        settings.endGroup();
+        settings.sync();
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const int header_height = sak::ui::SectionedListDelegate::headerRowHeight(list->font());
+        QVERIFY(header_height > sak::ui::kExplorerSidebarItemHeightPx);
+        int headers = 0;
+        int items = 0;
+        for (int row = 0; row < list->count(); ++row) {
+            const QListWidgetItem* item = list->item(row);
+            const int height = list->visualItemRect(item).height();
+            if (sak::ui::isSectionHeader(item)) {
+                QCOMPARE(height, header_height);
+                ++headers;
+            } else {
+                QCOMPARE(height, sak::ui::kExplorerSidebarItemHeightPx);
+                ++items;
+            }
+        }
+        QVERIFY(headers > 1 && items > 1);
+    }
+
+    // L13b: a separator line sits over every section header after the first, none over the first.
+    void sidebarSeparatorLinesSitBetweenSectionsOnly() {
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const QList<QListWidgetItem*> headers = sidebarHeaders(list);
+        QVERIFY(headers.size() > 1);
+        QVERIFY(!headers.first()->data(sak::ui::kSectionRowSeparatorAboveRole).toBool());
+        for (qsizetype index = 1; index < headers.size(); ++index) {
+            QVERIFY2(headers.at(index)->data(sak::ui::kSectionRowSeparatorAboveRole).toBool(),
+                     qPrintable(headers.at(index)->text()));
+        }
+        const QImage shot = sidebarShot(list);
+        const QRect first = list->visualItemRect(headers.first());
+        QVERIFY(
+            shot.pixelColor(first.center().x(), first.top() + sak::ui::kSectionSeparatorSpaceAbove)
+                .rgb() != sak::ui::themedColor(sak::ui::kColorBorderDefault).rgb());
+    }
+
+    // L13b: the separator line is 1 px in the border colour, across the whole sidebar.
+    void sidebarSeparatorLinesSpanTheSidebar() {
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const QList<QListWidgetItem*> headers = sidebarHeaders(list);
+        QVERIFY(headers.size() > 1);
+        const QImage shot = sidebarShot(list);
+        const QRgb border = sak::ui::themedColor(sak::ui::kColorBorderDefault).rgb();
+        const int line_y = list->visualItemRect(headers.at(1)).top() +
+                           sak::ui::kSectionSeparatorSpaceAbove;
+        for (const int x : {0, shot.width() / 2, shot.width() - 1}) {
+            QVERIFY2(
+                shot.pixel(x, line_y) == border,
+                qPrintable(
+                    QStringLiteral("x %1: %2").arg(x).arg(QColor(shot.pixel(x, line_y)).name())));
+        }
+        QVERIFY(shot.pixel(shot.width() / 2, line_y - 1) != border);
+        QVERIFY(shot.pixel(shot.width() / 2, line_y + 1) != border);
+    }
+
+    // L13b: one rule for an empty section: it is left out. The footer's Scan Disks and Add
+    // Raw/Image, which add places, always show, and an offline pin keeps Favorites.
+    void emptySidebarSectionsAreHidden() {
+        {
+            DeterministicExplorerPanel panel;
+            panel.resize(1280, 760);
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+            QVERIFY(list);
+            const QStringList titles = sidebarSectionTitles(list);
+            for (const QString& empty : {QStringLiteral("Favorites"),
+                                         QStringLiteral("Disks and Partitions"),
+                                         QStringLiteral("Raw Images"),
+                                         QStringLiteral("Writable Mac Disks"),
+                                         QStringLiteral("Tags")}) {
+                QVERIFY2(!titles.contains(empty), qPrintable(titles.join(QStringLiteral(", "))));
+            }
+            QVERIFY(titles.contains(QStringLiteral("Mounted Volumes")));
+            auto* scan = child<QPushButton>(&panel, "fileExplorerScanDisksButton");
+            auto* add = child<QPushButton>(&panel, "fileExplorerAddRawImageButton");
+            QVERIFY(scan && add);
+            QVERIFY(scan->isVisible() && add->isVisible());
+        }
+        sak::PortableSettings settings;
+        settings.beginGroup(QStringLiteral("FileManagementExplorer"));
+        settings.setValue(QStringLiteral("FavoriteTargetIds"),
+                          QStringList{QStringLiteral("disk:99:partition:9")});
+        settings.endGroup();
+        settings.sync();
+        DeterministicExplorerPanel panel;
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        QVERIFY(sidebarSectionTitles(list).contains(QStringLiteral("Favorites")));
+    }
+
+    // L13b: only the exception is badged. A writable place shows its name alone, a read-only one
+    // a "Read-only" badge; every row's tooltip and accessible description keep the state.
+    void sidebarBadgesOnlyReadOnlyPlaces() {
+        const QVector<sak::FileManagementTarget> targets = sidebarFixtureTargets();
+        DeterministicExplorerPanel panel(targets);
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        bool saw_writable = false;
+        bool saw_read_only = false;
+        for (int row = 0; row < list->count(); ++row) {
+            const QListWidgetItem* item = list->item(row);
+            if (!isSidebarTargetRow(item)) {
+                continue;
+            }
+            const int index = sidebarTargetIndex(item);
+            QCOMPARE(item->text(), targets.at(index).label);
+            const QString badge = item->data(sak::ui::kSectionRowBadgeRole).toString();
+            const QString state = item->data(Qt::AccessibleDescriptionRole).toString();
+            QVERIFY2(item->toolTip().contains(state), qPrintable(item->toolTip()));
+            if (index == kFixtureDrive || index == kFixtureMacImage) {
+                QVERIFY2(badge.isEmpty(), qPrintable(item->text() + QStringLiteral(": ") + badge));
+                QVERIFY(state.startsWith(QStringLiteral("Writable")));
+                saw_writable = true;
+            } else if (index == kFixtureReadOnlyDrive) {
+                QCOMPARE(badge, QStringLiteral("Read-only"));
+                QCOMPARE(state, QStringLiteral("Read-only"));
+                saw_read_only = true;
+            }
+        }
+        QVERIFY(saw_writable && saw_read_only);
+    }
+
+    // L13b: "This PC" is gone from the Show sections menu, and a "thispc" value an older build
+    // saved loads without error and brings no such section back.
+    void anOldThisPcSectionSettingLoadsWithoutError() {
+        sak::PortableSettings settings;
+        settings.beginGroup(QStringLiteral("FileManagementExplorer/SidebarSections"));
+        settings.setValue(QStringLiteral("thispc"), true);
+        settings.endGroup();
+        settings.sync();
+        DeterministicExplorerPanel panel(sidebarFixtureTargets());
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* list = child<QListWidget>(&panel, "fileExplorerTargetList");
+        QVERIFY(list);
+        const QStringList titles = sidebarSectionTitles(list);
+        QVERIFY2(!titles.contains(QStringLiteral("This PC")),
+                 qPrintable(titles.join(QStringLiteral(", "))));
+        QVERIFY(titles.contains(QStringLiteral("Mounted Volumes")));
+
+        const int row = firstTargetRow(list);
+        QVERIFY(row >= 0);
+        QStringList section_toggles;
+        QTimer::singleShot(0, [&section_toggles]() {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu) {
+                return;
+            }
+            if (const auto* sections =
+                    menu->findChild<QMenu*>(QStringLiteral("fileExplorerSidebarSectionsMenu"))) {
+                for (const QAction* action : sections->actions()) {
+                    section_toggles.append(action->text());
+                }
+            }
+            menu->close();
+        });
+        const QRect rect = list->visualItemRect(list->item(row));
+        QContextMenuEvent event(QContextMenuEvent::Mouse,
+                                rect.center(),
+                                list->viewport()->mapToGlobal(rect.center()));
+        QApplication::sendEvent(list->viewport(), &event);
+        QApplication::processEvents();
+        QVERIFY2(!section_toggles.isEmpty(), "the Show sections menu did not open");
+        QVERIFY2(!section_toggles.contains(QStringLiteral("This PC")),
+                 qPrintable(section_toggles.join(QStringLiteral(", "))));
+        QVERIFY(section_toggles.contains(QStringLiteral("Mounted Volumes")));
+    }
+
+    // L13b: when the place last open was the drive scan's entry for a drive the sidebar lists
+    // once under its mounted name, the explorer reopens that drive, not the first place.
+    void aHiddenDuplicateDriveReopensAsItsListedRow() {
+        const QVector<sak::FileManagementTarget> fixture = sidebarFixtureTargets();
+        sak::FileManagementTarget other = localTarget(deterministicSecondLocalRoot().path(),
+                                                      QStringLiteral("Other (V:)"));
+        other.id = QStringLiteral("volume:other");
+        sak::PortableSettings settings;
+        settings.beginGroup(QStringLiteral("FileManagementExplorer"));
+        settings.setValue(
+            QStringLiteral("LastTargetId"),
+            sak::FileExplorerTargetId::fromTarget(fixture.at(kFixtureScannedDrive)).value);
+        settings.endGroup();
+        settings.sync();
+        DeterministicExplorerPanel panel(QVector<sak::FileManagementTarget>{
+            other, fixture.at(kFixtureDrive), fixture.at(kFixtureScannedDrive)});
+        panel.resize(1280, 760);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* path_edit = child<QLineEdit>(&panel, "fileExplorerPathEdit");
+        QVERIFY(path_edit);
+        QTRY_COMPARE_WITH_TIMEOUT(comparablePath(path_edit->text()).toCaseFolded(),
+                                  comparablePath(deterministicLocalRoot().path()).toCaseFolded(),
+                                  5000);
+    }
+
+    // L13b: the layouts' separator line is 1 px in the border colour, across its layout.
+    void separatorLineFillsItsLayoutInTheBorderColour() {
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+        QWidget host;
+        auto* layout = new QVBoxLayout(&host);
+        layout->setContentsMargins(0, 0, 0, 0);
+        QWidget* line = sak::ui::addSeparatorLine(layout);
+        layout->addStretch(1);
+        host.resize(240, 60);
+        host.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host));
+        QCOMPARE(line->height(), sak::ui::kUiSeparatorWidth);
+        QCOMPARE(line->width(), host.width());
+        const QImage drawn = line->grab().toImage();
+        const QRgb border = sak::ui::themedColor(sak::ui::kColorBorderDefault).rgb();
+        QCOMPARE(drawn.pixel(0, 0), border);
+        QCOMPARE(drawn.pixel(drawn.width() - 1, 0), border);
     }
 
     void sidebarTargetRowsAreSingleLineWithTheDetailInTheTooltip() {
@@ -2826,9 +5284,8 @@ private Q_SLOTS:
                      qPrintable(QStringLiteral("sidebar row %1 is multi-line: \"%2\"")
                                     .arg(index)
                                     .arg(item->text())));
-            if (item->flags().testFlag(Qt::ItemIsSelectable) &&
-                item->text().contains(QStringLiteral("  ["))) {
-                // The row still says WHICH target and what it may do; the rest --
+            if (isSidebarTargetRow(item)) {
+                // The row still says WHICH target (and badges a read-only one); the rest --
                 // identity path, capability summary, and the mounted/raw subtitle --
                 // is in the tooltip.
                 QVERIFY2(!item->toolTip().trimmed().isEmpty(), qPrintable(item->text()));
@@ -3299,9 +5756,10 @@ private Q_SLOTS:
     }
 
     void incompleteMoveMarksTransferEngineIncomplete() {
-        // A tree deeper than the import bound copies with entries dropped; the
-        // transfer engine must report the copy as incomplete so the move worker
-        // never deletes the intact source (lastTransferComplete gates the delete).
+        // A tree deeper than the import bound cannot be copied whole: the copy now fails
+        // (lane CAPFIX: never a copy with entries quietly dropped), and the engine still
+        // reports it incomplete, so the move worker never deletes the intact source
+        // (lastTransferComplete gates the delete).
         QTemporaryDir source;
         QTemporaryDir destination;
         QVERIFY(source.isValid());
@@ -3324,7 +5782,7 @@ private Q_SLOTS:
         item.source_path = QDir(source.path()).filePath(QStringLiteral("root"));
         item.destination_path = QDir(destination.path()).filePath(QStringLiteral("moved-root"));
         item.directory = true;
-        QVERIFY(engine.transferEntry(item));
+        QVERIFY(!engine.transferEntry(item));
         QVERIFY(!engine.lastTransferComplete());
         QVERIFY(QFileInfo(QDir(source.path()).filePath(QStringLiteral("root"))).isDir());
 
@@ -3388,6 +5846,74 @@ private Q_SLOTS:
         vacant.replace_destination = true;
         QVERIFY(engine.transferEntry(vacant));
         QVERIFY(QFileInfo(vacant.destination_path).isFile());
+    }
+
+    void replaceWarnsWhenItsStagedCopyCannotBeRemoved() {
+        // A replace that fails after staging removes the staged copy. When that removal fails
+        // too, the partial copy stays behind at an internal name: the user is told where, as
+        // for a set-aside original, and the transfer's own failure stands unchanged.
+        QTemporaryDir source;
+        QTemporaryDir destination;
+        QVERIFY(source.isValid());
+        QVERIFY(destination.isValid());
+        const QString source_dir = QDir(source.path()).filePath(QStringLiteral("tree"));
+        QVERIFY(QDir().mkpath(source_dir));
+        for (const char* name : {"a.txt", "b.txt"}) {
+            QFile file(QDir(source_dir).filePath(QString::fromLatin1(name)));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QVERIFY(file.write("replacement payload") > 0);
+        }
+        const QString occupied = QDir(destination.path()).filePath(QStringLiteral("tree"));
+        QVERIFY(QDir().mkpath(occupied));
+
+        // Once the first file has landed in the staged copy, hold it open (Qt shares read and
+        // write, not delete): the staged tree can then be neither moved into place nor removed.
+        QFile held;
+        QString staged_name;
+        sak::FileManagementTransferObserver observer;
+        observer.on_bytes = [&](qint64 /*delta*/) {
+            const QStringList staged = QDir(destination.path())
+                                           .entryList(QStringList{QStringLiteral(".sak-stage-*")},
+                                                      QDir::Dirs | QDir::Hidden);
+            if (held.isOpen() || staged.size() != 1) {
+                return;
+            }
+            const QDir staged_dir(QDir(destination.path()).filePath(staged.first()));
+            for (const QString& name : {QStringLiteral("a.txt"), QStringLiteral("b.txt")}) {
+                if (QFileInfo::exists(staged_dir.filePath(name))) {  // committed, not a temp
+                    held.setFileName(staged_dir.filePath(name));
+                    staged_name = staged.first();
+                    QVERIFY(held.open(QIODevice::ReadOnly));
+                    return;
+                }
+            }
+        };
+        sak::FileExplorerTransferEngine engine(
+            sak::FileManagementFileSystemBridge::localTarget(source.path()),
+            sak::FileManagementFileSystemBridge::localTarget(destination.path()),
+            0);
+        sak::FileExplorerTransferItem item;
+        item.source_path = source_dir;
+        item.destination_path = occupied;
+        item.directory = true;
+        item.replace_destination = true;
+        const bool transferred = engine.transferEntry(item, observer);
+        QVERIFY(held.isOpen());
+
+        QVERIFY(!transferred);
+        QCOMPARE(engine.blockers(),
+                 (QStringList{QStringLiteral("Could not move the replacement into place for tree; "
+                                             "the original was left intact.")}));
+        QCOMPARE(engine.warnings().size(), 1);
+        const QString& warning = engine.warnings().first();
+        QVERIFY2(warning.startsWith(
+                     QStringLiteral("The partial copy staged for tree could not be removed")),
+                 qPrintable(warning));
+        QVERIFY2(warning.contains(staged_name), qPrintable(warning));
+        QVERIFY(QFileInfo(occupied).isDir());         // the original, empty, is back in place
+        QVERIFY(QDir(occupied).isEmpty());
+        QVERIFY(QFileInfo::exists(held.fileName()));  // the warning tells the truth
+        held.close();
     }
 
     void replaceCopyFailurePreservesOriginalDestination() {
@@ -4642,6 +7168,122 @@ private Q_SLOTS:
         QVERIFY(view->columnWidth(Model::NameColumn) >= 160);
     }
 
+    // Dual pane: every pane's details view saves and restores the one layout. A column the
+    // technician hides in one pane stays hidden in the other, which had dropped it for room, once
+    // that pane is shown again and has room; it came back on that pane's next refit (2026-12-02).
+    void aColumnHiddenInOnePaneStaysHiddenInTheOther() {
+        QCoreApplication::setOrganizationName(QStringLiteral("SAKUtilityTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("FileExplorerPanelTests"));
+        clearDetailsViewSettings();
+        const auto cleanup = qScopeGuard(&clearDetailsViewSettings);
+        using Model = sak::FileExplorerItemModel;
+        Model source;
+        source.setEntries({testEntry(QStringLiteral("Docs"), true),
+                           testEntry(QStringLiteral("note.txt"), false)});
+        sak::FileExplorerSortFilterModel proxy;
+        proxy.setSourceModel(&source);
+
+        // Pane B, narrow: Tags drops for room.
+        QWidget host_b;
+        host_b.resize(1200, 500);
+        auto* pane_b = new sak::FileExplorerDetailsView(&host_b);
+        pane_b->setModel(&proxy);
+        pane_b->setGeometry(0, 0, 320, 400);
+        host_b.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host_b));
+        QCoreApplication::processEvents();
+        QVERIFY(pane_b->columnsDroppedForRoom().contains(Model::TagsColumn));
+        pane_b->saveColumnState();
+
+        // Pane A, wide, restores that layout: the columns pane B dropped for room show again.
+        // Then the technician hides Tags through pane A's header column menu.
+        QWidget host_a;
+        host_a.resize(1200, 500);
+        auto* pane_a = new sak::FileExplorerDetailsView(&host_a);
+        pane_a->setModel(&proxy);
+        pane_a->setGeometry(0, 0, 1000, 400);
+        host_a.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host_a));
+        QCoreApplication::processEvents();
+        QVERIFY2(!pane_a->isColumnHidden(Model::TagsColumn) &&
+                     !pane_a->isColumnHidden(Model::ModifiedColumn),
+                 "a column in the saved dropped-for-room list did not show again on restore");
+        QVERIFY2(untickHeaderMenuEntry(pane_a->horizontalHeader(), QStringLiteral("Tags")),
+                 "Tags was not a ticked entry of pane A's column menu");
+        QVERIFY(pane_a->isColumnHidden(Model::TagsColumn));
+
+        // Pane B is shown again, as a tab or dual-pane switch shows it, and then has room: the
+        // columns it dropped for room come back, and Tags, hidden by the technician, does not.
+        host_b.hide();
+        host_b.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host_b));
+        QCoreApplication::processEvents();
+        pane_b->resize(1000, 400);
+        QCoreApplication::processEvents();
+        QVERIFY2(pane_b->isColumnHidden(Model::TagsColumn), "Tags came back in pane B");
+        QVERIFY2(!pane_b->isColumnHidden(Model::ModifiedColumn),
+                 "pane B did not show a column it had dropped for room once it had room");
+
+        // Pane A, shown again, restores the layout pane B saved last.
+        host_a.hide();
+        host_a.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host_a));
+        QCoreApplication::processEvents();
+        QVERIFY2(pane_a->isColumnHidden(Model::TagsColumn), "Tags came back in pane A");
+    }
+
+    // With a saved layout, as the product nearly always has one: a view resized narrow before its
+    // first show drops columns for room before its show restores that layout, and takes them back
+    // once it has room again, while a column the saved layout hides stays hidden.
+    void narrowViewWithASavedLayoutDropsColumnsAndTakesThemBack() {
+        QCoreApplication::setOrganizationName(QStringLiteral("SAKUtilityTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("FileExplorerPanelTests"));
+        clearDetailsViewSettings();
+        const auto cleanup = qScopeGuard(&clearDetailsViewSettings);
+        using Model = sak::FileExplorerItemModel;
+        Model source;
+        source.setEntries({testEntry(QStringLiteral("Docs"), true),
+                           testEntry(QStringLiteral("note.txt"), false)});
+        sak::FileExplorerSortFilterModel proxy;
+        proxy.setSourceModel(&source);
+        {
+            // The saved layout: the default columns shown, none dropped, the opt-in ones hidden.
+            sak::FileExplorerDetailsView wide;
+            wide.setModel(&proxy);
+            wide.resize(1000, 400);
+            wide.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&wide));
+            QCoreApplication::processEvents();
+            QVERIFY(wide.columnsDroppedForRoom().isEmpty());
+            QVERIFY(wide.isColumnHidden(Model::CreatedColumn));
+            wide.saveColumnState();
+        }
+
+        sak::FileExplorerDetailsView view;
+        view.setModel(&proxy);
+        view.resize(320, 400);  // before its first show
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QCoreApplication::processEvents();
+        const QSet<int> dropped = view.columnsDroppedForRoom();
+        QVERIFY2(dropped.contains(Model::TagsColumn), "a narrow view dropped nothing for room");
+        for (const int column : dropped) {
+            QVERIFY2(view.isColumnHidden(column), qPrintable(QString::number(column)));
+        }
+
+        view.resize(1000, 400);
+        QCoreApplication::processEvents();
+        for (const int column : dropped) {
+            QVERIFY2(
+                !view.isColumnHidden(column),
+                qPrintable(
+                    QStringLiteral("column %1 dropped for room did not come back").arg(column)));
+        }
+        QVERIFY(view.columnsDroppedForRoom().isEmpty());
+        QVERIFY2(view.isColumnHidden(Model::CreatedColumn),
+                 "a column the saved layout hides came back with the room");
+    }
+
     void doubleClickDirectoryOpensFolderWhenAvailable() {
         const QDir root(deterministicLocalRoot().path());
         QVERIFY(root.mkpath(QStringLiteral("double-click-target")));
@@ -5018,7 +7660,7 @@ private Q_SLOTS:
                   const QMimeData* mime,
                   Qt::KeyboardModifiers modifiers) {
         QDragEnterEvent enter(
-            pos, Qt::CopyAction | Qt::MoveAction, mime, Qt::LeftButton, modifiers);
+            dragEventPos(pos), Qt::CopyAction | Qt::MoveAction, mime, Qt::LeftButton, modifiers);
         QApplication::sendEvent(view->viewport(), &enter);
         QDropEvent drop(pos, Qt::CopyAction | Qt::MoveAction, mime, Qt::LeftButton, modifiers);
         QApplication::sendEvent(view->viewport(), &drop);
@@ -5331,6 +7973,40 @@ private Q_SLOTS:
         QVERIFY(table->columnWidth(sak::FileExplorerItemModel::NameColumn) != 555);
     }
 
+    // Owner (2026-11-20): the header's column chooser is a multi-select menu
+    // (sak::MultiSelectMenu): its entries are check boxes and a tick leaves it open.
+    void theColumnChooserStaysOpenWhileTicked() {
+        sak::FileManagementExplorerPanel panel;
+        panel.resize(1100, 700);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* table = child<QTableView>(&panel, "fileExplorerTable");
+        QVERIFY(table);
+        bool multi_select = false;
+        bool open_after_tick = false;
+        QTimer::singleShot(0, [&multi_select, &open_after_tick]() {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (menu == nullptr) {
+                return;
+            }
+            multi_select = menu->property(sak::kMultiSelectMenuProperty).toBool();
+            QAction* first = menu->actions().value(0);
+            if (first != nullptr && first->isCheckable()) {
+                QTest::mouseClick(menu, Qt::LeftButton, {}, menu->actionGeometry(first).center());
+                open_after_tick = menu->isVisible();
+                QTest::mouseClick(menu, Qt::LeftButton, {}, menu->actionGeometry(first).center());
+            }
+            menu->close();
+        });
+        QWidget* header = table->horizontalHeader()->viewport();
+        const QPoint point = header->rect().center();
+        QContextMenuEvent event(QContextMenuEvent::Mouse, point, header->mapToGlobal(point));
+        QApplication::sendEvent(header, &event);
+        QApplication::processEvents();
+        QVERIFY2(multi_select, "the column chooser is not a multi-select menu");
+        QVERIFY2(open_after_tick, "a tick closed the column chooser");
+    }
+
     void filterHeaderTogglesAndFiltersListing() {
         sak::FileManagementExplorerPanel panel;
         panel.resize(1100, 700);
@@ -5473,6 +8149,106 @@ private Q_SLOTS:
         QCOMPARE(tabs->count(), 1);
     }
 
+    // The owner (2026-11-19): a tab's close X sat against the tab's right edge and was barely
+    // visible on the dark theme. Its ink now sits as far from the tab's right edge as the tab's
+    // text is from its left edge, on a selected, an unselected and a hovered tab, and it reads at
+    // kTabGlyphContrastFloor or better on each in both themes.
+    void explorerTabCloseXIsInsetAsTheTextAndVisible() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            sak::FileManagementExplorerPanel panel;
+            panel.resize(1200, 760);
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            auto* tabs = child<QTabBar>(&panel, "fileExplorerTabBar");
+            auto* new_tab = child<QPushButton>(&panel, "fileExplorerNewTabButton");
+            QVERIFY(tabs && new_tab);
+            new_tab->click();
+            new_tab->click();
+            QApplication::processEvents();
+            QCOMPARE(tabs->count(), 3);
+            tabs->setCurrentIndex(1);
+            // Tab 2 is hovered, tab 0 is neither selected nor hovered. QTabBar takes its hovered
+            // tab from hover events, which a synthetic mouse move does not produce offscreen.
+            const QPointF over = tabs->tabRect(2).center();
+            QHoverEvent enter(QEvent::HoverEnter, over, tabs->mapToGlobal(over), QPointF(-1, -1));
+            QApplication::sendEvent(tabs, &enter);
+            QHoverEvent hover(QEvent::HoverMove, over, tabs->mapToGlobal(over), over);
+            QApplication::sendEvent(tabs, &hover);
+            QApplication::processEvents();
+
+            const QImage bar = grabInWindow(*tabs);
+            if (const QString shots = qEnvironmentVariable("SAK_THEME_SCREENSHOT_DIR");
+                !shots.isEmpty()) {
+                bar.save(
+                    QDir(shots).filePath(QStringLiteral("tab-bar-%1.png").arg(themeName(mode))));
+            }
+            std::array<QColor, 3> backgrounds{};
+            for (int i = 0; i < tabs->count(); ++i) {
+                const QString which =
+                    QStringLiteral("%1 theme, tab %2").arg(themeName(mode)).arg(i);
+                auto* close = qobject_cast<QToolButton*>(tabs->tabButton(i, QTabBar::RightSide));
+                QVERIFY2(close, qPrintable(which + ": no close button"));
+                QCOMPARE(close->objectName(), QStringLiteral("fileExplorerTabCloseButton"));
+                QVERIFY(!close->accessibleName().isEmpty());
+                const TabInk ink = measureTabInk(bar, *tabs, i, *close);
+                backgrounds.at(static_cast<size_t>(i)) = ink.background;
+                QVERIFY2(ink.text_first >= 0 && ink.x_last >= 0,
+                         qPrintable(which + ": no text or no X found"));
+                QVERIFY2(std::abs(ink.start_gap - ink.end_gap) <= 1.0,
+                         qPrintable(QStringLiteral("%1: text %2 px from the start edge, X %3 px "
+                                                   "from the end edge")
+                                        .arg(which)
+                                        .arg(ink.start_gap)
+                                        .arg(ink.end_gap)));
+                QVERIFY2(ink.x_contrast >= kTabGlyphContrastFloor,
+                         qPrintable(QStringLiteral("%1: X contrast %2:1")
+                                        .arg(which)
+                                        .arg(ink.x_contrast, 0, 'f', 2)));
+            }
+            // The hovered tab really was drawn hovered: it is not the plain tab's colour.
+            QVERIFY2(backgrounds.at(2) != backgrounds.at(0),
+                     "tab 2 did not take the hover background");
+        }
+    }
+
+    // The owner (2026-11-19): the "+" floated above the tab line, and the tab-actions button
+    // showed only a chevron in its corner. The row is one strip: both buttons a tab's height on
+    // the tabs' centre line, the "+" square right after the last tab, each the same gap from the
+    // tabs as two tabs are from each other, with a visible "+" and a visible icon and chevron.
+    void explorerTabRowIsOneStrip() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        for (const auto mode : {sak::ui::AppThemeMode::Light, sak::ui::AppThemeMode::Dark}) {
+            sak::ui::applyWindows11Theme(*qApp, mode);
+            sak::FileManagementExplorerPanel panel;
+            panel.resize(1200, 760);
+            panel.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&panel));
+            auto* tabs = child<QTabBar>(&panel, "fileExplorerTabBar");
+            auto* new_tab = child<QPushButton>(&panel, "fileExplorerNewTabButton");
+            auto* actions = child<QToolButton>(&panel, "fileExplorerTabActionsButton");
+            QVERIFY(tabs && new_tab && actions);
+            QCOMPARE(sak::ui::buttonLabelKind(actions), sak::ui::ButtonLabelKind::IconAndChevron);
+            for (const int count : {1, 3}) {
+                while (tabs->count() < count) {
+                    new_tab->click();
+                }
+                QApplication::processEvents();
+                const QString which =
+                    QStringLiteral("%1 theme, %2 tab(s)").arg(themeName(mode)).arg(count);
+                const QStringList wrong = tabRowGeometryProblems(*tabs, *new_tab, *actions) +
+                                          plusGlyphProblems(*new_tab) +
+                                          tabActionsGlyphProblems(*actions);
+                QVERIFY2(wrong.isEmpty(),
+                         qPrintable(which + QStringLiteral(":\n  ") +
+                                    wrong.join(QStringLiteral("\n  "))));
+            }
+        }
+    }
+
     void dualPaneToggleAddsSecondPane() {
         sak::FileManagementExplorerPanel panel;
         panel.resize(1200, 760);
@@ -5590,17 +8366,73 @@ private Q_SLOTS:
         // Review 3: the dual-pane status named the other pane "Left: C:/SAK-Samples/Docs".
         const QString expected_left = QStringLiteral("Left: ") +
                                       QDir::toNativeSeparators(QDir::cleanPath(dir.path()));
-        bool named = false;
-        QStringList seen;
-        for (const auto* label : panel.findChildren<QLabel*>()) {
-            if (label->text().contains(QStringLiteral("Active pane:"))) {
-                seen.append(label->text());
-                named = named || label->text().contains(expected_left, Qt::CaseInsensitive);
-            }
-        }
-        QVERIFY2(named,
-                 qPrintable(seen.join(QLatin1Char('|')) + QStringLiteral(" / ") + expected_left));
+        QTRY_VERIFY2(chromePrimary(panel).contains(QStringLiteral("Active pane:")) &&
+                         chromePrimary(panel).contains(expected_left, Qt::CaseInsensitive),
+                     qPrintable(chromePrimary(panel) + QStringLiteral(" / ") + expected_left));
         captureBaseline(&panel, QStringLiteral("dual-pane"));
+    }
+
+    // Clicks empty space below @p pane's rows, which activates the pane without selecting.
+    static void pressEmptySpace(const sak::FileExplorerPane* pane) {
+        auto* view = pane->tableView();
+        const QPoint empty_space(view->viewport()->rect().center().x(),
+                                 view->viewport()->rect().bottom() - 4);
+        QVERIFY(!view->indexAt(empty_space).isValid());
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, empty_space);
+        QApplication::processEvents();
+    }
+
+    // The owner: the status bar shows the ACTIVE pane's count, selection, provider and access,
+    // and swaps when the other pane is focused, and back.
+    void focusingTheOtherPaneSwapsTheStatusBar() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.path());
+        QVERIFY(root.mkpath(QStringLiteral("sub")));
+        for (const QString& relative :
+             {QStringLiteral("top.txt"), QStringLiteral("sub/inner.txt")}) {
+            QFile file(root.filePath(relative));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QVERIFY(file.write("dual-pane fixture") > 0);
+        }
+        DeterministicExplorerPanel panel;
+        panel.resize(1280, 800);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        sak::FileExplorerPane* pane_a = nullptr;
+        QVERIFY2(openDualPaneFixture(panel, dir.path(), &pane_a),
+                 "Injected local target could not open the dual-pane fixture.");
+        QTRY_COMPARE(panel.findChildren<sak::FileExplorerPane*>().size(), 2);
+        auto* pane_b = otherPane(panel, pane_a);
+        QVERIFY(pane_b);
+        QTRY_VERIFY(paneEntryNames(pane_b).contains(QStringLiteral("inner.txt")));
+
+        // Pane B (sub/, one item) is active.
+        const QString items = QStringLiteral("items");
+        const QString selected = QStringLiteral("selected");
+        QTRY_COMPARE(chromeSecondary(panel, items), QStringLiteral("1 item"));
+        QTRY_VERIFY2(chromePrimary(panel).contains(QStringLiteral("Active pane: Right")),
+                     qPrintable(chromePrimary(panel)));
+        QVERIFY(selectRowStable(pane_b->tableView(), QStringLiteral("inner.txt")));
+        QTRY_VERIFY2(chromeSecondary(panel, selected).startsWith(QStringLiteral("1 item selected")),
+                     qPrintable(chromeSecondary(panel, selected)));
+
+        // Focusing pane A (the parent, two items) swaps every value to pane A's.
+        pressEmptySpace(pane_a);
+        QTRY_COMPARE(chromeSecondary(panel, items), QStringLiteral("2 items"));
+        QTRY_VERIFY2(chromePrimary(panel).contains(QStringLiteral("Active pane: Left")),
+                     qPrintable(chromePrimary(panel)));
+        QTRY_VERIFY2(chromeSecondary(panel, selected).isEmpty(),
+                     qPrintable(chromeSecondary(panel, selected)));
+        // Pane B keeps its own status while it is not shown.
+        QVERIFY2(pane_b->statusText().startsWith(QStringLiteral("Test local target | ")),
+                 qPrintable(pane_b->statusText()));
+
+        // And back.
+        pressEmptySpace(pane_b);
+        QTRY_COMPARE(chromeSecondary(panel, items), QStringLiteral("1 item"));
+        QTRY_VERIFY2(chromePrimary(panel).contains(QStringLiteral("Active pane: Right")),
+                     qPrintable(chromePrimary(panel)));
     }
 
     void commandsActOnTheActivePaneOnly() {
@@ -5679,16 +8511,11 @@ private Q_SLOTS:
         QTRY_COMPARE(pathEdit->text(), root.path());
         QTRY_COMPARE(pane_b->sharedSelectionModel()->selectedRows().size(), 0);
         // Review 4 (Y6): both footers said "Active pane: ...", and the one left behind was
-        // stale. Only the active pane's footer says it.
-        QStringList active_lines;
-        for (const auto* footer : panel.findChildren<QLabel*>()) {
-            if (footer->text().contains(QStringLiteral("Active pane:"))) {
-                active_lines.append(footer->text());
-            }
-        }
-        QVERIFY2(active_lines.size() == 1, qPrintable(active_lines.join(QStringLiteral(" | "))));
-        QVERIFY2(active_lines.constFirst().contains(QStringLiteral("Active pane: Left")),
-                 qPrintable(active_lines.constFirst()));
+        // stale. The status bar names the active pane; the pane left behind keeps no such line.
+        QTRY_VERIFY2(chromePrimary(panel).contains(QStringLiteral("Active pane: Left")),
+                     qPrintable(chromePrimary(panel)));
+        QVERIFY2(!pane_b->statusText().contains(QStringLiteral("Active pane:")),
+                 qPrintable(pane_b->statusText()));
 
         // Pane A is now the active pane: the same command lands under the parent.
         QString second_label;
@@ -6662,7 +9489,8 @@ private Q_SLOTS:
         // R5 p9_filemgmt-10: completedItems() promises "landed whole", but an ordinary
         // (non-move) copy was appended to it on transferEntry's plain ok, even when the
         // walk silently dropped entries at the depth bound. Such a copy must now be
-        // reported as a failed item with a blocker instead.
+        // reported as a failed item with a blocker instead. Since lane CAPFIX the walk
+        // itself fails at the depth guard, naming the folder it stopped at.
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QDir root(dir.path());
@@ -6696,11 +9524,18 @@ private Q_SLOTS:
         // Both path arguments, in order: the joined-substring probe hides a mis-pairing of
         // source and destination -- the classic bug in a two-.arg() message -- and hides the
         // list size, so extra blockers from the depth cap would go unnoticed.
+        constexpr int kStoppedDepth = 33;  // one past the walk's 32-folder depth guard
+        QString stopped = root.filePath(QStringLiteral("tree"));
+        for (int level = 0; level < kStoppedDepth; ++level) {
+            stopped += QStringLiteral("/d");
+        }
         QCOMPARE(worker.blockers(),
-                 (QStringList{QStringLiteral("%1 did not copy whole; the partial copy at %2 is "
-                                             "not reported as a completed item.")
-                                  .arg(root.filePath(QStringLiteral("tree")),
-                                       root.filePath(QStringLiteral("dest/tree")))}));
+                 (QStringList{
+                     QStringLiteral("Folder import stopped at %1: it lies more than 32 folders "
+                                    "below the folder being copied, so its contents (1 item) were "
+                                    "not copied. Nothing more was copied after it, and the import "
+                                    "is marked failed because it is incomplete.")
+                         .arg(stopped)}));
         // The source is untouched (this is a copy, not a move).
         QVERIFY(QFileInfo(root.filePath(QStringLiteral("tree"))).isDir());
     }
@@ -7217,6 +10052,39 @@ private Q_SLOTS:
         QVERIFY(!cancelled.complete);
     }
 };
+
+// The Properties dialog's destructor joined its size and hash calculations on the GUI thread
+// without bound. Their tasks hold only copies and a shared cancel flag, so closing no longer waits.
+void FileManagementExplorerPanelTests::propertiesCloseDoesNotWaitForItsCalculation() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kSettleTimeoutMs = 10'000;
+    auto may_return = std::make_shared<std::atomic<bool>>(false);
+    auto entered = std::make_shared<std::atomic<bool>>(false);
+    auto returned = std::make_shared<std::atomic<bool>>(false);
+    sak::FileManagementEntry folder;
+    folder.name = QStringLiteral("folder");
+    folder.path = deterministicLocalRoot().path();
+    folder.directory = true;
+    auto dialog = std::make_unique<sak::FileExplorerPropertiesDialog>(
+        localTarget(deterministicLocalRoot().path(), QStringLiteral("Properties target")),
+        QVector<sak::FileManagementEntry>{folder});
+    // Stands for a size walk stuck in one slow folder, where it cannot see its cancel flag.
+    dialog->m_size_watcher.setFuture(QtConcurrent::run([may_return, entered, returned]() {
+        entered->store(true);
+        QElapsedTimer safety;
+        safety.start();
+        while (!may_return->load() && safety.elapsed() < kSafetyMs) {
+            QThread::msleep(5);
+        }
+        returned->store(true);
+        return sak::TreeSizeResult{};
+    }));
+    QTRY_VERIFY_WITH_TIMEOUT(entered->load(), kSettleTimeoutMs);
+    dialog.reset();
+    QVERIFY2(!returned->load(), "closing Properties waited for its calculation");
+    may_return->store(true);
+    QThreadPool::globalInstance()->waitForDone(kSettleTimeoutMs);
+}
 
 QTEST_MAIN(FileManagementExplorerPanelTests)
 #include "test_file_management_explorer_panel.moc"

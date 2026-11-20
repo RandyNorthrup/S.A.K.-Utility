@@ -49,7 +49,7 @@ inline constexpr int kApfsKekBytes = 32;           ///< 256-bit KEK / derived ke
 [[nodiscard]] QByteArray pbkdf2Sha256(const QByteArray& password,
                                       const QByteArray& salt,
                                       uint64_t iterations,
-                                      int keyLength);
+                                      int key_length);
 
 /// @brief AES-ECB encrypt one 16-byte block under @p key (AES-128/192/256).
 /// Exposed as a building block (RFC 3394 / XTS reference checks); empty on failure.
@@ -57,38 +57,38 @@ inline constexpr int kApfsKekBytes = 32;           ///< 256-bit KEK / derived ke
 
 /// @brief RFC 3394 AES key wrap of @p plaintextKey under 256-bit @p kek.
 /// @return wrapped key (plaintextKey.size() + 8 bytes), or empty on failure.
-[[nodiscard]] QByteArray aesKeyWrap(const QByteArray& kek, const QByteArray& plaintextKey);
+[[nodiscard]] QByteArray aesKeyWrap(const QByteArray& kek, const QByteArray& plaintext_key);
 
 /// @brief RFC 3394 AES key unwrap of @p wrappedKey under 256-bit @p kek.
 /// @return unwrapped key, or nullopt if the integrity check (A6A6...) fails.
 [[nodiscard]] std::optional<QByteArray> aesKeyUnwrap(const QByteArray& kek,
-                                                     const QByteArray& wrappedKey);
+                                                     const QByteArray& wrapped_key);
 
 /// @brief AES-XTS encrypt @p data in place-style; tweak base = @p firstDataUnit.
 /// @param xtsKey 32-byte XTS-128 key (key1 || key2).
 /// @param firstDataUnit data-unit number of the first @p unitBytes-sized unit.
 /// @param data length must be a multiple of @p unitBytes.
 /// @return ciphertext, or empty on failure.
-[[nodiscard]] QByteArray xtsEncrypt(const QByteArray& xtsKey,
-                                    uint64_t firstDataUnit,
+[[nodiscard]] QByteArray xtsEncrypt(const QByteArray& xts_key,
+                                    uint64_t first_data_unit,
                                     const QByteArray& data,
-                                    int unitBytes = kApfsCryptoUnitBytes);
+                                    int unit_bytes = kApfsCryptoUnitBytes);
 
 /// @brief AES-XTS decrypt; mirror of xtsEncrypt.
-[[nodiscard]] QByteArray xtsDecrypt(const QByteArray& xtsKey,
-                                    uint64_t firstDataUnit,
+[[nodiscard]] QByteArray xtsDecrypt(const QByteArray& xts_key,
+                                    uint64_t first_data_unit,
                                     const QByteArray& data,
-                                    int unitBytes = kApfsCryptoUnitBytes);
+                                    int unit_bytes = kApfsCryptoUnitBytes);
 
 /// @brief Encrypt one 4096-byte APFS metadata/data block at physical @p blockAddr
 /// with the volume encryption key (tweak base = blockAddr * 8).
 [[nodiscard]] QByteArray xtsEncryptBlock(const QByteArray& vek,
                                          uint64_t blockAddr,
-                                         const QByteArray& plaintextBlock);
+                                         const QByteArray& plaintext_block);
 
 /// @brief Decrypt one 4096-byte APFS block (mirror of xtsEncryptBlock).
 [[nodiscard]] QByteArray xtsDecryptBlock(const QByteArray& vek,
                                          uint64_t blockAddr,
-                                         const QByteArray& ciphertextBlock);
+                                         const QByteArray& ciphertext_block);
 
 }  // namespace sak::apfs_crypto

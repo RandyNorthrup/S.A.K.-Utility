@@ -59,7 +59,7 @@ constexpr int kMaxDependencyDepth = 10;
 /// side. 200 packages of metadata is a few dozen KiB, so 8 MiB is generous while
 /// still bounding a hostile/corrupt manifest before it is read wholesale into
 /// memory (parity with the build side's 32 MiB feed-read cap).
-constexpr long long kMaxManifestBytes = 8LL * 1024 * 1024;
+constexpr std::int64_t kMaxManifestBytes = 8LL * 1024 * 1024;
 
 // ============================================================================
 // Checksums

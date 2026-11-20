@@ -52,7 +52,7 @@ public:
         return "Reset TCP/IP, DNS, Winsock and Windows Firewall rules, and restart network "
                "adapters";
     }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::Maintenance; }
     bool requiresAdmin() const override { return true; }
 

@@ -27,7 +27,7 @@ enum JobColumn {
     ColStatus,
     ColDuration,
     ColError,
-    ColCount
+    ColCount,
 };
 }  // namespace
 

@@ -5,8 +5,10 @@
 /// @brief Unit tests for DiagnosticController suite state machine, skip guard, and error handling
 
 #include "sak/diagnostic_controller.h"
+#include "sak/hardware_inventory_scanner.h"
 #include "sak/process_runner.h"
 #include "sak/thermal_monitor.h"
+#include "sak/thread_custody.h"
 
 #include <QMutex>
 #include <QScopeGuard>
@@ -15,6 +17,8 @@
 #include <QThreadPool>
 #include <QtTest/QtTest>
 
+#include <atomic>
+#include <memory>
 #include <optional>
 
 using namespace sak;
@@ -42,6 +46,9 @@ private Q_SLOTS:
     // B5-16: report format require-output + collision-free names.
     void requestedReportFormats_requiresKnownFormat();
     void uniqueReportBaseName_neverCollides();
+
+    // Item 7: the scan futures are never joined on the GUI thread.
+    void cancelDoesNotWaitForAScanAndTeardownRetainsIt();
 };
 
 void DiagnosticControllerTests::initialState() {
@@ -165,6 +172,10 @@ void DiagnosticControllerTests::aRescanAsksEveryDiskForItsTemperatureAgain() {
     const auto end_scans = qScopeGuard([&] {
         controller.stopThermalMonitoring();
         scans_may_end.release(2);
+        // The stand-ins end before the controller does, so its teardown never hands them to
+        // custody: custody is process-wide, and what a later test counts there must be its own.
+        controller.m_hw_scan_future.waitForFinished();
+        controller.m_smart_analysis_future.waitForFinished();
     });
     controller.m_hw_scan_future = QtConcurrent::run(&stand_in_pool,
                                                     [&scans_may_end] { scans_may_end.acquire(); });
@@ -442,6 +453,61 @@ void DiagnosticControllerTests::aStressRunWithNoSensorSaysSo() {
     const QString warnings = controller.m_report_data.warnings.join(QLatin1Char('\n'));
     QVERIFY2(warnings.contains(QStringLiteral("thermal limit was not enforced")),
              qPrintable(warnings));
+}
+
+// Cancel and teardown joined the scan futures on the GUI thread without bound: a scan stuck in a
+// slow WMI or SMART query froze the window on Cancel and at exit. Cancel now only asks, and
+// teardown hands a running scan, with the scanner it uses, to custody.
+void DiagnosticControllerTests::cancelDoesNotWaitForAScanAndTeardownRetainsIt() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kReapTimeoutMs = 60'000;
+    struct Facts {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> may_return{false};
+        std::atomic<bool> returned{false};
+    };
+    auto facts = std::make_shared<Facts>();
+    // Custody is process-wide and reaps on the event loop: state an earlier teardown left there
+    // may still be in it. Start from an empty custody, so the counts below are this test's alone
+    // whatever the scheduling (2026-11-29: a run that caught two earlier entries waited for a
+    // count they had already left).
+    QTRY_COMPARE_WITH_TIMEOUT(ThreadCustody::retainedCount(), 0, kReapTimeoutMs);
+    auto controller = std::make_unique<DiagnosticController>();
+    QPointer<HardwareInventoryScanner> scanner(controller->m_hardware_scanner.get());
+    // Stands for a scan stuck in a query that does not look at the cancel flag; it holds the
+    // scanner by raw pointer, as runHardwareScan's task does.
+    controller->m_hw_scan_future =
+        QtConcurrent::run([facts, raw = controller->m_hardware_scanner.get()]() {
+            facts->entered.store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!facts->may_return.load() && safety.elapsed() < kSafetyMs) {
+                QThread::msleep(5);
+            }
+            facts->returned.store(true);
+            Q_UNUSED(raw);
+        });
+    // A failed check below returns early: the stand-in still ends, and before the process does.
+    // Left running into process exit, it ended there in a heap-corruption crash, and ctest then
+    // reported no result at all where the check had failed.
+    QFuture<void> scan = controller->m_hw_scan_future;
+    const auto end_scan = qScopeGuard([&facts, &scan] {
+        facts->may_return.store(true);
+        scan.waitForFinished();
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(facts->entered.load(), kReapTimeoutMs);
+    controller->cancelCurrent();
+    QVERIFY2(!facts->returned.load(), "Cancel waited for the scan on the GUI thread");
+
+    const int custody_before = ThreadCustody::retainedCount();
+    controller.reset();
+    QVERIFY2(!facts->returned.load(), "teardown waited for the scan on the GUI thread");
+    QCOMPARE(ThreadCustody::retainedCount(), custody_before + 1);
+    QVERIFY2(!scanner.isNull(), "the scanner was freed underneath its running scan");
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(ThreadCustody::retainedCount(), custody_before, kReapTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(scanner.isNull(), kReapTimeoutMs);
 }
 
 QTEST_MAIN(DiagnosticControllerTests)

@@ -20,6 +20,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 namespace sak {
 
@@ -71,7 +72,7 @@ QString appSignature(const AppScanner::AppInfo& app) {
 // and clear it on any hive/AppX enumeration failure.
 QSet<QString> snapshotMatchingApps(const MigrationJob& job, bool& reliable) {
     QSet<QString> present;
-    AppScanner scanner;
+    const AppScanner scanner;
     bool registry_ok = true;
     for (const auto& app : scanner.scanRegistry(&registry_ok)) {
         if (AppInstallationWorker::nameIndicatesApp(app.name, job.appName)) {
@@ -113,7 +114,7 @@ bool chocoReportedZeroInstalled(const QString& output) {
 // Registry match that is NOT in the pre-install snapshot -- a new name or a
 // changed version -- so a pre-existing install cannot certify the job.
 bool newInstallInRegistry(const MigrationJob& job, const QSet<QString>& preInstallApps) {
-    AppScanner scanner;
+    const AppScanner scanner;
     const auto apps = scanner.scanRegistry();
     const auto new_app = std::find_if(apps.cbegin(), apps.cend(), [&](const auto& app) {
         return AppInstallationWorker::nameIndicatesApp(app.name, job.appName) &&
@@ -161,7 +162,7 @@ bool verifyNewSystemInstall(const MigrationJob& job, const QSet<QString>& preIns
 
 AppInstallationWorker::AppInstallationWorker(std::shared_ptr<ChocolateyManager> chocoManager,
                                              QObject* parent)
-    : QObject(parent), m_chocoManager(chocoManager) {
+    : QObject(parent), m_chocoManager(std::move(chocoManager)) {
     // Register custom types for cross-thread signal delivery
     qRegisterMetaType<sak::MigrationJob>("sak::MigrationJob");
     qRegisterMetaType<sak::MigrationStatus>("sak::MigrationStatus");
@@ -251,7 +252,7 @@ int AppInstallationWorker::startMigration(std::shared_ptr<MigrationReport> repor
         totalJobs = static_cast<int>(m_jobs.size());
 
         // Launch background processing (will wait for mutex release)
-        m_processFuture = QtConcurrent::run([this]() { processQueue(); });
+        m_processFuture = QtConcurrent::run([this] { processQueue(); });
     }
     // Mutex released - safe to emit (handlers may call getStats())
     for (const auto& item : skipped) {
@@ -435,7 +436,7 @@ QVector<MigrationJob> AppInstallationWorker::getJobs() const {
 
 void AppInstallationWorker::processQueue() {
     while (true) {
-        auto action = checkQueueState();
+        const auto action = checkQueueState();
         if (action == QueueAction::Finish) {
             return;
         }
@@ -509,7 +510,7 @@ void AppInstallationWorker::handleJobResult(int jobIndex, MigrationJob& job, boo
     locker.unlock();
     QThread::msleep(delay_ms);
 
-    const QMutexLocker retryLocker(&m_mutex);
+    const QMutexLocker retry_locker(&m_mutex);
     // A cancel() may have landed during the backoff sleep and already drained the
     // queue; do not resurrect a job onto a cancelled run.
     if (m_cancelled) {
@@ -588,7 +589,7 @@ bool AppInstallationWorker::installPackage(int jobIndex, MigrationJob& job) {
     bool snapshot_reliable = true;
     const QSet<QString> pre_install_apps = snapshotMatchingApps(job, snapshot_reliable);
 
-    auto result = m_chocoManager->installPackage(makeInstallConfig(job));
+    const auto result = m_chocoManager->installPackage(makeInstallConfig(job));
     bool success = result.success;
     bool verification_failed = false;
 
@@ -688,7 +689,7 @@ bool AppInstallationWorker::isNewerVersionInstalled(const MigrationJob& job,
         return false;
     }
 
-    AppScanner scanner;
+    const AppScanner scanner;
     const auto registry_apps = scanner.scanRegistry();
     const auto newer_registry_app =
         std::find_if(registry_apps.cbegin(), registry_apps.cend(), [&](const auto& app) {

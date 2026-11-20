@@ -68,7 +68,7 @@ constexpr unsigned int kThreadRejectMultiplier = 4;
 // this answers the different question "does any COMPONENT of this path name a device", and it
 // operates on std::string_view rather than QString. Keeping the pattern here is a deliberate
 // design decision, not an un-migrated copy -- but if the device list ever changes, BOTH must move.
-constexpr auto kWindowsDeviceNamePattern = "(^|[/\\\\])(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\.|$)";
+constexpr auto kWindowsDeviceNamePattern = R"((^|[/\\])(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$))";
 
 bool isContinuationByte(unsigned char byte) noexcept {
     return (byte & kContinuationMask) == kContinuationTag;
@@ -506,12 +506,12 @@ validation_result input_validator::validatePathWithinBase(const std::filesystem:
     try {
         // Canonicalize both paths
         std::error_code ec;
-        auto canonical_path = std::filesystem::weakly_canonical(path, ec);
+        const auto canonical_path = std::filesystem::weakly_canonical(path, ec);
         if (ec) {
             return failure(error_code::invalid_path, "Cannot canonicalize path");
         }
 
-        auto canonical_base = std::filesystem::weakly_canonical(base_dir, ec);
+        const auto canonical_base = std::filesystem::weakly_canonical(base_dir, ec);
         if (ec) {
             return failure(error_code::invalid_path, "Cannot canonicalize base directory");
         }
@@ -723,7 +723,7 @@ validation_result input_validator::validate_disk_space(const std::filesystem::pa
 
     try {
         std::error_code ec;
-        auto space_info = std::filesystem::space(path, ec);
+        const auto space_info = std::filesystem::space(path, ec);
 
         if (ec) {
             return failure(error_code::filesystem_error, "Cannot determine available disk space");
@@ -806,9 +806,11 @@ validation_result input_validator::success() noexcept {
 }
 
 validation_result input_validator::failure(error_code err, std::string_view message) {
-    return validation_result{.is_valid = false,
-                             .error = err,
-                             .error_message = std::string(message)};
+    return validation_result{
+        .is_valid = false,
+        .error = err,
+        .error_message = std::string(message),
+    };
 }
 
 // ============================================

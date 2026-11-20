@@ -1,0 +1,1610 @@
+{
+ "billed": false,
+ "capturedAt": "2026-11-19",
+ "provider": "openrouter",
+ "request": {
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "<redacted>"
+  },
+  "method": "GET",
+  "url": "https://openrouter.ai/api/v1/models"
+ },
+ "response": {
+  "body": {
+   "data": [
+    {
+     "architecture": {
+      "input_modalities": [
+       "audio",
+       "file",
+       "image",
+       "text",
+       "video"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file+audio+video->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "Gemini"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": null,
+       "decision_index": null,
+       "economics_index": 61.9,
+       "engineering_index": 66.8,
+       "finance_and_accounting_index": 65.1,
+       "healthcare_and_medical_index": 59.9,
+       "intelligence_index": 61.4,
+       "legal_index": 63.8,
+       "multilingual_index": null,
+       "openness_index": null,
+       "strategy_and_ops_index": 63.8
+      },
+      "design_arena": []
+     },
+     "canonical_slug": "google/gemini-4-neon-20261118",
+     "context_length": 1048576,
+     "created": 1795006977,
+     "default_parameters": {},
+     "description": "Gemini 4 Neon is a fast, mid-priced model in the Gemini 4 family from Google, built for coding and agentic work. It is suited for repository and terminal coding, web...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "google/gemini-4-neon",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/google/gemini-4-neon-20261118/endpoints"
+     },
+     "name": "Google: Gemini 4 Neon",
+     "per_request_limits": null,
+     "pricing": {
+      "audio": "0.000003",
+      "completion": "0.000015",
+      "image": "0.000003",
+      "input_audio_cache": "0.00000015",
+      "input_cache_read": "0.00000015",
+      "input_cache_write": "0.0000000833333333333333",
+      "internal_reasoning": "0.000015",
+      "prompt": "0.000003",
+      "web_search": "0.014"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "mandatory": true,
+      "supported_efforts": [
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "stop",
+      "structured_outputs",
+      "temperature",
+      "tool_choice",
+      "tools",
+      "top_p"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1048576,
+      "is_moderated": false,
+      "max_completion_tokens": 943718
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "audio",
+       "file",
+       "image",
+       "text",
+       "video"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file+audio+video->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "Gemini"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": null,
+       "decision_index": null,
+       "economics_index": 61.9,
+       "engineering_index": 66.8,
+       "finance_and_accounting_index": 65.1,
+       "healthcare_and_medical_index": 59.9,
+       "intelligence_index": 61.4,
+       "legal_index": 63.8,
+       "multilingual_index": null,
+       "openness_index": null,
+       "strategy_and_ops_index": 63.8
+      },
+      "design_arena": []
+     },
+     "canonical_slug": "google/gemini-4-neon-20261118",
+     "context_length": 1048576,
+     "created": 1795006977,
+     "default_parameters": {},
+     "description": "Gemini 4 Neon is a fast, mid-priced model in the Gemini 4 family from Google, built for coding and agentic work. It is suited for repository and terminal coding, web...",
+     "endpoints": [
+      "/api/v1/batches"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "google/gemini-4-neon:batch",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/google/gemini-4-neon-20261118/endpoints"
+     },
+     "name": "Google: Gemini 4 Neon (batch)",
+     "per_request_limits": null,
+     "pricing": {
+      "audio": "0.0000015",
+      "completion": "0.0000075",
+      "image": "0.0000015",
+      "input_audio_cache": "0.000000075",
+      "input_cache_read": "0.000000075",
+      "input_cache_write": "0.0000000833333333333333",
+      "internal_reasoning": "0.0000075",
+      "prompt": "0.0000015",
+      "web_search": "0.014"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "mandatory": true,
+      "supported_efforts": [
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "stop",
+      "structured_outputs",
+      "temperature",
+      "tool_choice",
+      "tools",
+      "top_p"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1048576,
+      "is_moderated": false,
+      "max_completion_tokens": 943718
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "canonical_slug": "openai/gpt-6.2-astra-pro-20261117",
+     "context_length": 1050000,
+     "created": 1794938432,
+     "default_parameters": {},
+     "description": "GPT-6.2 Astra Pro is the same underlying model as [GPT-6.2 Astra](https://openrouter.ai/openai/gpt-6.2-astra), served with `reasoning.mode` set to `pro` for higher-quality responses on complex tasks. **Cost note:** pro mode spends far more...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "openai/gpt-6.2-astra-pro",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/openai/gpt-6.2-astra-pro-20261117/endpoints"
+     },
+     "name": "OpenAI: GPT-6.2 Astra Pro",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.00004",
+      "input_cache_read": "0.0000004",
+      "input_cache_write": "0.00001",
+      "overrides": [
+       {
+        "completion": "0.00006",
+        "input_cache_read": "0.0000008",
+        "input_cache_write": "0.00002",
+        "min_prompt_tokens": 272000,
+        "prompt": "0.000016"
+       }
+      ],
+      "prompt": "0.000008",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": true,
+      "mandatory": true,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_completion_tokens",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1050000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "canonical_slug": "openai/gpt-6.2-astra-pro-20261117",
+     "context_length": 1050000,
+     "created": 1794938432,
+     "default_parameters": {},
+     "description": "GPT-6.2 Astra Pro is the same underlying model as [GPT-6.2 Astra](https://openrouter.ai/openai/gpt-6.2-astra), served with `reasoning.mode` set to `pro` for higher-quality responses on complex tasks. **Cost note:** pro mode spends far more...",
+     "endpoints": [
+      "/api/v1/batches"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "openai/gpt-6.2-astra-pro:batch",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/openai/gpt-6.2-astra-pro-20261117/endpoints"
+     },
+     "name": "OpenAI: GPT-6.2 Astra Pro (batch)",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.00002",
+      "input_cache_read": "0.0000002",
+      "input_cache_write": "0.000005",
+      "overrides": [
+       {
+        "completion": "0.00003",
+        "input_cache_read": "0.0000004",
+        "input_cache_write": "0.00001",
+        "min_prompt_tokens": 272000,
+        "prompt": "0.000008"
+       }
+      ],
+      "prompt": "0.000004",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": true,
+      "mandatory": true,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1050000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": 40.8,
+       "decision_index": null,
+       "economics_index": 61.1,
+       "engineering_index": 66.6,
+       "finance_and_accounting_index": 60.9,
+       "healthcare_and_medical_index": 57,
+       "intelligence_index": 62.1,
+       "legal_index": 58.7,
+       "multilingual_index": null,
+       "openness_index": null,
+       "strategy_and_ops_index": 63.3
+      },
+      "design_arena": []
+     },
+     "canonical_slug": "openai/gpt-6.2-astra-20261117",
+     "context_length": 1050000,
+     "created": 1794938423,
+     "default_parameters": {},
+     "description": "GPT-6.2 Astra is the flagship model in the GPT-6.2 series from OpenAI, built for the hardest projects. It is suited for real-world engineering, professional work and scientific research, with stronger...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "openai/gpt-6.2-astra",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/openai/gpt-6.2-astra-20261117/endpoints"
+     },
+     "name": "OpenAI: GPT-6.2 Astra",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.00004",
+      "input_cache_read": "0.0000004",
+      "input_cache_write": "0.00001",
+      "overrides": [
+       {
+        "completion": "0.00006",
+        "input_cache_read": "0.0000008",
+        "input_cache_write": "0.00002",
+        "min_prompt_tokens": 272000,
+        "prompt": "0.000016"
+       }
+      ],
+      "prompt": "0.000008",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": true,
+      "mandatory": true,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_completion_tokens",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1050000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": 40.8,
+       "decision_index": null,
+       "economics_index": 61.1,
+       "engineering_index": 66.6,
+       "finance_and_accounting_index": 60.9,
+       "healthcare_and_medical_index": 57,
+       "intelligence_index": 62.1,
+       "legal_index": 58.7,
+       "multilingual_index": null,
+       "openness_index": null,
+       "strategy_and_ops_index": 63.3
+      },
+      "design_arena": []
+     },
+     "canonical_slug": "openai/gpt-6.2-astra-20261117",
+     "context_length": 1050000,
+     "created": 1794938423,
+     "default_parameters": {},
+     "description": "GPT-6.2 Astra is the flagship model in the GPT-6.2 series from OpenAI, built for the hardest projects. It is suited for real-world engineering, professional work and scientific research, with stronger...",
+     "endpoints": [
+      "/api/v1/batches"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "openai/gpt-6.2-astra:batch",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/openai/gpt-6.2-astra-20261117/endpoints"
+     },
+     "name": "OpenAI: GPT-6.2 Astra (batch)",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.00002",
+      "input_cache_read": "0.0000002",
+      "input_cache_write": "0.000005",
+      "overrides": [
+       {
+        "completion": "0.00003",
+        "input_cache_read": "0.0000004",
+        "input_cache_write": "0.00001",
+        "min_prompt_tokens": 272000,
+        "prompt": "0.000008"
+       }
+      ],
+      "prompt": "0.000004",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": true,
+      "mandatory": true,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1050000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "canonical_slug": "openai/gpt-6.2-sol-pro-20261117",
+     "context_length": 1050000,
+     "created": 1794938409,
+     "default_parameters": {},
+     "description": "GPT-6.2 Sol Pro is the same underlying model as [GPT-6.2 Sol](https://openrouter.ai/openai/gpt-6.2-sol), served with `reasoning.mode` set to `pro` for higher-quality responses on complex tasks. **Cost note:** pro mode spends far more...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "openai/gpt-6.2-sol-pro",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/openai/gpt-6.2-sol-pro-20261117/endpoints"
+     },
+     "name": "OpenAI: GPT-6.2 Sol Pro",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.00001",
+      "input_cache_read": "0.0000001",
+      "input_cache_write": "0.0000025",
+      "overrides": [
+       {
+        "completion": "0.000015",
+        "input_cache_read": "0.0000002",
+        "input_cache_write": "0.000005",
+        "min_prompt_tokens": 272000,
+        "prompt": "0.000004"
+       }
+      ],
+      "prompt": "0.000002",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": true,
+      "mandatory": true,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_completion_tokens",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1050000,
+      "is_moderated": false,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "canonical_slug": "openai/gpt-6.2-sol-pro-20261117",
+     "context_length": 1050000,
+     "created": 1794938409,
+     "default_parameters": {},
+     "description": "GPT-6.2 Sol Pro is the same underlying model as [GPT-6.2 Sol](https://openrouter.ai/openai/gpt-6.2-sol), served with `reasoning.mode` set to `pro` for higher-quality responses on complex tasks. **Cost note:** pro mode spends far more...",
+     "endpoints": [
+      "/api/v1/batches"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "openai/gpt-6.2-sol-pro:batch",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/openai/gpt-6.2-sol-pro-20261117/endpoints"
+     },
+     "name": "OpenAI: GPT-6.2 Sol Pro (batch)",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.000005",
+      "input_cache_read": "0.00000005",
+      "input_cache_write": "0.00000125",
+      "overrides": [
+       {
+        "completion": "0.0000075",
+        "input_cache_read": "0.0000001",
+        "input_cache_write": "0.0000025",
+        "min_prompt_tokens": 272000,
+        "prompt": "0.000002"
+       }
+      ],
+      "prompt": "0.000001",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": true,
+      "mandatory": true,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1050000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": 37.7,
+       "decision_index": null,
+       "economics_index": 57.4,
+       "engineering_index": 61.2,
+       "finance_and_accounting_index": 57.2,
+       "healthcare_and_medical_index": 53.3,
+       "intelligence_index": 57.3,
+       "legal_index": 55,
+       "multilingual_index": null,
+       "openness_index": null,
+       "strategy_and_ops_index": 59.4
+      },
+      "design_arena": []
+     },
+     "canonical_slug": "openai/gpt-6.2-sol-20261117",
+     "context_length": 1050000,
+     "created": 1794938371,
+     "default_parameters": {},
+     "description": "GPT-6.2 Sol is an upgrade to GPT-6.1 Sol from OpenAI, positioned below the flagship GPT-6.2 Astra in the GPT-6.2 series. It is an efficient, versatile model for everyday work, suited...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "openai/gpt-6.2-sol",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/openai/gpt-6.2-sol-20261117/endpoints"
+     },
+     "name": "OpenAI: GPT-6.2 Sol",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.00001",
+      "input_cache_read": "0.0000001",
+      "input_cache_write": "0.0000025",
+      "overrides": [
+       {
+        "completion": "0.000015",
+        "input_cache_read": "0.0000002",
+        "input_cache_write": "0.000005",
+        "min_prompt_tokens": 272000,
+        "prompt": "0.000004"
+       }
+      ],
+      "prompt": "0.000002",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": true,
+      "mandatory": true,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_completion_tokens",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1050000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": 37.7,
+       "decision_index": null,
+       "economics_index": 57.4,
+       "engineering_index": 61.2,
+       "finance_and_accounting_index": 57.2,
+       "healthcare_and_medical_index": 53.3,
+       "intelligence_index": 57.3,
+       "legal_index": 55,
+       "multilingual_index": null,
+       "openness_index": null,
+       "strategy_and_ops_index": 59.4
+      },
+      "design_arena": []
+     },
+     "canonical_slug": "openai/gpt-6.2-sol-20261117",
+     "context_length": 1050000,
+     "created": 1794938371,
+     "default_parameters": {},
+     "description": "GPT-6.2 Sol is an upgrade to GPT-6.1 Sol from OpenAI, positioned below the flagship GPT-6.2 Astra in the GPT-6.2 series. It is an efficient, versatile model for everyday work, suited...",
+     "endpoints": [
+      "/api/v1/batches"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "openai/gpt-6.2-sol:batch",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/openai/gpt-6.2-sol-20261117/endpoints"
+     },
+     "name": "OpenAI: GPT-6.2 Sol (batch)",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.000005",
+      "input_cache_read": "0.00000005",
+      "input_cache_write": "0.00000125",
+      "overrides": [
+       {
+        "completion": "0.0000075",
+        "input_cache_read": "0.0000001",
+        "input_cache_write": "0.0000025",
+        "min_prompt_tokens": 272000,
+        "prompt": "0.000002"
+       }
+      ],
+      "prompt": "0.000001",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": true,
+      "mandatory": true,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1050000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "text",
+       "image"
+      ],
+      "instruct_type": null,
+      "modality": "text+image->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "Other"
+     },
+     "benchmarks": {
+      "design_arena": [
+       {
+        "arena": "models",
+        "category": "3d",
+        "elo": 1221,
+        "rank": 41,
+        "win_rate": 46.3
+       },
+       {
+        "arena": "models",
+        "category": "codecategories",
+        "elo": 1227,
+        "rank": 50,
+        "win_rate": 45
+       },
+       {
+        "arena": "models",
+        "category": "gamedev",
+        "elo": 1212,
+        "rank": 49,
+        "win_rate": 43.5
+       },
+       {
+        "arena": "models",
+        "category": "uicomponent",
+        "elo": 1269,
+        "rank": 33,
+        "win_rate": 48.1
+       },
+       {
+        "arena": "models",
+        "category": "website",
+        "elo": 1228,
+        "rank": 57,
+        "win_rate": 44.6
+       }
+      ]
+     },
+     "canonical_slug": "tencent/hy4-flash-20261116",
+     "context_length": 1048576,
+     "created": 1794838706,
+     "default_parameters": {},
+     "description": "Hy4 flash is a cost-efficient variant of [Hy4](https://openrouter.ai/tencent/hy4) from Tencent, served with roughly a quarter of the flagship's parameter count for lower latency and cost. It targets code assistance, agent...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": "tencent/Hy4-flash",
+     "id": "tencent/hy4-flash",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/tencent/hy4-flash-20261116/endpoints"
+     },
+     "name": "Tencent: Hy4 flash",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.0000001405",
+      "input_cache_read": "0.0000000015",
+      "prompt": "0.000000035"
+     },
+     "reasoning": {
+      "default_enabled": true,
+      "mandatory": false
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_completion_tokens",
+      "max_tokens",
+      "reasoning",
+      "response_format",
+      "stop",
+      "structured_outputs",
+      "temperature",
+      "tool_choice",
+      "tools"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1048576,
+      "is_moderated": false,
+      "max_completion_tokens": 65536
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "text",
+       "image",
+       "video"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+video->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "Qwen"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": null,
+       "decision_index": null,
+       "economics_index": 51.3,
+       "engineering_index": 50.1,
+       "finance_and_accounting_index": 54.1,
+       "healthcare_and_medical_index": 48.2,
+       "intelligence_index": 42.9,
+       "legal_index": 49.6,
+       "multilingual_index": null,
+       "openness_index": null,
+       "strategy_and_ops_index": 56.9
+      },
+      "design_arena": []
+     },
+     "canonical_slug": "qwen/qwen4-max-20261115",
+     "context_length": 1000000,
+     "created": 1794795526,
+     "default_parameters": {},
+     "description": "Qwen4 Max is the flagship model in Alibaba's Qwen4 series. It accepts text, image, and video input and returns text, with a 1M-token context window and reasoning enabled by default....",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "qwen/qwen4-max",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/qwen/qwen4-max-20261115/endpoints"
+     },
+     "name": "Qwen: Qwen4 Max",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.000004275",
+      "input_cache_read": "0.00000007125",
+      "input_cache_write": "0.00000178125",
+      "prompt": "0.000001425"
+     },
+     "reasoning": {
+      "default_effort": "high",
+      "default_enabled": true,
+      "mandatory": false,
+      "supported_efforts": [
+       "xhigh",
+       "high",
+       "low",
+       "none"
+      ]
+     },
+     "supported_parameters": [
+      "frequency_penalty",
+      "include_reasoning",
+      "logprobs",
+      "max_tokens",
+      "presence_penalty",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "stop",
+      "structured_outputs",
+      "temperature",
+      "tool_choice",
+      "tools",
+      "top_k",
+      "top_logprobs",
+      "top_p"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1000000,
+      "is_moderated": false,
+      "max_completion_tokens": 131072
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "text",
+       "image",
+       "file"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "Claude"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": null,
+       "decision_index": 76.5,
+       "economics_index": 42.7,
+       "engineering_index": 42.5,
+       "finance_and_accounting_index": 43.6,
+       "healthcare_and_medical_index": 37.5,
+       "intelligence_index": 36.5,
+       "legal_index": 38.7,
+       "multilingual_index": null,
+       "openness_index": null,
+       "strategy_and_ops_index": 39.1
+      },
+      "design_arena": [
+       {
+        "arena": "agents",
+        "category": "pdf",
+        "elo": 1217,
+        "rank": 17,
+        "win_rate": 57.5
+       },
+       {
+        "arena": "models",
+        "category": "3d",
+        "elo": 1310,
+        "rank": 19,
+        "win_rate": 54.8
+       },
+       {
+        "arena": "models",
+        "category": "asciiart",
+        "elo": 1208,
+        "rank": 24,
+        "win_rate": 49.2
+       },
+       {
+        "arena": "models",
+        "category": "codecategories",
+        "elo": 1269,
+        "rank": 27,
+        "win_rate": 49.8
+       },
+       {
+        "arena": "models",
+        "category": "dataviz",
+        "elo": 1275,
+        "rank": 22,
+        "win_rate": 50.4
+       },
+       {
+        "arena": "models",
+        "category": "gamedev",
+        "elo": 1306,
+        "rank": 16,
+        "win_rate": 50.9
+       },
+       {
+        "arena": "models",
+        "category": "svg",
+        "elo": 1196,
+        "rank": 29,
+        "win_rate": 44.3
+       },
+       {
+        "arena": "models",
+        "category": "uicomponent",
+        "elo": 1265,
+        "rank": 36,
+        "win_rate": 49.9
+       },
+       {
+        "arena": "models",
+        "category": "website",
+        "elo": 1249,
+        "rank": 44,
+        "win_rate": 48
+       }
+      ]
+     },
+     "canonical_slug": "anthropic/claude-haiku-5.5-20261007",
+     "context_length": 1000000,
+     "created": 1791397883,
+     "default_parameters": {},
+     "description": "Claude Haiku 5.5 is Anthropic's small, fast model for high-volume, cost-sensitive work such as summarization, subagents, and browser use. It succeeds Claude Haiku 4.5 with stronger coding, computer use, and...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": null,
+     "id": "anthropic/claude-haiku-5.5",
+     "knowledge_cutoff": null,
+     "links": {
+      "details": "/api/v1/models/anthropic/claude-haiku-5.5-20261007/endpoints"
+     },
+     "name": "Anthropic: Claude Haiku 5.5",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.0000005",
+      "input_cache_read": "0.00000001",
+      "input_cache_write": "0.000000125",
+      "input_cache_write_1h": "0.0000002",
+      "overrides": [
+       {
+        "completion": "0.0000025",
+        "input_cache_read": "0.00000005",
+        "input_cache_write": "0.000000625",
+        "input_cache_write_1h": "0.000001",
+        "min_prompt_tokens": 100000,
+        "prompt": "0.0000005"
+       }
+      ],
+      "prompt": "0.0000001",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "mandatory": false,
+      "supported_efforts": [
+       "max",
+       "xhigh",
+       "high",
+       "medium",
+       "low",
+       "none"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_completion_tokens",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "stop",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1000000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "file",
+       "image",
+       "text"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "canonical_slug": "openai/gpt-5.4-nano-20260317",
+     "context_length": 400000,
+     "created": 1773748187,
+     "default_parameters": {
+      "frequency_penalty": null,
+      "presence_penalty": null,
+      "repetition_penalty": null,
+      "temperature": null,
+      "top_k": null,
+      "top_p": null
+     },
+     "description": "GPT-5.4 nano is the most lightweight and cost-efficient variant of the GPT-5.4 family, optimized for speed-critical and high-volume tasks. It supports text and image inputs and is designed for low-latency...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": "",
+     "id": "openai/gpt-5.4-nano",
+     "knowledge_cutoff": "2025-08-31",
+     "links": {
+      "details": "/api/v1/models/openai/gpt-5.4-nano-20260317/endpoints"
+     },
+     "name": "OpenAI: GPT-5.4 Nano",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.00000125",
+      "input_cache_read": "0.00000002",
+      "prompt": "0.0000002",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "default_enabled": false,
+      "mandatory": false,
+      "supported_efforts": [
+       "xhigh",
+       "high",
+       "medium",
+       "low",
+       "none"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_completion_tokens",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 400000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "text",
+       "image",
+       "file"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "benchmarks": {
+      "artificial_analysis": {
+       "agentic_index": null,
+       "coding_index": null,
+       "cyber_index": null,
+       "decision_index": null,
+       "economics_index": null,
+       "engineering_index": null,
+       "finance_and_accounting_index": null,
+       "healthcare_and_medical_index": null,
+       "intelligence_index": null,
+       "legal_index": null,
+       "multilingual_index": 0.812,
+       "openness_index": 5.6,
+       "strategy_and_ops_index": null
+      },
+      "design_arena": [
+       {
+        "arena": "models",
+        "category": "3d",
+        "elo": 938,
+        "rank": 129,
+        "win_rate": 36.3
+       },
+       {
+        "arena": "models",
+        "category": "codecategories",
+        "elo": 1066,
+        "rank": 117,
+        "win_rate": 48
+       },
+       {
+        "arena": "models",
+        "category": "dataviz",
+        "elo": 1052,
+        "rank": 114,
+        "win_rate": 46.2
+       },
+       {
+        "arena": "models",
+        "category": "gamedev",
+        "elo": 1027,
+        "rank": 123,
+        "win_rate": 46.5
+       },
+       {
+        "arena": "models",
+        "category": "uicomponent",
+        "elo": 1054,
+        "rank": 115,
+        "win_rate": 51.9
+       },
+       {
+        "arena": "models",
+        "category": "website",
+        "elo": 1090,
+        "rank": 118,
+        "win_rate": 48.9
+       }
+      ]
+     },
+     "canonical_slug": "openai/gpt-5-nano-2025-08-07",
+     "context_length": 400000,
+     "created": 1754587402,
+     "default_parameters": {
+      "frequency_penalty": null,
+      "presence_penalty": null,
+      "repetition_penalty": null,
+      "temperature": null,
+      "top_k": null,
+      "top_p": null
+     },
+     "description": "GPT-5-Nano is the smallest and fastest variant in the GPT-5 system, optimized for developer tools, rapid interactions, and ultra-low latency environments. While limited in reasoning depth compared to its larger...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": "2026-12-11",
+     "hugging_face_id": "",
+     "id": "openai/gpt-5-nano",
+     "knowledge_cutoff": "2024-05-31",
+     "links": {
+      "details": "/api/v1/models/openai/gpt-5-nano-2025-08-07/endpoints"
+     },
+     "name": "OpenAI: GPT-5 Nano",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.0000004",
+      "input_cache_read": "0.000000005",
+      "prompt": "0.00000005",
+      "web_search": "0.01"
+     },
+     "reasoning": {
+      "default_effort": "medium",
+      "mandatory": true,
+      "supported_efforts": [
+       "high",
+       "medium",
+       "low",
+       "minimal"
+      ]
+     },
+     "supported_parameters": [
+      "include_reasoning",
+      "max_completion_tokens",
+      "max_tokens",
+      "reasoning",
+      "reasoning_effort",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "tool_choice",
+      "tools",
+      "verbosity"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 400000,
+      "is_moderated": true,
+      "max_completion_tokens": 128000
+     }
+    },
+    {
+     "architecture": {
+      "input_modalities": [
+       "image",
+       "text",
+       "file"
+      ],
+      "instruct_type": null,
+      "modality": "text+image+file->text",
+      "output_modalities": [
+       "text"
+      ],
+      "tokenizer": "GPT"
+     },
+     "benchmarks": {
+      "design_arena": [
+       {
+        "arena": "models",
+        "category": "3d",
+        "elo": 898,
+        "rank": 131,
+        "win_rate": 46
+       },
+       {
+        "arena": "models",
+        "category": "codecategories",
+        "elo": 944,
+        "rank": 140,
+        "win_rate": 47.3
+       },
+       {
+        "arena": "models",
+        "category": "dataviz",
+        "elo": 887,
+        "rank": 134,
+        "win_rate": 41.1
+       },
+       {
+        "arena": "models",
+        "category": "gamedev",
+        "elo": 953,
+        "rank": 134,
+        "win_rate": 49.6
+       },
+       {
+        "arena": "models",
+        "category": "uicomponent",
+        "elo": 903,
+        "rank": 137,
+        "win_rate": 43.9
+       },
+       {
+        "arena": "models",
+        "category": "website",
+        "elo": 962,
+        "rank": 142,
+        "win_rate": 48.1
+       }
+      ]
+     },
+     "canonical_slug": "openai/gpt-4.1-nano-2025-04-14",
+     "context_length": 1047576,
+     "created": 1744651369,
+     "default_parameters": {},
+     "description": "For tasks that demand low latency, GPT\u20114.1 nano is the fastest and cheapest model in the GPT-4.1 series. It delivers exceptional performance at a small size with its 1 million...",
+     "endpoints": [
+      "/api/v1/chat/completions",
+      "/api/v1/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+     ],
+     "expiration_date": null,
+     "hugging_face_id": "",
+     "id": "openai/gpt-4.1-nano",
+     "knowledge_cutoff": "2024-06-30",
+     "links": {
+      "details": "/api/v1/models/openai/gpt-4.1-nano-2025-04-14/endpoints"
+     },
+     "name": "OpenAI: GPT-4.1 Nano",
+     "per_request_limits": null,
+     "pricing": {
+      "completion": "0.0000004",
+      "input_cache_read": "0.00000003",
+      "prompt": "0.0000001",
+      "web_search": "0.01"
+     },
+     "supported_parameters": [
+      "max_completion_tokens",
+      "response_format",
+      "seed",
+      "structured_outputs",
+      "temperature",
+      "tool_choice",
+      "tools",
+      "top_p"
+     ],
+     "supported_voices": null,
+     "top_provider": {
+      "context_length": 1047576,
+      "is_moderated": false,
+      "max_completion_tokens": 942818
+     }
+    }
+   ],
+   "links": {
+    "next": null
+   },
+   "total_count": 447
+  },
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-01-models-list",
+ "run": "20261119-154734",
+ "trimmed": "response.body.data: 16 of the 447 models listed, each whole: the first 12 and the run's candidates (anthropic/claude-haiku-5.5, openai/gpt-4.1-nano, openai/gpt-5-nano, openai/gpt-5.4-nano)"
+}

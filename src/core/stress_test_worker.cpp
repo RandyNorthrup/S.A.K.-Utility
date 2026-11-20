@@ -358,30 +358,41 @@ std::expected<void, sak::error_code> StressTestWorker::runStressThreadsToComplet
         monitorStressLoop(run_length);
 
         // Signal child stress threads to stop (without marking WorkerBase cancelled)
-        m_stop_children.store(true, std::memory_order_release);
+        stopChildren(threads);
         threads.joinAll();
     } catch (...) {
         // If launching, the monitor loop or a child throws, tell every child to stop before
         // `threads` joins them on the way out of this frame: a child never told would never
         // return, and the join would wait for it forever.
-        m_stop_children.store(true, std::memory_order_release);
+        stopChildren(threads);
         logError("Stress test: aborted -- error while launching or running stress threads");
         return std::unexpected(sak::error_code::internal_error);
     }
     return {};
 }
 
-int StressTestWorker::resolveCpuThreadCount(int configThreads, unsigned int hwConcurrency) {
-    if (configThreads > 0) {
+void StressTestWorker::stopChildren(DedicatedThreads& threads) {
+    m_stop_children.store(true, std::memory_order_release);
+    // The stress threads run at idle priority, so while anything else keeps the CPUs busy they get
+    // no time to see the stop until Windows' starvation boost reaches them, seconds later: on
+    // GitHub's runner beside four busy processes a stop took 4 to 5 s without this, and about a
+    // second at most with it (2026-11-28). Their work is over, so they finish at normal priority.
+    if (!threads.setPriority(THREAD_PRIORITY_NORMAL)) {
+        logWarning("Stress test: could not raise a stress thread so it stops at once");
+    }
+}
+
+int StressTestWorker::resolveCpuThreadCount(int config_threads, unsigned int hw_concurrency) {
+    if (config_threads > 0) {
         // Honor an explicit request verbatim, but clamp an absurd/hostile count so it cannot spawn
         // an unbounded number of stress threads (see kMaxCpuStressThreads).
-        return std::min(configThreads, kMaxCpuStressThreads);
+        return std::min(config_threads, kMaxCpuStressThreads);
     }
     // configThreads <= 0 means "use all logical CPUs". hardware_concurrency()
     // returns 0 when it cannot detect the count -- fall back to one worker so a
     // requested CPU stress never launches zero threads (which would silently
     // skip the component yet still report PASSED).
-    const int detected = static_cast<int>(hwConcurrency);
+    const int detected = static_cast<int>(hw_concurrency);
     return detected > 0 ? detected : 1;
 }
 
@@ -403,14 +414,14 @@ void StressTestWorker::launchStressThreads(DedicatedThreads& threads,
                                                       std::thread::hardware_concurrency());
 
         for (int thread_index = 0; thread_index < cpu_threads; ++thread_index) {
-            threads.launch([this]() { runAtStressPriority([this]() { runCpuStress(); }); });
+            threads.launch([this] { runAtStressPriority([this] { runCpuStress(); }); });
         }
         logInfo("Launched {} CPU stress threads", cpu_threads);
     }
 
     if (m_config.stress_memory) {
-        threads.launch([this]() {
-            runAtStressPriority([this]() {
+        threads.launch([this] {
+            runAtStressPriority([this] {
                 const int errors = runMemoryStress();
                 m_error_count.fetch_add(errors, std::memory_order_relaxed);
             });
@@ -419,17 +430,17 @@ void StressTestWorker::launchStressThreads(DedicatedThreads& threads,
     }
 
     if (m_config.stress_disk) {
-        threads.launch([this]() { runAtStressPriority([this]() { runDiskStress(); }); });
+        threads.launch([this] { runAtStressPriority([this] { runDiskStress(); }); });
         logInfo("Launched disk stress thread");
     }
 
     if (m_config.stress_gpu) {
-        threads.launch([this]() { runAtStressPriority([this]() { runGpuStress(); }); });
+        threads.launch([this] { runAtStressPriority([this] { runGpuStress(); }); });
         logInfo("Launched GPU stress thread");
     }
 
     // Normal priority: it mostly waits on a short process, and its reading guards the run.
-    threads.launch([this, read_temperature]() { runThermalReader(read_temperature); });
+    threads.launch([this, read_temperature] { runThermalReader(read_temperature); });
 }
 
 void StressTestWorker::monitorStressLoop(std::chrono::milliseconds run_length) {
@@ -465,7 +476,7 @@ void StressTestWorker::monitorStressLoop(std::chrono::milliseconds run_length) {
 }
 
 void StressTestWorker::runThermalReader(const CpuTemperatureReader& read_temperature) {
-    const auto run_ending = [this]() {
+    const auto run_ending = [this] {
         return childrenShouldStop();
     };
     // Asked inside every read, so a read the end of the run cuts short comes back at once.
@@ -585,7 +596,7 @@ bool StressTestWorker::isPrimeStress(uint64_t candidate) const {
         return candidate >= kSmallestPrimeCandidate;
     }
 
-    const uint64_t limit = static_cast<uint64_t>(std::sqrt(static_cast<double>(candidate)));
+    const auto limit = static_cast<uint64_t>(std::sqrt(static_cast<double>(candidate)));
     for (uint64_t d = kFirstOddDivisor; d <= limit; d += kOddDivisorStep) {
         if (candidate % d == 0) {
             return false;
@@ -634,7 +645,7 @@ int StressTestWorker::runMemoryStress() {
     int64_t total_errors = 0;
     uint64_t total_bytes_written = 0;
     uint64_t pattern_seed = kInitialMemoryPatternSeed;
-    const auto should_stop = [this]() {
+    const auto should_stop = [this] {
         return childrenShouldStop();
     };
 
@@ -649,7 +660,7 @@ int StressTestWorker::runMemoryStress() {
         ++pattern_seed;
     }
 
-    constexpr int64_t kMaxIntErrors = static_cast<int64_t>(std::numeric_limits<int>::max());
+    constexpr auto kMaxIntErrors = static_cast<int64_t>(std::numeric_limits<int>::max());
     const int reported_errors = static_cast<int>(std::min(total_errors, kMaxIntErrors));
 
     m_result.memory_bytes_written = total_bytes_written;
@@ -791,7 +802,7 @@ int StressTestWorker::writeDiskStressFile(void* file_handle,
                                           size_t blockSize,
                                           size_t fileSize,
                                           uint64_t& total_bytes_written) {
-    HANDLE h = static_cast<HANDLE>(file_handle);
+    auto* h = static_cast<HANDLE>(file_handle);
     for (size_t written = 0; written < fileSize && !childrenShouldStop(); written += blockSize) {
         DWORD bytes_written = 0;
         // A short write (bytes_written < blockSize) with NO_BUFFERING is a real device
@@ -831,16 +842,16 @@ static const char* kGpuShaderSource =
 constexpr UINT kGpuNumElements = 256 * 1024;
 constexpr UINT kGpuGroupsX = kGpuNumElements / 256;
 
-using PFN_D3D11CreateDevice = HRESULT(WINAPI*)(IDXGIAdapter*,
-                                               D3D_DRIVER_TYPE,
-                                               HMODULE,
-                                               UINT,
-                                               const D3D_FEATURE_LEVEL*,
-                                               UINT,
-                                               UINT,
-                                               ID3D11Device**,
-                                               D3D_FEATURE_LEVEL*,
-                                               ID3D11DeviceContext**);
+using PfnD3D11CreateDevice = HRESULT(WINAPI*)(IDXGIAdapter*,
+                                              D3D_DRIVER_TYPE,
+                                              HMODULE,
+                                              UINT,
+                                              const D3D_FEATURE_LEVEL*,
+                                              UINT,
+                                              UINT,
+                                              ID3D11Device**,
+                                              D3D_FEATURE_LEVEL*,
+                                              ID3D11DeviceContext**);
 
 using PFN_D3DCompile = HRESULT(WINAPI*)(LPCVOID,
                                         SIZE_T,
@@ -860,22 +871,22 @@ using PFN_D3DCompile = HRESULT(WINAPI*)(LPCVOID,
 /// namespace sak so the forward declaration in the header resolves.
 struct sak::GpuStressContext {
     HMODULE d3d11{nullptr};
-    HMODULE d3dCompiler{nullptr};
+    HMODULE d3d_compiler{nullptr};
     ID3D11Device* device{nullptr};
     ID3D11DeviceContext* context{nullptr};
-    ID3D11ComputeShader* computeShader{nullptr};
-    ID3D11Buffer* gpuBuffer{nullptr};
+    ID3D11ComputeShader* compute_shader{nullptr};
+    ID3D11Buffer* gpu_buffer{nullptr};
     ID3D11UnorderedAccessView* uav{nullptr};
 
     ~GpuStressContext() {
         if (uav != nullptr) {
             uav->Release();
         }
-        if (gpuBuffer != nullptr) {
-            gpuBuffer->Release();
+        if (gpu_buffer != nullptr) {
+            gpu_buffer->Release();
         }
-        if (computeShader != nullptr) {
-            computeShader->Release();
+        if (compute_shader != nullptr) {
+            compute_shader->Release();
         }
         if (context != nullptr) {
             context->Release();
@@ -883,8 +894,8 @@ struct sak::GpuStressContext {
         if (device != nullptr) {
             device->Release();
         }
-        if (d3dCompiler != nullptr) {
-            FreeLibrary(d3dCompiler);
+        if (d3d_compiler != nullptr) {
+            FreeLibrary(d3d_compiler);
         }
         if (d3d11 != nullptr) {
             FreeLibrary(d3d11);
@@ -903,24 +914,24 @@ bool StressTestWorker::initGpuDevice(GpuStressContext& ctx) {
         return false;
     }
 
-    auto fnCreate =
-        reinterpret_cast<PFN_D3D11CreateDevice>(GetProcAddress(ctx.d3d11, "D3D11CreateDevice"));
-    if (fnCreate == nullptr) {
+    auto fn_create =
+        reinterpret_cast<PfnD3D11CreateDevice>(GetProcAddress(ctx.d3d11, "D3D11CreateDevice"));
+    if (fn_create == nullptr) {
         logWarning("GPU stress: D3D11CreateDevice not found");
         return false;
     }
 
     D3D_FEATURE_LEVEL const feature_level = D3D_FEATURE_LEVEL_11_0;
-    HRESULT const hr = fnCreate(nullptr,
-                                D3D_DRIVER_TYPE_HARDWARE,
-                                nullptr,
-                                0,
-                                &feature_level,
-                                1,
-                                D3D11_SDK_VERSION,
-                                &ctx.device,
-                                nullptr,
-                                &ctx.context);
+    HRESULT const hr = fn_create(nullptr,
+                                 D3D_DRIVER_TYPE_HARDWARE,
+                                 nullptr,
+                                 0,
+                                 &feature_level,
+                                 1,
+                                 D3D11_SDK_VERSION,
+                                 &ctx.device,
+                                 nullptr,
+                                 &ctx.context);
 
     if (FAILED(hr) || (ctx.device == nullptr) || (ctx.context == nullptr)) {
         logWarning(
@@ -937,32 +948,32 @@ bool StressTestWorker::compileGpuShader(GpuStressContext& ctx) {
     // present in System32, so a plain basename LoadLibrary can fall through the default
     // search order to the app dir / CWD and load a planted copy -- dangerous when the
     // tool runs elevated. Fail closed (skip GPU stress) if it is not in System32.
-    ctx.d3dCompiler = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (ctx.d3dCompiler == nullptr) {
+    ctx.d3d_compiler = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (ctx.d3d_compiler == nullptr) {
         logWarning("GPU stress: d3dcompiler_47.dll not available in System32");
         return false;
     }
 
-    auto fnCompile =
-        reinterpret_cast<PFN_D3DCompile>(GetProcAddress(ctx.d3dCompiler, "D3DCompile"));
-    if (fnCompile == nullptr) {
+    auto fn_compile =
+        reinterpret_cast<PFN_D3DCompile>(GetProcAddress(ctx.d3d_compiler, "D3DCompile"));
+    if (fn_compile == nullptr) {
         logWarning("GPU stress: D3DCompile not found");
         return false;
     }
 
     ID3DBlob* shader_blob = nullptr;
     ID3DBlob* error_blob = nullptr;
-    HRESULT hr = fnCompile(kGpuShaderSource,
-                           strlen(kGpuShaderSource),
-                           "gpu_stress",
-                           nullptr,
-                           nullptr,
-                           "CSMain",
-                           "cs_5_0",
-                           0,
-                           0,
-                           &shader_blob,
-                           &error_blob);
+    HRESULT hr = fn_compile(kGpuShaderSource,
+                            strlen(kGpuShaderSource),
+                            "gpu_stress",
+                            nullptr,
+                            nullptr,
+                            "CSMain",
+                            "cs_5_0",
+                            0,
+                            0,
+                            &shader_blob,
+                            &error_blob);
 
     if (FAILED(hr)) {
         if (error_blob != nullptr) {
@@ -979,11 +990,13 @@ bool StressTestWorker::compileGpuShader(GpuStressContext& ctx) {
         error_blob->Release();
     }
 
-    hr = ctx.device->CreateComputeShader(
-        shader_blob->GetBufferPointer(), shader_blob->GetBufferSize(), nullptr, &ctx.computeShader);
+    hr = ctx.device->CreateComputeShader(shader_blob->GetBufferPointer(),
+                                         shader_blob->GetBufferSize(),
+                                         nullptr,
+                                         &ctx.compute_shader);
     shader_blob->Release();
 
-    if (FAILED(hr) || (ctx.computeShader == nullptr)) {
+    if (FAILED(hr) || (ctx.compute_shader == nullptr)) {
         logError("GPU stress: CreateComputeShader failed");
         return false;
     }
@@ -997,8 +1010,8 @@ bool StressTestWorker::createGpuUavBuffer(GpuStressContext& ctx) {
     buf_desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
     buf_desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
 
-    HRESULT hr = ctx.device->CreateBuffer(&buf_desc, nullptr, &ctx.gpuBuffer);
-    if (FAILED(hr) || (ctx.gpuBuffer == nullptr)) {
+    HRESULT hr = ctx.device->CreateBuffer(&buf_desc, nullptr, &ctx.gpu_buffer);
+    if (FAILED(hr) || (ctx.gpu_buffer == nullptr)) {
         logError("GPU stress: CreateBuffer failed");
         return false;
     }
@@ -1009,7 +1022,7 @@ bool StressTestWorker::createGpuUavBuffer(GpuStressContext& ctx) {
     uav_desc.Buffer.NumElements = kGpuNumElements;
     uav_desc.Format = DXGI_FORMAT_R32_FLOAT;
 
-    hr = ctx.device->CreateUnorderedAccessView(ctx.gpuBuffer, &uav_desc, &ctx.uav);
+    hr = ctx.device->CreateUnorderedAccessView(ctx.gpu_buffer, &uav_desc, &ctx.uav);
     if (FAILED(hr) || (ctx.uav == nullptr)) {
         logError("GPU stress: CreateUnorderedAccessView failed");
         return false;
@@ -1021,7 +1034,7 @@ void StressTestWorker::runGpuDispatchLoop(GpuStressContext& ctx) {
     uint64_t operations = 0;
     int gpu_errors = 0;
 
-    ctx.context->CSSetShader(ctx.computeShader, nullptr, 0);
+    ctx.context->CSSetShader(ctx.compute_shader, nullptr, 0);
     ctx.context->CSSetUnorderedAccessViews(0, 1, &ctx.uav, nullptr);
 
     logInfo(

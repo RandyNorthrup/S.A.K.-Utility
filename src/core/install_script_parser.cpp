@@ -20,18 +20,17 @@ namespace sak {
 
 namespace {
 constexpr auto kInstallPackagePattern =
-    "Install-ChocolateyPackage\\b([^;]*?)(?=\\n\\s*\\n|\\n[^\\s-]|$)";
+    R"(Install-ChocolateyPackage\b([^;]*?)(?=\n\s*\n|\n[^\s-]|$))";
 constexpr auto kInstallZipPackagePattern =
-    "Install-ChocolateyZipPackage\\b([^;]*?)(?=\\n\\s*\\n|\\n[^\\s-]|$)";
-constexpr auto kWebFilePattern = "Get-ChocolateyWebFile\\b([^;]*?)(?=\\n\\s*\\n|\\n[^\\s-]|$)";
-constexpr auto kSplattingPattern = "\\$(\\w+)\\s*=\\s*@\\{(.*?)\\n\\s*\\}";
-constexpr auto kVariableReferencePattern = "\\$\\{(\\w+)\\}|\\$(\\w+)";
-constexpr auto kVariableAssignmentPattern = "\\$%1\\s*=\\s*['\\\"]([^'\\\"]*?)['\\\"]";
-constexpr auto kParameterPattern = "-%1\\s+['\\\"']?([^'\\\"\\s]+(?:\\s[^'\\\"\\s-]+)*)['\\\"']?";
-constexpr auto kQuotedParameterPattern = "-%1\\s+['\\\"]([^'\\\"]*?)['\\\"]";
-constexpr auto kQuotedHashtableValuePattern =
-    "['\\\"]?%1['\\\"]?\\s*=\\s*['\\\"]([^'\\\"]*?)['\\\"]";
-constexpr auto kUnquotedHashtableValuePattern = "['\\\"]?%1['\\\"]?\\s*=\\s*([^\\s;,\\n]+)";
+    R"(Install-ChocolateyZipPackage\b([^;]*?)(?=\n\s*\n|\n[^\s-]|$))";
+constexpr auto kWebFilePattern = R"(Get-ChocolateyWebFile\b([^;]*?)(?=\n\s*\n|\n[^\s-]|$))";
+constexpr auto kSplattingPattern = R"(\$(\w+)\s*=\s*@\{(.*?)\n\s*\})";
+constexpr auto kVariableReferencePattern = R"(\$\{(\w+)\}|\$(\w+))";
+constexpr auto kVariableAssignmentPattern = R"(\$%1\s*=\s*['\"]([^'\"]*?)['\"])";
+constexpr auto kParameterPattern = R"(-%1\s+['\"']?([^'\"\s]+(?:\s[^'\"\s-]+)*)['\"']?)";
+constexpr auto kQuotedParameterPattern = R"(-%1\s+['\"]([^'\"]*?)['\"])";
+constexpr auto kQuotedHashtableValuePattern = R"(['\"]?%1['\"]?\s*=\s*['\"]([^'\"]*?)['\"])";
+constexpr auto kUnquotedHashtableValuePattern = R"(['\"]?%1['\"]?\s*=\s*([^\s;,\n]+))";
 constexpr int kVariableNameCaptureGroup = 1;
 constexpr int kAlternateVariableNameCaptureGroup = 2;
 constexpr qsizetype kOuterQuoteLength = 1;
@@ -39,7 +38,14 @@ constexpr qsizetype kOuterQuotePairLength = 2;
 
 bool isReservedPowerShellVariable(const QString& variable_name) {
     static const QSet<QString> kReservedVariables = {
-        "toolsDir", "toolsPath", "env", "PSScriptRoot", "true", "false", "null"};
+        "toolsDir",
+        "toolsPath",
+        "env",
+        "PSScriptRoot",
+        "true",
+        "false",
+        "null",
+    };
     return kReservedVariables.contains(variable_name);
 }
 
@@ -154,13 +160,13 @@ void InstallScriptParser::extractInstallPackageParams(const QString& call_text,
 void InstallScriptParser::parseInstallChocolateyPackage(const QString& script,
                                                         ParsedInstallScript& result) const {
     // Match: Install-ChocolateyPackage followed by parameters (possibly multiline)
-    static const QRegularExpression pattern(QString::fromLatin1(kInstallPackagePattern),
-                                            QRegularExpression::CaseInsensitiveOption |
-                                                QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression kPattern(QString::fromLatin1(kInstallPackagePattern),
+                                             QRegularExpression::CaseInsensitiveOption |
+                                                 QRegularExpression::DotMatchesEverythingOption);
 
-    auto matches = pattern.globalMatch(script);
+    auto matches = kPattern.globalMatch(script);
     while (matches.hasNext()) {
-        auto match = matches.next();
+        const auto match = matches.next();
         const QString call_text = match.captured(1);
         const int pos = static_cast<int>(match.capturedStart());
 
@@ -182,13 +188,13 @@ void InstallScriptParser::parseInstallChocolateyPackage(const QString& script,
 
 void InstallScriptParser::parseInstallChocolateyZipPackage(const QString& script,
                                                            ParsedInstallScript& result) const {
-    static const QRegularExpression pattern(QString::fromLatin1(kInstallZipPackagePattern),
-                                            QRegularExpression::CaseInsensitiveOption |
-                                                QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression kPattern(QString::fromLatin1(kInstallZipPackagePattern),
+                                             QRegularExpression::CaseInsensitiveOption |
+                                                 QRegularExpression::DotMatchesEverythingOption);
 
-    auto matches = pattern.globalMatch(script);
+    auto matches = kPattern.globalMatch(script);
     while (matches.hasNext()) {
-        auto match = matches.next();
+        const auto match = matches.next();
         const QString call_text = match.captured(1);
         const int pos = static_cast<int>(match.capturedStart());
 
@@ -219,13 +225,13 @@ void InstallScriptParser::parseInstallChocolateyZipPackage(const QString& script
 
 void InstallScriptParser::parseGetChocolateyWebFile(const QString& script,
                                                     ParsedInstallScript& result) const {
-    static const QRegularExpression pattern(QString::fromLatin1(kWebFilePattern),
-                                            QRegularExpression::CaseInsensitiveOption |
-                                                QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression kPattern(QString::fromLatin1(kWebFilePattern),
+                                             QRegularExpression::CaseInsensitiveOption |
+                                                 QRegularExpression::DotMatchesEverythingOption);
 
-    auto matches = pattern.globalMatch(script);
+    auto matches = kPattern.globalMatch(script);
     while (matches.hasNext()) {
-        auto match = matches.next();
+        const auto match = matches.next();
         const QString call_text = match.captured(1);
         const int pos = static_cast<int>(match.capturedStart());
 
@@ -257,13 +263,13 @@ void InstallScriptParser::parseSplattingPattern(const QString& script,
                                                 ParsedInstallScript& result) const {
     // Match: $anyVariable = @{ ... } where closing } is on its own line.
     // Using \n\s*\} avoids stopping at } inside ${varName} mid-line.
-    static const QRegularExpression pattern(QString::fromLatin1(kSplattingPattern),
-                                            QRegularExpression::CaseInsensitiveOption |
-                                                QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression kPattern(QString::fromLatin1(kSplattingPattern),
+                                             QRegularExpression::CaseInsensitiveOption |
+                                                 QRegularExpression::DotMatchesEverythingOption);
 
-    auto matches = pattern.globalMatch(script);
+    auto matches = kPattern.globalMatch(script);
     while (matches.hasNext()) {
-        auto match = matches.next();
+        const auto match = matches.next();
         appendUniqueSplattingResource(result, buildSplattingResource(script, match, result));
     }
 }
@@ -331,14 +337,14 @@ QString InstallScriptParser::resolveVariables(const QString& value, const QStrin
     }
 
     // Match $variableName or ${variableName} references
-    static const QRegularExpression var_pattern(QString::fromLatin1(kVariableReferencePattern));
+    static const QRegularExpression kVarPattern(QString::fromLatin1(kVariableReferencePattern));
 
     QString resolved = value;
     int iterations = 0;
     constexpr int kMaxResolutionDepth = 5;
 
     while (resolved.contains('$') && iterations < kMaxResolutionDepth) {
-        auto match = var_pattern.match(resolved);
+        const auto match = kVarPattern.match(resolved);
         if (!match.hasMatch()) {
             break;
         }
@@ -382,7 +388,7 @@ QString InstallScriptParser::extractParameter(const QString& call_text, const QS
         QString::fromLatin1(kParameterPattern).arg(QRegularExpression::escape(param_name)),
         QRegularExpression::CaseInsensitiveOption);
 
-    auto match = pattern.match(call_text);
+    const auto match = pattern.match(call_text);
     if (!match.hasMatch()) {
         return {};
     }
@@ -394,7 +400,7 @@ QString InstallScriptParser::extractParameter(const QString& call_text, const QS
         QString::fromLatin1(kQuotedParameterPattern).arg(QRegularExpression::escape(param_name)),
         QRegularExpression::CaseInsensitiveOption);
 
-    auto quoted_match = quoted_pattern.match(call_text);
+    const auto quoted_match = quoted_pattern.match(call_text);
     if (quoted_match.hasMatch()) {
         return quoted_match.captured(1).trimmed();
     }

@@ -112,7 +112,7 @@ struct AiCommandResult {
 enum class AiCommandTarget {
     PowerShell,
     Cmd,
-    Process
+    Process,
 };
 
 /// @brief The broker's pre-launch preconditions, decided from the request ALONE.

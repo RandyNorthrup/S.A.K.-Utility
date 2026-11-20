@@ -17,6 +17,9 @@
 
 #include "sak/ai/ai_credential_store.h"
 #include "sak/ai/ai_secret_redaction.h"
+#include "sak/no_follow_fs.h"
+
+#include "../support/junction_fixture.h"
 
 #include <QDir>
 #include <QFile>
@@ -24,7 +27,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
-#include <QProcess>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -61,7 +63,16 @@ private Q_SLOTS:
     void keyFileVersionIsChecked();
     void decryptedKeyIsValidatedLikeASavedOne();
     void savedKeyFileIsRestrictedToItsUser();
-    void keyFileSavesThroughAJunctionedFolder();
+    void keyFileIsNeverWrittenThroughAJunctionedFolder();
+    void keyFileSaveLeavesOnlyTheKeyFile();
+    void keyFileDeleteRemovesALinkNotItsTarget();
+    void keyFileLinkIsNeverRead();
+    void redactsModelVendorKeyShapes();
+    void redactsZaiAndMetaKeyShapes();
+    void redactsGoogleAqKeys();
+    void redactsJsonWebTokensOutsideAHeader();
+    void redactsRegisteredSecretValuesWhateverTheirShape();
+    void loadedKeyIsRedactedByValue();
 };
 
 namespace {
@@ -325,37 +336,193 @@ void AiCredentialStoreTests::savedKeyFileIsRestrictedToItsUser() {
     QVERIFY2(problem.isEmpty(), qPrintable(problem));
 }
 
-void AiCredentialStoreTests::keyFileSavesThroughAJunctionedFolder() {
-    // A portable copy run from a mapped network drive, a SUBST drive or a junctioned folder
-    // reaches its data folder through a path that resolves to another spelling. PermissionManager's
-    // apply refuses such a path for an elevated change; for the key file the store has just
-    // written, that refusal would only turn into a failed save and a deleted key file. The save
-    // must succeed, and the real file must carry the restricted DACL.
+// F-L4-1 (owner ruling 2026-11-11). The credential folder is in the data folder, which on a flash
+// drive other accounts may be able to write to. A junction planted there used to take an
+// administrator's key file wherever it pointed (the save went through QSaveFile at the path, and
+// this test's predecessor asserted that a save through a junctioned folder SUCCEEDED). Now the
+// folder is held without following a link and the save is refused, leaving the target untouched.
+// A portable copy reached through a junction ABOVE its own folder still works: production paths
+// are anchored at the program's folder (app_paths::openDataSubdirectory), and only what lies below
+// the anchor must be ordinary folders.
+void AiCredentialStoreTests::keyFileIsNeverWrittenThroughAJunctionedFolder() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString real_folder = dir.filePath(QStringLiteral("real"));
-    QVERIFY(QDir().mkpath(real_folder));
-    const QString junction = dir.filePath(QStringLiteral("linked"));
-    const QString cmd =
-        QDir(qEnvironmentVariable("SystemRoot")).filePath(QStringLiteral("System32/cmd.exe"));
-    QCOMPARE(QProcess::execute(cmd,
-                               {QStringLiteral("/d"),
-                                QStringLiteral("/c"),
-                                QStringLiteral("mklink"),
-                                QStringLiteral("/J"),
-                                QDir::toNativeSeparators(junction),
-                                QDir::toNativeSeparators(real_folder)}),
-             0);
-    const auto remove_junction = qScopeGuard([junction]() { QDir().rmdir(junction); });
+    const QString canary = dir.filePath(QStringLiteral("canary"));
+    const QByteArray canary_bytes = QByteArrayLiteral("the canary must survive");
+    QVERIFY(sak::test::createCanary(canary, QStringLiteral("keep.txt"), canary_bytes));
+    const QString junction = dir.filePath(QStringLiteral("credentials"));
+    QVERIFY(sak::test::createJunction(junction, canary));
 
     QString error;
-    QVERIFY2(sak::ai::CredentialStore::saveApiKeyToPathForTesting(
-                 QDir(junction).filePath(QStringLiteral("key.json")), fixtureApiKey(), &error),
+    QVERIFY(!sak::ai::CredentialStore::saveApiKeyToPathForTesting(
+        QDir(junction).filePath(QStringLiteral("key.json")), fixtureApiKey(), &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(sak::test::canaryIntact(canary, QStringLiteral("keep.txt"), canary_bytes));
+    QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden).size(), 1);
+}
+
+// The key file is published by a rename from a staged name: nothing else is left in the folder,
+// and a failed save leaves nothing at all.
+void AiCredentialStoreTests::keyFileSaveLeavesOnlyTheKeyFile() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("key.json"));
+    QString error;
+    QVERIFY2(sak::ai::CredentialStore::saveApiKeyToPathForTesting(path, fixtureApiKey(), &error),
              qPrintable(error));
-    const QString real_file = QDir(real_folder).filePath(QStringLiteral("key.json"));
-    QVERIFY(QFileInfo::exists(real_file));
-    const QString problem = daclRestrictionProblem(real_file);
-    QVERIFY2(problem.isEmpty(), qPrintable(problem));
+    QVERIFY2(sak::ai::CredentialStore::saveApiKeyToPathForTesting(path, fixtureApiKey(), &error),
+             qPrintable(error));
+    QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden),
+             QStringList{QStringLiteral("key.json")});
+}
+
+// Clearing the key removes a link planted at the key file's name as itself, never the folder it
+// points at (it used to be QFile::remove on the path).
+void AiCredentialStoreTests::keyFileDeleteRemovesALinkNotItsTarget() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString canary = dir.filePath(QStringLiteral("canary"));
+    const QByteArray canary_bytes = QByteArrayLiteral("the canary must survive");
+    QVERIFY(sak::test::createCanary(canary, QStringLiteral("keep.txt"), canary_bytes));
+    const QString path = dir.filePath(QStringLiteral("key.json"));
+    QVERIFY(sak::test::createJunction(path, canary));
+
+    QString error;
+    QVERIFY2(sak::ai::CredentialStore::deleteApiKeyAtPathForTesting(path, &error),
+             qPrintable(error));
+    QVERIFY(sak::no_follow::entryKind(path) == sak::no_follow::EntryKind::Missing);
+    QVERIFY(sak::test::canaryIntact(canary, QStringLiteral("keep.txt"), canary_bytes));
+}
+
+// A link at the key file's name is not a credential: it is reported, never read through.
+void AiCredentialStoreTests::keyFileLinkIsNeverRead() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString target = dir.filePath(QStringLiteral("elsewhere"));
+    QVERIFY(QDir().mkpath(target));
+    const QString path = dir.filePath(QStringLiteral("key.json"));
+    QVERIFY(sak::test::createJunction(path, target));
+    QString error;
+    QVERIFY(sak::ai::CredentialStore::loadApiKeyFromPathForTesting(path, &error).isEmpty());
+    QVERIFY2(error.contains(QStringLiteral("not an ordinary file")), qPrintable(error));
+}
+
+// F-L4-2. Keys of the model vendors the assistant is gaining carry prefixes the catalogue did not
+// know. Each sample is built from parts so the source holds no key-shaped literal.
+void AiCredentialStoreTests::redactsModelVendorKeyShapes() {
+    const QString tail = QStringLiteral("Q7wE9rT2yU4iO6pA8sD0fG3hJ5kL1zX");
+    const QList<QPair<QString, QString>> cases = {
+        {QStringLiteral("xai") + QStringLiteral("-") + tail, QStringLiteral("[redacted-xai-key]")},
+        {QStringLiteral("gsk") + QStringLiteral("_") + tail, QStringLiteral("[redacted-groq-key]")},
+        {QStringLiteral("fw") + QStringLiteral("_") + tail,
+         QStringLiteral("[redacted-fireworks-key]")},
+        {QStringLiteral("sk-ant") + QStringLiteral("-api03-") + tail,
+         QStringLiteral("sk-...[redacted]")},
+        {QStringLiteral("sk-or") + QStringLiteral("-v1-") + tail,
+         QStringLiteral("sk-...[redacted]")},
+    };
+    for (const auto& [secret, marker] : cases) {
+        const QString out =
+            sak::ai::redactSecrets(QStringLiteral("key ") + secret + QStringLiteral(" end"));
+        QVERIFY2(!out.contains(tail), qPrintable(out));
+        QCOMPARE(out, QStringLiteral("key ") + marker + QStringLiteral(" end"));
+    }
+}
+
+// P2c. Z.ai's keys are 32 lower-case hex digits, a dot and the secret; Meta Model API keys are
+// LLM_<secret> or LLM|<number>|<secret> (shapes from prior research, MIT, same owner).
+// Neither has a prefix the other rules knew. Built from parts so the source holds no key.
+void AiCredentialStoreTests::redactsZaiAndMetaKeyShapes() {
+    const QString hex = QStringLiteral("0f1e2d3c4b5a6978") + QStringLiteral("8796a5b4c3d2e1f0");
+    const QString tail = QStringLiteral("Q7wE9rT2yU4iO6pA");
+    const QString long_tail = QString(tail).repeated(5);  // 80 characters: no tail may survive
+    const QList<QPair<QString, QString>> cases = {
+        {hex + QStringLiteral(".") + tail, QStringLiteral("[redacted-zai-key]")},
+        {hex + QStringLiteral(".") + long_tail, QStringLiteral("[redacted-zai-key]")},
+        {QStringLiteral("LLM") + QStringLiteral("_") + tail + tail,
+         QStringLiteral("[redacted-meta-key]")},
+        {QStringLiteral("LLM") + QStringLiteral("|1234567890|") + tail,
+         QStringLiteral("[redacted-meta-key]")},
+    };
+    for (const auto& [secret, marker] : cases) {
+        const QString out =
+            sak::ai::redactSecrets(QStringLiteral("key ") + secret + QStringLiteral(" end"));
+        QVERIFY2(!out.contains(tail), qPrintable(out));
+        QCOMPARE(out, QStringLiteral("key ") + marker + QStringLiteral(" end"));
+    }
+    // Ordinary text of a similar look is left alone: a file named by a 32-digit hash, a short
+    // word after LLM_, 31 hex digits.
+    const QStringList plains = {QString(hex + QStringLiteral(".txt")),
+                                QStringLiteral("LLM_short and LLM|12|"),
+                                QString(hex.sliced(1) + QStringLiteral(".") + tail)};
+    for (const QString& plain : plains) {
+        QCOMPARE(sak::ai::redactSecrets(plain), plain);
+    }
+}
+
+// Google's newer API keys are "AQ." and URL-safe base64 (the live run of 2026-11-19 met one, 53
+// characters, which no rule knew). A synthetic value built from parts; never a real key.
+void AiCredentialStoreTests::redactsGoogleAqKeys() {
+    const QString body =
+        QStringLiteral("Xy3_Qw-9Zr2Lm8Kp4Vt6Nb1Hc5Jd7Fg0Se2Ua4Wo6Ri8");  // 44 chars
+    const QString key = QStringLiteral("AQ") + QStringLiteral(".") + body;
+    QCOMPARE(sak::ai::redactSecrets(QStringLiteral("key ") + key + QStringLiteral(" end")),
+             QStringLiteral("key [redacted-google-key] end"));
+    const QString longer = key + body;  // no tail survives a longer key
+    QCOMPARE(sak::ai::redactSecrets(QStringLiteral("x=") + longer).contains(body), false);
+    // Prose and short identifiers of a similar look are left alone: 39 characters after the dot,
+    // "FAQ." inside a word, a sentence ending "AQ.".
+    const QStringList plains = {QString(QStringLiteral("AQ") + QStringLiteral(".") + body.left(39)),
+                                QString(QStringLiteral("see the F") + key),
+                                QStringLiteral("the device is AQ. Then it stops.")};
+    for (const QString& plain : plains) {
+        QCOMPARE(sak::ai::redactSecrets(plain), plain);
+    }
+}
+
+// An OAuth access token or OpenID ID token in a token response or a log line, not after
+// "Bearer": the bearer rule never saw it.
+void AiCredentialStoreTests::redactsJsonWebTokensOutsideAHeader() {
+    const QString jwt = QStringLiteral("eyJhbGciOiJSUzI1NiJ9") + QStringLiteral(".") +
+                        QStringLiteral("eyJzdWIiOiJ1c2VyLTEyMyJ9") + QStringLiteral(".") +
+                        QStringLiteral("c2lnbmF0dXJlLWJ5dGVz");
+    const QString out = sak::ai::redactSecrets(QStringLiteral("id ") + jwt + QStringLiteral(" ok"));
+    QCOMPARE(out, QStringLiteral("id [redacted-jwt] ok"));
+}
+
+// Mistral and Azure keys are plain random strings: no pattern can know them, so the value itself
+// is registered and redacted wherever it shows up.
+void AiCredentialStoreTests::redactsRegisteredSecretValuesWhateverTheirShape() {
+    const QString plain = QStringLiteral("Zq8vR2mN4pL6") + QStringLiteral("tY1wX3cB9nM7");
+    const QString text = QStringLiteral("error from host: key ") + plain + QStringLiteral(" bad");
+    QCOMPARE(sak::ai::redactSecrets(text), text);  // unknown shape, unregistered: untouched
+    sak::ai::registerSecretValue(plain);
+    const auto forget = qScopeGuard([plain]() { sak::ai::forgetSecretValue(plain); });
+    QCOMPARE(sak::ai::redactSecrets(text),
+             QStringLiteral("error from host: key [redacted-known-secret] bad"));
+    sak::ai::forgetSecretValue(plain);
+    QCOMPARE(sak::ai::redactSecrets(text), text);
+    // Too short to register: it would match ordinary words.
+    sak::ai::registerSecretValue(QStringLiteral("short"));
+    QCOMPARE(sak::ai::redactSecrets(QStringLiteral("a short note")),
+             QStringLiteral("a short note"));
+}
+
+// The credential store registers the key it loads, so a prefix-less key read back from disk is
+// redacted by value from then on.
+void AiCredentialStoreTests::loadedKeyIsRedactedByValue() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("key.json"));
+    const QString plain = QStringLiteral("Hb5nK8sW2qT6") + QStringLiteral("vZ9mR3xL7pD4");
+    QString error;
+    QVERIFY2(sak::ai::CredentialStore::saveApiKeyToPathForTesting(path, plain, &error),
+             qPrintable(error));
+    sak::ai::forgetSecretValue(plain);  // the save registered it; prove the LOAD does too
+    const auto forget = qScopeGuard([plain]() { sak::ai::forgetSecretValue(plain); });
+    QCOMPARE(sak::ai::CredentialStore::loadApiKeyFromPathForTesting(path, &error), plain);
+    QVERIFY2(!sak::ai::redactSecrets(QStringLiteral("x ") + plain).contains(plain),
+             qPrintable(error));
 }
 
 void AiCredentialStoreTests::credentialDecryptFailureWipesCiphertextAndEntropy() {

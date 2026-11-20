@@ -6,6 +6,8 @@
 
 #include "sak/accessibility_audit.h"
 #include "sak/app_paths.h"
+#include "sak/chocolatey_layout.h"
+#include "sak/config_manager.h"
 #include "sak/crash_reporter.h"
 #include "sak/elevation_manager.h"
 #include "sak/error_codes.h"
@@ -19,6 +21,7 @@
 #include "sak/single_instance_guard.h"
 #include "sak/splash_screen.h"
 #include "sak/version.h"
+#include "sak/web_host_runtime.h"
 #include "sak/wheel_policy.h"
 #include "sak/win32mcp/win32_mcp_entry.h"
 #include "sak/windows11_theme.h"
@@ -375,6 +378,33 @@ void signalElevatedReady(int argc, char* argv[]) {
     }
 }
 
+/// What an earlier S.A.K. let Chocolatey install beside its bundled choco.exe (packages, shims) is
+/// moved to data\chocolatey before anything checks the program files (chocolatey_layout.h), so a
+/// technician whose copy installed a package is not refused every elevation from then on. What
+/// cannot be moved is reported with what to do by hand; the integrity check still names the file.
+void moveChocolateyStateOutOfProgramFiles(const RuntimeOptions& options) {
+    const QString program_dir = programDirectoryFromModule();
+    const QString bundle = program_dir + QStringLiteral("\\tools\\chocolatey");
+    const QString install_root =
+        sak::chocolatey_layout::installRootFor(program_dir + QStringLiteral("\\data"));
+    const auto migration = sak::chocolatey_layout::migrateLegacyState(bundle, install_root);
+    for (const QString& moved : migration.moved) {
+        std::cerr << "Moved Chocolatey's " << moved.toStdString() << " to the data folder\n";
+    }
+    if (migration.failed.isEmpty()) {
+        return;
+    }
+    const QString advice = sak::chocolatey_layout::manualMoveAdvice(bundle, install_root);
+    std::cerr << advice.toStdString() << " ("
+              << migration.failed.join(QStringLiteral("; ")).toStdString() << ")\n";
+    if (!options.startup_smoke_test && !options.accessibility_audit) {
+        MessageBoxW(nullptr,
+                    reinterpret_cast<LPCWSTR>(advice.utf16()),
+                    L"S.A.K. Utility",
+                    MB_OK | MB_ICONWARNING);
+    }
+}
+
 /// Security brief 4c, before Qt loads anything: no DLL from the current directory, ever; and when
 /// elevated, no DLL from PATH either, the current directory is System32, Qt looks for plugins only
 /// in the program's own folder, and every program file is verified and held for the whole run. A
@@ -382,6 +412,7 @@ void signalElevatedReady(int argc, char* argv[]) {
 bool hardenProcessStart(int argc, char* argv[], const RuntimeOptions& options) {
     SetDllDirectoryW(L"");
     sak::program_integrity::captureRunningImageIdentity();
+    moveChocolateyStateOutOfProgramFiles(options);
     if (!sak::ElevationManager::isElevated()) {
         return true;
     }
@@ -414,6 +445,28 @@ bool hardenProcessStart(int argc, char* argv[], const RuntimeOptions& options) {
 /// After startup, an elevated run checks every module it has loaded (security brief 4c): one
 /// from the program folder must pass the program-file policy, any other must come from Windows or
 /// Program Files. One that does not has already run its DllMain; the run logs it and ends.
+/// The web host's process set-up, once the log and the settings exist: each inherited Qt cache
+/// variable prepareBeforeApplication cleared is logged by name, a refusal from it is logged (every
+/// view then repeats it and the rest of S.A.K. runs), and otherwise the user's GPU setting is
+/// applied before any view can start (W-D12: software unless the setting is on and the run is not
+/// elevated).
+void settleWebHostRuntime(const std::expected<void, QString>& prepared) {
+    for (const QString& name : sak::WebHostRuntime::clearedInheritedVariables()) {
+        sak::logInfo("{}", sak::web_host::clearedVariableLine(name).toStdString());
+    }
+    if (!prepared) {
+        sak::logWarning("Web host: {}", prepared.error().toStdString());
+        return;
+    }
+    const auto chosen = sak::WebHostRuntime::applyRenderPreference(
+        sak::ConfigManager::instance().getWebHostPrefersGpu());
+    if (!chosen) {
+        sak::logWarning("Web host: {}", chosen.error().toStdString());
+        return;
+    }
+    sak::logInfo("Web host: {} rendering", sak::WebHostRuntime::renderConfig().name.toStdString());
+}
+
 void scheduleElevatedModuleAudit(QApplication& app) {
     if (!sak::ElevationManager::isElevated()) {
         return;
@@ -693,6 +746,14 @@ int runApplication(int argc, char* argv[]) {
     if (!hardenProcessStart(argc, argv, options)) {
         return 1;
     }
+    // Before anything can move it (the web host makes its QtWebEngine objects in data\webwd,
+    // W-D7), so every program S.A.K. starts is given this one (W-D9).
+    sak::app_paths::captureChildWorkingDirectory();
+    // Chromium's switches and the render configuration are process-wide and read by QtWebEngine
+    // when it starts; they are set here, before the application object, from the policy DLL,
+    // which loads no QtWebEngine (R5, R6). The outcome is logged once the log exists.
+    const auto web_host_prepared =
+        sak::WebHostRuntime::prepareBeforeApplication(sak::ElevationManager::isElevated());
     writeStartupSmokePhase(options.startup_smoke_test, "before-qt-app");
     if (options.accessibility_audit) {
         writeAccessibilityAuditStatusTo(options.accessibility_audit_output,
@@ -726,6 +787,7 @@ int runApplication(int argc, char* argv[]) {
     // The saved theme (Light / Dark / System, from the portable config) once the data folder is
     // decided; System keeps following Windows. Surfaces are flat with 1px borders.
     sak::ui::initializeAppTheme(app);
+    settleWebHostRuntime(web_host_prepared);
     scheduleElevatedModuleAudit(app);
     return showMainWindow(app,
                           **instance,

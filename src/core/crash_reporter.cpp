@@ -46,12 +46,14 @@ LONG WINAPI sakUnhandledExceptionFilter(EXCEPTION_POINTERS* info) {
     const DWORD pid = GetCurrentProcessId();
     const DWORD tid = GetCurrentThreadId();
     const std::wstring stem = CrashReporter::crashFileStem(pid,
-                                                           {.year = st.wYear,
-                                                            .month = st.wMonth,
-                                                            .day = st.wDay,
-                                                            .hour = st.wHour,
-                                                            .minute = st.wMinute,
-                                                            .second = st.wSecond});
+                                                           {
+                                                               .year = st.wYear,
+                                                               .month = st.wMonth,
+                                                               .day = st.wDay,
+                                                               .hour = st.wHour,
+                                                               .minute = st.wMinute,
+                                                               .second = st.wSecond,
+                                                           });
 
     // Minidump.
     const std::wstring dmp_path = g_crash_dir + L"\\" + stem + L".dmp";

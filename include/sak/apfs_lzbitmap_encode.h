@@ -187,9 +187,9 @@ inline void findGoodPattern(EncodeState& s) {
     for (int i = 0; i < bytecnt; ++i) {
         needle |= static_cast<uint64_t>(s.src[i]) << (i * 8);
     }
-    PatternMatch m{s.src - s.period, 0};
+    PatternMatch m{.ref = s.src - s.period, .cost = 0};
     m.cost = compareBytes(loadU64(m.ref, s.src_limit), needle);
-    const size_t history = static_cast<size_t>(s.src - s.src_base);
+    const auto history = static_cast<size_t>(s.src - s.src_base);
     if (m.cost > 1) {
         const uint8_t* split = s.src - std::min<size_t>(history, 0xFF);
         searchOneBytePattern(s, needle, split, m);
@@ -551,7 +551,7 @@ inline void findMostCommonBitmaps(EncodeState& s) {
                           kChunkHeaderSize;
     out.assign(maxLen, 0);
 
-    auto st = std::make_unique<EncodeState>();
+    const auto st = std::make_unique<EncodeState>();
     EncodeState& s = *st;
     s.src = src;
     s.src_base = src;

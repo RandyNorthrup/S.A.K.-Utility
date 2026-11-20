@@ -23,8 +23,9 @@ GzipDecompressor::~GzipDecompressor() {
 bool GzipDecompressor::initStream() {
     const int ret = inflateInit2(&m_zstream, kZlibMaxWindowBits + kZlibGzipDetectionWindowBits);
     if (ret != Z_OK) {
-        m_lastError = QString("Failed to initialize zlib: %1")
-                          .arg((m_zstream.msg != nullptr) ? m_zstream.msg : "zlib gave no message");
+        m_last_error = QString("Failed to initialize zlib: %1")
+                           .arg((m_zstream.msg != nullptr) ? m_zstream.msg
+                                                           : "zlib gave no message");
         return false;
     }
     m_zstream.avail_in = 0;
@@ -60,9 +61,9 @@ GzipDecompressor::StepResult GzipDecompressor::decompressStep() {
         return StepResult::stream_end;
     }
     if (ret != Z_OK) {
-        m_lastError = QString("Decompression error: %1 (%2)")
-                          .arg((m_zstream.msg != nullptr) ? m_zstream.msg : "zlib gave no message")
-                          .arg(ret);
+        m_last_error = QString("Decompression error: %1 (%2)")
+                           .arg((m_zstream.msg != nullptr) ? m_zstream.msg : "zlib gave no message")
+                           .arg(ret);
         return StepResult::error;
     }
     return StepResult::ok;
@@ -74,8 +75,9 @@ bool GzipDecompressor::resetStreamForNextMember() {
     // so the bytes after the previous member feed the next one (B8-12).
     const int ret = inflateReset(&m_zstream);
     if (ret != Z_OK) {
-        m_lastError = QString("Failed to reset zlib for the next member: %1")
-                          .arg((m_zstream.msg != nullptr) ? m_zstream.msg : "zlib gave no message");
+        m_last_error = QString("Failed to reset zlib for the next member: %1")
+                           .arg((m_zstream.msg != nullptr) ? m_zstream.msg
+                                                           : "zlib gave no message");
         return false;
     }
     return true;

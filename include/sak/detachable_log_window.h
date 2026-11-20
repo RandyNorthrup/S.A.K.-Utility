@@ -48,7 +48,7 @@ public:
     void clearLog();
 
     /** Get the underlying text edit (read-only access). */
-    QTextEdit* logTextEdit() const { return m_logEdit; }
+    [[nodiscard]] QTextEdit* logTextEdit() const { return m_logEdit; }
 
     /** Toggle visibility. */
     void setLogVisible(bool visible);
@@ -89,7 +89,7 @@ private:
     /// @brief Move a main window that leaves the log no room to its left, as far as the screen
     ///        allows. A maximized or full-screen one has nowhere to go, and stays.
     void makeRoomBesideMainWindow();
-    QWidget* findMainWindow() const;
+    [[nodiscard]] QWidget* findMainWindow() const;
 
     QTextEdit* m_logEdit{nullptr};
     QPushButton* m_jumpToNewestButton{nullptr};
@@ -111,7 +111,7 @@ class LogToggleSwitch : public QWidget {
 public:
     explicit LogToggleSwitch(const QString& label, QWidget* parent = nullptr);
 
-    bool isChecked() const { return m_checked; }
+    [[nodiscard]] bool isChecked() const { return m_checked; }
     void setChecked(bool checked);
     [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] QSize minimumSizeHint() const override;
@@ -132,7 +132,10 @@ private:
 ///        returns the row so the page can add its own controls after it.
 /// @details Every tool tab calls this, so the Log switch sits in one place on all of them; a tab
 ///          whose page holds sub-tabs puts it under them, not inside one. @p page_layout's own
-///          margins are counted, so the switch lands in the same place whatever they are.
+///          margins are counted, so the switch lands in the same place whatever they are. After
+///          the stretch sits a sak::PanelFooterHost: a panel puts its actions in the row through
+///          sak::PanelChrome::addFooterWidget (panel_chrome.h), and the row shows those of the
+///          deepest panel or sub-tab shown under the page.
 QHBoxLayout* addLogFooter(QVBoxLayout* page_layout, LogToggleSwitch* toggle);
 
 }  // namespace sak

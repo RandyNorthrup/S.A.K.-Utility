@@ -3,7 +3,9 @@
 
 #include "sak/ai/ai_human_gate_store.h"
 
+#include "sak/app_paths.h"
 #include "sak/format_utils.h"
+#include "sak/no_follow_fs.h"
 
 #include <QDir>
 #include <QFile>
@@ -26,26 +28,21 @@ constexpr qsizetype kGeneratedGateIdChars = 12;
 constexpr qint64 kMaxGateLogBytes = 32LL * 1024 * 1024;
 
 bool appendJsonLine(const QString& path, const QJsonObject& object, QString& error_message) {
+    // The folder is created and held without following a link, and the record is appended
+    // without following a link at the file's name (owner ruling 2026-11-11, F-L4-1). A partial
+    // record is cut back by appendToFile: otherwise loadGates skips the malformed line and an
+    // already-approved gate resolves back to its older pending record on next start.
     const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath())) {
-        error_message =
-            QStringLiteral("Could not create human-gate directory: %1").arg(info.absolutePath());
+    const auto folder = sak::app_paths::holdFolder(info.absolutePath(), true);
+    if (!folder) {
+        error_message = QStringLiteral("Could not create human-gate directory: %1 (%2)")
+                            .arg(info.absolutePath(), folder.error());
         return false;
     }
-    QFile file(path);
-    if (!file.open(QIODevice::Append | QIODevice::Text)) {
-        error_message =
-            QStringLiteral("Could not append human-gate log: %1").arg(file.errorString());
-        return false;
-    }
-    const qint64 original_size = file.size();
     const QByteArray payload = QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
-    if (file.write(payload) != payload.size() || !file.flush()) {
-        // Roll back a partial record: otherwise loadGates skips the malformed line and an
-        // already-approved gate resolves back to its older pending record on next start.
-        const QString detail = file.errorString();
-        file.resize(original_size);
-        error_message = QStringLiteral("Short write to human-gate log: %1").arg(detail);
+    if (const auto appended = sak::no_follow::appendToFile(*folder, info.fileName(), payload);
+        !appended) {
+        error_message = QStringLiteral("Could not append human-gate log: %1").arg(appended.error());
         return false;
     }
     return true;

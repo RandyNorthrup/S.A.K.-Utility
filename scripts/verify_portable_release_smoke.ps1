@@ -17,7 +17,7 @@ $required = @(
     'sak_elevated_helper.exe',
     'sak_apfs_writer_cli.exe',
     'sak_hfs_writer_cli.exe',
-    'sak_browser_control.crx',
+    'browser-extension/manifest.json',
     'Qt6Core.dll',
     'Qt6Gui.dll',
     'Qt6Widgets.dll',
@@ -34,6 +34,11 @@ foreach ($rel in $required) {
 
 if (Get-ChildItem -LiteralPath $root -Recurse -Filter '*.local.json' -ErrorAction Stop) {
     Fail 'local provider/app config leaked into package'
+}
+# The unpacked browser extension carries the store's PUBLIC key only; no private key ships.
+if (Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop |
+        Where-Object { $_.Extension -in '.pem', '.p12', '.pfx' }) {
+    Fail 'a private-key file is in the package'
 }
 if (Test-Path -LiteralPath (Join-Path $root 'tools/filesystem/_build')) {
     Fail 'tools/filesystem/_build leaked into package'

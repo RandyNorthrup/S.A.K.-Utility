@@ -563,6 +563,17 @@ std::optional<bool> parseDiskOfflineState(const QJsonObject& object) {
     return value.toBool();
 }
 
+// What the drive itself was asked, with administrator rights: its rotation rate, and which NVMe
+// Sanitize methods it offers or why it could not say.
+void parseDriveAnswers(const QJsonObject& object, PartitionDiskInfo* disk) {
+    disk->rotation_rate_rpm = std::max(0, object.value(QStringLiteral("RotationRateRpm")).toInt(0));
+    disk->nvme_sanitize_methods = object.value(QStringLiteral("NvmeSanitizeMethods"))
+                                      .toString()
+                                      .split(QLatin1Char(','), Qt::SkipEmptyParts);
+    disk->nvme_sanitize_error =
+        object.value(QStringLiteral("NvmeSanitizeError")).toString().trimmed();
+}
+
 PartitionDiskInfo parseDisk(const QJsonObject& object) {
     PartitionDiskInfo disk;
     disk.disk_number =
@@ -574,7 +585,7 @@ PartitionDiskInfo parseDisk(const QJsonObject& object) {
     disk.bus_type = object.value(QStringLiteral("BusType")).toString();
     disk.media_type = object.value(QStringLiteral("MediaType")).toString();
     disk.provisioning_type = object.value(QStringLiteral("ProvisioningType")).toString().trimmed();
-    disk.rotation_rate_rpm = std::max(0, object.value(QStringLiteral("RotationRateRpm")).toInt(0));
+    parseDriveAnswers(object, &disk);
     QString partitionStyleText = object.value(QStringLiteral("PartitionStyle")).toString();
     if (partitionStyleText.isEmpty()) {
         partitionStyleText = object.value(QStringLiteral("PartitionScheme")).toString();
@@ -655,6 +666,8 @@ void markAdministratorStatePending(PartitionInventory* inventory) {
     for (auto& disk : inventory->disks) {
         disk.reliability_query_succeeded = true;
         disk.rotation_rate_pending = diskMediaIsUnspecified(disk);
+        disk.nvme_sanitize_pending = disk.bus_type.compare(QStringLiteral("NVMe"),
+                                                           Qt::CaseInsensitive) == 0;
         for (auto& partition : disk.partitions) {
             if (!partition.volume || !partition.volume->hasDriveLetter()) {
                 continue;
@@ -1332,6 +1345,24 @@ static QString inventoryPowerShellDiskQueriesScript() {
     $rotationRateRpm = Get-SakRotationRateRpm -DiskNumber $disk.Number `
       -OnWait { param($seconds) Write-SakScanWaiting -Step $rotationStep -Seconds $seconds }
   }
+  # Which NVMe Sanitize methods the drive offers (its SANICAP), for Sanitize Disk. Asking the drive
+  # takes administrator rights.
+  $nvmeSanitizeMethods = ''
+  $nvmeSanitizeError = ''
+  if ($sakReadAdministratorState -and "$($disk.BusType)" -ceq 'NVMe') {
+    $sanitizeStep = "sanitize methods of disk $sakDiskIndex"
+    Write-SakScanProgress $sanitizeStep
+    $sanitizeAnswer = Invoke-SakBoundedCall -Step $sanitizeStep -ArgumentList @([int]$disk.Number) -Script {
+      param($number) [Sak.NvmeSanitize]::MethodsText([Sak.NvmeSanitize]::ReadIdentifyController($number))
+    }
+    if (-not $sanitizeAnswer.Finished) {
+      $nvmeSanitizeError = "the drive did not answer within $sakQuerySeconds s"
+    } elseif ($sanitizeAnswer.ErrorId -or $sanitizeAnswer.Error) {
+      $nvmeSanitizeError = "$($sanitizeAnswer.Error)"
+    } else {
+      $nvmeSanitizeMethods = "$(@($sanitizeAnswer.Items) | Select-Object -First 1)"
+    }
+  }
   Write-SakScanProgress "partitions of disk $sakDiskIndex"
   $partitionQuery = if ($disk.PSObject.Properties.Name -contains 'DynamicPartitions') {
     [pscustomobject]@{ Failed = $false; Error = ''; Items = @($disk.DynamicPartitions) }
@@ -1350,6 +1381,8 @@ static QString inventoryPowerShellDiskQueriesScript() {
     # Get-Disk has no media type. Only the physical disk says HDD, SSD or Unspecified.
     MediaType = if ($physical) { "$($physical.MediaType)" } else { '' }
     RotationRateRpm = $rotationRateRpm
+    NvmeSanitizeMethods = $nvmeSanitizeMethods
+    NvmeSanitizeError = $nvmeSanitizeError
     PartitionScheme = "$($disk.PartitionStyle)"
     SmartSummary = if ($reliability) { 'Storage reliability counters available' } else { '' }
     ReliabilityQuerySucceeded = [bool]$reliability

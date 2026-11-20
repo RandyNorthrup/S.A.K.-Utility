@@ -65,8 +65,8 @@ inline constexpr int kApfsLzbitmapMaxBlockBytes = kApfsLzbitmapBlockSize + 1;
                                      static_cast<size_t>(block.size()),
                                      compressed);
     if (ok && static_cast<int>(compressed.size()) < block.size() + 1) {
-        return QByteArray(reinterpret_cast<const char*>(compressed.data()),
-                          static_cast<qsizetype>(compressed.size()));
+        return {reinterpret_cast<const char*>(compressed.data()),
+                static_cast<qsizetype>(compressed.size())};
     }
     QByteArray stored;
     stored.reserve(block.size() + 1);
@@ -123,19 +123,19 @@ inline constexpr int kApfsLzbitmapMaxBlockBytes = kApfsLzbitmapBlockSize + 1;
 // exceed the 32-bit offset range or a block would overflow the per-block size bound.
 template <class EncodeBlockFn>
 [[nodiscard]] inline QByteArray apfsBuildBlockOffsResourceFork(const QByteArray& data,
-                                                               EncodeBlockFn encodeBlock) {
+                                                               EncodeBlockFn encode_block) {
     const int blockCount = apfsLzbitmapBlockCount(static_cast<uint64_t>(data.size()));
-    const int tableBytes = (blockCount + 1) * static_cast<int>(sizeof(uint32_t));
+    const int table_bytes = (blockCount + 1) * static_cast<int>(sizeof(uint32_t));
 
     QByteArray blocks;
     QVector<uint32_t> offsets;
     offsets.reserve(blockCount + 1);
-    int64_t offset = tableBytes;
+    int64_t offset = table_bytes;
     for (int i = 0; i < blockCount; ++i) {
         offsets.append(static_cast<uint32_t>(offset));
         const QByteArray slice = data.mid(static_cast<qsizetype>(i) * kApfsLzbitmapBlockSize,
                                           kApfsLzbitmapBlockSize);
-        const QByteArray encoded = encodeBlock(slice);
+        const QByteArray encoded = encode_block(slice);
         if (encoded.isEmpty() || encoded.size() > kApfsLzbitmapMaxBlockBytes) {
             return {};
         }
@@ -147,9 +147,9 @@ template <class EncodeBlockFn>
     }
     offsets.append(static_cast<uint32_t>(offset));  // final sentinel == total size
 
-    QByteArray table(tableBytes, '\0');
+    QByteArray table(table_bytes, '\0');
     for (int i = 0; i <= blockCount; ++i) {
-        qToLittleEndian<uint32_t>(offsets.at(i), table.data() + i * sizeof(uint32_t));
+        qToLittleEndian<uint32_t>(offsets.at(i), table.data() + (i * sizeof(uint32_t)));
     }
     return table + blocks;
 }
@@ -167,7 +167,7 @@ template <class DecodeBlockFn>
     const QVector<uint32_t>& offsets,
     int i,
     uint64_t uncompressedSize,
-    DecodeBlockFn decodeBlock) {
+    DecodeBlockFn decode_block) {
     const uint32_t coffs = offsets.at(i);
     const uint32_t next = offsets.at(i + 1);
     if (next <= coffs || static_cast<uint64_t>(next) > static_cast<uint64_t>(blob.size())) {
@@ -175,8 +175,8 @@ template <class DecodeBlockFn>
     }
     const uint64_t expected =
         std::min<uint64_t>(kApfsLzbitmapBlockSize,
-                           uncompressedSize - static_cast<uint64_t>(i) * kApfsLzbitmapBlockSize);
-    return decodeBlock(
+                           uncompressedSize - (static_cast<uint64_t>(i) * kApfsLzbitmapBlockSize));
+    return decode_block(
         blob.mid(static_cast<qsizetype>(coffs), static_cast<qsizetype>(next - coffs)), expected);
 }
 
@@ -190,14 +190,14 @@ template <class DecodeBlockFn>
     if (blockCount == 0) {
         return uncompressedSize == 0 ? std::optional<QByteArray>(QByteArray()) : std::nullopt;
     }
-    const int tableBytes = (blockCount + 1) * static_cast<int>(sizeof(uint32_t));
-    if (blob.size() < tableBytes) {
+    const int table_bytes = (blockCount + 1) * static_cast<int>(sizeof(uint32_t));
+    if (blob.size() < table_bytes) {
         return std::nullopt;
     }
     QVector<uint32_t> offsets;
     offsets.reserve(blockCount + 1);
     for (int i = 0; i <= blockCount; ++i) {
-        offsets.append(qFromLittleEndian<uint32_t>(blob.constData() + i * sizeof(uint32_t)));
+        offsets.append(qFromLittleEndian<uint32_t>(blob.constData() + (i * sizeof(uint32_t))));
     }
     // The final block_offs entry is the authoritative resource-fork size (apfsck reads it from the
     // dstream's d_size). The reader may hand us a block-padded assembly, so require the sentinel to

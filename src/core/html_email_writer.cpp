@@ -6,19 +6,20 @@
 
 #include "sak/html_email_writer.h"
 
+#include "sak/app_paths.h"
 #include "sak/email_attachment_saver.h"
 #include "sak/email_content_id.h"
 #include "sak/email_html_sanitizer.h"
+#include "sak/image_magic.h"
 #include "sak/io_write_utils.h"
 #include "sak/logger.h"
+#include "sak/no_follow_fs.h"
 #include "sak/ost_converter_constants.h"
 #include "sak/report_style_constants.h"
 
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QTextStream>
 
 #include <vector>
@@ -30,9 +31,6 @@ namespace sak {
 namespace {
 
 constexpr int kMaxFilenameLength = 200;
-constexpr qsizetype kWebpRiffMinimumBytes = 8;
-constexpr qsizetype kWebpSignatureOffset = 8;
-constexpr qsizetype kWebpSignatureLength = 4;
 
 /// Content-ID of the attachment whose filename matches `name`, or empty if none.
 /// HTML inline images reference cid:<Content-ID>, not cid:<filename>, so the
@@ -57,22 +55,11 @@ QString escapeHtml(const QString& text) {
     return escaped;
 }
 
-/// Detect image MIME type from data
+/// The type of an inline image the writer embeds, from its magic bytes (imageMimeFromMagic):
+/// PNG, JPEG, GIF or WebP. A BMP was never embedded and still is not.
 QString detectImageMime(const QByteArray& data) {
-    if (data.startsWith("\x89PNG")) {
-        return QStringLiteral("image/png");
-    }
-    if (data.startsWith("\xFF\xD8\xFF")) {
-        return QStringLiteral("image/jpeg");
-    }
-    if (data.startsWith("GIF8")) {
-        return QStringLiteral("image/gif");
-    }
-    if (data.startsWith("RIFF") && data.size() > kWebpRiffMinimumBytes &&
-        data.mid(kWebpSignatureOffset, kWebpSignatureLength) == "WEBP") {
-        return QStringLiteral("image/webp");
-    }
-    return QString();
+    const QString mime = imageMimeFromMagic(data);
+    return mime == kImageMimeBmp ? QString() : mime;
 }
 
 // Reject a subfolder_path that escapes the output directory (a ".." traversal or an
@@ -159,6 +146,22 @@ bool targetWithinRoot(const QString& output_dir, const QString& target_dir) {
            (existing_real + QLatin1Char('/')).startsWith(root_slash, Qt::CaseInsensitive);
 }
 
+/// Write @p content as the page @p path: staged under a random name in the held folder (a link
+/// there is refused, never followed) and published without replacing a name made since it was
+/// chosen as free. The staged file is already open, so text mode is switched on to keep the line
+/// ends the page was always written with. The reason when it fails.
+std::expected<void, QString> savePage(const QString& path, const QByteArray& content) {
+    auto staged = app_paths::stageFile(path);
+    if (!staged) {
+        return std::unexpected(staged.error());
+    }
+    staged->device().setTextModeEnabled(true);
+    if (!writeFully(staged->device(), content)) {
+        return std::unexpected(staged->device().errorString());
+    }
+    return staged->publish(no_follow::Publish::NoReplace);
+}
+
 }  // namespace
 
 bool isInlineBodyImage(const PstItemDetail& item, const QString& name) {
@@ -239,7 +242,14 @@ std::expected<QString, error_code> HtmlEmailWriter::resolveMessageDirectory(
             return std::unexpected(error_code::path_traversal_attempt);
         }
     }
-    QDir().mkpath(dir_path);
+    // Each folder on the way is created and opened without following a link.
+    const auto held = app_paths::holdFolder(dir_path, true);
+    if (!held) {
+        logError("HtmlEmailWriter: failed to create directory: {}: {}",
+                 dir_path.toStdString(),
+                 held.error().toStdString());
+        return std::unexpected(error_code::write_error);
+    }
     // The lexical subfolderEscapes check is prefix-only; a junction/symlink pre-planted under the
     // output dir would redirect the created target elsewhere while still passing it. Resolve the
     // target through every reparse point and fail closed if its real location leaves the root.
@@ -267,16 +277,17 @@ std::expected<QString, error_code> HtmlEmailWriter::writeMessage(
     // Resolve collisions like EmlWriter: keep incrementing until the suffixed candidate is actually
     // FREE on disk. The old counter-only scheme never re-checked existence, so a crafted subject
     // (e.g. "X" appearing twice plus a distinct "X_2") could make the generated "_N" name collide
-    // with an already-written message and silently overwrite it.
+    // with an already-written message and silently overwrite it. A link at a name takes it too
+    // (QFile::exists follows a link, so a dangling one looked free and the write then failed).
     QString full_path = dir_path + QStringLiteral("/") + filename;
-    if (QFile::exists(full_path)) {
+    if (no_follow::entryKind(full_path) != no_follow::EntryKind::Missing) {
         const QString base = QFileInfo(filename).completeBaseName();
         int& counter = m_filename_counters[dir_path + QStringLiteral("/") + base];
         do {
             ++counter;
             filename = base + QStringLiteral("_%1.html").arg(counter);
             full_path = dir_path + QStringLiteral("/") + filename;
-        } while (QFile::exists(full_path));
+        } while (no_follow::entryKind(full_path) != no_follow::EntryKind::Missing);
     }
 
     if (!saveFileAttachments(attachmentsNotInBody(item, attachment_data), dir_path, filename)) {
@@ -287,19 +298,16 @@ std::expected<QString, error_code> HtmlEmailWriter::writeMessage(
         return std::unexpected(error_code::write_error);
     }
 
-    // Build and write HTML. QSaveFile writes to a temp sibling and atomically
-    // renames on commit(), so a write/flush/close error never leaves a truncated
-    // .html the user would trust as a complete message; fail closed on any error.
+    // Build and write HTML through a staged file renamed into place only when whole, so a
+    // write/flush/close error never leaves a truncated .html the user would trust as a complete
+    // message; fail closed on any error.
     const QString html = buildHtmlPage(item, attachment_data);
-    QSaveFile file(full_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        logError("HtmlEmailWriter: failed to create: {}", full_path.toStdString());
-        return std::unexpected(error_code::write_error);
-    }
-
     const QByteArray content = html.toUtf8();
-    if (!writeFully(file, content) || !file.commit()) {
-        logError("HtmlEmailWriter: incomplete write to: {}", full_path.toStdString());
+    const auto saved = savePage(full_path, content);
+    if (!saved) {
+        logError("HtmlEmailWriter: incomplete write to: {}: {}",
+                 full_path.toStdString(),
+                 saved.error().toStdString());
         return std::unexpected(error_code::write_error);
     }
     m_bytes_written += content.size();
@@ -318,14 +326,21 @@ bool HtmlEmailWriter::saveFileAttachments(
     const QFileInfo fi(filename);
     const QString attachments_dir = dir_path + QStringLiteral("/") + fi.completeBaseName() +
                                     QStringLiteral("_files");
-    QDir().mkpath(attachments_dir);
+    // Created and opened without following a link, as every folder on the way is.
+    const auto held = app_paths::holdFolder(attachments_dir, true);
+    if (!held) {
+        logError("HtmlEmailWriter: failed to create attachments folder: {}: {}",
+                 attachments_dir.toStdString(),
+                 held.error().toStdString());
+        return false;
+    }
 
     bool all_saved = true;
     for (const auto& [name, data] : attachment_data) {
         // saveAttachmentToDirectory sanitizes the bare filename (QFileInfo::fileName
         // first, so a hostile "../../../pwned.html" cannot escape the _files dir),
         // DEDUPES colliding names (a second "image.png" becomes "image_1.png" instead
-        // of truncating the first), and writes via QSaveFile so a short write never
+        // of truncating the first), and writes through a staged file so a short write never
         // leaves a truncated file reported as saved (B7-19).
         const AttachmentSaveResult result =
             saveAttachmentToDirectory(attachments_dir, QFileInfo(name).fileName(), data);

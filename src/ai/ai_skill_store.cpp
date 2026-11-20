@@ -36,11 +36,13 @@ detail::StoreFileLoadHooks storeFileLoadHooks() {
 #endif  // SAK_AI_TEST_HOOKS
 
 const detail::StoreFileLoadPolicy& skillFileLoadPolicy() {
-    static const detail::StoreFileLoadPolicy kPolicy{QStringLiteral("Skill"),
-                                                     QStringLiteral(".md"),
-                                                     QStringLiteral("Markdown"),
-                                                     kMaxSkillFileBytes,
-                                                     kMaxSkillFiles};
+    static const detail::StoreFileLoadPolicy kPolicy{
+        .store_name = QStringLiteral("Skill"),
+        .file_extension = QStringLiteral(".md"),
+        .file_type_name = QStringLiteral("Markdown"),
+        .max_file_bytes = kMaxSkillFileBytes,
+        .max_files = kMaxSkillFiles,
+    };
     return kPolicy;
 }
 

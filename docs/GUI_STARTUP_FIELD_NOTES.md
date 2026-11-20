@@ -319,7 +319,7 @@ later base-destructor teardown sees a pointer that is non-null *and* dangling. O
 in the destructor body can run.
 
 **Every handler reachable from `currentChanged` needs the guard, not just the obvious one.** In
-tree that is `onTabChanged`, the lazy `materializeTab` lambda, `updateVulnerabilityStatusBarVisibility`,
+tree that is `onTabChanged`, the lazy `materializeTab` lambda, `updatePanelStatus`,
 `updateAiStatusBarVisibility`, and `appendLogIfActive` -- anything that resolves a panel pointer
 through `findPanelTabIndex`, or writes a per-tab container that is itself destroyed early because
 of member declaration order.

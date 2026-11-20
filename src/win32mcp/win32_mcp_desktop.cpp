@@ -337,8 +337,8 @@ struct UiaNode {
     int m_depth{0};
     bool m_enabled{true};
     bool m_offscreen{false};
-    long m_left{0};
-    long m_top{0};
+    LONG m_left{0};
+    LONG m_top{0};
 };
 
 // Bound the walk so a pathological tree (thousands of list items) cannot flood the transport

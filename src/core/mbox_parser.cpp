@@ -41,10 +41,10 @@ constexpr int kUnquotedFilenameGroup = 2;
 /// The file name a MIME part gives itself in @p header, or empty. filename*= is the RFC 5987 form
 /// the converter writes for a name with non-ASCII letters: charset'language'percent-encoded bytes.
 QString fileNameInHeader(const QString& header) {
-    static const QRegularExpression extended_form(
+    static const QRegularExpression kExtendedForm(
         QStringLiteral(R"re((?:^|[;\s])filename\*\s*=\s*([^\x27;\s]*)\x27[^\x27]*\x27([^;\s]+))re"),
         QRegularExpression::CaseInsensitiveOption);
-    const auto extended = extended_form.match(header);
+    const auto extended = kExtendedForm.match(header);
     if (extended.hasMatch()) {
         const QByteArray bytes = QByteArray::fromPercentEncoding(extended.captured(2).toLatin1());
         QStringDecoder decoder(extended.captured(1).toUtf8().constData());
@@ -52,11 +52,11 @@ QString fileNameInHeader(const QString& header) {
     }
     // A quoted value may legitimately contain spaces (filename="my report.pdf"); capture the whole
     // quoted string in group 1, and fall back to an unquoted token (group 2) for bare values.
-    static const QRegularExpression plain_form(
+    static const QRegularExpression kPlainForm(
         QStringLiteral(
             R"re((?:^|[;\s])(?:file)?name\s*=\s*(?:\x22([^\x22]*)\x22|([^\x22;\s]+)))re"),
         QRegularExpression::CaseInsensitiveOption);
-    const auto plain = plain_form.match(header);
+    const auto plain = kPlainForm.match(header);
     if (!plain.hasMatch()) {
         return {};
     }
@@ -110,7 +110,7 @@ std::expected<MboxMessageByteRange, error_code> messageByteRange(const QVector<q
     if (message_size <= 0) {
         return std::unexpected(error_code::read_error);
     }
-    return MboxMessageByteRange{start_offset, end_offset};
+    return MboxMessageByteRange{.start_offset = start_offset, .end_offset = end_offset};
 }
 
 /// The next line of a mailbox, with the read errors readLineIntoBuffer leaves to its caller.
@@ -362,7 +362,7 @@ std::expected<QVector<sak::MboxMessage>, error_code> MboxParser::readMessages(in
             return std::unexpected(raw.error());
         }
 
-        auto headers = parseHeaders(*raw);
+        const auto headers = parseHeaders(*raw);
 
         sak::MboxMessage msg;
         msg.message_index = msg_idx;
@@ -404,7 +404,7 @@ std::expected<sak::MboxMessageDetail, error_code> MboxParser::readMessageDetail(
         return std::unexpected(raw.error());
     }
 
-    auto headers = parseHeaders(*raw);
+    const auto headers = parseHeaders(*raw);
 
     sak::MboxMessageDetail detail;
     detail.message_index = message_index;
@@ -677,20 +677,20 @@ QString extractCharset(const QString& content_type) {
     // quote inside a raw string desynchronizes lizard's C++ tokenizer, which then merged this
     // function with extractBoundary below and measured neither (R5-IDX-21). Same character to the
     // regex engine; a gate check now fails the build if it regresses.
-    static const QRegularExpression charset_regex(
+    static const QRegularExpression kCharsetRegex(
         QStringLiteral(R"re(charset\s*=\s*\x22?([^\x22\;\s]+)\x22?)re"),
         QRegularExpression::CaseInsensitiveOption);
-    auto match = charset_regex.match(content_type);
+    const auto match = kCharsetRegex.match(content_type);
     return match.hasMatch() ? match.captured(1) : QString();
 }
 
 /// Extract MIME boundary from a Content-Type header
 QString extractBoundary(const QString& content_type) {
     // \x22 rather than a literal quote, for the reason given on extractCharset above.
-    static const QRegularExpression boundary_regex(
+    static const QRegularExpression kBoundaryRegex(
         QStringLiteral(R"re(boundary\s*=\s*\x22?([^\x22\;\s]+)\x22?)re"),
         QRegularExpression::CaseInsensitiveOption);
-    auto match = boundary_regex.match(content_type);
+    const auto match = kBoundaryRegex.match(content_type);
     return match.hasMatch() ? match.captured(1) : QString();
 }
 
@@ -818,7 +818,7 @@ void MboxParser::processMimePart(const QByteArray& part,
                                  sak::MboxMessageDetail& detail,
                                  int& attachment_idx,
                                  int depth) {
-    auto part_headers = parseHeaders(part);
+    const auto part_headers = parseHeaders(part);
     const QString part_ct = part_headers.value(QStringLiteral("content-type"),
                                                QStringLiteral("text/plain"));
     const QString part_enc = part_headers.value(QStringLiteral("content-transfer-encoding"));
@@ -843,11 +843,13 @@ void MboxParser::processMimePart(const QByteArray& part,
                              !part_ct.startsWith(QLatin1String("multipart/"), Qt::CaseInsensitive);
 
     if (is_attachment || is_non_text) {
-        const MimePartInfo mime_part{.body = part_body,
-                                     .content_type = part_ct,
-                                     .encoding = part_enc,
-                                     .disposition = part_disp,
-                                     .headers = part_headers};
+        const MimePartInfo mime_part{
+            .body = part_body,
+            .content_type = part_ct,
+            .encoding = part_enc,
+            .disposition = part_disp,
+            .headers = part_headers,
+        };
         appendAttachment(mime_part, detail, attachment_idx);
         return;
     }
@@ -875,7 +877,7 @@ void MboxParser::parseMimeMessage(const QByteArray& raw_message, sak::MboxMessag
     }
 
     const QByteArray body = raw_message.mid(body_start);
-    auto headers = parseHeaders(raw_message);
+    const auto headers = parseHeaders(raw_message);
     const QString content_type = headers.value(QStringLiteral("content-type"),
                                                QStringLiteral("text/plain"));
     const QString transfer_enc = headers.value(QStringLiteral("content-transfer-encoding"));
@@ -890,11 +892,13 @@ void MboxParser::parseMimeMessage(const QByteArray& raw_message, sak::MboxMessag
             // A single-part message that is itself a file (e.g. a lone PDF, or one
             // marked Content-Disposition: attachment) must be exposed as an
             // attachment, not decoded into garbled body text (B7-33).
-            const MimePartInfo mime_part{.body = body,
-                                         .content_type = content_type,
-                                         .encoding = transfer_enc,
-                                         .disposition = disposition,
-                                         .headers = headers};
+            const MimePartInfo mime_part{
+                .body = body,
+                .content_type = content_type,
+                .encoding = transfer_enc,
+                .disposition = disposition,
+                .headers = headers,
+            };
             int attachment_idx = 0;
             appendAttachment(mime_part, detail, attachment_idx);
             return;
@@ -1049,9 +1053,9 @@ bool MboxParser::isFromLine(const QByteArray& line) {
     if (!line.startsWith("From ") || line[kFromLineSenderOffset] == ' ') {
         return false;
     }
-    static const QRegularExpression from_line_shape(
+    static const QRegularExpression kFromLineShape(
         QStringLiteral(R"re(^From \S+ .*\d{1,2}:\d{2}(:\d{2})?.*\d{4})re"));
-    return from_line_shape.match(QString::fromLatin1(line)).hasMatch();
+    return kFromLineShape.match(QString::fromLatin1(line)).hasMatch();
 }
 
 bool MboxParser::isSeparatorPiece(const QByteArray& piece, bool* at_line_start) {

@@ -27,7 +27,7 @@ enum class ImageFormat {
     BZIP2,  // BZIP2 compressed image
     XZ,     // XZ compressed image
     DMG,    // .dmg extension. A real UDIF image is refused; see unsupportedImageReason
-    DSK     // Generic disk image
+    DSK,    // Generic disk image
 };
 
 /**
@@ -43,7 +43,9 @@ struct ImageMetadata {
     QString checksum;                           // SHA-512 hash (if calculated)
     QString compressionType;                    // "gzip", "bzip2", "xz", etc.
 
-    bool isValid() const { return !path.isEmpty() && size > 0 && format != ImageFormat::Unknown; }
+    [[nodiscard]] bool isValid() const {
+        return !path.isEmpty() && size > 0 && format != ImageFormat::Unknown;
+    }
 };
 
 /**
@@ -95,7 +97,7 @@ public:
      * @brief Check if source is open
      * @return true if open and ready to read
      */
-    virtual bool isOpen() const = 0;
+    [[nodiscard]] virtual bool isOpen() const = 0;
 
     /**
      * @brief Read data from the image
@@ -109,13 +111,13 @@ public:
      * @brief Get total size of uncompressed image
      * @return Size in bytes
      */
-    virtual qint64 size() const = 0;
+    [[nodiscard]] virtual qint64 size() const = 0;
 
     /**
      * @brief Get current read position
      * @return Position in bytes
      */
-    virtual qint64 position() const = 0;
+    [[nodiscard]] virtual qint64 position() const = 0;
 
     /**
      * @brief Seek to position
@@ -128,13 +130,13 @@ public:
      * @brief Check if at end of data
      * @return true if no more data to read
      */
-    virtual bool atEnd() const = 0;
+    [[nodiscard]] virtual bool atEnd() const = 0;
 
     /**
      * @brief Get image metadata
      * @return Metadata structure
      */
-    virtual sak::ImageMetadata metadata() const = 0;
+    [[nodiscard]] virtual sak::ImageMetadata metadata() const = 0;
 
     /**
      * @brief Calculate SHA-512 checksum
@@ -169,13 +171,13 @@ public:
 
     bool open() override;
     void close() override;
-    bool isOpen() const override;
+    [[nodiscard]] bool isOpen() const override;
     qint64 read(char* data, qint64 maxSize) override;
-    qint64 size() const override;
-    qint64 position() const override;
+    [[nodiscard]] qint64 size() const override;
+    [[nodiscard]] qint64 position() const override;
     bool seek(qint64 pos) override;
-    bool atEnd() const override;
-    sak::ImageMetadata metadata() const override;
+    [[nodiscard]] bool atEnd() const override;
+    [[nodiscard]] sak::ImageMetadata metadata() const override;
     QString calculateChecksum() override;
 
     /**
@@ -186,7 +188,7 @@ public:
     static sak::ImageFormat detectFormat(const QString& filePath);
 
 private:
-    QString m_filePath;
+    QString m_file_path;
     std::unique_ptr<QIODevice> m_device;
     sak::ImageMetadata m_metadata;
 };
@@ -206,13 +208,13 @@ public:
 
     bool open() override;
     void close() override;
-    bool isOpen() const override;
+    [[nodiscard]] bool isOpen() const override;
     qint64 read(char* data, qint64 maxSize) override;
-    qint64 size() const override;
-    qint64 position() const override;
+    [[nodiscard]] qint64 size() const override;
+    [[nodiscard]] qint64 position() const override;
     bool seek(qint64 pos) override;
-    bool atEnd() const override;
-    sak::ImageMetadata metadata() const override;
+    [[nodiscard]] bool atEnd() const override;
+    [[nodiscard]] sak::ImageMetadata metadata() const override;
     QString calculateChecksum() override;
 
     /**
@@ -234,7 +236,7 @@ public:
      */
     [[nodiscard]] static sak::CompressedImageMeasurement measure(
         const QString& filePath,
-        const std::function<bool()>& shouldStop,
+        const std::function<bool()>& should_stop,
         const std::function<void(qint64, qint64)>& progress = {});
 
     /**
@@ -251,7 +253,7 @@ Q_SIGNALS:
     void decompressionProgress(int percentage);
 
 private:
-    QString m_filePath;
+    QString m_file_path;
     std::unique_ptr<sak::StreamingDecompressor> m_decompressor;
     sak::ImageMetadata m_metadata;
     qint64 m_totalDecompressed;

@@ -1,8 +1,10 @@
 name: Nightly (T4)
 
-# Tier T4 (AGENTS.md, "The gate"): nightly and on demand. Debug + AddressSanitizer, line
-# coverage, whole-tree cppcheck and dead code, clang-tidy naming, the mutation-catalog ratchet,
-# and the T4 CTest labels. None of it runs on push; T2 (ci.yml) is the per-push gate.
+# Tier T4 (AGENTS.md, "The gate"): nightly and on demand. Debug + AddressSanitizer, the coverage
+# ledger (line and branch, per subsystem), whole-tree cppcheck and dead code, clang-tidy naming and
+# the full clang-tidy ratchet, the mutation-catalog ratchet, and the T4 CTest labels. The generated
+# mutation sweep runs only when dispatched with mutation-sweep set. None of it runs on push; T2
+# (ci.yml) is the per-push gate.
 
 on:
   schedule:
@@ -10,6 +12,13 @@ on:
     # queue up.
     - cron: '23 8 * * *'
   workflow_dispatch:
+    inputs:
+      mutation-sweep:
+        description: >
+          Also run the generated mutation sweep (scripts/mutation_sweep.py) over the high-risk
+          subsystems: hours of runner time, so manual only.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,11 +31,6 @@ env:
   T4_LABELS: '^(tooling-extended|mutation|coverage|tidy|cert-tooling|fuzz-extended)$'
   # See ci.yml: a hosted runner has no drive anyone cares about.
   SAK_TEST_ALLOW_REAL_HARDWARE: '1'
-  # clang-tidy comes from Program Files\LLVM (scripts/run_clang_tidy.ps1). The image ships an
-  # older LLVM; install the version developers run so the naming gate parses the same way.
-  # Same release as clang-format in requirements-gates.txt, so both tools parse alike.
-  LLVM_VERSION: '23.1.3'
-  LLVM_SHA256: '5153f848ac87553118340f16f8d3cd4351d729bcba6e4785c6a4a9af29676de9'
 
 jobs:
   # ==========================================================================================
@@ -106,6 +110,37 @@ jobs:
         "CTEST EXIT: $ctestExit"
         exit $ctestExit
 
+    # The download library's freshness (test_image_catalog_freshness, tooling-extended, in the step
+    # above): a dead or renamed vendor listing, a changed listing format, a bad signature or every
+    # mirror of an image dead fails that step. What it only flags -- a pin behind the vendor's
+    # latest, one dead mirror, a newer release line, a signing key about to expire -- is raised
+    # here as warnings and the whole report goes in the run's summary and an artifact, so a stale
+    # entry is seen the night it goes stale, not by a technician.
+    - name: Download library freshness report
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $base = 'build/test_results/image_catalog_freshness'
+        if (-not (Test-Path -LiteralPath "$base.json")) {
+          Write-Host "::error title=Download library freshness::no report: test_image_catalog_freshness did not run"
+          exit 1
+        }
+        $report = Get-Content -LiteralPath "$base.json" -Raw | ConvertFrom-Json
+        foreach ($flag in @($report.flags)) { Write-Host "::warning title=Download library::$flag" }
+        foreach ($failure in @($report.failures)) { Write-Host "::error title=Download library::$failure" }
+        Get-Content -LiteralPath "$base.md" -Raw | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
+    - name: Upload the download library freshness report
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: image-catalog-freshness
+        path: |
+          build/test_results/image_catalog_freshness.md
+          build/test_results/image_catalog_freshness.json
+        retention-days: 30
+        if-no-files-found: warn
+
     # test_defender_clean (tooling-extended) runs here instead of in the ctest step above: it scans
     # the repository's tests and scripts trees and the built Release folder (minutes, so not in T2),
     # and a hosted runner may have no Defender running. Then the scan proves nothing, and this step
@@ -158,33 +193,13 @@ jobs:
       with:
         persist-credentials: false
 
+    # clang-tidy for the naming gate comes from Program Files\LLVM (scripts/run_clang_tidy.ps1);
+    # the toolchain action installs the pinned release there.
     - name: Toolchain
       uses: ./.github/actions/windows-build-env
       with:
         cppcheck: 'true'
-
-    # Cached under its pinned SHA-256; the toolchain action's pinned_download.ps1 retries an outage
-    # and uses a cached copy only when it is the pinned file.
-    - name: Cache LLVM download
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-      with:
-        path: ${{ runner.temp }}/pinned-downloads/llvm
-        key: pinned-llvm-${{ env.LLVM_SHA256 }}
-
-    - name: Install LLVM
-      shell: pwsh
-      run: |
-        # LLVM publishes its Windows release as an .msi from 23.x (no NSIS .exe).
-        $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/LLVM-$env:LLVM_VERSION-win64.msi"
-        $msi = & ./.github/actions/windows-build-env/pinned_download.ps1 -Url $url -Sha256 $env:LLVM_SHA256 `
-          -Directory (Join-Path $env:RUNNER_TEMP 'pinned-downloads/llvm') -Name "LLVM-$env:LLVM_VERSION-win64.msi"
-        # The image's LLVM is a Chocolatey package; remove it so the installer owns the folder.
-        choco uninstall llvm -y --no-progress
-        $p = Start-Process msiexec.exe -ArgumentList @('/i', $msi, '/qn', '/norestart') -Wait -PassThru
-        if ($p.ExitCode -ne 0) { throw "LLVM install exited $($p.ExitCode)" }
-        $version = (& "$env:ProgramFiles\LLVM\bin\clang-tidy.exe" --version) -join ' '
-        Write-Host $version
-        if ($version -notmatch "version $([regex]::Escape($env:LLVM_VERSION))(\s|$)") { throw "clang-tidy is not $env:LLVM_VERSION" }
+        llvm: 'true'
 
     # The clang-tidy gate rebuilds Ninja compile databases from the configured build cache.
     - name: Configure
@@ -217,17 +232,71 @@ jobs:
       shell: pwsh
       run: '& scripts/check_dead_code.ps1'
 
-    - name: clang-tidy naming health + ratchet
-      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      shell: pwsh
-      run: '& scripts/clang_tidy_naming_gate.ps1'
-
     # Every catalog find-string still occurs exactly once in current source and the catalog set
     # matches MANIFEST.txt. Static; the slow build+mutate pass stays local.
     - name: Mutation-catalog integrity
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       shell: pwsh
       run: python scripts/run_all_mutation_catalogs.py --validate
+
+  # ==========================================================================================
+  # The clang-tidy ratchet over every first-party translation unit: the whole root .clang-tidy
+  # (core and naming included) against scripts/clang_tidy_baseline.txt. A finding the baseline
+  # does not hold fails, even when a fixed one leaves the total equal; a fixed one fails until the
+  # baseline is lowered in the same change. T2 runs the same ratchet over what each push changes.
+  # ==========================================================================================
+  tidy-ratchet:
+    name: clang-tidy ratchet (every translation unit)
+    runs-on: windows-2022
+    timeout-minutes: 330
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+        # The baseline is compared with the version it replaced (scripts/ratchet_history.py).
+        fetch-depth: 0
+
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
+      with:
+        llvm: 'true'
+
+    # The ratchet's compile database mirrors this cache (scripts/generate_compile_commands.ps1).
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        $configureExit = $LASTEXITCODE
+        "CONFIGURE EXIT: $configureExit"
+        exit $configureExit
+
+    - name: clang-tidy ratchet (full)
+      shell: pwsh
+      run: |
+        python scripts/clang_tidy_ratchet.py --mode full --vs-build-dir build `
+          --jobs $env:NUMBER_OF_PROCESSORS --inventory build-tidy-ratchet/inventory.json
+        $ratchetExit = $LASTEXITCODE
+        "RATCHET EXIT: $ratchetExit"
+        exit $ratchetExit
+
+    # Every finding with its location, for the burn-down (scripts/clang_tidy_burndown.py).
+    - name: Upload the finding inventory
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: clang-tidy-inventory
+        path: |
+          build-tidy-ratchet/inventory.json
+          build-tidy-ratchet/clang-tidy-full.log
+        retention-days: 30
+        if-no-files-found: warn
 
   # ==========================================================================================
   # Debug configuration + AddressSanitizer over the native suites.
@@ -356,28 +425,108 @@ jobs:
         retention-days: 14
 
   # ==========================================================================================
-  # Line coverage (OpenCppCoverage) over the curated core set. RelWithDebInfo, because the
-  # Release build strips the PDBs coverage maps against. See docs/COVERAGE_BASELINE.md.
+  # The coverage ledger (G14): line AND branch coverage of every native product suite, folded
+  # into subsystems (scripts/coverage_subsystems.json) and held to scripts/coverage_baseline.json.
+  # No subsystem may fall; a new file meets its subsystem's floor. MSVC emits no coverage
+  # mapping, so this is a clang-cl tree (scripts/build_coverage_tree.ps1). See
+  # docs/COVERAGE_BASELINE.md.
   # ==========================================================================================
   coverage:
-    name: Line coverage (core subsystems)
+    name: Coverage ledger (line + branch per subsystem)
     runs-on: windows-2022
-    timeout-minutes: 150
+    timeout-minutes: 330
 
     steps:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         persist-credentials: false
+        # The ledger is compared with the version it replaced (scripts/ratchet_history.py).
+        fetch-depth: 0
 
     - name: Toolchain
       uses: ./.github/actions/windows-build-env
+      with:
+        llvm: 'true'
 
-    - name: Install OpenCppCoverage
+    - name: Configure and build the coverage tree (clang-cl, Ninja)
       shell: pwsh
       run: |
-        choco install opencppcoverage --version 0.9.9 -y --no-progress
-        if ($LASTEXITCODE -ne 0) { throw "choco install opencppcoverage exited $LASTEXITCODE" }
+        & scripts/build_coverage_tree.ps1 -BuildDir build-cov -QtPrefix $env:QT_ROOT_DIR `
+          -VcpkgRoot $env:VCPKG_ROOT -Triplet $env:VCPKG_TRIPLET `
+          -PythonExecutable "$env:pythonLocation\python.exe"
+        $buildExit = $LASTEXITCODE
+        "BUILD EXIT: $buildExit"
+        exit $buildExit
+
+    # The suites run as a standard user; a hosted runner is an elevated administrator. See the
+    # matching step in ci.yml and scripts/invoke_unelevated.ps1.
+    - name: Grant the standard-user token access to the workspace
+      shell: pwsh
+      run: |
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        icacls $env:GITHUB_WORKSPACE /grant "*${sid}:(OI)(CI)F" /T /C /Q
+        exit $LASTEXITCODE
+
+    - name: Measure line and branch coverage
+      shell: pwsh
+      env:
+        QT_QPA_PLATFORM: offscreen
+      run: |
+        $tests = python scripts/coverage_ledger.py tests --build-dir build-cov --label product
+        if ($LASTEXITCODE -ne 0) { throw "coverage_ledger.py tests exited $LASTEXITCODE" }
+        & scripts/invoke_unelevated.ps1 -FilePath pwsh -- -NoProfile -NonInteractive -File `
+          scripts/run_branch_coverage.ps1 -BuildDir build-cov -OutDir build-cov/coverage `
+          -TestRegex $tests -Jobs $env:NUMBER_OF_PROCESSORS -QtBin "$env:QT_ROOT_DIR/bin" `
+          -SummaryJson build-cov/coverage/coverage-summary.json
+        $coverageExit = $LASTEXITCODE
+        "COVERAGE EXIT: $coverageExit"
+        exit $coverageExit
+
+    - name: Coverage ledger
+      shell: pwsh
+      run: |
+        python scripts/coverage_ledger.py check --summary build-cov/coverage/coverage-summary.json
+        $ledgerExit = $LASTEXITCODE
+        "LEDGER EXIT: $ledgerExit"
+        exit $ledgerExit
+
+    - name: Upload the coverage reports
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: coverage-ledger
+        path: |
+          build-cov/coverage/coverage-summary.json
+          build-cov/coverage/BRANCH-SUMMARY.txt
+          build-cov/coverage/MISSED-BRANCH-REPORT.txt
+        retention-days: 30
+        if-no-files-found: warn
+
+  # ==========================================================================================
+  # The generated mutation sweep (G18) over the high-risk subsystems, on manual dispatch only:
+  # every mutant rebuilds a test target, hours per subsystem. One job per subsystem, each
+  # against its entry in scripts/mutation_sweep_baseline.json (no new survivor, no lower score).
+  # ==========================================================================================
+  mutation-sweep:
+    name: Mutation sweep (${{ matrix.subsystem }})
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mutation-sweep }}
+    runs-on: windows-2022
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      matrix:
+        subsystem: [partition-safety, cleanup-guard, redaction, command-guard, credential-store]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
 
     - name: Configure
       shell: pwsh
@@ -392,32 +541,29 @@ jobs:
         "CONFIGURE EXIT: $configureExit"
         exit $configureExit
 
-    - name: Build core tests (RelWithDebInfo)
+    - name: Grant the standard-user token access to the workspace
       shell: pwsh
       run: |
-        cmake --build build --config RelWithDebInfo --parallel --target `
-          test_pst_parser test_fuzz_pst_parser test_mbox_parser test_fuzz_mbox_headers `
-          test_fuzz_mbox_transfer_decoder test_iso_analyzer test_fuzz_iso_analyzer `
-          test_ai_tool_policy test_fuzz_command_classifier test_fuzz_email_sanitizer `
-          test_fuzz_mcp_framing test_crash_reporter test_encryption test_input_validator `
-          test_path_utils test_email_types
-        $buildExit = $LASTEXITCODE
-        "BUILD EXIT: $buildExit"
-        exit $buildExit
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        icacls $env:GITHUB_WORKSPACE /grant "*${sid}:(OI)(CI)F" /T /C /Q
+        exit $LASTEXITCODE
 
-    - name: Measure coverage
+    - name: Sweep
       shell: pwsh
       env:
-        QT_QPA_PLATFORM: offscreen
+        SUBSYSTEM: ${{ matrix.subsystem }}
       run: |
-        & scripts/run_coverage.ps1 `
-          -TestRegex '^test_(pst_parser|fuzz_pst_parser|mbox_parser|fuzz_mbox_headers|fuzz_mbox_transfer_decoder|iso_analyzer|fuzz_iso_analyzer|ai_tool_policy|fuzz_command_classifier|fuzz_email_sanitizer|fuzz_mcp_framing|crash_reporter|encryption|input_validator|path_utils|email_types)$' `
-          -OutDir build/coverage `
-          -QtBin "$env:QT_ROOT_DIR/bin"
+        & scripts/invoke_unelevated.ps1 -FilePath python -- scripts/mutation_sweep.py run `
+          --subsystem $env:SUBSYSTEM
+        $sweepExit = $LASTEXITCODE
+        "SWEEP EXIT: $sweepExit"
+        exit $sweepExit
 
-    - name: Upload coverage report
+    - name: Upload the sweep report
+      if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
-        name: coverage-html
-        path: build/coverage/html
+        name: mutation-sweep-${{ matrix.subsystem }}
+        path: build/mutation-sweep/
         retention-days: 30
+        if-no-files-found: warn

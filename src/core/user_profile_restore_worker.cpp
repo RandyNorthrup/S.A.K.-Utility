@@ -54,7 +54,7 @@ constexpr qint64 kRestoreProgressByteInterval = kRestoreProgressFileInterval * k
 
 constexpr int kNetshTimeoutMs = 30'000;
 constexpr int kHexBase = 16;  // base for the random staging-token suffix
-constexpr unsigned long kAdapterEnumInitialBytes = 15'000;
+constexpr ULONG kAdapterEnumInitialBytes = 15'000;
 
 // Structural, locale-independent DHCP-enabled query for an adapter by its friendly
 // name, via the IP Helper API. Returns nullopt when enumeration fails or the
@@ -77,7 +77,7 @@ std::optional<bool> adapterDhcpEnabled(const QString& adapterName) {
     if (rc != NO_ERROR) {
         return std::nullopt;
     }
-    for (auto* addr = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()); addr != nullptr;
+    for (const auto* addr = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()); addr != nullptr;
          addr = addr->Next) {
         if (QString::fromWCharArray(addr->FriendlyName).compare(adapterName, Qt::CaseInsensitive) ==
             0) {
@@ -136,8 +136,8 @@ bool isReparsePoint(const QFileInfo& info) {
 
 // A junction or symlink on either side lets the copy read from outside the
 // backup root or write outside the validated profile root; refuse to traverse.
-bool restoreEntryEscapesRoot(const QFileInfo& sourceEntry, const QString& destItem) {
-    return isReparsePoint(sourceEntry) || isReparsePoint(QFileInfo(destItem));
+bool restoreEntryEscapesRoot(const QFileInfo& source_entry, const QString& dest_item) {
+    return isReparsePoint(source_entry) || isReparsePoint(QFileInfo(dest_item));
 }
 
 // True when destItem's realized PARENT directory (junctions/symlinks followed) is at or under
@@ -150,13 +150,13 @@ bool destinationParentWithinRoot(const QString& canonicalRoot, const QString& de
     if (canonicalRoot.isEmpty()) {
         return false;
     }
-    const QString canonicalParent =
+    const QString canonical_parent =
         QFileInfo(QFileInfo(destItem).absolutePath()).canonicalFilePath();
-    if (canonicalParent.isEmpty()) {
+    if (canonical_parent.isEmpty()) {
         return false;
     }
-    return canonicalParent == canonicalRoot ||
-           canonicalParent.startsWith(canonicalRoot + QLatin1Char('/'));
+    return canonical_parent == canonicalRoot ||
+           canonical_parent.startsWith(canonicalRoot + QLatin1Char('/'));
 }
 
 // Every copy and rename below goes through sak::no_follow (security brief 4b B2): the folder is
@@ -191,11 +191,11 @@ bool renameNoFollow(const QString& from, const QString& to) {
 // recoverable sidecar so the user can undo the overwrite. Returns false (fail
 // closed) if the copy fails, so the caller never destroys the original without
 // a recovery copy in hand.
-bool createRestoreRecoveryCopy(const QString& finalDestPath) {
-    const QString recoveryPath = finalDestPath + QStringLiteral(".sakbak");
+bool createRestoreRecoveryCopy(const QString& final_dest_path) {
+    const QString recovery_path = final_dest_path + QStringLiteral(".sakbak");
     // Replaces a stale copy from an earlier restore by name: a link planted at the .sakbak name is
     // replaced, never written through.
-    return copyNoFollow(finalDestPath, recoveryPath, no_follow::Publish::ReplaceName);
+    return copyNoFollow(final_dest_path, recovery_path, no_follow::Publish::ReplaceName);
 }
 
 // An unpredictable per-operation staging path in the destination directory. The internal
@@ -203,9 +203,9 @@ bool createRestoreRecoveryCopy(const QString& finalDestPath) {
 // dangling symlink at the known path in the window between QFile::remove and QFile::copy, so
 // the copy would follow it and write outside the profile root. A 64-bit random token closes
 // that (QFile::copy still refuses to overwrite an existing target = fail closed).
-QString makeRestoreTempPath(const QString& finalDestPath, const QString& tag) {
+QString makeRestoreTempPath(const QString& final_dest_path, const QString& tag) {
     const quint64 token = QRandomGenerator::global()->generate64();
-    return finalDestPath + QStringLiteral(".sak-") + tag + QLatin1Char('-') +
+    return final_dest_path + QStringLiteral(".sak-") + tag + QLatin1Char('-') +
            QString::number(token, kHexBase) + QStringLiteral(".tmp");
 }
 
@@ -245,20 +245,20 @@ struct RestoredPayload {
 };
 
 bool copyFileReplacingExisting(const QString& source,
-                               const QString& finalDestPath,
-                               bool backupExisting,
+                               const QString& final_dest_path,
+                               bool backup_existing,
                                const QString& password,
                                RestoredPayload& restored) {
-    if (!QFileInfo::exists(finalDestPath)) {
-        return materializeBackupPayload(source, finalDestPath, password, restored.plain_digest);
+    if (!QFileInfo::exists(final_dest_path)) {
+        return materializeBackupPayload(source, final_dest_path, password, restored.plain_digest);
     }
-    const QString tempPath = makeRestoreTempPath(finalDestPath, QStringLiteral("restore"));
-    QFile::remove(tempPath);
-    if (!materializeBackupPayload(source, tempPath, password, restored.plain_digest)) {
+    const QString temp_path = makeRestoreTempPath(final_dest_path, QStringLiteral("restore"));
+    QFile::remove(temp_path);
+    if (!materializeBackupPayload(source, temp_path, password, restored.plain_digest)) {
         return false;
     }
-    if (backupExisting && !createRestoreRecoveryCopy(finalDestPath)) {
-        QFile::remove(tempPath);
+    if (backup_existing && !createRestoreRecoveryCopy(final_dest_path)) {
+        QFile::remove(temp_path);
         return false;  // Never overwrite without a recovery copy in place.
     }
 
@@ -266,32 +266,32 @@ bool copyFileReplacingExisting(const QString& source,
     // target, so the destination must be vacated first -- but by relocating the original, not
     // destroying it, so a failed swap can roll back. The old code removed the original THEN
     // renamed, and a rename failure between the two left the destination gone.
-    const QString oldPath = makeRestoreTempPath(finalDestPath, QStringLiteral("old"));
-    QFile::remove(oldPath);
-    if (!renameNoFollow(finalDestPath, oldPath)) {
-        QFile::remove(tempPath);
+    const QString old_path = makeRestoreTempPath(final_dest_path, QStringLiteral("old"));
+    QFile::remove(old_path);
+    if (!renameNoFollow(final_dest_path, old_path)) {
+        QFile::remove(temp_path);
         return false;  // Could not move the original aside -- leave everything intact.
     }
-    if (!renameNoFollow(tempPath, finalDestPath)) {
+    if (!renameNoFollow(temp_path, final_dest_path)) {
         // Roll back: move the original back into place. If even the rollback fails, do
         // NOT delete oldPath -- the original stays there for manual recovery rather
         // than being silently lost, and the failure is surfaced.
-        if (!renameNoFollow(oldPath, finalDestPath)) {
+        if (!renameNoFollow(old_path, final_dest_path)) {
             sak::logError(
                 "Restore rollback failed: original preserved at '{}' (could not move back to '{}')",
-                oldPath.toStdString(),
-                finalDestPath.toStdString());
-            QFile::remove(tempPath);
+                old_path.toStdString(),
+                final_dest_path.toStdString());
+            QFile::remove(temp_path);
             return false;
         }
-        QFile::remove(tempPath);
+        QFile::remove(temp_path);
         return false;
     }
     // Replacement is in place, but the moved-aside original is KEPT: the caller drops it
     // only after applyPermissions+verifyFile pass, and restores it on their failure
     // (finalizeMovedAsideOriginal). Removing it here would destroy the original before
     // the copy is proven good on a verify/permission failure.
-    restored.moved_aside_original = oldPath;
+    restored.moved_aside_original = old_path;
     return true;
 }
 
@@ -301,7 +301,7 @@ bool copyFileReplacingExisting(const QString& source,
 // a permission/verify failure never leaves an unverified copy where the original stood.
 // `movedAsideOriginal` is empty when no original was displaced (a freshly created file), in
 // which case there is nothing to finalize.
-void finalizeMovedAsideOriginal(const QString& finalDestPath,
+void finalizeMovedAsideOriginal(const QString& final_dest_path,
                                 const QString& movedAsideOriginal,
                                 bool restored) {
     if (movedAsideOriginal.isEmpty()) {
@@ -311,20 +311,20 @@ void finalizeMovedAsideOriginal(const QString& finalDestPath,
         QFile::remove(movedAsideOriginal);  // Commit: drop the moved-aside original.
         return;
     }
-    QFile::remove(finalDestPath);  // Roll back: discard the unverified replacement...
-    if (!renameNoFollow(movedAsideOriginal, finalDestPath)) {  // ...and restore the original.
+    QFile::remove(final_dest_path);  // Roll back: discard the unverified replacement...
+    if (!renameNoFollow(movedAsideOriginal, final_dest_path)) {  // ...and restore the original.
         sak::logError(
             "Restore rollback failed: original preserved at '{}' (could not move back to '{}')",
             movedAsideOriginal.toStdString(),
-            finalDestPath.toStdString());
+            final_dest_path.toStdString());
     }
 }
 }  // namespace
 
 UserProfileRestoreWorker::UserProfileRestoreWorker(QObject* parent)
     : QThread(parent)
-    , m_fileFilter(new SmartFileFilter())
-    , m_permissionManager(new PermissionManager()) {}
+    , m_file_filter(new SmartFileFilter())
+    , m_permission_manager(new PermissionManager()) {}
 
 UserProfileRestoreWorker::~UserProfileRestoreWorker() {
     if (isRunning()) {
@@ -334,11 +334,11 @@ UserProfileRestoreWorker::~UserProfileRestoreWorker() {
         // destroying it; this join only settles a worker that is already stopping.
         ThreadCustody::joinOrFailInDestructor(*this, kTimeoutThreadShutdownMs);
     }
-    delete m_fileFilter;
-    delete m_permissionManager;
+    delete m_file_filter;
+    delete m_permission_manager;
 }
 
-bool UserProfileRestoreWorker::startRestore(const QString& backupPath,
+bool UserProfileRestoreWorker::startRestore(const QString& backup_path,
                                             const BackupManifest& manifest,
                                             const QVector<UserMapping>& mappings,
                                             const RestoreConfig& config,
@@ -368,30 +368,30 @@ bool UserProfileRestoreWorker::startRestore(const QString& backupPath,
         if (isRunning() || m_configured.load()) {
             refused = true;
         } else {
-            m_backupPath = backupPath;
+            m_backup_path = backup_path;
             m_manifest = manifest;
             m_mappings = mappings;
-            m_wifiProfiles = selections.wifi_profiles;
-            m_ethernetConfigs = selections.ethernet_configs;
-            m_appDataSources = selections.app_data_sources;
-            m_folderChoices = selections.folder_choices;
-            m_conflictMode = config.conflict_mode;
-            m_permissionMode = config.perm_mode;
+            m_wifi_profiles = selections.wifi_profiles;
+            m_ethernet_configs = selections.ethernet_configs;
+            m_app_data_sources = selections.app_data_sources;
+            m_folder_choices = selections.folder_choices;
+            m_conflict_mode = config.conflict_mode;
+            m_permission_mode = config.perm_mode;
             m_verify = config.verify;
-            m_createBackup = config.create_backup;
+            m_create_backup = config.create_backup;
             m_password = config.password;
 
             m_cancelled = false;
             m_bytesRestored = 0;
-            m_totalUsersToRestore = 0;
-            m_completedUsers = 0;
-            m_filesRestored = 0;
-            m_filesSkipped = 0;
+            m_total_users_to_restore = 0;
+            m_completed_users = 0;
+            m_files_restored = 0;
+            m_files_skipped = 0;
             m_filesErrored = 0;
-            m_networkApplied = 0;
+            m_network_applied = 0;
             m_networkNotApplied.clear();
-            m_lastProgressFileCount = 0;
-            m_lastProgressByteCount = 0;
+            m_last_progress_file_count = 0;
+            m_last_progress_byte_count = 0;
 
             // Arm the run BEFORE start(): run() consumes this, so a direct QThread::start()
             // can never execute a stale configuration (see m_configured).
@@ -435,15 +435,15 @@ void UserProfileRestoreWorker::emitRestoreSummary() {
     QString summary = (success ? tr("Restore complete!")
                                : tr("Restore finished, but not everything was restored.")) +
                       tr("\nFiles restored: %1\nFiles skipped: %2\nErrors: %3\nTotal size: %4")
-                          .arg(m_filesRestored)
-                          .arg(m_filesSkipped)
+                          .arg(m_files_restored)
+                          .arg(m_files_skipped)
                           .arg(m_filesErrored)
                           .arg(sak::formatBytes(static_cast<qint64>(m_bytesRestored)));
     // Each step says how it went: a network setting that was not applied is not a file error.
-    const auto network_selected = m_networkApplied + m_networkNotApplied.size();
+    const auto network_selected = m_network_applied + m_networkNotApplied.size();
     if (network_selected > 0) {
         summary +=
-            tr("\nNetwork settings applied: %1 of %2").arg(m_networkApplied).arg(network_selected);
+            tr("\nNetwork settings applied: %1 of %2").arg(m_network_applied).arg(network_selected);
         if (!m_networkNotApplied.isEmpty()) {
             summary += tr("\nNot applied: %1").arg(m_networkNotApplied.join(QStringLiteral(", ")));
         }
@@ -466,7 +466,7 @@ void UserProfileRestoreWorker::run() {
     // No assert on m_mappings: restoring an empty selection is a restore of
     // nothing, which completes with a zero-file summary (see startRestore).
     Q_EMIT logMessage(tr("=== Restore Started ==="), false);
-    Q_EMIT logMessage(tr("Backup: %1").arg(m_backupPath), false);
+    Q_EMIT logMessage(tr("Backup: %1").arg(m_backup_path), false);
     Q_EMIT logMessage(tr("Users to restore: %1").arg(m_mappings.size()), false);
 
     // Validate backup
@@ -474,12 +474,12 @@ void UserProfileRestoreWorker::run() {
         Q_EMIT restoreComplete(false, tr("Invalid backup"));
         return;
     }
-    applyFolderRestoreSelections(m_manifest, m_folderChoices);
+    applyFolderRestoreSelections(m_manifest, m_folder_choices);
 
     // Calculate total size
     Q_EMIT logMessage(tr("Calculating total size..."), false);
-    m_totalBytesToRestore = calculateTotalSize();
-    Q_EMIT overallProgress(0, m_totalUsersToRestore, 0, m_totalBytesToRestore);
+    m_total_bytes_to_restore = calculateTotalSize();
+    Q_EMIT overallProgress(0, m_total_users_to_restore, 0, m_total_bytes_to_restore);
 
     // Restore each mapped user
     for (const auto& mapping : m_mappings) {
@@ -508,9 +508,9 @@ void UserProfileRestoreWorker::run() {
             Q_EMIT logMessage(tr("Failed to restore user: %1").arg(mapping.source_username), true);
         }
 
-        ++m_completedUsers;
+        ++m_completed_users;
         Q_EMIT overallProgress(
-            m_completedUsers, m_totalUsersToRestore, m_bytesRestored, m_totalBytesToRestore);
+            m_completed_users, m_total_users_to_restore, m_bytesRestored, m_total_bytes_to_restore);
     }
 
     // Apply the selected machine-level WiFi/Ethernet settings after the file restore.
@@ -527,22 +527,22 @@ bool UserProfileRestoreWorker::restoreUser(const UserMapping& mapping) {
     // asserted (see startRestore).
 
     // Find source user data in manifest
-    const BackupUserData* sourceUser = findManifestUser(mapping.source_username);
-    if (sourceUser == nullptr) {
+    const BackupUserData* source_user = findManifestUser(mapping.source_username);
+    if (source_user == nullptr) {
         Q_EMIT logMessage(tr("Source user not found in manifest: %1").arg(mapping.source_username),
                           true);
         return false;
     }
 
     QString sourcePath;
-    if (!buildSafePath(m_backupPath, mapping.source_username, sourcePath)) {
+    if (!buildSafePath(m_backup_path, mapping.source_username, sourcePath)) {
         Q_EMIT logMessage(tr("Invalid source path for user: %1").arg(mapping.source_username),
                           true);
         return false;
     }
 
-    QString destProfilePath;
-    if (!resolveDestinationProfilePath(mapping, destProfilePath)) {
+    QString dest_profile_path;
+    if (!resolveDestinationProfilePath(mapping, dest_profile_path)) {
         return false;
     }
 
@@ -550,20 +550,20 @@ bool UserProfileRestoreWorker::restoreUser(const UserMapping& mapping) {
     // resolveCreateNewUser mkpath'd it). Every entry's realized parent is re-checked against this
     // so an ancestor junction cannot redirect a write out of the profile. Fail closed if the
     // root cannot be resolved rather than restoring against an unverifiable destination.
-    m_currentProfileRoot = QFileInfo(destProfilePath).canonicalFilePath();
-    if (m_currentProfileRoot.isEmpty()) {
-        Q_EMIT logMessage(tr("Unable to resolve destination profile root: %1").arg(destProfilePath),
-                          true);
+    m_current_profile_root = QFileInfo(dest_profile_path).canonicalFilePath();
+    if (m_current_profile_root.isEmpty()) {
+        Q_EMIT logMessage(
+            tr("Unable to resolve destination profile root: %1").arg(dest_profile_path), true);
         return false;
     }
 
     // The effective destination user for permission assignment: an explicit
     // destination, else the source (a same-name restore). Consumed by
     // copyFileWithConflictResolution -> applyPermissions (B7-21).
-    m_currentDestUser = effectiveDestUser(mapping);
-    m_replacingExistingFiles = mapping.mode == MergeMode::ReplaceDestination;
+    m_current_dest_user = effectiveDestUser(mapping);
+    m_replacing_existing_files = mapping.mode == MergeMode::ReplaceDestination;
 
-    if (!restoreUserFolders(mapping, *sourceUser, sourcePath, destProfilePath)) {
+    if (!restoreUserFolders(mapping, *source_user, sourcePath, dest_profile_path)) {
         return false;  // Cancelled mid-user.
     }
 
@@ -573,7 +573,7 @@ bool UserProfileRestoreWorker::restoreUser(const UserMapping& mapping) {
     // manifest digest here binds the restored payload to the digest transitively (stored==manifest
     // at T0 AND at T2, dest==stored per-file => dest==sealed). Only runs when verification was
     // requested.
-    if (m_verify && !verifyUserPayloadChecksum(*sourceUser)) {
+    if (m_verify && !verifyUserPayloadChecksum(*source_user)) {
         Q_EMIT logMessage(
             tr("Post-restore payload integrity check failed: %1").arg(mapping.source_username),
             true);
@@ -584,10 +584,10 @@ bool UserProfileRestoreWorker::restoreUser(const UserMapping& mapping) {
 }
 
 bool UserProfileRestoreWorker::restoreUserFolders(const UserMapping& mapping,
-                                                  const BackupUserData& sourceUser,
+                                                  const BackupUserData& source_user,
                                                   const QString& sourcePath,
-                                                  const QString& destProfilePath) {
-    for (const auto& folder : sourceUser.backed_up_folders) {
+                                                  const QString& dest_profile_path) {
+    for (const auto& folder : source_user.backed_up_folders) {
         if (m_cancelled) {
             return false;
         }
@@ -595,28 +595,28 @@ bool UserProfileRestoreWorker::restoreUserFolders(const UserMapping& mapping,
         // Honor the folder-selection and application-data pages, and leave a source that sits
         // inside a selected folder to that folder's pass: restoring it twice would make it conflict
         // with itself.
-        if (!folderIsToBeRestored(folder) || insideAnotherRestoredFolder(sourceUser, folder)) {
+        if (!folderIsToBeRestored(folder) || insideAnotherRestoredFolder(source_user, folder)) {
             continue;
         }
-        m_restoringAppData = folder.type == FolderType::ApplicationData;
+        m_restoring_app_data = folder.type == FolderType::ApplicationData;
 
         Q_EMIT statusUpdate(mapping.source_username, tr("Restoring: %1").arg(folder.display_name));
 
-        QString folderSourcePath;
-        QString folderDestPath;
-        if (!buildSafePath(sourcePath, folder.relative_path, folderSourcePath)) {
+        QString folder_source_path;
+        QString folder_dest_path;
+        if (!buildSafePath(sourcePath, folder.relative_path, folder_source_path)) {
             Q_EMIT logMessage(tr("Invalid source folder path: %1").arg(folder.relative_path), true);
             m_filesErrored++;  // A rejected folder must fail the overall result.
             continue;
         }
-        if (!buildSafePath(destProfilePath, folder.relative_path, folderDestPath)) {
+        if (!buildSafePath(dest_profile_path, folder.relative_path, folder_dest_path)) {
             Q_EMIT logMessage(tr("Invalid destination folder path: %1").arg(folder.relative_path),
                               true);
             m_filesErrored++;
             continue;
         }
 
-        if (!restoreFolder(folder, folderSourcePath, folderDestPath)) {
+        if (!restoreFolder(folder, folder_source_path, folder_dest_path)) {
             Q_EMIT logMessage(tr("Warning: Failed to restore folder: %1").arg(folder.display_name),
                               true);
             m_filesErrored++;  // Folder-level failure -> overall restore is not clean.
@@ -635,14 +635,14 @@ bool UserProfileRestoreWorker::folderIsToBeRestored(const FolderSelection& folde
     if (folder.type == FolderType::ApplicationData &&
         (!folder.include_patterns.isEmpty() || !folder.exclude_patterns.isEmpty())) {
         const auto row =
-            std::ranges::find_if(m_appDataSources, [&](const AppDataSourceInfo& source) {
+            std::ranges::find_if(m_app_data_sources, [&](const AppDataSourceInfo& source) {
                 return backupPathKey(source.relative_path) == backupPathKey(folder.relative_path) &&
                        source.include_patterns == folder.include_patterns &&
                        source.exclude_patterns == folder.exclude_patterns;
             });
-        return row == m_appDataSources.end() || row->selected;
+        return row == m_app_data_sources.end() || row->selected;
     }
-    return !isAppDataPathExcluded(folder.relative_path, m_appDataSources);
+    return !isAppDataPathExcluded(folder.relative_path, m_app_data_sources);
 }
 
 bool UserProfileRestoreWorker::insideAnotherRestoredFolder(const BackupUserData& user,
@@ -656,18 +656,18 @@ bool UserProfileRestoreWorker::insideAnotherRestoredFolder(const BackupUserData&
 
 bool UserProfileRestoreWorker::resolveCreateNewUser(const UserMapping& mapping,
                                                     const QString& systemDrive,
-                                                    QString& destProfilePath) {
+                                                    QString& dest_profile_path) {
     if (systemDrive.isEmpty()) {
         Q_EMIT logMessage(tr("SystemDrive is not set; cannot resolve a new-user profile location"),
                           true);
         return false;
     }
-    const QString destUsername = mapping.destination_username.isEmpty()
-                                     ? mapping.source_username
-                                     : mapping.destination_username;
-    const QString baseProfileRoot = systemDrive + "/Users";
-    if (!buildSafePath(baseProfileRoot, destUsername, destProfilePath)) {
-        Q_EMIT logMessage(tr("Invalid destination username: %1").arg(destUsername), true);
+    const QString dest_username = mapping.destination_username.isEmpty()
+                                      ? mapping.source_username
+                                      : mapping.destination_username;
+    const QString base_profile_root = systemDrive + "/Users";
+    if (!buildSafePath(base_profile_root, dest_username, dest_profile_path)) {
+        Q_EMIT logMessage(tr("Invalid destination username: %1").arg(dest_username), true);
         return false;
     }
     // Fail closed on a name that already has a profile directory. QDir::mkpath() returns true for
@@ -675,54 +675,56 @@ bool UserProfileRestoreWorker::resolveCreateNewUser(const UserMapping& mapping,
     // that matches a live local profile would write the foreign backup straight into that user's
     // profile (with the conflict policy applied, so files can be overwritten) while the log below
     // falsely claims a new profile was created. Refuse the collision instead.
-    if (QFileInfo::exists(destProfilePath)) {
+    if (QFileInfo::exists(dest_profile_path)) {
         Q_EMIT logMessage(
             tr("A profile directory already exists at %1; refusing to restore as a new user")
-                .arg(destProfilePath),
+                .arg(dest_profile_path),
             true);
         return false;
     }
-    if (!QDir().mkpath(destProfilePath)) {
-        Q_EMIT logMessage(tr("Failed to create profile directory: %1").arg(destProfilePath), true);
+    if (!QDir().mkpath(dest_profile_path)) {
+        Q_EMIT logMessage(tr("Failed to create profile directory: %1").arg(dest_profile_path),
+                          true);
         return false;
     }
-    Q_EMIT logMessage(tr("Created folder %1. This is not a Windows account.").arg(destProfilePath),
-                      false);
+    Q_EMIT logMessage(
+        tr("Created folder %1. This is not a Windows account.").arg(dest_profile_path), false);
     return true;
 }
 
 bool UserProfileRestoreWorker::resolveExistingUser(const UserMapping& mapping,
-                                                   QString& destProfilePath) {
+                                                   QString& dest_profile_path) {
     if (mapping.destination_username.isEmpty()) {
         Q_EMIT logMessage(tr("Destination username not specified"), true);
         return false;
     }
-    destProfilePath = WindowsUserScanner::getProfilePath(mapping.destination_username);
-    if (destProfilePath.isEmpty()) {
+    dest_profile_path = WindowsUserScanner::getProfilePath(mapping.destination_username);
+    if (dest_profile_path.isEmpty()) {
         Q_EMIT logMessage(
             tr("Failed to resolve destination profile path: %1").arg(mapping.destination_username),
             true);
         return false;
     }
-    if (!QDir(destProfilePath).exists()) {
-        Q_EMIT logMessage(tr("Destination profile does not exist: %1").arg(destProfilePath), true);
+    if (!QDir(dest_profile_path).exists()) {
+        Q_EMIT logMessage(tr("Destination profile does not exist: %1").arg(dest_profile_path),
+                          true);
         return false;
     }
     return true;
 }
 
 bool UserProfileRestoreWorker::resolveDestinationProfilePath(const UserMapping& mapping,
-                                                             QString& destProfilePath) {
+                                                             QString& dest_profile_path) {
     // No "C:" fallback: an unset SystemDrive is surfaced by resolveCreateNewUser
     // (the only branch that needs it), rather than silently guessing a drive.
     const QString systemDrive = QString::fromLocal8Bit(qgetenv("SystemDrive"));
 
     switch (mapping.mode) {
     case MergeMode::CreateNewUser:
-        return resolveCreateNewUser(mapping, systemDrive, destProfilePath);
+        return resolveCreateNewUser(mapping, systemDrive, dest_profile_path);
     case MergeMode::ReplaceDestination:
     case MergeMode::MergeIntoDestination:
-        return resolveExistingUser(mapping, destProfilePath);
+        return resolveExistingUser(mapping, dest_profile_path);
     }
     // Unknown/out-of-range merge mode: fail closed instead of returning success
     // with an unset destination path.
@@ -770,7 +772,7 @@ bool UserProfileRestoreWorker::restoreFolder(const FolderSelection& folder,
 bool UserProfileRestoreWorker::copyDirectory(const QString& sourceDir,
                                              const QString& destDir,
                                              const FolderSelection& folderConfig,
-                                             const QString& profileRelativeDir) {
+                                             const QString& profile_relative_dir) {
     // An empty sourceDir fails the exists() check below; see restoreFolder.
     const QDir dir(sourceDir);
     if (!dir.exists()) {
@@ -798,33 +800,33 @@ bool UserProfileRestoreWorker::copyDirectory(const QString& sourceDir,
             return false;
         }
 
-        const QString destItem = destDir + "/" + entry.fileName();
-        const QString entryRelative = profileRelativeDir.isEmpty()
-                                          ? entry.fileName()
-                                          : profileRelativeDir + "/" + entry.fileName();
+        const QString dest_item = destDir + "/" + entry.fileName();
+        const QString entry_relative = profile_relative_dir.isEmpty()
+                                           ? entry.fileName()
+                                           : profile_relative_dir + "/" + entry.fileName();
 
         // Honor the AppData page: an entry under an app-data source the user
         // unchecked is intentionally skipped (not an error).
-        if (isAppDataPathExcluded(entryRelative, m_appDataSources, entry.isFile())) {
-            m_filesSkipped++;
+        if (isAppDataPathExcluded(entry_relative, m_app_data_sources, entry.isFile())) {
+            m_files_skipped++;
             continue;
         }
 
-        copyDirectoryEntry(entry, destItem, folderConfig, entryRelative);
+        copyDirectoryEntry(entry, dest_item, folderConfig, entry_relative);
     }
 
     return true;
 }
 
 void UserProfileRestoreWorker::copyDirectoryEntry(const QFileInfo& entry,
-                                                  const QString& destItem,
+                                                  const QString& dest_item,
                                                   const FolderSelection& folderConfig,
-                                                  const QString& entryRelative) {
+                                                  const QString& entry_relative) {
     const QString sourceItem = entry.absoluteFilePath();
 
     // Refuse junctions/symlinks on either side: they can read outside the backup or
     // write outside the approved profile root (e.g. into System32).
-    if (restoreEntryEscapesRoot(entry, destItem)) {
+    if (restoreEntryEscapesRoot(entry, dest_item)) {
         Q_EMIT logMessage(
             tr("Skipping reparse point to prevent restore escape: %1").arg(sourceItem), true);
         m_filesErrored++;
@@ -834,17 +836,17 @@ void UserProfileRestoreWorker::copyDirectoryEntry(const QFileInfo& entry,
     // Re-validate the realized destination parent against the pinned profile root: the leaf
     // check above misses an ANCESTOR directory turned into a junction after its mkpath, which
     // would redirect this write outside the profile. Fail closed on any escape.
-    if (!destinationParentWithinRoot(m_currentProfileRoot, destItem)) {
+    if (!destinationParentWithinRoot(m_current_profile_root, dest_item)) {
         Q_EMIT logMessage(
             tr("Skipping entry: destination escapes the profile root (reparse point): %1")
-                .arg(destItem),
+                .arg(dest_item),
             true);
         m_filesErrored++;
         return;
     }
 
     if (entry.isDir()) {
-        if (!copyDirectory(sourceItem, destItem, folderConfig, entryRelative)) {
+        if (!copyDirectory(sourceItem, dest_item, folderConfig, entry_relative)) {
             Q_EMIT logMessage(tr("Warning: Failed to copy directory: %1").arg(sourceItem), true);
             m_filesErrored++;  // A subtree that failed to copy must not read as success.
         }
@@ -854,7 +856,7 @@ void UserProfileRestoreWorker::copyDirectoryEntry(const QFileInfo& entry,
     // When two rows split this folder, each pass restores its own files, so neither overwrites what
     // the other just put there and leaves a pointless .sakbak of it.
     if (entry.isFile() && backupFolderTakesFile(folderConfig, entry.fileName())) {
-        copyFileWithConflictResolution(sourceItem, destItem, entry.size());
+        copyFileWithConflictResolution(sourceItem, dest_item, entry.size());
     }
 }
 
@@ -867,19 +869,19 @@ bool UserProfileRestoreWorker::copyFileWithConflictResolution(const QString& sou
     // never a negative - for a file it cannot stat.
     Q_ASSERT_X(size >= 0, "copyFileWithConflictResolution", "size must be non-negative");
     const QFileInfo destInfo(dest);
-    QString finalDestPath = dest;
+    QString final_dest_path = dest;
 
     // Check if destination file exists and resolve conflict
     if (destInfo.exists()) {
-        if (!resolveFileConflict(source, destInfo, size, finalDestPath)) {
+        if (!resolveFileConflict(source, destInfo, size, final_dest_path)) {
             return true;  // File was skipped per conflict resolution strategy
         }
     }
 
     // Ensure destination directory exists
-    const QFileInfo finalDestInfo(finalDestPath);
-    if (!QDir().mkpath(finalDestInfo.absolutePath())) {
-        Q_EMIT logMessage(tr("Failed to create directory: %1").arg(finalDestInfo.absolutePath()),
+    const QFileInfo final_dest_info(final_dest_path);
+    if (!QDir().mkpath(final_dest_info.absolutePath())) {
+        Q_EMIT logMessage(tr("Failed to create directory: %1").arg(final_dest_info.absolutePath()),
                           true);
         m_filesErrored++;
         return false;
@@ -892,74 +894,77 @@ bool UserProfileRestoreWorker::copyFileWithConflictResolution(const QString& sou
     // source from the Application Data page replaces what is there (see resolveFileConflict), and
     // the file it replaces is always kept beside it.
     RestoredPayload restored;
-    if (!copyFileReplacingExisting(
-            source, finalDestPath, m_createBackup || m_restoringAppData, m_password, restored)) {
+    if (!copyFileReplacingExisting(source,
+                                   final_dest_path,
+                                   m_create_backup || m_restoring_app_data,
+                                   m_password,
+                                   restored)) {
         Q_EMIT logMessage(tr("Error copying file: %1").arg(source), true);
         m_filesErrored++;
         return false;
     }
 
     if (!settleRestoredFile(
-            source, finalDestPath, restored.moved_aside_original, restored.plain_digest)) {
+            source, final_dest_path, restored.moved_aside_original, restored.plain_digest)) {
         m_filesErrored++;
         return false;
     }
 
     // Update progress. The file on disk, not the entry in the backup: a compressed entry is smaller
     // than what was restored, and an encrypted one a little larger.
-    m_filesRestored++;
-    updateProgress(QFileInfo(finalDestPath).size());
+    m_files_restored++;
+    updateProgress(QFileInfo(final_dest_path).size());
 
     return true;
 }
 
 bool UserProfileRestoreWorker::settleRestoredFile(const QString& source,
-                                                  const QString& finalDestPath,
+                                                  const QString& final_dest_path,
                                                   const QString& movedAsideOriginal,
                                                   const QByteArray& plainDigest) {
     // Apply permissions based on mode. Pass the current mapping's destination user
     // so AssignToDestination assigns ownership instead of always stripping (B7-21).
     // Fail CLOSED: a file whose ownership/ACL could not be set is NOT a clean restore.
-    const bool permsOk = applyPermissions(finalDestPath, m_currentDestUser);
-    if (!permsOk) {
-        Q_EMIT logMessage(tr("Error: Failed to adjust permissions: %1").arg(finalDestPath), true);
+    const bool perms_ok = applyPermissions(final_dest_path, m_current_dest_user);
+    if (!perms_ok) {
+        Q_EMIT logMessage(tr("Error: Failed to adjust permissions: %1").arg(final_dest_path), true);
     }
 
     // Verify file content against the source if requested. A verification failure
     // means the copied bytes differ or are unreadable -> count it as an error.
-    const bool verifyOk = !m_verify || verifyFile(source, finalDestPath, plainDigest);
-    if (!verifyOk) {
-        Q_EMIT logMessage(tr("Error: File verification failed: %1").arg(finalDestPath), true);
+    const bool verify_ok = !m_verify || verifyFile(source, final_dest_path, plainDigest);
+    if (!verify_ok) {
+        Q_EMIT logMessage(tr("Error: File verification failed: %1").arg(final_dest_path), true);
     }
 
     // Commit the swap only when perms+verify both pass; otherwise restore the original
     // that copyFileReplacingExisting moved aside so a failure never destroys it.
-    const bool restored = permsOk && verifyOk;
-    finalizeMovedAsideOriginal(finalDestPath, movedAsideOriginal, restored);
+    const bool restored = perms_ok && verify_ok;
+    finalizeMovedAsideOriginal(final_dest_path, movedAsideOriginal, restored);
     return restored;
 }
 
 qint64 UserProfileRestoreWorker::originalBackupFileSize(const QString& source,
-                                                        qint64 storedSize) const {
+                                                        qint64 stored_size) const {
     if (backupContainerKind(source) == BackupContainerKind::None) {
-        return storedSize;
+        return stored_size;
     }
     const auto recorded = backupFileOriginalSize(source, m_password);
-    return recorded.value_or(storedSize);
+    return recorded.value_or(stored_size);
 }
 
-QString UserProfileRestoreWorker::generateConflictRenamePath(const QFileInfo& destInfo) {
-    const QString baseName = destInfo.completeBaseName();
-    const QString extension = destInfo.suffix();
-    const QString dirPath = destInfo.absolutePath();
+QString UserProfileRestoreWorker::generateConflictRenamePath(const QFileInfo& dest_info) {
+    const QString base_name = dest_info.completeBaseName();
+    const QString extension = dest_info.suffix();
+    const QString dir_path = dest_info.absolutePath();
     const QString suffix = extension.isEmpty() ? QString() : "." + extension;
 
     constexpr int kMaxRenameAttempts = 1000;
     int counter = 1;
     QString renamed;
     do {
-        renamed =
-            QString("%1/%2_backup%3%4").arg(dirPath, baseName, QString::number(counter++), suffix);
+        renamed = QString("%1/%2_backup%3%4")
+                      .arg(dir_path, base_name, QString::number(counter++), suffix);
     } while (QFileInfo::exists(renamed) && counter < kMaxRenameAttempts);
 
     // Exhausted every candidate and the last one still exists: return empty so the
@@ -971,70 +976,70 @@ QString UserProfileRestoreWorker::generateConflictRenamePath(const QFileInfo& de
 }
 
 bool UserProfileRestoreWorker::resolveFileConflict(const QString& source,
-                                                   const QFileInfo& destInfo,
+                                                   const QFileInfo& dest_info,
                                                    qint64 size,
-                                                   QString& finalDestPath) {
+                                                   QString& final_dest_path) {
     // Skipping or renaming one file of a browser profile leaves the program reading the old file,
     // so a renamed Bookmarks would look like a restore that did nothing.
-    if (m_restoringAppData) {
+    if (m_restoring_app_data) {
         return true;
     }
-    if (m_replacingExistingFiles) {
-        Q_EMIT logMessage(tr("Replacing existing file: %1").arg(destInfo.fileName()), false);
+    if (m_replacing_existing_files) {
+        Q_EMIT logMessage(tr("Replacing existing file: %1").arg(dest_info.fileName()), false);
         return true;
     }
-    switch (m_conflictMode) {
+    switch (m_conflict_mode) {
     case ConflictResolution::SkipDuplicate:
-        Q_EMIT logMessage(tr("Skipping existing file: %1").arg(destInfo.fileName()), false);
-        m_filesSkipped++;
+        Q_EMIT logMessage(tr("Skipping existing file: %1").arg(dest_info.fileName()), false);
+        m_files_skipped++;
         return false;
 
     case ConflictResolution::RenameWithSuffix:
-        return applyRenameTarget(generateConflictRenamePath(destInfo), destInfo, finalDestPath);
+        return applyRenameTarget(generateConflictRenamePath(dest_info), dest_info, final_dest_path);
 
     case ConflictResolution::KeepNewer:
         // Do not delete here: copyFileReplacingExisting removes the original only
         // after the replacement is fully written, so a failed copy never leaves
         // the destination missing.
-        if (destInfo.lastModified() >= QFileInfo(source).lastModified()) {
-            Q_EMIT logMessage(tr("Keeping newer existing file: %1").arg(destInfo.fileName()),
+        if (dest_info.lastModified() >= QFileInfo(source).lastModified()) {
+            Q_EMIT logMessage(tr("Keeping newer existing file: %1").arg(dest_info.fileName()),
                               false);
-            m_filesSkipped++;
+            m_files_skipped++;
             return false;
         }
-        Q_EMIT logMessage(tr("Replacing with newer file: %1").arg(destInfo.fileName()), false);
+        Q_EMIT logMessage(tr("Replacing with newer file: %1").arg(dest_info.fileName()), false);
         return true;
 
     case ConflictResolution::KeepLarger:
         // The original's size, not the stored entry's: compression shrinks one and encryption
         // grows it, so comparing the entry would pick the wrong file in either direction.
-        if (destInfo.size() >= originalBackupFileSize(source, size)) {
-            Q_EMIT logMessage(tr("Keeping larger existing file: %1").arg(destInfo.fileName()),
+        if (dest_info.size() >= originalBackupFileSize(source, size)) {
+            Q_EMIT logMessage(tr("Keeping larger existing file: %1").arg(dest_info.fileName()),
                               false);
-            m_filesSkipped++;
+            m_files_skipped++;
             return false;
         }
-        Q_EMIT logMessage(tr("Replacing with larger file: %1").arg(destInfo.fileName()), false);
+        Q_EMIT logMessage(tr("Replacing with larger file: %1").arg(dest_info.fileName()), false);
         return true;
     }
     // Unknown/out-of-range conflict mode: fail closed rather than overwrite the
     // original with finalDestPath left pointing at the existing destination.
-    Q_EMIT logMessage(tr("Unknown conflict resolution mode; skipping: %1").arg(destInfo.fileName()),
-                      true);
+    Q_EMIT logMessage(
+        tr("Unknown conflict resolution mode; skipping: %1").arg(dest_info.fileName()), true);
     m_filesErrored++;
     return false;
 }
 
 bool UserProfileRestoreWorker::applyRenameTarget(const QString& candidate,
-                                                 const QFileInfo& destInfo,
-                                                 QString& finalDestPath) {
+                                                 const QFileInfo& dest_info,
+                                                 QString& final_dest_path) {
     if (candidate.isEmpty()) {
         Q_EMIT logMessage(
-            tr("Could not find a free rename target for: %1").arg(destInfo.fileName()), true);
+            tr("Could not find a free rename target for: %1").arg(dest_info.fileName()), true);
         m_filesErrored++;
         return false;
     }
-    finalDestPath = candidate;
+    final_dest_path = candidate;
     Q_EMIT logMessage(
         tr("Resolving conflict, restoring as: %1").arg(QFileInfo(candidate).fileName()), false);
     return true;
@@ -1067,29 +1072,29 @@ bool UserProfileRestoreWorker::assignOwnershipToUser(const QString& filePath,
     // or ownership cannot be taken, silently stripping permissions and reporting
     // success would be a policy downgrade the user did not ask for. Fail closed so
     // the restore records the error instead of installing weaker permissions.
-    const QString userSID = WindowsUserScanner::getUserSID(destinationUser);
-    if (userSID.isEmpty()) {
+    const QString user_sid = WindowsUserScanner::getUserSID(destinationUser);
+    if (user_sid.isEmpty()) {
         sak::logError(
             "Could not resolve SID for user '{}'; failing closed instead of "
             "silently stripping permissions",
             destinationUser.toStdString());
         return false;
     }
-    if (!m_permissionManager->takeOwnership(filePath, userSID)) {
+    if (!m_permission_manager->takeOwnership(filePath, user_sid)) {
         sak::logError("Failed to take ownership of '{}' for the destination user; failing closed",
                       filePath.toStdString());
         return false;
     }
-    return m_permissionManager->setStandardUserPermissions(filePath, userSID);
+    return m_permission_manager->setStandardUserPermissions(filePath, user_sid);
 }
 
 bool UserProfileRestoreWorker::applyPermissions(const QString& filePath,
                                                 const QString& destinationUser) {
-    switch (resolvePermissionAction(m_permissionMode, destinationUser)) {
+    switch (resolvePermissionAction(m_permission_mode, destinationUser)) {
     case PermissionAction::PreserveOriginal:
         return true;  // Keep permissions already set by the copy.
     case PermissionAction::StripPermissions:
-        return m_permissionManager->stripPermissions(filePath);
+        return m_permission_manager->stripPermissions(filePath);
     case PermissionAction::AssignOwnership:
         return assignOwnershipToUser(filePath, destinationUser);
     }
@@ -1097,8 +1102,8 @@ bool UserProfileRestoreWorker::applyPermissions(const QString& filePath,
 }
 
 bool UserProfileRestoreWorker::validateBackup() {
-    const QFileInfo manifestFile(m_backupPath + "/manifest.json");
-    if (!manifestFile.exists()) {
+    const QFileInfo manifest_file(m_backup_path + "/manifest.json");
+    if (!manifest_file.exists()) {
         Q_EMIT logMessage(tr("Manifest file not found"), true);
         return false;
     }
@@ -1156,13 +1161,13 @@ bool UserProfileRestoreWorker::verifyUserPayloadChecksum(const BackupUserData& u
     // user.username comes from the manifest (untrusted): route it through the same
     // containment guard the restore path uses so a traversal name cannot make
     // hashDirectoryTree walk a tree outside the backup root (info exposure / DoS).
-    QString userPayloadPath;
-    if (!buildSafePath(m_backupPath, user.username, userPayloadPath)) {
+    QString user_payload_path;
+    if (!buildSafePath(m_backup_path, user.username, user_payload_path)) {
         Q_EMIT logMessage(
             tr("Payload path for user '%1' escapes the backup root").arg(user.username), true);
         return false;
     }
-    const QString actual = BackupManifest::hashDirectoryTree(userPayloadPath);
+    const QString actual = BackupManifest::hashDirectoryTree(user_payload_path);
     if (actual != user.checksum_sha256) {
         Q_EMIT logMessage(tr("Payload integrity check failed for user '%1' (checksum mismatch)")
                               .arg(user.username),
@@ -1174,14 +1179,14 @@ bool UserProfileRestoreWorker::verifyUserPayloadChecksum(const BackupUserData& u
 
 qint64 UserProfileRestoreWorker::calculateTotalSize() {
     qint64 totalSize = 0;
-    m_totalFilesToRestore = 0;
-    m_totalUsersToRestore = 0;
+    m_total_files_to_restore = 0;
+    m_total_users_to_restore = 0;
 
     for (const auto& mapping : m_mappings) {
         if (!mapping.selected) {
             continue;
         }
-        ++m_totalUsersToRestore;
+        ++m_total_users_to_restore;
 
         const auto* user = findManifestUser(mapping.source_username);
         if (user == nullptr) {
@@ -1213,16 +1218,16 @@ void UserProfileRestoreWorker::accumulateFolderTotals(const FolderSelection& fol
         }
     }
     if (folder.file_count > 0) {
-        if (m_totalFilesToRestore > std::numeric_limits<int>::max() - folder.file_count) {
-            m_totalFilesToRestore = std::numeric_limits<int>::max();
+        if (m_total_files_to_restore > std::numeric_limits<int>::max() - folder.file_count) {
+            m_total_files_to_restore = std::numeric_limits<int>::max();
         } else {
-            m_totalFilesToRestore += folder.file_count;
+            m_total_files_to_restore += folder.file_count;
         }
     }
 }
 
 const BackupUserData* UserProfileRestoreWorker::findManifestUser(const QString& username) const {
-    auto it =
+    const auto it =
         std::ranges::find_if(m_manifest.users,
 
                              [&username](const auto& user) { return user.username == username; });
@@ -1235,14 +1240,14 @@ void UserProfileRestoreWorker::updateProgress(qint64 bytesAdded) {
     Q_ASSERT(bytesAdded >= 0);
     m_bytesRestored += bytesAdded;
 
-    if (m_filesRestored - m_lastProgressFileCount >= kRestoreProgressFileInterval ||
-        m_bytesRestored - m_lastProgressByteCount >= kRestoreProgressByteInterval) {
+    if (m_files_restored - m_last_progress_file_count >= kRestoreProgressFileInterval ||
+        m_bytesRestored - m_last_progress_byte_count >= kRestoreProgressByteInterval) {
         Q_EMIT overallProgress(
-            m_completedUsers, m_totalUsersToRestore, m_bytesRestored, m_totalBytesToRestore);
-        Q_EMIT fileProgress(m_filesRestored, m_totalFilesToRestore);
+            m_completed_users, m_total_users_to_restore, m_bytesRestored, m_total_bytes_to_restore);
+        Q_EMIT fileProgress(m_files_restored, m_total_files_to_restore);
 
-        m_lastProgressFileCount = m_filesRestored;
-        m_lastProgressByteCount = m_bytesRestored;
+        m_last_progress_file_count = m_files_restored;
+        m_last_progress_byte_count = m_bytesRestored;
     }
 }
 
@@ -1317,14 +1322,14 @@ QString UserProfileRestoreWorker::resolveSystem32Netsh() {
     if (root.isEmpty()) {
         return {};
     }
-    const QString fromEnv =
+    const QString from_env =
         QDir::fromNativeSeparators(QDir(root).filePath(QStringLiteral("System32/netsh.exe")));
-    const QString fromOs = system32Path(QStringLiteral("netsh.exe"));
-    if (fromOs.isEmpty() ||
-        QDir::fromNativeSeparators(fromOs).compare(fromEnv, Qt::CaseInsensitive) != 0) {
+    const QString from_os = system32Path(QStringLiteral("netsh.exe"));
+    if (from_os.isEmpty() ||
+        QDir::fromNativeSeparators(from_os).compare(from_env, Qt::CaseInsensitive) != 0) {
         return {};
     }
-    return QDir::toNativeSeparators(fromOs);
+    return QDir::toNativeSeparators(from_os);
 }
 
 namespace {
@@ -1339,7 +1344,7 @@ bool appDataRowSpeaksFor(const AppDataSourceInfo& row, const QString& path, bool
 
 }  // namespace
 
-bool UserProfileRestoreWorker::isAppDataPathExcluded(const QString& profileRelativePath,
+bool UserProfileRestoreWorker::isAppDataPathExcluded(const QString& profile_relative_path,
                                                      const QVector<AppDataSourceInfo>& sources,
                                                      bool is_file) {
     // No AppData selection forwarded (legacy backup, or the page was never shown)
@@ -1347,8 +1352,8 @@ bool UserProfileRestoreWorker::isAppDataPathExcluded(const QString& profileRelat
     if (sources.isEmpty()) {
         return false;
     }
-    const QString norm = QDir::fromNativeSeparators(profileRelativePath).toLower();
-    int bestLen = -1;
+    const QString norm = QDir::fromNativeSeparators(profile_relative_path).toLower();
+    int best_len = -1;
     bool excluded = false;
     for (const auto& src : sources) {
         QString base = QDir::fromNativeSeparators(src.relative_path).toLower();
@@ -1366,8 +1371,8 @@ bool UserProfileRestoreWorker::isAppDataPathExcluded(const QString& profileRelat
         // "AppData/Local/Google/Chrome" excludes without affecting a checked
         // sibling under "AppData/Local/Google".
         if (norm == base || norm.startsWith(base + QLatin1Char('/'))) {
-            if (base.length() > bestLen) {
-                bestLen = static_cast<int>(base.length());
+            if (base.length() > best_len) {
+                best_len = static_cast<int>(base.length());
                 excluded = !src.selected;
             }
         }
@@ -1405,12 +1410,12 @@ bool UserProfileRestoreWorker::restoreWifiProfile(const WifiProfileInfo& profile
         QFile::remove(staged->second);
     });
 
-    const QString xmlPath = QDir::toNativeSeparators(staged->second);
+    const QString xml_path = QDir::toNativeSeparators(staged->second);
     const ProcessResult result = runProcess(netsh,
                                             {QStringLiteral("wlan"),
                                              QStringLiteral("add"),
                                              QStringLiteral("profile"),
-                                             QStringLiteral("filename=") + xmlPath,
+                                             QStringLiteral("filename=") + xml_path,
                                              QStringLiteral("user=all")},
                                             kNetshTimeoutMs,
                                             [this] { return m_cancelled.load(); });
@@ -1446,31 +1451,31 @@ bool UserProfileRestoreWorker::restoreEthernetDhcp(const QString& adapter, const
     // end-state, not a failure. Skip the redundant switch when already DHCP, and if
     // the switch does error, accept it only when the adapter is verifiably DHCP
     // afterward (IP Helper API, locale-independent). Fail closed otherwise.
-    bool addrOk = true;
-    const std::optional<bool> alreadyDhcp = adapterDhcpEnabled(adapter);
-    if (!(alreadyDhcp.has_value() && *alreadyDhcp)) {
-        addrOk = runNetshLogged(netsh,
-                                {QStringLiteral("interface"),
-                                 QStringLiteral("ip"),
-                                 QStringLiteral("set"),
-                                 QStringLiteral("address"),
-                                 QStringLiteral("name=") + adapter,
-                                 QStringLiteral("source=dhcp")},
-                                adapter);
-        if (!addrOk) {
-            const std::optional<bool> nowDhcp = adapterDhcpEnabled(adapter);
-            addrOk = nowDhcp.has_value() && *nowDhcp;
+    bool addr_ok = true;
+    const std::optional<bool> already_dhcp = adapterDhcpEnabled(adapter);
+    if (!(already_dhcp.has_value() && *already_dhcp)) {
+        addr_ok = runNetshLogged(netsh,
+                                 {QStringLiteral("interface"),
+                                  QStringLiteral("ip"),
+                                  QStringLiteral("set"),
+                                  QStringLiteral("address"),
+                                  QStringLiteral("name=") + adapter,
+                                  QStringLiteral("source=dhcp")},
+                                 adapter);
+        if (!addr_ok) {
+            const std::optional<bool> now_dhcp = adapterDhcpEnabled(adapter);
+            addr_ok = now_dhcp.has_value() && *now_dhcp;
         }
     }
-    const bool dnsOk = runNetshLogged(netsh,
-                                      {QStringLiteral("interface"),
-                                       QStringLiteral("ip"),
-                                       QStringLiteral("set"),
-                                       QStringLiteral("dnsservers"),
-                                       QStringLiteral("name=") + adapter,
-                                       QStringLiteral("source=dhcp")},
-                                      adapter);
-    return addrOk && dnsOk;
+    const bool dns_ok = runNetshLogged(netsh,
+                                       {QStringLiteral("interface"),
+                                        QStringLiteral("ip"),
+                                        QStringLiteral("set"),
+                                        QStringLiteral("dnsservers"),
+                                        QStringLiteral("name=") + adapter,
+                                        QStringLiteral("source=dhcp")},
+                                       adapter);
+    return addr_ok && dns_ok;
 }
 
 bool UserProfileRestoreWorker::restoreEthernetStatic(const EthernetConfigInfo& config,
@@ -1485,18 +1490,18 @@ bool UserProfileRestoreWorker::restoreEthernetStatic(const EthernetConfigInfo& c
         return false;
     }
 
-    QStringList addressArgs{QStringLiteral("interface"),
-                            QStringLiteral("ip"),
-                            QStringLiteral("set"),
-                            QStringLiteral("address"),
-                            QStringLiteral("name=") + name,
-                            QStringLiteral("static"),
-                            config.ip_address,
-                            config.subnet_mask};
+    QStringList address_args{QStringLiteral("interface"),
+                             QStringLiteral("ip"),
+                             QStringLiteral("set"),
+                             QStringLiteral("address"),
+                             QStringLiteral("name=") + name,
+                             QStringLiteral("static"),
+                             config.ip_address,
+                             config.subnet_mask};
     if (!config.default_gateway.isEmpty()) {
-        addressArgs << config.default_gateway;
+        address_args << config.default_gateway;
     }
-    bool ok = runNetshLogged(netsh, addressArgs, name);
+    bool ok = runNetshLogged(netsh, address_args, name);
 
     if (config.dns_primary.isEmpty()) {
         return ok;
@@ -1543,13 +1548,13 @@ bool UserProfileRestoreWorker::restoreEthernetConfig(const EthernetConfigInfo& c
 }
 
 void UserProfileRestoreWorker::applyNetworkSettings() {
-    const auto selectedWifi = std::count_if(m_wifiProfiles.begin(),
-                                            m_wifiProfiles.end(),
-                                            [](const WifiProfileInfo& p) { return p.selected; });
-    const auto selectedEth = std::count_if(m_ethernetConfigs.begin(),
-                                           m_ethernetConfigs.end(),
-                                           [](const EthernetConfigInfo& c) { return c.selected; });
-    if (selectedWifi == 0 && selectedEth == 0) {
+    const auto selected_wifi = std::count_if(m_wifi_profiles.begin(),
+                                             m_wifi_profiles.end(),
+                                             [](const WifiProfileInfo& p) { return p.selected; });
+    const auto selected_eth = std::count_if(m_ethernet_configs.begin(),
+                                            m_ethernet_configs.end(),
+                                            [](const EthernetConfigInfo& c) { return c.selected; });
+    if (selected_wifi == 0 && selected_eth == 0) {
         return;
     }
     Q_EMIT logMessage(tr("=== Applying network settings ==="), false);
@@ -1558,7 +1563,7 @@ void UserProfileRestoreWorker::applyNetworkSettings() {
 }
 
 void UserProfileRestoreWorker::applyWifiProfiles() {
-    for (const auto& profile : m_wifiProfiles) {
+    for (const auto& profile : m_wifi_profiles) {
         if (m_cancelled) {
             return;
         }
@@ -1567,7 +1572,7 @@ void UserProfileRestoreWorker::applyWifiProfiles() {
         }
         Q_EMIT statusUpdate(profile.profile_name, tr("Restoring Wi-Fi profile..."));
         if (restoreWifiProfile(profile)) {
-            ++m_networkApplied;
+            ++m_network_applied;
             Q_EMIT logMessage(tr("Restored Wi-Fi profile: %1").arg(profile.profile_name), false);
         } else {
             // A selected item that could not be applied fails the result.
@@ -1577,7 +1582,7 @@ void UserProfileRestoreWorker::applyWifiProfiles() {
 }
 
 void UserProfileRestoreWorker::applyEthernetConfigs() {
-    for (const auto& config : m_ethernetConfigs) {
+    for (const auto& config : m_ethernet_configs) {
         if (m_cancelled) {
             return;
         }
@@ -1586,7 +1591,7 @@ void UserProfileRestoreWorker::applyEthernetConfigs() {
         }
         Q_EMIT statusUpdate(config.adapter_name, tr("Restoring network adapter settings..."));
         if (restoreEthernetConfig(config)) {
-            ++m_networkApplied;
+            ++m_network_applied;
             Q_EMIT logMessage(tr("Restored network adapter settings: %1").arg(config.adapter_name),
                               false);
         } else {

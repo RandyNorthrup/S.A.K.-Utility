@@ -1,0 +1,33 @@
+{
+  "_comment": "v0.9.4 lane L11 (testpc1 live suite, 2026-11-17: ChromeOS Flex asked for 71.5 GB free because its unpacked size was taken for its archive's): a zipped image's size is its archive's, from the vendor's listing (zipfilesize) and in the catalog's estimate, since the pipeline allows eight times it for the archive and the unpacked image. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/zipped_image_room.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_image_release_resolver",
+  "ctest_regex": "^test_image_release_resolver$",
+  "mutants": [
+    {
+      "id": "the unpacked size taken from the listing",
+      "file": "resources/image_catalog/catalog.json",
+      "find": "            \"size\": \"zipfilesize\"",
+      "replace": "            \"size\": \"filesize\"",
+      "expect": "killed",
+      "why": "The 9.5 GB unpacked image would be taken for the archive: aZippedImagesSizeIsItsArchives fails."
+    },
+    {
+      "id": "the unpacked size as the catalog's estimate",
+      "file": "resources/image_catalog/catalog.json",
+      "find": "\"approximate_size_mib\": 1313,",
+      "replace": "\"approximate_size_mib\": 9090,",
+      "expect": "killed",
+      "why": "With no listing, the pinned ChromeOS Flex would ask for eight times its unpacked size: aZippedImagesSizeIsItsArchives fails."
+    },
+    {
+      "id": "the download's SHA-1 taken for the image's",
+      "file": "resources/image_catalog/catalog.json",
+      "find": "        \"var\": \"zip_sha1\"",
+      "replace": "        \"var\": \"member\"",
+      "expect": "killed",
+      "why": "Google's SHA-1 of the zip would not be checked against the zip (testpc1, 2026-11-18: checked against the unpacked .bin it refused every good download): aZippedImagesSizeIsItsArchives fails."
+    }
+  ]
+}

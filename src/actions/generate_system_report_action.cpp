@@ -7,6 +7,7 @@
 #include "sak/actions/generate_system_report_action.h"
 
 #include "sak/action_constants.h"
+#include "sak/app_paths.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -15,7 +16,6 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
-#include <QSaveFile>
 #include <QStorageInfo>
 #include <QSysInfo>
 
@@ -157,14 +157,19 @@ void GenerateSystemReportAction::execute() {
 }
 
 // A directory that could not be created is the usual REASON the save then fails, so it is
-// returned for the failure log rather than left in the app log alone.
+// returned for the failure log rather than left in the app log alone. Each missing folder is made
+// inside the one above it, held, so a link on the way refuses instead of redirecting where the
+// folder is made (QDir::mkpath followed it; F-L4-5).
 QString GenerateSystemReportAction::ensureOutputDirectory(const QDir& output_dir) const {
-    if (output_dir.exists() || output_dir.mkpath(".")) {
+    const auto held = sak::app_paths::holdFolder(output_dir.absolutePath(), true);
+    if (held) {
         return {};
     }
-    sak::logWarning("Failed to create system inventory report folder: {}",
-                    outputFolder().toStdString());
-    return QStringLiteral("The report folder could not be created: %1").arg(outputFolder());
+    sak::logWarning("Failed to create system inventory report folder: {}: {}",
+                    outputFolder().toStdString(),
+                    held.error().toStdString());
+    return QStringLiteral("The report folder could not be created: %1: %2")
+        .arg(outputFolder(), held.error());
 }
 
 void GenerateSystemReportAction::saveReportAndFinish(const QString& report,
@@ -603,24 +608,25 @@ QString GenerateSystemReportAction::gatherQtAndVolumeInfo() const {
 
 std::expected<qint64, QString> GenerateSystemReportAction::saveReport(const QString& report,
                                                                       const QString& filepath) {
-    // QSaveFile: the report is written to a temp file and atomically renamed on
-    // commit(), so a crash mid-write never leaves a truncated report in place,
-    // and commit() surfaces a close/flush error instead of it being ignored.
-    // Every failure carries QSaveFile's own reason; each path used to return a bare false.
-    QSaveFile file(filepath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // The report is staged under a random name in its folder, held without following a link,
+    // and renamed into place only once whole, so a crash mid-write never leaves a truncated
+    // report in place, and publish() surfaces a flush error instead of it being ignored.
+    // Every failure carries its own reason; each path used to return a bare false.
+    auto file = sak::app_paths::stageFile(filepath);
+    if (!file) {
         return std::unexpected(
-            QStringLiteral("Could not open the report for writing: %1").arg(file.errorString()));
+            QStringLiteral("Could not open the report for writing: %1").arg(file.error()));
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as before
     const QByteArray data = report.toUtf8();
-    if (file.write(data) != data.size()) {
-        const QString reason = file.errorString();
-        file.cancelWriting();
-        return std::unexpected(QStringLiteral("Could not write the report: %1").arg(reason));
-    }
-    if (!file.commit()) {
+    if (file->device().write(data) != data.size()) {
+        // Returning discards the staged file.
         return std::unexpected(
-            QStringLiteral("Could not finish saving the report: %1").arg(file.errorString()));
+            QStringLiteral("Could not write the report: %1").arg(file->device().errorString()));
+    }
+    if (const auto published = file->publish(sak::no_follow::Publish::ReplaceName); !published) {
+        return std::unexpected(
+            QStringLiteral("Could not finish saving the report: %1").arg(published.error()));
     }
     // Report the SIZE OF THE FILE ON DISK, which is the number the technician can verify in
     // Explorer. The caller used QString::size() for both the ExecutionResult's bytes_processed
@@ -629,7 +635,7 @@ std::expected<qint64, QString> GenerateSystemReportAction::saveReport(const QStr
     // disagreed with the file.
     //
     // The encoded payload size is NOT the same thing either, and measuring it here would have
-    // been a subtler version of the same mistake: the device is opened with QIODevice::Text, so
+    // been a subtler version of the same mistake: the device writes in text mode, so
     // on Windows every '\n' is translated to "\r\n" on the way out and the file is larger than
     // the bytes handed to write(). Ask the filesystem.
     return QFileInfo(filepath).size();

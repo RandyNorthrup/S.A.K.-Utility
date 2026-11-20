@@ -13,7 +13,9 @@
 ///
 /// Before every elevation (Run as Admin, and every start of the elevated helper) the unelevated
 /// side verifies every program file the elevated process could load or run -- every .exe and .dll
-/// in the program folder and below it, except data\ -- and holds each one open without
+/// in the program folder and below it, except data\, and the Chromium data Qt WebEngine reads by
+/// path (resources\*.pak/.dat/.bin, translations\qtwebengine_locales\*.pak), which can only be
+/// accepted by its pin -- and holds each one open without
 /// FILE_SHARE_WRITE or FILE_SHARE_DELETE, so a verified file cannot be changed, renamed or replaced
 /// until the elevated process has taken its own hold. A file is accepted when:
 ///   (i)   its relative path and SHA-256 are in the manifest compiled into this build (the Qt, VC
@@ -50,7 +52,7 @@ enum class SignatureState : uint8_t {
     Unsigned,        ///< no signature at all
     Trusted,         ///< valid, and the chain is trusted on this PC
     UntrustedChain,  ///< the file's signature is intact, but this PC does not trust its root
-    Invalid          ///< a signature is present and broken (the file changed after signing)
+    Invalid,         ///< a signature is present and broken (the file changed after signing)
 };
 
 struct Signature {

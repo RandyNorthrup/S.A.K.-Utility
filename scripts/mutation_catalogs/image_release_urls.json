@@ -1,0 +1,97 @@
+{
+  "_comment": "Re-pointed 2026-11-16 (v0.9.4 lane L11) from linux_distro_url_resolvers.json, whose LinuxDistroCatalog::resolveDownloadUrl/resolveChecksumUrl/resolveFileName the download library replaced: a release's URLs and file name now come from the catalog's templates filled by the vendor's listing (image_discovery.cpp, image_release_resolver.cpp), behind bounded fetch retries (image_fetcher.cpp). Same intent: the right file, from the right place, over HTTPS, the newest release, and a fallback only where a fallback is safe. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/image_release_urls.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_image_release_resolver",
+  "ctest_regex": "^test_image_release_resolver$",
+  "mutants": [
+    {
+      "id": "file name: '..' allowed",
+      "file": "src/core/image_release_resolver.cpp",
+      "find": "!name.contains(QLatin1Char('\\\\')) && !name.contains(QStringLiteral(\"..\")) &&",
+      "replace": "!name.contains(QLatin1Char('\\\\')) &&",
+      "expect": "killed",
+      "why": "A listing that names 'tails-amd64-...img' would be downloaded under that name; aDotDotFileNameFromAListingIsRefused asserts it is not."
+    },
+    {
+      "id": "https check inverted",
+      "file": "src/core/image_release_resolver.cpp",
+      "find": "return parsed.isValid() && parsed.scheme() == QStringLiteral(\"https\") &&",
+      "replace": "return parsed.isValid() && parsed.scheme() != QStringLiteral(\"https\") &&",
+      "expect": "killed",
+      "why": "Every fetch and mirror is refused; no entry resolves."
+    },
+    {
+      "id": "checksum sources: agreement inverted",
+      "file": "src/core/image_release_resolver.cpp",
+      "find": "if (digest != found.first().second) {",
+      "replace": "if (digest == found.first().second) {",
+      "expect": "killed",
+      "why": "Every checksum disagrees with itself: no entry resolves."
+    },
+    {
+      "id": "mirror URL dropped",
+      "file": "src/core/image_release_resolver.cpp",
+      "find": "release.download_urls.append(*url);",
+      "replace": "release.download_urls.append(QString());",
+      "expect": "killed",
+      "why": "The download URLs are empty strings; the per-entry test asserts every URL is HTTPS and ends with the file."
+    },
+    {
+      "id": "fallback rule: || -> &&",
+      "file": "src/core/image_release_resolver.cpp",
+      "find": "if (!release.error().key_not_pinned || same_as_pinned) {",
+      "replace": "if (!release.error().key_not_pinned && same_as_pinned) {",
+      "expect": "killed",
+      "why": "A tampered checksum would fall back to the pinned release instead of failing: aTamperedChecksumIsAnErrorNotAFallback asserts an error."
+    },
+    {
+      "id": "newest release: > -> <",
+      "file": "src/core/image_discovery.cpp",
+      "find": "if (compareBy(candidate, best, order) > 0) {",
+      "replace": "if (compareBy(candidate, best, order) < 0) {",
+      "expect": "killed",
+      "why": "The OLDEST release in each listing wins (Ubuntu 14.04, Mint 19.3): every recorded-listing row's version is wrong."
+    },
+    {
+      "id": "version order: leading zeros kept",
+      "file": "src/core/image_discovery.cpp",
+      "find": "const QString a = withoutLeadingZeros(left);",
+      "replace": "const QString a = left;",
+      "expect": "killed",
+      "why": "'007' and '7' no longer compare equal (versionsCompareNaturally)."
+    },
+    {
+      "id": "template: unknown variable accepted",
+      "file": "src/core/image_discovery.cpp",
+      "find": "if (!vars.contains(name)) {",
+      "replace": "if (vars.contains(name)) {",
+      "expect": "killed",
+      "why": "Every known variable is an error and unknown ones pass: templatesRefuseUnknownVariables and every entry fail."
+    },
+    {
+      "id": "template: name for value",
+      "file": "src/core/image_discovery.cpp",
+      "find": "result.append(vars.value(name));",
+      "replace": "result.append(name);",
+      "expect": "killed",
+      "why": "'{version}' would expand to 'version': every URL is wrong."
+    },
+    {
+      "id": "fetch: 4xx retried",
+      "file": "src/core/image_fetcher.cpp",
+      "find": "if (result.ok || isFinalAnswer(result) || (cancelled && cancelled())) {",
+      "replace": "if (result.ok || (cancelled && cancelled())) {",
+      "expect": "killed",
+      "why": "A 404 would be asked for three times; retryingFetcherRetriesOnlyWhatARetryCanFix asserts one call."
+    },
+    {
+      "id": "fetch: backoff does not grow",
+      "file": "src/core/image_fetcher.cpp",
+      "find": "delay_ms *= kRetryGrowth;",
+      "replace": "delay_ms *= 1;",
+      "expect": "killed",
+      "why": "The waits would be 1000, 1000 instead of 1000, 2000."
+    }
+  ]
+}

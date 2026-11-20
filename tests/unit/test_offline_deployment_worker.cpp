@@ -6,6 +6,7 @@
 ///        (B10-13 work-dir ownership, B10-14 installer-filename confinement,
 ///        B10-18 manifest filename/checksum/size verification before install).
 
+#include "sak/no_follow_fs.h"
 #include "sak/offline_deployment_constants.h"
 #include "sak/offline_deployment_worker.h"
 #include "sak/package_internalization_engine.h"
@@ -46,6 +47,10 @@ private Q_SLOTS:
     void directDownload_refusesWhenTheRunFolderIsShortOfSpace();
     void bundle_refusesWhenTheFreeSpaceIsUnknown();
     void placeVerifiedCopy_keepsOnlyACopyThatReadsBack();
+    void bundleWorkFolderIsNeverMadeThroughAJunction();
+    void listManifestRefusesAJunctionAtItsName();
+    void writeManifestIsNeverWrittenThroughAJunction();
+    void listBuildNeverMakesItsOutputFolderThroughAJunction();
     void safeInstallerFilename_keepsPlainNames();
     void safeInstallerFilename_confinesTraversalNames();
     void sanitizeManifestFilename_rejectsPathsAndTraversal();
@@ -980,6 +985,144 @@ void TestOfflineDeploymentWorker::placeVerifiedCopy_keepsOnlyACopyThatReadsBack(
     QVERIFY(!bad);
     QVERIFY2(bad.error().contains(QStringLiteral("does not read back")), qPrintable(bad.error()));
     QVERIFY(!QFileInfo::exists(mismatched));
+}
+
+// Owner ruling 2026-11-11: the work folder is created and stamped without following a link. With
+// the run folder a junction to another folder, the build refuses before anything is made there;
+// QDir::mkpath and QSaveFile went through the junction and stamped the folder it points at.
+void TestOfflineDeploymentWorker::bundleWorkFolderIsNeverMadeThroughAJunction() {
+    QTemporaryDir root;
+    QTemporaryDir out;
+    QVERIFY(root.isValid() && out.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString run = root.filePath(QStringLiteral("run"));
+    QVERIFY(sak::test::createJunction(run, canary));
+    const ScopedRunTemp scoped(run);
+    const auto previous = PackageInternalizationEngine::setFreeSpaceProbeForTesting(
+        [](const QString&) { return std::numeric_limits<qint64>::max(); });
+    const auto restore = qScopeGuard(
+        [&previous] { (void)PackageInternalizationEngine::setFreeSpaceProbeForTesting(previous); });
+    OfflineDeploymentWorker worker;
+    QSignalSpy errors(&worker, &OfflineDeploymentWorker::operationError);
+    worker.buildDeploymentBundle({{QStringLiteral("sak-no-such-package-for-tests"),
+                                   QStringLiteral("1.0.0")}},
+                                 out.path(),
+                                 QStringLiteral("test"),
+                                 PayloadMode::Bundle);
+    const QString message = refusalOf(worker, errors);
+    QVERIFY(!worker.isRunning());
+    QVERIFY2(message.startsWith(
+                 QStringLiteral("Nothing was started: S.A.K. could not create its work folder")),
+             qPrintable(message));
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the work folder was made through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
+    QVERIFY(emptyFolder(out.path()));
+}
+
+// The manifest is staged in the output folder and published by name, so a junction planted at
+// manifest.json is never written through: NTFS will not rename a file over a folder, so the build
+// fails with its usual error, the junction stays, nothing is left staged, and the folder it points
+// at is untouched.
+void TestOfflineDeploymentWorker::listManifestRefusesAJunctionAtItsName() {
+    QTemporaryDir root;
+    QTemporaryDir out;
+    QVERIFY(root.isValid() && out.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString manifest = out.filePath(QString::fromLatin1(offline::kManifestFilename));
+    QVERIFY(sak::test::createJunction(manifest, canary));
+
+    OfflineDeploymentWorker worker;
+    QSignalSpy errors(&worker, &OfflineDeploymentWorker::operationError);
+    worker.buildDeploymentBundle({{QStringLiteral("7zip"), QStringLiteral("24.0")}},
+                                 out.path(),
+                                 QStringLiteral("test"),
+                                 PayloadMode::List);
+    const QString message = refusalOf(worker, errors);
+    QVERIFY(!worker.isRunning());
+    QCOMPARE(message, QStringLiteral("Failed to write the List payload manifest"));
+    QVERIFY2(sak::no_follow::entryKind(manifest) == sak::no_follow::EntryKind::Link,
+             "the junction at manifest.json is gone");
+    QVERIFY(QDir(out.path())
+                .entryList({QStringLiteral("*.sakpart")}, QDir::Files | QDir::Hidden)
+                .isEmpty());
+    QVERIFY(!QFileInfo::exists(out.filePath(QStringLiteral("README.txt"))));
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the manifest was written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
+}
+
+// writeManifest stages the manifest in its folder held without following a link. Called on a
+// folder that is a junction to another folder, it refuses and nothing lands where the junction
+// points (QSaveFile wrote through it).
+void TestOfflineDeploymentWorker::writeManifestIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString picked = root.filePath(QStringLiteral("picked"));
+    QVERIFY(sak::test::createJunction(picked, canary));
+
+    DeploymentManifest manifest;
+    manifest.description = QStringLiteral("test");
+    DeploymentManifestEntry entry;
+    entry.package_id = QStringLiteral("7zip");
+    entry.version = QStringLiteral("24.0");
+    manifest.packages.append(entry);
+
+    OfflineDeploymentWorker worker;
+    QVERIFY(!worker.writeManifest(manifest, picked));
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the manifest was written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
+}
+
+// A Thin Bundle's output folder is created and held without following a link before anything is
+// written. Asked for a folder that does not exist yet below a junction, the build fails its usual
+// way and creates nothing where the junction points (QDir::mkpath made the folder there).
+void TestOfflineDeploymentWorker::listBuildNeverMakesItsOutputFolderThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString picked = root.filePath(QStringLiteral("picked"));
+    QVERIFY(sak::test::createJunction(picked, canary));
+
+    OfflineDeploymentWorker worker;
+    QSignalSpy errors(&worker, &OfflineDeploymentWorker::operationError);
+    worker.buildDeploymentBundle({{QStringLiteral("7zip"), QStringLiteral("24.0")}},
+                                 picked + QStringLiteral("/bundle"),
+                                 QStringLiteral("test"),
+                                 PayloadMode::List);
+    const QString message = refusalOf(worker, errors);
+    QVERIFY(!worker.isRunning());
+    QCOMPARE(message, QStringLiteral("Failed to write the List payload manifest"));
+    QVERIFY2(!QFileInfo::exists(QDir(canary).filePath(QStringLiteral("bundle"))),
+             "the output folder was made through the junction");
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes), "the canary changed");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
 }
 
 QTEST_GUILESS_MAIN(TestOfflineDeploymentWorker)

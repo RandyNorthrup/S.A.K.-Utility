@@ -32,6 +32,16 @@ Usage:
     python scripts/run_mutation_test.py scripts/mutation_catalogs/<catalog>.json
     python scripts/run_mutation_test.py <catalog>.json --only-equivalents
     python scripts/run_mutation_test.py --recover
+    python scripts/run_mutation_test.py <catalog>.json --sweep-report <report.json>
+
+--sweep-report is the mode scripts/mutation_sweep.py drives, for catalogs it GENERATES from operator
+rules rather than catalogs a person wrote. A generated mutant can fail to compile (the operator
+cannot know a type), so there a build failure is recorded as STILLBORN and excluded from the score,
+instead of stopping the run as "fix the catalog". A test that crashes or times out under a mutant
+counts as KILLED (the suite noticed), where a hand-written catalog treats it as an infrastructure
+error. Survivors are results, not errors: the report names each one with its verdict, written after
+every mutant (complete=false until the run finishes), and the exit code is 0 unless the run itself
+failed. The baseline must still build and pass, and every safety rule below applies unchanged.
 
 --only-equivalents runs just the mutants this catalog declares EQUIVALENT. A full
 pass rebuilds the target once per mutant and takes minutes per catalog, but the
@@ -44,8 +54,8 @@ Catalog schema (JSON):
     {
       "build_dir":   "build",
       "config":      "Release",
-      "target":      "test_linux_distro_catalog",
-      "ctest_regex": "^test_linux_distro_catalog$",
+      "target":      "test_image_catalog",             (or a list of targets)
+      "ctest_regex": "^test_image_catalog$",
       "qt_functions": ["testNamedContract"],
       "mutants": [
         {"id": "...", "file": "src/core/foo.cpp",
@@ -153,6 +163,7 @@ SCOPED_TEST_PROPERTIES = SCOPED_LIST_PROPERTIES | {
 REPARSE_ATTRIBUTE = 0x400
 PROCESS_QUERY_ACCESS = 0x1000 | 0x100000
 ERROR_INVALID_PARAMETER = 87
+ERROR_ACCESS_DENIED = 5
 WAIT_SIGNALED = 0
 WAIT_TIMEOUT = 258
 JOB_LIMIT_KILL_ON_CLOSE = 0x2000
@@ -254,11 +265,19 @@ def _admission():
         KERNEL.CloseHandle(handle)
 
 
-def _process_identity(pid: int) -> dict | None:
-    """None means the process is absent; access/query errors remain uncertainty."""
+def _process_identity(pid: int, denied_is_foreign: bool = False) -> dict | None:
+    """None means the process is absent; access/query errors remain uncertainty.
+
+    denied_is_foreign is for a command whose Job already reported no process left: its processes
+    ran under this token, so one this token cannot open is another account's process that has
+    been given the PID since (a standard-user run on a shared machine meets this within minutes),
+    and is not one of ours."""
     handle = KERNEL.OpenProcess(PROCESS_QUERY_ACCESS, False, pid)
     if not handle:
-        if ctypes.get_last_error() == ERROR_INVALID_PARAMETER:
+        error = ctypes.get_last_error()
+        if error == ERROR_INVALID_PARAMETER:
+            return None
+        if error == ERROR_ACCESS_DENIED and denied_is_foreign:
             return None
         raise _windows_error(f"OpenProcess({pid})")
     try:
@@ -550,7 +569,7 @@ def _validate_process_records(manifest: dict, recovering: bool) -> None:
         if not _valid_process_binding(command) or \
                 type(command.get("active_processes")) is not int or command["active_processes"] != 0:
             raise HarnessError("Command lacks verified empty-job completion evidence")
-        current = _process_identity(command["pid"])
+        current = _process_identity(command["pid"], denied_is_foreign=True)
         if current and current["created"] == command["created"] and current["running"]:
             raise HarnessError("A recorded command process is still running; recovery refused")
 
@@ -802,10 +821,42 @@ def _run(cmd: list[str], timeout_seconds: int, log_path: Path) -> int:
     return result
 
 
-def _build(build_dir: str, config: str, target: str) -> bool:
-    """Build one target. True on success."""
-    return _run(["cmake", "--build", build_dir, "--config", config, "--target", target],
+def _build(build_dir: str, config: str, target: str | list[str]) -> bool:
+    """Build the catalog's target (or targets). True on success."""
+    targets = [target] if isinstance(target, str) else list(target)
+    if not targets or not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", t)
+                              for t in targets):
+        raise HarnessError("Catalog target must be a target name or a nonempty list of them")
+    return _run(["cmake", "--build", build_dir, "--config", config, "--target"] + targets,
                 BUILD_TIMEOUT_SECONDS, _next_log_path("build")) == 0
+
+
+def _require_fresh(build_dir: str, config: str, target: str | list[str], since_ns: int) -> None:
+    """A build that exited 0 must have relinked every target after the mutant was written.
+
+    An executable older than the mutant is the unmutated program: its tests pass, and the mutant
+    would be recorded as SURVIVED without ever having run. That is a run error, not a verdict.
+    The executable checked is the one the build places: the first of these locations that holds
+    one -- the configuration's folder beside the program (tests/CMakeLists.txt), a configuration
+    folder one or two levels down (an older layout), then the same without a configuration folder
+    (a single-configuration tree). Another configuration's copy proves nothing, and neither does a
+    copy an older layout left behind (testpc2, 2026-11-17: tests/RelWithDebInfo kept the executable
+    the layout no longer builds, beside the fresh one in RelWithDebInfo)."""
+    targets = [target] if isinstance(target, str) else list(target)
+    root = REPO_ROOT / build_dir
+    for name in targets:
+        found: list[Path] = []
+        for pattern in (f"{config}/{name}.exe", f"*/{config}/{name}.exe", f"*/*/{config}/{name}.exe",
+                        f"{name}.exe", f"*/{name}.exe", f"*/*/{name}.exe"):
+            found = list(root.glob(pattern))
+            if found:
+                break
+        if not found:
+            raise HarnessError(f"Cannot find {name}.exe under {root} to prove the build is fresh")
+        for path in found:
+            if path.stat().st_mtime_ns < since_ns:
+                raise HarnessError(f"The build exited 0 but {path} is older than the mutant; its "
+                                   f"tests would run the unmutated program")
 
 
 def _catalog_qt_functions(catalog: dict) -> list[str] | None:
@@ -982,8 +1033,12 @@ def _qt_assertion_failures(path: Path, functions: list[str]) -> int:
 
 
 def _test_passes(build_dir: str, config: str, regex: str,
-                 qt_functions: list[str] | None = None, target: str | None = None) -> bool:
-    """Require executed tests; timeout, skip, and absent evidence are run errors."""
+                 qt_functions: list[str] | None = None, target: str | None = None,
+                 sweep: bool = False) -> bool:
+    """Require executed tests; timeout, skip, and absent evidence are run errors.
+
+    In sweep mode a test that crashed or hit its time limit is a failure (the mutant is killed),
+    not an infrastructure error; a skipped or unexecuted test is still an error."""
     log_path = _next_log_path("test")
     report_path = log_path.with_suffix(".xml")
     qt_report_dir = REPO_ROOT / build_dir / "test_results"
@@ -1014,7 +1069,7 @@ def _test_passes(build_dir: str, config: str, regex: str,
             raise HarnessError(f"CTest skipped a required test; see {log_path}")
         failure = case.find("failure")
         if failure is not None:
-            if failure.get("message") != "Failed":
+            if failure.get("message") != "Failed" and not sweep:
                 raise HarnessError(f"CTest infrastructure failure: {failure.attrib}; see {log_path}")
             failures += 1
     if (result == 0) != (failures == 0):
@@ -1038,6 +1093,20 @@ def _retain_qt_reports(build_dir: str, cases: list[ET.Element], log_path: Path,
                 shutil.copyfile(source, log_path.with_name(f"{log_path.stem}-{name}.qttest.txt"))
 
 
+def _write_sweep_report(path: Path, catalog_path: Path, results: list[tuple[str, str, str]],
+                        complete: bool) -> None:
+    """Per-mutant verdicts for mutation_sweep.py, rewritten after every mutant."""
+    payload = {
+        "schema": "sak-mutation-sweep-report 1",
+        "catalog": catalog_path.name,
+        "catalog_sha256": _digest(catalog_path.read_bytes()),
+        "complete": complete,
+        "results": [{"id": mutant_id, "verdict": verdict} for mutant_id, verdict, _ in results],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_bytes(path, (json.dumps(payload, indent=1) + "\n").encode("utf-8"))
+
+
 def main() -> int:
     global RUN_MANIFEST, UNCONFIRMED_CHILD_PID
     with _admission():
@@ -1053,10 +1122,16 @@ def _main_locked() -> int:
     if args == ["--recover"]:
         return _recover_locked()
     only_equivalents = False
+    sweep_report: Path | None = None
+    if len(args) >= 2 and args[-2] == "--sweep-report":
+        sweep_report = Path(args[-1])
+        if not sweep_report.is_absolute():
+            sweep_report = REPO_ROOT / sweep_report
+        args = args[:-2]
     if args and args[-1] == "--only-equivalents":
         only_equivalents = True
         args = args[:-1]
-    if len(args) != 1:
+    if len(args) != 1 or (sweep_report is not None and only_equivalents):
         print(__doc__)
         return 2
     if _refuse_if_armed():
@@ -1152,14 +1227,21 @@ def _main_locked() -> int:
             # here on leaves a record that says exactly which edit is in the tree.
             _arm(catalog_path.name, originals, m["id"])
             _record_mutation(rel, mutated)
+            written_ns = time.time_ns()
             _write(REPO_ROOT / rel, mutated)
             try:
+                # A mutant that does not compile is never KILLED: no test ran against it.
                 if not _build(build_dir, config, target):
-                    raise HarnessError(f"Mutant {m['id']} did not compile; fix the catalog")
-                elif _test_passes(build_dir, config, regex, qt_functions, target):
-                    verdict = "SURVIVED"
+                    if sweep_report is None:
+                        raise HarnessError(f"Mutant {m['id']} did not compile; fix the catalog")
+                    verdict = "STILLBORN"
                 else:
-                    verdict = "KILLED"
+                    _require_fresh(build_dir, config, target, written_ns)
+                    if _test_passes(build_dir, config, regex, qt_functions, target,
+                                    **({"sweep": True} if sweep_report is not None else {})):
+                        verdict = "SURVIVED"
+                    else:
+                        verdict = "KILLED"
             finally:
                 _require_children_stopped()
                 _validated_manifest()
@@ -1167,8 +1249,12 @@ def _main_locked() -> int:
                     raise HarnessError(f"Could not restore {rel}; mutation marker retained")
 
             results.append((m["id"], verdict, m["expect"]))
+            if sweep_report is not None:
+                _write_sweep_report(sweep_report, catalog_path, results, complete=False)
             note = ""
-            if verdict == "SURVIVED" and m["expect"] != "equivalent":
+            if verdict == "STILLBORN":
+                note = "  (does not compile; excluded from the score)"
+            elif verdict == "SURVIVED" and m["expect"] != "equivalent":
                 holes.append(m["id"])
                 note = "  <-- HOLE: suite does not detect this mutation"
             elif verdict == "SURVIVED" and m["expect"] == "equivalent":
@@ -1195,6 +1281,15 @@ def _main_locked() -> int:
         finally:
             _require_children_stopped()
         _disarm()
+
+    if sweep_report is not None:
+        _write_sweep_report(sweep_report, catalog_path, results, complete=True)
+        killed = sum(1 for _, v, _ in results if v == "KILLED")
+        survived = sum(1 for _, v, _ in results if v == "SURVIVED")
+        stillborn = sum(1 for _, v, _ in results if v == "STILLBORN")
+        print(f"\n=== sweep summary ===\n{len(results)} mutants: {killed} killed, {survived} "
+              f"survived, {stillborn} stillborn; report {sweep_report}")
+        return 0
 
     scope = ("equivalence claims only" if only_equivalents
              else "every mutant in the catalog")

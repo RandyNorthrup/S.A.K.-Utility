@@ -5,6 +5,7 @@
 #include "sak/app_installation_panel.h"
 #include "sak/app_installation_worker.h"
 #include "sak/chocolatey_manager.h"
+#include "sak/chocolatey_uninstall_worker.h"
 #include "sak/elevation_gate.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -13,6 +14,7 @@
 #include "sak/offline_deployment_constants.h"
 #include "sak/offline_deployment_worker.h"
 #include "sak/package_list_manager.h"
+#include "sak/thread_custody.h"
 #include "sak/view_empty_state.h"
 #include "sak/widget_helpers.h"
 
@@ -26,6 +28,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <atomic>
 
 using sak::AppInstallationPanel;
 using sak::AppInstallationWorker;
@@ -159,17 +162,53 @@ void AppInstallationPanel::onSearch() {
     Q_EMIT statusMessage(tr("Searching for \"%1\"...").arg(query), 0);
     Q_EMIT logOutput(QString("Searching Chocolatey for: %1").arg(query));
 
-    // Run search in background
-    m_searchFuture = QtConcurrent::run([this, query]() {
-        auto result = m_choco_manager->searchPackage(query, kPackageSearchResultLimit);
+    startPackageSearch(m_search_watcher, m_search_run, query, kPackageSearchResultLimit);
+}
 
-        QMetaObject::invokeMethod(
-            this,
-            [this, result]() {
-                onSearchCompleted(result.success, result.output, result.error_message);
-            },
-            Qt::QueuedConnection);
+// A search's cancel flag and result, shared by the panel and the pool task that runs it.
+struct sak::AppInstallationPanel::PackageSearchRun {
+    std::atomic<bool> cancelled{false};
+    ChocolateyManager::Result result;
+    /// Kept by the run so custody can hold the manager while an abandoned search finishes.
+    std::shared_ptr<ChocolateyManager> manager;
+};
+
+void AppInstallationPanel::startPackageSearch(QFutureWatcher<void>& watcher,
+                                              std::shared_ptr<PackageSearchRun>& run,
+                                              const QString& query,
+                                              int max_results) {
+    run = std::make_shared<PackageSearchRun>();
+    run->manager = m_choco_manager;
+    // Raw pointers only: the panel, or custody after it, owns the run and the manager, so the
+    // last reference never drops on the pool thread.
+    watcher.setFuture(QtConcurrent::run(
+        [search = run.get(), manager = m_choco_manager.get(), query, max_results] {
+            search->result = manager->searchPackage(query, max_results, [search] {
+                return search->cancelled.load(std::memory_order_acquire);
+            });
+        }));
+}
+
+void AppInstallationPanel::connectSearchWatchers() {
+    connect(&m_search_watcher, &QFutureWatcherBase::finished, this, [this] {
+        const ChocolateyManager::Result& result = m_search_run->result;
+        onSearchCompleted(result.success, result.output, result.error_message);
     });
+    connect(&m_offline_search_watcher, &QFutureWatcherBase::finished, this, [this] {
+        const ChocolateyManager::Result& result = m_offline_search_run->result;
+        onOfflineSearchCompleted(result.success, result.output, result.error_message);
+    });
+}
+
+void AppInstallationPanel::retainRunningSearch(const QFutureWatcher<void>& watcher,
+                                               const std::shared_ptr<PackageSearchRun>& run,
+                                               const QString& what) {
+    if (!run || !watcher.isRunning()) {
+        return;
+    }
+    run->cancelled.store(true, std::memory_order_release);
+    sak::ThreadCustody::retainFuture(
+        watcher.future(), run, QStringLiteral("%1 running at App Installation teardown").arg(what));
 }
 
 void AppInstallationPanel::onSearchCompleted(bool success,
@@ -332,9 +371,96 @@ std::shared_ptr<MigrationReport> AppInstallationPanel::buildInstallMigrationRepo
     return report;
 }
 
+namespace {
+
+/// The package id of the selected search result, or empty.
+QString selectedPackageId(const QTableView* table, const QStandardItemModel* model, int column) {
+    const auto indexes = table->selectionModel()->selectedRows();
+    if (indexes.isEmpty()) {
+        return {};
+    }
+    const QStandardItem* item = model->item(indexes.first().row(), column);
+    return item != nullptr && item->isEnabled() ? item->text().trimmed() : QString();
+}
+
+}  // namespace
+
+void AppInstallationPanel::onUninstallSelected() {
+    const QString package_id =
+        selectedPackageId(m_onlineResultsTable, m_onlineResultsModel, RColPackage);
+    if (package_id.isEmpty()) {
+        return;
+    }
+    if (packageOperationInFlight()) {
+        sak::showInformationLogged(this,
+                                   tr("Operation In Progress"),
+                                   tr("A package operation is already running. Wait for it to "
+                                      "finish or cancel it before uninstalling."));
+        return;
+    }
+    // Tier 2, as an install: Chocolatey removes from system folders.
+    auto gate = sak::showElevationGate(this,
+                                       tr("Package Uninstall"),
+                                       tr("Chocolatey removes packages from system folders."));
+    if (gate != sak::ElevationGateResult::AlreadyElevated) {
+        return;
+    }
+    if (!m_choco_manager->isInitialized()) {
+        sak::showWarningLogged(this,
+                               tr("Chocolatey Not Available"),
+                               tr("Chocolatey is not initialized. Uninstall is unavailable."));
+        return;
+    }
+    if (sak::showQuestionLogged(this,
+                                tr("Confirm Uninstall"),
+                                tr("Uninstall %1 with Chocolatey?").arg(package_id),
+                                QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+    startPackageUninstall(package_id);
+}
+
+void AppInstallationPanel::startPackageUninstall(const QString& package_id) {
+    Q_EMIT logOutput(QStringLiteral("=== Uninstalling %1 ===").arg(package_id));
+    m_uninstall_in_progress = true;
+    refreshPackageOperationControls();
+    m_uninstall_worker = sak::makeWorker<ChocolateyUninstallWorker>(m_choco_manager, package_id);
+    connect(
+        m_uninstall_worker.get(),
+        &ChocolateyUninstallWorker::uninstallFinished,
+        this,
+        [this](const QString& id, bool success, int exit_code, const QString& message) {
+            Q_EMIT logOutput(message);
+            Q_EMIT logOutput(
+                success
+                    ? QStringLiteral("%1 uninstalled").arg(id)
+                    : QStringLiteral("%1 was not uninstalled (exit %2)").arg(id).arg(exit_code));
+            if (!success) {
+                sak::showWarningLogged(this,
+                                       tr("Uninstall Failed"),
+                                       tr("%1 was not uninstalled: %2").arg(id, message));
+            }
+        });
+    connect(m_uninstall_worker.get(), &WorkerBase::finished, this, [this] {
+        finishPackageUninstall();
+    });
+    connect(m_uninstall_worker.get(), &WorkerBase::failed, this, [this](int, const QString&) {
+        finishPackageUninstall();
+    });
+    connect(m_uninstall_worker.get(), &WorkerBase::cancelled, this, [this] {
+        finishPackageUninstall();
+    });
+    m_uninstall_worker->start();
+}
+
+void AppInstallationPanel::finishPackageUninstall() {
+    m_uninstall_in_progress = false;
+    refreshPackageOperationControls();
+}
+
 bool AppInstallationPanel::packageOperationInFlight() const {
     sak::PackageOperationActivity activity;
-    activity.online_claimed = m_install_in_progress;
+    activity.online_claimed = m_install_in_progress || m_uninstall_in_progress;
     activity.online_worker_running = m_worker && m_worker->isRunning();
     activity.offline_claimed = m_offline_in_progress;
     activity.offline_worker_running = m_offline_worker && m_offline_worker->isRunning();
@@ -499,16 +625,8 @@ void AppInstallationPanel::onOfflineSearch() {
     m_offlineResultsState->setLoading(tr("Searching bundle packages..."));
     Q_EMIT logOutput(QString("Searching Chocolatey repository for: %1").arg(query));
 
-    m_offlineSearchFuture = QtConcurrent::run([this, query]() {
-        auto result = m_choco_manager->searchPackage(query, offline::kSearchResultsDefault);
-
-        QMetaObject::invokeMethod(
-            this,
-            [this, result]() {
-                onOfflineSearchCompleted(result.success, result.output, result.error_message);
-            },
-            Qt::QueuedConnection);
-    });
+    startPackageSearch(
+        m_offline_search_watcher, m_offline_search_run, query, offline::kSearchResultsDefault);
 }
 
 void AppInstallationPanel::onOfflineSearchCompleted(bool success,
@@ -730,9 +848,8 @@ void AppInstallationPanel::onInstallFromBundle() {
     // Installing packages via choco writes machine locations -> require elevation
     // (parity with onInstallAll), so a non-elevated run does not silently stall or
     // half-install.
-    auto gate = sak::showElevationGate(this,
-                                       tr("Install from Bundle"),
-                                       tr("A deployment bundle installs into system folders."));
+    const auto gate = sak::showElevationGate(
+        this, tr("Install from Bundle"), tr("A deployment bundle installs into system folders."));
     if (gate != sak::ElevationGateResult::AlreadyElevated) {
         return;
     }

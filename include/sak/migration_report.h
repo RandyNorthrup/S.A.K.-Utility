@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QString>
 
+#include <utility>
 #include <vector>
 
 namespace sak {
@@ -52,15 +53,15 @@ public:
     void addEntry(const MigrationEntry& entry);
 
     // Accessors
-    const std::vector<MigrationEntry>& getEntries() const { return m_entries; }
+    [[nodiscard]] const std::vector<MigrationEntry>& getEntries() const { return m_entries; }
     std::vector<MigrationEntry>& getEntries() { return m_entries; }
 
     /// @brief Bounds-checked entry access. std::vector::operator[] is UB on a bad index; an
     /// out-of-range (or negative) index instead returns a reference to a shared default entry so a
     /// stale index from the GUI can never read or write past the vector.
-    const MigrationEntry& getEntry(int index) const {
+    [[nodiscard]] const MigrationEntry& getEntry(int index) const {
         static const MigrationEntry kEmptyEntry{};
-        if (index < 0 || index >= static_cast<int>(m_entries.size())) {
+        if (index < 0 || std::cmp_greater_equal(index, m_entries.size())) {
             return kEmptyEntry;
         }
         return m_entries[static_cast<size_t>(index)];
@@ -71,7 +72,7 @@ public:
         // it keeps the bounds-safety guard (a stray OOB write is discarded, not UB) while removing
         // the cross-thread data race a single shared static would create (P10-55).
         static thread_local MigrationEntry s_scratch_entry;
-        if (index < 0 || index >= static_cast<int>(m_entries.size())) {
+        if (index < 0 || std::cmp_greater_equal(index, m_entries.size())) {
             s_scratch_entry = MigrationEntry{};  // reset so a prior stray write never leaks back
             return s_scratch_entry;
         }

@@ -10,23 +10,521 @@ The next release ships when every box below is checked on the release bytes. Thi
 definition of done (G10), whose open-ended items ("zero findings anywhere", "no surviving mutant
 anywhere", full review-ledger coverage) could never close.
 
+**v0.9.4** (the program below, "v0.9.4 (from 2026-11-16)"): every box is checked again on the v0.9.4 bytes.
+
 - [ ] CI (tier T2, see AGENTS.md) green on `main` for the release commit.
 - [ ] Startup does not freeze the GUI: the window stays responsive while fonts load, including on
       a machine with thousands of installed fonts; stock Windows 11 VM cold start within budget.
 - [ ] Clean-package smoke and startup end-to-end smoke pass (tier T3).
-- [ ] Shipped binaries are Authenticode-signed. The Azure signing credential is valid to 2028
-      (owner confirmed); the first signed release run is still to do.
+- [ ] Shipped binaries are Authenticode-signed (OIDC Artifact Signing, as v0.9.3 was).
 - [ ] Windows 11 VM smoke passes on the release bytes.
-- [x] No known crash, data-loss or unpatched-security item remains in the list below (2026-11-10). Two open
-      non-defects stay tracked there: item 7's unbounded GUI-thread joins, a hang risk not observed, and item 4's
-      MCPS-9, an evidence gap.
-- [x] Hardware-only claims (partition external gates, Apple kernel, Windows 10) are labeled
+- [ ] No known crash, data-loss or unpatched-security item remains in the list below.
+- [ ] Hardware-only claims (partition external gates, Apple kernel, Windows 10) are labeled
       uncertified by the computed claim level in `certification/`.
+
+**v0.9.3, published 2026-11-15** (tag v0.9.3 on `main` f2c45ff9). Every box was checked on the release bytes:
+
+- [x] CI green on `main` for the release commit: T2 run 43792306480 on f2c45ff9, and the T4 nightly 43792323197 on
+      the same commit.
+- [x] Startup does not freeze the GUI: on the stock Windows 11 VM the signed rc.3 package, started from a download
+      with the Mark of the Web, was ready in 2958 ms (`E:\SAK-Utility-Test-Scratch\rc3-checkA\logs\motw-first-start.log`),
+      and the published zip downloaded from GitHub in 3258 ms (`E:\SAK-Utility-Test-Scratch\v093-smartscreen\`).
+- [x] Clean-package smoke and startup end-to-end smoke (T3): release run 43802055328 (tag v0.9.3) and rc.3's run
+      43792334750, both green; check A's smoke on rc.3's signed bytes, standard user and elevated, exit 0.
+- [x] Shipped binaries are Authenticode-signed: the sign and verify jobs of 43802055328 (every packaged `.exe` and
+      `.dll` Valid and timestamped, the first-party ones by the release publisher); Edge showed no download warning
+      for the GitHub download, and Windows no SmartScreen page at its first start (`v093-smartscreen\shots\`).
+- [x] Windows 11 VM smoke on the release bytes: check A on rc.3's signed zip, built from the same commit
+      (`rc3-checkA\`: Defender scan clean, first start with the Mark of the Web, standard and elevated smoke, the
+      programs' Properties, the helper's UAC prompt), and the publish step rehearsed on rc.3's files
+      (`rc3-checkA\part1-publish\`: exactly the zip, SHA256SUMS and the filesystem tool mapping uploaded); then the
+      published zip itself, downloaded from GitHub on the VM, checked against SHA256SUMS, extracted and started.
+- [x] No known crash, data-loss or unpatched-security item remained in the list below (2026-11-10, re-read at the
+      cut); item 7's unbounded GUI-thread joins and item 4's MCPS-9 stayed tracked as non-defects.
+- [x] Hardware-only claims labeled by the computed claim level: Partition Manager NamedDevicesValidated at c782f945
+      (evidence 7c786126), the external gates, Apple kernel and Windows 10 uncertified.
 
 DESIGN DECISION (owner 2026-10-24): Windows 10 rig runs, the 18 external partition hardware gates,
 Apple kernel/hardware certification, review-ledger coverage, mutation surface and clang-tidy naming
 debt are not release requirements. Their claims stay labeled uncertified; the archived R5 document
 keeps their history.
+
+v0.9.4 (owner, 2026-11-16): the clang-tidy backlog, the naming debt, the coverage ledger and the
+surviving mutants of the high-risk subsystems are to be done for this release. Lane L6 built the
+ratchets that hold them and measured where they start (phase A, below: "v0.9.4 lane L6, phase A");
+the burn-down itself is phase B, planned in `docs/QUALITY_BURNDOWN.md`.
+
+### v0.9.4 (from 2026-11-16)
+
+The owner's ruling for the next release: every open item on the post-0.9.3 list fixed, gaps closed and the rough
+edges polished, then released as one cut. The work runs in lanes, each on its own worktree and build folder (builds
+and tests on the test PCs only, never on the workstation), merged into `dev` by the coordinator; one Partition
+Manager recertification at the end covers every lane's change to the code it certifies.
+
+| Lane | Scope |
+|---|---|
+| L1 | Housekeeping after 0.9.3, UI polish (every item still open in the UI rounds), a time estimate for the steps Windows finishes on its own, tooling fixes, the app icon on every program, NVMe firmware sanitize |
+| L2 | Every unbounded GUI-thread join gets an owner, a bound and a test (item 7) |
+| L3 | Browser bridge protocol 2 and a live end-to-end harness |
+| L4 | AI providers beyond OpenAI, with sign-in where a vendor allows it |
+| L5 | Live runs of what had only been tested in parts (UUP to ISO, compressed image flashes, the Linux tool downloads, iPerf3, Chocolatey, adapter actions, Restore Settings on a non-English Windows) |
+| L6 | clang-tidy ratchet and burn-down, naming debt, coverage ledger, mutation testing |
+| L7 | APFS follow-on work and a macOS bootable USB creator (needs the owner's OK for the Mac) |
+| L8 | Hardware certification rows (internal SATA, NVMe sanitize, Windows 10) |
+| L9 | The site: wiki pages and pictures for what changed |
+
+Each lane adds what it closed, with its proof, below.
+
+#### L1
+
+Housekeeping: CHANGELOG's v0.9.3 date is its publish date (2026-11-15) and a v0.9.4 section is open; the release
+bar above is ticked for 0.9.3 with its evidence; check A on signed bytes is closed; the deleted AZURE_CLIENT_SECRET is
+recorded; two code comments that said rc.2's verify job refused the first-party binaries (it stopped at the re-pin)
+and a panel comment about the unplug note are corrected; AGENTS.md has the truncated-pipeline commit trap.
+
+UI polish. Of the list the plan carried, most had already been fixed in the UI rounds, each with its test, and the
+latest captures show them fixed: Migrate OS's "Blocked:" reason, the restore log's summary and file bar, Manage
+BitLocker's single action, Check Disk's count and F49 (round 8's leftovers); F23, X4, Copy Disk's segment, F36 and X10
+(round 8); and S25 with every other tab icon held to half its pixels at 3:1 in both themes (Y3). The sweep of the UI
+rounds' open lists found two left, both now fixed. A timed status message was cut where the bar ended (Reset Network's
+result lost its folder, "saved to C:\SA", the 9aa97f95 capture): `sak::ElidingStatusBar`
+(`include/sak/eliding_status_bar.h`) draws a message that does not fit shortened in its middle, its beginning and the
+file or folder at its end kept, the whole of it in the bar's tooltip, and the persistent label does the same
+(`ElidingLabel` with a middle ellipsis); the message itself (`currentMessage()`) is unchanged.
+`longStatusKeepsItsEndAndSaysAllInItsTooltip` (test_main_window_help) draws in Segoe UI at 1280 and 1024 px. With the
+main tabs scrolling, the tab beside an arrow showed as a piece ("ager" of Partition Manager), which round 4 had called
+not a defect: `sak::WholeTabsTabBar` (`include/sak/whole_tabs_tab_bar.h`) paints such a tab's piece with the strip's
+own background. `scrollingTabStripShowsNoPieceOfATab` scrolls the strip to its end at 1024 px and reads every cut
+tab's place off the real window against the strip's margin above it. Drills on testpc2 (Release, offscreen): the bar
+drawing the message whole, the label cutting its end and a cut tab drawn each turned the test red; each file was
+restored byte for byte, and the tests are green again.
+
+Steps Windows continues after Cancel (C). The script that marks such a step now watches its storage job from a
+runspace of its own beside the cmdlet: every 5 s it reads Get-StorageJob and writes the running job's share done as a
+`SAK-WINDOWS-CONTINUES|PROGRESS|<work>|<percent>` marker, and it is stopped before the End marker. The executor turns
+those into the phase's progress, and the notice gives the share done and, for a full format or a scan once the share
+has grown over three readings, the time left at the rate measured so far ("40% done, about 4 minutes left"). A
+defragmentation or ReTrim gives its pass's share and no time (its share starts again each pass); a shrink, which runs
+no storage job, says Windows reports nothing for it. Tests: the markers and the open phase, the notice's sentences and
+the time left, the executor's relay, and the statement run in Windows PowerShell with a stand-in for Get-StorageJob.
+Against Windows itself on testpc2 (a 32 GB virtual disk of L1's own on W:, pinned by its file, model and size, removed
+after): the watch read a defragmentation's job 26 times, 18% to 98% and then 6% as Windows began its next pass, a
+ReTrim once and an 8 s scan not at all. Windows refuses a full format of a virtual disk on testpc2 ("Not Supported",
+fixed or dynamic), so the full format's live proof ran on testpc1: a full format of the disposable USB DISK 3.0 stick
+(31 GB, exFAT) through the app's own path (the step client and the real elevated helper, under a standard-user token),
+pinned by model and size and claimed as a drive, 61 minutes, Passed; the step client now writes each notice with its
+UTC time (0bbb6f59). The notice updated with every reading (5 s) from 0% to 99%. It showed the first minutes' swing
+the whole-percent steps cause (the rate was measured from the first report to the latest reading: off by up to 51
+minutes in the first five minutes), so the rate is now read at the share's changes only, from its first change, with
+the time since the last change counting the current point down (by at most one point's time) and no time said until
+the share has grown five points (d35c6202). Replayed on that run's 647 readings: first estimate at 6%, off by at most
+3 minutes 25 seconds from then on (before: 51 minutes), and at 10/25/50/75% by +42/-6/-6/-6 s (before: +72/+6/-3/-5
+s); smoothing the step rates (exponential, 0.1 and 0.3) and a moving window were tried and were worse.
+`windowsContinued_fullFormatEstimateHoldsToTheRealEnd` replays those readings as its fixture; evidence in
+E:\SAK-Utility-Test-Scratch\v094-live\l1-fullformat. Six drills on testpc2 (Progress markers not read, a new pass not
+restarting the measure, no watch, a Progress line closing the phase, another work's progress taken, the estimate not
+said) and five on testpc1 for the new measure (no five-point wait, measured from the first report, measured to the
+latest reading, the one-point cap broken, no countdown) each went red, were restored byte for byte, and went green;
+testpc1's core suite on d35c6202: 472 passed, 10 skipped.
+
+Tooling (D). The operation proof's preparation on the PC (`Get-OpsRunPrepareCode`) refuses an evidence folder that
+already exists, where it reused one with `-Force`, and removes a stale virtual disk Windows cannot read instead of
+stopping the run on it; `test_partition_manager_operation_proof_prepare` (cert) runs its output against stand-ins.
+Create Partition's script ended with `$p | ConvertTo-Json -Compress`, which nothing read: the partition's whole
+storage object went to the Log window and into the step client's evidence, the PC's name in it twice (`ServerName` and
+the ObjectId's host; 50 times in 6 of the evidence files at ab9cc504). The line is gone, and
+`generatedScripts_printNoStorageObjectWhole` reads every corpus script for a variable serialised whole. The rig's On
+action for a physical PC now refuses a PC file whose `deny_names` does not hold the PC's own computer name, read from
+the PC (`test_partition_manager_rig_pc_target`, two new cases); every PC file outside the repository needs that name
+added before the next run. The smartmontools bundle's README was already rewritten byte for byte (Fix round N,
+`test_bundle_smartmontools`). The site's shot lists (sak-utility-site c8ac77a, local) hold the nine pictures that were
+only in `wiki/shot-overrides.json`, with the steps their capture rounds used. Four drills (the folder reused, the
+unreadable disk stopping the run, Create printing the partition, the PC name unchecked) each went red, were restored
+byte for byte, and went green.
+
+Icons (E). `resources/sak_version_info.rc.in` now holds the app icon as well as the version resource, so
+`sak_add_version_resource` gives all four programs both; sak_utility.rc.in keeps only its manifest.
+`test_program_resources` reads each program's first icon group from the built file, without running it, and compares
+its images byte for byte with `resources/icon.ico`. A drill with the icon taken out of the resource went red, was
+restored byte for byte, and went green.
+
+Drive serials (G). Five docs named real drive serials; each is now a model and size (four in 59d8d734;
+PARTITION_MANAGER_CERTIFICATION.md's two, which that sweep missed, in c9820904 after a second search). The tree was
+searched for every serial Get-PhysicalDisk reports on testpc1 and testpc2: the certification evidence under
+`artifacts/` still holds 17 (the Best Buy enclosure, the Samsung NVMe and the Seagate, in device pins and reads); it is
+hashed evidence, left for the recertification to replace. History already pushed keeps the old values.
+
+NVMe Sanitize (F). Sanitize Disk (b0cac124, merged in 923afae1) sends an NVMe drive its own firmware erase through the
+elevated helper with IOCTL_STORAGE_REINITIALIZE_MEDIA: Block Erase, or Crypto Erase where the drive's SANICAP offers
+it (Overwrite is not offered). It refuses the boot or system disk, a disk with a mounted volume, a drive that is not
+NVMe, a method SANICAP does not list and a sanitize already in progress; the review names the drive and asks for a
+typed confirmation. Progress comes from the Sanitize Status log page (0x81, SPROG) as Progress markers, so the notice
+gives the share and the time left at the measured rate; the result is SSTAT plus a sample read of the drive's start,
+middle and end before and after. Tests run against a fake device layer (9 core, 2 panel, and
+`windowsContinued_sanitizeNoticeSaysHowFarTheDriveIs` from the merge); 43 sub-lane drills and the merge's 2 went red
+and were restored byte for byte; core 464 passed, 10 skipped (APFS certification rows needing their environment),
+panel 166, controller 38, check_disk_errors 21. No real disk was written. Still to prove on hardware: the Identify and
+Sanitize Status reads, REINITIALIZE_MEDIA itself and the sample reads (L8's live row on testpc2 disk 0). The merge
+built clean on testpc2 (sak_script_types alone, then everything, 0 errors, 0 warnings) and its two drills (the drive's
+share ignored, the wait worded as Windows') went red, were restored and went green; after the merge, core 470
+passed, 10 skipped, panel 166, controller 38, check_disk_errors_action 21.
+
+Script tests and the console's width (W). test_defender_clean_status and test_register_native_host failed on both test
+PCs, and test_partition_manager_rig_pc_target on testpc2: each runs a script in a child pwsh and looks for a phrase in
+its error, and pwsh prints a script's error with colour codes and a " | " gutter, word-wrapped at the console's width,
+which is 99 columns over ssh ("so nothing was / scanned", "lower-case Chrome / extension id", "has no /
+machine_uuid"). A desktop console is wide enough for the whole message, so they passed there.
+`scripts/child_powershell_text.ps1` (`ConvertTo-SakChildText`) drops the colour codes and puts each gutter line back
+on the line before it, one space between, and the three tests match against that, so a message reads the same at any
+width; every other line stays its own, since the rig test reads the final run's plan line by line (joining all the
+output into one line, e492487a's first form, failed 13 of its checks; 496aeb4b). Drills on testpc2 over ssh: each
+test's old join, the gutters kept, the colour codes kept and the whole output flattened to one line each went red,
+were restored byte for byte, and went green.
+
+Gate (testpc2, lane2 496aeb4b, code tree identical): full Release build 0 errors, 0 warnings; ctest over the suites L1
+changed, 10 of 10 passed (core, panel, controller, main_window_help, program_resources, program_version_resources, the
+rig PC target, the operation proof preparation, Defender status, native host registration); every commit passed the
+pre-commit gates. Partition Manager code digest at 496aeb4b:
+6a29bec51071cc0f4c47a1cc0adbdea5d23d9b58892813255691d6a9d43ae5ce (1641 files, clean); with the time-left rule
+(d35c6202), aad069e18662cfc9677fd3bf3b5ce3137267d331756e4615377a2adc3e12d1b8 at 29d25f65, so the recertification is due
+before the release.
+
+### v0.9.4 lane L11: the download library, Windows ISOs at the chosen build, and Ventoy drives (2026-11-17)
+
+Owner asks: the library of downloads must be robust, tested, up to date, and must not miss what a
+technician needs to flash; then (from L5's live run of v0.9.3) a Windows ISO must be the build that
+was chosen, one completion box, and every download saved under a versioned name; then Hiren's
+BootCD PE, on a Ventoy drive only.
+
+**What v0.9.3 had.** Twelve hard-coded Linux entries (Ubuntu desktop and server, Mint, Fedora,
+Debian live, Arch, Kali, SystemRescue, Clonezilla, GParted, ShredOS, Ventoy). Versions pinned in
+code except GitHub latest (Ventoy, ShredOS) and rolling SHA256SUMS names (Debian, Kali,
+Clonezilla). SHA-256 (SHA-1 for ShredOS) over HTTPS; no vendor signature checked. One URL per
+entry, no failover (Mint's one kernel.org mirror was the nightly's timeout). The partial file was
+written under its final name in the user's Downloads folder, outside the program folder, and left
+there on failure. UUP wrote `<output>.partial` and `<output>.prev` beside the user's chosen ISO.
+
+**The library now.** 33 entries in `resources/image_catalog/catalog.json` (data, not code), 19 vendor
+keys pinned by fingerprint in `resources/image_catalog/keys/`. Added: Kubuntu, Debian netinst,
+openSUSE Tumbleweed and Leap, Pop!_OS (Intel, NVIDIA), Zorin Core, Tails, Rescuezilla, Memtest86+,
+FreeDOS, Proxmox VE and Backup Server, TrueNAS CE, OPNsense, Raspberry Pi OS and Lite, ChromeOS
+Flex, Dr.Web LiveDisk, Hiren's BootCD PE, and Ventoy for Windows (a program S.A.K. runs, not offered
+as an image).
+
+Excluded, with the reason:
+
+| Image | Why not |
+|---|---|
+| ESET SysRescue, Trend Micro Rescue Disk, Bitdefender, Avira, Sophos, Norton, F-Secure, Comodo, Panda rescue disks | Discontinued (ESET 2023, Trend Micro 2025, the rest earlier) |
+| Kaspersky Rescue Disk | US BIS ruling 2024; the download answers 403 from the US |
+| pfSense CE | Netgate store checkout |
+| VMware ESXi | Broadcom login |
+| elementary OS | Pay-what-you-want page with expiring token links |
+| PassMark MemTest86, Windows evaluation ISOs | No vendor checksum to verify against |
+| Ultimate Boot CD | Dormant since 2020, BIOS only |
+| WinPE / ADK | Not an image |
+| XCP-ng | SHA-1 signatures over a 2048-bit key |
+| Unraid | Not a dd image; proprietary licence |
+| TrueNAS CORE | Legacy; TrueNAS CE replaces it |
+
+**Hiren's BootCD PE (owner, 2026-11-17).** Downloaded for the user from the official link
+`https://www.hirensbootcd.org/files/HBCD_PE_x64.iso` (it redirects to a supporter's mirror,
+`mirrors.sonic.net` on 2026-11-16); never redistributed by S.A.K. Its terms are "All Rights
+Reserved". The version, size, date and SHA-256 come from `https://www.hirensbootcd.org/download/`
+over HTTPS at run time (recorded fixture `tests/fixtures/image_catalog/listings/hbcd-download.html`;
+a page that loses the hash row falls back to the pinned v1.0.8 and its pinned SHA-256
+`8c4c670c...2498`, labelled as the fallback). No vendor signature exists; the dialog says
+"Verified against the vendor's published SHA-256 (no vendor signature)" and "Secure Boot must be
+turned off to start Hiren's BootCD PE". Saved as `HBCD_PE_x64-v<version>.iso`. It goes on a Ventoy
+drive only: the raw writer refuses it by its ISO volume label (`HBCD_PE_x64`), whatever the file is
+called, and says to use "Add to a Ventoy drive".
+
+**Integrity by default.** Vendor signatures are checked wherever the vendor signs (OpenPGP v4 in
+process: RSA through Windows CNG, Ed25519 through vendored Monocypher 4.0.3; clearsigned and
+detached, over the checksum or the image; OPNsense's openssl RSA signature with a per-release key).
+Unsigned vendors with checksums on two hosts (Zorin, FreeDOS) need both to agree. Dr.Web publishes
+only MD5 and the dialog says so.
+
+**Up to date.** Every entry resolves the vendor's current release at run time from its own listing;
+the pin is a fallback only, labelled "Latest could not be checked (reason); offering X, released D".
+Every row shows version and date. The nightly `test_image_catalog_freshness` fails on a dead or
+renamed listing, a format change, a bad signature or every mirror of an image dead, and flags a
+stale pin, one dead mirror, a newer release line or a key expiring within 90 days.
+
+**Robustness.** Mirror failover for listings, checksums and images; resume across mirrors; at most
+6 transfers per image with backoff 2/4/8/16/30 s; fetches retried 3 times, a 4xx final; every error
+names each mirror and what it did. Work files only in the run folder (`data\temp\run-*`); the
+finished file is moved by handle on the same drive, or copied, read back by SHA-256 while it still
+has its staging name, and only then named (`no_follow::placeFile`, `copyFileToVerified`). The same
+read-back-before-naming now places offline-deployment payloads (`placeVerifiedCopy` used to name the
+copy first and remove it after a failed read-back).
+
+**Saved names.** Every download is saved under the vendor's versioned name, or a name with the
+version (`save_as`), or, for Dr.Web's one rebuilt file, the build date
+(`drweb-livedisk-900-cd-<date>.iso`). v0.9.3's "shredos.iso" was its old catalog; the default save
+path no longer falls back to `<id>.iso`.
+
+**Windows ISO at the chosen build (L5's finding).** UUPMediaConverter never installs the update
+packages a UUP set carries (its own warning, DesktopConvert.cs:72); L5's 26300.10066 came out as
+26100.1, Pro only, 3.97 GB. Now:
+- the converter writes in a new run-folder folder (`uup-iso-<uuid>`), never beside the user's file;
+- `windows_image::serviceIso` installs the set's packages with the host's DISM in Microsoft's order
+  (WinRE: cumulative + Safe OS; each install.wim image: cumulative with its checkpoint, enablement,
+  serviced WinRE, cleanup, .NET; boot.wim 1 and 2; Setup dynamic update), exports the images, and
+  masters the ISO again with the bundled cdimage;
+- the build-match gate reads every install.wim image back and refuses an ISO that is not the chosen
+  build (Version 10.0.<build>, ServicePack Build <revision>) or lacks a chosen edition;
+- a host DISM older than the image (a Windows 10 host and a 24H2 image) does not service it: the
+  build's own DISM is copied out of its Windows Setup image (boot.wim image 2, mounted read-only)
+  into the run folder and does the servicing; only if that fails is the build refused, with the
+  reason and the advice to build on Windows 11 (proved on a Windows 10 PC, see the proof below);
+- the program's drive must have room for the download plus about 30 GB of servicing scratch, or the
+  build is refused up front with the amount;
+- several editions can be built into one ISO (UUP dump's edition array; the converter builds every
+  edition it can, and only the chosen images are exported into a new install.wim before servicing).
+
+**DISM on image files only (coordinator ruling 2026-11-17).** `windows_image::dismArguments` is the
+one way servicing builds a DISM command line, and it refuses everything but image-file work: exactly
+one of /Mount-Image, /Unmount-Image, /Add-Package, /Cleanup-Image, /Export-Image or /Get-WimInfo,
+only the options servicing passes, every path inside the servicing folder in the run folder (an
+update package may also be read from the UUP set in `data\temp`), and /Add-Package and
+/Cleanup-Image only with a /ScratchDir there. /Online, /Apply-Image, any other command, a device, a
+volume, a drive root or a path that climbs out is refused before anything starts. To stay inside
+that list, editions not chosen are left behind by exporting the chosen ones (no /Delete-Image), and
+a failed unmount is discarded without /Cleanup-Mountpoints, which reaches every mount on the PC.
+
+The live UUP test keeps the test hardware guard. Its one exception
+(`allowImageFileDismForLiveUupBuild`) is off unless SAK_RUN_LIVE_UUP_BUILD=1, so a plain run of
+that binary, ctest's included, is refused DISM like every other test; when it is on it lets through
+only DISM command lines on image files (those commands and /Get-Packages for the proof, never
+/Online, /Apply-Image, a device or a volume). The proof reads the ISO's install.wim out with the
+bundled 7-Zip into the run folder rather than mounting the ISO as a volume.
+
+**Short paths, and a measured depth limit (testpc2, 2026-11-17).** Driver staging, the step of
+a cumulative update that installs the image's drivers, does not take paths past Windows' 260
+characters: with the image mounted 116 characters deep, KB5132057's staging of helloface.inf failed
+(0x8007000d, "the specified image is no longer serviceable"); at 17 it installed. Every folder S.A.K.
+makes for it is now short: the image is mounted directly in data\temp, in a folder of this run's own
+named m and 4 hex digits (made with the run folder's permissions, recorded in the run folder,
+removed afterwards; a later start removes one whose run is gone). It is held only while it is empty:
+DISM cannot unmount from a folder S.A.K. holds open (0xc1420117, measured on testpc2 with a held and
+an unheld folder, after it failed the first full run at the limit), so the hold is let go of right
+before each /Mount-Image, after checking that the name is still the folder this run made (its file
+identity, read without following a link), checked again right after the mount (a folder that
+changed meanwhile has its image discarded at once and the run stops), and taken again, with the
+same check, after each unmount. Scratch, packages and
+DISM's log stay in the run folder (run-<pid>-<8 hex>, servicing folder s<4 hex>). The limit is
+measured: after both updates went into 26100.1's install.wim,
+the longest driver-staging path below the mount folder is 159 characters (a WinSxS driver
+component; the driver store's longest is 145, \Windows\INF's 100, helloface's 154). The image's
+longest file, 240 characters (a .NET assembly), is not the limit: CBS wrote it in the 116-character
+run. kMaxMountPathChars = 259 - 159 - a 20-character margin = 80. A build whose set has updates is
+refused before anything is downloaded when its mount folder would be longer, with the length, the
+limit and "move the S.A.K. folder closer to the drive root, for example D:\SAK". The mount folder adds 16
+characters to the program's folder, so the program's folder may be up to 64 characters:
+C:\Program Files\SAK Utility (26) and a technician's desktop folder such as
+C:\Users\Username\Desktop\SAK-Utility-0.9.4 (44; 46 for a ten-letter account name) fit, as do most
+Downloads folders. A drive letter mapped onto the folder
+(DefineDosDevice, as SUBST does) was tried to lift the limit and does not work: DISM's mount
+service cannot see a letter defined in the caller's logon session ("RpcCommAddImage: the system
+cannot find the path specified").
+
+**Temporary files, and what Windows writes elsewhere.** Servicing takes its folder from this run's
+folder in data\temp (app_paths::sessionTempDirectory) and refuses to start without one, so it never
+uses the PC's own TEMP; every DISM call passes /LogPath into the servicing folder, so dism.log stays
+there too. Two writes are Windows' own and cannot be redirected: the mounted image's registration
+(HKLM\SOFTWARE\Microsoft\WIMMount\Mounted Images, removed at the unmount) and CBS's log
+(C:\Windows\Logs\CBS\CBS.log).
+
+**The one process that outlives its Job (coordinator decision 2026-11-17).** DISM /Mount-Image
+starts wimserv.exe, which serves the mounted image until /Unmount-Image (found on testpc2: the
+third live 26300 run failed its WinRE mount because the Job stopped wimserv after the 2-minute
+helper wait). Servicing's /Mount-Image runs, and only they, let dism.exe's children leave the Job
+(JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK on that run's Job; dism.exe stays in it); every other
+process-runner caller is unchanged. Every mount is discarded at the end of the run, on success,
+failure and cancel. A crash can still leave a mount registered, so before servicing mounts
+anything it reads DISM /Get-MountedWimInfo and discards the mounts below S.A.K.'s own data\temp,
+saying so in the progress line and the completion summary; other programs' mounts are never
+touched and /Cleanup-Mountpoints is never run. AGENTS.md and SECURITY_THREAT_MODEL.md record
+the exception.
+
+**Nothing left running after a crash.** aria2c and UUPMediaConverter run inside a kill-on-close
+Windows Job held by their QProcess (`ContainedProcessJob`, shared with the iPerf3 server), so a
+crash or kill of S.A.K. ends them too. Found on testpc2: QtTest's 5-minute watchdog stopped the live
+test and left aria2c writing into the run folder; the long live runs now lift that watchdog.
+
+**A converter disk left attached by a crash (coordinator decision 2026-11-17).** UUPMediaConverter
+attaches a virtual disk (a VHD with no extension, data\temp\sak_uup_<id>\c\<number>) only for a
+build of several editions, where it makes the editions beside the one asked for; a one-edition build
+(-e) attaches none (measured on testpc2: a PROFESSIONAL build ran to the end with no disk attached),
+so the stale-disk case arises only there. Found on testpc2: when S.A.K. is killed then, the Job ends the converter but the disk stays
+attached, holds its file, and the next build failed ("Failed to remove stale conversion temp
+directory ...: Windows error 32"). Now, at start (elevated) and again before a build converts,
+S.A.K. lists the files behind the attached virtual disks (GetAllAttachedVirtualDiskPhysicalPaths,
+which, measured on testpc2, names the backing files, not the disk devices) and detaches one only
+when its file, opened and resolved through a handle with every link followed, is below this install's data\temp (a
+case-blind compare that ends only at a separator), and the run that used it is gone: a file in a
+run's own folder belongs to that run, whatever the records say (a live run's converter attaches its
+disk itself, so there is a moment with a disk and no record); elsewhere every run whose
+"<workspace>.vdisk" record names that workspace must be gone, and a workspace no run records
+counts as gone (a build records it before the converter starts and drops it when the converter
+ends). Also, every folder down to the file opens strictly and is held while the disk is detached,
+the file is not a link, and Windows opens it as a VHD (VirtDisk refuses to open another kind of
+disk as one). Each detach is logged with the file's path relative to data\temp. A disk backed anywhere else
+(a VM's, another tool's, the person's own) is never touched. app_paths.cpp now calls
+run_virtual_disks.cpp, so partition_manager_live_certifier, which compiles app_paths.cpp itself,
+compiles run_virtual_disks.cpp too: that file is in the Partition Manager code digest, and the
+final recertification covers it. Proved live on testpc2 (2026-11-17, the 64-character kit, a
+two-edition 26300 build): run A's converter attached its VHD after 2.5 minutes
+(sak_uup_86c6d6cef0ee\c\1794974860363, 20 GiB), run A was killed by its PID, the converter went with
+its Job and the disk stayed attached with run A's record in its dead run folder; run B logged
+"Detached a virtual disk an earlier S.A.K. run left attached, backed by
+sak_uup_86c6d6cef0ee\c\1794974860363 in data\temp", and its own converter then attached a new disk
+and finished (exit 0), with no disk left attached afterwards. Drills: stale_virtual_disks, 19 of
+19 killed (each guard alone, the live-run-folder rule included); VirtDisk refuses to open an
+attached VHDX as a VHD (error 1392, measured), so another kind of disk is never detached.
+
+**One completion box.** The download dialogs close without a box of their own; the Image Flasher
+shows one, with the path, the size and the offer to flash (both the Windows build and the boot
+images had shown two).
+
+**Ventoy drives.** "Add to a Ventoy drive" (`VentoyDriveWriter`): Ventoy for Windows comes through
+the library, verified against Ventoy's sha256.txt, kept in `data\tools\ventoy`; each run unpacks it
+into the run folder, records the SHA-256 of every file, and checks them all again right before
+Ventoy2Disk starts by full path with that folder as its working directory. Ventoy2Disk gets the disk
+number only after the same Get-Disk check every eraser makes (`target_disk`, moved out of
+WindowsUSBCreator), again right before it starts, the system-drive block, the Yes/No erase
+confirmation and then the typed word ERASE; it is never given /NOUSBCheck. A stick that already has
+Ventoy is not erased: the image is added. The ISO is copied onto the Ventoy partition and read back
+before it is named.
+
+**Which file each published checksum describes (audit, coordinator 2026-11-18).** ChromeOS Flex's
+entry checked Google's recovery-list SHA-1 against the unpacked .bin, and Google's value is the
+SHA-1 of the .zip it serves (measured on testpc1: the zip's SHA-1 equals it, the .bin's does not),
+so every good download was refused; the entry now checks the download before unpacking (new in
+v0.9.4: v0.9.3 had no ChromeOS Flex entry). Every entry was audited for the same mistake: each
+vendor's checksum file or listing names the file it describes, and the live column is the product
+comparing that digest with that very file (a pass cannot happen if they differ). No other entry
+checks a digest against the wrong file.
+
+| Image | Vendor's checksum | It describes | S.A.K. checks | Live (2026-11-17/18) |
+|---|---|---|---|---|
+| ubuntu-desktop | SHA256 checksum file (mirrors.edge.kernel.org, releases.ubuntu.com) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| ubuntu-server | SHA256 checksum file (mirrors.edge.kernel.org, releases.ubuntu.com) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| kubuntu | SHA256 checksum file (cdimage.ubuntu.com, mirror.us.leaseweb.net) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| linuxmint-cinnamon | SHA256 checksum file (mirrors.edge.kernel.org, pub.linuxmint.io) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| fedora-workstation | SHA256 checksum file (dl.fedoraproject.org, mirrors.kernel.org) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| debian-live-gnome | SHA256 checksum file (cdimage.debian.org, mirrors.edge.kernel.org) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| debian-netinst | SHA256 checksum file (cdimage.debian.org, mirrors.edge.kernel.org) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| arch-linux | SHA256 checksum file (geo.mirror.pkgbuild.com, mirrors.edge.kernel.org) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the image | pass: digest matched |
+| kali-linux | SHA256 checksum file (cdimage.kali.org, kali.download) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| tails | SHA256 in the vendor's release listing | the file downloaded (.img) | the downloaded file; OpenPGP signature over the image | pass: digest matched |
+| opensuse-tumbleweed | SHA256 checksum file (download.opensuse.org, ftp.fau.de) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| opensuse-leap | SHA512 checksum file (download.opensuse.org, ftp.fau.de) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| popos-intel | SHA256 checksum file (iso.pop-os.org) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| popos-nvidia | SHA256 checksum file (iso.pop-os.org) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| zorin-core | SHA256 checksum file (distro.ibiblio.org, mirrors.edge.kernel.org) | the file downloaded (.iso) | the downloaded file | pass: digest matched |
+| systemrescue | SHA256 checksum file (www.system-rescue.org) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the image | pass: digest matched |
+| hirens-bootcd-pe | SHA256 in the vendor's release listing | the file downloaded (.iso) | the downloaded file | pass: digest matched |
+| rescuezilla | SHA256 checksum file (github.com) | the file downloaded (.iso) | the downloaded file | pass: digest matched |
+| drweb-livedisk | MD5 checksum file (cdn-download.drweb.com) | the file downloaded (.iso) | the downloaded file | pass: digest matched |
+| clonezilla | SHA256 checksum file (clonezilla.org, free.nchc.org.tw) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| gparted-live | SHA256 checksum file (gparted.org) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| shredos | SHA1 checksum file (github.com) | the file downloaded (.img) | the downloaded file | pass: digest matched |
+| memtest86plus | SHA256 checksum file (www.memtest.org) | the file downloaded (.iso.zip) | the downloaded archive, before unpacking | pass: digest matched |
+| freedos | SHA256 checksum file (download.freedos.org, www.ibiblio.org) | the file downloaded (.zip) | the downloaded archive, before unpacking | pass: digest matched |
+| ventoy | SHA256 checksum file (github.com) | the file downloaded (.iso) | the downloaded file | pass: digest matched |
+| ventoy-windows | SHA256 checksum file (github.com) | the file downloaded (.zip) | the downloaded file | pass: digest matched |
+| proxmox-ve | SHA256 checksum file (enterprise.proxmox.com) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched (2026-11-18, once Proxmox's hosts answered) |
+| proxmox-backup-server | SHA256 checksum file (enterprise.proxmox.com) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched (2026-11-18, once Proxmox's hosts answered) |
+| truenas-ce | SHA256 (bare) | the file downloaded (.iso) | the downloaded file; OpenPGP signature over the image | pass: digest matched |
+| opnsense | SHA256 checksum file (mirror.ams1.nl.leaseweb.net, pkg.opnsense.org) | the file downloaded (.img.bz2) | the downloaded file; OpenPGP signature over the checksum | pass: digest matched |
+| raspberrypi-os | SHA256 checksum file (beside the image) | the file downloaded (.img.xz) | the downloaded file; OpenPGP signature over the image | pass: digest matched |
+| raspberrypi-os-lite | SHA256 checksum file (beside the image) | the file downloaded (.img.xz) | the downloaded file; OpenPGP signature over the image | pass: digest matched |
+| chromeos-flex | SHA1 in the vendor's release listing | the file downloaded (.zip) | the downloaded archive, before unpacking | pass: digest matched (after the fix; before it, the .bin was refused) |
+
+**Proof (2026-11-17/18).** Builds and tests ran on testpc1 (C:\l\l11, Release, Qt 6.12), the live
+runs on testpc1 and testpc2; every test run was gated on BUILD EXIT 0 and executables newer than
+the build's start, and every live kit on SHA-256 equal to the build's.
+- Unit suites: the 21 L11 suites (test_config_manager among them) and the three AI suites that
+  use process Jobs passed, 24 of 24, at the final code.
+- Red drills: the L11 mutation catalogs ran on testpc1 with every mutant killed, each at its
+  final code: 15 servicer and placement catalogs (44 mutants) at becd313b, and after the fixes of
+  2026-11-17/18 stale_virtual_disks (19), mount_folder_hold (6), mount_folder_identity (5),
+  ntfs_refusal (2), zipped_image_room (3), download_mismatch_message (2), dism_log_in_run_folder
+  (2), mount_runs_and_stale_mounts (5) and servicing_helpers_and_mounts (4) (all 89 of the
+  repository's catalogs validate). The drills found two test holes (a '..' file name and the fallback rule, both closed)
+  and four mutants that crashed or did not compile (each fixed so it fails a test instead).
+- Flash test on the disposable stick (USB DISK 3.0, 31042043904 bytes, pinned by model and size
+  before every write), images downloaded through the library itself: Clonezilla 3.3.3-37, ShredOS
+  2025.11 v0.43.1, Raspberry Pi OS Lite 2026-10-06 (.img.xz) and Ventoy LiveCD 1.1.18 each written
+  raw with full verify and read back independently by SHA-256 (equal to the image's); Hiren's
+  BootCD PE v1.0.8 added to the stick made a Ventoy drive (Ventoy for Windows 1.1.18 through the
+  library), read back before naming. The flash test found that a file copied to a drive root was
+  refused over a doubled separator (fixed, drilled).
+- Boot: Hyper-V cannot pass a removable stick through, so the whole stick was copied into a VHDX
+  (SHA-256 equal to the stick's over all 31042043904 bytes) and booted in a Gen 2 machine with
+  Secure Boot off: Ventoy's menu listed the ISO, and with 4 GB (2 GB is too little for Hiren's RAM
+  disk: 0xc0000017) Hiren's BootCD PE reached its Windows 11 desktop.
+- Download library live (testpc1, 2026-11-17/18, scripts/run_image_catalog_live_suite.ps1, every
+  entry through the product's resolver and pipeline): 33 of 33 downloaded and verified at their
+  final catalog entries (the three moved pins, ChromeOS Flex after its checksum and size fixes, and
+  Dr.Web once its CDN's .md5 caught up). Proxmox's hosts (enterprise.proxmox.com and
+  download.proxmox.com) timed out most of the night of 2026-11-17/18; Proxmox VE passed at about
+  01:10 and Proxmox Backup Server at 05:25, each in a window when they answered (Backup Server
+  4.2-1, 1480032256 bytes, its SHA256SUMS signed by the Proxmox Trixie Release Key). Twice
+  download.opensuse.org served a Tumbleweed or Leap image whose SHA-256 was not the published one,
+  and the pipeline discarded it and took ftp.fau.de's: mirror failover proved on real bad bytes.
+  test_image_catalog_freshness: no flags; its only failures were the two Proxmox listings.
+- Windows ISO at the chosen build, at the depth limit (testpc2, 2026-11-18): the kit unpacked in a
+  64-character folder, so every mount folder was exactly 80 characters (kMaxMountPathChars); a
+  two-edition 26300.10066 build (Home and Pro) went to the end, UUP LIVE EXIT 0 in 266 minutes,
+  report.json build_matches true, both images 10.0.26300 servicing build 10066, an 8.48 GB ISO.
+  Six images were mounted, each in a new folder ("mounting at <kit>\data\temp\m07ab (80
+  characters, limit 80)", then m62d4, m9614, mbae5, mb91d, mac46), and DISM /Get-MountedWimInfo
+  was empty of servicing's mounts afterwards. The runs before it found two defects and the fix of
+  each: DISM's log folder made only after the first DISM call (Error 3), and S.A.K.'s hold on the
+  mount folder blocking DISM's unmount (0xc1420117), whose discard also recreates the folder with
+  an unprotected DACL (so a folder is never used for a second mount). The live test's own report
+  step left its read-only mount registered after a failed mount; it now always discards it.
+- Windows ISO on a Windows 10 PC (testpc2, 2026-11-18): a throwaway Hyper-V Gen 2 VM, Windows 10
+  Enterprise Evaluation 22H2 (19045, its own DISM 10.0.19041), 4 GB static RAM, 4 vCPU, Secure Boot,
+  installed unattended from Microsoft's evaluation ISO (SHA-256 checked) and deleted afterwards; the
+  kit (SHA-256 equal to the build's, at ecfaa106's code) unpacked at C:\SakL11\kit, so every mount
+  folder was 29 characters. A one-edition 26300 build (Pro): S.A.K. logged "using the build's own
+  DISM, build 26100" and serviced WinRE, install.wim and both boot.wim images with it; UUP LIVE EXIT
+  0 in 213.8 minutes, report.json build_matches true, the image 10.0.26300 servicing build 10066, a
+  7.80 GB ISO. The proof's read-only mount with Windows 10's own DISM succeeded and listed 146
+  packages in image 1 (RollupFix 26100.10066 among them), and DISM /Get-MountedWimInfo was empty
+  afterwards. That run reused the UUP set the first run had downloaded and converted; the first run,
+  which did both, was still servicing Windows Setup's second image when the live test's own 5-hour
+  wait ran out (300.6 minutes), and its cancel left no image mounted. So a slow PC can take more than
+  5 hours for one edition. S.A.K. has no limit on a whole build, only on each step (each DISM call
+  6 hours, kDismCallTimeoutMs; unpacking or mastering an ISO 1 hour); the live test now waits 12 hours.
+  The longest single DISM call was install.wim's /Unmount-Image /Commit: 51 minutes in the second
+  run (from servicing.log's timestamps; the cumulative update's /Add-Package took 48) and between 64
+  and 85 minutes in the first (from the process's start and the next step's start), so a slow PC
+  came within about 5 minutes of half the per-call limit, which was then 3 hours. On the integration
+  branch (2026-11-18) the limit was raised to 6 hours (`kDismCallTimeoutMs` in
+  `windows_image_servicer.h`, pinned by `aDismCallMayTakeSixHours`): it only guards against a DISM
+  that hangs, and a PC with a slow hard disk could pass 3 hours.
+- Evidence: E:\SAK-Utility-Test-Scratch\v094-downloads\ (disk identifiers only as SHA-256).
+
+### Qt 6.11.3 for 0.10.0 (integration, `docs/WEB_HOST_PLAN.md` section 6)
+
+Qt's WebEngine 6.12.0 does not load against qtbase 6.12.0 (exit 0xC0000139 before `main()`), so S.A.K.
+builds on Qt 6.11.3, whose base and WebEngine match, until a matching 6.12.x ships; the 6.12 LTS line
+resumes then. Qt had published no WebEngine for 6.12.1 when the switch was made (2026-11-22).
+
+### Windows N editions: the built-in browser needs the Media Feature Pack (0.10.0, W3)
+
+DESIGN DECISION (coordinator, 2026-11-24): Qt WebEngine's core (Qt6WebEngineCore.dll) imports Media Foundation
+(mf.dll, mfplat.dll, mfreadwrite.dll), which the N editions of Windows carry only with the Media Feature Pack. There
+the web host cannot load, so the AI chat, the workflow canvas and the email preview are unavailable; it fails
+closed and the rest of S.A.K. starts and works as before. The panels say why and what to do
+(`web_host::kMediaFeaturePackReason`: install the Media Feature Pack from Settings > Apps > Optional features,
+then restart S.A.K.), chosen by `webHostAvailability()` when one of those modules is missing from System32 after
+the load failed (`test_web_host_policy::unavailableReason_namesTheMediaFeaturePack`).
 
 ### v0.9.4: a safety patch on v0.9.3 (2026-11-19/20)
 
@@ -163,9 +661,9 @@ A in the Windows 11 VM on the signed package; the CHANGELOG heading's date set t
    containment c2edaa8a (NEW-1: JOB_LIST launch, refused without a Job), command guard 913d5be8
    (NEW-3 to NEW-5), dispatcher and panel 9ad0e6d5 (NEW-6 to NEW-9). Remaining: PANEL-6 (116
    nonconforming member names in the AI panel) is naming debt, which the owner ruled is not a
-   release requirement. MCPS-9 needs a runtime run: test_ai_mcp_stdio_session and
-   test_ai_mcp_session_pool from a clean package on the Windows 11 VM plus one assistant E2E
-   win32_mcp health_check through the gateway (VMs offline). Found by the lane: NEW-10, the win32
+   release requirement. MCPS-9 was settled on 2026-11-18 (lane L4c): test_ai_mcp_stdio_session and
+   test_ai_mcp_session_pool ran whole from a clean package in a Windows 11 VM, plus the assistant
+   E2E win32_mcp health_check through the gateway (assistantHealthCheckRunsThroughTheGateway). Found by the lane: NEW-10, the win32
    MCP server's own redaction list had the same compound-name gap. FIXED 2026-10-31 (second build
    lane) 4bda0e91: the redactor is its own library, sak_secret_redaction, which the AI layer and
    the win32 MCP server both link, so tool output reaching the model and anything the assistant
@@ -210,12 +708,146 @@ A in the Windows 11 VM on the signed package; the CHANGELOG heading's date set t
      SDDL writes as `LA` for the built-in Administrator (a hosted runner's account); it now
      compares the user ACE in SDDL's own form (`security_userTrusteeMatchesSddlAliases`).
 7. Left open by the lifecycle package (2026-10-25), each with why:
-   - Unbounded GUI-thread joins outside that package's list remain, each needing its own owner
-     custody: `network_diagnostic_controller.cpp` (~238, ~1305), the QuickActionController
-     completion join (`joinCurrentThread`; load-bearing, after the run's own completion), the AI
-     panel's network, command and offline thread joins, AppInstallationPanel's search futures,
-     DiagnosticController's scan futures, and the stack-thread joins in
-     `advanced_search_controller`, `port_scanner` and `network_transfer_runner`.
+   - FIXED (v0.9.4 lane L2, 8ce4de5d): the unbounded joins this item listed. Each has an owner, a
+     bound, a cancel path and a test that shows the waiting thread no longer blocks without bound
+     (the stuck task is checked to be still running when teardown or Cancel returns); each test was
+     drilled red with its fix taken out, one at a time, each restored byte-exact (drills below).
+     Two pieces of the lifecycle package's own pattern carry them, both reporting an overrun and
+     containing it in `sak::ThreadCustody`, never terminating and never waiting without bound:
+     - `ThreadCustody::retainFuture` (`thread_custody.h`), the QtConcurrent counterpart of
+       `retain`: an owner going away while its pool task runs hands the task's state to custody,
+       which destroys it on the application thread once the task returns. The task holds only raw
+       pointers, so the last reference never drops on a pool thread
+       (`test_worker_base::threadCustodyRetainsAPoolTaskUntilItFinishes`).
+     - `sak::runHostedJob` (`hosted_job_thread.h`) replaces every stack-local `QThread` that
+       hosted an event-driven job: the thread lives on the heap; a job past its budget, or
+       cancelled, is asked to stop, then its event loop is quit (which ends an event-driven job
+       and deletes its objects); a thread still busy after that is retained with the job's state.
+       Callbacks the caller handed the job run through a `HostedJobGate`, closed before an
+       abandoned wait returns, so a job never re-enters the caller's code (one body sink writes
+       to a stack-local file) (`test_hosted_job_thread`, seven cases).
+
+     Per site, bound / cancel path / test:
+     - `network_diagnostic_controller.cpp` operation threads (was ~238): each thread is
+       `QThread::create` and owns its work, which holds the worker object it uses by shared
+       ownership (the workers became `shared_ptr`); teardown releases every thread through
+       `ThreadCustody::release` within one 5 s bound after `cancel()`.
+       `teardownRetainsAStuckOperationInsteadOfBlocking`.
+     - The LAN upload's stack thread (was ~1305): `runHostedJob`, budget = duration + connect
+       timeout + 30 s, cancel = the upload's cancel flag, 5 s stop grace. The upload reports by
+       posting to the application object and reaches the controller there through a `QPointer`,
+       never through `this`. `lanTransferReportsToTheControllerThatStartedIt`,
+       `destroyingTheControllerDuringALanTransferEndsItSafely`.
+     - QuickActionController's completion join (`joinCurrentThread`): no wait at all. The run
+       finishes at once and its thread is retired; the action's next run waits, queued and
+       announced, for that thread to hand the action back, while other actions run; a thread not
+       back within 10 s is reported and its action's runs are refused, with the reason, until it
+       returns. An action whose `execute()` returns without a result now fails its run instead of
+       holding the queue. `aRunThatLingersAfterReportingFinishesWithoutBlocking`,
+       `aLingeringActionsNextRunWaitsForItToReturn`,
+       `anActionThatDoesNotReturnIsRefusedInsteadOfAwaited`.
+     - The AI panel's download, command and offline threads: `runHostedJob`. Download: 5 min
+       deadline + 30 s, the call's token. Command: the request's own timeout + 30 s, the token;
+       its output lines reach the panel only through the gate. Offline: no budget (a bundle takes
+       as long as its packages), the token is the bound: the job polls it and cancels the worker,
+       which has 30 s to end; its log lines go through the gate. Covered by the helper's tests;
+       the panel's own suites (`test_ai_assistant_panel_tool_dispatch`,
+       `test_ai_offline_downloader_tool_runner`) pass on it.
+     - AppInstallationPanel's search futures: never waited for. A search runs on a run object it
+       reaches by raw pointer; teardown sets the run's cancel flag, which now reaches choco
+       (`ChocolateyManager::searchPackage` takes a cancel check), and hands a search still running
+       to custody with the run and the manager. `teardownLeavesARunningSearchToCustody`. Found
+       beside it: the install worker's destructor waited for its queue once the panel let go of
+       it; the panel now cancels the queue and hands a queue still installing, with the worker,
+       to custody (`AppInstallationWorker::queueTask`).
+       `teardownLeavesARunningInstallQueueToCustody`.
+     - DiagnosticController's scan futures: Cancel only asks (it is a button on the GUI thread);
+       teardown hands a running scan, with its scanner (now shared and parentless), to custody.
+       `cancelDoesNotWaitForAScanAndTeardownRetainsIt`.
+     - `port_scanner` probe threads: `runHostedJob`, budget = connect + 2 x banner + 30 s; the
+       scanner's cancel now ends a probe in flight at once. `cancelEndsAProbeInFlight`.
+     - `network_transfer_runner`: `runHostedJob`, budget = the request's own deadline + 30 s, the
+       caller's cancel check, 5 s grace; the cancel check, progress, size check and body sink run
+       through the gate.
+     - `advanced_search_controller`: it had no stack thread by the time this item was written;
+       2e0d3a43 already released its worker through `releaseWorker` within its stop bound, and its
+       one other thread is the network-path probe in `advanced_search_worker.cpp`, a detached
+       thread with a bounded `wait_for` on the worker thread. Nothing to change.
+     - Found by the same sweep and fixed the same way: the MCP HTTP client's stack thread
+       (`ai_mcp_http_client.cpp`, `runHostedJob`); and five GUI-thread waits whose tasks never
+       touched their owner, so the wait only froze the window -- `ThermalMonitor`'s destructor,
+       `DriveScanner::stop()`, `LinuxISODownloader`'s destructor, the backup wizard's AppData page
+       and File Explorer's Properties dialog (`teardownDoesNotWaitForAPollInFlight`,
+       `stopDoesNotWaitForAScanInFlight`, `teardownDoesNotWaitForAHashInFlight`,
+       `appDataPageTeardownDoesNotWaitForTheScan`, `propertiesCloseDoesNotWaitForItsCalculation`).
+       On the v0.9.4 integration branch, L11's download library replaced `LinuxISODownloader`'s
+       checksum hash: its destructor only sets its tasks' cancel flags and waits for nothing, so the
+       hash future and `teardownDoesNotWaitForAHashInFlight` went with the old downloader.
+   - Drills on testpc2 (each mutation built, its test run, the bytes restored in a finally):
+     d01 an unbounded join in `joinOrRetain` (`aJobThatIgnoresStop...` red: the caller waited
+     30 s for a stuck job); d02 the gate left open (`callerCodeIsNeverEntered...` red); d03
+     retainFuture dropping its state (`threadCustodyRetainsAPoolTask...` red); d04 the controller's
+     unbounded join (`teardownRetainsAStuckOperation...` red); d05 the LAN upload ignoring its
+     cancel (`destroyingTheControllerDuringALanTransfer...` red); d06 the completion join put back
+     (`aRunThatLingersAfterReporting...` red); d07 Cancel waiting for the scan
+     (`cancelDoesNotWaitForAScan...` red); d08 the panel waiting for its search
+     (`teardownLeavesARunningSearchToCustody` red); d09 the probe ignoring the scanner's cancel
+     (`cancelEndsAProbeInFlight` red); d10-d14 each removed wait put back (`ThermalMonitor`,
+     `DriveScanner::stop()`, `LinuxISODownloader`, the AppData page, Properties: each test red,
+     the caller waited for the task in flight); d15 the install queue left unretained at teardown
+     (`teardownLeavesARunningInstallQueueToCustody` red). All 15 restored byte-exact (SHA-256
+     before and after the mutation), and the testpc2 tree hashed equal to the commit afterwards.
+   - Tests run on testpc2 under the other lanes' builds (100% CPU, under 1 GB free). One full pass
+     of the 31 affected suites: 31 of 31 green after the iPerf3 server tests stopped using ports
+     inside testpc2's Hyper-V reserved range (52851-52950). Then the same 31 suites 20 times each
+     (`ctest --repeat until-fail:20`, -j 3, normal priority, on the tree hashed equal to the commit):
+     620 runs, 620 passed, 108 min. Every test run in L2 followed a build of BUILD EXIT 0 that
+     linked the executables it ran (each build log lists the links; the 31 executables were
+     linked 01:54-02:14 by the build that preceded the 20x run, which started 01:50), and every
+     drill's build linked its target with no error, so no red or green here came from old bytes.
+   - FIXED (v0.9.4 lane L2, 9d2364df): three more GUI-thread waits the sweep found
+     (`scripts/check_blocking_patterns.ps1` lists every remaining one with its justification):
+     - `EmailInspectorController`: Cancel, Close and its destructor waited for every background
+       task (search, export, profile work, an MBOX attachment read). The parsers and workers are
+       shared and parentless now and every task reaches them through raw pointers, never `this`.
+       Cancel tells them to stop and returns; while a task is still returning the controller keeps
+       its state, so new work stays refused, and settles at Idle when the last one returns. A Close
+       asked for meanwhile happens then; opening a file is refused until it has. Teardown hands a
+       running task, with the parsers and workers, to custody (`retainFuture`). The MBOX
+       attachment read posts its answer to the application thread for a controller that still
+       exists. Tests: `test_email_attachments_browser_dialog`
+       (`controllerCancelAndTeardownDoNotWaitForATask`,
+       `controllerSettlesAndClosesWhenACancelledTaskReturns`).
+     - `OfflineDeploymentWorker`'s destructor waited for its operation (App Installation
+       teardown). App Installation holds the worker shared now and hands a running operation
+       (`operationFuture()`), with the worker, to custody, so the worker is destroyed only once the
+       task has returned; the assistant's offline downloads create and destroy theirs on a hosted
+       job thread. Test: `test_app_installation_panel`
+       (`teardownLeavesARunningOfflineInstallToCustody`, a Thin Bundle install held in choco).
+     - `WifiManagerPanel`'s destructor waited for the netsh call in flight of an "add to Windows
+       profiles" install. The cancel flag is shared now; teardown sets it, so the install stops
+       before its next profile, and hands a call still running, with the flag, to custody (each
+       call has its own process timeout). Test: `test_wifi_manager_panel`
+       (`teardownLeavesAStuckProfileInstallToCustody`, which also shows the second profile is never
+       added).
+     - Drills on testpc2, each restored byte-exact: d20 Cancel waiting for the tasks again (both
+       controller tests red: Cancel, and Close through it, waited); d21 the destructor waiting
+       again (`controllerCancelAndTeardownDoNotWaitForATask` red); d22 the Wi-Fi destructor
+       waiting (`teardownLeavesAStuckProfileInstallToCustody` red); d23 the offline worker left out
+       of custody (`teardownLeavesARunningOfflineInstallToCustody` red: its destructor waited).
+       The nine suites these touch passed once, then the five that test them 20 times each (100
+       runs, 100 passed).
+   - Kept, each with its reason (`scripts/check_blocking_patterns.ps1` justifies every one):
+     - Bounded rather than unbounded: `NetworkDiagnosticPanel`'s pending adapter commands (each
+       with a process timeout) and `FlashCoordinator`'s destructor (one 1 MB decode after its
+       cancel flag).
+     - A decision, not L2's: `PartitionManagerController`'s destructor cancels, then joins its
+       inventory, apply and check futures on purpose, so destructive disk work cannot go on after
+       its panel is gone; that code is also under the Partition Manager certification digest.
+     - Not on the GUI thread, kept: `OpenAIResponsesModelClient`'s stack thread (a subagent
+       thread; quit after a bounded acquire, and its test seam starts that `QThread`), and
+       `AiAsyncToolRunner`'s destructor, which `AiAssistantPanel::release` never reaches with work
+       running.
    - FIXED (2d7de3b0): assistant app actions (`sak_app_action`) observe Stop and exit. Every
      async action and every quick action takes the caller's cancel route; see the AI package below.
    - FIXED (55492ced, 273e27f1, a99462a7): the AI tool handlers read the chat, access
@@ -245,6 +877,60 @@ A in the Windows 11 VM on the signed package; the CHANGELOG heading's date set t
    partition and has Windows' DISM split a large install.wim into .swm parts, and its final check reads the result
    back (4505a84f, 6edd85d0). Built and read back on testpc1, and a byte-for-byte image of the stick started
    Windows Setup in a Hyper-V Generation 2 VM with Secure Boot, to its edition list; see UI review round 3 below.
+10. FIXED (v0.9.4 lane L4, found 2026-11-16), F-L4-1: the AI credential store and the AI conversation store wrote
+   and deleted in the data folder with `QSaveFile` and `QFile::remove` (`src/ai/ai_credential_store.cpp:318, :347,
+   :551`; `src/ai/ai_conversation_store.cpp:467, :580, :1125, :1813, :1859`), against the 2026-11-11 ruling. The
+   credential, conversation, run-state, human-gate and trace stores and the panel's report and resume-generation
+   writes now hold their folder without following a link (anchored at the program's folder inside the data root)
+   and write through `sak::no_follow` (`replaceFile`, `appendToFile`, `removeFile`, a staged key file). Junction
+   canary tests per store; drills D1-D12 (D5, D10 and D11 rerun as D5b, D10b and D11b, whose first mutations did not
+   compile) each went red when planted and green when restored, on testpc2.
+11. FIXED (v0.9.4 lane L4, found 2026-11-16), F-L4-2: secret redaction (`src/ai/ai_secret_redaction.cpp`) had no
+   pattern for xAI (`xai-`), Groq (`gsk_`), Fireworks (`fw_`) keys or JWTs outside an `Authorization` header, and
+   could not redact a key with no prefix (Mistral, Azure). It now has those patterns and redacts, by exact value,
+   every key the credential store loads or saves or the technician types. Tests per shape and for the value
+   registry; drills D9-D12 as above.
+12. FIXED (v0.9.4 lane L4, found 2026-11-16 while fixing F-L4-1), F-L4-3: about 40 writes in 29 files outside the
+   AI layer used `QSaveFile` (or an exclusive `QFile`, or `QDir::mkpath`) at a path, in the data folder or in a
+   folder the user picked: the actions' outputs, the reports, the email export and writers, File Management and
+   file recovery, offline deployment and the package tools, the data-folder stores, the GUI exports, the profile
+   sidecar and `sak_apfs_writer_cli`. Each now writes through `app_paths::holdFolder` / `stageFile` / `saveFile`
+   (a folder held without following a link, a staged file published by a rename relative to it, flushed first);
+   a file link at an output name is replaced, never written through, and a junction there refuses. Found on the
+   way and fixed with it: the email text exports wrote every line end as CR CR LF. Only
+   `src/win32mcp/browser_extension_installer.cpp` (lane L3's, fixed in L3 commit 384c9687) still names
+   `QSaveFile`. Junction-canary tests per site (except the ones item 14 lists) and the file-link cases in CI's
+   elevated step; on testpc2 (snapshot cb31d900) the build passed and the drills went red when planted and green
+   when restored, except F19 and F34, green honestly (Qt 6 counts a dangling junction as there; dangling file-link
+   cases follow) and S3, whose mutant was void and is redone as S3b on the next snapshot
+   (`docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md` section 9a). Commits 077342f5..1c62270c; the MCP Job cap is 2b1b7465.
+   The 0.10.0 integration dry run (U2) found one site back on `QSaveFile`: lane L7's import rework had moved the
+   APFS import's publish out of `sak_apfs_writer_cli` into `src/core/partition_apfs_import.cpp`, so L4's change to
+   the CLI no longer reached it. Lane APFSNF moved it onto `app_paths::stageFile` (published by name only once the
+   copy is whole) and its scratch images into a new folder in the run folder held through `app_paths::holdFolder`,
+   deleted with `no_follow::removeFile` and `removeTree`; junction-canary, file-link and failed-copy tests in
+   `test_partition_manager_core` (`apfsImport_*`), each guard drilled.
+13. FIXED (v0.9.4 lane L4, found 2026-11-16), F-L4-4: `src/ai/ai_store_file_loader.cpp` carried a second no-follow
+   implementation of its own (pin, write, copy, handle-verified loads) beside `sak::no_follow`. Its write half now
+   uses `HeldDirectory`, `StagedFile` and `copyFileInto` under `app_paths::holdFolder`, its read half no_follow's
+   handle helpers. Found with it: the old loader refused every AI store write and load on FAT32 and exFAT (the
+   reparse-tag query fails there); `test_fat_volumes` now runs the AI stores on real FAT32 and exFAT volumes (CI's
+   elevated FAT step). Taken with it: lane L11's drive-root fix (c049b810) and a SUBST-drive test, which showed the
+   test hardware guard misreading a drive's root directory as the volume (fixed in the guard, not the product).
+   Commit 6f3130ba; drills L01-L17 and R01 on testpc2, the FAT drill in a throwaway Windows 11 VM (clean 16 of 16,
+   mutant red in the conversation store's FAT cases).
+14. FIXED (v0.9.4 lane L4, found 2026-11-17 while fixing F-L4-3), F-L4-5: folder creates, deletes and renames at a
+   path still followed a link (`QDir::mkpath`, `QFile::remove`, `QFile::rename`) in the system report and
+   screenshot actions, the email export (its output folder too: `mkpath` made folders inside a junction's target
+   before the held open refused) and File Management. Every folder is now made through `app_paths::holdFolder`; a
+   local delete holds the folder and removes by handle, a rename is `no_follow::moveTo`, a folder delete holds its
+   parent and uses `no_follow::removeTree` (whose header now states that it guards the tree and the path, and the
+   caller holds the parent), replacing the file's own walker. Also closed under this item (coordinator, for
+   v0.9.4): every site F-L4-3 moved now has its own junction test, the four GUI exports through the smallest
+   seam (the write half takes the path), the vulnerability cache and `sak_apfs_writer_cli` too. Commit 2d162e93
+   (the two test fixes found on the way: 7e25a72f); drills G01-G11 (no G05: the sidecar folder's old `mkpath`
+   could make nothing through a link), V01-V02, N01, U01-U02, C01, W01, A01c-A02c, F19c, F34c, S3b, all red then
+   green. Not in it: `src/win32mcp/browser_extension_installer.cpp` (lane L3, 384c9687).
 15. FIXED (v0.9.4 lane SEC2, found 2026-11-17 by lane L4's audit), containment checks a junction passed: Qt 6's
    `QFileInfo::canonicalFilePath` (and `canonicalPath`) resolve a symbolic link but not a directory junction, so
    every "the real path stays under this root" check built on them let a junction through. Measured on testpc1 with
@@ -390,6 +1076,320 @@ part of this):
   command with S.A.K.'s own path; a junction spelling of S.A.K. would get the external cap of 16 instead of 1. Not
   containment.
 
+### v0.9.4 lane L3: browser bridge protocol 2 from chrome-control-mcp (2026-11-16)
+
+S.A.K.'s browser bridge and chrome-control-mcp began as the same code (chrome-control-mcp 1.0.0 was cut
+from S.A.K. on 2026-08-20). chrome-control-mcp went on to 1.15.0; S.A.K. stayed on bridge protocol 1, which
+acts on whatever tab is active: a technician clicking another tab silently redirected the assistant's next
+action. This lane brings S.A.K. up to chrome-control-mcp 1.15.0 as a two-way merge.
+
+From chrome-control-mcp: protocol 2 (the relay offers the running servers, `bridge_offers` /
+`attach_session`, version fields, the extension reloading itself when it is behind), tab binding (every
+command names or resolves to a tab the session holds; refs belong to their tab; a tab that closed or that
+another session holds is refused by name; `goneTabIds` drop a gone tab's refs), several Chrome profiles,
+and the tools `browser_find`, `browser_fill_form`, `browser_release`, `browser_clipboard` (the session's
+own clipboard), `browser_console`, `browser_network`, `browser_upload` (no file dialog),
+`browser_record_start` / `browser_record_stop`, the `changes` report on every action, `snapshot: true`,
+`if_changed`, and the toolbar switch that stops every session. The C++ (`src/win32mcp/browser_*`,
+`windows_process_identity`, `browser_uploads`) and the extension (`background.js`, `offscreen.*`,
+`options.*`) are chrome-control-mcp's, Windows branch only (no `*_posix.cpp`, no platform conditionals),
+rebranded; its tests are ported (C++: bridge, pipe, relay, security, contract, uploads, views, process
+identity; node: pure, tabs, multisession, clipboard, uploads, recording, session, transport, versions,
+offscreen, profiles).
+
+Kept from S.A.K. (and re-applied where chrome-control-mcp lacked it): the pipe server checks its peer
+before it reads a byte, and refuses a hello over 4 KiB from its length prefix; the extension's
+`Number()` trap fixes (a focus with no `window_id`, a download with `timeout_ms: null`) and the
+group colour checked before tabs are grouped; output redaction through the shared
+`sak_secret_redaction` on every browser result; the confirmation gate (page content never grants
+permission). Left out: chrome-control-mcp's install layout and updater, its `%LOCALAPPDATA%`
+rendezvous, its environment knobs (output folder, upload roots and cap), the account email
+(`identity.email`) its extension read to name a profile.
+
+Defect found and fixed on the way: the assistant's gateway runs each win32 tool in a server process
+chosen by its profile, so `browser_snapshot` ran in the read-only process and `browser_click` in the
+interactive one -- two browser sessions, and the click could not use the snapshot's refs (protocol 1
+hid this by letting only one server's bridge be reached at a time). Every browser bridge tool now runs
+in one process, the browser host (`AiProviderGateway::isWin32BrowserBridgeTool`, profile `browser`,
+`SAK_WIN32_MCP_BROWSER_HOST`), with one fixed timeout so the pool keys it as one process; the
+confirmation decision is unchanged. Other server processes publish no bridge.
+
+Portable rule: the update manifest and host manifest moved from `%LOCALAPPDATA%\SAK` to
+`data\browser_extension`, and the rendezvous records to `data\browser_bridge`, all written and removed
+without following a link. The registry exceptions (the native-messaging host key and the
+ExtensionInstallForcelist value) and why they cannot move are in `docs/SECURITY_THREAT_MODEL.md`
+("Browser control"); install and uninstall remove what 0.9.3 and older left in `%LOCALAPPDATA%\SAK`. The
+Chrome Web Store would remove the policy value but needs the owner's developer account: noted, not
+taken.
+
+Live end-to-end harness: `tests/e2e/` (an isolated Chrome for Testing, the fixture server, an MCP client,
+and `user_interference_e2e.mjs`: the technician opens a tab, clicks another tab mid-task and opens a
+window while the assistant works; a closed tab and another session's tab are refused; the toolbar switch
+stops every session). It runs only on testpc1 or testpc2 (`tests/e2e/run_live_e2e.ps1` refuses any other
+PC) and is not a CTest test. Chrome for Testing 157 ignores `--load-extension`, so the harness loads the
+extension over the DevTools pipe (`Extensions.loadUnpacked`); the first live run also found the extension's
+`options.html` and `offscreen.html` missing from the tree, because `.gitignore` ignored every `*.html` (now
+excepted for `browser/extension/`). Run on testpc2 (2026-11-17) against this branch's sak_utility.exe: 12 of 12
+checks passed; with the extension's tab binding broken on purpose, three checks went red (the named tab after
+the session opened another, the closed tab, the other session's tab) and the restore was clean. Two later runs
+on a testpc2 at 100% CPU from other lanes' builds stopped on a 45 s client timeout during an input command on
+a background tab; the client now allows 120 s, and the bridge's own deadlines still end a command whose
+browser stopped answering. Rerun on testpc2 (2026-11-17, CPU at 68% from other lanes, the job at task
+priority 4) with the 120 s client and the sak_utility.exe the freshness-proven build below linked: 13 of 13
+checks passed, and the native-host registration was put back afterwards. The fixture server and the browser's
+DevTools port are chosen by the system (port 0), so testpc2's reserved Hyper-V port range cannot collide.
+
+CTest on testpc2 (2026-11-17, every suite the lane touches: the bridge, pipe, relay, security, contract,
+uploads, views and process-identity suites, native messaging, the win32 MCP server, the gateway, the prompt
+assembler, the panel's tool dispatch, the installer and all twelve node suites): 26 of 27 passed; the one red
+is `test_pack_extension`, for the stale CRX below. The run came after BUILD EXIT 0 from a build that relinked
+all 15 programs it used (each was deleted first, `sak_script_types` built first), on source identical to
+this branch's code.
+
+Red drills (the guard broken, its test red; restored, green), on testpc2 on 2026-11-17. Each C++ drill
+counted only after BUILD EXIT 0, with its test program relinked by that build:
+- Extension (node suites): the tab binding, a held tab that closed, another session's tab, the toolbar
+  stop switch, and the update check before a self-reload.
+- Server: a ref used on another tab (`browser_contract`), a gone tab's refs dropped (`browser_bridge`),
+  redaction of every browser result (`win32_mcp_dispatch`, relay suite).
+- Pipe: the peer checked before the hello is read; the 4 KiB hello cap.
+- Gateway: every bridge tool sent to the browser host; the browser host's redaction switch.
+- Portable writes: the rendezvous folder opened without following a link; the installer's data folder
+  likewise; the 0.9.3 `%LOCALAPPDATA%\SAK` files removed on uninstall.
+All 10 C++ and gateway drills went red and came back green, with each file byte-identical after its
+restore.
+
+The signed CRX was re-signed for protocol 2 (0.4.0, 84604f29) and `test_pack_extension` went green
+(27 of 27 on testpc2). Then, the same day, S.A.K.'s own extension retired (owner ruling, 2026-11-17:
+one extension for both apps):
+
+- **Retired:** `browser/extension/`, `browser/dist/sak_browser_control.crx`,
+  `browser/pack-extension.ps1`, `test_pack_extension`, the twelve extension node suites and their
+  harness (`extension_harness.mjs`, `browser_model.mjs`). The suites' cases live in
+  chrome-control-mcp's own node suites. S.A.K. no longer refers to a signing key; the owner's key
+  file under `%LOCALAPPDATA%\SAK\keys` is his and was left where it is.
+- **Replaced by** chrome-control-mcp's Chrome Web Store extension, `mbkacllnbffbadcajpkkpelifdkfgcbd`,
+  which serves S.A.K. through its own native host (`com.sak.browsercontrol`, the name S.A.K. always
+  registered) beside chrome-control-mcp's. Chrome installs and updates it from the store.
+- **The release ships** `browser-extension\`: that extension unpacked, for the manual fallback,
+  vendored in `browser/shared-extension` from a pinned chrome-control-mcp commit with the store's
+  public key as its manifest `key` (so it gets the store id) and pinned by SHA-256 in
+  `browser/shared-extension.lock.json`. The build verifies and stages it
+  (`sak_stage_browser_extension`, `cmake/verify_shared_extension.cmake`); `test_shared_extension`
+  holds the lock, the derived id, one version with `kBrowserExtensionVersion`, no private key and
+  no `update_url`; the stager and the package smoke check require the folder and refuse any
+  `.pem`, `.p12` or `.pfx` in the package. The signing catalog and the Authenticode check cover
+  `.exe` and `.dll` only, so the folder's `.js`, `.json`, `.html`, `.png` and `.svg` need nothing
+  from either. The vendored folder is excluded from S.A.K.'s lizard and ASCII gates and from the
+  whitespace fixers, like the other vendored trees: its gates are chrome-control-mcp's, and the build
+  refuses any byte that is not the locked one.
+
+Why the store: on testpc2 (Windows 11 Pro joined to no domain, no Entra ID, no device management),
+Chrome 157 marked S.A.K.'s own file-based force-install `[BLOCKED]` ("This computer is not detected as
+enterprise managed so policy can only automatically install extensions hosted on the Chrome
+Webstore"), and so did Edge 157: the one-click install of 0.9.3 never worked on such a PC. The same PC
+with the store entry (`mbkacllnbffbadcajpkkpelifdkfgcbd;https://clients2.google.com/service/update2/crx`
+in the user's ExtensionInstallForcelist, a clean profile): chrome://policy showed it applied (Status
+OK), and Chrome installed the published chrome-control-mcp extension and was running it 4 s after
+start (2026-11-17). Edge 157, given the same id in its own policy key, marked it `[BLOCKED]` and
+installed nothing, so Edge gets the manual install only (an Edge Add-ons listing would change that:
+see `browser_extension_installer.h`).
+
+What S.A.K. does now (`BrowserExtensionInstaller`, `describeBrowserControl`, the Browser Control
+section):
+- Turn on registers the host (Chrome's key and Edge's) and writes the store entry, unless a Chrome
+  profile already holds the extension (Chrome Control MCP's, or one loaded by hand): then it writes
+  no policy, so Turn off never takes away a copy it did not install. The retired extension's entries
+  are removed on the way.
+- The status reads, without asking the browser, the setup, the copies in each Chrome and Edge
+  profile's preferences, the machine's Chrome policy, and the relay's sighting
+  (`data\browser_bridge\extension_seen.json`, refreshed once a minute while a port stays open), and
+  says: off; waiting for a Chrome restart; Chrome closed; connected (at 1.16.0 or newer); an older
+  extension, with Update; two copies in Chrome, and which to remove; an organization's policy in the
+  way; or a manual install under way. The panel re-reads it every 5 s while it waits on the browser.
+- Install manually (the fallback, and Edge's own button): registers the host with no policy, opens
+  the `browser-extension` folder, puts its path on the clipboard, opens the browser's Extensions page
+  and shows the three steps, until the relay hears from the copy.
+
+Proof on testpc2 (2026-11-17, evening), every C++ result after BUILD EXIT 0 from a build that relinked
+all 16 programs it used (each deleted first, `sak_script_types` built first) and staged a
+`browser-extension\` folder byte-identical to `browser/shared-extension`:
+- Suites (19, the lane's set including `test_shared_extension`, `test_register_native_host`,
+  `test_stage_portable_release` and `test_run_lizard_js_baseline`): 19 of 19 passed (CTest exit 0),
+  on the build of source 435189d3, all 16 programs relinked by it; and again 19 of 19 on the
+  committed tree fef6da7d (BUILD EXIT 0, all 16 relinked, the staged folder equal to the vendored
+  one) after two test-only edits for cppcheck and the ASCII gate.
+- Red drills, each red with its guard broken and green restored, the file byte-identical after:
+  the retired extension's entry removed, a copy Chrome already holds reused, an organization's
+  machine policy detected, the host letting in only the store id, Edge's host registration, the
+  sighting's freshness, two copies told apart, the stale-click guard, the sighting removed on Turn
+  off, the vendored folder tampered with, the version out of step, the rendezvous and installer
+  folders not following a link, the 0.9.3 files removed, and a relay started by Edge accepted.
+- Live: user interference with the shared extension, 14 of 14 checks; S.A.K. and a released
+  Chrome Control MCP 1.15.0 at once through one extension (its zip checked against the release's
+  SHA256SUMS), 9 of 9 -- each app's tab list leaves out the other's tab, each is refused the
+  other's tab, each clipboard is its own, the toolbar switch stops both and both come back; Edge
+  157 with the folder loaded unpacked, 4 of 4 -- S.A.K.'s bridge attaches, works on a page, and
+  reports the extension seen at the version it needs.
+- chrome-control-mcp `sak-host` 073d94d on testpc2: npm ci, prettier, eslint and every node suite
+  pass, and its 11 isolation drills (the tab list filter, the cross-host refusal, findTab, replies on
+  their own port, the email to chrome-control only, the missing S.A.K. host quiet, offers per host,
+  host-qualified server ids, the switch stopping both, the colour check, the window id) each went
+  red and came back green.
+- On the way: the first run had 18 of 19 (the MCP server suite asked for the retired gate's
+  field) and the stale-click drill stayed green when broken (the click it guarded opened only the
+  Extensions page, which the test did not watch); both tests were fixed, and the figures above are
+  the rerun. A drill whose test printed no result counts as not run, never as a result.
+
+**Review fixes (lane L3b, 2026-11-17).** An independent review of chrome-control-mcp `sak-host`
+found the second host's isolation incomplete. Each finding was checked against the code and held;
+each fix has a test that failed before it, and a drill (guard broken, test red; restored, green):
+
+- H1: an unrenamed signed-in profile's name IS its account email, and S.A.K. was told that name
+  (attach, profileState, the tab and window listings). S.A.K. now gets the user's name for the
+  profile, else the generated one; a test searches every frame S.A.K.'s port carries for the email.
+- H2: one host could close a window holding the other's tabs, and windows holding only the other's
+  tabs were listed. Such windows are left out; a window holding a tab any other session drives is
+  not closed.
+- M1: group/ungroup with no indices acted on the active tab with no lease check (and an index
+  naming another session's tab was not checked either); both are refused.
+- M2 (the coordinator's design): the extension reaches `com.sak.browsercontrol` only while
+  `chrome.storage.managed` holds `sakHostEnabled: true` (`managed_schema.json`; no new permission:
+  `storage` covers it). That policy lives under `Software\Policies`, which only administrators can
+  write. Checked on testpc2: `HKCU\Software\Policies` and `HKLM\SOFTWARE\Policies` are owned by
+  SYSTEM, with full control for SYSTEM and Administrators and read only for the user; a process
+  with Technician's standard token (scripts/invoke_unelevated.ps1: Medium integrity, Administrators
+  deny-only) was refused creating the policy key under HKCU and HKLM (Chrome's and Edge's),
+  setting a value on `HKCU\Software\Policies`, opening it to take ownership, change its permissions
+  or delete it, and renaming it (RegRenameKey, error 5). Chrome 157, Chrome for Testing 157 (which
+  reads `Software\Policies\Google\Chrome for Testing`, not Chrome's key) and Edge 157 handed the
+  value to an extension with the store id and a managed_schema, loaded unpacked, on this PC that no
+  organization manages (`chrome://policy`: Platform, Current user, Mandatory, OK). A running
+  browser reads it when it rereads its policy: within 17 s when the value was written in its first
+  seconds, not within two minutes when written a minute later (Chrome for Testing), and at once on
+  `chrome://policy`'s Reload; so Turn on asks for a Chrome restart. Chrome 157 applied 3rdparty policy the
+  same way to an extension it force-installed from the Chrome Web Store (uBlock Origin Lite: OK).
+  S.A.K. writes the value (Chrome's key and Edge's) whenever it turns browser control on --
+  including when it reuses a copy Chrome already has and for the manual install -- and removes it,
+  and the policy keys it leaves empty, on Turn off. Both need S.A.K. running as administrator
+  (sak_utility.exe is asInvoker), which the installer checks before it changes anything: refused,
+  it says so and writes or removes nothing. The panel asks through the usual elevation gate first.
+- M3: chrome-control-mcp's CHROME_WEB_STORE.md (single purpose, nativeMessaging, storage,
+  identity.email, data usage, and draft dashboard answers for the owner), PRIVACY.md, SECURITY.md,
+  CHANGELOG, the release notes and the manifest's description now describe S.A.K. Utility as a
+  second local program that an administrator turns on.
+- M4: `browser_cookies` and `browser_permission` for a site the other host holds a tab on (its
+  host, a domain above or below it) are refused; PRIVACY.md and SECURITY.md say plainly that the
+  profile's cookies and site settings are otherwise shared.
+- L1: listings count and number only the tabs a session may see; window tab counts leave the
+  other's tabs out. L2: a tab id the other host holds gets, word for word, the error an id naming no
+  tab gets. L3: the reload for a newer-protocol server waits until no session of either host is
+  using the extension. L4: "Failed to start native messaging host" counts as the optional host
+  missing, and an idle S.A.K. relay is retried silently up to ten minutes apart. L5: a relay's
+  server id containing ":" is ignored.
+- T1, T2: the tests above, both ways for every command that names a tab, an index or a window.
+  The review's "every reply goes back on its port cannot fail" did not hold: broadcasting replies
+  to every port turns that test red (the drill `cc_reply_own_port`).
+
+What remains, stated in both repos' security docs: once on, the host's registration is still the
+user's to change, as every user-level native host's is.
+
+Proof (testpc2, 2026-11-17/18):
+- chrome-control-mcp `sak-host` b1baeb5 (W:\l3\cc, the repo's own tools): npm ci, prettier (nothing
+  to change), `format:check`, eslint and `test:js` exit 0; its 40 isolation drills -- the earlier lane's
+  11, re-pointed where the code moved, and 29 for these fixes -- each went red and came back green,
+  every file as checked out afterwards. One first try, `l3_protocol_reload_waits` removing only the
+  first in-use check, stayed green: the second check (made after storage answers) caught it. The
+  drill now disables both, and a new test and drill cover the second alone.
+- S.A.K. (the working tree of 09a4a6b9 plus these docs): BUILD EXIT 0 (`sak_script_types` first),
+  all 16 programs relinked by that build, the staged `browser-extension\` equal to the vendored
+  folder; the 19 suites 19 of 19 (CTest exit 0). The 10 new drills (host policy value, Edge's key,
+  refusal stops turn-on, its words, rights checked first on turn-off, refusal stops turn-off, value
+  removed, only empty keys pruned, state needs the policy, the panel's administrator gate) and the
+  earlier 22 each went red and came back green, the file as checked out after (on 6b57bba7-bbcdcee3;
+  the later commits changed two next-step texts, the live test and a comment only).
+- Live, with the build above: user interference 13 of 13; the policy gate 5 of 5 (without the policy
+  no S.A.K. host process and no session though the host is registered and its server runs; written
+  and reloaded from `chrome://policy`, S.A.K. attaches and works on a page; removed and reloaded,
+  its session ends in 10 s); S.A.K. and a released Chrome Control MCP 1.15.0 at once, 9 of 9; Edge
+  157 with the manual install, 4 of 4. Afterwards no Chrome, Chrome for Testing or Edge policy key
+  was left (none existed before).
+- Found on the way: a running Chrome does not notice a policy value written to the registry until
+  it rereads its policy (the first policy gate run failed for it); Turn on, Finish setup and the
+  manual install now ask for a Chrome restart. And a wide string in the panel test with single
+  backslashes failed testpc2's build (C4129); that build's tests were not run.
+
+**Re-review fixes (lane L3c, 2026-11-18).** A second independent review of chrome-control-mcp
+`sak-host` (073d94d..b1baeb5) confirmed L3b's fixes and found the cookie check still open. Each
+finding was checked against the code and held; each fix has a test that fails on b1baeb5's extension
+(its exact bytes under the new tests: 9 of 42 tests failed, every one this round changed or added
+except the startup-window test, which covers a gap, not a defect) and a drill:
+
+- M4 (must): `browser_cookies` compared only the url's host with the other host's tab hosts (same,
+  above, below). A sibling is none of those, but a parent domain's cookies are sent to both: with
+  S.A.K. on mail.google.com, Chrome Control MCP's get for accounts.google.com returned
+  `.google.com`'s HttpOnly sign-in cookies, and a remove of `SID` would have signed S.A.K. out. Now a
+  get leaves out every cookie whose domain is one of the other host's tab hosts or a domain above it
+  and says how many (`withheld`); a remove or set is refused when a cookie of that name for the url
+  is such a cookie (the extension's only cookie calls are getAll, remove and set; there is no
+  `chrome.cookies.get`). One trailing dot comes off host names and cookie domains alike
+  (`mail.google.com.` got past the old check), and a loading tab is read at its url and its
+  pendingUrl (about:blank hid it). Tests: a sibling get, a sibling remove and set, a parent and a
+  child (the existing test, now with set), a trailing dot on the url, the tab and a cookie's domain,
+  and a loading tab, both ways.
+- L2 (must): `findTab` answered `{exists:false}` for the other host's tab and
+  `{exists:false, held:false}` for no tab. Both get the same reply; the test compares the whole
+  reply. (S.A.K.'s and chrome-control's servers read only `exists`.)
+- A new extension worker that found the policy off (removed while no worker ran, so no change event
+  comes) restored S.A.K.'s parked tabs and hid them from Chrome Control MCP for up to ten minutes;
+  and an off event was skipped when the worker already believed the policy off. Holdings of a host
+  whose policy is off are stood down once the policy and the saved holdings are both read, and on
+  every off event.
+- `endSession` never set `session.ended`, so a command still running when its session ended (the
+  toolbar pause, the policy removed) held, grouped and attached the debugger to a tab afterwards.
+  The session is marked ended first; `holdTab` and `ensureAttached` refuse an ended session.
+- The cookie check read `tab.url || tab.pendingUrl` (above). The docs said the email is "never
+  given to S.A.K." / "in no field"; a tab title can carry it. Both repos' docs now say the
+  profile's identity (its account email) is never given, and that a title is page content.
+- A test holds `storage.managed.get` unanswered while tab events, the alarm and a toolbar click
+  fire: S.A.K.'s host is not asked for until the policy is read (drill: the policy defaulting on).
+- Notes, documented (no code change): the re-pointable registration while on (already stated);
+  what a session can still infer (no active tab shown where the other app holds it, an empty
+  listing for a front window of only its tabs); a moved or deleted portable folder waited for up
+  to six hours unless the toolbar button is turned off and on or Chrome restarts.
+
+Proof (testpc2, 2026-11-18):
+- chrome-control-mcp `sak-host` 676a10c (9b1cf6f the fixes and tests, 676a10c docs; the tree
+  verified as a snapshot, then committed: the same tree id): npm ci, prettier (nothing to change),
+  `format:check`, eslint and `test:js` exit 0; 53 drills -- L3b's 40, four re-pointed where the code
+  moved, and 13 new (the sibling get filter, the cookie domain match, the remove/set check, the
+  trailing dot, the pending url, findTab's shape, the fresh worker's stand-down, the parked loop, the
+  already-off event, endSession's mark, holdTab's and ensureAttached's refusals, the policy's
+  default) -- each went red and came back green, the file as checked out after. The clone has no
+  pre-commit hooks installed; its `.pre-commit-config.yaml` was run over both commits and passed
+  (prettier and eslint on testpc2).
+- S.A.K. 80617c76 (the build re-vendored from 676a10c, verified as snapshot 486ed9d9: the same
+  tree): SCRIPT TYPES EXIT 0, BUILD EXIT 0, all 16 programs relinked by that build (02:18-02:20, after
+  its 02:16 start), the staged `browser-extension\` equal to the vendored folder; the 19 suites 19 of
+  19 (CTEST EXIT 0). The drills on the vendored folder -- options.js tampered, background.js tampered
+  (new), the version out of step -- each went red (`test_shared_extension`) and came back green, the
+  file as checked out after.
+- Live, with that build (sak_utility.exe 02:18:16; the vendored and staged background.js both the
+  lock's hash): the policy gate 5 of 5 and S.A.K. with a released Chrome Control MCP 1.15.0 at once,
+  9 of 9. The browser policy keys afterwards were as before (`HKCU\Software\Policies\Google` empty,
+  no Chrome, Chrome for Testing or Edge key under HKCU or HKLM), and so were the native-host
+  registrations.
+- Found on the way: none in the product. A stray run of L3b's drill generator rewrote its catalog in
+  the scratchpad with the same bytes (its output depends only on its own table; the hash matched
+  testpc2's copy), and L3b's `state.ps1` process listing fails on an unescaped regex
+  (`l3c_procs.ps1` lists them instead).
+
+INCOMPLETE before release: the vendored build is chrome-control-mcp `sak-host` 676a10c (1.16.0), not
+yet reviewed, merged or published; the store item is still 1.15.0, which has no S.A.K. host. Until
+1.16.0 is published, a store install gives Chrome an extension that never connects to S.A.K. Before
+the release: re-vendor from the published 1.16.0 commit (`browser/vendor-shared-extension.ps1
+-Source <checkout> -Commit <sha>`) and re-run `test_shared_extension`.
+
 ### Fixed by the lifecycle package (2026-10-25)
 
 - ProcessRunner's unproved Job cleanup is report + contain (the run fails with the diagnostic,
@@ -410,6 +1410,74 @@ part of this):
 - Closing the window or Run as Admin with work running asks first ("<operation> is running.
   Cancel it and exit?"), then cancels cooperatively with progress and proceeds once it has
   stopped (`sak::RunningOperations`, `sak::RunningWorkExitGuard`). e0a5b3ef
+
+### Network defects from L5's live run on v0.9.3 (v0.9.4 lane L2, 2026-11-16)
+
+Found by L5 on the v0.9.3 bytes on a disposable second adapter; fixed in 483a8dce.
+
+1. FIXED: a disabled adapter left the adapter list, so the panel could not enable it again.
+   Windows' address list (GetAdaptersAddresses) holds only adapters with an IP stack. The scan now
+   also reads the adapter list (Get-NetAdapter, by its numeric State 3 and InterfaceAdminStatus 2,
+   never the localized status text) and lists each disabled adapter as Disabled, with Enable
+   offered; a failed query is said and the enabled adapters are still listed.
+   `network.list_adapters` carries `disabled`. Tests: `test_network_adapter_inspector`
+   (`disabledAdaptersAreReadFromTheAdapterList`, `aDisabledAdapterAlreadyListedIsNotListedTwice`,
+   `aScanListsADisabledAdapterSoItCanBeEnabled`, the last with a faked Get-NetAdapter answer).
+2. FIXED: Enable DHCP from a static setup left no default gateway until the lease was renewed.
+   `enableAdapterDhcp` switches, renews the lease, waits up to 15 s for an address and a gateway
+   and reads back address, gateway and DNS; without a lease it says "DHCP enabled, waiting for an
+   address". The panel's Enable DHCP and the assistant's `set_adapter_dhcp` use it. Tests:
+   `test_network_adapter_admin` (`enableDhcp_renewsAndReadsBackTheLease`,
+   `enableDhcp_saysItIsWaitingWhenNoLeaseComes`, with recorded netsh and ipconfig calls and a fake
+   read-back). Restore Settings from a DHCP backup takes the same switch now (renew, wait, read
+   back), and the whole restore runs off the GUI thread: its netsh calls used to run there, and
+   with the renew it would have waited there for a lease. It runs on a worker thread with a
+   manager of its own and reports through the controller's guarded reporter (9d2364df). Tests:
+   `test_network_adapter_admin` (`restoreFromADhcpBackupRenewsTheLease`) and
+   `test_network_diagnostic_controller` (`restoreSettingsRunsOffTheGuiThread`, a netsh call held
+   until the test lets it go). Drills on testpc2, each restored byte-exact: d24 the restore run on
+   the calling thread again (`restoreSettingsRunsOffTheGuiThread` red), d25 the DHCP restore back
+   to the plain switch (`restoreFromADhcpBackupRenewsTheLease` red: no renew). The four network suites then passed
+   20 times each (80 runs, 80 passed).
+3. FIXED: the iPerf3 server panel showed nothing for a test it served: the one-off server's JSON
+   report was never read. It is parsed when the server exits (client address, what this PC
+   received and sent, the duration) and shown under the server row ("Last test served: ...") and
+   in the Log. Tests: `test_bandwidth_tester` (`parseIperfServer_readsWhatTheServerMeasured`,
+   `parseIperfServer_refusesAReportOfNoTest`, and `iperfServer_reportsTheTestItServed`, a real
+   loopback test).
+4. FIXED: Set Static IP cleared the adapter's DNS servers: a static address drops the servers a
+   DHCP lease gave, and the dialog had no DNS field. The dialog now shows the adapter's current DNS
+   servers, keeps them unless changed, sets them as static servers after the address
+   (`setAdapterStaticIpv4Setup`), and reads the adapter back. The assistant's
+   `set_adapter_static_ip` keeps the current servers when it is given none. Tests:
+   `test_network_adapter_admin` (`staticSetup_keepsTheDnsServersItIsGiven`,
+   `staticSetup_withNoDnsServersLeavesDnsAlone`).
+
+Drills on testpc2 (the same runner as item 7): d16 the disabled-adapter merge taken out
+(`aScanListsADisabledAdapterSoItCanBeEnabled` red); d17 the renew and wait taken out (both
+`enableDhcp_*` tests red: the message claimed a plain switch); d18 the server report left unread
+(`iperfServer_reportsTheTestItServed` red); d19 the DNS servers dropped from the static setup
+(`staticSetup_keepsTheDnsServersItIsGiven` red). All four restored byte-exact.
+
+Live re-check (2026-11-17, lane L2), on the Mac's Windows 11 VM restored to `pre-round8` with a
+second NAT adapter added for the run, "Ethernet 2" (the VM is driven over VirtualBox guestcontrol and
+its first adapter, never touched, read the same before and after). L2's own build was installed from
+a portable package staged from it (`stage_portable_release.ps1`, `create_release_archive.ps1`; ZIP
+SHA-256 7A96A297...60978E9, verified in the guest). Each action ran through the app's window (L5's
+capture flows) and was read back through Windows; evidence and the app's log under
+`E:\SAK-Utility-Test-Scratch\v094-live\l2-recheck\`:
+- 1: Disable from the panel, then the adapter stayed listed and Enable on it worked: Windows read
+  it Disabled/Down, then Up with its lease (address, gateway 10.0.3.2) back.
+- 4: Set Static IP (10.0.3.50/24, gateway 10.0.3.2, the DNS field left as the dialog showed it):
+  Windows read a manual address, DHCP off, and the same DNS server as before, now as a static
+  NameServer. v0.9.3 left none.
+- 2: Enable DHCP from that static setup: read back at once, DHCP on, the leased address and the
+  default gateway 10.0.3.2 present (v0.9.3: no gateway until the lease was renewed by hand). The
+  app's log has "DHCP enabled on: Ethernet 2" six seconds after the confirmation, the renew and
+  wait included.
+- 3 (the served iPerf3 test) is covered by the real loopback test, not re-run on the VM.
+The VM was then powered off, restored to `pre-round8` (which removes the second adapter: `nic2`
+reads `none`) and the claim removed.
 
 ### AI package (2026-10-25, owner-approved)
 
@@ -539,6 +1607,80 @@ Open, each with why:
   rule, elevated task mapping, heartbeat protocol) but not run end to end here: a live run needs a
   UAC prompt and a real scan, which the T2 runners and this host's unattended lane cannot give.
   First live check is the Windows 11 VM smoke.
+
+Model vendors, live runs (v0.9.4 lane L4, plan 6 and D14 of `docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md`):
+each vendor S.A.K. talks to, with the evidence behind it. "live-tested" means the product's own
+ModelClient ran the model list, an invalid model, a streamed answer and a tool round trip against
+the vendor with the owner's temporary key (`test_ai_live_vendors`, the record in
+`docs/AI_LIVE_RUN_2026-11-19.md` with its second and third runs' addenda, the captures under
+`tests/fixtures/ai_vendors/<vendor>/live*`); all six vendors the owner gave keys for (D14)
+are live-tested; round 4 (`docs/AI_LIVE_RUN_2026-11-23.md`) re-ran them on the code that ships
+(120d0a0b: each key through the key vault, every billed request under the chat's default cap)
+and five passed again; Meta passed on its re-run of 2026-11-24 (73c12e7e), after the live
+program's own allowance had refused its tool round trip in round 4;
+"contract-tested only" means recorded captures and loopback servers, no live call.
+
+| Vendor | Status | Model | Requests | Settled USD |
+|---|---|---|---:|---:|
+| openai | live-tested 2026-11-23 at 120d0a0b (round 4); live-tested 2026-11-19 | gpt-5-nano | 5 (round 4); 5 | $0.000312 (round 4); $0.000215 |
+| anthropic | live-tested 2026-11-23 at 120d0a0b (round 4: 6 requests, $0.000958, the Sonnet 5.5 between_tools probe again HTTP 200 with no thinking block); live-tested 2026-11-19 | claude-haiku-5-5; claude-sonnet-5-5 thinking off verified live: run 1's {type: disabled} was refused (HTTP 400, naming between_tools), run 2's {type: between_tools} answered HTTP 200 with no thinking block | 8 (6 + 2) | $0.000958 ($0.000766 + $0.000192; and $0.011168 uncertain, run 1's probe reservation) |
+| zai | live-tested 2026-11-23 at 120d0a0b (round 4); live-tested 2026-11-19 | glm-5.3-flash | 5 (round 4); 5 | $0.000994 (round 4); $0.001007 |
+| openrouter | live-tested 2026-11-23 at 120d0a0b (round 4); live-tested 2026-11-19 | openai/gpt-5-nano | 5 (round 4); 5 | $0.000286 (round 4); $0.000435 |
+| meta | live-tested 2026-11-24 at 73c12e7e (round 4's re-run, after the live program's admission fix 1dbba55e; round 4 itself, 2026-11-23, was refused by that program's own allowance before the tool round trip was sent); live-tested 2026-11-19 | muse-spark-1.3 | 5 (re-run); 3 (round 4); 5 | $0.016340 (re-run); $0.000762 (round 4); $0.011171 |
+| gemini | live-tested 2026-11-23 at 120d0a0b (round 4: 5 requests, $0.002137); live-tested 2026-11-19 | gemini-3.1-flash-lite (run 3 and round 4); run 2's gemini-2.5-flash-lite was refused to the new key ("no longer available to new users", HTTP 404), though Google's list held it | 8 (5 + run 2's 3) | $0.002088 (and $0.001053 uncertain, run 2's refused request) |
+| xai, mistral, deepseek, groq, ollama, lmstudio, llamacpp | contract-tested only | - | 0 | $0.000000 |
+| azure, ollama-openai, custom | contract-tested only (no capture: not offered) | - | 0 | $0.000000 |
+| openai-plan (Sign in with ChatGPT) | contract-tested only (fake issuer, fake JWKS, loopback Responses server, prior research's plan capture): the live sign-in is OWED, below | - | 0 | plan usage |
+| openrouter browser sign-in | contract-tested only (fake key exchange); the key it returns is the live-tested openrouter route: the live sign-in is OWED, below | - | 0 | $0.000000 |
+| bedrock | contract-tested only (P5 part 2: AWS's SigV4 test suite, AWS's encoded event-stream messages, fixtures written from AWS's documented shapes, loopback fakes of sso-oidc and the portal); no capture, so not offered: the live checks are OWED, below | - | 0 | $0.000000 |
+| vertex | out of 0.10.0 (owner ruling D16: the express-mode key only once a live run verifies it, and no such key exists; plan 3, 8): no wire, not offered | - | 0 | $0.000000 |
+
+Browser sign-in (plan P4, 4.4 and 4.7), OWED live checks: they need a person at a browser, so no agent
+runs them. Each on a Windows 11 PC or VM, with S.A.K. run once unelevated and once as administrator:
+- **Sign in with ChatGPT** (an account on a plan that allows apps such as S.A.K.). AI Accounts,
+  "OpenAI (ChatGPT plan)", Sign in with ChatGPT: the disclosure shows first and nothing opens before
+  Continue; the browser opens OpenAI's page (unelevated even when S.A.K. is elevated: the browser's
+  process is not elevated in Task Manager's Elevated column), and the page names "S.A.K. Utility"; after
+  sign-in the dialog says "Signed in to ChatGPT (plan usage)" and the vault holds the oauth, registration
+  and host_id records under `openai-plan`; a chat turn on a plan model answers and the status line shows
+  "plan usage"; Sign out, then sign in again: the authorize address carries the saved `oaiapp_...`
+  client id (no agent_name_hint) and no second registration happens; after an hour (or with the token's
+  expiry edited in a plain vault to within a minute) a turn refreshes once and goes on; Sign out revokes
+  (the next refresh with the old token is refused) and deletes the oauth record; unattended: with
+  Unattended on, a plan turn is refused until the consent box is ticked. Record the plan, the models
+  the list offered, and any error code the plan route answered.
+- **OpenRouter** (an OpenRouter account): AI Accounts, OpenRouter, Sign in with browser: the page
+  opens with the S.A.K. Utility key label; after approving, the dialog says the key is saved in the
+  vault and a turn on an OpenRouter model answers; the key appears on openrouter.ai/keys under that
+  label (delete it there afterwards).
+- **The address and Copy**: with no default browser (or the browser launch blocked), the dialog says so
+  plainly and the address with Copy completes the sign-in when pasted into a browser.
+
+Device-code sign-in and Bedrock (plan P5, 3.2, 4.8, D16), OWED live checks: no Azure or AWS credential
+existed, so every P5 proof is a contract test. Each needs the owner's account:
+- **Azure OpenAI by Entra ID**: once the owner has registered S.A.K.'s Entra app (plan 4.8) and put its
+  client id in `ai/azure_entra_client_id`, with an Azure OpenAI resource and a deployment set: AI Accounts,
+  Azure OpenAI, Sign in with a code: the code and https://microsoft.com/devicelogin show with Copy; after
+  approving, a turn on the deployment answers; record which scope Azure accepted
+  (`https://ai.azure.com/.default` is sent; plan 9 item 8); an hour later a turn refreshes once and goes on;
+  Sign out forgets the token.
+- **AWS Bedrock by its API key**: the region set (`setAwsRegion`), a Bedrock API key saved: a plain answer
+  and one tool round trip on the cheapest Converse model that calls tools, streamed (ConverseStream); save
+  the redacted captures under `tests/fixtures/ai_vendors/bedrock/` in place of the documented-shape
+  fixtures, then set the row's `fixture` true; a model id with ':' (an inference profile or a versioned
+  id) is accepted in the path.
+- **AWS Bedrock by IAM Identity Center**: the access portal's start URL, its region, an account and a role
+  allowed `bedrock:InvokeModel` (`setAwsSso`): Sign in with a code: the code and AWS's device address show;
+  after approving, a turn answers signed with the role's credentials (SigV4); the vault holds the bedrock
+  `registration` and `oauth` records and no role credentials; after the role credentials' hour a turn
+  fetches new ones once; Sign out calls Logout (the old access token is refused afterwards) and keeps the
+  registration, and the next sign-in reuses it (no second RegisterClient).
+
+Unattended Full Access, once per session (owner bug U1, plan D17): the headless `sak::ai::UnattendedSession` and its tests are in; the LIVE prompt-count check is OWED until the 0.10.0 chat, its first caller, exists (the old panel is not wired: it is replaced). What the check must show, on a Windows 11 VM with S.A.K. not elevated, in one Unattended session running a workflow of at least three risky non-catastrophic steps with more than five minutes between two of them: exactly 1 danger confirmation, 1 restore-point question, at most 1 UAC prompt (0 with S.A.K. elevated) and 0 per-step approvals; a catastrophic step (a format of a scratch VHD), an encoded command and a desktop-input tool each refused with the tool error and the one-line notice, with 0 prompts and nothing reaching the helper or the MCP pool; leaving Unattended retires the helper, and turning it on again asks both questions again; Assisted asks once per command as before. Record the counts before (0.9.3, a prompt per step) and after.
+
+Automatic compaction (harness H7, plan F1 of `docs/AI_HARNESS_PORT_PLAN.md`): OFF (`kAiAutoCompactionEvaluated` = false) until S.A.K.'s own paired evaluation passes. Manual compaction ships. The OpenAI half passed (run 3, 2026-12-01, testpc2, gpt-5.4-mini: every floor held, the automatic arm compacted on every long-context task, recalled every fact from before compaction and used 25% fewer long-context input tokens). Runs 1 and 2 failed for causes outside compaction, both fixed: a QtTest watchdog and one spend ledger for a whole pair. The Gemini half waits for billing on the Gemini test key (free-tier quota and 503s; S.A.K.'s Gemini requests were checked correct). Numbers in F1.
+
+L4 integration item, W-D9 (owned by L4; coordinator ruling 2026-11-23): `src/ai/ai_browser_launch.cpp`:144, P4's `openDirect` (the unelevated path of `openSignInPage`), calls `ShellExecuteW` with a null lpDirectory, so the browser it starts inherits S.A.K.'s working directory of the moment; the post-merge sweep's asserting gate (`scripts/check_child_working_directory.ps1`, on the integration line) fails on it, and the file is not on the integration line, so the sweep never saw it. OPEN until the merge with the integration line (this branch has no `app_paths::childWorkingDirectory()`): pass `app_paths::childWorkingDirectory()` as lpDirectory in the unelevated path (not the session's temporary folder), keep the browser never elevated (the elevated path goes through the desktop shell or not at all, as now), and add a test like `test_linux_iso_downloader`'s `aria2cStartsInTheDownloadFolderNotOurs` (this process's working directory moved first; a stand-in reports where it started), drilled. Done when the gate passes on the merged tree. DONE on the integration line (2026-11-24, lane INT): `openDirect` goes through the W-D9 helper `sak::openWebUrlInShell` (ShellExecuteExW on its own STA thread with lpDirectory = `app_paths::childWorkingDirectory()`, http and https only), so the file has no ShellExecuteW of its own; `test_ai_browser_launch` `theDirectStepOpensInTheChildWorkingDirectory` runs the real direct step against the process fault injector (no browser opens) and checks the address and the working directory the shell would get.
 
 ### Site-claims audit fixes (2026-11-01)
 
@@ -873,10 +2015,13 @@ fix round S's proof under `E:\SAK-Utility-Test-Scratch\fixround-s\`). Each line 
   its first-run card hid the Library). Not feasible there: a UUP conversion end to end (a 4-5 GB download and an
   hour's conversion on the throttling Mac) and a Windows USB (the Mac passes no USB device to the VM; proven on testpc1
   and a Hyper-V Gen 2 boot).
-- DONE 2026-11-15: the repeat of check A on the signed release bytes, on v0.9.3-rc.3's signed package in the VM
-  (`E:\SAK-Utility-Test-Scratch\rc3-checkA\`): Mark of the Web with no SmartScreen prompt, Defender clean, the UAC
-  prompt naming "S.A.K. Utility - Elevated Helper" from the verified publisher, the helper's Check Disk, each program's
-  Properties details and a cold start; then again on v0.9.3 as published (`E:\SAK-Utility-Test-Scratch\v093-smartscreen\`).
+- DONE 2026-11-15: check A repeated on signed release bytes. On v0.9.3-rc.3's signed zip, built from the
+  release commit f2c45ff9 (`E:\SAK-Utility-Test-Scratch\rc3-checkA\`): a Defender scan with no detection, the
+  first start from a download with the Mark of the Web, the smoke as a standard user and elevated, the programs'
+  Properties and the helper's UAC prompt; then the published v0.9.3 zip itself, downloaded from GitHub in Edge on
+  the VM, checked against SHA256SUMS, extracted and started with no SmartScreen page
+  (`E:\SAK-Utility-Test-Scratch\v093-smartscreen\`). The plan it followed:
+  `E:\SAK-Utility-Test-Scratch\vm-smoke\REPEAT_A_ON_SIGNED_BYTES.md`.
 - DESIGN DECISION: the flasher ejects the stick after each flash ("Unmount drives on completion", on by default), so
   a second flash onto the same stick needs it replugged. That is what the setting promises.
 
@@ -2589,7 +3734,7 @@ package it came from: 35 shots of only the screens this round changed, in both t
 pictures, each looked at; 44 on package r10a (d8a44a0f, SHA-256 1E4F53D9...4BDE) and 26 retaken on r10b (823baafb,
 SHA-256 6E4306D6...6D8E) for the screens its commit changed. testpc2 took 64 of them; the VM took only the six
 account-listing backup wizard pages (Select Users, Installed Applications, App Data) and is back at its pre-round8
-snapshot, powered off. Z1's proofs are on testpc2's disposable Samsung Flash Drive (serial AA00000000000489, pinned
+snapshot, powered off. Z1's proofs are on testpc2's disposable Samsung Flash Drive (256 GB; pinned
 by model, serial, size and bus before every write): flasher_progress (a 2 GB image mid-write, red Cancel, no Back,
 the status bar at 6-9%), flasher_cancelled ("Flash cancelled" and "Writing had started, so the target drive is not
 usable as it is...") and flasher_windows_usb_wait (Cancel during "Waiting for Windows to recognize the new
@@ -3426,9 +4571,10 @@ From the security audit of a brief forwarded by the owner, who ruled that signin
   binaries' signatures and every SHA256SUMS line, then creates the release. The repository does not attest, so
   neither does this. A tag that disagrees with VERSION is refused before anything is built.
 - The `release` environment exists and admits `v*` tags only. AZURE_CLIENT_ID and AZURE_TENANT_ID stay repository
-  secrets (they are IDs, and secrets cannot be read to copy them). AZURE_CLIENT_SECRET was no longer referenced; once
-  OIDC had signed v0.9.3-rc.3 and v0.9.3 it was deleted on the owner's word (2026-11-15), together with the signing
-  app's client secret, so that app holds no secret and no certificate. Azure must hold a federated credential for
+  secrets (they are IDs, and secrets cannot be read to copy them). AZURE_CLIENT_SECRET is no longer referenced; OIDC signed
+  v0.9.3, and on 2026-11-15, with the owner's OK, the secret was deleted from both places it lived: the GitHub
+  repository secret and the client secret of the Azure signing app. The app now signs in by its federated
+  credential alone. Azure must hold a federated credential for
   `repo:RandyNorthrup/S.A.K.-Utility:environment:release` on the signing app registration; nothing here can see it.
 - A pre-release tag (one with a hyphen, such as `v0.9.3-rc.1`) runs build, sign and verify and stops before
   publish: that is the dry run of signing now that the environment refuses a manual run from a branch. A manual
@@ -3906,6 +5052,508 @@ warnings (the code digest changes, as expected); cert-tooling 8 of 8; `test_part
 operation-proof guard included; the T2 labels, 333 of 333; `-PlanOnly`; every ci.yml static gate, 19 of 19; the
 hooks on the merge commit. Drills for the two T2 fixes, red then green: `ops-driver-silentlycontinue`,
 `runner-stops-proof-rows-too`.
+
+### v0.9.4 lane L6, phase A: the quality ratchets and where the burn-down starts (2026-11-16)
+
+The owner wants the whole quality backlog done for v0.9.4 (`clang-tidy`, naming, coverage, mutation),
+which the 2026-10-24 ruling had left out of the release bar. Seven lanes were editing product code,
+so phase A builds and measures only: no product source changed. Phase B, the burn-down, starts when
+the coordinator says the other lanes have merged; its plan is `docs/QUALITY_BURNDOWN.md`. Every
+measurement below ran on testpc2 against main f2c45ff9 (v0.9.3), LLVM 23.1.3, at BelowNormal priority
+beside the other lanes.
+
+**clang-tidy ratchet (`scripts/clang_tidy_ratchet.py`, baseline `scripts/clang_tidy_baseline.txt`).**
+Every finding of the root `.clang-tidy`, core and naming included, is held by file, check and
+identity (the check, the message and the whitespace-collapsed text of the flagged line, so a finding
+keeps its identity when code above it moves; since 2026-11-18 the message is made checkout-neutral
+first, identity version 2, because clang names a lambda or an unnamed struct by its absolute path,
+line and column, which made 49 rows of a baseline written on a test PC new and stale in any other
+checkout and with any edit above them). A finding the baseline does not hold fails even when
+a fixed one leaves the total equal; a baselined one that no longer fires fails until the same change
+lowers the baseline (`--update-baseline`, which refuses while any finding is new). The check also
+compares the baseline with the one it replaced (`scripts/ratchet_history.py`: the push's base in
+T2, otherwise the version before its last change), so a hand edit that raises it fails. The run must
+be healthy (no compiler error, every selected translation unit completed) or nothing is compared.
+T2 (`ci.yml` `tidy-changed`) analyzes the translation units a push changes, a changed header through
+one translation unit that includes it, and skips the toolchain when no C or C++ file and nothing the
+ratchet reads changed; T4 (`nightly.yml` `tidy-ratchet`) analyzes all of them and uploads the finding
+inventory. The manual hook `clang-tidy-ratchet` is the local twin. It is not a commit hook: it
+compiles every file it analyzes, and this PC runs no clang-tidy (owner, 2026-11-14).
+- Found and fixed on the way: the root `HeaderFilterRegex` never matched a first-party header on
+  Windows (clang names one `<root>\include\sak/x.h`), so no header finding had ever been reported; on
+  one translation unit, 88 findings with the old filter and 115 with the fixed one. The naming gate
+  keeps its translation-unit scope. `run_clang_tidy.ps1 -GeneratedInputsOnly` runs each product
+  target's moc step and builds `sak_script_types` instead of building `sak_utility_autogen`, which
+  under Ninja compiled every library it links with fourteen compilers on testpc2.
+- **Measured (testpc2, main f2c45ff9, LLVM 23.1.3, 330 translation units, no compiler error, about
+  two hours at BelowNormal beside the other lanes): 20,660 findings in 675 files** (15,533 in 297
+  source files, 5,127 in 378 headers), 108 checks: readability 12,632, cppcoreguidelines 2,921,
+  modernize 2,131, misc 1,181, bugprone 635, performance 618, portability 371, google 159,
+  clang-analyzer 8, cert 4. Largest checks: `readability-identifier-naming` 8,469,
+  `readability-trailing-comma` 2,797, `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access`
+  2,293, `modernize-use-designated-initializers` 1,327, `readability-redundant-lambda-parameter-list`
+  806, `misc-const-correctness` 755, `portability-avoid-pragma-once` 371, `bugprone-signed-bitwise`
+  328. The 2026-08-30 count (5,624) ran under core's naming override and saw no header; on those
+  terms today's count is 10,241, most of the growth from checks LLVM 23 added or widened.
+- **Naming: 8,469** = core sources 5,292 + headers 3,177 (116 files) + non-core sources 0. PANEL-6
+  (`include/sak/ai_assistant_panel.h`) is 116 of them.
+- Drills on testpc2, each alone in `src/core/recycle_bin.cpp`, every planted byte restored and its
+  SHA-256 checked, the clean tree green before and after: a new finding planted (red: two new
+  findings); the flagged C array renamed so its finding no longer matches its row while the same
+  check fires once on the new text, total equal (red: one new, one still baselined); the plant
+  committed on a scratch commit and judged against `HEAD~1` the way T2 judges a push (red); a row
+  written into a committed baseline by hand (red: "accepts findings the baseline it replaced did
+  not"). Unit suites: `test_clang_tidy_ratchet` (29), `test_ratchet_history` (4).
+
+**Coverage ledger (G14; `scripts/coverage_ledger.py`, ledger `scripts/coverage_baseline.json`).**
+Line AND branch coverage of every native product suite, from a clang-cl source-based coverage tree
+(`scripts/build_coverage_tree.ps1`; MSVC emits no coverage mapping), folded per file into 15
+subsystems (`scripts/coverage_subsystems.json`), each with a line and a branch floor. No
+subsystem's rate may fall by more than the measured tolerance; a file the ledger does not list is
+new code and must meet its subsystem's floor; `update` only raises; the history check refuses a
+lowered rate or a raised tolerance. T4: the nightly's coverage job builds the tree, runs the
+suites as a standard user and runs the ledger (manual hook `coverage-ledger` after a local
+coverage build). The full measurement, the reasons for every exclusion and the limits are in
+docs/COVERAGE_BASELINE.md.
+- **Measured (testpc2, main f2c45ff9, 261 tests, all passing, binaries proven fresh): 45.0% of
+  lines (103,075 / 228,931), 35.9% of branches (26,215 / 72,973)**, 13 subsystems measured:
+  ai 74.59 / 63.40, browser-and-desktop-mcp 68.40 / 52.90, email 66.94 / 57.86, network 62.18 /
+  55.69, threading 61.15 / 57.00, cleanup-and-uninstall 57.41 / 52.19, actions 56.66 / 50.69,
+  core-other 53.69 / 47.21, elevation-and-process-containment 52.32 / 42.91,
+  downloads-and-media 45.24 / 38.50, gui 41.45 / 23.23, apple-filesystems 18.35 / 13.41,
+  partition-safety 17.17 / 12.93 (line % / branch %). `src/tools/` and `src/main.cpp` are in no
+  test executable and are not measured. Tolerance 0.5 points (2.0 for
+  elevation-and-process-containment), from two pairs of identical runs.
+- Found and fixed on the way, in `scripts/run_branch_coverage.ps1`: profiles were lost to
+  process-ID reuse (`sak-%p.profraw`; identical runs 7.3 points apart; now `sak-%p-%m`), the
+  missed-branch step overflowed the 16M-character capture limit (now `llvm-cov show
+  -output-dir`), and a second `ctest.exe` on PATH under the developer environment stopped the
+  run (now the first in PATH order). 20 test targets clang-cl refuses to compile and 11 tests
+  that cannot run under coverage on a loaded PC are excluded with their reasons; fixing them is
+  phase B.
+
+**Mutation sweep (G18; `scripts/mutation_sweep.py`, baseline `scripts/mutation_sweep_baseline.json`).**
+The sweep generates mutants from operator rules (ROR relational, LCR logical connector, UOI
+negation removal, COND condition negated, BOOL literal flipped, AOR arithmetic, SDL statement
+deleted) over each subsystem's files, samples them by identity hash where a subsystem is large,
+and runs them through the existing harness (`run_mutation_test.py --sweep-report`): baseline build
+and test first, then each mutant built and tested, the source restored byte for byte. No
+established C++ mutation tool runs on this MSVC/Windows product (Mull and Dextool need a
+clang-built Linux or macOS toolchain), so the generator is ours and the harness's safety rules
+(snapshot, marker, recovery, owned processes) are unchanged. A mutant that does not compile is
+STILLBORN and leaves the score: it is never counted as killed (score = killed / (killed +
+survived)). After a build that exits 0, every target executable must be newer than the mutant or
+the run stops: an older one is the unmutated program and would read as a survivor. Measured on
+testpc2 (RelWithDebInfo; main f2c45ff9):
+
+| Subsystem | Score | Killed | Survived | Did not compile | Run of generated |
+|---|---:|---:|---:|---:|---:|
+| command-guard (`src/ai/ai_command_guard.cpp`) | 79.7% | 47 | 12 | 6 | 65 of 65 |
+| cleanup-guard (`include/sak/leftover_cleanup_guard.h`) | 91.7% | 33 | 3 | 4 | 40 of 69 |
+| redaction (`src/ai/ai_secret_redaction.cpp`) | 82.4% | 28 | 6 | 6 | 40 of 98 |
+| credential-store (`src/ai/ai_credential_store.cpp`) | 72.4% | 21 | 8 | 1 | 30 of 119 |
+| partition-safety (`src/core/partition_safety_validator.cpp`) | 96.3% | 26 | 1 | 3 | 30 of 750 |
+
+- **Survivors** (each is a test gap, listed by id in `scripts/mutation_sweep_baseline.json`):
+  command-guard's 12 are all in the quote, escape and clause scanner (lines 86 to 156: the
+  backtick/caret escape in single quotes, the doubled-quote check at a command's last character,
+  `current->append` deleted, `&` call-operator clauses). redaction: the Slack, Stripe, GitHub
+  fine-grained and Google key patterns can each be deleted (four `result.replace` lines, 42 to
+  60) and the quoted-value and start-of-text bounds can move by one. credential-store: every
+  `>` size limit can become `>=` (lines 119, 415, 449), the DPAPI output-size check's `||` can
+  become `&&`, `SecureZeroMemory` and `LocalFree` can be deleted, the `pbData != nullptr`
+  check inverted, and a failed `QFile::remove` reported as success. cleanup-guard: the
+  path-length and scheduled-task-name limits (`>` to `>=`) and the either-name wildcard check
+  (`||` to `&&`).
+- **partition-safety, measured 2026-11-17 after the layout fix.** `test_partition_manager_core`
+  needs the tools bundle and `sak_script_types.dll` beside its executable, which only the Release
+  layout provided, and Release is no answer (/GL and /LTCG made one mutant's relink take 15
+  minutes). b85ecc78 puts RelWithDebInfo tests beside their program too; the sweep then ran on
+  testpc2 (W:\l6\mut2, RelWithDebInfo, unmutated baseline green first, every mutant's executable
+  proven newer than the mutant): 26 killed, 3 did not compile, 1 survived of the 30-mutant sample.
+  The survivor, `ror-056b3a45a43f`, is an equivalent program: `movePartitionExceedsDisk`'s
+  `start > disk.size_bytes` to `>=` (line 1631) differs only at `start == disk.size_bytes`, where
+  the original's last clause is `size > 0`, true because `size == 0` already returned true.
+- **leftover_cleanup_item_guard.h is not swept and has no direct test.** It was first configured
+  with cleanup-guard, but `test_leftover_cleanup_guard` never compiles it: all six of its decided
+  mutants "survived" on an unchanged executable, and the seventh, re-run after the freshness
+  proof existed, stopped the run ("older than the mutant"). Nothing tests `cleanupItemRefusal`
+  except a source-text check in `test_advanced_uninstall_controller`. Phase B writes the test,
+  then adds the header back.
+- **Verdicts re-decided.** A retroactive audit of every mutant build log (each must show the
+  mutated unit compiled and the executable linked) found, besides the item-guard mutants above,
+  one redaction mutant (`sdl-04becaa8490f`) recorded STILLBORN from a build that was killed
+  (exit -1, no compiler error); re-run, it was KILLED.
+
+**Drills.** Every gate was seen to fail on testpc2, each drill alone, its planted bytes restored and
+checked by SHA-256, the clean state green before and after. A drill whose build failed would
+count as not run; none did. clang-tidy ratchet: the four above; the naming gate's new header
+skip removed, its test fails. Mutation harness (2026-11-16): each new guard reverted alone (a
+denied query of a job-verified PID, STILLBORN for a mutant that does not compile, a crash under a
+mutant as KILLED, the per-mutant sweep report) and its test fails. Coverage ledger: the same fresh
+tree measured without `test_ai_orchestrator` fails ("ai: lines fell from 74.59% to 71.77%",
+exit 1) while a second identical run passes. Mutation sweep gate: in command-guard, a QSKIP at
+the top of `AiCommandGuardTests::binaryReadCheckIsClauseAndQuoteScoped` (the one test that kills
+`sdl-dbb3fce7f2e3`) and that verdict forgotten: the mutant survives and the sweep fails ("new
+surviving mutant sdl-dbb3fce7f2e3", "score fell from 79.66% to 77.97%", exit 1); the test
+restored byte for byte: killed, 79.7%, exit 0. The first attempt at that drill proved nothing:
+the sweep folded its stale part report back in on `--resume` and the forgotten mutant never ran,
+so the part report is now deleted once merged. New tool contracts were each seen red against
+the tool without the change before green: part-report cleanup and re-run of a forgotten verdict
+(`test_mutation_sweep`), `--max-mutants` batches, per-subsystem tolerance and its history check
+(`test_coverage_ledger`), the freshness proof (the call removed from the harness: the wiring
+test fails), two `ctest.exe` on PATH (`test_coverage_runners.ps1`). Freshness, after the
+coordinator's false-green notice: every mutant build log of the four finished sweeps was audited
+(the mutated unit compiled and the executable linked); the two verdicts it could not prove were
+re-decided (a redaction STILLBORN from a killed build: KILLED; an item-guard "survivor": never
+compiled into its test, which removed that header from the sweep). Unit suites on testpc2:
+`test_clang_tidy_ratchet` 29, `test_ratchet_history` 4, `test_coverage_ledger` 18,
+`test_mutation_sweep` 21, `test_mutation_runner` 96, `test_clang_tidy_naming_gate` 18,
+`test_coverage_runners.ps1` under pwsh 7 and Windows PowerShell 5.1.
+
+**Proposed to the owner, not done.** (1) Retire `scripts/clang_tidy_naming_gate.ps1` and its core
+clean-file manifest: the ratchet holds the same thing (a non-core file has no naming row, a clean core
+file has none) and more. (2) Retire `scripts/run_coverage.ps1` (OpenCppCoverage, MSVC, line only, a
+curated test set) and its manual hook, superseded by the ledger. (3) No commit-stage clang-tidy hook:
+it would compile each changed file on the committing PC, minutes for a widely included header, past
+T1's 60 s, and the workstation runs no clang-tidy by the owner's rule; T2 is the earliest automatic
+tier. (4) A T1 check that a staged baseline only goes down would be cheap but its only subject is a
+ledger; the ratchets already compare each baseline with the one it replaced in T2 and T4.
+Outcome (2026-11-17, approved): (1) done in 29ec0a86, (2) in aeb0377d; (3) and (4) stay not done.
+
+### v0.9.4 lane L6, phase B: the burn-down on L6-only files (2026-11-17)
+
+Phase B began before the other lanes merge, on files no other lane worktree has changed since
+f2c45ff9 (re-mapped before each step; 463 such files with findings, 8,137 findings, at 20:15).
+The plan, the decisions and the procedure are in `docs/QUALITY_BURNDOWN.md`, "Phase B so far".
+
+- **Done:** clang-tidy batch 1 (a19b94c3, eleven files, baseline 20,660 to 20,649) and batch 2
+  (9740a549, fifteen files, to 20,619), each built on testpc2 (RelWithDebInfo, sak_script_types
+  alone first, every build exit 0, every test executable newer than the build start) with its
+  tests run in the scheduled-task context (standard-user token). The layout fix b85ecc78
+  (RelWithDebInfo tests beside their program; coordinator-approved) made the partition-safety
+  sweep run: 96.3%, one survivor, a proven equivalent (4e3e55e1; table above). The coverage ledger
+  now requires every recorded suite to run and pass (86c34985), and the mutation harness checks the
+  executable the build places (06632286).
+- **Decisions:** the owner put `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access`,
+  `performance-enum-size` and `bugprone-throwing-static-initialization` after v0.9.4 (not fixed,
+  not suppressed; the ratchet holds them). Naming and `modernize-use-nodiscard` go after the lanes
+  merge. `portability-avoid-pragma-once` is off (coordinator decision, 2026-11-17; efbde365
+  re-baselined from a full run, 20,619 to 20,248, exactly its 371 rows).
+  `google-runtime-int`: non-Windows-signature sites fixed, Windows-signature sites given inline
+  tool-limit suppressions with their reasons.
+- **Waves A and B** (approved): clang-tidy's own fix-its over the L6-only translation units,
+  exported and filtered (L6-only files only; no edit on a line carrying a finding the wave does not
+  remove; in B, no signature change in a header another lane's file includes), then one build,
+  the tests and a full ratchet run that lowers the baseline.
+- **Test-PC limits met:** a full clang-tidy run at `-j 2` takes about two hours on testpc2, the
+  most a lane may hold a build slot, so full runs go in chunks, each in its own slot, merged with
+  the ratchet's own health check and baseline logic.
+
+### Lane L8: hardware certification breadth for v0.9.4 (2026-11-16)
+
+The owner's answers (2026-11-16): there is no internal SATA drive; testpc1 may become any rig, unattended,
+without reinstalling its own Windows. So L8 widens what the certification evidence covers without a new
+drive, and says exactly how.
+
+- **Supplementary rows, not a new level.** The certification matrix gains a third group,
+  `supplementary_gates`, written by `scripts/generate_partition_manager_matrix.py` like the rest. Each
+  supplementary row copies a level-bearing row's steps and checks and runs that row's body; only what it may
+  run on is narrower. The claim level stays computed from `vhd_scenarios` and `external_gates` alone, exactly
+  as before: a Windows 10 guest or an emulated SATA bus is breadth of rig and bus, not a stronger statement
+  about hardware, so neither may raise or hold back the level. An accepted supplementary row adds only its own
+  generated sentence to what the site may say; a missing or rejected one adds nothing. The integrity check
+  holds every supplementary row to a `win10.` or `sata.` copy of an existing row, never a physical claim, and
+  never accepting a real device.
+- **`win10.*`** (20 rows): 11 of the 12 VHD rows, the 5 data rows and the 4 boot rows, in a Windows 10 Enterprise
+  22H2 evaluation guest (build 19045) built unattended in Hyper-V on testpc1. A row's report must say the
+  guest ran build 19045. Clear-disk-wipe has no Windows 10 copy: Hyper-V presents every rig disk, a fixed
+  VHDX too, as thin-provisioned on its virtual SCSI bus, and the app rightly refuses Wipe Disk's full format
+  there ("Not added to the queue: Wipe Disk needs a full format...", trial 2026-11-16). USB has none either:
+  Hyper-V has no virtual USB storage.
+  On testpc1, whose C: is also the owner's Windows, every Hyper-V disk creation, clone, merge, guest job and
+  rows step refuses to leave under 10 GB free (counting what the dynamic rig disks may still grow by), and the
+  BIOS fixture's system-disk copy is a differencing disk on a frozen rig checkpoint, removed with the copy
+  (owner, 2026-11-16).
+- **NVMe Sanitize rows (2026-11-17, owner: supplementary).** `sanitize.refused-mounted` and `sanitize.block-erase`
+  in a `sanitize-device` group right after `ssd-device` on the physical PC, on L1's Sanitize Disk (lane2
+  923afae1). The live row checks the claim files and refuses a drive with a mounted volume rather than remove
+  one; the drive's own Sanitize Status log page is read independently. Crypto Erase is not tested: the pinned
+  drive offers Block Erase only.
+- **Evidence privacy (2026-11-17).** The coordinator found testpc2's NVMe drive's Get-Disk UniqueId raw in
+  three published rows (`external.hardware-wipe`, `external.ssd-retrim`, `external.ssd-secure-erase`, in
+  `*.client.json`). The step client now hashes every disk unique id, serial, device path and volume GUID it
+  records, and scrubs any copy of one from free text before writing a report; selection refuses a row that
+  holds a pinned drive's UniqueId or serial, read live by the final run and held in memory. The three rows
+  are replaced by the final recertification; evidence/ is not hand-edited and history is not rewritten.
+- **`sata.*`** (7 rows): the SSD and data device rows on a VDI behind VirtualBox's Intel AHCI controller in the
+  macOS rig's Windows 11 VM, a new evidence class `emulated_sata` that requires Windows to report bus SATA and
+  model VBOX HARDDISK. It is emulated, not a drive. The words say so, and "Internal SATA drives were not
+  tested" stays in every combination (`scripts/test_partition_manager_supplementary_wording.ps1`).
+- **NVMe Sanitize.** The pinned Samsung MZVL2512HCJQ (testpc2 disk 0) reports Sanitize Block Erase supported
+  (SANICAP 0x2), Crypto Erase and Overwrite not; Format NVM's secure erase is per namespace and has no
+  cryptographic erase (FNA 0x00). Lane L1 adds the operation (IOCTL_STORAGE_REINITIALIZE_MEDIA, block erase).
+  Its live row runs only inside the final certification, after the copy-back, when W: (a partition of that
+  drive, holding every lane's build tree) is gone, and before the device chain remakes W:.
+- **The Mac had no room** for a second VM: 141 GiB free of 932 (15.1%), and the floor is 15%. The Windows 10
+  rig is therefore Hyper-V on testpc1, with dynamic VHDX and each boot group's throwaway disks deleted after it.
+- The About and README sentences change only with the final recertification's evidence commit, as for 0.9.3.
+
+### v0.9.4 Advanced Uninstall: precise footprints, shared items kept, every change journaled (lane L10, 2026-11-16 to 17)
+
+Owner, 2026-11-16: make Advanced Uninstall precise and safe, from WinAppMigrator's logic (MIT, same owner,
+re-implemented in C++, credited in `THIRD_PARTY_LICENSES.md`). Where WinAppMigrator widens to more evidence when
+the narrow kind is missing, S.A.K. refuses or stays narrow, since what it finds can be deleted.
+
+Done (`v094-l10-uninstall`: a5ac014e Chocolatey and the panel, 08cc3ba1 Advanced Uninstall, 3dbc314e other accounts,
+offline Windows and a complete snapshot, c25ac758 and 8e767c8a shortcuts and reparse points):
+
+1. **Shared items are kept** (`leftover_cleanup_guard.h`, `leftover_shared_item_guard.{h,cpp}`). By name:
+   WinAppMigrator's SHARED_FOLDER_NAMES, NEVER_OFFERED and its prefixes, what is below `Microsoft`, `dotnet` and
+   the rest, the shared folders in `Common Files`, and SHARED_REGISTRY_KEYS, plus a file type's key and a class's
+   `shell`/`shellex` containers (a program's own verb or handler stays deletable; a Start Menu's own folders are
+   kept, the program folders in them are not). By record: a file Windows Installer's component database lists for
+   another product (every account's components, permanent components included), a folder holding one, a SharedDLLs
+   count above 1 (exactly 1 is flagged Risky and unselected), a folder inside or holding another installed program's
+   folder (HKLM in both views, HKCU, and every loaded HKU hive), a registry key another product's components are keyed
+   on. Fail closed: when any of those records cannot be read, files, folders and keys are kept. The scanner marks kept
+   items report-only with the reason; CleanupWorker reads the evidence once per run and refuses them again, so the GUI
+   and `software.clean_leftovers` both get it. CleanupWorker's own per-type screen is now the shared
+   `cleanupItemRefusal` (it was a copy).
+2. **The installer's own record, captured before the uninstaller runs** (`install_record_parsers.{h,cpp}`,
+   `install_footprint.{h,cpp}`): Windows Installer components for the ONE account the program is installed for
+   (refused, not widened, when that account has no record of it), a Burn bundle's packages by their dependency keys
+   (chained runtimes left out), an Inno Setup `unins###.dat` (framed parse; an unrecognized or malformed log is
+   refused, never scanned for path text), an NSIS AdvUninstLog `uninstall.log` when the uninstaller is NSIS's (any
+   line that is not a plain absolute local path refuses the log), App Paths entries whose program is in the
+   footprint, and the folders the files reduce to (`minimalInstallRoots`). A machine-wide program's log is used only
+   where only administrators can change it; a per-user program's footprint is held to its own profile and HKCU.
+   UninstallWorker captures it before the native uninstaller (Standard and Forced modes); what of it is still there
+   becomes leftovers the installer itself named, and every one goes through item 1.
+3. **What ties a program into Windows, by what it points at** (`windows_integration_scan.{h,cpp}`): services and
+   drivers by ImagePath (and a hosted service's ServiceDll), scheduled tasks from the task XML files, COM classes
+   (both views; a class with any server not the program's is not its), their ProgIDs, AppIDs no other class names,
+   type libraries, URL protocols and file classes by what they open, verbs on `*`, `Directory`, `Folder` and `Drive`,
+   shell extension handlers, approved and icon-overlay entries, firewall rules by program, fonts registered from the
+   program's folder, ODBC drivers and data sources, Run values, and the all-users Startup, Start Menu and Public
+   Desktop shortcuts by their parsed `.lnk` target. The program's folders are the footprint's and its proven install
+   folder; when none is known, the old name matches for services, tasks, firewall rules and Run values still show but
+   are report-only. A read the scan cannot make marks it incomplete, and the uninstall report now names each phase
+   that could not be read completely (it said only "one or more phases" before, which the first live run could not
+   act on).
+4. **Recorded before every change, with an undo safe to run again** (`uninstall_change_journal.{h,cpp}`): a registry
+   key tree is exported whole (every value's type and bytes) before RegDeleteTree, a value before it is deleted, a
+   service's definition and key, a task's XML, every firewall rule definition the narrowed netsh delete removes, and
+   what each file or folder was. What cannot be recorded is left in place. The journal is
+   `data\uninstall-journal\run-<random>\journal.json` (admin, SYSTEM and the running account only), written through
+   `sak::no_follow`. `software.undo_leftover_cleanup` (journal id from the clean result) writes back missing keys and
+   values, re-creates a missing service (not one that ran as an account whose password it would need) and task, and
+   writes firewall rule definitions back (Windows Firewall reads them when it next starts); running it again changes
+   nothing. The headless `software.uninstall_program` now makes a restore point the way the GUI path does (or reuses
+   one from the last 24 hours) and refuses when it cannot.
+5. **Verified after removal**: `software.clean_leftovers` re-checks every footprint captured this session that names a
+   cleaned item and reports what the installer recorded that is still present (`footprint_verification`).
+6. **Every account's data** (`user_accounts.{h,cpp}`): the signed-in person is explorer.exe's owner in this session,
+   not the elevated account; programs installed for other accounts are listed from `HKEY_USERS\<SID>` (source "Win32
+   (another account)"), read from the hive Windows has loaded or, for an account nobody is signed in to, through a
+   lease (item 7); their footprint reads that hive and profile, and the person's AppData is scanned when S.A.K. runs
+   as another administrator. What of another account's may be deleted is item 7.
+
+Tests (fakes for the registry, file system and Installer, `tests/support/fake_system_records.h`):
+`test_leftover_shared_item_guard`, `test_install_record_parsers` (WinAppMigrator's Inno and install-root cases
+ported, plus malformed logs that must refuse), `test_install_footprint`, `test_windows_integration_scan`,
+`test_uninstall_change_journal`, `test_user_accounts`, and new cases in `test_leftover_cleanup_guard`,
+`test_cleanup_worker` and `test_leftover_scanner`. Gate on testpc2 (2026-11-17, the final tree): build exit
+0 (`sak_script_types` first), the 25 suites the change reaches 25 of 25 passed, each program shown newer than the
+build's start or than every input it has; 39 drills, one per rule (every shared-item rule, the Inno and NSIS
+refusals, the account and profile bounds, the COM server rule, the journal's keep-what-is-there, the Chocolatey
+shim, shipped-bundle, tools and own-package rules, the panel's buttons, the read-gap reporting): each mutation
+built, its named test failed, 39 of 39 red, none invalid, each drilled file put back to its exact text.
+Gate for the owner rulings, the snapshot and the shortcut fixes (testpc2, 2026-11-17, round 9, the tree checked
+byte for byte against the workstation's before building): build exit 0 (`sak_script_types` first), the 29 suites
+the change reaches 29 of 29 passed, 29 of 31 programs built in this round and the other two (`test_program_integrity`,
+`test_hardware_guard`) built in round 8 from inputs unchanged since; 26 more drills (D40-D65: the snapshot's link,
+last-level, gap and phase rules; the lease shape, sweep and SID mapping; NTFS only, the copies deleted, the running
+Windows refused; another account's confirmation, HKCU rules, uninstaller and headless refusal; unloaded hives; the
+hive-load guard; the shortcut walk, leaf, "already gone", size, listing and read cap; the reparse screen and its
+narrowing to two tags), each built and red; three that a round's build or a failing test made worthless (D57, D58,
+D61) and one whose mutated build failed (D60) were run again until valid. 65 drills in all, 65 red.
+
+**FIXED, major (blocked Advanced Uninstall): a `choco install` locked the technician out of every
+elevation.** Found by L5's live run on the v0.9.3 release bytes (2026-11-16): Application Management's
+`choco install 7zip` ran the bundled choco.exe with `ChocolateyInstall` set to `tools\chocolatey`, so its
+shims (`bin\7z.exe`, `bin\7zG.exe`, unsigned) and the package went in among S.A.K.'s program files, and the
+program-file check (program_integrity.h) refused every elevated start from then on, Advanced Uninstall
+included. Now (`chocolatey_layout.{h,cpp}`): Chocolatey's install root is `data\chocolatey`, which the check
+does not cover and from which no S.A.K. process loads anything; `tools\chocolatey` stays the bundled,
+verified copy, and choco.exe is still started only by its full path after its signature check. What choco.exe
+and a package's install script run from the install root (the helper scripts; shimgen, 7z and checksum in
+`tools\`) is copied from the bundle before every run (bytes compared); the configuration and Chocolatey's own
+package (`lib\chocolatey`, which other packages name as a dependency) only the first time. A copy that already
+has Chocolatey's state in `tools\chocolatey` has it moved to `data\chocolatey` at startup, before any check:
+what is inside its state folders (lib but its own package, lib-bkp, lib-bad, .chocolatey, extensions, .cache,
+logs) and the bin shims of programs a package holds or asks for by name (`Install-BinFile` in its install
+script: 7zip.install's `7z.exe` lives in Program Files, so only its script names it). A bundle as shipped (its
+`lib\chocolatey`, `redirects\`, empty `.chocolatey` and `logs`) is left untouched. Anything else (a planted
+.exe or .dll beside choco.exe) is not moved, so the check still refuses it and names it; what cannot be moved
+(the same package already in both places) is reported with the exact folders to move by hand.
+`test_chocolatey_layout`. The live runs below found three of these rules: the first build would have moved the
+shipped bundle on a fresh copy's first start, left shimgen and 7z out of the install root, and kept
+7zip.install's shims (L5's exact case) where the check refuses them.
+
+**ADDED: Application Management can uninstall a Chocolatey package.** Also from L5's run: only the AI
+assistant called `uninstallPackage`. The panel's "Uninstall Selected" button (beside "Add Selected to Queue")
+acts on the selected search result, behind the same elevation gate and a confirmation, on a worker thread
+(`ChocolateyUninstallWorker`) through the same `ChocolateyManager::uninstallPackage` the assistant's action
+uses; like every package control it is off while any package operation runs, and when one ends the
+selection's buttons follow the selection again (they stayed off until it changed, the live run found, for "Add
+Selected to Queue" too). `test_app_installation_panel::uninstallSelectedFollowsTheSelectionAndAnyRunningOperation`.
+Live proof (2026-11-17, the staged portable package of the final build, on a throwaway Windows 11 Pro 25H2
+Hyper-V VM on testpc1, checkpoint `clean-os`; every step driven through the real window by UI Automation, the
+app started elevated each time the way a technician starts it, `--startup-smoke-test` as the elevation probe):
+elevated start, exit 0; Application Management searched `jq`, queued it and installed it (`jq` and its shim
+`jq.exe` in `data\chocolatey`, nothing new under `tools\chocolatey`); elevated start, exit 0; "Uninstall
+Selected" on the `jq` row, confirmed, uninstalled (lib and shim gone), the buttons back afterwards; elevated
+start, exit 0. Then `7zip.install` through the panel (its installer ran; shims `7z.exe` and `7zG.exe` and two
+dependency extensions in `data\chocolatey`); elevated start, exit 0; Advanced Uninstall of the 7-Zip 26.06 it
+installed (restore point made, the uninstaller run silently, its two leftover keys journaled and removed,
+verification clean); elevated start, exit 0. The 0.9.3 layout made by hand (the packages and both shims moved
+under `tools\chocolatey`): the elevated start moved them out and ran, exit 0. A planted `planted-helper.exe` in
+`tools\chocolatey\bin`: refused, "S.A.K. won't run as administrator while ...planted-helper.exe is in its
+folder", exit 1; removed: exit 0. The same packages in both places: refused with the folders to move by hand.
+
+**Owner rulings, 2026-11-17: yes to both** (they replace the "INCOMPLETE, needs an owner ruling" list this entry had).
+
+7. **Accounts nobody is signed in to** (`hive_lease.{h,cpp}`, `user_accounts.{h,cpp}`): such an account's NTUSER.DAT
+   is loaded for the length of a read under a lease-named key, `HKEY_USERS\SAK_<16 hex>`, never under its SID, with
+   the backup and restore privileges enabled only for the load and unload call, and is always unloaded. While a lease
+   is held S.A.K.'s registry access reads `HKEY_USERS\<SID>\...` through it, so the rest of Advanced Uninstall names
+   the account's keys by its SID either way. The program list leases each unloaded profile for its read; an uninstall
+   or cleanup of that account's items leases it for the run; the undo leases the accounts its journal names. Every
+   Advanced Uninstall run starts with a sweep that unloads any key of exactly a lease's shape a crashed run left, and
+   touches nothing else. Every leftover says which account it belongs to (`account_sid` / `account` in
+   `software.scan_leftovers`, "(account PC\name)" in the panel); one of another account (a key in its hive, a file in
+   its profile) is deleted only when the technician confirms that account: one question per account in the panel,
+   `confirm_accounts` in `software.clean_leftovers`. CleanupWorker works the account out from the path itself, never
+   from the item, and judges another account's key by the rules that account's HKCU key gets. Another account's
+   program is never run by its own uninstaller (it would run as the elevated account and remove nothing of theirs):
+   the panel uses Forced mode for it, `software.uninstall_program` refuses it with the reason, and the worker refuses
+   Standard mode for it. No test binary can load a real hive: the test hardware guard refuses RegLoadKeyW.
+8. **Offline Windows** (`offline_windows.{h,cpp}`, `software.offline_inventory`): for a drive from a dead PC, its
+   SOFTWARE hive and each profile's NTUSER.DAT, each with its .LOG1 and .LOG2, are copied (the drive only read) into
+   `data\offline-hives\run-<random>`, a folder only Administrators and SYSTEM can open, loaded as leases, read for
+   the machine's programs (both views) and each account's, unloaded, and deleted. NTFS only: on FAT32 or exFAT it
+   refuses with a plain message, since no protected folder is possible there; the running Windows and a drive with
+   no Windows are refused too. The report says whether the volume was attached read-only. Inventory and report only,
+   never a deletion.
+
+Tests: `test_hive_lease` (a fake loader: the lease shape, always unloaded, the SID mapping, a failed load holds
+nothing, the sweep unloads only what a crashed run left and not this run's leases, a lease that would not unload is
+swept next run), `test_offline_windows` (a fake host: machine and per-account programs, system components left out,
+copies only from the drive into the protected folder, unloaded and deleted, FAT32/exFAT/running Windows/no Windows
+refused, a hive that will not load noted and the copies still deleted), and new cases in `test_user_accounts`
+(unloaded profiles, an account key's SID, whose each path is), `test_cleanup_worker` (another account's leftover left
+unless confirmed, its key judged as its HKCU key, the bare and _Classes account keys refused), `test_uninstall_worker`
+(another account's program never run by its uninstaller), `test_ai_assistant_panel_tool_dispatch` (the headless
+refusal; 76 actions), `test_hardware_guard` (RegLoadKeyW refused).
+
+**Registry snapshot: complete on a clean Windows, and a real gap named** (`registry_snapshot_engine.{h,cpp}`). Traced
+on the clean Windows 11 25H2 VM with the walk ported rule for rule into a probe (2,226 keys, the same 44 failures on
+each of three runs): 43 were Windows' own registry links (WOW6432Node's shared keys -- `Classes`, `Clients`,
+`Policies`, `RegisteredApplications`, met from both roots, and 34 under `Microsoft` -- and `HKCU\Software\Classes`),
+each refused (correctly) and counted as a failure; the 44th was a Windows key at the walk's last level that even
+READ_CONTROL is refused on
+(`HKLM\SYSTEM\CurrentControlSet\Services\ADOVMPPackage\Final`). Now a link is never followed and never recorded (so a
+cleanup can never be pointed at one), and is not a gap, since what lies behind it is outside the walk; a key at the
+last level that will not open is recorded by the name its parent listed and is not a gap either, since its children
+are beyond the depth cap. Everything else that cannot be read is a gap, named with its path and reason
+("HKLM\...: access denied", "...: its subkeys changed while they were read", the key budget), in the report: "Leftover
+scan incomplete:
+registry snapshot (HKLM\SOFTWARE\X: access denied) could not be read completely", and for the before-uninstall
+snapshot its own line. `test_registry_snapshot_engine` (a tree of the test's own shaped like the clean Windows 11:
+complete; links neither followed nor recorded; an unreadable key within reach named; a changed child list named) and
+`test_leftover_scanner` (the gap in the phase's name).
+
+**Found by the live runs below, FIXED: Qt treats a `.lnk` shortcut as a link to its target.** `QFileInfo` takes a
+shortcut's size, type and existence from the program it opens, `isSymLink()` is true for it, and a folder listing
+leaves out a shortcut whose program is gone unless it asks for `QDir::System`. Three consequences:
+
+- **A Start Menu folder of shortcuts was never deleted.** CleanupWorker took each shortcut for a reparse point, its
+  handle check then found an ordinary file and refused ("Target type changed before identity-bound deletion"), and
+  the folder stayed (VS Code's, below). A shortcut whose program the uninstaller had already removed looked "already
+  gone" and was skipped, and the deletion screen every item passes (`filePathDeletionRefusal`) refused a shortcut as
+  "a symlink/junction path". The folder walk and the leaf checks now read each entry's own directory record
+  (`FindFirstFileExW`, `GetFileAttributesW`) and the screen the leaf's own reparse tag (`cleanupLeafIsLink`): only a
+  symbolic link or junction is unlinked as a link, and a shortcut is deleted as the small file it is, its program
+  never touched.
+  `test_cleanup_worker::permanentMode_shortcutsAreFilesNotLinks` (shortcuts saved by the Windows shell: one to a
+  program still there, one to a program removed, in a folder and on their own).
+- **Every shortcut to a program over 1 MB was unreadable to the integration scan.** `LiveSystemRecords::readFile`
+  sized "Remote Desktop Connection.lnk" as mstsc.exe and refused it, and with it Task Manager's, Edge's and
+  Notepad++'s shortcuts on the clean VM: every report said the integration scan was incomplete, and a program's own
+  Start Menu shortcut, when the program is that big, was never found. The file is now read by Win32 as its own
+  bytes. `test_windows_integration_scan::liveReadOfAShortcutIsItsOwnBytes` (a shell-saved shortcut to a target over
+  the cap; the drill putting Qt's size back turns it red, which confirms the cause).
+- **The leftover shortcut was not found.** The name-matched scans of the standard folders (Program Files, Desktop,
+  Start Menu) and the Startup folder listed a `.lnk` only while its program existed, so the one an uninstaller
+  leaves behind, pointing at what it removed, was never offered, and a shortcut was sized as its program. They list
+  with `QDir::System` now and size each file as itself (`own_file_entry.h`).
+  `test_leftover_scanner::scan_shortcutIsFoundAndSizedAsItself`.
+
+**Live proof of both rulings and the snapshot** (2026-11-17, the staged package of each round's build with the proof
+harness beside it, on the throwaway Windows 11 Pro 25H2 VM on testpc1; the workers the headless actions drive; the
+other-account program list and crash sweep on round 6's build, the three-program, offline and FAT32 runs on round
+7's, which has both scan fixes, the confirmed other-account cleanup and undo on round 9's, the final one):
+
+- **An account nobody is signed in to.** A second local account, an ordinary user, was made in the VM and VS Code's
+  per-user installer (Inno Setup) run as it by a one-off scheduled task, so Windows loaded its profile for the
+  install and unloaded it after. HKEY_USERS held no lease before or after any run. The program list read the
+  account through a lease and listed "Microsoft Visual Studio Code (User) 1.146.0, account PC\L10Second", keyed by
+  the account's SID. Its Advanced Uninstall (Forced, as the panel chooses for another account): the uninstaller not
+  run, the log saying why; the footprint from its Inno log (3,278 files, 430 registry records) read through the
+  lease; four leftovers, two folders in its profile and two keys in its hive, each naming the account. Not
+  confirmed: all four left in place, "it belongs to account PC\L10Second, which was not confirmed for this
+  cleanup", verification reporting both folders still there. Confirmed (the final build): both folders, the Start
+  Menu one of shortcuts included, and both keys removed, the keys exported to the journal first, verification
+  clean (the first build left the Start Menu folder: the shortcut defect above). The undo leased the account the
+  journal names and wrote both keys back ("27 registry entries written back", "1 registry entries written back");
+  run again: "already in place: nothing to write back". A run that ended with a lease loaded (the harness loads one
+  and exits): the next program list unloaded it ("left loaded by an earlier run") and touched nothing else.
+- **Offline Windows.** The VM's `apps-installed` checkpoint exported to a standalone VHDX, set read-only on the host
+  and attached through a differencing child, the disk set read-only in the guest. The inventory of `D:\`: NTFS,
+  read-only volume yes, account Technician; the work folder `data\offline-hives\run-<random>` with the DACL
+  `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)` (protected, SYSTEM and Administrators only); SOFTWARE and Technician's
+  NTUSER.DAT copied with their .LOG1 and .LOG2; six programs (VLC, 7-Zip, Edge, WebView2 and Notepad++ for the
+  machine, OneDrive Technician's); no lease left; the work folder deleted. A FAT32 volume holding a
+  `Windows\System32\config\SOFTWARE`: refused with the plain message, nothing read. The exported disk's SHA-256 was
+  the same before and after.
+- **A clean Windows reports complete.** 7-Zip 9.20 (MSI), Notepad++ 7.9.5 and VLC 2.2.8 uninstalled as in the
+  real-app proof below: none of the three reports says "incomplete" (before this round every one did: the
+  registry snapshot on all three, the integration scan on 7-Zip's).
+
+**Real-app proof** (2026-11-17, same VM, checkpoint `apps-installed` with three real installers from their
+vendors: 7-Zip 9.20 x64 MSI, Notepad++ 7.9.5 NSIS, VLC 2.2.8 NSIS; the Advanced Uninstall workers the headless
+actions drive, in a copy of the package beside it; the checkpoints restored after every run):
+
+- 7-Zip 9.20 (MSI): footprint before the uninstaller from Windows Installer (18 records, 10 files present, the
+  shell-extension handlers, the Approved entry, both App Paths views) and App Paths. A file in its folder was
+  given a SharedDLLs count of 2, as a second installer sharing it would leave it. Restore point "SAK: Before
+  uninstall 7-Zip 9.20 (x64 edition)" made and listed by Windows; msiexec removed it; the folder still present
+  was kept by the scanner ("kept: SharedDLLs says a file in it is used by 2 programs") and refused again by
+  CleanupWorker when handed to it selected; the shared file survived. Verification: 9 of 10 recorded items
+  gone, the kept folder reported still present.
+- Notepad++ 7.9.5 (NSIS, no log; per-user settings key and AppData folder planted as its first run writes
+  them): the uninstaller left its folder and the settings key; both removed, the key exported to the journal
+  first; verification clean. Undo: "2 registry entries written back", the key back with both values; undo
+  again: "already in place: nothing to write back". The folder is reported as not kept by the journal (the
+  proof deleted without the Recycle Bin).
+- VLC 2.2.8: its `uninstall.log` lists paths relative to the install folder, not AdvUninstLog's absolute ones,
+  so it was refused and nothing in it used (WinAppMigrator would find no absolute path in it either); the
+  uninstaller left nothing.
+- Chocolatey's 7zip.install (7-Zip 26.06): see the Chocolatey proof above.
+- Every run here reported its scan incomplete when first made (the registry snapshot on all three, and for 7-Zip
+  the Remote Desktop Connection shortcut the integration scan could not read). Both are traced and fixed above; the
+  same three runs on the build with both fixes (round 7) report complete.
 
 ### Fix batch 6: what the signed v0.9.3-rc.2 run found (2026-11-15)
 
@@ -4913,7 +6561,7 @@ Y24, Y19, palette and Dual Pane fixes; r9d (d0862b35, 112DCD96...482C) for 8, Qu
 benchmark, USB wait and NSIS leftovers retakes; r9e (555e2d38, CB936969...C42B) for the 2 MSI leftovers pictures.
 Machines: testpc2 for 82, the capture VM for 42 (the restore wizard, the pages that list accounts, Rig A), testpc1
 for 24 (the first session's, before it stopped). 67 rows ran variants, named in each row: testpc2's spare
-Samsung NVMe as W: WORK for the benchmark, its disposable Samsung Flash Drive (serial AA00000000000489, pinned
+Samsung NVMe as W: WORK for the benchmark, its disposable Samsung Flash Drive (256 GB; pinned
 before every write, large-drive threshold 512 GB) for the flasher and Quick Partition, a 1.2 MB test image labelled
 WIN11_SAK_TEST for the USB wait (testpc2 has no Windows ISO), a 2 GB random image so the flasher is pictured
 mid-write, the tenths shot taken 2 s into a real UUP download, and on the VM a copy of the sample backup with one
@@ -5850,6 +7498,17 @@ Required before a release candidate is published:
 - Blocking-pattern guard passes.
 - Accessibility, raw style-token, raw style-literal, GUI magic-number, global magic-number, logged dialog, Partition Manager certification-matrix-integrity/commercial-destructive-feature-matrix/external-checklist/external-lab-package/certification-gap-report/VHD-preflight/certification-artifact-bundle/feature-matrix/evidence-payload/release-claim/strict-handoff, and Lizard gates pass.
 - Third-party license audit passes.
+- The download library is current (coordinator, 2026-11-17): right before the release candidate
+  is built, `test_image_catalog_freshness` runs (tooling-extended) and every entry's listing,
+  checksum and signature is proved live. Any failure or flag (a pin behind the vendor, a newer
+  release line, a key expiring within 90 days) blocks the candidate until the pin, its fixture and
+  its tests are moved and the run is clean.
+- Dr.Web LiveDisk (coordinator, 2026-11-17): Doctor Web publishes only an MD5 beside a file it
+  rebuilds daily, and on 2026-11-17 its CDN served the new ISO while the .md5 still named the old one
+  (S.A.K. refused every copy and said so plainly; an hour later the .md5 named the copy it had
+  served). At the pre-rc
+  freshness and live pass, drweb-livedisk must download and verify; if it still mismatches, the
+  entry is marked unavailable in the catalog with that reason rather than shipped broken.
 - Full driver-level APFS (A1-A8) and HFS+/HFSX (H1-H8) write is Apple-certified - Apple `fsck_apfs`/`fsck_hfs` + macOS-kernel mount at every milestone, with physical-USB destructive + crash-interruption + rollback at the A8/H8 track gates (evidence `external.apfs-a8-physical`, `external.hfs-h8-physical`). Capability status is owned by `certification/APPLE_FILESYSTEM_CAPABILITY_MATRIX.json`; the archived driver plan is its narrative realization record; this is a distinct scope from the Partition Manager destructive-operations claim level.
 - Partition Manager non-native filesystem tools remain blocked unless
   `tools/filesystem/manifest.json` has pinned id/version/upstream/license/source-hash/binary-hash/file-system/operation metadata,
@@ -5966,8 +7625,8 @@ Required before a release candidate is published:
   certifier claim can be made. The previous 2026-06-12 PDT / 2026-06-13 UTC
   51 GB JMicron run `run-20260612-192652` is retained as Windows-side evidence
   only because Apple kernel validation later rejected the large generated
-  spaceman geometry. Current Windows-side proof passed on JMicron serial
-  `DD56419883A5B`, disk 2 partition 2, 134,217,728 bytes, at
+  spaceman geometry. Current Windows-side proof passed on a JMicron USB enclosure
+  (serial withheld), disk 2 partition 2, 134,217,728 bytes, at
   `artifacts\file-management-live-certification\disk2-apfs-128mb-raw-format\report.json`;
   Apple-native validation has since been completed across the full A1-A8 driver
   track, incl. the A8 physical-USB destructive/crash/rollback gate
@@ -5995,7 +7654,7 @@ Required before a release candidate is published:
 - File Management cross-filesystem proof is destructive and remains outside
   CTest. The latest live lane wrote to pinned expendable physical media through
   `scripts\run_file_management_live_filesystem_certification.ps1`: APFS on
-  JMicron serial `DD56419883A5B`, disk 2 partition 2, passed File Explorer
+  a JMicron USB enclosure, disk 2 partition 2, passed File Explorer
   create-directory, write/read, duplicate finder scan, advanced search,
   delete-file, negative read, and delete-directory at
   `artifacts\file-management-live-certification\disk2-apfs-script-after-fix\file-management-live-certification.json`;

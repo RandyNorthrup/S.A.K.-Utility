@@ -9,6 +9,7 @@
 /// state via a friend seam.
 
 #include "sak/advanced_uninstall_types.h"
+#include "sak/ai/agent/ai_chat_run_routes.h"
 #include "sak/ai/ai_async_tool_runner.h"
 #include "sak/ai/ai_cancellation_token.h"
 #include "sak/ai/ai_command_tool_planner.h"
@@ -16,7 +17,12 @@
 #include "sak/ai/ai_credential_store.h"
 #include "sak/ai/ai_execution_broker.h"
 #include "sak/ai/ai_human_gate_store.h"
+#include "sak/ai/ai_mcp_idle_reaper.h"
+#include "sak/ai/ai_model_selection.h"
+#include "sak/ai/ai_model_vendor.h"
+#include "sak/ai/ai_model_wire_responses.h"
 #include "sak/ai/ai_orchestrator.h"
+#include "sak/ai/ai_paths.h"
 #include "sak/ai/ai_prompt_assembler.h"
 #include "sak/ai/ai_run_state_store.h"
 #include "sak/ai/ai_skill.h"
@@ -26,9 +32,14 @@
 #include "sak/ai/ai_tool_health_ledger.h"
 #include "sak/ai/ai_tool_loop_detector.h"
 #include "sak/ai/ai_tool_policy.h"
+#include "sak/ai/ai_unattended_session.h"
 #include "sak/ai/ai_workflow_store.h"
+#include "sak/ai/approval/ai_approval_service.h"
 #include "sak/ai/openai_response_types.h"
+#include "sak/ai/tools/ai_product_tool_runner.h"
 #include "sak/ai_assistant_panel.h"
+#include "sak/ai_chat/ai_chat_session_host.h"
+#include "sak/ai_chat/ai_flow_chat_runs_forwarder.h"
 #include "sak/ai_transcript_view.h"
 #include "sak/app_action_service.h"
 #include "sak/app_mutating_actions.h"
@@ -36,7 +47,8 @@
 #include "sak/app_readonly_actions.h"
 #include "sak/deleted_item_scanner.h"
 #include "sak/flash_coordinator.h"
-#include "sak/leftover_scan_provenance.h"
+#include "sak/panel_chrome.h"
+#include "sak/panel_sub_tabs.h"
 #include "sak/partition_apply_worker.h"
 #include "sak/partition_operation_planner.h"
 #include "sak/pst_parser.h"
@@ -47,29 +59,33 @@
 #include "sak/windows11_theme.h"
 #include "sak/windows_usb_creator.h"
 
-#include "../support/iso_fixture.h"
+#include "../support/ai_fake_tool_runner.h"
+#include "../support/loopback_model_vendor.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDialog>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPointer>
-#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSemaphore>
-#include <QSet>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QStringList>
@@ -83,6 +99,7 @@
 #include <QtTest/QtTest>
 #include <QUuid>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -90,6 +107,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <thread>
 
 #include <windows.h>
@@ -123,6 +141,24 @@ private:
 };
 
 namespace {
+
+/// A workflow phase with every field named, the rest empty: clang-cl's coverage build refuses a
+/// designated list that leaves out a field with no default.
+ai::WorkflowPhase workflowPhase(const QString& id,
+                                const QString& type = QString(),
+                                const QString& prompt = QString()) {
+    return {.id = id,
+            .type = type,
+            .agent = QString(),
+            .tool = QString(),
+            .operation = QString(),
+            .arguments = QJsonObject(),
+            .condition = QString(),
+            .prompt = prompt,
+            .expected_output = QString(),
+            .risk = QString(),
+            .completion = QString()};
+}
 
 /// How solid a drawn glyph is: the share of the pixels it touches that are solid ink, and how
 /// much of its own solid bounds that ink fills (a block fills all of them).
@@ -187,22 +223,45 @@ private Q_SLOTS:
         QStandardPaths::setTestModeEnabled(true);
         QVERIFY(QFile::exists(QStringLiteral(":/ai/skills/artifact-verification.md")));
         QVERIFY(QFile::exists(QStringLiteral(":/icons/icons/icons8-send.svg")));
+        m_defaultStoreBefore = defaultSessionStoreListing();
+        QVERIFY(m_defaultStoreBefore.has_value());
     }
 
-    void packageErrorUsesCanonicalStrictSchema() {
-        AiAssistantPanel panel;
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research blocks local packages.
-        const QJsonObject result = panel.runPackageManagerTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("search")},
-                        {QStringLiteral("query"), QStringLiteral("7zip")}});
-        QCOMPARE(result.size(), 2);
-        QVERIFY(result.value(QStringLiteral("success")).isBool());
-        QCOMPARE(result.value(QStringLiteral("success")).toBool(true), false);
-        QVERIFY(result.value(QStringLiteral("error_message")).isString());
-        QCOMPARE(result.value(QStringLiteral("error_message")).toString(),
-                 QStringLiteral("Local package management is disabled in Chat mode"));
+    // Coordinator ruling (2026-11-20): no case reaches the program's own session store
+    // (data/ai_sessions beside the test programs). Runs had left about 500 sessions there, and a
+    // panel built over them listed them all, which made sessionPickerListsSessionsOffTheGuiThread
+    // outwait its 5000 ms. Every case's panels open an empty store of their own instead.
+    void init() {
+        m_sessionRoot = std::make_unique<QTemporaryDir>();
+        QVERIFY(m_sessionRoot->isValid());
+        ai::ConversationStore::setDefaultRootDirectoryForTesting(m_sessionRoot->path());
+    }
+
+    // The guard: the program's own store lists exactly what it listed before the suite ran.
+    void cleanupTestCase() {
+        QVERIFY(m_defaultStoreBefore.has_value());
+        const std::optional<QStringList> after = defaultSessionStoreListing();
+        QVERIFY(after.has_value());
+        QStringList added;
+        QStringList removed;
+        for (const QString& entry : *after) {
+            if (!m_defaultStoreBefore->contains(entry)) {
+                added.append(entry);
+            }
+        }
+        for (const QString& entry : *m_defaultStoreBefore) {
+            if (!after->contains(entry)) {
+                removed.append(entry);
+            }
+        }
+        QVERIFY2(added.isEmpty() && removed.isEmpty(),
+                 qPrintable(QStringLiteral("the suite changed the program's own session store %1: "
+                                           "%2 added (%3), %4 removed (%5)")
+                                .arg(QDir::toNativeSeparators(ai::sessionRootDirectory()))
+                                .arg(added.size())
+                                .arg(added.mid(0, 5).join(QStringLiteral(", ")))
+                                .arg(removed.size())
+                                .arg(removed.mid(0, 5).join(QStringLiteral(", ")))));
     }
 
     void storedMemoryAndSteeringStayInUserRole() {
@@ -231,8 +290,7 @@ private Q_SLOTS:
         QVERIFY(request.untrusted_input_messages.first().text.contains(steering_text));
 
         const QJsonObject payload =
-            QJsonDocument::fromJson(
-                ai::OpenAIResponsesClient::buildResponsePayloadForTesting(request))
+            QJsonDocument::fromJson(ai::ResponsesWire::buildPayload(request, request.model, false))
                 .object();
         QVERIFY(
             !payload.value(QStringLiteral("instructions")).toString().contains(stored_tool_text));
@@ -511,6 +569,7 @@ private Q_SLOTS:
     // in a 1280 px window for entries about 170 px long.
     void comboPopupsTakeTheWidthTheirEntriesNeed() {
         AiAssistantPanel panel;
+        (void)panel.offerModels({QStringLiteral("gpt-5.6-sol"), QStringLiteral("gpt-5.6-terra")});
         for (QComboBox* combo : {panel.m_accessModeCombo, panel.m_modelCombo}) {
             QVERIFY(combo != nullptr && combo->count() > 0);
             int widest = 0;
@@ -782,38 +841,6 @@ private Q_SLOTS:
         QVERIFY2(error.contains(QStringLiteral("Assisted Full Access")), qPrintable(error));
     }
 
-    void blockedWorkflowStepsAreNamedBeforeTheWorkflowStarts() {
-        ai::WorkflowTemplate workflow;
-        ai::WorkflowPhase tool;
-        tool.id = QStringLiteral("collect_events");
-        tool.type = QStringLiteral("tool_action");
-        tool.tool = QStringLiteral("run_powershell");
-        ai::WorkflowPhase thinking;
-        thinking.id = QStringLiteral("analyze");
-        thinking.type = QStringLiteral("delegate");
-        ai::WorkflowPhase cleanup;
-        cleanup.id = QStringLiteral("cleanup");
-        cleanup.type = QStringLiteral("cleanup");
-        workflow.phases = {tool, thinking, cleanup};
-
-        const QString notice = AiAssistantPanel::blockedWorkflowStepsNotice(
-            workflow, ai::AiAccessMode::ChatAndResearch);
-        QVERIFY2(notice.contains(QStringLiteral("collect_events")), qPrintable(notice));
-        QVERIFY2(!notice.contains(QStringLiteral("analyze")), qPrintable(notice));
-        QVERIFY2(!notice.contains(QStringLiteral("cleanup")), qPrintable(notice));
-        QVERIFY(AiAssistantPanel::blockedWorkflowStepsNotice(workflow,
-                                                             ai::AiAccessMode::AssistedFullAccess)
-                    .isEmpty());
-        QVERIFY(AiAssistantPanel::blockedWorkflowStepsNotice(workflow,
-                                                             ai::AiAccessMode::UnattendedFullAccess)
-                    .isEmpty());
-
-        workflow.phases = {thinking, cleanup};
-        QVERIFY(AiAssistantPanel::blockedWorkflowStepsNotice(workflow,
-                                                             ai::AiAccessMode::ChatAndResearch)
-                    .isEmpty());
-    }
-
     // Review 2, dark (RD1): the workflow chip's label was #1e293b on #111827 and the instruction
     // chips' labels were the colour of their own fill. The label's colour, already the dark text
     // colour, went through the token aliases again and became the dark surface.
@@ -861,42 +888,6 @@ private Q_SLOTS:
                                         .arg(ratio, 0, 'f', 2)));
             }
         }
-    }
-
-    // Through the real Send route, stopped at the run itself so nothing reaches a model.
-    void sendingABlockedWorkflowWarnsInTheLog() {
-        AiAssistantPanel panel;
-        QVERIFY(panel.m_workflowStore != nullptr);
-        const ai::WorkflowTemplate* chosen = nullptr;
-        const auto workflows = panel.m_workflowStore->workflows();
-        for (const ai::WorkflowTemplate& candidate : workflows) {
-            const bool has_tool_step =
-                std::ranges::any_of(candidate.phases, [](const ai::WorkflowPhase& phase) {
-                    return !phase.tool.trimmed().isEmpty();
-                });
-            if (has_tool_step && candidate.required_inputs.isEmpty()) {
-                chosen = &candidate;
-                break;
-            }
-        }
-        QVERIFY2(chosen != nullptr, "the bundled workflows should include one with no inputs");
-        AiAssistantPanel::ContextItem item;
-        item.type = AiAssistantPanel::ContextItem::Type::Workflow;
-        item.path = QStringLiteral("workflow:") + chosen->id;
-        panel.m_contextItems = {item};
-        panel.m_workflowRunActive = true;  // runWorkflowAsync stops at once, before any model call
-        const auto clear_run = qScopeGuard([&panel]() { panel.m_workflowRunActive = false; });
-        QSignalSpy log(&panel, &AiAssistantPanel::logOutput);
-
-        QCOMPARE(panel.startAttachedWorkflowFromPrompt(QStringLiteral("Check this PC")),
-                 AiAssistantPanel::WorkflowSendResult::Handled);
-
-        const bool warned = std::ranges::any_of(log, [](const QList<QVariant>& entry) {
-            const QString text = entry.at(0).toString();
-            return text.contains(QStringLiteral("1 step that needs local tools")) ||
-                   text.contains(QStringLiteral("steps that need local tools"));
-        });
-        QVERIFY(warned);
     }
 
     void accessModePolicyUsesTypedValueNotDisplayText() {
@@ -949,52 +940,328 @@ private Q_SLOTS:
         QVERIFY(!request.enable_local_tools);
         QVERIFY(request.instructions.isEmpty());
         QVERIFY(request.untrusted_input_messages.isEmpty());
-        QVERIFY(ai::OpenAIResponsesClient::buildResponsePayloadForTesting(request).isEmpty());
+        QVERIFY(ai::ResponsesWire::buildPayload(request, request.model, false).isEmpty());
     }
 
-    // The panel's Install/Uninstall button drives BrowserExtensionInstaller in-process.
-    // Point it at a throwaway HKCU key + temp dir (never the real Chrome policy) via the
-    // friend seam, then confirm a click installs and a second click uninstalls, verified
-    // by the OBSERVABLE contract: the real extension install state (the Chrome force-install
-    // policy entry + native host key), read back by an independent installer over the same
-    // config. Asserting that system state -- not the button's caption -- keeps this green
-    // across a label refactor and red only on a genuine install/uninstall regression.
+    // A browser-control configuration wired entirely to throwaway places: registry keys under
+    // HKCU\Software\SAK_Test\<keyName>, and the data folder, Chrome profiles and manual folder in
+    // @p dir. Never the real Chrome policy, profiles or the program's own folder.
+    static sak::win32mcp::ExtensionInstallConfig browserTestConfig(const QTemporaryDir& dir,
+                                                                   const QString& keyName) {
+        const QString base = QStringLiteral("Software\\SAK_Test\\") + keyName;
+        sak::win32mcp::ExtensionInstallConfig cfg;
+        cfg.data_dir = dir.path();
+        cfg.legacy_dir = dir.filePath(QStringLiteral("legacy"));
+        cfg.host_exe_path = dir.filePath(QStringLiteral("sak_utility.exe"));
+        cfg.forcelist_key_path = base + QStringLiteral("\\Forcelist");
+        cfg.host_policy_key_path = base + QStringLiteral("\\ChromePolicy");
+        cfg.edge_host_policy_key_path = base + QStringLiteral("\\EdgePolicy");
+        cfg.native_host_key_path = base + QStringLiteral("\\NativeHost\\com.sak.browsercontrol");
+        cfg.edge_native_host_key_path = base + QStringLiteral("\\EdgeHost\\com.sak.browsercontrol");
+        cfg.sighting_path = dir.filePath(QStringLiteral("bridge/extension_seen.json"));
+        cfg.unpacked_dir = dir.filePath(QStringLiteral("browser-extension"));
+        cfg.chrome_user_data_dir = dir.filePath(QStringLiteral("chrome-user-data"));
+        cfg.edge_user_data_dir = dir.filePath(QStringLiteral("edge-user-data"));
+        cfg.machine_policy_key_path = base + QStringLiteral("\\Machine");
+        cfg.machine_policy_in_hkcu = true;
+        return cfg;
+    }
+
+    // Nothing a browser-control test does may reach outside the app: Explorer and the browsers'
+    // Extensions pages are stubbed out first, so even a broken guard (a drill) opens no window and
+    // starts no browser. A test that checks one of them replaces that stub afterwards.
+    static void disarmBrowserLaunches(AiAssistantPanel& panel) {
+        panel.m_open_manual_folder = [](const QString&) {
+            return true;
+        };
+        panel.m_open_chrome_extensions = [] {
+            return true;
+        };
+        panel.m_open_edge_extensions = [] {
+            return true;
+        };
+        panel.m_edge_installed = [] {
+            return false;
+        };
+        // As if S.A.K. ran as administrator: the restart-as-administrator question is never
+        // shown. The test that checks it replaces this.
+        panel.m_browser_control_elevated = [] {
+            return true;
+        };
+    }
+
+    // A "machine" blocklist of every extension, under the test's own HKCU key.
+    static bool blockEveryExtension(const std::wstring& subkey) {
+        HKEY key = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER,
+                            subkey.c_str(),
+                            0,
+                            nullptr,
+                            0,
+                            KEY_SET_VALUE,
+                            nullptr,
+                            &key,
+                            nullptr) != ERROR_SUCCESS) {
+            return false;
+        }
+        const bool set = RegSetValueExW(key,
+                                        L"1",
+                                        0,
+                                        REG_SZ,
+                                        reinterpret_cast<const BYTE*>(L"*"),
+                                        static_cast<DWORD>(2 * sizeof(wchar_t))) == ERROR_SUCCESS;
+        RegCloseKey(key);
+        return set;
+    }
+
+    // The panel's one button drives BrowserExtensionInstaller in-process, verified by the
+    // OBSERVABLE contract: the setup state an independent installer reads over the same
+    // configuration, and what the panel then offers.
     void browserExtensionButtonInstallsAndUninstalls() {
         AiAssistantPanel panel;
         const std::wstring base = L"Software\\SAK_Test\\PanelExt";
         RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str());
         auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str()); });
-
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        const QString crx = dir.filePath(QStringLiteral("sak_browser_control.crx"));
-        {
-            QFile f(crx);
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write("CRX");
-        }
-        sak::win32mcp::ExtensionInstallConfig cfg;
-        cfg.data_dir = dir.path();
-        cfg.crx_path = crx;
-        cfg.host_exe_path = dir.filePath(QStringLiteral("sak_win32_mcp.exe"));
-        cfg.forcelist_key_path = QStringLiteral("Software\\SAK_Test\\PanelExt\\Forcelist");
-        cfg.native_host_key_path =
-            QStringLiteral("Software\\SAK_Test\\PanelExt\\NativeHost\\com.sak.browsercontrol");
-        panel.m_browserExtensionConfig = cfg;
-
-        // Independent probe over the SAME injected config -- reads the live registry/file
-        // state each call, so it observes exactly what the panel's button wrote.
+        const sak::win32mcp::ExtensionInstallConfig cfg =
+            browserTestConfig(dir, QStringLiteral("PanelExt"));
+        panel.m_browser_extension_config = cfg;
+        disarmBrowserLaunches(panel);
         const sak::win32mcp::BrowserExtensionInstaller stateProbe(cfg);
 
         panel.refreshBrowserExtensionStatus();
-        QVERIFY(panel.m_browserExtensionButton != nullptr);
         QCOMPARE(stateProbe.stateString(), QStringLiteral("not_installed"));
+        QCOMPARE(panel.m_browser_extension_rendered_action,
+                 sak::win32mcp::BrowserControlAction::TurnOn);
 
-        panel.onBrowserExtensionButtonClicked();  // install
+        panel.onBrowserExtensionButtonClicked();  // turn on
         QCOMPARE(stateProbe.stateString(), QStringLiteral("installed"));
+        QVERIFY(panel.m_browser_extension_next_step_label->text().contains(
+            QStringLiteral("Close Chrome completely")));
+        QCOMPARE(panel.m_browser_extension_rendered_action,
+                 sak::win32mcp::BrowserControlAction::TurnOff);
+        QVERIFY(panel.m_browser_control_refresh_timer->isActive());  // waiting on Chrome
 
-        panel.onBrowserExtensionButtonClicked();  // uninstall
+        // The relay reports the extension: Connected, and the waiting stops.
+        QVERIFY(sak::win32mcp::writeExtensionSighting(
+            cfg.sighting_path,
+            {.extension_version = QString::fromLatin1(sak::win32mcp::kBrowserExtensionVersion),
+             .seen_at_ms = QDateTime::currentMSecsSinceEpoch()}));
+        panel.refreshBrowserExtensionStatus();
+        QVERIFY(
+            panel.m_browser_extension_status_label->text().startsWith(QStringLiteral("Connected")));
+        QVERIFY(!panel.m_browser_control_refresh_timer->isActive());
+
+        panel.onBrowserExtensionButtonClicked();  // turn off
         QCOMPARE(stateProbe.stateString(), QStringLiteral("not_installed"));
+        QVERIFY(!QFileInfo::exists(cfg.sighting_path));
+        QCOMPARE(panel.m_browser_extension_rendered_action,
+                 sak::win32mcp::BrowserControlAction::TurnOn);
+    }
+
+    // Not running as administrator, a click on Turn on (or the Edge button) changes nothing: the
+    // restart is offered instead, and no host, policy or file is written, so nothing is left half
+    // set up. Running as one, the same click turns it on.
+    void browserControlChangesOnlyAsAdministrator() {
+        AiAssistantPanel panel;
+        const std::wstring base = L"Software\\SAK_Test\\PanelExtAdmin";
+        RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str());
+        auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str()); });
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const sak::win32mcp::ExtensionInstallConfig cfg =
+            browserTestConfig(dir, QStringLiteral("PanelExtAdmin"));
+        QVERIFY(QDir().mkpath(cfg.unpacked_dir));
+        QFile manifest(QDir(cfg.unpacked_dir).filePath(QStringLiteral("manifest.json")));
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        manifest.write("{}");
+        manifest.close();
+        panel.m_browser_extension_config = cfg;
+        disarmBrowserLaunches(panel);
+        panel.m_edge_installed = [] {
+            return true;
+        };
+        int asked = 0;
+        bool elevated = false;
+        panel.m_browser_control_elevated = [&asked, &elevated] {
+            ++asked;
+            return elevated;
+        };
+        const sak::win32mcp::BrowserExtensionInstaller stateProbe(cfg);
+        panel.refreshBrowserExtensionStatus();
+        QCOMPARE(panel.m_browser_extension_rendered_action,
+                 sak::win32mcp::BrowserControlAction::TurnOn);
+
+        panel.onBrowserExtensionButtonClicked();  // Turn on, not as administrator
+        QCOMPARE(asked, 1);
+        QCOMPARE(stateProbe.stateString(), QStringLiteral("not_installed"));
+        QVERIFY(!QFileInfo::exists(
+            QDir(cfg.data_dir).filePath(QStringLiteral("com.sak.browsercontrol.json"))));
+        panel.onBrowserEdgeManualClicked();  // Edge's manual install, the same
+        QCOMPARE(asked, 2);
+        QCOMPARE(stateProbe.stateString(), QStringLiteral("not_installed"));
+        QVERIFY(!panel.m_browser_manual_requested);
+
+        elevated = true;
+        panel.onBrowserExtensionButtonClicked();  // Turn on, as administrator
+        QCOMPARE(asked, 3);
+        QCOMPARE(stateProbe.stateString(), QStringLiteral("installed"));
+    }
+
+    // A click acts only on what the buttons were rendered to offer. Here the setup stays the same
+    // (installed) but the offer moves from Turn off to Update when Chrome reports an older
+    // extension: the click must re-render, never run the Turn off it no longer offers.
+    void browserControlClickOnAStaleOfferDoesNothing() {
+        AiAssistantPanel panel;
+        const std::wstring base = L"Software\\SAK_Test\\PanelExtStale";
+        RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str());
+        auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str()); });
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const sak::win32mcp::ExtensionInstallConfig cfg =
+            browserTestConfig(dir, QStringLiteral("PanelExtStale"));
+        panel.m_browser_extension_config = cfg;
+        disarmBrowserLaunches(panel);
+        sak::win32mcp::BrowserExtensionInstaller stateProbe(cfg);
+        QVERIFY(stateProbe.install().ok);
+
+        panel.refreshBrowserExtensionStatus();
+        QCOMPARE(panel.m_browser_extension_rendered_action,
+                 sak::win32mcp::BrowserControlAction::TurnOff);
+        QVERIFY(sak::win32mcp::writeExtensionSighting(
+            cfg.sighting_path,
+            {.extension_version = QStringLiteral("1.15.0"),
+             .seen_at_ms = QDateTime::currentMSecsSinceEpoch()}));
+
+        // Whatever the click would run -- the Turn off it showed, or the Update now on offer (which
+        // opens the Extensions page) -- must not run: the click only re-renders.
+        int extension_pages = 0;
+        panel.m_open_chrome_extensions = [&extension_pages] {
+            ++extension_pages;
+            return true;
+        };
+        panel.onBrowserExtensionButtonClicked();  // rendered as Turn off; now Update is on offer
+        QCOMPARE(stateProbe.stateString(), QStringLiteral("installed"));
+        QCOMPARE(extension_pages, 0);
+        QCOMPARE(panel.m_browser_extension_rendered_action,
+                 sak::win32mcp::BrowserControlAction::Update);
+    }
+
+    // The manual fallback, where an organization's machine policy keeps S.A.K.'s entry from
+    // working: Install manually registers the host (no policy), shows the folder, puts its path on
+    // the clipboard and opens Chrome's Extensions page, then shows the steps until Chrome
+    // connects.
+    void browserControlManualInstallWalksToConnected() {
+        AiAssistantPanel panel;
+        const std::wstring base = L"Software\\SAK_Test\\PanelExtManual";
+        RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str());
+        auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str()); });
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const sak::win32mcp::ExtensionInstallConfig cfg =
+            browserTestConfig(dir, QStringLiteral("PanelExtManual"));
+        QVERIFY(QDir().mkpath(cfg.unpacked_dir));
+        QFile manifest(QDir(cfg.unpacked_dir).filePath(QStringLiteral("manifest.json")));
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        manifest.write("{}");
+        manifest.close();
+        QVERIFY(blockEveryExtension(base + L"\\Machine\\ExtensionInstallBlocklist"));
+        panel.m_browser_extension_config = cfg;
+        disarmBrowserLaunches(panel);
+        QStringList opened;
+        panel.m_open_manual_folder = [&opened](const QString& folder) {
+            opened << folder;
+            return true;
+        };
+        int extension_pages = 0;
+        panel.m_open_chrome_extensions = [&extension_pages] {
+            ++extension_pages;
+            return true;
+        };
+        const sak::win32mcp::BrowserExtensionInstaller stateProbe(cfg);
+
+        panel.refreshBrowserExtensionStatus();
+        QCOMPARE(panel.m_browser_extension_rendered_action,
+                 sak::win32mcp::BrowserControlAction::InstallManually);
+        panel.onBrowserExtensionButtonClicked();
+        QCOMPARE(opened, QStringList{cfg.unpacked_dir});
+        QCOMPARE(extension_pages, 1);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QDir::toNativeSeparators(cfg.unpacked_dir));
+        QCOMPARE(stateProbe.stateString(), QStringLiteral("partial"));  // the host, no policy
+        QVERIFY(panel.m_browser_extension_next_step_label->text().contains(
+            QStringLiteral("Load unpacked")));
+        QVERIFY(panel.m_browser_control_refresh_timer->isActive());
+
+        // Chrome loads the folder (its profile records a copy loaded by hand, location 4) and the
+        // relay hears from it: set up, and Connected; the steps are put away.
+        QVERIFY(QDir().mkpath(QDir(cfg.chrome_user_data_dir).filePath(QStringLiteral("Default"))));
+        QFile prefs(QDir(cfg.chrome_user_data_dir).filePath(QStringLiteral("Default/Preferences")));
+        QVERIFY(prefs.open(QIODevice::WriteOnly));
+        prefs.write(QStringLiteral("{\"extensions\":{\"settings\":{\"%1\":{\"location\":4}}}}")
+                        .arg(QString::fromLatin1(sak::win32mcp::kBrowserExtensionId))
+                        .toUtf8());
+        prefs.close();
+        QVERIFY(sak::win32mcp::writeExtensionSighting(
+            cfg.sighting_path,
+            {.extension_version = QString::fromLatin1(sak::win32mcp::kBrowserExtensionVersion),
+             .seen_at_ms = QDateTime::currentMSecsSinceEpoch()}));
+        panel.refreshBrowserExtensionStatus();
+        QCOMPARE(stateProbe.stateString(), QStringLiteral("installed"));
+        QVERIFY2(panel.m_browser_extension_status_label->text().startsWith(
+                     QStringLiteral("Connected")),
+                 qPrintable(panel.m_browser_extension_status_label->text()));
+        QVERIFY(!panel.m_browser_manual_requested);
+        QVERIFY(!panel.m_browser_control_refresh_timer->isActive());
+    }
+
+    // Edge's row: Edge cannot take the store install, so the panel offers the manual install for it
+    // right there; it opens edge://extensions (never Chrome's page) and the steps show.
+    void browserControlOffersEdgeTheManualInstall() {
+        AiAssistantPanel panel;
+        const std::wstring base = L"Software\\SAK_Test\\PanelExtEdge";
+        RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str());
+        auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, base.c_str()); });
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const sak::win32mcp::ExtensionInstallConfig cfg =
+            browserTestConfig(dir, QStringLiteral("PanelExtEdge"));
+        QVERIFY(QDir().mkpath(cfg.unpacked_dir));
+        QFile manifest(QDir(cfg.unpacked_dir).filePath(QStringLiteral("manifest.json")));
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        manifest.write("{}");
+        manifest.close();
+        panel.m_browser_extension_config = cfg;
+        disarmBrowserLaunches(panel);
+        panel.m_edge_installed = [] {
+            return true;
+        };
+        panel.m_open_manual_folder = [](const QString&) {
+            return true;
+        };
+        int chrome_pages = 0;
+        int edge_pages = 0;
+        panel.m_open_chrome_extensions = [&chrome_pages] {
+            ++chrome_pages;
+            return true;
+        };
+        panel.m_open_edge_extensions = [&edge_pages] {
+            ++edge_pages;
+            return true;
+        };
+        panel.refreshBrowserExtensionStatus();
+        QVERIFY(!panel.m_browser_edge_button->isHidden());
+        QVERIFY(panel.m_browser_edge_label->text().contains(QStringLiteral("Chrome Web Store")));
+        QVERIFY(!panel.m_browser_edge_label->text().contains(QStringLiteral("not supported")));
+
+        panel.onBrowserEdgeManualClicked();
+        QCOMPARE(edge_pages, 1);
+        QCOMPARE(chrome_pages, 0);
+        QVERIFY(panel.m_browser_manual_requested);
+        QVERIFY(panel.m_browser_extension_next_step_label->text().contains(
+            QStringLiteral("edge://extensions")));
+        const sak::win32mcp::BrowserExtensionInstaller stateProbe(cfg);
+        QCOMPARE(stateProbe.stateString(), QStringLiteral("partial"));  // the host, no policy
     }
 
     // A download_file call whose handler blocks must run off the GUI thread: the
@@ -1118,6 +1385,418 @@ private Q_SLOTS:
         // use-after-free, on a later run, on a different machine. Requiring the handler to have
         // RETURNED before reset() completes pins the wait itself (R5-G18-4).
         QVERIFY(handler_returned.load());
+    }
+
+    // A chat session host on @p panel's services; its runner is what @p make_runner makes, and
+    // no chat store opens.
+    static ai::AiChatSessionHostDeps chatHostDeps(
+        AiAssistantPanel& panel,
+        ai::ModelSelection& selection,
+        std::function<std::unique_ptr<ai::IAiToolRunner>()> make_runner) {
+        return ai::AiChatSessionHostDeps{
+            .client = panel.m_client.get(),
+            .credentials = panel.m_model_credential_store.get(),
+            .selection = &selection,
+            .vendors = &*ai::ModelVendorRegistry::builtin(),
+            .endpoints = panel.m_model_credentials.get(),
+            .initial_access_mode = ai::AiAccessMode::AssistedFullAccess,
+            .initial_unattended_confirmed = false,
+            .policy_for = [](ai::AiAccessMode) { return ai::AiToolPolicy::MutatingRequiresLease; },
+            .make_runner = std::move(make_runner),
+            .lease_manager_available = [] { return true; },
+            .set_host_elevated = {},
+            .workflow_catalog = {},
+            .skill_catalog = {},
+            .open_chat_store =
+                []() -> std::expected<std::shared_ptr<ai::ConversationStore>, QString> {
+                return std::unexpected(QStringLiteral("no chat in this test"));
+            },
+            .window = nullptr,
+            .presenters = {.open_accounts = [](ai::AiChatAccountsFocus) {},
+                           .open_chat_settings = [] {},
+                           .confirm_unattended = [] { return false; },
+                           .open_web_url = [](const QString&) -> std::expected<void, QString> {
+                               return std::unexpected(QStringLiteral("TEST: no browser"));
+                           }},
+        };
+    }
+
+    // The chat session host's runner (a build with the web host) is the panel's live work too:
+    // a call it holds keeps the panel live, and once that call settles the panel has none.
+    void chatHostToolCallIsLiveBackgroundWork() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        AiAssistantPanel panel;
+        QVERIFY(ai::ModelVendorRegistry::builtin().has_value());
+        ai::ModelSelection selection(*ai::ModelVendorRegistry::builtin(),
+                                     *panel.m_model_credential_store,
+                                     *panel.m_model_prices,
+                                     dir.filePath(QStringLiteral("model.json")));
+        sak::test::AiFakeToolRunner* runner = nullptr;
+        panel.m_chat_host = std::make_unique<ai::AiChatSessionHost>(
+            chatHostDeps(panel, selection, [&runner]() -> std::unique_ptr<ai::IAiToolRunner> {
+                auto made = std::make_unique<sak::test::AiFakeToolRunner>();
+                runner = made.get();
+                return made;
+            }));
+        QVERIFY(runner != nullptr);
+        QVERIFY(!panel.hasLiveBackgroundWork());
+        runner->setHoldRuns(true);
+        ai::AiToolRunRequest request;
+        request.call = {.call_id = QStringLiteral("call_1"),
+                        .name = QStringLiteral("inventory"),
+                        .arguments_json = QStringLiteral("{}")};
+        QVERIFY(runner->run(request).has_value());
+        QVERIFY(panel.hasLiveBackgroundWork());
+        QVERIFY(runner->finish(QStringLiteral("call_1")));
+        QTRY_VERIFY(!panel.hasLiveBackgroundWork());
+        // The host goes before the selection it points at.
+        panel.m_chat_host.reset();
+    }
+
+    // The chat's one runner (H3): the product runner with every headless family, on the chat's
+    // own tool services, which exist only once a runner is made (never at start-up) and are made
+    // once.
+    void chatToolRunnerIsTheProductRunnerOnItsOwnServices() {
+        AiAssistantPanel panel;
+        QVERIFY(panel.m_chat_tool_services == nullptr);
+        QVERIFY(!panel.chatToolLeaseManagerAvailable());
+        const std::unique_ptr<ai::IAiToolRunner> runner = panel.makeChatToolRunner();
+        QVERIFY(runner != nullptr);
+        const auto* family = qobject_cast<const ai::AiFamilyToolRunner*>(runner.get());
+        QVERIFY(family != nullptr);
+        QVERIFY(panel.m_chat_tool_services != nullptr);
+        QVERIFY(family->hasLeaseManager());
+        // The host's approval context and the runner agree: a lease manager is there.
+        QVERIFY(panel.chatToolLeaseManagerAvailable());
+        const QStringList families = {QStringLiteral("download_file"),
+                                      QStringLiteral("sak_package_manager"),
+                                      QStringLiteral("sak_offline_downloader"),
+                                      QStringLiteral("sak_app_action"),
+                                      QStringLiteral("sak_skill"),
+                                      QStringLiteral("take_screenshot"),
+                                      QStringLiteral("web_fetch")};
+        for (const QString& tool : families) {
+            QVERIFY2(family->hasTool(tool), qPrintable(tool));
+        }
+        const ai::AiToolServiceHost* services = panel.m_chat_tool_services.get();
+        const std::unique_ptr<ai::IAiToolRunner> second = panel.makeChatToolRunner();
+        QVERIFY(second != nullptr);
+        QCOMPARE(panel.m_chat_tool_services.get(), services);
+    }
+
+    // The chat runner's workflow events go to the app's one run route table, the one the session
+    // host attaches each open chat to; it is made once.
+    void chatRunnerPostsRunEventsToTheOneRouteTable() {
+        AiAssistantPanel panel;
+        ai::AiChatRunRoutes* routes = panel.chatRunRoutes();
+        QVERIFY(routes != nullptr);
+        QCOMPARE(panel.chatRunRoutes(), routes);
+        const ai::AiToolServices services = panel.chatToolServices();
+        QCOMPARE(services.chat_runs, static_cast<ai::IAiChatRunEvents*>(routes));
+    }
+
+    // The chat lists the Workflows tab's workflows from its first show, though that tab was never
+    // opened: the tab's page is built then, through its own page factory (one FlowsPanel), and
+    // the forwarder joined to its runs is the chat runner's flow_runs.
+    void chatListsWorkflowsWithoutTheWorkflowsTabEverShown() {
+        sak::test::AiFakeToolRunner runner;
+        ai::AiApprovalService approvals([] {
+            return ai::AiApprovalContext{.mode = ai::AiAccessMode::AssistedFullAccess,
+                                         .unattended_confirmed = false,
+                                         .lease_manager_available = true};
+        });
+        AiAssistantPanel panel(nullptr, createAppQuickActionController());
+        QVERIFY(panel.m_workflows_tab_index > 0);
+        QVERIFY(panel.m_flows_panel == nullptr);
+        QVERIFY(panel.m_flow_chat_runs->catalog().isEmpty());
+        panel.buildWorkflowsForChat(&runner, approvals);
+        QVERIFY(panel.m_flows_panel != nullptr);
+        QVERIFY(panel.m_sub_tabs->currentIndex() != panel.m_workflows_tab_index);
+        const QList<flow::FlowChatCatalogEntry> listed = panel.m_flow_chat_runs->catalog();
+        QVERIFY(!listed.isEmpty());
+        QVERIFY(panel.chatFlowListed(listed.first().flow_id));
+        QVERIFY(!panel.chatFlowListed(QStringLiteral("no-such-workflow")));
+        QCOMPARE(panel.chatToolServices().flow_runs,
+                 static_cast<flow::IFlowChatRuns*>(panel.m_flow_chat_runs.get()));
+    }
+
+    // The chat's workflow catalog (the model's and the workflow picker's, D-C24) is the Workflows
+    // tab's runs' catalog, field for field; the picker's "+ Add workflow..." only shows the
+    // Workflows tab, where New and Import are.
+    void chatWorkflowCatalog_isTheWorkflowsRuns_andAddOnlyShowsTheTab() {
+        sak::test::AiFakeToolRunner runner;
+        ai::AiApprovalService approvals([] {
+            return ai::AiApprovalContext{.mode = ai::AiAccessMode::AssistedFullAccess,
+                                         .unattended_confirmed = false,
+                                         .lease_manager_available = true};
+        });
+        AiAssistantPanel panel(nullptr, createAppQuickActionController());
+        QVERIFY(panel.chatWorkflowCatalog().isEmpty());
+        panel.buildWorkflowsForChat(&runner, approvals);
+        const QList<flow::FlowChatCatalogEntry> runs = panel.m_flow_chat_runs->catalog();
+        const QList<ai::AiChatWorkflowEntry> chat = panel.chatWorkflowCatalog();
+        QVERIFY(!chat.isEmpty());
+        QCOMPARE(chat.size(), runs.size());
+        for (qsizetype index = 0; index < chat.size(); ++index) {
+            QCOMPARE(chat.at(index).flow_id, runs.at(index).flow_id);
+            QCOMPARE(chat.at(index).name, runs.at(index).name);
+            QCOMPARE(chat.at(index).summary, runs.at(index).summary);
+            QCOMPARE(chat.at(index).built_in, runs.at(index).built_in);
+            QCOMPARE(chat.at(index).inputs, runs.at(index).inputs);
+        }
+        QVERIFY(panel.m_sub_tabs->currentIndex() != panel.m_workflows_tab_index);
+        panel.openWorkflowsForAdd();
+        QCOMPARE(panel.m_sub_tabs->currentIndex(), panel.m_workflows_tab_index);
+    }
+
+    // A run's card answered in the chat goes to the Workflows tab's runs through the forwarder
+    // (this closes step (e)'s "no answer route until FLOWS2's runs"): refused with the forwarder's
+    // reason before they are joined, then by the runs, with theirs, for a question no run asked.
+    void chatRunCardAnswerReachesTheWorkflowsRuns() {
+        sak::test::AiFakeToolRunner runner;
+        ai::AiApprovalService approvals([] {
+            return ai::AiApprovalContext{.mode = ai::AiAccessMode::AssistedFullAccess,
+                                         .unattended_confirmed = false,
+                                         .lease_manager_available = true};
+        });
+        AiAssistantPanel panel(nullptr, createAppQuickActionController());
+        const ai::AiQuestionSettledEvent settled{.user_input_id = QStringLiteral("no-question")};
+        const auto before = panel.answerChatRunQuestion(QStringLiteral("chat-1"), settled);
+        QVERIFY(!before.has_value());
+        QCOMPARE(before.error(), panel.m_flow_chat_runs->refusalReason());
+        panel.buildWorkflowsForChat(&runner, approvals);
+        QVERIFY(panel.m_flow_chat_runs->isBound());
+        const auto after = panel.answerChatRunQuestion(QStringLiteral("chat-1"), settled);
+        QVERIFY(!after.has_value());
+        QVERIFY(!after.error().isEmpty());
+        QVERIFY(after.error() != before.error());
+    }
+
+    // A provider-gateway call of the chat arms the chat's own MCP idle reap when it returns (from
+    // the worker that ran it), not the old chat's.
+    void chatGatewayCallArmsTheChatsMcpIdleReap() {
+        AiAssistantPanel panel;
+        const ai::AiToolServices services = panel.chatToolServices();
+        QVERIFY(services.mcp_call_finished);
+        QVERIFY(panel.m_chat_mcp_idle_reaper != nullptr);
+        QVERIFY(!panel.m_chat_mcp_idle_reaper->isArmed());
+        std::thread worker(services.mcp_call_finished);
+        worker.join();
+        QTRY_VERIFY(panel.m_chat_mcp_idle_reaper->isArmed());
+        QVERIFY(panel.m_mcp_idle_reaper == nullptr);
+    }
+
+    // The chat's command record (the old chat's recordToolCallCommand): a command the runner ran
+    // reaches the open chat's command log from the worker that ran it, through the session host.
+    void chatCommandRecordReachesTheOpenChatsLog() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        AiAssistantPanel panel;
+        QVERIFY(ai::ModelVendorRegistry::builtin().has_value());
+        ai::ModelSelection selection(*ai::ModelVendorRegistry::builtin(),
+                                     *panel.m_model_credential_store,
+                                     *panel.m_model_prices,
+                                     dir.filePath(QStringLiteral("model.json")));
+        ai::AiChatSessionHostDeps deps =
+            chatHostDeps(panel, selection, []() -> std::unique_ptr<ai::IAiToolRunner> {
+                return std::make_unique<sak::test::AiFakeToolRunner>();
+            });
+        const QString root = dir.filePath(QStringLiteral("sessions"));
+        deps.open_chat_store =
+            [root]() -> std::expected<std::shared_ptr<ai::ConversationStore>, QString> {
+            auto store = std::make_shared<ai::ConversationStore>(root);
+            QString error;
+            if (!store->startSession(QStringLiteral("record test"), &error)) {
+                return std::unexpected(error);
+            }
+            return store;
+        };
+        panel.m_chat_host = std::make_unique<ai::AiChatSessionHost>(std::move(deps));
+        QVERIFY(panel.m_chat_host->session() != nullptr);
+        const QString chat_id = panel.m_chat_host->chatServices()->store->currentSessionId();
+        const ai::AiToolServices services = panel.chatToolServices();
+        QVERIFY(services.record_command);
+        ai::AiToolCallContext context;
+        context.session_id = chat_id;
+        const QJsonObject result{{QStringLiteral("stdout"), QStringLiteral("Running")}};
+        std::thread worker([&services, &context, &result] {
+            services.record_command(context, QStringLiteral("Get-Service -Name Spooler"), result);
+        });
+        worker.join();
+        const auto command_hits = [&root, &chat_id] {
+            const ai::ConversationStore reopened(root);
+            const QVector<ai::AiSessionSearchResult> hits =
+                reopened.searchSessions(QStringLiteral("Spooler"));
+            return std::ranges::count_if(hits, [&chat_id](const ai::AiSessionSearchResult& hit) {
+                return hit.source == QStringLiteral("command") && hit.session.id == chat_id;
+            });
+        };
+        QTRY_COMPARE(command_hits(), qsizetype{1});
+        // The host goes before the selection it points at.
+        panel.m_chat_host.reset();
+    }
+
+    // On a build with the web host the status bar says the chat's state, never the legacy
+    // task and key: starting, then why it cannot start; the model; the access mode.
+    // The chat on the web host shares the panel's model client. Mounted, the old chat's turn slots
+    // stop listening: a new-chat reply carrying a tool call never reaches the old handler, so
+    // no old tool turn starts and the old loop sends nothing more.
+    void chatRepliesNeverDriveTheOldTurnLoop() {
+        AiAssistantPanel panel;
+        QVERIFY(panel.ensurePersistentSession(
+            QStringLiteral("Detached %1").arg(QUuid::createUuid().toString(QUuid::Id128))));
+        // Attached (the old chat's own reply), the old handler takes it.
+        ai::OpenAIResponseResult attached;
+        attached.id = QStringLiteral("resp_old_chat");
+        attached.output_text = QStringLiteral("Old chat reply.");
+        Q_EMIT panel.m_client->responseReady(attached);
+        QCOMPARE(panel.m_previousResponseId, QStringLiteral("resp_old_chat"));
+
+        panel.detachLegacyChatFromClient();
+        QSignalSpy started(panel.m_client.get(), &ai::ModelClient::requestStarted);
+        ai::OpenAIResponseResult new_chat;
+        new_chat.id = QStringLiteral("resp_new_chat");
+        new_chat.function_calls.append(ai::OpenAIFunctionCall{
+            .call_id = QStringLiteral("call_1"),
+            .name = QStringLiteral("inventory"),
+            .arguments_json = QStringLiteral("{}"),
+        });
+        const int iterations = panel.m_toolTurnIterations;
+        Q_EMIT panel.m_client->responseReady(new_chat);
+        QCoreApplication::processEvents();
+        QCOMPARE(panel.m_previousResponseId, QStringLiteral("resp_old_chat"));
+        QCOMPARE(panel.m_toolTurnIterations, iterations);
+        QCOMPARE(started.count(), 0);
+    }
+
+    // The chat on the web host refuses irreversible steps in Unattended (D-C6), so its
+    // confirmation says so in L4c's words; the old chat, whose catastrophic commands still ask,
+    // keeps its own.
+    void chatUnattendedConfirmationSaysWhatItRefuses() {
+        const ai::UnattendedPrompt chat = AiAssistantPanel::chatUnattendedPrompt();
+        QCOMPARE(chat.window_title, QStringLiteral("Turn On Unattended Full Access"));
+        QCOMPARE(chat.body,
+                 QStringLiteral("Unattended runs every other change without asking, but it never "
+                                "erases disks, changes partitions, edits boot settings or deletes "
+                                "backups: those need Assisted. It also refuses commands it cannot "
+                                "inspect and desktop or clipboard input. Turn this on only for "
+                                "work you have reviewed."));
+        QVERIFY(!chat.body.contains(QStringLiteral("still ask")));
+        QCOMPARE(chat.accept_text, QStringLiteral("Turn On"));
+        QVERIFY(
+            AiAssistantPanel::legacyUnattendedPrompt().body.contains(QStringLiteral("still ask")));
+    }
+
+    // The chat page's footer (D-C22): the old chat's tools are exactly Artifacts, Report and
+    // Resume Waiting Run, each enabled as its hidden button is.
+    void oldChatToolsMenuHasTheThreeToolsAndMirrorsTheirButtons() {
+        AiAssistantPanel panel;
+        QWidget owner;
+        panel.addLegacyChatFooterActions(&owner);
+        const QList<QAction*> actions = panel.m_old_chat_tools_menu->actions();
+        QStringList texts;
+        for (const QAction* action : actions) {
+            texts << action->text();
+        }
+        QCOMPARE(texts,
+                 (QStringList{QStringLiteral("Artifacts"),
+                              QStringLiteral("Report"),
+                              QStringLiteral("Resume Waiting Run")}));
+        const PanelChrome* chrome = PanelChrome::find(&owner);
+        QVERIFY(chrome != nullptr && chrome->footerActions() != nullptr);
+        panel.m_artifactsButton->setEnabled(true);
+        panel.m_resumeGateButton->setEnabled(false);
+        Q_EMIT panel.m_old_chat_tools_menu->aboutToShow();
+        QVERIFY(actions.at(0)->isEnabled());
+        QVERIFY(!actions.at(2)->isEnabled());
+        panel.m_resumeGateButton->setEnabled(true);
+        Q_EMIT panel.m_old_chat_tools_menu->aboutToShow();
+        QVERIFY(actions.at(2)->isEnabled());
+    }
+
+    // Each old-chat tool reaches its own existing slot, after the menu's call has returned.
+    void oldChatToolsEachReachTheirSlot() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        AiAssistantPanel panel;
+        QWidget owner;
+        panel.addLegacyChatFooterActions(&owner);
+        // A store with no chat open: Artifacts says its folder is unavailable.
+        panel.m_conversationStore =
+            std::make_shared<ai::ConversationStore>(dir.filePath(QStringLiteral("sessions")));
+        QSignalSpy log(&panel, &AiAssistantPanel::logOutput);
+        QSignalSpy status(&panel, &AiAssistantPanel::statusMessage);
+        const auto saw = [](const QSignalSpy& spy, const QString& words) {
+            return std::any_of(spy.cbegin(), spy.cend(), [&words](const QList<QVariant>& call) {
+                return call.at(0).toString().contains(words);
+            });
+        };
+        const QList<QAction*> actions = panel.m_old_chat_tools_menu->actions();
+        actions.at(0)->trigger();
+        QTRY_VERIFY(saw(log, QStringLiteral("Artifact folder unavailable")));
+        actions.at(1)->trigger();
+        QTRY_VERIFY(saw(status, QStringLiteral("before exporting a report")));
+        actions.at(2)->trigger();
+        QTRY_VERIFY(saw(status, QStringLiteral("No waiting AI run to resume")));
+    }
+
+    // Browser Control shows the rail's own section in a dialog and gives it back on close: one
+    // implementation, wherever it is shown.
+    void browserControlShowsTheRailSectionInADialogAndGivesItBack() {
+        AiAssistantPanel panel;
+        QWidget owner;
+        panel.addLegacyChatFooterActions(&owner);
+        QWidget* section = panel.m_browser_control_section;
+        QVERIFY(section != nullptr);
+        QWidget* rail = section->parentWidget();
+        QVERIFY(panel.m_browser_control_home_layout->indexOf(section) >= 0);
+        panel.m_browser_control_button->click();
+        // Queued: the dialog opens after the press returned.
+        QVERIFY(panel.m_browser_control_dialog.isNull());
+        QTRY_VERIFY(!panel.m_browser_control_dialog.isNull());
+        const QPointer<QDialog> dialog = panel.m_browser_control_dialog;
+        QCOMPARE(section->parentWidget(), static_cast<QWidget*>(dialog.data()));
+        QVERIFY(dialog->isAncestorOf(panel.m_browser_extension_button));
+        dialog->reject();
+        QCOMPARE(section->parentWidget(), rail);
+        QVERIFY(panel.m_browser_control_home_layout->indexOf(section) >= 0);
+        QTRY_VERIFY(dialog.isNull());
+    }
+
+    void chatStatusDetailsSayTheChatsState() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        AiAssistantPanel panel;
+        QVERIFY(panel.chatStatusDetails().startsWith(QStringLiteral("Chat: Starting | Model: ")));
+        QVERIFY(!panel.chatStatusDetails().contains(QStringLiteral("Key:")));
+        QVERIFY(ai::ModelVendorRegistry::builtin().has_value());
+        panel.m_chat_selection =
+            std::make_unique<ai::ModelSelection>(*ai::ModelVendorRegistry::builtin(),
+                                                 *panel.m_model_credential_store,
+                                                 *panel.m_model_prices,
+                                                 dir.filePath(QStringLiteral("model.json")));
+        // No runner: the chat cannot start, and the status bar says why.
+        panel.m_chat_host = std::make_unique<ai::AiChatSessionHost>(
+            chatHostDeps(panel, *panel.m_chat_selection, {}));
+        QVERIFY(panel.m_chat_host->session() == nullptr);
+        const QString details = panel.chatStatusDetails();
+        QVERIFY2(details.startsWith(QStringLiteral("Chat: Cannot start: ") +
+                                    panel.m_chat_host->sessionError()),
+                 qPrintable(details));
+        QVERIFY2(details.contains(QStringLiteral("| Model: None chosen |")), qPrintable(details));
+        // The chat's own mode (its host's), not the legacy access box.
+        // The browser control state, from the same section the footer action shows (D-C22).
+        QVERIFY2(details.contains(QStringLiteral(" | Browser: ")), qPrintable(details));
+        QVERIFY2(details.contains(QStringLiteral("| Access: Assisted Full Access")),
+                 qPrintable(details));
+        panel.m_chat_host.reset();
+        panel.m_chat_selection.reset();
+        // A Chat page that could not be built at all says why, never "Starting".
+        panel.m_chat_mount_error = QStringLiteral("the model vendor catalogue could not be read");
+        QVERIFY2(panel.chatStatusDetails().startsWith(
+                     QStringLiteral("Chat: Cannot start: the model vendor catalogue")),
+                 qPrintable(panel.chatStatusDetails()));
     }
 
     // A tool that will not stop used to freeze teardown for 30 s and then qFatal. release()
@@ -1452,7 +2131,9 @@ private Q_SLOTS:
         constexpr int kOldDebounceWithMarginMs = 900;
         constexpr qint64 kResponseInputTokens = 4321;
         AiAssistantPanel panel;
-        panel.m_apiKey = QStringLiteral("test-key-") + QString(32, QLatin1Char('x'));
+        QVERIFY(panel.m_model_credentials->setApiKey(AiAssistantPanel::modelVendorId(),
+                                                     QStringLiteral("test-key-") +
+                                                         QString(32, QLatin1Char('x'))));
         QVERIFY(panel.m_messageEdit != nullptr);
         QVERIFY(panel.m_contextWindowLabel != nullptr);
         panel.m_messageEdit->setPlainText(QStringLiteral("draft that must not be sent anywhere"));
@@ -1470,6 +2151,256 @@ private Q_SLOTS:
                  qPrintable(panel.m_contextWindowLabel->text()));
     }
 
+    // D1 (docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md 4.5): the live list joined with the capability
+    // records, filtered to the models that call tools; the GPT-5.6-only rule of 2026-07-30 is gone.
+    // The current choice stays while it is offered, else the vendor row's default model is chosen.
+    void modelListOffersTheVendorsToolCallingModels() {
+        AiAssistantPanel panel;
+        const ai::ModelListSelection selection =
+            panel.offerModels({QStringLiteral("gpt-4o"),
+                               QStringLiteral("text-embedding-3-small"),
+                               QStringLiteral("gpt-5.6-sol"),
+                               QStringLiteral("gpt-5.4-mini"),
+                               QStringLiteral("dall-e-3")});
+        QStringList offered;
+        for (int row = 0; row < panel.m_modelCombo->count(); ++row) {
+            offered << panel.m_modelCombo->itemText(row);
+        }
+        QCOMPARE(offered,
+                 (QStringList{QStringLiteral("gpt-4o"),
+                              QStringLiteral("gpt-5.6-sol"),
+                              QStringLiteral("gpt-5.4-mini")}));
+        QCOMPARE(selection.without_tools.size(), 2);
+        QCOMPARE(panel.m_modelCombo->currentText(), QStringLiteral("gpt-5.6-sol"));
+        panel.m_modelCombo->setCurrentIndex(panel.m_modelCombo->findText(QStringLiteral("gpt-4o")));
+        (void)panel.offerModels({QStringLiteral("gpt-5.6-sol"), QStringLiteral("gpt-4o")});
+        QCOMPARE(panel.m_modelCombo->currentText(), QStringLiteral("gpt-4o"));
+    }
+
+    // Plan 4.5: a remembered key loaded at start is a credential set, so with no model list kept
+    // from before the panel fetches it once; with one kept, it offers that and asks nobody. The
+    // vendor here is a loopback server standing in for OpenAI's origin.
+    void startFetchesTheModelListOnlyWhenNoneIsKept() {
+        const QString cache = ai::modelListCachePath(AiAssistantPanel::modelVendorId());
+        QFile::remove(cache);
+        const auto remove_cache = qScopeGuard([&cache]() { QFile::remove(cache); });
+        sak::test::ScriptedLoopbackHttpServer server({sak::test::jsonReply(
+            200, R"({"object":"list","data":[{"id":"gpt-5.6-sol"},{"id":"dall-e-3"}]})")});
+        QVERIFY(server.listening());
+        const auto vendors =
+            sak::test::loopbackVendors(server.origin(), true, AiAssistantPanel::modelVendorId());
+        QVERIFY(vendors);
+        AiAssistantPanel panel;
+        panel.m_client =
+            std::make_unique<ai::ModelClient>(panel.m_model_credentials, &*vendors, &panel);
+        panel.connectOpenAiClientSignals();
+        QVERIFY(panel.m_model_credentials->setApiKey(AiAssistantPanel::modelVendorId(),
+                                                     sak::test::loopTestKey()));
+
+        panel.loadCachedModelList();
+        QVERIFY(panel.m_client->isBusy());
+        QVERIFY(QTest::qWaitFor([&panel]() { return !panel.m_client->isBusy(); }, 15'000));
+        QCOMPARE(server.requests().size(), size_t{1});
+        QVERIFY(server.requests().front().find("GET /v1/models ") != std::string::npos);
+        QCOMPARE(panel.m_modelCombo->count(), 1);
+        QCOMPARE(panel.m_modelCombo->itemText(0), QStringLiteral("gpt-5.6-sol"));
+        QVERIFY(QFileInfo::exists(cache));
+
+        panel.loadCachedModelList();
+        QVERIFY(!panel.m_client->isBusy());
+        QCOMPARE(server.requests().size(), size_t{1});
+        QCOMPARE(panel.m_modelCombo->itemText(0), QStringLiteral("gpt-5.6-sol"));
+    }
+
+    // P1 (docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md 4.2): the OpenAI API-key route keeps
+    // previous_response_id -- the next request continues the last response and replays nothing --
+    // and every turn also goes to the session's turns.jsonl, so the chat could continue on a vendor
+    // that keeps no conversation. The request names its route, never a key.
+    void openAiRouteKeepsPreviousResponseAndWritesTheTurnHistory() {
+        AiAssistantPanel panel;
+        QVERIFY(panel.ensurePersistentSession(
+            QStringLiteral("Turn history %1").arg(QUuid::createUuid().toString(QUuid::Id128))));
+        // No key is loaded, so the request is refused before anything is sent; the technician's
+        // turn is written first.
+        panel.startChatRequest(QStringLiteral("Why is the PC slow?"));
+        ai::OpenAIResponseResult result;
+        result.id = QStringLiteral("resp_turn_1");
+        result.output_text = QStringLiteral("Check the startup apps.");
+        panel.m_request_model = QStringLiteral("gpt-5.6-sol");
+        panel.onResponseReady(result);
+
+        const ai::OpenAIResponseRequest next = panel.buildChatRequest(QStringLiteral("And then?"));
+        QCOMPARE(next.vendor_id, QStringLiteral("openai"));
+        QCOMPARE(next.previous_response_id, QStringLiteral("resp_turn_1"));
+        QVERIFY(next.history.isEmpty());
+
+        QString error;
+        const auto items = panel.m_turn_history->load(panel.m_conversationStore->currentSessionId(),
+                                                      &error);
+        QVERIFY2(items.has_value(), qPrintable(error));
+        QCOMPARE(items->size(), 2);
+        QCOMPARE(static_cast<int>(items->at(0).kind),
+                 static_cast<int>(ai::TurnItemKind::UserMessage));
+        QCOMPARE(items->at(0).text, QStringLiteral("Why is the PC slow?"));
+        QCOMPARE(static_cast<int>(items->at(1).kind),
+                 static_cast<int>(ai::TurnItemKind::AssistantText));
+        QCOMPARE(items->at(1).text, QStringLiteral("Check the startup apps."));
+        QCOMPARE(items->at(1).vendor_id, QStringLiteral("openai"));
+        QCOMPARE(items->at(1).model_id, QStringLiteral("gpt-5.6-sol"));
+    }
+
+    // Path G (docs/AI_HARNESS_PORT_PLAN.md 1.2, row G) went with FLOWS2's B7: Send with an
+    // attached workflow that has required inputs opens no prompt of its own. The request goes to
+    // the AI with the workflow attached and its inputs named, and the AI asks for what is missing
+    // in the chat. Through the real Send route; the vendor is a loopback server standing in under
+    // the panel's vendor id. A prompt that does open is recorded and dismissed, so a regression
+    // fails here instead of waiting on a dialog nobody answers.
+    void sendingWithAnAttachedWorkflowOpensNoPromptAndAsksTheAi() {
+        sak::test::ScriptedLoopbackHttpServer server(
+            {sak::test::sseReply({sak::test::completedEvent("Which drive should I repair?")})});
+        QVERIFY(server.listening());
+        const auto vendors =
+            sak::test::loopbackVendors(server.origin(), true, AiAssistantPanel::modelVendorId());
+        QVERIFY(vendors);
+        AiAssistantPanel panel;
+        panel.m_client =
+            std::make_unique<ai::ModelClient>(panel.m_model_credentials, &*vendors, &panel);
+        panel.connectOpenAiClientSignals();
+        QVERIFY(panel.m_model_credentials->setApiKey(AiAssistantPanel::modelVendorId(),
+                                                     sak::test::loopTestKey()));
+        panel.m_modelCombo->addItem(sak::test::kLoopToolModel);
+        panel.m_modelCombo->setCurrentIndex(
+            panel.m_modelCombo->findText(sak::test::kLoopToolModel));
+
+        ai::WorkflowTemplate workflow;
+        workflow.id = QStringLiteral("path-g-inputs");
+        workflow.title = QStringLiteral("Repair a drive");
+        workflow.starter_prompt =
+            QStringLiteral("Check and repair the drive the technician names.");
+        workflow.required_inputs = {{.id = QStringLiteral("target_drive"),
+                                     .label = QStringLiteral("Target drive"),
+                                     .type = QStringLiteral("text"),
+                                     .required = true},
+                                    {.id = QStringLiteral("log_folder"),
+                                     .label = QStringLiteral("Log folder"),
+                                     .type = QStringLiteral("folder"),
+                                     .required = true}};
+        panel.addWorkflowContextChip(workflow);
+        QCOMPARE(panel.m_contextItems.size(), 1);
+
+        QStringList prompts;
+        QTimer watch;
+        watch.setInterval(10);
+        connect(&watch, &QTimer::timeout, &watch, [&prompts]() {
+            if (QWidget* modal = QApplication::activeModalWidget()) {
+                prompts << QStringLiteral("%1 \"%2\"")
+                               .arg(QString::fromLatin1(modal->metaObject()->className()),
+                                    modal->windowTitle());
+                if (auto* dialog = qobject_cast<QDialog*>(modal)) {
+                    dialog->reject();
+                } else {
+                    modal->close();
+                }
+            }
+        });
+        watch.start();
+
+        panel.m_messageEdit->setPlainText(QStringLiteral("Repair this PC"));
+        panel.onSendClicked();
+        QVERIFY(QTest::qWaitFor([&server]() { return !server.requests().empty(); }, 15'000));
+        QVERIFY(QTest::qWaitFor([&panel]() { return !panel.m_client->isBusy(); }, 15'000));
+        watch.stop();
+
+        QVERIFY2(prompts.isEmpty(),
+                 qPrintable(QStringLiteral("Send opened a prompt: %1")
+                                .arg(prompts.join(QStringLiteral(", ")))));
+        QCOMPARE(server.requests().size(), size_t{1});
+        const std::string sent = server.requests().front();
+        for (const char* expected : {"POST /v1/responses ",
+                                     "Repair this PC",
+                                     "Workflow: Repair a drive",
+                                     "Required inputs:",
+                                     "Target drive (text) required",
+                                     "Log folder (folder) required"}) {
+            QVERIFY2(sent.find(expected) != std::string::npos, expected);
+        }
+    }
+
+    // P2 (docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md 4.2): a vendor that keeps no conversation is never
+    // sent previous_response_id. The tool continuation carries the chat so far with the model's
+    // call answered by its output (not a bare output the vendor has never seen), and the next
+    // turn sends the whole chat from turns.jsonl. The vendor is a loopback server whose row says
+    // server_side_state false, standing in under the panel's vendor id.
+    void statelessVendorIsSentTheChatHistoryNotAPreviousResponse() {
+        sak::test::ScriptedLoopbackHttpServer server(
+            {sak::test::sseReply({sak::test::completedEvent("Then check the disk.")})});
+        QVERIFY(server.listening());
+        const auto vendors =
+            sak::test::loopbackVendors(server.origin(), false, AiAssistantPanel::modelVendorId());
+        QVERIFY(vendors);
+        AiAssistantPanel panel;
+        panel.m_client =
+            std::make_unique<ai::ModelClient>(panel.m_model_credentials, &*vendors, &panel);
+        panel.connectOpenAiClientSignals();
+        QVERIFY(panel.m_model_credentials->setApiKey(AiAssistantPanel::modelVendorId(),
+                                                     sak::test::loopTestKey()));
+        panel.m_modelCombo->addItem(sak::test::kLoopToolModel);
+        panel.m_modelCombo->setCurrentIndex(
+            panel.m_modelCombo->findText(sak::test::kLoopToolModel));
+        QVERIFY(!panel.modelVendorKeepsConversation());
+        QVERIFY(panel.ensurePersistentSession(
+            QStringLiteral("Stateless %1").arg(QUuid::createUuid().toString(QUuid::Id128))));
+
+        // The first turn as the panel writes it: the question, then the model's tool call.
+        panel.recordTurnItems(
+            ai::TurnHistoryStore::userTurn(QStringLiteral("Why is the PC slow?"), {}));
+        ai::OpenAIResponseResult first;
+        first.id = QStringLiteral("resp_stateless_1");
+        first.function_calls = {{.call_id = QStringLiteral("call_1"),
+                                 .name = QStringLiteral("get_time"),
+                                 .arguments_json = QStringLiteral("{}")}};
+        panel.recordTurnItems(ai::TurnHistoryStore::responseTurn(
+            first, AiAssistantPanel::modelVendorId(), sak::test::kLoopToolModel));
+
+        const ai::OpenAIResponseRequest continuation = panel.buildToolContinuationRequest(
+            first, {{.call_id = QStringLiteral("call_1"), .output = QStringLiteral("12:00")}});
+        QVERIFY(continuation.previous_response_id.isEmpty());
+        QVERIFY(continuation.function_outputs.isEmpty());
+        QCOMPARE(continuation.history.size(), 3);
+        QCOMPARE(static_cast<int>(continuation.history.at(0).type),
+                 static_cast<int>(ai::OpenAIHistoryItem::Type::UserMessage));
+        QCOMPARE(static_cast<int>(continuation.history.at(1).type),
+                 static_cast<int>(ai::OpenAIHistoryItem::Type::FunctionCall));
+        QCOMPARE(continuation.history.at(1).call_id, QStringLiteral("call_1"));
+        QCOMPARE(static_cast<int>(continuation.history.at(2).type),
+                 static_cast<int>(ai::OpenAIHistoryItem::Type::FunctionOutput));
+        QCOMPARE(continuation.history.at(2).output, QStringLiteral("12:00"));
+
+        panel.recordTurnItems(ai::TurnHistoryStore::functionOutputs(
+            {{.call_id = QStringLiteral("call_1"), .output = QStringLiteral("12:00")}}));
+        ai::OpenAIResponseResult answer;
+        answer.id = QStringLiteral("resp_stateless_2");
+        answer.output_text = QStringLiteral("It is noon.");
+        panel.recordTurnItems(ai::TurnHistoryStore::responseTurn(
+            answer, AiAssistantPanel::modelVendorId(), sak::test::kLoopToolModel));
+        panel.m_previousResponseId = answer.id;  // held, and still never sent to this vendor
+
+        panel.startChatRequest(QStringLiteral("And then?"));
+        QVERIFY(QTest::qWaitFor([&panel]() { return !panel.m_client->isBusy(); }, 15'000));
+        QCOMPARE(server.requests().size(), size_t{1});
+        const std::string sent = server.requests().front();
+        QVERIFY(sent.find("previous_response_id") == std::string::npos);
+        for (const char* expected : {"Why is the PC slow?",
+                                     R"("type":"function_call")",
+                                     R"("call_id":"call_1")",
+                                     R"("type":"function_call_output")",
+                                     "It is noon.",
+                                     "And then?"}) {
+            QVERIFY2(sent.find(expected) != std::string::npos, expected);
+        }
+        QVERIFY(sent.find("Why is the PC slow?") < sent.find("And then?"));
+    }
+
     // The Win32 MCP call polls this check; Stop must flip it so the call kills its server and
     // returns instead of holding the run in Cancelling until the call's own timeout.
     void stopFlipsToolCallCancelCheck() {
@@ -1479,43 +2410,6 @@ private Q_SLOTS:
         QVERIFY(!cancelled());
         panel.onStopClicked();
         QVERIFY(cancelled());
-    }
-
-    // Offline install_bundle with a wrong-typed 'packed_only' (a JSON number, which
-    // QJsonValue::toBool() would silently read as false) is REJECTED up front, so a
-    // stringified/mistyped flag can never quietly disable the air-gap and let the
-    // install fetch from the network.
-    void offlineInstallRejectsWrongTypedPackedOnly() {
-        AiAssistantPanel panel;
-        const QJsonObject result = panel.offlineRunOperation(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("manifest_path"), QStringLiteral("m.json")},
-                        {QStringLiteral("packed_only"), 1}},
-            QStringLiteral("install_bundle"));
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // Exact text: "packed_only" alone also appears in the missing-manifest and
-        // unknown-operation refusals, so only the full message proves the TYPE guard fired.
-        QCOMPARE(result.value(QStringLiteral("error_message")).toString(),
-                 QStringLiteral("install_bundle 'packed_only' must be a boolean (or the string "
-                                "\"true\"/\"false\")"));
-    }
-
-    // A malformed package_id (a path-like 'fire/fox') is rejected rather than
-    // silently repaired into a DIFFERENT valid package ('firefox'), which would
-    // redirect the install to the wrong product.
-    void offlineDownloadRejectsMalformedPackageId() {
-        AiAssistantPanel panel;
-        QJsonArray packages;
-        packages.append(QJsonObject{{QStringLiteral("package_id"), QStringLiteral("fire/fox")}});
-        const QJsonObject result =
-            panel.offlineRunOperation(panel.captureToolCallContext(),
-                                      QJsonObject{{QStringLiteral("packages"), packages}},
-                                      QStringLiteral("direct_download"));
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // The refusal must ECHO the rejected id: that is what proves nothing was silently
-        // repaired into a different, valid package before the check ran.
-        QCOMPARE(result.value(QStringLiteral("error_message")).toString(),
-                 QStringLiteral("Package item has an invalid package_id: fire/fox"));
     }
 
     // A valid recovery-resume snapshot enables resume at its recorded index; a
@@ -1647,8 +2541,8 @@ private Q_SLOTS:
         ai::WorkflowTemplate workflow;
         workflow.id = QStringLiteral("flow");
         workflow.source_path = workflow_path;
-        workflow.phases.append({.id = QStringLiteral("p0")});
-        workflow.phases.append({.id = QStringLiteral("p1")});
+        workflow.phases.append(workflowPhase(QStringLiteral("p0")));
+        workflow.phases.append(workflowPhase(QStringLiteral("p1")));
         const auto revision = AiAssistantPanel::workflowRevision(workflow);
         QVERIFY(revision.has_value());
         ai::AiHumanGate gate;
@@ -1767,9 +2661,9 @@ private Q_SLOTS:
         workflow.role = QStringLiteral("test");
         workflow.starter_prompt = QStringLiteral("Test resume binding");
         workflow.source_path = source_path;
-        workflow.phases.append({.id = QStringLiteral("phase_one"),
-                                .type = QStringLiteral("overseer"),
-                                .prompt = QStringLiteral("Check state")});
+        workflow.phases.append(workflowPhase(QStringLiteral("phase_one"),
+                                             QStringLiteral("overseer"),
+                                             QStringLiteral("Check state")));
         QStringList errors;
         QVERIFY2(panel.m_workflowStore->addWorkflow(workflow, &errors),
                  qPrintable(errors.join(QLatin1Char('\n'))));
@@ -1850,12 +2744,24 @@ private Q_SLOTS:
 
     void workflowRequirementProbeCoversEveryCatalogKind() {
         const QVector<ai::WorkflowRequirement> requirements{
-            {.id = QStringLiteral("run_powershell"), .kind = QStringLiteral("sak_tool")},
-            {.id = QStringLiteral("web_search"), .kind = QStringLiteral("openai_tool")},
-            {.id = QStringLiteral("report_button"), .kind = QStringLiteral("bundled_tool")},
-            {.id = QStringLiteral("chocolatey_portable"), .kind = QStringLiteral("bundled_tool")},
-            {.id = QStringLiteral("powershell"), .kind = QStringLiteral("system_tool")},
-            {.id = QStringLiteral("dism"), .kind = QStringLiteral("windows_component")},
+            {.id = QStringLiteral("run_powershell"),
+             .kind = QStringLiteral("sak_tool"),
+             .install_policy = QString()},
+            {.id = QStringLiteral("web_search"),
+             .kind = QStringLiteral("openai_tool"),
+             .install_policy = QString()},
+            {.id = QStringLiteral("report_button"),
+             .kind = QStringLiteral("bundled_tool"),
+             .install_policy = QString()},
+            {.id = QStringLiteral("chocolatey_portable"),
+             .kind = QStringLiteral("bundled_tool"),
+             .install_policy = QString()},
+            {.id = QStringLiteral("powershell"),
+             .kind = QStringLiteral("system_tool"),
+             .install_policy = QString()},
+            {.id = QStringLiteral("dism"),
+             .kind = QStringLiteral("windows_component"),
+             .install_policy = QString()},
         };
         for (const auto& requirement : requirements) {
             const auto result = AiAssistantPanel::workflowRequirementAvailable(requirement);
@@ -1863,8 +2769,10 @@ private Q_SLOTS:
                      qPrintable(result.has_value() ? QString{} : result.error()));
         }
 
-        const auto unknown = AiAssistantPanel::workflowRequirementAvailable(
-            {.id = QStringLiteral("invented"), .kind = QStringLiteral("invented_kind")});
+        const auto unknown =
+            AiAssistantPanel::workflowRequirementAvailable({.id = QStringLiteral("invented"),
+                                                            .kind = QStringLiteral("invented_kind"),
+                                                            .install_policy = QString()});
         QVERIFY(!unknown.has_value());
         QCOMPARE(unknown.error(), QStringLiteral("unknown requirement kind 'invented_kind'"));
     }
@@ -1919,6 +2827,7 @@ private Q_SLOTS:
     void contextPressureMessageDescribesLocalRefusal() {
         AiAssistantPanel panel;
         QVERIFY(panel.m_modelCombo != nullptr);
+        (void)panel.offerModels({QStringLiteral("gpt-5.6-sol")});
         QVERIFY(panel.m_modelCombo->count() > 0);
         panel.m_modelCombo->setCurrentIndex(0);
         panel.m_contextInputTokens = panel.currentContextWindowTokens();
@@ -1932,48 +2841,6 @@ private Q_SLOTS:
         QVERIFY(message.contains(QStringLiteral("Full-context requests are refused locally")));
         QVERIFY(message.contains(QStringLiteral("server truncation is disabled")));
         QVERIFY(!message.contains(QStringLiteral("auto-truncating")));
-    }
-
-    // sak_app_action "list" returns the seeded built-in action catalog with risk
-    // flags, so the assistant can enumerate the app's OWN technician actions headless.
-    void appActionListReturnsSeededCatalogWithRiskFlags() {
-        AiAssistantPanel panel(nullptr, createAppQuickActionController());
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("list")},
-                        {QStringLiteral("action_id"), QString()},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("operation")).toString(), QStringLiteral("list"));
-        // Exact catalog size: 10 QuickActions + 40 read-only + 24 mutating registrations. A
-        // floor would tolerate registrations silently failing (registerAction returns false
-        // on a duplicate/empty id) and the assistant losing actions it can no longer reach.
-        // 21 -> 24 on 2026-08-27: network.enable_adapter / disable_adapter / rename_adapter
-        // (R5-IDX-19c). This assertion is what caught them being added, which is the point.
-        // 71 -> 74 on 2026-10-31: the three Microsoft Defender actions that replaced the
-        // retired app_run_action manifest path.
-        QCOMPARE(result.value(QStringLiteral("action_count")).toInt(), 74);
-
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        QSet<QString> admin_maintenance;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            const QString id = action.value(QStringLiteral("id")).toString();
-            if (id == QStringLiteral("action.verify_system_files") ||
-                id.startsWith(QStringLiteral("action.microsoft_defender_"))) {
-                admin_maintenance.insert(id);
-                QVERIFY2(action.value(QStringLiteral("requires_admin")).toBool(), qPrintable(id));
-                QVERIFY2(action.value(QStringLiteral("mutating")).toBool(), qPrintable(id));
-                QVERIFY2(!action.value(QStringLiteral("read_only")).toBool(), qPrintable(id));
-            }
-        }
-        QCOMPARE(admin_maintenance,
-                 (QSet<QString>{QStringLiteral("action.verify_system_files"),
-                                QStringLiteral("action.microsoft_defender_quick_scan"),
-                                QStringLiteral("action.microsoft_defender_full_scan"),
-                                QStringLiteral("action.microsoft_defender_signature_update")}));
     }
 
     // An app action writes into a staging folder its own call created, never into the chat's
@@ -2045,1726 +2912,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // An unknown app action id is reported cleanly, never dispatched.
-    void appActionRunRejectsUnknownId() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("action.does_not_exist")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
-                 QStringLiteral("app_action_not_found"));
-    }
-
-    // Stop reaches a running app action: the panel hands the registry its tool-run cancel
-    // route, so a cancellable action sees the Stop and ends cancelled instead of running on to
-    // its own ceiling. (The Stop is requested up front; a panel that passed no route would let
-    // this action wait its full 10 s and fail with "Stop never reached the action".)
-    void appActionRunPassesStopToTheAction() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        AppActionDescriptor descriptor;
-        descriptor.id = QStringLiteral("test.waits_for_stop");
-        descriptor.title = QStringLiteral("Waits for Stop");
-        descriptor.category = QStringLiteral("diagnostics");
-        descriptor.read_only = true;
-        QVERIFY(panel.m_appActionRegistry.registerCancellableAction(
-            descriptor, [](const QJsonObject&, const AppActionCancelCheck& should_cancel) {
-                QElapsedTimer waited;
-                waited.start();
-                while (!(should_cancel && should_cancel())) {
-                    if (waited.elapsed() > 10'000) {
-                        return AppActionResult{false,
-                                               QStringLiteral("Stop never reached the action"),
-                                               {}};
-                    }
-                    QThread::msleep(5);
-                }
-                return appActionCancelledResult();
-            }));
-        panel.m_runToken = ai::CancellationToken::createRoot(QStringLiteral("tool-run"));
-        panel.m_runToken.cancel(QStringLiteral("user_cancelled"));
-
-        const QJsonObject result = panel.runAppActionRun(panel.captureToolCallContext(),
-                                                         QStringLiteral("test.waits_for_stop"),
-                                                         QJsonObject{});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("Action cancelled"));
-    }
-
-    // Every app action that drives async work, and every quick action (whose cancel reaches the
-    // elevated helper), is registered cancellable -- pinned exactly, so a new async action that
-    // forgets its cancel route shows up here.
-    void appActionStopReachesEveryAsyncAction() {
-        AiAssistantPanel panel(nullptr, createAppQuickActionController());
-        panel.ensureAppActionService();
-        QStringList cancellable;
-        for (const AppActionDescriptor& descriptor : panel.m_appActionRegistry.list()) {
-            if (panel.m_appActionRegistry.isCancellable(descriptor.id)) {
-                cancellable << descriptor.id;
-            }
-        }
-        cancellable.sort();
-        QStringList expected{QStringLiteral("action.bitlocker_key_backup"),
-                             QStringLiteral("action.check_disk_errors"),
-                             QStringLiteral("action.microsoft_defender_full_scan"),
-                             QStringLiteral("action.microsoft_defender_quick_scan"),
-                             QStringLiteral("action.microsoft_defender_signature_update"),
-                             QStringLiteral("action.optimize_power_settings"),
-                             QStringLiteral("action.reset_network_settings"),
-                             QStringLiteral("action.screenshot_settings"),
-                             QStringLiteral("action.system_inventory_report"),
-                             QStringLiteral("action.verify_system_files"),
-                             QStringLiteral("diagnostics.run_benchmark"),
-                             QStringLiteral("imaging.flash_image"),
-                             QStringLiteral("network.mtr"),
-                             QStringLiteral("network.ping"),
-                             QStringLiteral("network.port_scan"),
-                             QStringLiteral("network.traceroute"),
-                             QStringLiteral("organizer.find_duplicates"),
-                             QStringLiteral("organizer.organize_directory"),
-                             QStringLiteral("organizer.preview_organize"),
-                             QStringLiteral("partition.apply_operation"),
-                             QStringLiteral("search.find_in_files"),
-                             QStringLiteral("software.clean_leftovers"),
-                             QStringLiteral("software.uninstall_program"),
-                             QStringLiteral("software.uninstall_uwp_app")};
-        expected.sort();
-        QCOMPARE(cancellable, expected);
-    }
-
-    // A real async action end to end: a Stop requested before the file search starts means the
-    // search never starts and reports itself cancelled.
-    void appActionStopReachesARealFileSearch() {
-        QTemporaryDir root;
-        QVERIFY(root.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        panel.m_runToken = ai::CancellationToken::createRoot(QStringLiteral("tool-run"));
-        panel.m_runToken.cancel(QStringLiteral("user_cancelled"));
-        const QJsonObject result = panel.runAppActionRun(
-            panel.captureToolCallContext(),
-            QStringLiteral("search.find_in_files"),
-            QJsonObject{{QStringLiteral("root_path"), root.path()},
-                        {QStringLiteral("pattern"), QStringLiteral("needle")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("Action cancelled"));
-    }
-
-    // W1a: the read-only technician ops are listed alongside the QuickActions with
-    // read_only=true and mutating=false, so the per-action human gate is skipped.
-    void readOnlyOpsAreListedAsReadOnly() {
-        AiAssistantPanel panel(nullptr, createAppQuickActionController());
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("list")},
-                        {QStringLiteral("action_id"), QString()},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        // 10 built-in QuickActions + 40 read-only + 24 mutating ops, pinned exactly.
-        QCOMPARE(result.value(QStringLiteral("action_count")).toInt(), 74);
-
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        QSet<QString> read_only_ids;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("read_only")).toBool()) {
-                QVERIFY(!action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                read_only_ids.insert(action.value(QStringLiteral("id")).toString());
-            }
-        }
-        QVERIFY(read_only_ids.contains(QStringLiteral("partition.list_inventory")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("partition.preview_operation")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.list_adapters")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.dns_query")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.list_connections")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.audit_firewall")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.wifi_scan")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.list_wifi_profiles")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.generate_wifi_setup_script")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.ping")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.traceroute")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.mtr")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.port_scan")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("network.list_shares")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("security.list_installed_programs")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("software.scan_leftovers")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("security.scan_vulnerabilities")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("imaging.identify_image")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("imaging.analyze_iso")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("imaging.scan_recoverable")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("imaging.list_drives")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("search.find_in_files")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("organizer.find_duplicates")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("organizer.preview_organize")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("files.list_archive")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("files.scan_directory")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("files.hash_file")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("backup.preview_app_data")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("diagnostics.hardware_scan")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("diagnostics.smart_scan")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("diagnostics.list_restore_points")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("diagnostics.read_temperatures")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("system.list_users")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("email.read_mbox")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("email.search_mbox")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("email.read_pst")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("email.search_pst")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("email.recover_deleted")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("diagnostics.run_benchmark")));
-        QVERIFY(read_only_ids.contains(QStringLiteral("email.list_profiles")));
-    }
-
-    // W1a: identify_image drives the app's FileImageSource detection on a real
-    // file -- deterministic, reads no system or network state.
-    void identifyImageDetectsGzip() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("sample.img.gz"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            const QByteArray gz = QByteArray::fromHex("1f8b0800000000000003") +
-                                  QByteArray(64, '\0');
-            QCOMPARE(file.write(gz), static_cast<qint64>(gz.size()));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.identify_image")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"path\":\"%1\"}").arg(path)}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("format")).toString(), QStringLiteral("gzip"));
-        QVERIFY(data.value(QStringLiteral("is_compressed")).toBool());
-        QVERIFY(data.value(QStringLiteral("extension_recognized")).toBool());
-        QCOMPARE(data.value(QStringLiteral("detection")).toString(), QStringLiteral("extension"));
-        QCOMPARE(static_cast<qint64>(data.value(QStringLiteral("size_bytes")).toDouble()),
-                 static_cast<qint64>(74));
-    }
-
-    // imaging.analyze_iso: build a minimal but REAL ISO 9660 image (system area + a Primary
-    // Volume Descriptor at LBA 16 carrying a volume label) and assert the app's IsoAnalyzer reads
-    // it back through the op. Deterministic, reads no system/network state.
-    void analyzeIsoDetectsMinimalVolume() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("mini.iso"));
-        {
-            QByteArray iso(18 * 2048, '\0');  // through LBA 17 so PVD + boot-record reads are safe
-            const int pvd = 16 * 2048;
-            iso[pvd + 0] = 0x01;              // Primary Volume Descriptor type
-            std::memcpy(iso.data() + pvd + 1, "CD001", 5);
-            iso[pvd + 6] = 0x01;              // version
-            const char* label = "SAK_TEST_ISO";
-            std::memset(iso.data() + pvd + 40, ' ', 32);  // 32-byte volume-id field, space-padded
-            std::memcpy(iso.data() + pvd + 40, label, std::strlen(label));
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(iso), static_cast<qint64>(iso.size()));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.analyze_iso")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"path\":\"%1\"}").arg(path)}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.value(QStringLiteral("is_valid")).toBool());
-        QCOMPARE(data.value(QStringLiteral("volume_label")).toString(),
-                 QStringLiteral("SAK_TEST_ISO"));
-        QCOMPARE(data.value(QStringLiteral("filesystem")).toString(), QStringLiteral("ISO 9660"));
-    }
-
-    // imaging.analyze_iso: a readable file that is NOT ISO media is an honest is_valid=false
-    // SUCCESS (the read worked; the content simply is not an ISO) -- never a failed-read
-    // masquerade.
-    void analyzeIsoNonIsoFileReportsInvalid() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("not_an.iso"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(QByteArray(40 * 1024, 'X')), static_cast<qint64>(40 * 1024));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.analyze_iso")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"path\":\"%1\"}").arg(path)}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("data"))
-                     .toObject()
-                     .value(QStringLiteral("is_valid"))
-                     .toBool(),
-                 false);
-    }
-
-    // imaging.analyze_iso: a missing path fails cleanly (IsoAnalyzer's exists() precondition is
-    // guaranteed by the op, never violated).
-    void analyzeIsoMissingFileFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.analyze_iso")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"path\":\"C:/nonexistent/no_such.iso\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // The missing-file branch, not the UNC/symlink screens that also refuse this op.
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("No such image file: C:/nonexistent/no_such.iso"));
-    }
-
-    // imaging.analyze_iso: refuse a UNC/network path -- reading it would pull over SMB and could
-    // leak credentials (same guard as find_in_files/read_mbox).
-    void analyzeIsoRefusesUncPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.analyze_iso")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"path\":\"\\\\\\\\server\\\\share\\\\x.iso\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("network"), Qt::CaseInsensitive));
-    }
-
-    // diagnostics.run_benchmark: the op-layer routes on 'target'. An unknown target (e.g. the
-    // deliberately-unexposed "disk" suite, which would write a test file) is rejected cleanly by
-    // the thunk itself -- there is no schema pre-validation, so this certs MY routing/validation
-    // branch, not a framework reject. The successful cpu/memory runs are timing-sensitive and
-    // covered by the dedicated benchmark-worker unit tests (not re-run here).
-    void runBenchmarkRejectsUnknownTarget() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("diagnostics.run_benchmark")},
-                        {QStringLiteral("arguments"), QStringLiteral("{\"target\":\"disk\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // "cpu"/"memory" appear in several benchmark messages; only the whole text shows the
-        // routing default fell through to the reject rather than running a suite.
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("benchmark 'target' must be \"cpu\" or \"memory\" (the disk "
-                                "benchmark writes a test file and is not exposed as a read-only "
-                                "op)"));
-    }
-
-    // diagnostics.run_benchmark: the descriptor is registered read-only with a 'target' enum
-    // schema (cpu/memory only) and no admin/mutating flags -- so it is allowed in every access
-    // mode and never triggers the human gate.
-    void runBenchmarkDescriptorIsReadOnly() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject listing = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("list")},
-                        {QStringLiteral("action_id"), QString()},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        bool found = false;
-        for (const QJsonValue& value : listing.value(QStringLiteral("actions")).toArray()) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() !=
-                QStringLiteral("diagnostics.run_benchmark")) {
-                continue;
-            }
-            found = true;
-            QVERIFY(action.value(QStringLiteral("read_only")).toBool());
-            QVERIFY(!action.value(QStringLiteral("mutating")).toBool());
-            QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-            QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            const QJsonObject schema = action.value(QStringLiteral("params")).toObject();
-            const QJsonArray enum_vals = schema.value(QStringLiteral("properties"))
-                                             .toObject()
-                                             .value(QStringLiteral("target"))
-                                             .toObject()
-                                             .value(QStringLiteral("enum"))
-                                             .toArray();
-            // The enum is the CLOSED set the model may pass; a size check cannot see "disk"
-            // replacing one of them.
-            QCOMPARE(enum_vals, QJsonArray({QStringLiteral("cpu"), QStringLiteral("memory")}));
-        }
-        QVERIFY(found);
-    }
-
-    // email.list_profiles: env-dependent enumeration (the real host's mail clients), so assert
-    // only shape-level invariants that hold whether or not any client is installed -- an honest
-    // success with a bounded profiles array and reported_count <= profile_count. Metadata only:
-    // no mailbox contents, no secret export.
-    void listEmailProfilesReportsShape() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.list_profiles")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.contains(QStringLiteral("profile_count")));
-        // The test host reads its (possibly empty) mail config cleanly, so discovery is reliable
-        // -- proves the honesty channel reports a complete read, not a masked failure.
-        QVERIFY(data.value(QStringLiteral("discovery_complete")).toBool());
-        const int profile_count = data.value(QStringLiteral("profile_count")).toInt(-1);
-        QVERIFY(profile_count >= 0);
-        const QJsonArray profiles = data.value(QStringLiteral("profiles")).toArray();
-        QVERIFY(profiles.size() <= profile_count);
-        QVERIFY(data.value(QStringLiteral("reported_count")).toInt() == profiles.size());
-        for (const QJsonValue& value : profiles) {
-            const QJsonObject profile = value.toObject();
-            QVERIFY(profile.contains(QStringLiteral("client_type")));
-            QVERIFY(profile.contains(QStringLiteral("data_files")));
-        }
-    }
-
-    // W1a: a read-only op runs even in a chat/research session -- the per-action
-    // gate is skipped because it changes nothing (never policy_blocked).
-    void readOnlyOpRunsInChatResearchSession() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("blank.img"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(QByteArray(512, '\0')), static_cast<qint64>(512));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.identify_image")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"path\":\"%1\"}").arg(path)}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));
-    }
-
-    // W1a: identify_image with no path fails cleanly (never dereferences).
-    void identifyImageMissingPathFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.identify_image")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("path")));
-    }
-
-    // identify_image now rejects a network/UNC path (it previously had NO UNC guard, so a bare
-    // exists()/isFile() on a UNC path would have leaked the NTLM hash).
-    void identifyImageRefusesNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args = QString::fromUtf8(
-            QJsonDocument(
-                QJsonObject{{QStringLiteral("path"), QStringLiteral("\\\\host\\share\\x.iso")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.identify_image")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // The reparse-point guard (endemic sweep): a model-supplied path that is a symlink/junction is
-    // refused BEFORE any following stat, so a link whose target is a UNC share cannot leak the NTLM
-    // hash. A Windows .lnk shortcut (creatable unprivileged) is reported by QFileInfo::isSymLink(),
-    // so it exercises the same guard as a real NTFS symlink. Covers a read-only op (read_mbox) and
-    // a mutating op (compress_zip source) through the shared refuseUnsafePath / pathIsReparsePoint.
-    void readMboxRefusesSymlinkPath() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString real = dir.filePath(QStringLiteral("real.mbox"));
-        writeSampleMbox(real);
-        const QString link = dir.filePath(QStringLiteral("link.mbox.lnk"));
-        QVERIFY2(QFile::link(real, link), "Could not create Windows shortcut fixture");
-        QVERIFY2(QFileInfo(link).isSymLink(), "Generated .lnk must be reported as a shortcut");
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), link}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.read_mbox")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("symlink"), Qt::CaseInsensitive));
-    }
-
-    void compressZipRefusesSymlinkSource() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString real = dir.filePath(QStringLiteral("real.txt"));
-        writeTextFile(real, QByteArrayLiteral("x"));
-        const QString link = dir.filePath(QStringLiteral("link.txt.lnk"));
-        QVERIFY2(QFile::link(real, link), "Could not create Windows shortcut fixture");
-        QVERIFY2(QFileInfo(link).isSymLink(), "Generated .lnk must be reported as a shortcut");
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = runArchiveOp(
-            panel,
-            QStringLiteral("files.compress_zip"),
-            QJsonObject{{QStringLiteral("sources"), QJsonArray{link}},
-                        {QStringLiteral("output_path"), dir.filePath(QStringLiteral("o.zip"))}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("symlink"), Qt::CaseInsensitive));
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // a guard, not the gate
-    }
-
-    // W1b: search.find_in_files drives the real AdvancedSearchController + worker
-    // (async, on its own thread) through the AsyncActionInvocation bridge, end to
-    // end and deterministically: a temp tree with a known token yields exactly the
-    // expected matches, proving completion is delivered onto the worker thread and
-    // drained by the local loop.
-    void searchFindsMatchesInTempDir() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const auto write = [&](const QString& name, const QByteArray& content) {
-            QFile file(dir.filePath(name));
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(content), static_cast<qint64>(content.size()));
-        };
-        write(QStringLiteral("a.txt"), "hello NEEDLE world\nsecond line\n");
-        write(QStringLiteral("b.txt"), "no match here\nanother NEEDLE token\n");
-        write(QStringLiteral("c.txt"), "totally unrelated content\n");
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args =
-            QStringLiteral("{\"root_path\":\"%1\",\"pattern\":\"NEEDLE\"}").arg(dir.path());
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("search.find_in_files")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("total_matches")).toInt(), 2);
-        const QJsonArray matches = data.value(QStringLiteral("matches")).toArray();
-        QCOMPARE(matches.size(), 2);
-        // The whole reported line, not "it mentions NEEDLE": clampLine() truncating the text
-        // or the wrong file's line landing here would both survive a contains() check.
-        QSet<QString> lines;
-        for (const auto& value : matches) {
-            lines.insert(value.toObject().value(QStringLiteral("line_content")).toString());
-        }
-        QCOMPARE(lines,
-                 QSet<QString>({QStringLiteral("hello NEEDLE world"),
-                                QStringLiteral("another NEEDLE token")}));
-        // The report-integrity siblings: nothing was dropped, capped, or truncated, and the
-        // unmatched third file was still walked.
-        QCOMPARE(data.value(QStringLiteral("reported_matches")).toInt(), 2);
-        QCOMPARE(data.value(QStringLiteral("report_truncated")).toBool(), false);
-        QCOMPARE(data.value(QStringLiteral("search_capped")).toBool(), false);
-        // total_files counts files that MATCHED, not files walked: AdvancedSearchWorker emits
-        // fileSearched only from the non-empty-matches path, so the unmatched c.txt is absent.
-        // Pinned at 2 to record that contract exactly (see R5-G18-4-N1 on the field's name).
-        QCOMPARE(data.value(QStringLiteral("total_files")).toInt(), 2);
-    }
-
-    // W1b: an ungated read-only search must refuse UNC/network roots, so prompt
-    // injection cannot steer it into an SMB/NTLM handshake with an attacker host.
-    void searchRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        // Windows treats ANY two leading separators as a UNC/device root: cover
-        // homogeneous (\\, //) and mixed (\/, /\) forms -- all must be refused.
-        const QStringList roots = {QStringLiteral("\\\\attacker.example.com\\share"),
-                                   QStringLiteral("\\/attacker.example.com\\share"),
-                                   QStringLiteral("/\\attacker.example.com/share"),
-                                   QStringLiteral("//attacker.example.com/share")};
-        for (const QString& root : roots) {
-            const QString args = QString::fromUtf8(
-                QJsonDocument(QJsonObject{{QStringLiteral("root_path"), root},
-                                          {QStringLiteral("pattern"), QStringLiteral("x")}})
-                    .toJson(QJsonDocument::Compact));
-            const QJsonObject result = panel.runAppActionTool(
-                panel.captureToolCallContext(),
-                QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                            {QStringLiteral("action_id"), QStringLiteral("search.find_in_files")},
-                            {QStringLiteral("arguments"), args}});
-            QVERIFY2(!result.value(QStringLiteral("success")).toBool(), qPrintable(root));
-            QVERIFY2(result.value(QStringLiteral("message"))
-                         .toString()
-                         .contains(QStringLiteral("network")),
-                     qPrintable(root));
-        }
-    }
-
-    // W1b: a search missing a required argument fails cleanly (never starts a worker).
-    void searchMissingArgsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("search.find_in_files")},
-                        {QStringLiteral("arguments"), QStringLiteral("{\"pattern\":\"x\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("root_path")));
-    }
-
-    // organizer.find_duplicates drives the real DuplicateFinderWorker (a QThread) through the
-    // AsyncActionInvocation bridge, end to end + deterministically: a temp dir with two byte-
-    // identical files plus one unique file yields exactly one duplicate group of two files.
-    void findDuplicatesDetectsIdenticalFiles() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const auto write = [&](const QString& name, const QByteArray& content) {
-            QFile file(dir.filePath(name));
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(content), static_cast<qint64>(content.size()));
-        };
-        write(QStringLiteral("one.bin"), "IDENTICAL DUPLICATE PAYLOAD 12345");
-        write(QStringLiteral("copy.bin"), "IDENTICAL DUPLICATE PAYLOAD 12345");
-        write(QStringLiteral("unique.bin"), "a totally different payload");
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("directories"), QJsonArray{dir.path()}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("organizer.find_duplicates")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("total_groups")).toInt(), 1);
-        QCOMPARE(data.value(QStringLiteral("total_duplicate_files")).toInt(), 1);
-        const QJsonArray groups = data.value(QStringLiteral("groups")).toArray();
-        QCOMPARE(groups.size(), 1);
-        QCOMPARE(groups.at(0).toObject().value(QStringLiteral("file_count")).toInt(), 2);
-    }
-
-    // organizer.find_duplicates is read-only: it runs (never policy_blocked) even in a
-    // chat/research session. An empty temp dir yields an honest zero-duplicate success.
-    void findDuplicatesRunsUngatedInChatSession() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("directories"), QJsonArray{dir.path()}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("organizer.find_duplicates")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("data"))
-                     .toObject()
-                     .value(QStringLiteral("total_groups"))
-                     .toInt(),
-                 0);
-    }
-
-    // organizer.find_duplicates refuses UNC/network/device roots (the scan HASHES file contents, so
-    // a network root would also pull data over the wire) -- same guard as search.find_in_files.
-    void findDuplicatesRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QStringList roots = {QStringLiteral("\\\\attacker.example.com\\share"),
-                                   QStringLiteral("//attacker.example.com/share")};
-        for (const QString& root : roots) {
-            const QString args = QString::fromUtf8(
-                QJsonDocument(QJsonObject{{QStringLiteral("directories"), QJsonArray{root}}})
-                    .toJson(QJsonDocument::Compact));
-            const QJsonObject result = panel.runAppActionTool(
-                panel.captureToolCallContext(),
-                QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                            {QStringLiteral("action_id"),
-                             QStringLiteral("organizer.find_duplicates")},
-                            {QStringLiteral("arguments"), args}});
-            QVERIFY2(!result.value(QStringLiteral("success")).toBool(), qPrintable(root));
-            QVERIFY2(result.value(QStringLiteral("message"))
-                         .toString()
-                         .contains(QStringLiteral("network")),
-                     qPrintable(root));
-        }
-    }
-
-    // organizer.find_duplicates with no directories fails cleanly (never starts a worker).
-    void findDuplicatesMissingDirsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("organizer.find_duplicates")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("directories")));
-    }
-
-    // organizer.find_duplicates FAILS CLOSED on a nonexistent directory rather than letting the
-    // worker silently skip it and return a dishonest "0 duplicates" success (the fail-open honesty
-    // rule). Deterministic: a path under a temp dir that was never created cannot exist.
-    void findDuplicatesRejectsMissingDirectory() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString missing = dir.filePath(QStringLiteral("no_such_subdir_zzz"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("directories"), QJsonArray{missing}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("organizer.find_duplicates")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("existing directory")));
-    }
-
-    // organizer.preview_organize drives the SAME OrganizerWorker in preview_mode through the
-    // AsyncActionInvocation bridge and end to end: three files across two categories yield an
-    // accurate per-category plan, and -- the whole point of a dry run -- NOT ONE file is moved and
-    // no category subfolder is created.
-    void previewOrganizePlansWithoutMoving() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const auto write = [&](const QString& name) {
-            QFile file(dir.filePath(name));
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("x"), static_cast<qint64>(1));
-        };
-        write(QStringLiteral("a.jpg"));
-        write(QStringLiteral("b.png"));
-        write(QStringLiteral("c.txt"));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject mapping{{QStringLiteral("Images"),
-                                   QJsonArray{QStringLiteral("jpg"), QStringLiteral("png")}},
-                                  {QStringLiteral("Docs"), QJsonArray{QStringLiteral("txt")}}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("target_directory"), dir.path()},
-                                      {QStringLiteral("category_mapping"), mapping}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("organizer.preview_organize")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("files_to_move")).toInt(), 3);
-        QCOMPARE(data.value(QStringLiteral("category_count")).toInt(), 2);
-        QCOMPARE(data.value(QStringLiteral("collisions")).toInt(), 0);
-        QVERIFY(!data.value(QStringLiteral("plan_truncated")).toBool());  // 3 files, well under cap
-        const QJsonObject categories = data.value(QStringLiteral("categories")).toObject();
-        QCOMPARE(categories.value(QStringLiteral("Images")).toInt(), 2);
-        QCOMPARE(categories.value(QStringLiteral("Docs")).toInt(), 1);
-
-        // A dry run must not touch the filesystem: every source file stays put and no category
-        // subfolder was created.
-        QVERIFY(QFileInfo(dir.filePath(QStringLiteral("a.jpg"))).isFile());
-        QVERIFY(QFileInfo(dir.filePath(QStringLiteral("b.png"))).isFile());
-        QVERIFY(QFileInfo(dir.filePath(QStringLiteral("c.txt"))).isFile());
-        QVERIFY(!QFileInfo(dir.filePath(QStringLiteral("Images"))).exists());
-        QVERIFY(!QFileInfo(dir.filePath(QStringLiteral("Docs"))).exists());
-    }
-
-    // organizer.preview_organize is read-only: it runs (never policy_blocked) even in a
-    // chat/research session, since it moves nothing.
-    void previewOrganizeRunsUngatedInChatSession() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research
-        const QJsonObject mapping{{QStringLiteral("Docs"), QJsonArray{QStringLiteral("txt")}}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("target_directory"), dir.path()},
-                                      {QStringLiteral("category_mapping"), mapping}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("organizer.preview_organize")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("data"))
-                     .toObject()
-                     .value(QStringLiteral("files_to_move"))
-                     .toInt(),
-                 0);
-    }
-
-    // organizer.preview_organize refuses UNC/network/device targets before any stat (a symlink or
-    // literal UNC target would leak the NTLM hash on the directory scan) -- same guard as the
-    // apply.
-    void previewOrganizeRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject mapping{{QStringLiteral("Docs"), QJsonArray{QStringLiteral("txt")}}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("target_directory"),
-                                       QStringLiteral("\\\\attacker.example.com\\share")},
-                                      {QStringLiteral("category_mapping"), mapping}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("organizer.preview_organize")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // software.scan_leftovers with no program_name fails cleanly (never resolves/scans).
-    void scanLeftoversMissingNameFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.scan_leftovers")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("program_name")));
-    }
-
-    // software.scan_leftovers is read-only: even in a chat/research session it RUNS (never
-    // policy_blocked) and, for a program that does not exist, returns an honest resolution failure
-    // rather than a masked success. Deterministic: a random GUID-like name is never an installed
-    // program's exact display name.
-    void scanLeftoversUnknownProgramRunsUngatedAndFailsHonestly() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("program_name"),
-                                       QStringLiteral("NoSuchProgram_5f3c1a9e-dead-beef")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.scan_leftovers")},
-                        {QStringLiteral("arguments"), args}});
-        // Ran (not policy_blocked) and honestly reports the program was not found.
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        const QString message = result.value(QStringLiteral("message")).toString();
-        QVERIFY2(!message.contains(QStringLiteral("policy")), qPrintable(message));
-        QVERIFY2(message.contains(QStringLiteral("No installed program")) ||
-                     message.contains(QStringLiteral("installed-programs registry")),
-                 qPrintable(message));
-    }
-
-    // software.scan_leftovers advanced=true drives an ADVANCED-level scan of a REAL, uniquely-named
-    // installed program (resolve refuses ambiguous display names) and emits the honesty fields the
-    // fail-open fix added. Asserts what is deterministically observable: the scan ran (success),
-    // the Advanced level was actually selected (scan_level=="advanced" -- this FAILS if the
-    // advanced param wiring is reverted, so it is the real regression guard), and the completeness
-    // fields are present with the right shape (failed_system_phases is an array, scan_complete is a
-    // bool).
-    //
-    // NOT asserted: that a FAILED phase yields a non-empty failed_system_phases +
-    // scan_complete=false
-    // -- that mapping cannot be triggered headless (sc/schtasks/netsh and the Run-key reads all
-    // succeed on a healthy host), and scan_complete/failed_system_phases are both derived from one
-    // internal variable so cross-checking them here would be a tautology. The failure mapping's
-    // correctness rests on code review + the engine's per-phase ok flags; the coverage gap is
-    // tracked in memory/assistant-dominion-deferred.md. QSKIP where nothing enumerable/unique.
-    void scanLeftoversAdvancedRunsAtAdvancedLevel() {
-        ProgramInfo fixture;
-        fixture.displayName = QStringLiteral("SAK Deterministic Fixture");
-        fixture.registryKeyPath = QStringLiteral("HKCU/SAK/DeterministicFixture");
-        fixture.installLocation = QDir::tempPath();
-        setReadOnlyActionProgramsForTesting({fixture}, true);
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject listed = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("security.list_installed_programs")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(listed.value(QStringLiteral("success")).toBool());
-        const QJsonArray programs = listed.value(QStringLiteral("data"))
-                                        .toObject()
-                                        .value(QStringLiteral("programs"))
-                                        .toArray();
-        QMap<QString, int> counts;
-        for (const auto& value : programs) {
-            counts[value.toObject().value(QStringLiteral("name")).toString()]++;
-        }
-        QString unique;
-        for (const auto& value : programs) {
-            const QString candidate = value.toObject().value(QStringLiteral("name")).toString();
-            if (!candidate.isEmpty() && counts.value(candidate) == 1) {
-                unique = candidate;
-                break;
-            }
-        }
-        QCOMPARE(unique, fixture.displayName);
-
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("program_name"), unique},
-                                                        {QStringLiteral("advanced"), true}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.scan_leftovers")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY2(result.value(QStringLiteral("success")).toBool(),
-                 qPrintable(result.value(QStringLiteral("message")).toString()));
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("scan_level")).toString(), QStringLiteral("advanced"));
-        QVERIFY(data.value(QStringLiteral("failed_system_phases")).isArray());
-        QVERIFY(data.value(QStringLiteral("scan_complete")).isBool());
-    }
-
-    // imaging.scan_recoverable with no image_path fails cleanly (never opens/scans).
-    void scanRecoverableMissingImageFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.scan_recoverable")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("image_path")));
-    }
-
-    // imaging.scan_recoverable drives the real FileRecoveryEngine end to end + deterministically:
-    // an image blob with an embedded JPEG (SOI ... EOI) between junk yields exactly one carved
-    // candidate. It is read-only (runs in a chat/research session) and returns METADATA ONLY -- no
-    // recovered file content leaves the process.
-    void scanRecoverableCarvesEmbeddedJpeg() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString imgPath = dir.filePath(QStringLiteral("disk.img"));
-        {
-            QFile file(imgPath);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QByteArray blob;
-            blob.append(QByteArray(64, '\0'));                         // leading junk
-            blob.append(QByteArray::fromHex("ffd8ffe000104a464946"));  // JPEG SOI + APP0 "JFIF"
-            blob.append(QByteArray(128, 'x'));                         // body
-            blob.append(QByteArray::fromHex("ffd9"));                  // JPEG EOI
-            blob.append(QByteArray(64, '\0'));                         // trailing junk
-            QCOMPARE(file.write(blob), static_cast<qint64>(blob.size()));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (read-only runs ungated)
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("image_path"), imgPath}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.scan_recoverable")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.value(QStringLiteral("source_read_only")).toBool());
-        // The whole small image is read, so coverage is complete (honest scan_complete flag).
-        QVERIFY(data.value(QStringLiteral("scan_complete")).toBool());
-        // The blob embeds exactly one JPEG (single SOI..EOI), so the carver yields exactly
-        // one candidate. `>= 1` / `!isEmpty()` would also pass if junk carved spuriously or
-        // the count double-reported; pin the exact one.
-        QCOMPARE(data.value(QStringLiteral("candidate_count")).toInt(), 1);
-        const QJsonArray candidates = data.value(QStringLiteral("candidates")).toArray();
-        QCOMPARE(candidates.size(), 1);
-        const QJsonObject first = candidates.at(0).toObject();
-        // The whole carve, not just its extension: the offset/size are what a later recover
-        // would slice out of the image, so an off-by-one there recovers the WRONG bytes.
-        QCOMPARE(first.value(QStringLiteral("format")).toString(), QStringLiteral("JPEG image"));
-        QCOMPARE(first.value(QStringLiteral("extension")).toString(), QStringLiteral("jpg"));
-        QCOMPARE(first.value(QStringLiteral("offset_bytes")).toInt(), 64);
-        QCOMPARE(first.value(QStringLiteral("size_bytes")).toInt(), 140);
-        QCOMPARE(first.value(QStringLiteral("id")).toString(),
-                 QStringLiteral("recovered_000000000040.jpg"));
-        // Metadata only: never a recovered-content field.
-        QVERIFY(!first.contains(QStringLiteral("recovered_bytes")));
-        QVERIFY(!first.contains(QStringLiteral("content")));
-    }
-
-    // imaging.scan_recoverable refuses UNC/network/device image paths before opening (a symlink or
-    // literal UNC target would leak the NTLM hash on the read-only open).
-    void scanRecoverableRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args = QString::fromUtf8(
-            QJsonDocument(
-                QJsonObject{{QStringLiteral("image_path"),
-                             QStringLiteral("\\\\attacker.example.com\\share\\disk.img")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.scan_recoverable")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // imaging.list_drives drives the app's OWN DriveScanner::enumerateDrivesOnce end to end. Every
-    // real host has at least PhysicalDrive0, so a healthy run reports >=1 drive with the flag set a
-    // technician needs (removable/read-only) and metadata only -- no drive data. Env-dependent: a
-    // locked-down sandbox that cannot open a physical drive even for metadata reports an HONEST
-    // failure (never a misleading "0 drives" success), which this test accepts via QSKIP.
-    void listDrivesReportsPhysicalDrives() {
-        DriveInfo fixed;
-        fixed.devicePath = QStringLiteral("\\\\.\\PhysicalDrive40");
-        fixed.name = QStringLiteral("Fixed fixture");
-        fixed.size = 1024;
-        fixed.blockSize = 512;
-        fixed.busType = QStringLiteral("SATA");
-        DriveInfo removable_drive = fixed;
-        removable_drive.devicePath = QStringLiteral("\\\\.\\PhysicalDrive41");
-        removable_drive.name = QStringLiteral("Removable fixture");
-        removable_drive.isRemovable = true;
-        setReadOnlyActionDrivesForTesting({fixed, removable_drive}, true);
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (read-only runs ungated)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.list_drives")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("drive_count")).toInt(), 2);
-        QVERIFY(data.value(QStringLiteral("reported_count")).toInt() >= 1);
-        QVERIFY(data.value(QStringLiteral("enumeration_complete")).isBool());
-        QCOMPARE(data.value(QStringLiteral("filtered_removable_only")).toBool(), false);
-        const int removable = data.value(QStringLiteral("removable_count")).toInt(-1);
-        QVERIFY(removable <= data.value(QStringLiteral("drive_count")).toInt());
-        const QJsonArray drives = data.value(QStringLiteral("drives")).toArray();
-        QVERIFY(!drives.isEmpty());
-        QCOMPARE(drives.size(), data.value(QStringLiteral("reported_count")).toInt(-1));
-        // removable_count really tallies the removable drives in the set that was returned:
-        // this listing is unfiltered and (like the sibling filter cert) well under the 64-drive
-        // ceiling, so counting the is_removable flags must reproduce it exactly. The retired
-        // `removable >= 0` held for every int -- including the 0 that toInt() hands back when
-        // removable_count is missing entirely -- so it asserted nothing.
-        int removable_in_list = 0;
-        for (const QJsonValue& value : drives) {
-            if (value.toObject().value(QStringLiteral("is_removable")).toBool()) {
-                ++removable_in_list;
-            }
-        }
-        QCOMPARE(removable_in_list, removable);
-        const QJsonObject first = drives.at(0).toObject();
-        QCOMPARE(first.value(QStringLiteral("device_path")).toString(), fixed.devicePath);
-        QVERIFY(first.contains(QStringLiteral("size_bytes")));
-        QVERIFY(first.contains(QStringLiteral("is_removable")));
-        QVERIFY(first.contains(QStringLiteral("is_read_only")));
-        QVERIFY(first.contains(QStringLiteral("bus_type")));
-        QVERIFY(first.value(QStringLiteral("mount_points")).isArray());
-        // Metadata only: no drive-content field ever leaves the op.
-        QVERIFY(!first.contains(QStringLiteral("data")));
-        QVERIFY(!first.contains(QStringLiteral("bytes")));
-    }
-
-    // removable_only really filters (non-vacuous): if the filter were a no-op the removable listing
-    // would report drive_count entries, so reported_count == removable_count fails whenever a fixed
-    // (non-removable) system disk exists -- true on every normal host. Totals stay accurate under
-    // the filter, and every listed drive is removable.
-    void listDrivesRemovableOnlyReallyFilters() {
-        DriveInfo fixed;
-        fixed.devicePath = QStringLiteral("\\\\.\\PhysicalDrive40");
-        fixed.name = QStringLiteral("Fixed fixture");
-        fixed.size = 1024;
-        fixed.blockSize = 512;
-        DriveInfo removable_drive = fixed;
-        removable_drive.devicePath = QStringLiteral("\\\\.\\PhysicalDrive41");
-        removable_drive.name = QStringLiteral("Removable fixture");
-        removable_drive.isRemovable = true;
-        setReadOnlyActionDrivesForTesting({fixed, removable_drive}, true);
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);
-
-        const auto runList = [&panel](bool removable_only) {
-            const QString args = QString::fromUtf8(
-                QJsonDocument(QJsonObject{{QStringLiteral("removable_only"), removable_only}})
-                    .toJson(QJsonDocument::Compact));
-            return panel.runAppActionTool(
-                panel.captureToolCallContext(),
-                QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                            {QStringLiteral("action_id"), QStringLiteral("imaging.list_drives")},
-                            {QStringLiteral("arguments"), args}});
-        };
-
-        const QJsonObject all = runList(false);
-        QVERIFY(all.value(QStringLiteral("success")).toBool());
-        const QJsonObject allData = all.value(QStringLiteral("data")).toObject();
-        const int drive_count = allData.value(QStringLiteral("drive_count")).toInt();
-        const int removable_count = allData.value(QStringLiteral("removable_count")).toInt();
-        QCOMPARE(drive_count, 2);
-        QCOMPARE(removable_count, 1);
-        // Unfiltered listing reports the full set (drives are always well under the cap).
-        QCOMPARE(allData.value(QStringLiteral("reported_count")).toInt(), drive_count);
-
-        const QJsonObject rem = runList(true);
-        QVERIFY(rem.value(QStringLiteral("success")).toBool());
-        const QJsonObject remData = rem.value(QStringLiteral("data")).toObject();
-        QVERIFY(remData.value(QStringLiteral("filtered_removable_only")).toBool());
-        // Totals are unchanged by the filter; only the surfaced list narrows to removable drives.
-        QCOMPARE(remData.value(QStringLiteral("drive_count")).toInt(), drive_count);
-        QCOMPARE(remData.value(QStringLiteral("removable_count")).toInt(), removable_count);
-        QCOMPARE(remData.value(QStringLiteral("reported_count")).toInt(), removable_count);
-        const QJsonArray remDrives = remData.value(QStringLiteral("drives")).toArray();
-        for (const QJsonValue& value : remDrives) {
-            QVERIFY(value.toObject().value(QStringLiteral("is_removable")).toBool());
-        }
-    }
-
-    // files.hash_file drives the app's OWN file_hasher end to end + deterministically: the file
-    // content "abc" has the well-known SHA-256 ba7816bf...15ad. Read-only, returns the hex digest
-    // + size only.
-    void hashFileComputesKnownSha256() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString filePath = dir.filePath(QStringLiteral("data.bin"));
-        {
-            QFile file(filePath);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("abc", 3), static_cast<qint64>(3));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (read-only runs ungated)
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), filePath}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("files.hash_file")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("algorithm")).toString(), QStringLiteral("sha256"));
-        QCOMPARE(data.value(QStringLiteral("hash")).toString(),
-                 QStringLiteral(
-                     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
-        QCOMPARE(data.value(QStringLiteral("size_bytes")).toDouble(), 3.0);
-    }
-
-    // The algorithm arg selects MD5; MD5("abc") = 900150983cd24fb0d6963f7d28e17f72.
-    void hashFileMd5Selectable() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString filePath = dir.filePath(QStringLiteral("data.bin"));
-        {
-            QFile file(filePath);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("abc", 3), static_cast<qint64>(3));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), filePath},
-                                      {QStringLiteral("algorithm"), QStringLiteral("md5")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("files.hash_file")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("algorithm")).toString(), QStringLiteral("md5"));
-        QCOMPARE(data.value(QStringLiteral("hash")).toString(),
-                 QStringLiteral("900150983cd24fb0d6963f7d28e17f72"));
-    }
-
-    // Missing path fails cleanly (never hashes).
-    void hashFileMissingPathFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("files.hash_file")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("path")));
-    }
-
-    // An unknown algorithm is rejected before any file open.
-    void hashFileRejectsBadAlgorithm() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString filePath = dir.filePath(QStringLiteral("data.bin"));
-        {
-            QFile file(filePath);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("abc", 3), static_cast<qint64>(3));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), filePath},
-                                      {QStringLiteral("algorithm"), QStringLiteral("sha1")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("files.hash_file")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("algorithm")));
-    }
-
-    // files.hash_file refuses UNC/network/device paths before opening (a symlink or literal UNC
-    // target would leak the NTLM hash on the read-only open) -- the shared refuseUnsafePath guard.
-    void hashFileRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args = QString::fromUtf8(
-            QJsonDocument(
-                QJsonObject{{QStringLiteral("path"),
-                             QStringLiteral("\\\\attacker.example.com\\share\\secret.bin")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("files.hash_file")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // R1 sweep: the shared path guards now reject a path whose ANCESTOR directory is a reparse
-    // point (symlink/junction), not just the leaf -- an ancestor junction to a UNC target would
-    // otherwise leak the NTLM hash on the following stat. Certified through refuseUnsafePath
-    // (imaging.scan_recoverable) since every file op shares pathReparseUnsafe. Deterministic on
-    // Windows via an unprivileged directory junction (mklink /J).
-    //
-    // Scope: this proves the guard REFUSES the ancestor-junction path (the functional wiring). It
-    // cannot observe the security-critical property that NO stat traversed the ancestor (that needs
-    // a UNC target + network observation, infeasible headless), so a LOCAL junction is used. The
-    // no-leak property rests on pathReparseUnsafe running the ancestor walk BEFORE the leaf stat
-    // (ancestor-first operand order), enforced + documented in app_action_guards.h -- this test
-    // certifies the observable half.
-    void refuseUnsafePathRejectsAncestorJunction() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString realTarget = dir.filePath(QStringLiteral("real"));
-        QVERIFY(QDir().mkpath(realTarget));
-        {
-            QFile file(realTarget + QStringLiteral("/disk.img"));
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("x"), static_cast<qint64>(1));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const auto runScan = [&](const QString& imagePath) {
-            const QString args = QString::fromUtf8(
-                QJsonDocument(QJsonObject{{QStringLiteral("image_path"), imagePath}})
-                    .toJson(QJsonDocument::Compact));
-            return panel.runAppActionTool(panel.captureToolCallContext(),
-                                          QJsonObject{{QStringLiteral("operation"),
-                                                       QStringLiteral("run")},
-                                                      {QStringLiteral("action_id"),
-                                                       QStringLiteral("imaging.scan_recoverable")},
-                                                      {QStringLiteral("arguments"), args}});
-        };
-
-        // Control: the real path (no reparse ancestor) is accepted -- confirms the temp tree itself
-        // is clean, so a refusal below is attributable to the junction, not the environment.
-        const QJsonObject control = runScan(realTarget + QStringLiteral("/disk.img"));
-        QVERIFY2(control.value(QStringLiteral("success")).toBool(),
-                 qPrintable(control.value(QStringLiteral("message")).toString()));
-
-        // Create a directory junction (unprivileged) and scan an image THROUGH it.
-        const QString junction = dir.filePath(QStringLiteral("jlink"));
-        QProcess mklink;
-        mklink.start(QStringLiteral("cmd"),
-                     {QStringLiteral("/c"),
-                      QStringLiteral("mklink"),
-                      QStringLiteral("/J"),
-                      QDir::toNativeSeparators(junction),
-                      QDir::toNativeSeparators(realTarget)});
-        QVERIFY(mklink.waitForFinished(10'000));
-        QCOMPARE(mklink.exitCode(), 0);
-        QVERIFY(QFileInfo(junction).isJunction());
-
-        const QJsonObject viaJunction = runScan(junction + QStringLiteral("/disk.img"));
-        QVERIFY(!viaJunction.value(QStringLiteral("success")).toBool());
-        // The A-or-B-or-"path" disjunction was satisfied by almost any refusal (every message
-        // here contains the path). Pin the reparse-screen text, so a plain missing-file or
-        // UNC refusal can no longer stand in for the ancestor-junction guard.
-        QCOMPARE(viaJunction.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("scan_recoverable does not allow a symlink/junction image_path "
-                                "(or one in its path): %1")
-                     .arg(junction + QStringLiteral("/disk.img")));
-    }
-
-    // R2 sweep: a symlink FILE entry discovered INSIDE a scanned tree must be skipped by all three
-    // walk ops (find_duplicates hashes, find_in_files opens, scan_directory sizes) via a
-    // non-following check, so a planted symlink to a UNC target is never resolved (the following
-    // stat/open would leak the credential hash). Deterministic: a temp tree with two byte-identical
-    // real files plus a symlink to one of them. Each op must see exactly the TWO real files and
-    // EXCLUDE the symlink -- proving the skip, not mere absence (the symlink content is identical,
-    // so an unskipped walk would fold it into the results).
-    //
-    // COVERAGE NOTE: this is the ONLY test that exercises the walk-time symlink skip for
-    // find_duplicates and find_in_files, and it needs a real NTFS FILE symlink (mklink, requires
-    // SeCreateSymbolicLinkPrivilege / Developer Mode). It QSKIPs where unavailable, same posture as
-    // the ancestor-junction cert. The unprivileged junction cert below CANNOT substitute for those
-    // two engines: a junction is a DIRECTORY, so DuplicateFinderWorker drops it at
-    // is_regular_file() and AdvancedSearchWorker (QDir::Files, no FollowSymlinks) never lists or
-    // descends it -- neither ever reaches the file-symlink skip. So on a non-privileged host the
-    // find_duplicates/ find_in_files skip is UNCOVERED (a structural Windows limitation, tracked in
-    // memory/assistant-dominion-deferred.md); run the cert suite elevated or under Dev Mode for
-    // full R2 coverage.
-    // Assert the three walk ops all EXCLUDE the planted symlink from a tree of two byte-identical
-    // real files: find_duplicates sees ONE group of TWO (not three), find_in_files sees TWO NEEDLE
-    // matches (not three), scan_directory counts TWO files and never lists link.txt. Extracted from
-    // the slot to keep each function within the complexity budget.
-    static void verifySymlinkExcludedFromWalkOps(AiAssistantPanel& panel, const QString& dirPath) {
-        const auto run = [&](const QString& actionId, const QJsonObject& arguments) {
-            const QString args =
-                QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
-            return panel.runAppActionTool(panel.captureToolCallContext(),
-                                          QJsonObject{{QStringLiteral("operation"),
-                                                       QStringLiteral("run")},
-                                                      {QStringLiteral("action_id"), actionId},
-                                                      {QStringLiteral("arguments"), args}});
-        };
-
-        const QJsonObject dup =
-            run(QStringLiteral("organizer.find_duplicates"),
-                QJsonObject{{QStringLiteral("directories"), QJsonArray{dirPath}}});
-        QVERIFY2(dup.value(QStringLiteral("success")).toBool(),
-                 qPrintable(dup.value(QStringLiteral("message")).toString()));
-        const QJsonObject dupData = dup.value(QStringLiteral("data")).toObject();
-        QCOMPARE(dupData.value(QStringLiteral("total_groups")).toInt(), 1);
-        QCOMPARE(dupData.value(QStringLiteral("groups"))
-                     .toArray()
-                     .at(0)
-                     .toObject()
-                     .value(QStringLiteral("file_count"))
-                     .toInt(),
-                 2);
-
-        const QJsonObject search =
-            run(QStringLiteral("search.find_in_files"),
-                QJsonObject{{QStringLiteral("root_path"), dirPath},
-                            {QStringLiteral("pattern"), QStringLiteral("NEEDLE")}});
-        QVERIFY2(search.value(QStringLiteral("success")).toBool(),
-                 qPrintable(search.value(QStringLiteral("message")).toString()));
-        QCOMPARE(search.value(QStringLiteral("data"))
-                     .toObject()
-                     .value(QStringLiteral("total_matches"))
-                     .toInt(),
-                 2);
-
-        const QJsonObject scan = run(QStringLiteral("files.scan_directory"),
-                                     QJsonObject{{QStringLiteral("root_path"), dirPath}});
-        QVERIFY2(scan.value(QStringLiteral("success")).toBool(),
-                 qPrintable(scan.value(QStringLiteral("message")).toString()));
-        const QJsonObject scanData = scan.value(QStringLiteral("data")).toObject();
-        QCOMPARE(scanData.value(QStringLiteral("files_found")).toInt(), 2);
-        for (const auto& value : scanData.value(QStringLiteral("entries")).toArray()) {
-            QVERIFY(!value.toObject()
-                         .value(QStringLiteral("path"))
-                         .toString()
-                         .contains(QStringLiteral("link.txt")));
-        }
-    }
-
-    void symlinkFileEntriesSkippedAcrossWalkOps() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QByteArray payload = "R2 NEEDLE canary identical payload for the symlink-skip cert";
-        const auto write = [&](const QString& name) {
-            QFile file(dir.filePath(name));
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(payload), static_cast<qint64>(payload.size()));
-        };
-        write(QStringLiteral("real.txt"));
-        write(QStringLiteral("real2.txt"));
-
-        // Create an NTFS file symlink real.txt <- link.txt (identical content via the target).
-        const QString link = dir.filePath(QStringLiteral("link.txt"));
-        QProcess mklink;
-        mklink.start(QStringLiteral("cmd"),
-                     {QStringLiteral("/c"),
-                      QStringLiteral("mklink"),
-                      QDir::toNativeSeparators(link),
-                      QDir::toNativeSeparators(dir.filePath(QStringLiteral("real.txt")))});
-        if (!mklink.waitForFinished(10'000) || mklink.exitCode() != 0 ||
-            !QFileInfo(link).isSymLink()) {
-            QSKIP("could not create an NTFS file symlink on this host (needs privilege/Dev Mode)");
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        verifySymlinkExcludedFromWalkOps(panel, dir.path());
-    }
-
-    // R2, unprivileged half: a DIRECTORY JUNCTION entry inside a scanned tree is skipped by the
-    // file_scanner walk (scan_directory). Runs where the file-symlink cert above must QSKIP: mklink
-    // /J needs no privilege. The junction is caught by isReparsePointEntry's GetFileAttributesW
-    // reparse-attribute read, NOT by directory_entry::is_symlink() -- which on MSVC returns FALSE
-    // for a junction (it maps to file_type::junction, not file_type::symlink). That gap is exactly
-    // why the skip matters here: with is_symlink()==false, canDescendInto does not block the
-    // junction, so WITHOUT the skip the walk would DESCEND it -- counting it as a directory AND
-    // reaching target/inside.txt (directories_found==2, files_found==2). The skip drops it before
-    // both emission and descent, so directories_found==1 (only real 'keep') and files_found==1
-    // (only keep/a.txt) is the observable proof.
-    void scanDirectorySkipsReparseDirEntry() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        QTemporaryDir target;  // junction target OUTSIDE root, so its file never double-counts
-        QVERIFY(target.isValid());
-        writeTextFile(dir.filePath(QStringLiteral("keep/a.txt")), QByteArrayLiteral("hello"));
-        writeTextFile(target.filePath(QStringLiteral("inside.txt")),
-                      QByteArrayLiteral("only reachable if the junction were descended"));
-
-        const QString junction = dir.filePath(QStringLiteral("jlink"));
-        QProcess mklink;
-        mklink.start(QStringLiteral("cmd"),
-                     {QStringLiteral("/c"),
-                      QStringLiteral("mklink"),
-                      QStringLiteral("/J"),
-                      QDir::toNativeSeparators(junction),
-                      QDir::toNativeSeparators(target.path())});
-        QVERIFY(mklink.waitForFinished(10'000));
-        QCOMPARE(mklink.exitCode(), 0);
-        QVERIFY(QFileInfo(junction).isJunction());
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result =
-            runArchiveOp(panel,
-                         QStringLiteral("files.scan_directory"),
-                         QJsonObject{{QStringLiteral("root_path"), dir.path()}});
-        QVERIFY2(result.value(QStringLiteral("success")).toBool(),
-                 qPrintable(result.value(QStringLiteral("message")).toString()));
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("directories_found")).toInt(), 1);
-        QCOMPARE(data.value(QStringLiteral("files_found")).toInt(), 1);
-        for (const auto& value : data.value(QStringLiteral("entries")).toArray()) {
-            QVERIFY(!value.toObject()
-                         .value(QStringLiteral("path"))
-                         .toString()
-                         .contains(QStringLiteral("jlink")));
-        }
-    }
-
-    // W1c: email.read_mbox drives the real MboxParser (synchronous read API) end to
-    // end and deterministically -- a temp mailbox with two messages yields exactly
-    // those two, with parsed headers.
-    void readMboxListsMessages() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("sample.mbox"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            const QByteArray mbox =
-                "From alice@example.com Mon Jan  1 00:00:00 2024\n"
-                "From: alice@example.com\n"
-                "To: bob@example.com\n"
-                "Subject: First message\n"
-                "Date: Mon, 1 Jan 2024 00:00:00 +0000\n"
-                "\n"
-                "Body one.\n"
-                "\n"
-                "From carol@example.com Mon Jan  1 00:01:00 2024\n"
-                "From: carol@example.com\n"
-                "Subject: Second message\n"
-                "\n"
-                "Body two.\n";
-            QCOMPARE(file.write(mbox), static_cast<qint64>(mbox.size()));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.read_mbox")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("message_count")).toInt(), 2);
-        const QJsonArray messages = data.value(QStringLiteral("messages")).toArray();
-        QCOMPARE(messages.size(), 2);
-        // Both messages, header by header. Checking only message 0's subject+from cannot see
-        // headers bleeding ACROSS the From_-line boundary -- carol's To: is absent, and
-        // alice's must not be attributed to her.
-        const QJsonObject m0 = messages.at(0).toObject();
-        QCOMPARE(m0.value(QStringLiteral("index")).toInt(), 0);
-        QCOMPARE(m0.value(QStringLiteral("subject")).toString(), QStringLiteral("First message"));
-        QCOMPARE(m0.value(QStringLiteral("from")).toString(), QStringLiteral("alice@example.com"));
-        QCOMPARE(m0.value(QStringLiteral("to")).toString(), QStringLiteral("bob@example.com"));
-        QCOMPARE(m0.value(QStringLiteral("cc")).toString(), QString());
-        QCOMPARE(m0.value(QStringLiteral("has_attachments")).toBool(), false);
-        const QJsonObject m1 = messages.at(1).toObject();
-        QCOMPARE(m1.value(QStringLiteral("index")).toInt(), 1);
-        QCOMPARE(m1.value(QStringLiteral("subject")).toString(), QStringLiteral("Second message"));
-        QCOMPARE(m1.value(QStringLiteral("from")).toString(), QStringLiteral("carol@example.com"));
-        QCOMPARE(m1.value(QStringLiteral("to")).toString(), QString());
-        QCOMPARE(data.value(QStringLiteral("returned")).toInt(), 2);
-    }
-
-    // W1c: read_mbox on a non-MBOX file fails cleanly (never crashes).
-    void readMboxRejectsNonMbox() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("notes.txt"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("just some text, not a mailbox\n"), static_cast<qint64>(30));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.read_mbox")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // The parser's open() rejected it -- not the path screens, the missing-arg guard, or a
-        // successful open that then failed to read messages.
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("Not a valid MBOX file: %1").arg(path));
-    }
-
-    // email.read_pst helper: run the op with a JSON args object (robust path escaping).
-    static QJsonObject runReadPst(AiAssistantPanel& panel, const QJsonObject& arguments) {
-        const QString args =
-            QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
-        return panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.read_pst")},
-                        {QStringLiteral("arguments"), args}});
-    }
-
-    // email.read_pst: a missing file fails cleanly (guarantees PstParser's exists precondition).
-    void readPstMissingFileFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = runReadPst(
-            panel, QJsonObject{{QStringLiteral("path"), QStringLiteral("C:/nope/no_such.pst")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // The isFile() precondition, not the size cap or a path screen further down.
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("No such PST/OST file: C:/nope/no_such.pst"));
-    }
-
-    // email.read_pst: refuse a UNC/network path -- reading it would pull over SMB and could leak
-    // credentials (same guard as read_mbox / find_in_files).
-    void readPstRefusesUncPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = runReadPst(
-            panel,
-            QJsonObject{{QStringLiteral("path"), QStringLiteral("\\\\server\\share\\mail.pst")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("network"), Qt::CaseInsensitive));
-    }
-
-    // email.read_pst: a readable NON-PST file makes PstParser::open leave isOpen()==false, which
-    // the op maps to an HONEST failure -- never a fake "0 folders" empty-success (fail-closed).
-    void readPstNonPstFileReportsFailure() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("not_a.pst"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(QByteArray(8192, 'Z')), static_cast<qint64>(8192));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = runReadPst(panel, QJsonObject{{QStringLiteral("path"), path}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("PST"), Qt::CaseInsensitive));
-    }
-
-    // email.read_pst: read-only -> UNGATED in a Chat & Research session (never policy-blocked),
-    // whether or not the parse succeeds.
-    void readPstRunsUngatedInChatSession() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("x.pst"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(QByteArray(8192, 'Z')), static_cast<qint64>(8192));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = runReadPst(panel, QJsonObject{{QStringLiteral("path"), path}});
-        // Every runAppActionTool "run" path answers with a success field, so this pins that the
-        // op ACTUALLY RAN. Without it the whole test was the absence of a key, which a silently
-        // empty result would satisfy just as well.
-        QVERIFY(result.contains(QStringLiteral("success")));
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // email.recover_deleted helper: run the op with a JSON args object (robust path escaping).
-    static QJsonObject runRecoverDeleted(AiAssistantPanel& panel, const QJsonObject& arguments) {
-        const QString args =
-            QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
-        return panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.recover_deleted")},
-                        {QStringLiteral("arguments"), args}});
-    }
-
-    // email.recover_deleted: a missing file fails cleanly (shares read_pst's validatePstReadPath).
-    void recoverDeletedMissingFileFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = runRecoverDeleted(
-            panel, QJsonObject{{QStringLiteral("path"), QStringLiteral("C:/nope/no_such.pst")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // Identical text to read_pst's: that sameness is the point -- it proves recover_deleted
-        // routes through the SHARED validatePstReadPath rather than its own weaker check.
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("No such PST/OST file: C:/nope/no_such.pst"));
-    }
-
-    // email.recover_deleted: refuse a UNC/network path (reading it would pull over SMB and could
-    // leak an NTLM handshake) -- the shared PST path guard.
-    void recoverDeletedRefusesUncPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = runRecoverDeleted(
-            panel,
-            QJsonObject{{QStringLiteral("path"), QStringLiteral("\\\\server\\share\\mail.pst")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("network"), Qt::CaseInsensitive));
-    }
-
-    // email.recover_deleted: a readable NON-PST file leaves PstParser::open isOpen()==false, which
-    // the op maps to an HONEST failure -- never a fake "0 recoverable" empty-success (fail-closed).
-    void recoverDeletedNonPstFileReportsFailure() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("not_a.pst"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(QByteArray(8192, 'Z')), static_cast<qint64>(8192));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = runRecoverDeleted(panel,
-                                                     QJsonObject{{QStringLiteral("path"), path}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("PST"), Qt::CaseInsensitive));
-    }
-
     // DeletedItemScanner: an orphan scan that never enumerated anything must say so. Without an
     // orphan-reliable flag the empty vector is indistinguishable from "this store holds no
     // orphans", and reachableReliable() cannot cover it (the reachability build never ran), so a
@@ -3791,27 +2938,6 @@ private Q_SLOTS:
         const QVector<sak::PstItemDetail> all = scanner.recoverAll();
         QVERIFY(all.isEmpty());
         QVERIFY(!scanner.orphanReliable());
-    }
-
-    // email.recover_deleted: read-only -> UNGATED in a Chat & Research session (never
-    // policy-blocked), whether or not the parse succeeds -- it only READS message metadata.
-    void recoverDeletedRunsUngatedInChatSession() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("x.pst"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(QByteArray(8192, 'Z')), static_cast<qint64>(8192));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = runRecoverDeleted(panel,
-                                                     QJsonObject{{QStringLiteral("path"), path}});
-        QVERIFY(result.contains(QStringLiteral("success")));         // answered, not silently empty
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
     }
 
     // ------------------------------------------------------------------
@@ -3842,351 +2968,12 @@ private Q_SLOTS:
         QCOMPARE(file.write(mbox), static_cast<qint64>(mbox.size()));
     }
 
-    // email.search_mbox drives the app's OWN EmailSearchWorker over an open MboxParser end to end +
-    // deterministically: the sample MBOX has a subject "Second message", so a search for "Second"
-    // yields exactly one hit with that subject + a context snippet. Read-only; returns a snippet,
-    // never the full body.
-    void searchMboxFindsSubjectMatch() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("box.mbox"));
-        writeSampleMbox(path);
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (read-only runs ungated)
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                      {QStringLiteral("query"), QStringLiteral("Second")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.search_mbox")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("total_hits")).toInt(), 1);
-        const QJsonArray hits = data.value(QStringLiteral("hits")).toArray();
-        QCOMPARE(hits.size(), 1);
-        const QJsonObject hit = hits.at(0).toObject();
-        QCOMPARE(hit.value(QStringLiteral("subject")).toString(), QStringLiteral("Second message"));
-        QCOMPARE(hit.value(QStringLiteral("sender")).toString(),
-                 QStringLiteral("carol@example.com"));
-        // match_field names WHICH field matched: "Second" appears only in the subject, so a
-        // body/sender match here would mean the search scanned more than it reported.
-        QCOMPARE(hit.value(QStringLiteral("match_field")).toString(), QStringLiteral("subject"));
-        // The snippet is the whole (short) subject, un-elided: contains() could not tell a
-        // correct window from one that leaked adjacent text.
-        QCOMPARE(hit.value(QStringLiteral("context")).toString(), QStringLiteral("Second message"));
-        QCOMPARE(hit.value(QStringLiteral("folder")).toString(), QStringLiteral("MBOX"));
-        QVERIFY(!hit.contains(QStringLiteral("body")));  // snippet only, never the full body
-    }
-
-    // A completed search with no matches is an honest SUCCESS with zero hits (only a read FAILURE
-    // is an error) -- never a misleading failure.
-    void searchMboxNoMatchIsHonestZero() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("box.mbox"));
-        writeSampleMbox(path);
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        panel.m_accessModeCombo->setCurrentIndex(0);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                      {QStringLiteral("query"), QStringLiteral("zzznomatchzzz")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.search_mbox")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("total_hits")).toInt(), 0);
-        QVERIFY(data.value(QStringLiteral("hits")).toArray().isEmpty());
-    }
-
-    // A missing query fails cleanly (never searches).
-    void searchMboxMissingQueryFails() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("box.mbox"));
-        writeSampleMbox(path);
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.search_mbox")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("query")));
-    }
-
-    // A UNC/network path is refused before opening (the shared refuseUnsafePath guard).
-    void searchMboxRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"),
-                                       QStringLiteral("\\\\attacker.example.com\\share\\in.mbox")},
-                                      {QStringLiteral("query"), QStringLiteral("hi")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.search_mbox")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // email.search_pst guards + honesty (shape-certed, like read_pst: no hand-buildable PST
-    // fixture; the real search logic is covered by the MBOX match cert -- same EmailSearchWorker +
-    // serializer
-    // + emit contract). A missing query fails cleanly on an otherwise-valid file path.
-    void searchPstMissingQueryFails() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("box.pst"));
-        writeTextFile(path, QByteArrayLiteral("not a real pst"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.search_pst")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("query")));
-    }
-
-    // A UNC/network path is refused before opening (shared refuseUnsafePath via
-    // validatePstReadPath).
-    void searchPstRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"),
-                                       QStringLiteral("\\\\attacker.example.com\\share\\in.pst")},
-                                      {QStringLiteral("query"), QStringLiteral("hi")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.search_pst")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // An invalid/garbage PST fails honestly at open -- never a misleading empty-hit success.
-    void searchPstBogusFileFails() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("box.pst"));
-        writeTextFile(path, QByteArrayLiteral("this is not a valid PST file body"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        panel.m_accessModeCombo->setCurrentIndex(0);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                      {QStringLiteral("query"), QStringLiteral("hello")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.search_pst")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message")).toString().contains(QStringLiteral("PST")));
-    }
-
-    // network.generate_wifi_setup_script: READ-ONLY (runs ungated in a chat session) -- builds a
-    // WLAN .cmd via the shared sak::buildWifiSetupScriptWindows. Real output: the script adds a
-    // profile + connects, and (for WPA) embeds the password. Nothing is executed or written.
-    void generateWifiScriptBuildsWpaScript() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (read-only runs ungated)
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("ssid"), QStringLiteral("MyNet")},
-                                      {QStringLiteral("password"), QStringLiteral("secret123")},
-                                      {QStringLiteral("security"), QStringLiteral("wpa2")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("network.generate_wifi_setup_script")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        const QString script = data.value(QStringLiteral("script")).toString();
-        // netsh is invoked by its absolute System32 path (anti-hijack). The old fragment
-        // started INSIDE the quoted path, so a relative or hijackable prefix ("evil\\netsh.exe")
-        // satisfied it just as well; pin the whole invocation line including the %SystemRoot%
-        // anchor and the trailing CRLF.
-        QVERIFY(
-            script.contains(QStringLiteral("\"%SystemRoot%\\System32\\netsh.exe\" wlan add profile "
-                                           "filename=\"%PROFILE_XML%\" user=all\r\n")));
-        QVERIFY(script.contains(QStringLiteral(
-            "\"%SystemRoot%\\System32\\netsh.exe\" wlan connect name=\"MyNet\"\r\n")));
-        QVERIFY(data.value(QStringLiteral("embeds_password")).toBool());
-    }
-
-    // An OPEN network with a password: the profile omits keyMaterial, so embeds_password must be
-    // false and the note must not claim a password is in the script (honest disclosure).
-    void generateWifiScriptOpenNetworkReportsNoEmbeddedPassword() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        panel.m_accessModeCombo->setCurrentIndex(0);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("ssid"), QStringLiteral("CafeGuest")},
-                                      {QStringLiteral("password"), QStringLiteral("ignored")},
-                                      {QStringLiteral("security"), QStringLiteral("open")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("network.generate_wifi_setup_script")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(!data.value(QStringLiteral("embeds_password")).toBool());
-        // The exact no-password note: an absence check also passes on an EMPTY note, which
-        // discloses nothing at all rather than disclosing honestly.
-        QCOMPARE(data.value(QStringLiteral("note")).toString(),
-                 QStringLiteral("Save as a .cmd and run as Administrator. It adds the WLAN "
-                                "profile then connects."));
-        // The security mode is echoed back verbatim -- it is what selected the no-keyMaterial
-        // branch above.
-        QCOMPARE(data.value(QStringLiteral("security")).toString(), QStringLiteral("open"));
-    }
-
-    // An SSID with a double quote cannot be safely embedded -> refused (no script).
-    void generateWifiScriptRefusesUnsafeSsid() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        panel.m_accessModeCombo->setCurrentIndex(0);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("ssid"), QStringLiteral("Net\"work")},
-                                      {QStringLiteral("password"), QStringLiteral("pw")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("network.generate_wifi_setup_script")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("cannot be safely scripted")));
-    }
-
-    // A missing SSID fails cleanly.
-    void generateWifiScriptRequiresSsid() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        panel.m_accessModeCombo->setCurrentIndex(0);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("network.generate_wifi_setup_script")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("ssid")));
-    }
-
     // ------------------------------------------------------------------
     // email.convert_ost -- MUTATING (not destructive): converts an OST/PST store to a directory of
     // files via the app's OWN OstConversionWorker. Shape + guard certed (no hand-buildable OST
     // fixture, like export_pst): the real writer paths mirror the already-shipped export writers.
     // Proofs: listed mutating, chat refuses it, direct IMAP upload refused, guards fail closed.
     // ------------------------------------------------------------------
-
-    void convertOstListedAsMutating() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("email.convert_ost")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
-    // The action takes no format at all: it produces an MBOX mailbox. The schema used to
-    // carry a format enum, and every value in it that was not a working writer invited a
-    // call the op could only refuse -- the model has nothing but the schema to go on.
-    void convertOstSchemaHasNoFormatParameter() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-
-        QJsonObject params;
-        bool found = false;
-        for (const auto& value : result.value(QStringLiteral("actions")).toArray()) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() !=
-                QLatin1String("email.convert_ost")) {
-                continue;
-            }
-            found = true;
-            params = action.value(QStringLiteral("params")).toObject();
-        }
-        QVERIFY(found);
-        QVERIFY(!params.isEmpty());
-
-        const QJsonObject properties = params.value(QStringLiteral("properties")).toObject();
-        QVERIFY(!properties.contains(QStringLiteral("format")));
-        // The parameters that DO exist are still advertised, so dropping format did not
-        // quietly empty the schema.
-        QVERIFY(properties.contains(QStringLiteral("path")));
-        QVERIFY(properties.contains(QStringLiteral("output_directory")));
-
-        QStringList required;
-        for (const auto& value : params.value(QStringLiteral("required")).toArray()) {
-            required.append(value.toString());
-        }
-        required.sort();
-        QCOMPARE(required,
-                 (QStringList{QStringLiteral("output_directory"), QStringLiteral("path")}));
-    }
 
     void convertOstBlockedInChatSession() {
         QTemporaryDir dir;
@@ -4214,168 +3001,11 @@ private Q_SLOTS:
         QVERIFY(!QDir(dir.filePath(QStringLiteral("out"))).exists());
     }
 
-    // A format argument is REFUSED, not ignored. The parameter used to exist and accepted
-    // eml/html/pdf among others, so a model working from an older description would ask for
-    // PDF, silently receive an MBOX mailbox, and be told the conversion succeeded. Every
-    // value is refused the same way -- the ones that were removed outright (pst, dbx,
-    // imap_upload), the one still gated elsewhere (msg), and the ones the Email Inspector
-    // handles now (eml, html, pdf) -- because the converter has exactly one output.
-    void convertOstRefusesAnyFormatArgument() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("in.pst"));
-        writeTextFile(path, QByteArrayLiteral("not a pst"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        for (const QString& fmt : {QStringLiteral("pst"),
-                                   QStringLiteral("dbx"),
-                                   QStringLiteral("imap_upload"),
-                                   QStringLiteral("msg"),
-                                   QStringLiteral("eml"),
-                                   QStringLiteral("pdf"),
-                                   QStringLiteral("mbox")}) {
-            const QString out_sub = QStringLiteral("out_") + fmt;
-            const QString args = QString::fromUtf8(
-                QJsonDocument(
-                    QJsonObject{{QStringLiteral("path"), path},
-                                {QStringLiteral("output_directory"), dir.filePath(out_sub)},
-                                {QStringLiteral("format"), fmt}})
-                    .toJson(QJsonDocument::Compact));
-            const QJsonObject result = panel.runAppActionTool(
-                panel.captureToolCallContext(),
-                QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                            {QStringLiteral("action_id"), QStringLiteral("email.convert_ost")},
-                            {QStringLiteral("arguments"), args}});
-            QVERIFY2(!result.value(QStringLiteral("success")).toBool(),
-                     qPrintable(QStringLiteral("format=%1 must be refused, not ignored").arg(fmt)));
-            // The refusal says what this action DOES produce and where per-message output
-            // lives, so the caller can fix the call rather than guess.
-            const QString message = result.value(QStringLiteral("message")).toString();
-            QVERIFY(message.contains(QStringLiteral("MBOX")));
-            QVERIFY(message.contains(QStringLiteral("email.export_pst")));
-            // Refused before opening: nothing was ever created in the output path.
-            QVERIFY(!QDir(dir.filePath(out_sub)).exists());
-        }
-    }
-
-    // A UNC/network source is refused before opening.
-    void convertOstRejectsNetworkPath() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"),
-                                       QStringLiteral("\\\\attacker.example.com\\share\\in.pst")},
-                                      {QStringLiteral("output_directory"),
-                                       dir.filePath(QStringLiteral("out"))},
-                                      {QStringLiteral("format"), QStringLiteral("eml")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.convert_ost")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // A non-empty output_directory is refused so nothing pre-existing can be overwritten.
-    void convertOstRefusesNonEmptyOutputDir() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("in.pst"));
-        writeTextFile(path, QByteArrayLiteral("not a pst"));
-        const QString out_dir = dir.filePath(QStringLiteral("dest"));
-        QVERIFY(QDir().mkpath(out_dir));
-        writeTextFile(out_dir + QStringLiteral("/keepme.txt"), QByteArrayLiteral("precious"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                      {QStringLiteral("output_directory"), out_dir},
-                                      {QStringLiteral("format"), QStringLiteral("eml")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.convert_ost")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("directory")));
-        // The pre-existing file is untouched.
-        QFile check(out_dir + QStringLiteral("/keepme.txt"));
-        QVERIFY(check.open(QIODevice::ReadOnly));
-        QCOMPARE(check.readAll(), QByteArray("precious"));
-    }
-
-    // A regular file that is not a valid OST/PST fails honestly at open (never a false success).
-    void convertOstGarbageFileFailsHonestly() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("in.pst"));
-        writeTextFile(path, QByteArrayLiteral("definitely not a pst store"));
-        const QString out_dir = dir.filePath(QStringLiteral("out"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                      {QStringLiteral("output_directory"), out_dir},
-                                      {QStringLiteral("format"), QStringLiteral("eml")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.convert_ost")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("items_converted")).toInt(), 0);
-    }
-
     // ------------------------------------------------------------------
     // network.connect_wifi -- MUTATING + requires_admin: installs a WLAN profile + connects via
     // netsh. Certs are validation-only (listed flags, chat refusal, and input refusals that return
     // BEFORE any netsh/temp-file), so the suite never actually changes the machine's WiFi state.
     // ------------------------------------------------------------------
-
-    void connectWifiListedAsMutatingAdmin() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("network.connect_wifi")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
 
     // A chat/research session refuses the mutating op (policy_blocked) before any netsh runs.
     void connectWifiBlockedInChatSession() {
@@ -4397,81 +3027,11 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // A missing SSID fails cleanly, before any netsh/temp-file.
-    void connectWifiRequiresSsid() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.connect_wifi")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("ssid")));
-    }
-
-    // An SSID with a double quote is refused (fail-closed) before any netsh runs.
-    void connectWifiRefusesUnsafeSsid() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("ssid"), QStringLiteral("Net\"work")},
-                                      {QStringLiteral("password"), QStringLiteral("pw")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.connect_wifi")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // The pre-netsh input screen, named exactly: every other failure of this op (missing
-        // ssid, over-length, enterprise security, netsh itself failing) also reports
-        // profile_added=false, so the flag alone proved nothing about WHERE it stopped.
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("Could not connect to 'Net\"work': SSID is empty or contains a "
-                                "double quote / control character"));
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(!data.value(QStringLiteral("profile_added")).toBool());
-        // Nothing was issued either -- the refusal happened before any netsh invocation.
-        QCOMPARE(data.value(QStringLiteral("connect_issued")).toBool(), false);
-    }
-
     // software.clean_leftovers -- MUTATING + destructive + CATASTROPHIC + requires_admin: deletes
     // files/folders/registry/services/tasks/firewall rules via CleanupWorker. Every cert here feeds
     // a DENYLISTED item, so the fail-closed guard refuses the whole batch BEFORE CleanupWorker is
     // built -- the suite never deletes a real system object.
     // ------------------------------------------------------------------
-
-    void cleanLeftoversListedCatastrophic() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("software.clean_leftovers")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
 
     // A chat/research session refuses the mutating op (policy_blocked) before any deletion.
     void cleanLeftoversBlockedInChatSession() {
@@ -4494,175 +3054,6 @@ private Q_SLOTS:
         QVERIFY(!result.value(QStringLiteral("success")).toBool());
         QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
                  QStringLiteral("policy_blocked"));
-    }
-
-    // A missing/empty items array fails cleanly, before any deletion.
-    void cleanLeftoversRequiresItems() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.clean_leftovers")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("items")));
-    }
-
-    // Run clean_leftovers Unattended (forced confirm auto-approved) with a single denylisted item
-    // and assert it is REFUSED with a non-empty "refused" list -- proving the guard fired and the
-    // worker never ran. @p item is one leftover-item object.
-    QJsonObject runCleanRefusedItem(AiAssistantPanel& panel, const QJsonObject& item) {
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("items"), QJsonArray{item}}})
-                .toJson(QJsonDocument::Compact));
-        return panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.clean_leftovers")},
-                        {QStringLiteral("arguments"), args}});
-    }
-
-    void cleanLeftoversRefusesOsCriticalTargets() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QVector<QJsonObject> denied = {
-            // OS-critical registry subtree.
-            QJsonObject{{QStringLiteral("type"), QStringLiteral("registry_key")},
-                        {QStringLiteral("path"),
-                         QStringLiteral("HKLM\\SYSTEM\\CurrentControlSet\\Services\\RpcSs")}},
-            // Critical Windows service.
-            QJsonObject{{QStringLiteral("type"), QStringLiteral("service")},
-                        {QStringLiteral("path"), QStringLiteral("RpcSs")}},
-            // Firewall wildcard that deletes ALL rules.
-            QJsonObject{{QStringLiteral("type"), QStringLiteral("firewall_rule")},
-                        {QStringLiteral("path"), QStringLiteral("all")}},
-            // Windows system directory.
-            QJsonObject{{QStringLiteral("type"), QStringLiteral("folder")},
-                        {QStringLiteral("path"), QStringLiteral("C:\\Windows\\System32")}},
-            // The \Microsoft\Windows OS task tree.
-            QJsonObject{{QStringLiteral("type"), QStringLiteral("scheduled_task")},
-                        {QStringLiteral("path"), QStringLiteral("\\Microsoft\\Windows\\Foo")}}};
-
-        // Each item must be refused by ITS OWN guard, naming the item index and the offending
-        // target. A non-empty list also passed when a single blunt guard (or the proof-of-scan
-        // check, which refuses every unscanned path) swallowed all five.
-        const QStringList expected = {
-            QStringLiteral("item 0 (HKLM\\SYSTEM\\CurrentControlSet\\Services\\RpcSs): refusing "
-                           "to delete a protected system registry subtree (system)"),
-            QStringLiteral("item 0 (RpcSs): refusing to delete a critical Windows service (RpcSs)"),
-            QStringLiteral("item 0 (all): refusing firewall wildcard name=all (deletes ALL "
-                           "rules); name a specific rule"),
-            QStringLiteral("item 0 (C:\\Windows\\System32): refusing a path inside the Windows "
-                           "system directory"),
-            QStringLiteral("item 0 (\\Microsoft\\Windows\\Foo): refusing to delete a "
-                           "Windows/Microsoft scheduled task")};
-        QCOMPARE(denied.size(), expected.size());
-        for (qsizetype index = 0; index < denied.size(); ++index) {
-            const QJsonObject result = runCleanRefusedItem(panel, denied.at(index));
-            QVERIFY(!result.value(QStringLiteral("success")).toBool());
-            const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-            const QJsonArray refused = data.value(QStringLiteral("refused")).toArray();
-            QCOMPARE(refused.size(), 1);
-            QCOMPARE(refused.at(0).toString(), expected.at(index));
-        }
-    }
-
-    // All-or-nothing: a batch mixing a VALID vendor item with one denylisted item is refused whole,
-    // so the valid item is never deleted (a poisoned batch cannot smuggle a real deletion through).
-    void cleanLeftoversAllOrNothingBatch() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonArray items{QJsonObject{{QStringLiteral("type"), QStringLiteral("registry_key")},
-                                           {QStringLiteral("path"),
-                                            QStringLiteral("HKLM\\SOFTWARE\\AcmeCorp\\App")}},
-                               QJsonObject{{QStringLiteral("type"), QStringLiteral("service")},
-                                           {QStringLiteral("path"), QStringLiteral("Dnscache")}}};
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("items"), items}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.clean_leftovers")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        // Exactly ONE refusal, naming index 1 -- the denylisted service. That index is what
-        // proves the VALID item at index 0 was not itself refused (which would make the
-        // all-or-nothing claim vacuous: nothing would have been deletable anyway).
-        const QJsonArray refused = data.value(QStringLiteral("refused")).toArray();
-        QCOMPARE(refused.size(), 1);
-        QCOMPARE(refused.at(0).toString(),
-                 QStringLiteral("item 1 (Dnscache): refusing to delete a critical Windows "
-                                "service (Dnscache)"));
-    }
-
-    // A catastrophic batch too large to review item-by-item is REFUSED outright rather than
-    // confirmed behind a truncated JSON preview a human cannot vet (>100 items). The confirm never
-    // shows and the worker never runs.
-    void cleanLeftoversRefusesOversizeBatchForReview() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        QJsonArray items;
-        for (int i = 0; i < 150; ++i) {
-            items.append(QJsonObject{
-                {QStringLiteral("type"), QStringLiteral("file")},
-                {QStringLiteral("path"),
-                 QStringLiteral("C:\\Program Files\\AcmeCorp\\App\\stale%1.tmp").arg(i)}});
-        }
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("items"), items}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.clean_leftovers")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
-                 QStringLiteral("batch_too_large_to_review"));
-        // Refused BEFORE the human confirm -- the approval hook never fired.
-        QVERIFY(titles.isEmpty());
-    }
-
-    // W2a(1): the action is registered mutating, NOT read_only -- so appActionRunGate
-    // enforces the human-gate/restore path rather than skipping it.
-    void exportMboxListedAsMutating() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("email.export_mbox")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
     }
 
     // W2a(2): a chat/research session refuses the mutating op (policy_blocked). This
@@ -4692,144 +3083,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
         // Nothing was written: the output directory must not even exist.
         QVERIFY(!QDir(dir.filePath(QStringLiteral("out"))).exists());
-    }
-
-    // W2a(3): in Unattended, the gate offers a restore point (the hook proceeds) and
-    // the REAL export runs end to end -- two .eml files land on disk. Proves the gate
-    // was actually traversed (restore-point prompt recorded), not bypassed.
-    void exportMboxRunsWhenGatedInUnattended() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("in.mbox"));
-        writeSampleMbox(path);
-        const QString out_dir = dir.filePath(QStringLiteral("exported"));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                      {QStringLiteral("output_path"), out_dir},
-                                      {QStringLiteral("format"), QStringLiteral("eml")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.export_mbox")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("items_exported")).toInt(), 2);
-        // The gate was traversed exactly once, not skipped and not re-offered (modal-storm).
-        QCOMPARE(countTitles(titles, QStringLiteral("Create Restore Point")), 1);
-        // Two message files actually written to disk.
-        const QStringList eml = QDir(out_dir).entryList(QStringList{QStringLiteral("*.eml")},
-                                                        QDir::Files);
-        QCOMPARE(eml.size(), 2);
-    }
-
-    // W2a(4): both source and destination reject UNC/network/device paths, so prompt
-    // injection cannot steer the export into an SMB handshake or a write to a share.
-    void exportMboxRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QString unc = QStringLiteral("\\\\attacker.example.com\\share\\x.mbox");
-        const QString unc_out = QStringLiteral("//attacker.example.com/share/out");
-        struct Case {
-            QString path;
-            QString output_path;
-        };
-        const QVector<Case> cases = {{unc, QStringLiteral("C:/tmp/out")},
-                                     {QStringLiteral("C:/tmp/in.mbox"), unc_out}};
-        for (const Case& c : cases) {
-            const QString args = QString::fromUtf8(
-                QJsonDocument(QJsonObject{{QStringLiteral("path"), c.path},
-                                          {QStringLiteral("output_path"), c.output_path}})
-                    .toJson(QJsonDocument::Compact));
-            const QJsonObject result = panel.runAppActionTool(
-                panel.captureToolCallContext(),
-                QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                            {QStringLiteral("action_id"), QStringLiteral("email.export_mbox")},
-                            {QStringLiteral("arguments"), args}});
-            QVERIFY(!result.value(QStringLiteral("success")).toBool());
-            QVERIFY(result.value(QStringLiteral("message"))
-                        .toString()
-                        .contains(QStringLiteral("network")));
-        }
-    }
-
-    // W2a(5): missing required args fail cleanly (never opens a parser or writes).
-    void exportMboxMissingArgsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.export_mbox")},
-                        {QStringLiteral("arguments"), QStringLiteral("{\"path\":\"x.mbox\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("output_path")));
-    }
-
-    // W2a(6): the export refuses a NON-EMPTY output directory, so it can never
-    // overwrite a pre-existing file (the html/pdf writers do not exists-check). This
-    // is what keeps the op honestly non-destructive. Proves the existing file is
-    // left byte-for-byte intact and nothing was written.
-    void exportMboxRefusesNonEmptyOutputDir() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("in.mbox"));
-        writeSampleMbox(path);
-        const QString out_dir = dir.filePath(QStringLiteral("dest"));
-        QVERIFY(QDir().mkpath(out_dir));
-        const QString existing = out_dir + QStringLiteral("/keepme.txt");
-        {
-            QFile file(existing);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("precious\n"), static_cast<qint64>(9));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                                        {QStringLiteral("output_path"), out_dir}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.export_mbox")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("directory")));
-        // Pre-existing file untouched, and no message files were written.
-        QFile check(existing);
-        QVERIFY(check.open(QIODevice::ReadOnly));
-        QCOMPARE(check.readAll(), QByteArray("precious\n"));
-        const QStringList produced = QDir(out_dir).entryList(
-            QStringList{QStringLiteral("*.eml"), QStringLiteral("*.html"), QStringLiteral("*.pdf")},
-            QDir::Files);
-        QCOMPARE(produced.size(), 0);
     }
 
     // ------------------------------------------------------------------
@@ -4865,29 +3118,6 @@ private Q_SLOTS:
         QCOMPARE(file.write(mbox), static_cast<qint64>(mbox.size()));
     }
 
-    void saveMboxAttachmentsListedAsMutating() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("email.save_mbox_attachments")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
     // A chat/research session refuses the mutating op (policy_blocked); nothing is written.
     void saveMboxAttachmentsBlockedInChatSession() {
         QTemporaryDir dir;
@@ -4915,209 +3145,6 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("note.txt"))));
     }
 
-    // Gated + approved in Unattended, the op runs the REAL saver: the base64 attachment is
-    // decoded and written to disk with the exact bytes. Proves end-to-end execution.
-    void saveMboxAttachmentsRunsWhenGated() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("in.mbox"));
-        writeMboxWithAttachment(path);
-        const QString out_dir = dir.filePath(QStringLiteral("saved"));
-        QVERIFY(QDir().mkpath(out_dir));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                                        {QStringLiteral("message_index"), 0},
-                                                        {QStringLiteral("output_dir"), out_dir}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("email.save_mbox_attachments")},
-                                               {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("saved_count")).toInt(), 1);
-        QCOMPARE(data.value(QStringLiteral("failed_count")).toInt(), 0);
-        QCOMPARE(data.value(QStringLiteral("attachment_total")).toInt(), 1);
-        const QString saved = out_dir + QStringLiteral("/note.txt");
-        QVERIFY(QFile::exists(saved));
-        QFile check(saved);
-        QVERIFY(check.open(QIODevice::ReadOnly));
-        QCOMPARE(check.readAll(), QByteArray("hello world"));
-    }
-
-    // A message with a nested multipart/related (inline image "pic.png" = "ABC") followed by a
-    // top-level PDF attachment "report.pdf" = "DEF". readMessageDetail enumerates attachments
-    // RECURSIVELY but readAttachmentData/extractAttachmentBytes does NOT -- pairing them by index
-    // would write the PDF's bytes under the image's name and report the PDF unreadable. The op uses
-    // readAllAttachments (one recursive pass, name + bytes aligned), so BOTH land with the right
-    // bytes under the right name.
-    static void writeMboxNestedMultipart(const QString& path) {
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        const QByteArray mbox =
-            "From alice@example.com Mon Jan  1 00:00:00 2024\n"
-            "From: alice@example.com\n"
-            "Subject: Nested\n"
-            "MIME-Version: 1.0\n"
-            "Content-Type: multipart/mixed; boundary=\"OUT\"\n"
-            "\n"
-            "--OUT\n"
-            "Content-Type: multipart/related; boundary=\"IN\"\n"
-            "\n"
-            "--IN\n"
-            "Content-Type: text/html\n"
-            "\n"
-            "<html>hi</html>\n"
-            "--IN\n"
-            "Content-Type: image/png\n"
-            "Content-Disposition: inline; filename=\"pic.png\"\n"
-            "Content-Transfer-Encoding: base64\n"
-            "\n"
-            "QUJD\n"
-            "--IN--\n"
-            "--OUT\n"
-            "Content-Type: application/pdf\n"
-            "Content-Disposition: attachment; filename=\"report.pdf\"\n"
-            "Content-Transfer-Encoding: base64\n"
-            "\n"
-            "REVG\n"
-            "--OUT--\n";
-        QCOMPARE(file.write(mbox), static_cast<qint64>(mbox.size()));
-    }
-
-    void saveMboxAttachmentsHandlesNestedMultipart() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("nested.mbox"));
-        writeMboxNestedMultipart(path);
-        const QString out_dir = dir.filePath(QStringLiteral("out"));
-        QVERIFY(QDir().mkpath(out_dir));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                                        {QStringLiteral("message_index"), 0},
-                                                        {QStringLiteral("output_dir"), out_dir}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("email.save_mbox_attachments")},
-                                               {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("attachment_total")).toInt(), 2);
-        QCOMPARE(data.value(QStringLiteral("saved_count")).toInt(), 2);
-        QCOMPARE(data.value(QStringLiteral("failed_count")).toInt(), 0);
-        // Each file has its OWN bytes -- not swapped and not misreported.
-        QFile pic(out_dir + QStringLiteral("/pic.png"));
-        QVERIFY(pic.open(QIODevice::ReadOnly));
-        QCOMPARE(pic.readAll(), QByteArray("ABC"));
-        QFile pdf(out_dir + QStringLiteral("/report.pdf"));
-        QVERIFY(pdf.open(QIODevice::ReadOnly));
-        QCOMPARE(pdf.readAll(), QByteArray("DEF"));
-    }
-
-    // A message with no attachments is an honest FAILURE (nothing to save), never a false success.
-    void saveMboxAttachmentsNoAttachmentsFails() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("plain.mbox"));
-        writeSampleMbox(path);  // its messages carry no attachments
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                                        {QStringLiteral("message_index"), 0},
-                                                        {QStringLiteral("output_dir"), dir.path()}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("email.save_mbox_attachments")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("no attachments")));
-    }
-
-    // A UNC/network source is refused before opening (shared guard).
-    void saveMboxAttachmentsRejectsNetworkPath() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"),
-                                       QStringLiteral("\\\\attacker.example.com\\share\\in.mbox")},
-                                      {QStringLiteral("message_index"), 0},
-                                      {QStringLiteral("output_dir"), dir.path()}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("email.save_mbox_attachments")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // A non-existent output_dir fails closed (the saver never creates directories).
-    void saveMboxAttachmentsRejectsMissingOutputDir() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("in.mbox"));
-        writeMboxWithAttachment(path);
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(
-                QJsonObject{{QStringLiteral("path"), path},
-                            {QStringLiteral("message_index"), 0},
-                            {QStringLiteral("output_dir"), dir.filePath(QStringLiteral("nope"))}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("email.save_mbox_attachments")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("existing directory")));
-    }
-
     // ------------------------------------------------------------------
     // email.save_pst_attachments -- MUTATING (not destructive) PST/OST pair to
     // save_mbox_attachments. Shape + guard certed (no hand-buildable PST fixture, like read_pst /
@@ -5125,29 +3152,6 @@ private Q_SLOTS:
     // AttachmentBatchSave + AttachmentSaveTally + buildAttachmentSaveResult path). Runs the app's
     // OWN PstParser readAttachments/readAttachmentData index-aligned pair.
     // ------------------------------------------------------------------
-
-    void savePstAttachmentsListedAsMutating() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("email.save_pst_attachments")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
 
     // A chat/research session refuses the mutating op (policy_blocked) before any execution.
     void savePstAttachmentsBlockedInChatSession() {
@@ -5173,120 +3177,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // A missing message_node_id fails cleanly (never opens the file).
-    void savePstAttachmentsMissingNodeIdFails() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(
-                QJsonObject{{QStringLiteral("path"), dir.filePath(QStringLiteral("x.pst"))},
-                            {QStringLiteral("output_dir"), dir.path()}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.save_pst_attachments")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("message_node_id")));
-    }
-
-    // A UNC/network source is refused before opening.
-    void savePstAttachmentsRejectsNetworkPath() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"),
-                                       QStringLiteral("\\\\attacker.example.com\\share\\in.pst")},
-                                      {QStringLiteral("message_node_id"), 2'097'188},
-                                      {QStringLiteral("output_dir"), dir.path()}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.save_pst_attachments")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // A non-existent output_dir fails closed (a regular non-PST file passes the isFile check, so
-    // the validator reaches the output_dir check before any parser open).
-    void savePstAttachmentsRejectsMissingOutputDir() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("blob.pst"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("not a pst"), static_cast<qint64>(9));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(
-                QJsonObject{{QStringLiteral("path"), path},
-                            {QStringLiteral("message_node_id"), 2'097'188},
-                            {QStringLiteral("output_dir"), dir.filePath(QStringLiteral("nope"))}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.save_pst_attachments")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("existing directory")));
-    }
-
-    // A regular file that is not a valid PST/OST fails honestly at open (never a false success).
-    void savePstAttachmentsGarbageFileOpenFails() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("blob.pst"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write("not a pst"), static_cast<qint64>(9));
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                      {QStringLiteral("message_node_id"), 2'097'188},
-                                      {QStringLiteral("output_dir"), dir.path()}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.save_pst_attachments")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("valid PST/OST")));
-    }
-
     // ------------------------------------------------------------------
     // imaging.restore_recoverable -- MUTATING (not destructive) pair to imaging.scan_recoverable.
     // Recovers carved files out of an offline image FILE (opened read-only, hashed before+after)
@@ -5294,39 +3184,6 @@ private Q_SLOTS:
     // mutating, chat refuses it, a real range is recovered byte-exact, a traversal-laced extension
     // is neutralized (output stays in the destination), and the guards fail closed.
     // ------------------------------------------------------------------
-
-    // Build image file: 16 zero bytes, then a 32-byte payload at offset 16, then 16 zero bytes.
-    static void writeRecoveryImage(const QString& path, const QByteArray& payload) {
-        QCOMPARE(payload.size(), 32);
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        QCOMPARE(file.write(QByteArray(16, '\0')), static_cast<qint64>(16));
-        QCOMPARE(file.write(payload), static_cast<qint64>(32));
-        QCOMPARE(file.write(QByteArray(16, '\0')), static_cast<qint64>(16));
-    }
-
-    void restoreRecoverableListedAsMutating() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("imaging.restore_recoverable")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
 
     void restoreRecoverableBlockedInChatSession() {
         QTemporaryDir dir;
@@ -5354,268 +3211,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // Gated + approved, the op reads the image read-only and writes the recovered 32-byte range to
-    // the destination with the derived name recovered_<16-hex-offset>.<ext>, byte-exact.
-    void restoreRecoverableRecoversBytes() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString image = dir.filePath(QStringLiteral("disk.img"));
-        const QByteArray payload = QByteArrayLiteral("RECOVERED-PAYLOAD-0123456789ABCD");
-        writeRecoveryImage(image, payload);
-        const QString dest = dir.filePath(QStringLiteral("out"));
-        QVERIFY(QDir().mkpath(dest));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject cand{{QStringLiteral("offset_bytes"), 16},
-                               {QStringLiteral("size_bytes"), 32},
-                               {QStringLiteral("extension"), QStringLiteral("bin")}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("image_path"), image},
-                                      {QStringLiteral("destination_directory"), dest},
-                                      {QStringLiteral("candidates"), QJsonArray{cand}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("imaging.restore_recoverable")},
-                                               {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("restored_count")).toInt(), 1);
-        QVERIFY(data.value(QStringLiteral("source_opened_read_only")).toBool());
-        QVERIFY(data.value(QStringLiteral("source_not_mutated")).toBool());
-        QFile out(dest + QStringLiteral("/recovered_0000000000000010.bin"));
-        QVERIFY(out.open(QIODevice::ReadOnly));
-        QCOMPARE(out.readAll(), payload);
-    }
-
-    // A traversal-laced extension is sanitized to letters/digits, so the recovered file stays
-    // inside the destination and no file escapes it.
-    void restoreRecoverableNeutralizesTraversalExtension() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString image = dir.filePath(QStringLiteral("disk.img"));
-        writeRecoveryImage(image, QByteArrayLiteral("RECOVERED-PAYLOAD-0123456789ABCD"));
-        const QString dest = dir.filePath(QStringLiteral("out"));
-        QVERIFY(QDir().mkpath(dest));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject cand{{QStringLiteral("offset_bytes"), 16},
-                               {QStringLiteral("size_bytes"), 32},
-                               {QStringLiteral("extension"), QStringLiteral("../../../evil")}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("image_path"), image},
-                                      {QStringLiteral("destination_directory"), dest},
-                                      {QStringLiteral("candidates"), QJsonArray{cand}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("imaging.restore_recoverable")},
-                                               {QStringLiteral("arguments"), args}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        // Sanitized to "evil"; the file is inside dest and nothing escaped above it.
-        QVERIFY(QFile::exists(dest + QStringLiteral("/recovered_0000000000000010.evil")));
-        QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("evil"))));
-        QVERIFY(!QFile::exists(dir.path() + QStringLiteral("/../evil")));
-    }
-
-    // A candidate whose byte range runs past the end of the image is refused (never an OOB read).
-    void restoreRecoverableRejectsOutOfRangeCandidate() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString image = dir.filePath(QStringLiteral("disk.img"));
-        writeRecoveryImage(image,
-                           QByteArrayLiteral("RECOVERED-PAYLOAD-0123456789ABCD"));  // 64 bytes
-        const QString dest = dir.filePath(QStringLiteral("out"));
-        QVERIFY(QDir().mkpath(dest));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject cand{{QStringLiteral("offset_bytes"), 40},
-                               {QStringLiteral("size_bytes"), 1000}};  // 40+1000 > 64
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("image_path"), image},
-                                      {QStringLiteral("destination_directory"), dest},
-                                      {QStringLiteral("candidates"), QJsonArray{cand}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("imaging.restore_recoverable")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("outside")));
-    }
-
-    // Candidates whose sizes SUM past the image size are refused (anti disk-fill amplification):
-    // two 40-byte ranges (each individually in-bounds of the 64-byte image) sum to 80 > 64.
-    void restoreRecoverableRejectsAggregateOverflow() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString image = dir.filePath(QStringLiteral("disk.img"));
-        writeRecoveryImage(image,
-                           QByteArrayLiteral("RECOVERED-PAYLOAD-0123456789ABCD"));  // 64 bytes
-        const QString dest = dir.filePath(QStringLiteral("out"));
-        QVERIFY(QDir().mkpath(dest));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonArray cands{
-            QJsonObject{{QStringLiteral("offset_bytes"), 0}, {QStringLiteral("size_bytes"), 40}},
-            QJsonObject{{QStringLiteral("offset_bytes"), 10}, {QStringLiteral("size_bytes"), 40}}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("image_path"), image},
-                                      {QStringLiteral("destination_directory"), dest},
-                                      {QStringLiteral("candidates"), cands}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("imaging.restore_recoverable")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("combined candidate size")));
-        // Nothing was written.
-        QVERIFY(QDir(dest).entryList(QDir::Files).isEmpty());
-    }
-
-    // An empty candidate list fails cleanly.
-    void restoreRecoverableNoCandidatesFails() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString image = dir.filePath(QStringLiteral("disk.img"));
-        writeRecoveryImage(image, QByteArrayLiteral("RECOVERED-PAYLOAD-0123456789ABCD"));
-        const QString dest = dir.filePath(QStringLiteral("out"));
-        QVERIFY(QDir().mkpath(dest));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("image_path"), image},
-                                      {QStringLiteral("destination_directory"), dest},
-                                      {QStringLiteral("candidates"), QJsonArray{}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("imaging.restore_recoverable")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("candidate")));
-    }
-
-    // A UNC/network image path is refused before opening.
-    void restoreRecoverableRejectsNetworkPath() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject cand{{QStringLiteral("offset_bytes"), 0},
-                               {QStringLiteral("size_bytes"), 4}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("image_path"),
-                                       QStringLiteral("\\\\attacker.example.com\\share\\disk.img")},
-                                      {QStringLiteral("destination_directory"), dir.path()},
-                                      {QStringLiteral("candidates"), QJsonArray{cand}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("imaging.restore_recoverable")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // A non-existent destination_directory fails closed with a schema-matching field name.
-    void restoreRecoverableRejectsMissingDest() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString image = dir.filePath(QStringLiteral("disk.img"));
-        writeRecoveryImage(image, QByteArrayLiteral("RECOVERED-PAYLOAD-0123456789ABCD"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject cand{{QStringLiteral("offset_bytes"), 16},
-                               {QStringLiteral("size_bytes"), 32}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("image_path"), image},
-                                      {QStringLiteral("destination_directory"),
-                                       dir.filePath(QStringLiteral("nope"))},
-                                      {QStringLiteral("candidates"), QJsonArray{cand}}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("imaging.restore_recoverable")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        const QString msg = result.value(QStringLiteral("message")).toString();
-        QVERIFY(msg.contains(QStringLiteral("existing directory")));
-        QVERIFY(
-            msg.contains(QStringLiteral("destination_directory")));  // matches the schema arg name
-    }
-
-    // W-net-... email.export_pst: exports a PST/OST via EmailExportWorker::exportItems, mirroring
-    // export_mbox. Listed with the SAME risk flags (mutating, not read_only/destructive/admin).
-    void exportPstListedAsMutating() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("email.export_pst")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
     // email.export_pst: refused in a chat/research session (mutating; never opens the parser or
     // writes -- the output directory is not even created).
     void exportPstBlockedInChatSession() {
@@ -5639,92 +3234,6 @@ private Q_SLOTS:
         QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
                  QStringLiteral("policy_blocked"));
         QVERIFY(!QDir(dir.filePath(QStringLiteral("out"))).exists());
-    }
-
-    // email.export_pst: both source and destination reject UNC/network/device paths (shared guard).
-    void exportPstRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString unc = QStringLiteral("\\\\attacker.example.com\\share\\x.pst");
-        const QString unc_out = QStringLiteral("//attacker.example.com/share/out");
-        struct Case {
-            QString path;
-            QString output_path;
-        };
-        const QVector<Case> cases = {{unc, QStringLiteral("C:/tmp/out")},
-                                     {QStringLiteral("C:/tmp/in.pst"), unc_out}};
-        for (const Case& c : cases) {
-            const QString args = QString::fromUtf8(
-                QJsonDocument(QJsonObject{{QStringLiteral("path"), c.path},
-                                          {QStringLiteral("output_path"), c.output_path}})
-                    .toJson(QJsonDocument::Compact));
-            const QJsonObject result = panel.runAppActionTool(
-                panel.captureToolCallContext(),
-                QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                            {QStringLiteral("action_id"), QStringLiteral("email.export_pst")},
-                            {QStringLiteral("arguments"), args}});
-            QVERIFY(!result.value(QStringLiteral("success")).toBool());
-            QVERIFY(result.value(QStringLiteral("message"))
-                        .toString()
-                        .contains(QStringLiteral("network")));
-        }
-    }
-
-    // email.export_pst: missing required args fail cleanly (never opens a parser or writes).
-    void exportPstMissingArgsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.export_pst")},
-                        {QStringLiteral("arguments"), QStringLiteral("{\"path\":\"x.pst\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("output_path")));
-    }
-
-    // email.export_pst: a readable file that is NOT a PST/OST is refused honestly via isOpen()==
-    // false. Deterministic end-to-end: valid args (local paths, new output dir) pass validation and
-    // reach PstParser::open, which fails on the non-PST content -- no crash, no files written. (A
-    // valid PST is not hand-buildable in a unit test, so the success path is covered by the email
-    // panel's own PST tests; here we prove the honest-failure path.)
-    void exportPstRejectsNonPstFile() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("not.pst"));
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QVERIFY(file.write("this is definitely not a PST store\n") > 0);
-        }
-        const QString out_dir = dir.filePath(QStringLiteral("pst_out"));  // new/empty
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("path"), path},
-                                                        {QStringLiteral("output_path"), out_dir}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("email.export_pst")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("Not a valid PST/OST")));
     }
 
     // ------------------------------------------------------------------
@@ -5752,74 +3261,6 @@ private Q_SLOTS:
                                                    QStringLiteral("run")},
                                                   {QStringLiteral("action_id"), action_id},
                                                   {QStringLiteral("arguments"), args}});
-    }
-
-    static void verifyArchiveOpMutating(const QJsonArray& actions, const QString& id) {
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() == id) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
-    void archiveOpsListedAsMutating() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        verifyArchiveOpMutating(actions, QStringLiteral("files.compress_zip"));
-        verifyArchiveOpMutating(actions, QStringLiteral("files.extract_zip"));
-    }
-
-    // Real end-to-end when gated in Unattended: compress a folder into a new .zip, then extract it
-    // into a new dir and confirm the file content round-trips. Also proves the gate was traversed.
-    void compressExtractRoundTripWhenGated() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString src = dir.filePath(QStringLiteral("src"));
-        writeTextFile(src + QStringLiteral("/a.txt"), QByteArrayLiteral("hello A"));
-        writeTextFile(src + QStringLiteral("/nested/b.txt"), QByteArrayLiteral("hello B"));
-        const QString zip_path = dir.filePath(QStringLiteral("out.zip"));
-        const QString dest = dir.filePath(QStringLiteral("unpacked"));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QJsonObject compressed =
-            runArchiveOp(panel,
-                         QStringLiteral("files.compress_zip"),
-                         QJsonObject{{QStringLiteral("sources"), QJsonArray{src}},
-                                     {QStringLiteral("output_path"), zip_path}});
-        QVERIFY(compressed.value(QStringLiteral("success")).toBool());
-        QVERIFY(QFileInfo::exists(zip_path));
-        // Exactly one restore-point offer has fired here (before the extract dispatch runs).
-        QCOMPARE(countTitles(titles, QStringLiteral("Create Restore Point")), 1);
-
-        const QJsonObject extracted =
-            runArchiveOp(panel,
-                         QStringLiteral("files.extract_zip"),
-                         QJsonObject{{QStringLiteral("archive_path"), zip_path},
-                                     {QStringLiteral("destination_dir"), dest}});
-        QVERIFY(extracted.value(QStringLiteral("success")).toBool());
-        QFile a(dest + QStringLiteral("/src/a.txt"));
-        QVERIFY(a.open(QIODevice::ReadOnly));
-        QCOMPARE(a.readAll(), QByteArrayLiteral("hello A"));
-        QFile b(dest + QStringLiteral("/src/nested/b.txt"));
-        QVERIFY(b.open(QIODevice::ReadOnly));
-        QCOMPARE(b.readAll(), QByteArrayLiteral("hello B"));
     }
 
     void compressZipBlockedInChatSession() {
@@ -5854,484 +3295,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // compress_zip guards all fail closed (never write a clobbering or off-box archive). Gated in
-    // Unattended so a guard failure is what stops each case, not the policy gate.
-    void compressZipGuardsFailClosed() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString good_src = dir.filePath(QStringLiteral("a.txt"));
-        writeTextFile(good_src, QByteArrayLiteral("x"));
-        const QString existing_zip = dir.filePath(QStringLiteral("exists.zip"));
-        writeTextFile(existing_zip, QByteArrayLiteral("PK"));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QVector<QJsonObject> bad = {
-            // UNC source
-            QJsonObject{{QStringLiteral("sources"),
-                         QJsonArray{QStringLiteral("\\\\host\\share\\a.txt")}},
-                        {QStringLiteral("output_path"), dir.filePath(QStringLiteral("o.zip"))}},
-            // UNC output
-            QJsonObject{{QStringLiteral("sources"), QJsonArray{good_src}},
-                        {QStringLiteral("output_path"), QStringLiteral("//host/share/o.zip")}},
-            // non-.zip output
-            QJsonObject{{QStringLiteral("sources"), QJsonArray{good_src}},
-                        {QStringLiteral("output_path"), dir.filePath(QStringLiteral("o.tar"))}},
-            // output already exists (no clobber)
-            QJsonObject{{QStringLiteral("sources"), QJsonArray{good_src}},
-                        {QStringLiteral("output_path"), existing_zip}},
-            // missing source
-            QJsonObject{{QStringLiteral("sources"),
-                         QJsonArray{dir.filePath(QStringLiteral("nope.txt"))}},
-                        {QStringLiteral("output_path"), dir.filePath(QStringLiteral("o.zip"))}},
-            // missing args (no sources)
-            QJsonObject{{QStringLiteral("output_path"), dir.filePath(QStringLiteral("o.zip"))}}};
-        // One expected refusal per case, in order. !success alone let ANY guard stand in for the
-        // intended one -- so a single over-broad screen (or the reparse check firing on the temp
-        // dir) would have satisfied all six while several of these guards were dead.
-        const QStringList expected = {
-            QStringLiteral("compress_zip does not allow network/UNC or device sources: "
-                           "\\\\host\\share\\a.txt"),
-            QStringLiteral("compress_zip does not allow network/UNC or device paths"),
-            QStringLiteral("output_path must end in .zip"),
-            QStringLiteral("output_path already exists (refusing to overwrite): ") + existing_zip,
-            QStringLiteral("No such source: ") + dir.filePath(QStringLiteral("nope.txt")),
-            // An ABSENT 'sources' key is Undefined, not an empty array, so it is caught by the
-            // type screen in compressSourcesFromArgs -- validateCompressInputs' requires-both
-            // message is reached only by an empty array or an empty output_path.
-            QStringLiteral("sources must be an array of absolute file/folder paths")};
-        QCOMPARE(bad.size(), expected.size());
-        for (qsizetype index = 0; index < bad.size(); ++index) {
-            const QJsonObject result =
-                runArchiveOp(panel, QStringLiteral("files.compress_zip"), bad.at(index));
-            QVERIFY(!result.value(QStringLiteral("success")).toBool());
-            QCOMPARE(result.value(QStringLiteral("message")).toString(), expected.at(index));
-            QVERIFY(!result.contains(QStringLiteral("failure_class")));  // a guard, not the gate
-        }
-        // The pre-existing archive was never clobbered/removed by a failed run.
-        QCOMPARE(QFile(existing_zip).size(), static_cast<qint64>(2));
-    }
-
-    // extract_zip guards fail closed (never read over SMB, never clobber a populated directory).
-    void extractZipGuardsFailClosed() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString real_zip = dir.filePath(QStringLiteral("real.zip"));
-        writeTextFile(dir.filePath(QStringLiteral("src/a.txt")), QByteArrayLiteral("x"));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        // Make one genuine archive so the "non-empty destination" case reaches the dir guard.
-        runArchiveOp(panel,
-                     QStringLiteral("files.compress_zip"),
-                     QJsonObject{{QStringLiteral("sources"),
-                                  QJsonArray{dir.filePath(QStringLiteral("src"))}},
-                                 {QStringLiteral("output_path"), real_zip}});
-        const QString nonempty = dir.filePath(QStringLiteral("populated"));
-        writeTextFile(nonempty + QStringLiteral("/keep.txt"), QByteArrayLiteral("keep"));
-
-        const QVector<QJsonObject> bad = {
-            // UNC archive
-            QJsonObject{{QStringLiteral("archive_path"), QStringLiteral("\\\\host\\share\\a.zip")},
-                        {QStringLiteral("destination_dir"), dir.filePath(QStringLiteral("d1"))}},
-            // UNC destination
-            QJsonObject{{QStringLiteral("archive_path"), real_zip},
-                        {QStringLiteral("destination_dir"), QStringLiteral("//host/share/out")}},
-            // nonexistent archive
-            QJsonObject{{QStringLiteral("archive_path"), dir.filePath(QStringLiteral("nope.zip"))},
-                        {QStringLiteral("destination_dir"), dir.filePath(QStringLiteral("d2"))}},
-            // non-empty destination (would clobber)
-            QJsonObject{{QStringLiteral("archive_path"), real_zip},
-                        {QStringLiteral("destination_dir"), nonempty}},
-            // missing args
-            QJsonObject{{QStringLiteral("archive_path"), real_zip}}};
-        // Per-case refusal text. The first two cases SHARE a message (the shared screen tests
-        // both paths at once) -- which is exactly why a bare !success could not show that the
-        // destination side was screened at all.
-        const QStringList expected = {
-            QStringLiteral("extract_zip does not allow network/UNC or device paths"),
-            QStringLiteral("extract_zip does not allow network/UNC or device paths"),
-            QStringLiteral("No such archive file: ") + dir.filePath(QStringLiteral("nope.zip")),
-            QStringLiteral("destination_dir must be a new or empty directory (refusing to write "
-                           "into a non-empty directory to avoid overwriting existing files): ") +
-                nonempty,
-            QStringLiteral("extract_zip requires 'archive_path' and 'destination_dir'")};
-        QCOMPARE(bad.size(), expected.size());
-        for (qsizetype index = 0; index < bad.size(); ++index) {
-            const QJsonObject result =
-                runArchiveOp(panel, QStringLiteral("files.extract_zip"), bad.at(index));
-            QVERIFY(!result.value(QStringLiteral("success")).toBool());
-            QCOMPARE(result.value(QStringLiteral("message")).toString(), expected.at(index));
-            QVERIFY(!result.contains(QStringLiteral("failure_class")));  // a guard, not the gate
-        }
-        // The populated directory's pre-existing file survived every refused extract.
-        QVERIFY(QFileInfo::exists(nonempty + QStringLiteral("/keep.txt")));
-    }
-
-    // extract_zip's validation errors must name ITS OWN schema fields (archive_path/
-    // destination_dir), not the shared validator's export field names -- otherwise a model cannot
-    // correct the right argument (the schema is additionalProperties:false).
-    void extractZipErrorNamesItsOwnFields() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString real_zip = dir.filePath(QStringLiteral("real.zip"));
-        writeTextFile(dir.filePath(QStringLiteral("src/a.txt")), QByteArrayLiteral("x"));
-        const QString nonempty = dir.filePath(QStringLiteral("populated"));
-        writeTextFile(nonempty + QStringLiteral("/keep.txt"), QByteArrayLiteral("keep"));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        runArchiveOp(panel,
-                     QStringLiteral("files.compress_zip"),
-                     QJsonObject{{QStringLiteral("sources"),
-                                  QJsonArray{dir.filePath(QStringLiteral("src"))}},
-                                 {QStringLiteral("output_path"), real_zip}});
-
-        // Missing destination_dir -> error names archive_path + destination_dir, never output_path.
-        const QJsonObject missing =
-            runArchiveOp(panel,
-                         QStringLiteral("files.extract_zip"),
-                         QJsonObject{{QStringLiteral("archive_path"), real_zip}});
-        const QString missing_msg = missing.value(QStringLiteral("message")).toString();
-        QVERIFY(missing_msg.contains(QStringLiteral("destination_dir")));
-        QVERIFY(!missing_msg.contains(QStringLiteral("output_path")));
-
-        // Non-empty destination -> the new/empty-dir error names destination_dir, not output_path.
-        const QJsonObject nonempty_result =
-            runArchiveOp(panel,
-                         QStringLiteral("files.extract_zip"),
-                         QJsonObject{{QStringLiteral("archive_path"), real_zip},
-                                     {QStringLiteral("destination_dir"), nonempty}});
-        const QString nonempty_msg = nonempty_result.value(QStringLiteral("message")).toString();
-        QVERIFY(nonempty_msg.contains(QStringLiteral("destination_dir")));
-        QVERIFY(!nonempty_msg.contains(QStringLiteral("output_path")));
-    }
-
-    // files.list_archive: read-only inspection. Compress a known tree, then list the archive and
-    // confirm the entries + counts round-trip. Read-only -> UNGATED even in a Chat session.
-    void listArchiveListsEntriesUngated() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString src = dir.filePath(QStringLiteral("src"));
-        writeTextFile(src + QStringLiteral("/a.txt"), QByteArrayLiteral("hello A"));
-        writeTextFile(src + QStringLiteral("/nested/b.txt"), QByteArrayLiteral("hello B"));
-        const QString zip = dir.filePath(QStringLiteral("out.zip"));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject compressed =
-            runArchiveOp(panel,
-                         QStringLiteral("files.compress_zip"),
-                         QJsonObject{{QStringLiteral("sources"), QJsonArray{src}},
-                                     {QStringLiteral("output_path"), zip}});
-        QVERIFY(compressed.value(QStringLiteral("success")).toBool());
-
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research
-        const QJsonObject listed = runArchiveOp(panel,
-                                                QStringLiteral("files.list_archive"),
-                                                QJsonObject{{QStringLiteral("archive_path"), zip}});
-        QVERIFY(!listed.contains(QStringLiteral("failure_class")));  // read-only, never gated
-        QVERIFY(listed.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = listed.value(QStringLiteral("data")).toObject();
-        // Exactly the four archived entries: the "src" and "src/nested" directory records plus
-        // the two files. A >= 2 floor could not see the directory records going missing (which
-        // is what makes an extract recreate the tree) nor a duplicate entry being written.
-        QCOMPARE(data.value(QStringLiteral("total_entries")).toInt(), 4);
-        QCOMPARE(data.value(QStringLiteral("reported_entries")).toInt(), 4);
-        QCOMPARE(data.value(QStringLiteral("truncated")).toBool(), false);
-        // 7 bytes each, directories counted as 0 -- so the sum also proves the dir entries did
-        // not pick up a bogus size.
-        QCOMPARE(data.value(QStringLiteral("total_uncompressed_bytes")).toInt(), 14);
-        bool have_a = false;
-        bool have_b = false;
-        for (const auto& value : data.value(QStringLiteral("entries")).toArray()) {
-            const QString p = value.toObject().value(QStringLiteral("path")).toString();
-            have_a = have_a || p.contains(QStringLiteral("a.txt"));
-            have_b = have_b || p.contains(QStringLiteral("b.txt"));
-        }
-        QVERIFY(have_a);
-        QVERIFY(have_b);
-    }
-
-    void listArchiveMissingArgFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result =
-            runArchiveOp(panel, QStringLiteral("files.list_archive"), QJsonObject{});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("archive_path")));
-    }
-
-    // A non-zip file makes listEntries fail (isReadable false), which the op maps to an HONEST
-    // failure -- never a fake "0 entries" empty listing.
-    void listArchiveNonArchiveFileReportsFailure() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString path = dir.filePath(QStringLiteral("not.zip"));
-        writeTextFile(path, QByteArrayLiteral("this is definitely not a zip archive"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result =
-            runArchiveOp(panel,
-                         QStringLiteral("files.list_archive"),
-                         QJsonObject{{QStringLiteral("archive_path"), path}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("list"), Qt::CaseInsensitive));
-    }
-
-    // files.scan_directory: read-only tree walk + disk-usage totals. Deterministic temp tree ->
-    // exact file/dir counts + total bytes, entries include the files, ungated in a Chat session.
-    void scanDirectoryListsTreeUngated() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        writeTextFile(dir.filePath(QStringLiteral("a/b.txt")), QByteArrayLiteral("hello"));
-        writeTextFile(dir.filePath(QStringLiteral("a/c/d.txt")), QByteArrayLiteral("worldworld"));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research
-        const QJsonObject result =
-            runArchiveOp(panel,
-                         QStringLiteral("files.scan_directory"),
-                         QJsonObject{{QStringLiteral("root_path"), dir.path()}});
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // read-only, never gated
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("files_found")).toInt(), 2);
-        QCOMPARE(data.value(QStringLiteral("directories_found")).toInt(), 2);
-        QCOMPARE(data.value(QStringLiteral("total_size_bytes")).toDouble(), 15.0);
-        // A clean temp tree finishes fully with no unreadable subdirs.
-        QVERIFY(data.value(QStringLiteral("scan_complete")).toBool());
-        QCOMPARE(data.value(QStringLiteral("errors_encountered")).toInt(), 0);
-        bool have_b = false;
-        bool have_d = false;
-        for (const auto& value : data.value(QStringLiteral("entries")).toArray()) {
-            const QString p = value.toObject().value(QStringLiteral("path")).toString();
-            have_b = have_b || p.contains(QStringLiteral("b.txt"));
-            have_d = have_d || p.contains(QStringLiteral("d.txt"));
-        }
-        QVERIFY(have_b);
-        QVERIFY(have_d);
-    }
-
-    void scanDirectoryMissingArgFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result =
-            runArchiveOp(panel, QStringLiteral("files.scan_directory"), QJsonObject{});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("root_path")));
-    }
-
-    void scanDirectoryRejectsNonDirectory() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString file = dir.filePath(QStringLiteral("x.txt"));
-        writeTextFile(file, QByteArrayLiteral("x"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = runArchiveOp(panel,
-                                                QStringLiteral("files.scan_directory"),
-                                                QJsonObject{{QStringLiteral("root_path"), file}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("directory")));
-    }
-
-    // min_file_size must actually filter (it was a silent no-op: the engine only honors it when
-    // calculate_sizes is on, which this op keeps off; the op now applies it in the callback).
-    void scanDirectoryHonorsMinFileSize() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        writeTextFile(dir.filePath(QStringLiteral("small.txt")), QByteArray(3, 'x'));
-        writeTextFile(dir.filePath(QStringLiteral("big.txt")), QByteArray(100, 'y'));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result =
-            runArchiveOp(panel,
-                         QStringLiteral("files.scan_directory"),
-                         QJsonObject{{QStringLiteral("root_path"), dir.path()},
-                                     {QStringLiteral("min_file_size"), 50}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("files_found")).toInt(), 1);
-        QCOMPARE(data.value(QStringLiteral("total_size_bytes")).toDouble(), 100.0);
-        bool have_small = false;
-        bool have_big = false;
-        for (const auto& value : data.value(QStringLiteral("entries")).toArray()) {
-            const QString p = value.toObject().value(QStringLiteral("path")).toString();
-            have_small = have_small || p.contains(QStringLiteral("small.txt"));
-            have_big = have_big || p.contains(QStringLiteral("big.txt"));
-        }
-        QVERIFY(have_big);
-        QVERIFY(!have_small);
-    }
-
-    // backup.preview_app_data with no app_name fails cleanly (never scans).
-    void previewAppDataMissingNameFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result =
-            runArchiveOp(panel, QStringLiteral("backup.preview_app_data"), QJsonObject{});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("app_name")));
-    }
-
-    // backup.preview_app_data is read-only: even in a chat/research session it RUNS (never
-    // policy_blocked). A random GUID-like app name matches no standard data directory, so it
-    // returns an honest empty preview (found=false, zero size, scan_complete=true) -- not a masked
-    // failure.
-    void previewAppDataUnknownAppRunsUngatedAndReportsEmpty() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("app_name"),
-                                       QStringLiteral("NoSuchApp_5f3c1a9e_dead_beef")}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("backup.preview_app_data")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY2(result.value(QStringLiteral("success")).toBool(),
-                 qPrintable(result.value(QStringLiteral("message")).toString()));
-        const QString message = result.value(QStringLiteral("message")).toString();
-        QVERIFY2(!message.contains(QStringLiteral("policy")), qPrintable(message));
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(!data.value(QStringLiteral("found")).toBool());
-        QCOMPARE(data.value(QStringLiteral("directory_count")).toInt(), 0);
-        QCOMPARE(data.value(QStringLiteral("total_size_bytes")).toDouble(), 0.0);
-        QVERIFY(data.value(QStringLiteral("scan_complete")).toBool());
-    }
-
-    // backup.preview_app_data discovers a fixture under Qt's isolated test-mode AppData root and
-    // sizes it via the hardened file_scanner. No real Documents content is touched.
-    void previewAppDataSizesDiscoveredDir() {
-        const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        QVERIFY2(!appData.isEmpty(), "Qt test-mode AppData location must resolve");
-        const QString token = QStringLiteral("SakPreviewCanary") +
-                              QUuid::createUuid().toString(QUuid::Id128).left(12);
-        const QString appDir = QDir(appData).filePath(QStringLiteral("../") + token);
-        QVERIFY2(QDir().mkpath(appDir + QStringLiteral("/sub")),
-                 "Could not create isolated app-data fixture");
-        const auto cleanup = qScopeGuard([&] { QDir(appDir).removeRecursively(); });
-
-        const QByteArray payload(4096, 'z');
-        {
-            QFile file(appDir + QStringLiteral("/sub/data.bin"));
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QCOMPARE(file.write(payload), static_cast<qint64>(payload.size()));
-        }
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("app_name"), token}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("backup.preview_app_data")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY2(result.value(QStringLiteral("success")).toBool(),
-                 qPrintable(result.value(QStringLiteral("message")).toString()));
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.value(QStringLiteral("found")).toBool());
-        QCOMPARE(data.value(QStringLiteral("sized_count")).toInt(), 1);
-        QCOMPARE(data.value(QStringLiteral("total_size_bytes")).toDouble(),
-                 static_cast<double>(payload.size()));
-        QCOMPARE(data.value(QStringLiteral("file_count")).toDouble(), 1.0);
-        QVERIFY(data.value(QStringLiteral("scan_complete")).toBool());
-        bool listed = false;
-        for (const auto& value : data.value(QStringLiteral("paths")).toArray()) {
-            listed = listed || value.toString().contains(token);
-        }
-        QVERIFY(listed);
-    }
-
-    // backup.preview_app_data refuses a PATH-SHAPED app_name. app_name is a plain application name,
-    // never a path; a UNC/absolute/traversal value must be rejected BEFORE any discovery, so a
-    // prompt-injected model cannot turn it into an outbound stat (a UNC value would otherwise leak
-    // the NTLM hash). Covers UNC (both slash forms), a drive path, and a traversal.
-    void previewAppDataRejectsPathLikeName() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QStringList names = {QStringLiteral("\\\\attacker.example.com\\share"),
-                                   QStringLiteral("//attacker.example.com/share"),
-                                   QStringLiteral("C:\\Windows"),
-                                   QStringLiteral("../../secret")};
-        for (const QString& name : names) {
-            const QString args =
-                QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("app_name"), name}})
-                                      .toJson(QJsonDocument::Compact));
-            const QJsonObject result = panel.runAppActionTool(
-                panel.captureToolCallContext(),
-                QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                            {QStringLiteral("action_id"),
-                             QStringLiteral("backup.preview_app_data")},
-                            {QStringLiteral("arguments"), args}});
-            QVERIFY2(!result.value(QStringLiteral("success")).toBool(), qPrintable(name));
-            QVERIFY2(result.value(QStringLiteral("message"))
-                         .toString()
-                         .contains(QStringLiteral("not a path")),
-                     qPrintable(name));
-        }
-    }
-
-    // Non-ASCII filenames must survive to the model intact (the reported path was built via the
-    // NARROW generic_string() -> ANSI code page -> QString::fromStdString-as-UTF-8, which corrupted
-    // accented/CJK names; it now converts via the wide path).
-    void scanDirectoryPreservesNonAsciiNames() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString name = QString::fromUtf8("Caf\xC3\xA9.txt");  // "Cafe" with an acute e
-        writeTextFile(dir.filePath(name), QByteArrayLiteral("x"));
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result =
-            runArchiveOp(panel,
-                         QStringLiteral("files.scan_directory"),
-                         QJsonObject{{QStringLiteral("root_path"), dir.path()}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        bool found = false;
-        for (const auto& value : result.value(QStringLiteral("data"))
-                                     .toObject()
-                                     .value(QStringLiteral("entries"))
-                                     .toArray()) {
-            found = found || value.toObject()
-                                 .value(QStringLiteral("path"))
-                                 .toString()
-                                 .contains(QString::fromUtf8("Caf\xC3\xA9"));
-        }
-        QVERIFY(found);
-    }
-
     // ------------------------------------------------------------------
     // W2b: organizer.organize_directory -- a DESTRUCTIVE mutating op (relocates
     // existing user files). Proves the destructive flag + restore-point path and
@@ -6347,30 +3310,6 @@ private Q_SLOTS:
             obj.insert(QStringLiteral("collision_strategy"), collision);
         }
         return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
-    }
-
-    // W2b(1): registered mutating AND destructive, so the gate offers a restore point
-    // / forces a confirm rather than skipping.
-    void organizeListedAsMutatingDestructive() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("organizer.organize_directory")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
     }
 
     // W2b(2): blocked in a chat/research session; the source file is not moved.
@@ -6400,183 +3339,11 @@ private Q_SLOTS:
         QVERIFY(!QDir(dir.filePath(QStringLiteral("Docs"))).exists());
     }
 
-    // W2b(3): in Unattended, the gate offers a restore point and the REAL organize
-    // runs -- two files land in their category subfolders, movedCount is exact.
-    void organizeMovesFilesWhenGated() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const auto write = [&](const QString& name) {
-            QFile f(dir.filePath(name));
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write("data");
-        };
-        write(QStringLiteral("report.txt"));
-        write(QStringLiteral("photo.jpg"));
-        write(QStringLiteral("misc.zzz"));  // no category -> stays put
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QJsonObject mapping{{QStringLiteral("Docs"), QJsonArray{QStringLiteral("txt")}},
-                                  {QStringLiteral("Images"), QJsonArray{QStringLiteral("jpg")}}};
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("organizer.organize_directory")},
-                        {QStringLiteral("arguments"), organizeArgs(dir.path(), mapping)}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QCOMPARE(result.value(QStringLiteral("data"))
-                     .toObject()
-                     .value(QStringLiteral("files_moved"))
-                     .toInt(),
-                 2);
-        QCOMPARE(countTitles(titles, QStringLiteral("Create Restore Point")), 1);
-        QVERIFY(QFile::exists(dir.filePath(QStringLiteral("Docs/report.txt"))));
-        QVERIFY(QFile::exists(dir.filePath(QStringLiteral("Images/photo.jpg"))));
-        QVERIFY(QFile::exists(dir.filePath(QStringLiteral("misc.zzz"))));     // uncategorized stays
-        QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("report.txt"))));  // moved out
-    }
-
-    // W2b(4): the data-loss "overwrite" collision strategy is refused outright.
-    void organizeRejectsOverwriteStrategy() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject mapping{{QStringLiteral("Docs"), QJsonArray{QStringLiteral("txt")}}};
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("organizer.organize_directory")},
-                        {QStringLiteral("arguments"),
-                         organizeArgs(dir.path(), mapping, QStringLiteral("overwrite"))}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("overwrite")));
-    }
-
-    // W2b(5): UNC/device target is refused before any filesystem work.
-    void organizeRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject mapping{{QStringLiteral("Docs"), QJsonArray{QStringLiteral("txt")}}};
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("organizer.organize_directory")},
-                        {QStringLiteral("arguments"),
-                         organizeArgs(QStringLiteral("\\\\attacker\\share"), mapping)}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // W2b(7): a category name that would escape the target directory (path
-    // separator / drive / "..") is refused, so a prompt-injected mapping cannot
-    // relocate files outside the target. A sibling file outside stays untouched.
-    void organizeRejectsEscapingCategoryName() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString target = dir.filePath(QStringLiteral("box"));
-        QVERIFY(QDir().mkpath(target));
-        {
-            QFile f(target + QStringLiteral("/doc.txt"));
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write("x");
-        }
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-
-        const QStringList evil = {QStringLiteral(".."),
-                                  QStringLiteral("..\\..\\loot"),
-                                  QStringLiteral("sub/dir")};
-        for (const QString& category : evil) {
-            const QJsonObject mapping{{category, QJsonArray{QStringLiteral("txt")}}};
-            const QJsonObject result = panel.runAppActionTool(
-                panel.captureToolCallContext(),
-                QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                            {QStringLiteral("action_id"),
-                             QStringLiteral("organizer.organize_directory")},
-                            {QStringLiteral("arguments"), organizeArgs(target, mapping)}});
-            QVERIFY2(!result.value(QStringLiteral("success")).toBool(), qPrintable(category));
-            QVERIFY2(result.value(QStringLiteral("message"))
-                         .toString()
-                         .contains(QStringLiteral("category name")),
-                     qPrintable(category));
-        }
-        // The file never moved anywhere.
-        QVERIFY(QFile::exists(target + QStringLiteral("/doc.txt")));
-    }
-
-    // W2b(6): a missing category_mapping fails cleanly (nothing is moved).
-    void organizeMissingMappingFails() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("target_directory"), dir.path()}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result =
-            panel.runAppActionTool(panel.captureToolCallContext(),
-                                   QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                                               {QStringLiteral("action_id"),
-                                                QStringLiteral("organizer.organize_directory")},
-                                               {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("category_mapping")));
-    }
-
     // ------------------------------------------------------------------
     // files.delete_to_recycle_bin -- a DESTRUCTIVE (but recoverable) mutating op
     // that moves one file/dir to the Windows Recycle Bin via the app's OWN
     // sendPathToRecycleBin. Mirrors the organize_directory gate + guard coverage.
     // ------------------------------------------------------------------
-
-    // Registered mutating AND destructive, no elevation.
-    void recycleListedAsMutatingDestructive() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("files.delete_to_recycle_bin")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
 
     // Blocked in a chat/research session; the file is NOT deleted.
     void recycleBlockedInChatSession() {
@@ -6594,172 +3361,6 @@ private Q_SLOTS:
         QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
                  QStringLiteral("policy_blocked"));
         QVERIFY(QFile::exists(file));  // untouched
-    }
-
-    // In Unattended the gate offers a restore point and the REAL delete runs: the
-    // file leaves its original location (moved to the Recycle Bin).
-    void recycleDeletesFileWhenGated() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString file = dir.filePath(QStringLiteral("trash-me.txt"));
-        writeTextFile(file, QByteArrayLiteral("disposable"));
-        QVERIFY(QFile::exists(file));
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = runArchiveOp(panel,
-                                                QStringLiteral("files.delete_to_recycle_bin"),
-                                                QJsonObject{{QStringLiteral("path"), file}});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.value(QStringLiteral("recycled")).toBool());
-        QCOMPARE(data.value(QStringLiteral("was_directory")).toBool(), false);
-        QVERIFY(!QFile::exists(file));  // moved out of its location (to the bin)
-    }
-
-    // A wildcard path is refused BEFORE the shell op (SHFileOperation would expand it and delete
-    // many files). Runs in Unattended so the thunk executes and its own guard rejects (not the
-    // gate).
-    void recycleRejectsWildcardPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = runArchiveOp(
-            panel,
-            QStringLiteral("files.delete_to_recycle_bin"),
-            QJsonObject{{QStringLiteral("path"), QStringLiteral("C:\\Data\\Documents\\*")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("wildcard")));
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // a guard, not the gate
-    }
-
-    // A UNC/network path is refused before any shell op (the shared network guard).
-    void recycleRejectsNetworkPath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = runArchiveOp(
-            panel,
-            QStringLiteral("files.delete_to_recycle_bin"),
-            QJsonObject{{QStringLiteral("path"),
-                         QStringLiteral("\\\\attacker.example.com\\share\\file.txt")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // An embedded NUL is refused: it would split sendPathToRecycleBin's double-null pFrom into a
-    // MULTI-item delete list, deleting a second path the guards never validated.
-    void recycleRejectsEmbeddedNull() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        QString evil = QStringLiteral("C:\\Data\\ok.txt");
-        evil.append(QChar(QChar::Null));
-        evil.append(QStringLiteral("C:\\Windows\\System32"));
-        const QJsonObject result = runArchiveOp(panel,
-                                                QStringLiteral("files.delete_to_recycle_bin"),
-                                                QJsonObject{{QStringLiteral("path"), evil}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("null")));
-    }
-
-    // A drive/volume root is refused -- never recycle a whole volume. The literal root reports the
-    // root guard; the trailing-dot/space forms ("C:\\...", "C:\\ .") canonicalize to the same
-    // volume root at the Win32 layer, so they must ALSO be refused (they must never reach the shell
-    // op as the root). Validating the OS-canonical path -- not the lexical string -- is what closes
-    // that escape: whether canonicalization maps them to the root (root guard) or to empty
-    // (no-such-file), the security property holds -- the volume root is not recycled.
-    void recycleRejectsDriveRoot() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject literal =
-            runArchiveOp(panel,
-                         QStringLiteral("files.delete_to_recycle_bin"),
-                         QJsonObject{{QStringLiteral("path"), QStringLiteral("C:\\")}});
-        QVERIFY(!literal.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            literal.value(QStringLiteral("message")).toString().contains(QStringLiteral("root")));
-
-        const QStringList rootEscapes = {QStringLiteral("C:\\..."), QStringLiteral("C:\\ .")};
-        for (const QString& form : rootEscapes) {
-            const QJsonObject result = runArchiveOp(panel,
-                                                    QStringLiteral("files.delete_to_recycle_bin"),
-                                                    QJsonObject{{QStringLiteral("path"), form}});
-            QVERIFY2(!result.value(QStringLiteral("success")).toBool(), qPrintable(form));
-        }
-    }
-
-    // A protected SHARED ROOT (Program Files / Users / the Windows tree) is refused even though it
-    // is not a bare volume root: the generic recycle op routes the CANONICAL path through the same
-    // file-deletion denylist the leftover-cleanup path uses, so it cannot target a shared system
-    // location. Runs Unattended so the thunk's own guard (not the gate) rejects; the directory is
-    // left untouched.
-    void recycleRejectsProtectedSharedRoot() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString programFiles = qEnvironmentVariable("ProgramFiles",
-                                                          QStringLiteral("C:\\Program Files"));
-        const QJsonObject result =
-            runArchiveOp(panel,
-                         QStringLiteral("files.delete_to_recycle_bin"),
-                         QJsonObject{{QStringLiteral("path"), programFiles}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("protected")));
-        QVERIFY(QFile::exists(programFiles));  // untouched
-    }
-
-    // Proof-of-scan has no bypass. A technician_override flag plus the environment variable that
-    // once honoured it (SAK_LEFTOVER_TECHNICIAN_OVERRIDE, an escape hatch removed under the
-    // 2026-10-24 ruling) still leave an item no scan surfaced refused -- nothing can rubber-stamp a
-    // fabricated deletion list. Runs Unattended (approval auto-hooked) so the thunk itself returns
-    // the refusal.
-    void cleanLeftoversHasNoProofOfScanBypass() {
-        qputenv("SAK_LEFTOVER_TECHNICIAN_OVERRIDE", "1");
-        const auto unset = qScopeGuard([]() { qunsetenv("SAK_LEFTOVER_TECHNICIAN_OVERRIDE"); });
-        sak::LeftoverScanProvenance::instance().clear();
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonArray items{
-            QJsonObject{{QStringLiteral("type"), QStringLiteral("file")},
-                        {QStringLiteral("path"),
-                         QStringLiteral("C:\\Program Files\\AcmeCorp\\App\\never-scanned.tmp")}}};
-        const QString args = QString::fromUtf8(
-            QJsonDocument(QJsonObject{{QStringLiteral("items"), items},
-                                      {QStringLiteral("technician_override"), true}})
-                .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.clean_leftovers")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(!data.value(QStringLiteral("unscanned")).toArray().isEmpty());
     }
 
     // ------------------------------------------------------------------
@@ -6830,21 +3431,6 @@ private Q_SLOTS:
         QCOMPARE(blocked->value(QStringLiteral("failure_class")).toString(),
                  QStringLiteral("user_declined"));
         QCOMPARE(countTitles(titles, QStringLiteral("Approve AI Command")), 1);
-    }
-
-    // W2c(4): the catastrophic flag is surfaced in the catalog so the model can see it.
-    void catalogExposesCatastrophicFlag() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        QVERIFY(!actions.isEmpty());
-        // Every catalog entry carries the (default-false) catastrophic field.
-        for (const auto& value : actions) {
-            QVERIFY(value.toObject().contains(QStringLiteral("catastrophic")));
-        }
     }
 
     // ------------------------------------------------------------------
@@ -7064,31 +3650,6 @@ private Q_SLOTS:
         QCOMPARE(r.description, QStringLiteral("disk 2: Test Disk (USB, 8e+09 bytes, removable)"));
     }
 
-    // W2f(4): registered destructive + CATASTROPHIC + requires_admin so the gate
-    // forces a human confirm even in Unattended.
-    void applyOperationListedCatastrophic() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("partition.apply_operation")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
     // W2f(4b): the exposed pure arg-validator fails CLOSED on wrong-typed / fractional byte
     // fields, a non-object payload, a present-but-non-bool dry_run, and a missing confirm hash --
     // so a mistyped destructive argument is refused before any disk work, never coerced to 0 /
@@ -7187,114 +3748,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // W2f(6): once past the forced confirm, a missing confirm_layout_hash fails cleanly
-    // (before any inventory scan) -- the drift guard cannot be skipped.
-    void applyOperationMissingConfirmHashFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);  // approve the forced catastrophic confirm
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("partition.apply_operation")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"operation\":\"delete\",\"disk_number\":9}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("confirm_layout_hash")));
-    }
-
-    // W2f(7): an unsupported operation is refused before any disk work.
-    void applyOperationRejectsUnsupportedType() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("partition.apply_operation")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"operation\":\"frobnicate\",\"disk_number\":9,"
-                                        "\"confirm_layout_hash\":\"h\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("Unsupported")));
-    }
-
-    // W2g: a LIVE apply (dry_run false) is no longer blanket-refused -- it runs through
-    // the same guard, which here rejects it (a bogus confirm_layout_hash trips the drift
-    // guard before any disk is touched). The point: the guard is reached, not a blanket
-    // "not yet available" refusal, and nothing is executed.
-    void applyOperationLiveRunsThroughGuard() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);  // approve the forced catastrophic confirm
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("partition.apply_operation")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"operation\":\"delete\",\"disk_number\":9,"
-                                        "\"confirm_layout_hash\":\"bogus\",\"dry_run\":false}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        const QString message = result.value(QStringLiteral("message")).toString();
-        QVERIFY(!message.contains(QStringLiteral("not yet available")));
-        QVERIFY(message.contains(QStringLiteral("Refusing to apply")));
-    }
-
-    // W2f(9): dry_run must be a real boolean -- a non-boolean value is rejected, never
-    // coerced to false (which would silently select the live/destructive path).
-    void applyOperationRejectsNonBooleanDryRun() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("partition.apply_operation")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"operation\":\"delete\",\"disk_number\":9,"
-                                        "\"confirm_layout_hash\":\"h\",\"dry_run\":\"true\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("dry_run must be a boolean")));
-    }
-
-    // W2d(3): the descriptor is registered destructive + CATASTROPHIC + requires_admin
-    // so the gate forces a human confirm even in Unattended.
-    void flashImageListedCatastrophic() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("imaging.flash_image")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
     // W2d(4): blocked in a chat/research session (never reaches the disk enumeration).
     void flashImageBlockedInChatSession() {
         AiAssistantPanel panel;
@@ -7314,255 +3767,11 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // W2d(5): a UNC/network image path is refused (guarded before any disk work).
-    void flashImageRejectsNetworkImagePath() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);  // approve the forced catastrophic confirm
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("image_path"),
-                                                         QStringLiteral("\\\\host\\share\\x.img")},
-                                                        {QStringLiteral("disk_number"), 3}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.flash_image")},
-                        {QStringLiteral("arguments"), args}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("network")));
-    }
-
-    // A raw Windows install ISO does not boot, so the action refuses it and points at the tab that
-    // does build one. Refused before the inventory, so no disk is read or named.
-    void flashImageRefusesAWindowsInstallIso() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString iso = dir.filePath(QStringLiteral("win.iso"));
-        QFile file(iso);
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        const QByteArray image = sak_test::isoWithSourcesFile("INSTALL.WIM");
-        QCOMPARE(file.write(image), static_cast<qint64>(image.size()));
-        file.close();
-
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);  // approve the forced catastrophic confirm
-        const QString args =
-            QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("image_path"), iso},
-                                                        {QStringLiteral("disk_number"), 99}})
-                                  .toJson(QJsonDocument::Compact));
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.flash_image")},
-                        {QStringLiteral("arguments"), args}});
-
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        const QString message = result.value(QStringLiteral("message")).toString();
-        // A build that skipped the app itself has no bundled 7-Zip beside this test, and without
-        // one the action refuses for that reason instead. Neither route reaches a disk.
-        const bool has_tool = QFile::exists(QCoreApplication::applicationDirPath() +
-                                            QStringLiteral("/tools/chocolatey/tools/7z.exe"));
-        QVERIFY2(message.contains(has_tool ? QStringLiteral("Image Flasher")
-                                           : QStringLiteral("could not look inside")),
-                 qPrintable(message));
-    }
-
     void flashImageRefusalCoversEveryCheckResult() {
         using Check = WindowsUSBCreator::InstallImageCheck;
         QVERIFY(flashImageRefusal(Check::NotFound).isEmpty());
         QVERIFY(flashImageRefusal(Check::Found).contains(QStringLiteral("Image Flasher")));
         QVERIFY(flashImageRefusal(Check::Failed).contains(QStringLiteral("could not look inside")));
-    }
-
-    // W2d(6): missing args fail cleanly (no disk enumeration, no flash).
-    void flashImageMissingArgsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("imaging.flash_image")},
-                        {QStringLiteral("arguments"), QStringLiteral("{\"disk_number\":3}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("image_path")));
-    }
-
-    // W2e: preview_operation with no 'operation' fails cleanly (never plans).
-    void previewOperationMissingOperationFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("partition.preview_operation")},
-                        {QStringLiteral("arguments"), QStringLiteral("{\"disk_number\":0}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("operation")));
-    }
-
-    // W2e: an unsupported operation name is refused with the supported list, never
-    // mapped to an enum by accident.
-    void previewOperationRejectsUnsupportedType() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("partition.preview_operation")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"operation\":\"frobnicate\",\"disk_number\":0}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("Unsupported")));
-    }
-
-    // W2e: a valid operation type with no disk_number fails cleanly.
-    void previewOperationMissingDiskNumberFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{
-                {QStringLiteral("operation"), QStringLiteral("run")},
-                {QStringLiteral("action_id"), QStringLiteral("partition.preview_operation")},
-                {QStringLiteral("arguments"), QStringLiteral("{\"operation\":\"delete\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("disk_number")));
-    }
-
-    // W2e: preview drives the app's real PartitionOperationPlanner + safety
-    // validator over a fresh no-elevation inventory. It is read-only and ungated,
-    // so it runs even in a chat/research session, and a nonexistent target disk is
-    // reported as BLOCKED (can_apply=false) -- a successful preview whose answer is
-    // "not allowed", never a dispatch of any mutation.
-    void previewOperationBlocksNonexistentDiskUngated() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("partition.preview_operation")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"operation\":\"delete\",\"disk_number\":99999,"
-                                        "\"partition_number\":1}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(!data.value(QStringLiteral("can_apply")).toBool());
-        // Exactly the missing-disk blocker. A >= 1 floor also passed when the preview blocked
-        // for an unrelated reason (a validator that blocks everything reads the same), which
-        // would make this a test of "preview refuses" rather than of the disk lookup.
-        QCOMPARE(data.value(QStringLiteral("blocker_count")).toInt(), 1);
-        QCOMPARE(data.value(QStringLiteral("blockers")).toArray().at(0).toString(),
-                 QStringLiteral("Target disk was not found in current inventory"));
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("BLOCKED")));
-    }
-
-    // W2e: a partition-scoped op (format) is validated on the PARTITION path even
-    // when partition_number is omitted -- so it is BLOCKED (partition/disk not
-    // found), never falsely reported ALLOWED via the rule-less whole-disk path.
-    // Deterministic on any machine: with disk 0 present the block is
-    // "partition not found"; without it, "disk not found". Either way can_apply
-    // must be false -- the old arg-inference bug reported can_apply=true here.
-    void previewPartitionScopedOpWithoutPartitionIsBlocked() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("partition.preview_operation")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"operation\":\"format\",\"disk_number\":0}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(!data.value(QStringLiteral("can_apply")).toBool());
-        QVERIFY(data.value(QStringLiteral("blocker_count")).toInt() >= 1);
-    }
-
-    // W2e: a negative size/offset is a malformed request, refused before any UB
-    // floating-to-unsigned cast (never silently coerced to a huge value).
-    void previewOperationRejectsNegativeByteCount() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("partition.preview_operation")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral(
-                             "{\"operation\":\"create\",\"disk_number\":0,\"size_bytes\":-1}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("size_bytes")));
-    }
-
-    // W-uninstall: software.uninstall_uwp_app is listed mutating + destructive + requires_admin
-    // and NOT catastrophic (a Store app is reinstallable; no disk wipe) and NOT read_only.
-    void uninstallUwpListedMutatingDestructiveAdmin() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("software.uninstall_uwp_app")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-                QVERIFY(!action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
-    // W-uninstall: missing program_name fails cleanly (never enumerates or removes anything).
-    void uninstallUwpMissingNameFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);  // proceeds past the destructive restore-point offer
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.uninstall_uwp_app")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("program_name")));
     }
 
     // W-uninstall: a mutating op is refused in a chat/research session (never enumerates).
@@ -7579,27 +3788,6 @@ private Q_SLOTS:
         QVERIFY(!result.value(QStringLiteral("success")).toBool());
         QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
                  QStringLiteral("policy_blocked"));
-    }
-
-    // W-uninstall: a name that matches no installed Store/UWP app fails cleanly after a REAL
-    // enumeration (Get-AppxPackage). Deterministic: this bogus name is never installed, so the
-    // resolve returns "not found" and no package is ever removed.
-    void uninstallUwpNonexistentProgramFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.uninstall_uwp_app")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"program_name\":\"SAK No Such Store App ZZZ 9f3c\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("No installed")));
     }
 
     // W-uninstall (injection guard): isSafePackageFullName accepts a real Appx full name and
@@ -7622,49 +3810,6 @@ private Q_SLOTS:
         QVERIFY(!sak::isSafePackageFullName(QStringLiteral("safepart\ninjected")));  // trailing NL
     }
 
-    // W-uninstall (Win32): software.uninstall_program is listed mutating + destructive +
-    // requires_admin and NOT catastrophic and NOT read_only.
-    void uninstallProgramListedMutatingDestructiveAdmin() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("software.uninstall_program")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-                QVERIFY(!action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
-    // W-uninstall (Win32): missing program_name fails cleanly (never enumerates or removes).
-    void uninstallProgramMissingNameFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("software.uninstall_program")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("program_name")));
-    }
-
     // W-uninstall (Win32): refused in a chat/research session (mutating; never enumerates).
     void uninstallProgramBlockedInChatSession() {
         AiAssistantPanel panel;
@@ -7681,71 +3826,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // W-uninstall (Win32): a name matching no installed Win32 program fails cleanly after a REAL
-    // registry enumeration. Deterministic: this bogus name is never installed.
-    void uninstallProgramNonexistentFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{
-                {QStringLiteral("operation"), QStringLiteral("run")},
-                {QStringLiteral("action_id"), QStringLiteral("software.uninstall_program")},
-                {QStringLiteral("arguments"),
-                 QStringLiteral("{\"program_name\":\"SAK No Such Win32 Program ZZZ 9f3c\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("No installed")));
-    }
-
-    // W-net-dhcp: network.set_adapter_dhcp is listed mutating + requires_admin (netsh set needs
-    // elevation), NOT destructive (reversible config change, no data loss), NOT catastrophic, NOT
-    // read_only. Confirms the gate WILL fire but at the low-friction (Assisted-confirm) tier.
-    void setAdapterDhcpListedMutatingAdmin() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("network.set_adapter_dhcp")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
-    // W-net-dhcp: missing adapter_name fails cleanly (never touches netsh).
-    void setAdapterDhcpMissingAdapterFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_dhcp")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("adapter_name")));
-    }
-
     // W-net-dhcp: refused in a chat/research session (mutating; never runs netsh).
     void setAdapterDhcpBlockedInChatSession() {
         AiAssistantPanel panel;
@@ -7760,97 +3840,6 @@ private Q_SLOTS:
         QVERIFY(!result.value(QStringLiteral("success")).toBool());
         QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
                  QStringLiteral("policy_blocked"));
-    }
-
-    // W-net-dhcp: a name matching no system Ethernet adapter fails cleanly after a REAL adapter
-    // enumeration -- the exact-match guard refuses it BEFORE any netsh set, so no config changes.
-    // Deterministic + env-tolerant: this bogus name is never a real adapter (and on a host with no
-    // dedicated adapter the list is empty), so it always fails with "No network adapter".
-    void setAdapterDhcpUnknownAdapterFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_dhcp")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"adapter_name\":\"SAK No Such Adapter ZZZ 9f3c\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("No network adapter")));
-    }
-
-    // W-net-static: network.set_adapter_static_ip is listed mutating + requires_admin, NOT
-    // destructive (reversible config change, no data loss), NOT catastrophic, NOT read_only --
-    // same tier as set_adapter_dhcp (the gate fires at the Assisted-confirm tier).
-    void setAdapterStaticIpListedMutatingAdmin() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("network.set_adapter_static_ip")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
-    // W-net-static: missing required args (here ip_address) fails cleanly, never touching netsh.
-    void setAdapterStaticIpMissingArgsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{
-                {QStringLiteral("operation"), QStringLiteral("run")},
-                {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_static_ip")},
-                {QStringLiteral("arguments"),
-                 QStringLiteral(
-                     "{\"adapter_name\":\"Ethernet\",\"subnet_mask\":\"255.255.255.0\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("ip_address")));
-    }
-
-    // W-net-static: a malformed IPv4 (validated up front) is refused BEFORE any adapter enumeration
-    // or netsh call, with an honest error -- the defense-in-depth address validation.
-    void setAdapterStaticIpInvalidIpFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{
-                {QStringLiteral("operation"), QStringLiteral("run")},
-                {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_static_ip")},
-                {QStringLiteral("arguments"),
-                 QStringLiteral("{\"adapter_name\":\"Ethernet\",\"ip_address\":\"999.1.2.3 extra\","
-                                "\"subnet_mask\":\"255.255.255.0\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("ip_address")));
     }
 
     // W-net-static: refused in a chat/research session (mutating; never runs netsh).
@@ -7871,80 +3860,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // W-net-static: a name matching no system adapter fails cleanly after a REAL enumeration -- the
-    // exact-match guard refuses it before any netsh set, so no config changes. Deterministic +
-    // env-tolerant (this bogus name is never a real adapter; the args are otherwise valid so the op
-    // reaches resolution rather than failing arg validation).
-    void setAdapterStaticIpUnknownAdapterFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{
-                {QStringLiteral("operation"), QStringLiteral("run")},
-                {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_static_ip")},
-                {QStringLiteral("arguments"),
-                 QStringLiteral("{\"adapter_name\":\"SAK No Such Adapter ZZZ 9f3c\",\"ip_address\":"
-                                "\"192.168.1.50\",\"subnet_mask\":\"255.255.255.0\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("No network adapter")));
-    }
-
-    // W-net-static: a malformed dns_servers entry is refused (validated BEFORE any adapter
-    // enumeration or netsh call). Deterministic + env-independent -- DNS validation runs ahead of
-    // resolution, so it fails regardless of what adapters the host has.
-    void setAdapterStaticIpInvalidDnsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{
-                {QStringLiteral("operation"), QStringLiteral("run")},
-                {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_static_ip")},
-                {QStringLiteral("arguments"),
-                 QStringLiteral(
-                     "{\"adapter_name\":\"Ethernet\",\"ip_address\":\"192.168.1.50\","
-                     "\"subnet_mask\":\"255.255.255.0\",\"dns_servers\":[\"not-an-ip\"]}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("dns_servers")));
-    }
-
-    // W-net-dns: network.set_adapter_dns is listed mutating + requires_admin, NOT destructive
-    // (reversible -- set_adapter_dhcp returns DNS to automatic), NOT catastrophic, NOT read_only --
-    // same tier as the other adapter-admin ops (gate fires at the Assisted-confirm tier).
-    void setAdapterDnsListedMutatingAdmin() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("network.set_adapter_dns")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
     // W-net-dns: refused in a chat/research session (mutating; never runs netsh).
     void setAdapterDnsBlockedInChatSession() {
         AiAssistantPanel panel;
@@ -7960,96 +3875,6 @@ private Q_SLOTS:
         QVERIFY(!result.value(QStringLiteral("success")).toBool());
         QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
                  QStringLiteral("policy_blocked"));
-    }
-
-    // W-net-dns: an empty/absent dns_servers list is refused up front (a static DNS op with no
-    // servers is meaningless; set_adapter_dhcp is the way to return DNS to automatic). Env-
-    // independent -- validated before any adapter enumeration or netsh call.
-    void setAdapterDnsMissingDnsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_dns")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"adapter_name\":\"Ethernet\",\"dns_servers\":[]}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("dns_servers")));
-    }
-
-    // W-net-dns: a malformed dns_servers entry is refused (validated BEFORE any adapter enumeration
-    // or netsh call). Deterministic + env-independent.
-    void setAdapterDnsInvalidDnsFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_dns")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"adapter_name\":\"Ethernet\",\"dns_servers\":"
-                                        "[\"1.1.1.1\",\"not-an-ip\"]}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("dns_servers")));
-    }
-
-    // W-net-dns: a name matching no system adapter fails cleanly after a REAL enumeration -- the
-    // exact-match guard refuses it before any netsh set (args otherwise valid so it reaches
-    // resolution). Deterministic + env-tolerant (this bogus name is never a real adapter).
-    void setAdapterDnsUnknownAdapterFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.set_adapter_dns")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"adapter_name\":\"SAK No Such Adapter ZZZ 9f3c\","
-                                        "\"dns_servers\":[\"1.1.1.1\"]}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("No network adapter")));
-    }
-
-    // W-restore-point: diagnostics.create_restore_point is listed mutating + requires_admin (needs
-    // elevation), NOT destructive (it ADDS a recovery checkpoint, removes nothing), NOT
-    // catastrophic, NOT read_only -- the gate fires at the Assisted-confirm tier.
-    void createRestorePointListedMutatingAdmin() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("diagnostics.create_restore_point")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(action.value(QStringLiteral("requires_admin")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-            }
-        }
-        QVERIFY(found);
     }
 
     // W-restore-point: refused in a chat/research session (mutating; never runs
@@ -8070,76 +3895,6 @@ private Q_SLOTS:
                  QStringLiteral("policy_blocked"));
     }
 
-    // W-restore-point: an empty/absent description is refused up front. This is the op-level guard
-    // that keeps an empty string from reaching RestorePointManager::createRestorePoint, whose
-    // Q_ASSERT(!description.isEmpty()) would abort a Debug build -- so the op MUST fail cleanly
-    // BEFORE the engine. Env-independent (validated before any elevation/PowerShell).
-    void createRestorePointEmptyDescriptionFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{
-                {QStringLiteral("operation"), QStringLiteral("run")},
-                {QStringLiteral("action_id"), QStringLiteral("diagnostics.create_restore_point")},
-                {QStringLiteral("arguments"), QStringLiteral("{\"description\":\"   \"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("description")));
-    }
-
-    // W-restore-point: a description longer than the engine's 64-char cap is refused up front, so
-    // the op never reports a full label the engine would silently truncate. Env-independent.
-    void createRestorePointTooLongDescriptionFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QString long_desc(80, QLatin1Char('x'));  // > 64
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("diagnostics.create_restore_point")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"description\":\"%1\"}").arg(long_desc)}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("description")));
-    }
-
-    // W-flush-dns: network.flush_dns is listed mutating, NOT requires_admin (flushdns needs no
-    // elevation), NOT destructive (the cache repopulates), NOT catastrophic, NOT read_only -- the
-    // gate fires at the Assisted-confirm tier.
-    void flushDnsListedMutating() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(panel.captureToolCallContext(),
-                                                          QJsonObject{{QStringLiteral("operation"),
-                                                                       QStringLiteral("list")}});
-        const QJsonArray actions = result.value(QStringLiteral("actions")).toArray();
-        bool found = false;
-        for (const auto& value : actions) {
-            const QJsonObject action = value.toObject();
-            if (action.value(QStringLiteral("id")).toString() ==
-                QLatin1String("network.flush_dns")) {
-                found = true;
-                QVERIFY(action.value(QStringLiteral("mutating")).toBool());
-                QVERIFY(!action.value(QStringLiteral("requires_admin")).toBool());
-                QVERIFY(!action.value(QStringLiteral("destructive")).toBool());
-                QVERIFY(!action.value(QStringLiteral("catastrophic")).toBool());
-                QVERIFY(!action.value(QStringLiteral("read_only")).toBool());
-            }
-        }
-        QVERIFY(found);
-    }
-
     // W-flush-dns: refused in a chat/research session (mutating; never runs ipconfig).
     void flushDnsBlockedInChatSession() {
         AiAssistantPanel panel;
@@ -8153,27 +3908,6 @@ private Q_SLOTS:
         QVERIFY(!result.value(QStringLiteral("success")).toBool());
         QCOMPARE(result.value(QStringLiteral("failure_class")).toString(),
                  QStringLiteral("policy_blocked"));
-    }
-
-    // W-flush-dns: unlike the other mutating ops (which change adapters / write files / create a
-    // real restore point), flushing the DNS cache is harmless + fast, so this actually EXECUTES it
-    // in Unattended and asserts an honest success -- covering the real success path end to end
-    // (ipconfig /flushdns is always present on Windows and needs no elevation).
-    void flushDnsExecutesInUnattended() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        setUnattended(panel);
-        QStringList titles;
-        installApprovalHook(&titles);
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.flush_dns")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("Flushed"), Qt::CaseInsensitive));
     }
 
     // W-uninstall (Win32): the silent-command builder is the guard that keeps a headless
@@ -8253,6 +3987,18 @@ private Q_SLOTS:
                                             msi(QStringLiteral("App"), guid_a, false)};
         QVERIFY(!sak::resolveWin32ProgramFromList(dup, QStringLiteral("App"), out).has_value());
 
+        // Another account's program (owner ruling 2026-11-17) -> refused, never run headless:
+        // its uninstaller would run as this account.
+        sak::ProgramInfo theirs = msi(QStringLiteral("Notes App"), guid_b, false);
+        theirs.registryKeyPath = QStringLiteral(
+            "HKU\\S-1-5-21-9-9-9-1005\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+            "Notes");
+        const auto other_account =
+            sak::resolveWin32ProgramFromList({theirs}, QStringLiteral("Notes App"), out);
+        QVERIFY(other_account.has_value());
+        QVERIFY2(other_account->message.contains(QStringLiteral("installed for another account")),
+                 qPrintable(other_account->message));
+
         // Interactive-only (no silent command) -> refused; missing name -> refused.
         sak::ProgramInfo interactive;
         interactive.displayName = QStringLiteral("Setupy");
@@ -8266,770 +4012,6 @@ private Q_SLOTS:
                            "panel"));
         QCOMPARE(sak::resolveWin32ProgramFromList({}, QStringLiteral("Nope"), out)->message,
                  QStringLiteral("No installed Win32 program named 'Nope'"));
-    }
-
-    // Wave 1 (network): list_adapters drives NetworkAdapterInspector (GetAdaptersAddresses:
-    // local, no admin/network) and returns at least the loopback adapter -- deterministic
-    // on any Windows host. Read-only, runs ungated.
-    void listAdaptersReturnsAdapters() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_adapters")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.value(QStringLiteral("adapter_count")).toInt() >= 1);
-        QVERIFY(!data.value(QStringLiteral("adapters")).toArray().isEmpty());
-    }
-
-    // Wave 1 (network): dns_query with no hostname fails cleanly (never queries).
-    void dnsQueryMissingHostnameFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.dns_query")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("hostname")));
-    }
-
-    // Wave 1 (network): dns_query resolves "localhost" (served by the Windows resolver
-    // from the hosts file / built-in, so no external network) -- the op succeeds and the
-    // lookup itself succeeds. Runs ungated in a chat/research session.
-    void dnsQueryResolvesLocalhost() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.dns_query")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"hostname\":\"localhost\"}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.value(QStringLiteral("success")).toBool());
-    }
-
-    // Wave 1 (network): list_connections enumerates the active TCP/UDP tables. The op always
-    // completes (a machine may have any number of sockets, including zero after filtering), so
-    // this asserts the structural invariant count == tcp_count + udp_count rather than a fixed
-    // number. Local table read, no admin, no network -- deterministic completion.
-    void listConnectionsSucceeds() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_connections")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.contains(QStringLiteral("connections")));
-        const int count = data.value(QStringLiteral("count")).toInt();
-        const int tcp = data.value(QStringLiteral("tcp_count")).toInt();
-        const int udp = data.value(QStringLiteral("udp_count")).toInt();
-        QCOMPARE(count, tcp + udp);
-    }
-
-    // Wave 1 (network): with both TCP and UDP suppressed the enumeration returns nothing --
-    // a deterministic zero-connection success (proves the show_tcp/show_udp config threads
-    // through startMonitoring to the engine's refreshNow).
-    void listConnectionsTcpUdpOffReturnsEmpty() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_connections")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"show_tcp\":false,\"show_udp\":false}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("count")).toInt(), 0);
-        QVERIFY(data.value(QStringLiteral("connections")).toArray().isEmpty());
-    }
-
-    // Wave 1 (network): list_connections runs UNGATED in a Chat & Research session (read-only,
-    // local enumeration mutating nothing), like list_adapters/dns_query.
-    void listConnectionsRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_connections")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Wave 1 (network): audit_firewall enumerates Windows Firewall rules via INetFwPolicy2 COM
-    // (the engine self-initialises COM, so it works on any thread) and runs conflict + gap
-    // analysis. Every Windows host ships default rules, so this asserts >=1 rule AND the
-    // no-filter invariant matched_rules == total_rules (every rule passes an empty filter).
-    void auditFirewallSucceeds() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.audit_firewall")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.value(QStringLiteral("total_rules")).toInt() >= 1);
-        QCOMPARE(data.value(QStringLiteral("matched_rules")).toInt(),
-                 data.value(QStringLiteral("total_rules")).toInt());
-        QVERIFY(data.contains(QStringLiteral("conflicts")));
-        QVERIFY(data.contains(QStringLiteral("gaps")));
-    }
-
-    // Wave 1 (network): a name_filter that matches nothing returns zero rules WITHOUT hiding
-    // the fact that the host has rules (total_rules stays >=1) -- proves the filter trims only
-    // the returned array, while conflict/gap analysis still runs over the full policy.
-    void auditFirewallNameFilterTrimsRulesOnly() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.audit_firewall")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"name_filter\":\"zzz_no_such_rule_zzz_9137\"}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("matched_rules")).toInt(), 0);
-        QVERIFY(data.value(QStringLiteral("rules")).toArray().isEmpty());
-        QVERIFY(data.value(QStringLiteral("total_rules")).toInt() >= 1);
-    }
-
-    // Wave 1 (network): audit_firewall runs UNGATED in a Chat & Research session (read-only COM
-    // enumeration, mutates nothing), like the sibling network read ops.
-    void auditFirewallRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.audit_firewall")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Wave 1 (network): wifi_scan. The result is HARDWARE-dependent (a host with no WiFi radio,
-    // like a CI runner or a desktop, has no networks and may report the adapter unavailable), so
-    // this certifies the dispatch + result SHAPE + honest failure classification rather than a
-    // fixed network count. Either a success with a well-formed networks array, or an honest
-    // failure whose message names the WiFi adapter -- never a malformed result or a crash.
-    void wifiScanReturnsWellFormedResult() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.wifi_scan")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));
-        if (result.value(QStringLiteral("success")).toBool()) {
-            const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-            QVERIFY(data.contains(QStringLiteral("networks")));
-            // The surfaced array is reported EXACTLY and never exceeds the scanned total
-            // (network_count is the whole scan; the array is capped). The retired
-            // `network_count >= 0` held for every int, including the 0 that toInt() returns
-            // for a missing field, so it could not detect a dropped count either.
-            const int reported = data.value(QStringLiteral("reported_count")).toInt(-1);
-            QCOMPARE(data.value(QStringLiteral("networks")).toArray().size(), reported);
-            QVERIFY(data.value(QStringLiteral("network_count")).toInt(-1) >= reported);
-            QVERIFY(data.contains(QStringLiteral("channels")));
-        } else {
-            QVERIFY(result.value(QStringLiteral("message"))
-                        .toString()
-                        .contains(QStringLiteral("Wi-Fi"), Qt::CaseInsensitive));
-        }
-    }
-
-    // Wave 1 (network): wifi_scan is read-only, so it runs UNGATED in a Chat & Research session
-    // -- it must never be POLICY-blocked (no failure_class), regardless of whether the scan
-    // itself succeeds or reports the adapter unavailable (an operational failure, not a gate).
-    void wifiScanRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.wifi_scan")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));         // answered, not silently empty
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Network: list_wifi_profiles enumerates the machine's SAVED WiFi profiles (distinct from
-    // wifi_scan, which scans nearby APs). ENVIRONMENT-dependent: a host with no WLAN service (CI
-    // runner, wired desktop) cannot enumerate and reports an HONEST failure (fail-closed) rather
-    // than a misleading "0 profiles" success. Certifies dispatch + SHAPE + honesty + the security
-    // invariant that NO key material is surfaced: each listed profile carries only name and
-    // security_type, never xml_data / keyMaterial / a "key" field.
-    void listWifiProfilesReturnsWellFormedAndKeyless() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_wifi_profiles")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));
-        if (result.value(QStringLiteral("success")).toBool()) {
-            const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-            QVERIFY(data.contains(QStringLiteral("profiles")));
-            // The surfaced array is reported EXACTLY and never exceeds the enumerated total.
-            // The retired `profile_count >= 0` held for every int, including the 0 that
-            // toInt() returns when profile_count is missing altogether.
-            const QJsonArray profiles = data.value(QStringLiteral("profiles")).toArray();
-            QCOMPARE(profiles.size(), data.value(QStringLiteral("reported_count")).toInt(-1));
-            QVERIFY(data.value(QStringLiteral("profile_count")).toInt(-1) >= profiles.size());
-            for (const auto& entry : profiles) {
-                const QJsonObject profile = entry.toObject();
-                QVERIFY(profile.contains(QStringLiteral("profile_name")));
-                QVERIFY(profile.contains(QStringLiteral("security_type")));
-                // Security invariant: no re-importable key material ever reaches the model.
-                QVERIFY(!profile.contains(QStringLiteral("xml_data")));
-                QVERIFY(!profile.contains(QStringLiteral("keyMaterial")));
-                QVERIFY(!profile.contains(QStringLiteral("key")));
-            }
-        } else {
-            QVERIFY(result.value(QStringLiteral("message"))
-                        .toString()
-                        .contains(QStringLiteral("Wi-Fi"), Qt::CaseInsensitive));
-        }
-    }
-
-    // Network: list_wifi_profiles is read-only, so it runs UNGATED in a Chat & Research session --
-    // never POLICY-blocked, whether or not the enumeration itself succeeds.
-    void listWifiProfilesRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_wifi_profiles")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));         // answered, not silently empty
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Diagnostics: list_restore_points drives RestorePointManager (Get-ComputerRestorePoint via a
-    // no-shell bounded process). The outcome is ENVIRONMENT/elevation-dependent: a non-elevated
-    // process (like the test runner) may not be able to read the restore-point store, in which
-    // case the op reports an HONEST failure (fail-closed) rather than a misleading "0 restore
-    // points" success. So this certifies the dispatch + SHAPE + honesty: either a success with
-    // the state fields (system_restore_enabled/elevated/count/restore_points), or a failure whose
-    // message names restore points -- never a malformed result, and never a confident empty from
-    // a failed query.
-    void listRestorePointsReturnsWellFormed() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("diagnostics.list_restore_points")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));
-        if (result.value(QStringLiteral("success")).toBool()) {
-            const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-            QVERIFY(data.contains(QStringLiteral("system_restore_enabled")));
-            QVERIFY(data.contains(QStringLiteral("elevated")));
-            QVERIFY(data.contains(QStringLiteral("restore_points")));
-            // The surfaced array is reported EXACTLY and never exceeds the queried total.
-            // The retired `count >= 0` held for every int, including the 0 that toInt()
-            // returns for a missing count -- so a dropped count read as an honest zero.
-            const QJsonArray points = data.value(QStringLiteral("restore_points")).toArray();
-            QCOMPARE(points.size(), data.value(QStringLiteral("reported_count")).toInt(-1));
-            QVERIFY(data.value(QStringLiteral("count")).toInt(-1) >= points.size());
-        } else {
-            QVERIFY(result.value(QStringLiteral("message"))
-                        .toString()
-                        .contains(QStringLiteral("restore points"), Qt::CaseInsensitive));
-        }
-    }
-
-    // Diagnostics: list_restore_points is read-only, so it runs UNGATED in a Chat & Research
-    // session -- never POLICY-blocked (no failure_class), whether or not the query itself
-    // succeeds (an unreadable store is an operational failure, not a gate).
-    void listRestorePointsRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("diagnostics.list_restore_points")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));         // answered, not silently empty
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Diagnostics: read_temperatures drives ThermalMonitor::pollOnce (a bounded no-shell
-    // powershell sensor poll). The outcome is ENVIRONMENT/elevation-dependent (a VM / desktop /
-    // non-elevated process may expose no readable sensors; some sensors need admin), so this
-    // certifies the dispatch + SHAPE + honesty: either a success with the sensors array + counts
-    // (possibly zero, phrased as "no readable sensors"), or an honest failure whose message names
-    // the sensor query -- never a malformed result. sensor_count == reported when under the cap.
-    void readTemperaturesReturnsWellFormed() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("diagnostics.read_temperatures")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));
-        if (result.value(QStringLiteral("success")).toBool()) {
-            const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-            QVERIFY(data.contains(QStringLiteral("sensors")));
-            // The header comment already claims "sensor_count == reported when under the cap";
-            // assert it. The retired `sensor_count >= 0` held for every int, including the 0
-            // that toInt() returns for a missing field, so it never checked anything.
-            const QJsonArray sensors = data.value(QStringLiteral("sensors")).toArray();
-            QCOMPARE(sensors.size(), data.value(QStringLiteral("reported_count")).toInt(-1));
-            QVERIFY(data.value(QStringLiteral("sensor_count")).toInt(-1) >= sensors.size());
-        } else {
-            QVERIFY(result.value(QStringLiteral("message"))
-                        .toString()
-                        .contains(QStringLiteral("thermal"), Qt::CaseInsensitive));
-        }
-    }
-
-    // Diagnostics: read_temperatures is read-only -> UNGATED in a Chat & Research session
-    // (never policy-blocked), whether or not sensors are readable.
-    void readTemperaturesRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"),
-                         QStringLiteral("diagnostics.read_temperatures")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));         // answered, not silently empty
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // System: list_users drives WindowsUserScanner (NetUserEnum). Env-tolerant: on an elevated
-    // host it succeeds with a well-formed user array (>=1: the current account has a profile); on
-    // a NON-elevated host the detailed USER_INFO_3 enumeration can be access-denied -> the op must
-    // fail HONESTLY (never a fake "0 users" success). Either way the shape is asserted, so the
-    // fail-open honesty hole stays closed and the test never flakes on the runner's elevation.
-    void listUsersReturnsWellFormed() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("system.list_users")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));
-        if (result.value(QStringLiteral("success")).toBool()) {
-            const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-            QVERIFY(data.contains(QStringLiteral("users")));
-            const int reported = data.value(QStringLiteral("reported_count")).toInt(-1);
-            QCOMPARE(data.value(QStringLiteral("users")).toArray().size(), reported);
-            // count is the ENUMERATED total; the surfaced array is capped, never larger. The
-            // retired `count >= 0` held for every int, including the 0 that toInt() returns
-            // for a missing count -- exactly the fail-open shape this test exists to close.
-            QVERIFY(data.value(QStringLiteral("count")).toInt(-1) >= reported);
-        } else {
-            QVERIFY(result.value(QStringLiteral("message"))
-                        .toString()
-                        .contains(QStringLiteral("user account"), Qt::CaseInsensitive));
-        }
-    }
-
-    // System: list_users is read-only -> UNGATED in a Chat & Research session (never
-    // policy-blocked), whether or not the enumeration succeeds.
-    void listUsersRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("system.list_users")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));         // answered, not silently empty
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Network: list_shares enumerates the LOCAL machine's shares read-only (no write probe).
-    // Env-tolerant: NetShareEnum on the local machine succeeds with a well-formed share array
-    // (shape asserted, NO fixed count -- a non-admin host may see fewer shares); on failure the op
-    // must fail HONESTLY (never a fake "0 shares" success). access_tested is always false (no
-    // probe). On success the message states "the local machine".
-    void listSharesLocalReturnsWellFormed() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_shares")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));
-        if (result.value(QStringLiteral("success")).toBool()) {
-            const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-            QVERIFY(data.contains(QStringLiteral("shares")));
-            QCOMPARE(data.value(QStringLiteral("access_tested")).toBool(), false);
-            const int reported = data.value(QStringLiteral("reported_count")).toInt(-1);
-            QCOMPARE(data.value(QStringLiteral("shares")).toArray().size(), reported);
-            // count is the ENUMERATED total; the surfaced array is capped, never larger. The
-            // retired `count >= 0` held for every int, including the 0 that toInt() returns
-            // for a missing count -- the very "fake 0 shares" shape this test guards against.
-            QVERIFY(data.value(QStringLiteral("count")).toInt(-1) >= reported);
-        } else {
-            QVERIFY(result.value(QStringLiteral("message"))
-                        .toString()
-                        .contains(QStringLiteral("share"), Qt::CaseInsensitive));
-        }
-    }
-
-    // Network: list_shares is LOCAL-ONLY by design (no target argument). A prompt-injected model
-    // that supplies a hostname must NOT be able to redirect enumeration at a remote host -- the
-    // arg is structurally ignored (never reaches NetShareEnum). Proven by: an injected public
-    // hostname yields the SAME local behavior (success-with-shape OR honest failure), and the
-    // message always refers to "the local machine"/"share", never the injected host.
-    void listSharesIgnoresInjectedHostname() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_shares")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"hostname\":\"8.8.8.8\"}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));
-        const QString message = result.value(QStringLiteral("message")).toString();
-        QVERIFY(
-            !message.contains(QStringLiteral("8.8.8.8")));  // never enumerated the injected host
-        if (result.value(QStringLiteral("success")).toBool()) {
-            QVERIFY(message.contains(QStringLiteral("local machine"), Qt::CaseInsensitive));
-        } else {
-            QVERIFY(message.contains(QStringLiteral("share"), Qt::CaseInsensitive));
-        }
-    }
-
-    // Network: list_shares is read-only -> UNGATED in a Chat & Research session (never
-    // policy-blocked), whether or not enumeration succeeds.
-    void listSharesRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.list_shares")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(result.contains(QStringLiteral("success")));         // answered, not silently empty
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Wave 1 (network probes): ping with no target fails cleanly (never sends).
-    void pingMissingTargetFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.ping")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("target")));
-    }
-
-    // Wave 1 (network probes): ping the loopback (127.0.0.1 -- always reachable, no external
-    // network, no admin). The op succeeds AND every echo is received (0% loss). Drives the
-    // real NetworkProbeWorker -> ConnectivityTester through AsyncActionInvocation, so this
-    // also exercises the worker-thread + timeout + cancel plumbing. Deterministic on Windows.
-    void pingLoopbackSucceeds() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.ping")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"target\":\"127.0.0.1\",\"count\":2,\"interval_ms\":0,"
-                                        "\"timeout_ms\":1000}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("sent")).toInt(), 2);
-        QCOMPARE(data.value(QStringLiteral("received")).toInt(), 2);
-        QCOMPARE(data.value(QStringLiteral("loss_percent")).toDouble(), 0.0);
-    }
-
-    // Wave 1 (network probes): ping runs UNGATED in a Chat & Research session (read-only),
-    // exactly like dns_query -- it must never be policy-blocked or gated.
-    void pingRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{
-                {QStringLiteral("operation"), QStringLiteral("run")},
-                {QStringLiteral("action_id"), QStringLiteral("network.ping")},
-                {QStringLiteral("arguments"),
-                 QStringLiteral("{\"target\":\"127.0.0.1\",\"count\":1,\"interval_ms\":0}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Wave 1 (network probes): traceroute with no target fails cleanly.
-    void tracerouteMissingTargetFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.traceroute")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("target")));
-    }
-
-    // Wave 1 (network probes): traceroute to the loopback reaches the target in the first
-    // hop (ttl=1 echo to 127.0.0.1 replies from 127.0.0.1). Deterministic, no network.
-    void tracerouteLoopbackReachesTarget() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.traceroute")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral(
-                             "{\"target\":\"127.0.0.1\",\"max_hops\":5,\"probes_per_hop\":1,"
-                             "\"timeout_ms\":1000,\"resolve_hostnames\":false}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QVERIFY(data.value(QStringLiteral("reached_target")).toBool());
-    }
-
-    // Wave 1 (network probes): mtr with no target fails cleanly.
-    void mtrMissingTargetFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.mtr")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("target")));
-    }
-
-    // Wave 1 (network probes): mtr against the loopback runs the requested cycles and reports
-    // hop 1 (127.0.0.1) with 0% loss. total_cycles == the requested cycle count because each
-    // cycle sends exactly one echo to the first (and only) hop. Deterministic, no network, no
-    // admin -- also exercises the continuous-run worker path through AsyncActionInvocation.
-    void mtrLoopbackSucceeds() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.mtr")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"target\":\"127.0.0.1\",\"cycles\":2,\"max_hops\":5,"
-                                        "\"timeout_ms\":1000,\"interval_ms\":0}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("total_cycles")).toInt(), 2);
-        // Loopback is exactly one hop: a floor would also pass on a run that invented extra
-        // hops, and 0.0% loss on the first hop says nothing about whether the probes were
-        // actually sent. sent/received pin the 2 requested cycles reaching that hop.
-        QCOMPARE(data.value(QStringLiteral("hop_count")).toInt(), 1);
-        const QJsonArray hops = data.value(QStringLiteral("hops")).toArray();
-        QCOMPARE(hops.size(), 1);
-        const QJsonObject hop = hops.first().toObject();
-        QCOMPARE(hop.value(QStringLiteral("hop")).toInt(), 1);
-        QCOMPARE(hop.value(QStringLiteral("ip")).toString(), QStringLiteral("127.0.0.1"));
-        QCOMPARE(hop.value(QStringLiteral("sent")).toInt(), 2);
-        QCOMPARE(hop.value(QStringLiteral("received")).toInt(), 2);
-        QCOMPARE(hop.value(QStringLiteral("loss_percent")).toDouble(), 0.0);
-    }
-
-    // Wave 1 (network probes): mtr against a resolvable-but-unreachable literal reports an
-    // HONEST failure, not a cheerful "0 hops, 0.0% loss" success. 0.0.0.0 resolves locally
-    // (numeric literal) but IcmpSendEcho rejects the unspecified destination immediately, so
-    // no hop is ever discovered -> empty hop list -> the unreachable guard fires. Deterministic
-    // and instant (no timeout wait, no real network). Regression guard for the honesty fix.
-    void mtrUnreachableTargetReportsFailure() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.mtr")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"target\":\"0.0.0.0\",\"cycles\":1,\"max_hops\":2,"
-                                        "\"timeout_ms\":500,\"interval_ms\":0}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message"))
-                    .toString()
-                    .contains(QStringLiteral("unreachable")));
-    }
-
-    // Wave 1 (network probes): mtr runs UNGATED in a Chat & Research session (read-only), like
-    // ping/traceroute -- it must never be policy-blocked or gated.
-    void mtrRunsUngatedInChatSession() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        QVERIFY(panel.m_accessModeCombo != nullptr);
-        panel.m_accessModeCombo->setCurrentIndex(0);  // Chat & Research (no execution)
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.mtr")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"target\":\"127.0.0.1\",\"cycles\":1,\"max_hops\":3,"
-                                        "\"timeout_ms\":1000,\"interval_ms\":0}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        QVERIFY(!result.contains(QStringLiteral("failure_class")));  // never gated
-    }
-
-    // Wave 1 (network probes): port_scan with no target fails cleanly.
-    void portScanMissingTargetFails() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.port_scan")},
-                        {QStringLiteral("arguments"), QStringLiteral("{}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("target")));
-    }
-
-    // Wave 1 (network probes): port_scan with a target but NO ports (neither an explicit
-    // list nor a valid range) fails before touching the network.
-    void portScanRequiresPorts() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.port_scan")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"target\":\"127.0.0.1\"}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("ports")));
-    }
-
-    // Wave 1 (network probes): the assistant's port scanner is restricted to local/private
-    // targets. A public IP is refused before any connection attempt -- an active scan of an
-    // arbitrary third-party host is exactly the prompt-injection abuse vector we bound out.
-    void portScanRefusesPublicTarget() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.port_scan")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"target\":\"8.8.8.8\",\"ports\":[443]}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(
-            result.value(QStringLiteral("message")).toString().contains(QStringLiteral("local")));
-    }
-
-    // Wave 1 (network probes): a hostname (which could resolve anywhere) is refused too --
-    // the scanner requires a private IP literal or "localhost".
-    void portScanRefusesHostnameTarget() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.port_scan")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"target\":\"example.com\",\"ports\":[80]}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        // The private-target screen specifically. A hostname could equally have been refused by
-        // a DNS failure or a port-argument error, neither of which is the guard under test --
-        // and either would leave a resolvable hostname free to reach a third-party host.
-        QCOMPARE(result.value(QStringLiteral("message")).toString(),
-                 QStringLiteral("port_scan is limited to local/private targets (loopback, 10/8, "
-                                "172.16/12, 192.168/16, link-local, or 'localhost'); scanning "
-                                "public or remote hosts is disabled for the assistant -- pass a "
-                                "private IP literal"));
-    }
-
-    // Wave 1 (network probes): the sequential scan is hard-capped so an unbounded port range
-    // cannot become an unbounded wall time. A 1-200 range exceeds the 128-port cap and is
-    // refused before any connection attempt.
-    void portScanRejectsTooManyPorts() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.port_scan")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral("{\"target\":\"127.0.0.1\",\"port_range_start\":1,"
-                                        "\"port_range_end\":200}")}});
-        QVERIFY(!result.value(QStringLiteral("success")).toBool());
-        QVERIFY(result.value(QStringLiteral("message")).toString().contains(QStringLiteral("128")));
-    }
-
-    // Wave 1 (network probes): scanning one closed loopback port succeeds as an OP (the
-    // port's state is closed/filtered, but a completed scan is a successful op like a failed
-    // DNS lookup) and reports exactly one scanned port. No external network. Small timeout.
-    void portScanLoopbackReportsResult() {
-        AiAssistantPanel panel;
-        panel.ensureAppActionService();
-        const QJsonObject result = panel.runAppActionTool(
-            panel.captureToolCallContext(),
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("run")},
-                        {QStringLiteral("action_id"), QStringLiteral("network.port_scan")},
-                        {QStringLiteral("arguments"),
-                         QStringLiteral(
-                             "{\"target\":\"127.0.0.1\",\"ports\":[1],\"timeout_ms\":500,"
-                             "\"grab_banners\":false}")}});
-        QVERIFY(result.value(QStringLiteral("success")).toBool());
-        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
-        QCOMPARE(data.value(QStringLiteral("scanned_count")).toInt(), 1);
-        QCOMPARE(data.value(QStringLiteral("results")).toArray().size(), 1);
     }
 
     // REAL-HARDWARE guard probe (opt-in: set SAK_LIVE_DISK_PROBE). Runs the actual
@@ -9182,6 +4164,9 @@ private Q_SLOTS:
         clearReadOnlyActionFixturesForTesting();
         // Never leave the approval seam installed for the next case or production.
         aiApprovalPromptTestHook() = nullptr;
+        // The case's own session store (init()) goes with it.
+        ai::ConversationStore::setDefaultRootDirectoryForTesting({});
+        m_sessionRoot.reset();
     }
 
     // Wave 1b: a catastrophic/irreversible command must get an explicit human
@@ -9500,8 +4485,8 @@ private Q_SLOTS:
         panel.reloadSessionPicker();
         QTRY_VERIFY(reader.load() != nullptr);
         QVERIFY(reader.load() != QThread::currentThread());
-        // Wait for this listing's own row. The constructor's listing of the default store can
-        // leave exactly one row (the "(new)" draft), so a count of 1 alone passed before this
+        // Wait for this listing's own row. The constructor's listing of the case's empty store
+        // leaves exactly one row (the "(new)" draft), so a count of 1 alone passed before this
         // listing landed whenever the pool was slow.
         QTRY_VERIFY(panel.m_sessionCombo->itemText(0).startsWith(QStringLiteral("Listed chat")));
         QCOMPARE(panel.m_sessionCombo->count(), 1);
@@ -9545,46 +4530,6 @@ private Q_SLOTS:
         QCOMPARE(panel.m_taskStatus, AiAssistantPanel::tr("Cancelled"));
     }
 
-    // Wave 3: the sak_skill tool lists the catalog (no bodies), loads a full body
-    // on demand by id, and reports an error for an unknown id.
-    void skillToolListsLoadsAndRejectsUnknown() {
-        AiAssistantPanel panel;
-        QVERIFY(panel.m_skillStore != nullptr);
-        const ai::Skill skill = ai::Skill::fromMarkdown(
-            QByteArray("---\nid: cert-skill\ndescription: cert desc.\nwhen_to_use: x\n---\n"
-                       "# Cert Skill\nthe full guidance body\n"),
-            QStringLiteral("/x/cert-skill.md"));
-        QVERIFY(panel.m_skillStore->addSkill(skill));
-
-        const QJsonObject list =
-            panel.runSkillTool(QJsonObject{{QStringLiteral("operation"), QStringLiteral("list")},
-                                           {QStringLiteral("skill_id"), QString()}});
-        QVERIFY(list.value(QStringLiteral("success")).toBool());
-        const QJsonArray catalog = list.value(QStringLiteral("skills")).toArray();
-        bool found = false;
-        for (const auto& entry : catalog) {
-            const QJsonObject obj = entry.toObject();
-            if (obj.value(QStringLiteral("id")).toString() == QLatin1String("cert-skill")) {
-                found = true;
-                QVERIFY(!obj.contains(QStringLiteral("body")));  // list never leaks bodies
-            }
-        }
-        QVERIFY(found);
-
-        const QJsonObject loaded = panel.runSkillTool(
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("load")},
-                        {QStringLiteral("skill_id"), QStringLiteral("cert-skill")}});
-        QVERIFY(loaded.value(QStringLiteral("success")).toBool());
-        QVERIFY(loaded.value(QStringLiteral("body"))
-                    .toString()
-                    .contains(QStringLiteral("the full guidance body")));
-
-        const QJsonObject unknown = panel.runSkillTool(
-            QJsonObject{{QStringLiteral("operation"), QStringLiteral("load")},
-                        {QStringLiteral("skill_id"), QStringLiteral("does-not-exist")}});
-        QVERIFY(!unknown.value(QStringLiteral("success")).toBool());
-    }
-
     // End-to-end regression: a model-issued sak_skill call must travel the real
     // chat tool loop (router classify -> dispatchBuiltInToolCall -> dispatcher ->
     // handler). If the router misclassifies sak_skill as Unknown, the loop answers
@@ -9623,9 +4568,9 @@ private Q_SLOTS:
         workflow.title = QStringLiteral("User Message Flow");
         workflow.role = QStringLiteral("test");
         workflow.starter_prompt = QStringLiteral("Check the user's request");
-        workflow.phases.append({.id = QStringLiteral("phase_one"),
-                                .type = QStringLiteral("overseer"),
-                                .prompt = QStringLiteral("Check state")});
+        workflow.phases.append(workflowPhase(QStringLiteral("phase_one"),
+                                             QStringLiteral("overseer"),
+                                             QStringLiteral("Check state")));
         QStringList errors;
         QVERIFY2(panel.m_workflowStore->addWorkflow(workflow, &errors),
                  qPrintable(errors.join(QLatin1Char('\n'))));
@@ -9694,9 +4639,9 @@ private Q_SLOTS:
     void offlineBusyStateTracksTheLiveOperation() {
         AiAssistantPanel panel;
         QVERIFY(!panel.currentAiActivity().offline_worker_running);
-        panel.m_offline_operation_running.store(true);
+        panel.m_offline_operation_running->store(true);
         const auto reset =
-            qScopeGuard([&panel]() { panel.m_offline_operation_running.store(false); });
+            qScopeGuard([&panel]() { panel.m_offline_operation_running->store(false); });
         QVERIFY(panel.currentAiActivity().offline_worker_running);
         QVERIFY(panel.isAiBusy());
 
@@ -9912,96 +4857,6 @@ private Q_SLOTS:
         QVERIFY(captured_detail.contains(long_path));  // full target, not truncated
     }
 
-    void appActionArtifactsPublishFromPrivateStaging() {
-        AiAssistantPanel panel;
-        QString error;
-        QVERIFY(
-            panel.m_conversationStore->startSession(QStringLiteral("Action artifacts"), &error));
-        panel.ensureAppActionService();
-        AppActionDescriptor descriptor;
-        descriptor.id = QStringLiteral("test.atomic_output");
-        descriptor.title = QStringLiteral("Atomic output probe");
-        descriptor.description = QStringLiteral("Writes one staged artifact");
-        descriptor.read_only = true;
-        QString staging_root;
-        QVERIFY(panel.m_appActionRegistry.registerAction(
-            descriptor, [&panel, &staging_root](const QJsonObject&) {
-                staging_root = panel.m_appActionService->outputDirectory();
-                if (staging_root.isEmpty()) {
-                    return AppActionResult{false, QStringLiteral("missing staging"), {}};
-                }
-                const QString staged = QDir(staging_root).filePath(QStringLiteral("probe.txt"));
-                QFile file(staged);
-                if (!file.open(QIODevice::WriteOnly) || file.write("probe") != 5 || !file.flush()) {
-                    return AppActionResult{false, QStringLiteral("staging write failed"), {}};
-                }
-                return AppActionResult{true,
-                                       QStringLiteral("written"),
-                                       QJsonObject{{QStringLiteral("output_path"), staged}}};
-            }));
-
-        const QJsonObject result =
-            panel.runAppActionRun(panel.captureToolCallContext(), descriptor.id, QJsonObject{});
-
-        QVERIFY(result.value(QStringLiteral("success")).toBool(false));
-        const QString published = result.value(QStringLiteral("data"))
-                                      .toObject()
-                                      .value(QStringLiteral("output_path"))
-                                      .toString();
-        QVERIFY2(published.contains(QStringLiteral("/artifacts/")), qPrintable(published));
-        QVERIFY(!published.startsWith(staging_root));
-        QFile file(published);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.readAll(), QByteArray("probe"));
-        QVERIFY(!QFileInfo::exists(staging_root));
-    }
-
-    void appActionArtifactImportRejectsStagedJunction() {
-        AiAssistantPanel panel;
-        QString error;
-        QVERIFY(panel.m_conversationStore->startSession(QStringLiteral("Action redirect"), &error));
-        panel.ensureAppActionService();
-        QTemporaryDir outside;
-        QVERIFY(outside.isValid());
-        QFile outside_file(QDir(outside.path()).filePath(QStringLiteral("outside.txt")));
-        QVERIFY(outside_file.open(QIODevice::WriteOnly));
-        QCOMPARE(outside_file.write("outside"), static_cast<qint64>(7));
-        outside_file.close();
-
-        AppActionDescriptor descriptor;
-        descriptor.id = QStringLiteral("test.redirected_output");
-        descriptor.title = QStringLiteral("Redirected output probe");
-        descriptor.description = QStringLiteral("Plants one staged junction");
-        descriptor.read_only = true;
-        QVERIFY(panel.m_appActionRegistry.registerAction(
-            descriptor, [&panel, &outside](const QJsonObject&) {
-                const QString junction = QDir(panel.m_appActionService->outputDirectory())
-                                             .filePath(QStringLiteral("redirect"));
-                const QString command = QDir(qEnvironmentVariable("SystemRoot"))
-                                            .filePath(QStringLiteral("System32/cmd.exe"));
-                const int exit_code = QProcess::execute(command,
-                                                        {QStringLiteral("/d"),
-                                                         QStringLiteral("/c"),
-                                                         QStringLiteral("mklink"),
-                                                         QStringLiteral("/J"),
-                                                         QDir::toNativeSeparators(junction),
-                                                         QDir::toNativeSeparators(outside.path())});
-                return AppActionResult{exit_code == 0,
-                                       QStringLiteral("junction attempted"),
-                                       QJsonObject{{QStringLiteral("output_path"), junction}}};
-            }));
-
-        const QJsonObject result =
-            panel.runAppActionRun(panel.captureToolCallContext(), descriptor.id, QJsonObject{});
-
-        QVERIFY(!result.value(QStringLiteral("success")).toBool(true));
-        QVERIFY2(result.value(QStringLiteral("message"))
-                     .toString()
-                     .contains(QStringLiteral("Refusing redirected staged artifact")),
-                 qPrintable(result.value(QStringLiteral("message")).toString()));
-        QCOMPARE(QFileInfo(outside_file.fileName()).size(), static_cast<qint64>(7));
-    }
-
     // CODEX_REVIEW_2 line 182: the workflow tool-dispatch plan must carry the
     // originating user_message into its policy request, or package/MCP phases
     // over-block. Assert initializeWorkflowToolPlan propagates context.user_message.
@@ -10024,6 +4879,20 @@ private Q_SLOTS:
     }
 
 private:
+    // The entries of the program's own session store (none when it does not exist); empty when
+    // the program has no data folder to name it.
+    static std::optional<QStringList> defaultSessionStoreListing() {
+        const QString root = ai::sessionRootDirectory();
+        if (root.isEmpty()) {
+            return std::nullopt;
+        }
+        return QDir(root).entryList(
+            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::Name);
+    }
+
+    std::unique_ptr<QTemporaryDir> m_sessionRoot;
+    std::optional<QStringList> m_defaultStoreBefore;
+
     // A single response carrying `count` calls of an arbitrary tool `name`. When
     // `identical`, every call has byte-identical arguments (trips the loop guard);
     // otherwise each carries a distinct index so no two signatures match.

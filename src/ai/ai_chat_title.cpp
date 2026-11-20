@@ -160,7 +160,7 @@ QString titleCaseWord(const QString& word) {
         return word.toUpper();
     }
     QString out = word.toLower();
-    out[0] = out.at(0).toUpper();
+    out.front() = out.front().toUpper();
     return out;
 }
 
@@ -268,17 +268,22 @@ QString domainTitle(const QString& text) {
         const char* m_title{};
         std::initializer_list<const char*> m_terms;
     };
-    const std::array<DomainRule, 9> rules = {{
-        {.m_title = "AI Panel Quality Pass", .m_terms = {"ai panel", "assistant panel"}},
-        {.m_title = "Windows Update Repair", .m_terms = {"windows update"}},
-        {.m_title = "BSOD Investigation", .m_terms = {"blue screen", "bsod"}},
-        {.m_title = "Malware Cleanup", .m_terms = {"malware", "virus"}},
-        {.m_title = "Bloatware Cleanup", .m_terms = {"bloatware", "adware"}},
-        {.m_title = "Drive Health Check", .m_terms = {"drive health", "smart check", "smart data"}},
-        {.m_title = "Network Connectivity Repair", .m_terms = {"network", "wifi", "wi-fi"}},
-        {.m_title = "Printer Troubleshooting", .m_terms = {"printer"}},
-        {.m_title = "Partition Manager", .m_terms = {"partition"}},
-    }};
+    const std::array<DomainRule, 9> rules = {
+        {
+            {.m_title = "AI Panel Quality Pass", .m_terms = {"ai panel", "assistant panel"}},
+            {.m_title = "Windows Update Repair", .m_terms = {"windows update"}},
+            {.m_title = "BSOD Investigation", .m_terms = {"blue screen", "bsod"}},
+            {.m_title = "Malware Cleanup", .m_terms = {"malware", "virus"}},
+            {.m_title = "Bloatware Cleanup", .m_terms = {"bloatware", "adware"}},
+            {
+                .m_title = "Drive Health Check",
+                .m_terms = {"drive health", "smart check", "smart data"},
+            },
+            {.m_title = "Network Connectivity Repair", .m_terms = {"network", "wifi", "wi-fi"}},
+            {.m_title = "Printer Troubleshooting", .m_terms = {"printer"}},
+            {.m_title = "Partition Manager", .m_terms = {"partition"}},
+        },
+    };
     for (const auto& rule : rules) {
         if (containsAnyTerm(lower, rule.m_terms)) {
             return QString::fromLatin1(rule.m_title);

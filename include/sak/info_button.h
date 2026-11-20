@@ -53,7 +53,7 @@ private Q_SLOTS:
 private:
     static QIcon createInfoIcon(int size);
 
-    QString m_infoText;
+    QString m_info_text;
     QPointer<QFrame> m_popup;
 };
 

@@ -1,0 +1,49 @@
+{
+  "_comment": "v0.9.4 lane L11: while an image is mounted the mount folder is not held, so letting go of it and the check right after the mount are refused unless the name is still the folder this run made (its file identity, read without following a link); after the unmount the folder is removed only when it is an ordinary, empty folder, with its record, and a new one is made and recorded. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/mount_folder_identity.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_config_manager",
+  "ctest_regex": "^test_config_manager$",
+  "mutants": [
+    {
+      "id": "let go of without checking the folder",
+      "file": "src/core/app_paths.cpp",
+      "find": "    if (const auto now = identityOfName(mount->path); now != mount->identity) {",
+      "replace": "    if (const auto now = identityOfName(mount->path); now != mount->identity && mount->path.isNull()) {",
+      "expect": "killed",
+      "why": "Another folder or a junction put in its place would be mounted on: aMountFolderIsLetGoOnlyWhileItIsTheOneMade fails."
+    },
+    {
+      "id": "the folder not checked after the mount",
+      "file": "src/core/app_paths.cpp",
+      "find": "    if (mount->identity != identityOfName(mount->path)) {",
+      "replace": "    if (mount->identity != identityOfName(mount->path) && mount->path.isNull()) {",
+      "expect": "killed",
+      "why": "A folder swapped while the image was being mounted would pass the check made right after the mount: aMountFolderIsLetGoOnlyWhileItIsTheOneMade fails."
+    },
+    {
+      "id": "a link under the old folder's name removed",
+      "file": "src/core/app_paths.cpp",
+      "find": "    if (no_follow::entryKind(path) != no_follow::EntryKind::Directory) {",
+      "replace": "    if (no_follow::entryKind(path) == no_follow::EntryKind::Missing) {",
+      "expect": "killed",
+      "why": "A junction put under the unmounted folder's name would pass as the folder: aMountFolderIsNeverUsedForASecondMount fails."
+    },
+    {
+      "id": "a folder with something in it removed",
+      "file": "src/core/app_paths.cpp",
+      "find": "        return QStringLiteral(\"it is not empty\");",
+      "replace": "        return QString();",
+      "expect": "killed",
+      "why": "Whatever was left in the unmounted folder would be deleted with it: aMountFolderIsNeverUsedForASecondMount fails."
+    },
+    {
+      "id": "the old folder's record kept",
+      "file": "src/core/app_paths.cpp",
+      "find": "    QFile::remove(state.run->filePath(old_name + kMountRecordSuffix));",
+      "replace": "    (void)old_name.isEmpty();",
+      "expect": "killed",
+      "why": "The replaced folder's record would stay in the run folder: aMountFolderIsNeverUsedForASecondMount fails."
+    }
+  ]
+}

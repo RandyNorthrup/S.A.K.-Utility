@@ -65,13 +65,13 @@ public:
     [[nodiscard]] bool operator>=(const NuGetVersion& o) const { return compare(o) >= 0; }
 
 private:
-    static int compareRelease(const QVector<long long>& a, const QVector<long long>& b);
+    static int compareRelease(const QVector<qint64>& a, const QVector<qint64>& b);
     static int comparePrerelease(const QStringList& a, const QStringList& b);
     static int comparePrereleaseIdentifier(const QString& a, const QString& b);
 
     QString m_original;
-    QVector<long long> m_release;  ///< numeric release components (>= 1 when valid)
-    QStringList m_prerelease;      ///< dot-separated prerelease identifiers ("" = release)
+    QVector<qint64> m_release;  ///< numeric release components (>= 1 when valid)
+    QStringList m_prerelease;   ///< dot-separated prerelease identifiers ("" = release)
     bool m_valid{false};
 };
 

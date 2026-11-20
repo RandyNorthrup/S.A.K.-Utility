@@ -40,6 +40,12 @@ public:
     /// the jobs already started keep running and are joined as usual.
     void launch(std::function<void()> job);
 
+    /// Sets the Windows priority (THREAD_PRIORITY_*) of every job still running, as
+    /// SetThreadPriority does. A job that lowered its own priority finishes promptly once told to
+    /// stop only when it gets the CPU, so the caller raises it before joining. True when every
+    /// running job took it; a job that has already returned is left alone.
+    [[nodiscard]] bool setPriority(int priority) noexcept;
+
     /// Waits for every job, then rethrows the first exception a job threw, if any.
     void joinAll();
 

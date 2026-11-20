@@ -219,7 +219,7 @@ QVector<WifiProfileInfo> scanAllWifiProfiles(const WifiScanLogger& logger,
                                              bool* scan_ok,
                                              bool include_xml,
                                              WifiKeyMaterial key_material) {
-    auto fail = [&](const char* why) -> QVector<WifiProfileInfo> {
+    const auto fail = [&](const char* why) -> QVector<WifiProfileInfo> {
         sak::logWarning("WLAN enumeration failed: {}", why);
         if (logger) {
             logger(QStringLiteral("WLAN enumeration failed"));
@@ -252,7 +252,7 @@ QVector<WifiProfileInfo> scanAllWifiProfiles(const WifiScanLogger& logger,
         return fail("WlanEnumInterfaces");
     }
 
-    const ProfileReadRequest request{include_xml, key_material};
+    const ProfileReadRequest request{.include_xml = include_xml, .key_material = key_material};
     QVector<WifiProfileInfo> profiles;
     int detail_failures = 0;
     bool enumeration_complete = true;

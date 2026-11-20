@@ -11,11 +11,12 @@
 #include "sak/file_management_explorer_panel.h"
 #include "sak/info_button.h"
 #include "sak/layout_constants.h"
+#include "sak/location_picker.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
 #include "sak/organizer_worker.h"
+#include "sak/panel_chrome.h"
 #include "sak/running_operations.h"
-#include "sak/storage_inventory_worker.h"
 #include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
 
@@ -30,6 +31,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFrame>
+#include <QFutureWatcher>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -38,11 +40,12 @@
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QSet>
-#include <QSignalBlocker>
+#include <QtConcurrent>
 #include <QThread>
 #include <QVBoxLayout>
 
 #include <array>
+#include <utility>
 
 namespace sak {
 
@@ -92,6 +95,20 @@ DedupScanTotals scanDedupTotals(const QStringList& paths, const bool recursive) 
 
 QString formatDedupBytes(const qint64 bytes) {
     return sak::formatBytes(bytes);
+}
+
+/// The summary line for @p folder_count folders and their counted files.
+QString dedupTotalsText(int folder_count, const DedupScanTotals& totals) {
+    const QString size_str = formatDedupBytes(totals.bytes);
+    const QString folders =
+        countOf(folder_count, OrganizerPanel::tr("folder"), OrganizerPanel::tr("folders"));
+    const QString files =
+        countOf(totals.files, OrganizerPanel::tr("file"), OrganizerPanel::tr("files"));
+    // A truncated walk under-counts, so present files and size as a lower bound
+    // rather than a wrong exact figure.
+    return totals.truncated
+               ? OrganizerPanel::tr("%1 | at least %2 (%3+) to scan").arg(folders, files, size_str)
+               : OrganizerPanel::tr("%1 | %2 (%3) to scan").arg(folders, files, size_str);
 }
 
 struct DedupSettingsDefaults {
@@ -186,13 +203,19 @@ DedupSettingsWidgets addDedupSettingsRows(QFormLayout* layout,
 }  // namespace
 
 OrganizerPanel::OrganizerPanel(QWidget* parent) : QWidget(parent), m_worker(nullptr) {
+    connect(&m_dedup_summary_watcher, &QFutureWatcherBase::finished, this, [this] {
+        const auto [generation, text] = m_dedup_summary_watcher.result();
+        if (generation == m_dedup_summary_generation) {
+            PanelChrome::of(m_dedup_page)->setPrimary(text);
+        }
+    });
     // Startup phase timings are debug-level breadcrumbs: the one info startup line is main's
     // "application ready in N ms".
     QElapsedTimer startup_timer;
     startup_timer.start();
     setupUi();
     logDebug("OrganizerPanel startup: setupUi took {} ms", startup_timer.restart());
-    refreshMountedFileSystemTargets();
+    loadFileSystemTargets();
     logDebug("OrganizerPanel startup: mounted target refresh took {} ms", startup_timer.restart());
     setupDefaultCategories();
     logDebug("OrganizerPanel startup: default categories took {} ms", startup_timer.elapsed());
@@ -200,8 +223,8 @@ OrganizerPanel::OrganizerPanel(QWidget* parent) : QWidget(parent), m_worker(null
     RunningOperations::add(
         this,
         tr("File organization"),
-        [this]() { return m_worker && m_worker->isRunning(); },
-        [this]() { onCancelClicked(); });
+        [this] { return m_worker && m_worker->isRunning(); },
+        [this] { onCancelClicked(); });
 }
 
 OrganizerPanel::~OrganizerPanel() {
@@ -226,22 +249,32 @@ void OrganizerPanel::updateHeaderForTab(int index) {
         const char* title;
         const char* subtitle;
     };
-    static constexpr std::array<TabMeta, 4> kTabs = {{
-        {.icon = ":/icons/icons/panel_organizer.svg",
-         .title = "File Organizer",
-         .subtitle = "Organize files into categorized folders"},
-        {.icon = ":/icons/icons/icons8-duplicate.svg",
-         .title = "Duplicate Finder",
-         .subtitle = "Find duplicate files to reclaim disk space"},
-        {.icon = ":/icons/icons/panel_search.svg",
-         .title = "File Explorer",
-         .subtitle = "Browse mounted and supported non-Windows file systems"},
-        {.icon = ":/icons/icons/panel_search.svg",
-         .title = "Advanced Search",
-         .subtitle =
-             "Search file contents, metadata, archives, and binary data across directory trees"},
-    }};
-    if (index >= 0 && index < static_cast<int>(std::size(kTabs))) {
+    static constexpr std::array<TabMeta, 4> kTabs = {
+        {
+            {
+                .icon = ":/icons/icons/panel_organizer.svg",
+                .title = "File Organizer",
+                .subtitle = "Organize files into categorized folders",
+            },
+            {
+                .icon = ":/icons/icons/icons8-duplicate.svg",
+                .title = "Duplicate Finder",
+                .subtitle = "Find duplicate files to reclaim disk space",
+            },
+            {
+                .icon = ":/icons/icons/panel_search.svg",
+                .title = "File Explorer",
+                .subtitle = "Browse mounted and supported non-Windows file systems",
+            },
+            {
+                .icon = ":/icons/icons/panel_search.svg",
+                .title = "Advanced Search",
+                .subtitle = "Search file contents, metadata, archives, and binary data across "
+                            "directory trees",
+            },
+        },
+    };
+    if (index >= 0 && std::cmp_less(index, std::size(kTabs))) {
         const auto& meta = kTabs[index];
         sak::updatePanelHeader(
             m_headerWidgets, QString::fromUtf8(meta.icon), tr(meta.title), tr(meta.subtitle));
@@ -305,109 +338,32 @@ void OrganizerPanel::setupUi() {
     sak::addLogFooter(root_layout, m_logToggle);
 }
 
-void OrganizerPanel::refreshMountedFileSystemTargets() {
-    m_file_system_targets = FileManagementFileSystemBridge::mountedTargets();
-    populateFileSystemTargetCombos();
+void OrganizerPanel::loadFileSystemTargets() {
+    // Listed once for both rows at startup; each row reads them again when its list opens.
+    const QVector<FileManagementTarget> mounted = FileManagementFileSystemBridge::mountedTargets();
+    m_organizer_location->setFastTargets(mounted);
+    m_dedup_location->setFastTargets(mounted);
 }
 
-void OrganizerPanel::scanFileSystemTargets() {
-    Q_EMIT statusMessage(tr("Scanning disk and partition file-system targets..."), 0);
-    setEnabled(false);
-    const auto inventory = StorageInventoryWorker::scanCurrentSystem();
-    setEnabled(true);
-    m_file_system_targets = FileManagementFileSystemBridge::targetsFromInventory(inventory);
-    populateFileSystemTargetCombos();
-    Q_EMIT statusMessage(tr("File-system targets scanned"), sak::kTimerStatusDefaultMs);
-}
-
-void OrganizerPanel::addManualFileSystemTarget() {
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Add Raw or Image Target"));
-    dialog.setMinimumWidth(sak::kDialogWidthLarge);
-    auto* layout = new QFormLayout(&dialog);
-
-    auto* path = new QLineEdit(&dialog);
-    path->setAccessibleName(tr("Raw or image target path"));
-    auto* browse = new QPushButton(tr("Browse"), &dialog);
-    browse->setStyleSheet(ui::kSecondaryButtonStyle);
-    auto* row = new QHBoxLayout();
-    row->addWidget(path, 1);
-    row->addWidget(browse);
-    layout->addRow(tr("Target path:"), row);
-
-    auto* fs = new QComboBox(&dialog);
-    fs->addItems({QStringLiteral("ext2"),
-                  QStringLiteral("ext3"),
-                  QStringLiteral("ext4"),
-                  QStringLiteral("HFS+"),
-                  QStringLiteral("HFSX"),
-                  QStringLiteral("APFS"),
-                  QStringLiteral("XFS"),
-                  QStringLiteral("Btrfs")});
-    layout->addRow(tr("File system:"), fs);
-
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Add Target"));
-    layout->addRow(buttons);
-    connect(
-        browse,
-        &QPushButton::clicked,
-        &dialog,
-        [this, path]() {
-            const QString file = QFileDialog::getOpenFileName(this,
-                                                              tr("Select Raw or Image Target"));
-            if (!file.isEmpty()) {
-                path->setText(file);
-            }
-        },
-        Qt::QueuedConnection);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-
-    if (dialog.exec() != QDialog::Accepted || path->text().trimmed().isEmpty()) {
-        return;
-    }
-    m_file_system_targets.append(
-        FileManagementFileSystemBridge::manualTarget(path->text(), fs->currentText()));
-    populateFileSystemTargetCombos();
-}
-
-void OrganizerPanel::populateFileSystemTargetCombos() {
-    const auto fill_combo = [this](QComboBox* combo) {
-        if (!combo) {
-            return;
-        }
-        const QSignalBlocker blocker(combo);
-        combo->clear();
-        for (const auto& target : m_file_system_targets) {
-            combo->addItem(target.label);
-        }
-        if (!m_file_system_targets.isEmpty()) {
-            combo->setCurrentIndex(0);
-        }
-    };
-    fill_combo(m_organizer_target_combo);
-    fill_combo(m_dedup_target_combo);
-    onOrganizerTargetChanged(
-        (m_organizer_target_combo != nullptr) ? m_organizer_target_combo->currentIndex() : -1);
-    onDedupTargetChanged((m_dedup_target_combo != nullptr) ? m_dedup_target_combo->currentIndex()
-                                                           : -1);
-}
-
-FileManagementTarget OrganizerPanel::currentTargetForCombo(const QComboBox* combo) const {
-    const int index = (combo != nullptr) ? combo->currentIndex() : -1;
-    if (index < 0 || index >= m_file_system_targets.size()) {
-        return {};
-    }
-    return m_file_system_targets.at(index);
+FileManagementTarget OrganizerPanel::currentTargetOf(const LocationPicker* picker) {
+    return (picker != nullptr) ? picker->currentTarget() : FileManagementTarget{};
 }
 
 FileManagementTarget OrganizerPanel::currentOrganizerTarget() const {
-    return currentTargetForCombo(m_organizer_target_combo);
+    return currentTargetOf(m_organizer_location);
 }
 
 FileManagementTarget OrganizerPanel::currentDedupTarget() const {
-    return currentTargetForCombo(m_dedup_target_combo);
+    return currentTargetOf(m_dedup_location);
+}
+
+LocationPicker* OrganizerPanel::createLocationPicker(const QString& name,
+                                                     const QString& description) {
+    auto* picker = new LocationPicker(this);
+    picker->setAccessibleNames(name, description);
+    // A scan's progress and result go to the status bar, as the Scan Disks button's did.
+    connect(picker, &LocationPicker::statusMessage, this, &OrganizerPanel::statusMessage);
+    return picker;
 }
 
 // ============================================================================
@@ -421,75 +377,49 @@ FileManagementTarget OrganizerPanel::currentDedupTarget() const {
 QGroupBox* OrganizerPanel::createTargetDirectoryGroup() {
     auto* group = new QGroupBox(tr("File-System Target"), this);
     auto* group_layout = new QVBoxLayout(group);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
 
-    auto* target_row = new QHBoxLayout();
-    m_organizer_target_combo = new QComboBox(this);
-    m_organizer_target_combo->setAccessibleName(tr("Organizer file-system target"));
-    m_organizer_target_combo->setToolTip(
-        tr("Choose a mounted volume or supported raw/image target"));
-    target_row->addWidget(m_organizer_target_combo, 1);
+    // One row: the folder or target to organize, its list (with Scan disks and Add raw disk or
+    // image at the top) and Browse (sak::LocationPicker).
+    m_organizer_location =
+        createLocationPicker(QStringLiteral("Target Directory Path"),
+                             tr("The folder to organize, or a mounted volume or raw/image target"));
+    m_organizer_location->box()->lineEdit()->setPlaceholderText(
+        tr("Select directory to organize..."));
+    m_organizer_location->setBrowseCaption(tr("Select Directory to Organize"));
+    group_layout->addWidget(m_organizer_location);
 
-    m_target_refresh_button = new QPushButton(tr("Refresh"), this);
-    m_target_refresh_button->setAccessibleName(tr("Refresh organizer targets"));
-    m_target_refresh_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    target_row->addWidget(m_target_refresh_button);
-
-    m_target_scan_button = new QPushButton(tr("Scan Disks"), this);
-    m_target_scan_button->setAccessibleName(tr("Scan Disks"));
-    m_target_scan_button->setAccessibleDescription(tr("Scan disk and partition organizer targets"));
-    m_target_scan_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    target_row->addWidget(m_target_scan_button);
-
-    m_target_manual_button = new QPushButton(tr("Add Raw/Image"), this);
-    m_target_manual_button->setAccessibleName(tr("Add Raw/Image"));
-    m_target_manual_button->setAccessibleDescription(tr("Add raw or image organizer target"));
-    m_target_manual_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    target_row->addWidget(m_target_manual_button);
-    group_layout->addLayout(target_row);
-
-    auto* path_row = new QHBoxLayout();
-    m_target_path = new QLineEdit(this);
-    m_target_path->setPlaceholderText(tr("Select directory to organize..."));
-    m_target_path->setAccessibleName(QStringLiteral("Target Directory Path"));
-    m_target_path->setToolTip(QStringLiteral("Path to the directory that will be organized"));
-    path_row->addWidget(m_target_path, 1);
-
-    m_browse_button = new QPushButton(tr("Browse..."), this);
-    m_browse_button->setAccessibleName(QStringLiteral("Browse Directory"));
-    m_browse_button->setToolTip(QStringLiteral("Browse for a directory to organize"));
-    m_browse_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    path_row->addWidget(m_browse_button);
-    group_layout->addLayout(path_row);
-
-    // Later filled with target blockers, which embed paths and device/volume names read off the
-    // medium, so the summary is shown verbatim rather than auto-detected as markup.
-    m_dir_summary_label = plainTextLabel(tr("No directory selected"), this);
-    m_dir_summary_label->setStyleSheet(
-        ui::paddedStatusTextStyle(ui::kColorTextMuted, ui::kFontSizeNote));
-    m_dir_summary_label->setAccessibleDescription(QStringLiteral("Directory Summary"));
-    group_layout->addWidget(m_dir_summary_label);
-
+    // The directory's summary is the File Organizer page's status in the main window's status bar
+    // (updateDirectorySummary), not a label under the path.
     return group;
 }
 
 QGroupBox* OrganizerPanel::createCategoryMappingGroup() {
     auto* group = new QGroupBox(tr("Category Mapping"), this);
     auto* group_layout = new QVBoxLayout(group);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
 
     m_category_table = new QTableWidget(this);
     m_category_table->setColumnCount(kCategoryTableColumnCount);
     m_category_table->setHorizontalHeaderLabels(
         {tr("Category"), tr("Extensions (comma-separated)")});
-    m_category_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_category_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_category_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the row and
+    // Category takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_category_table->horizontalHeader(), 0);
     m_category_table->setAlternatingRowColors(true);
     m_category_table->verticalHeader()->setVisible(false);  // no row numbers, as every other table
     m_category_table->setMinimumHeight(kCategoryTableMinHeight);
     m_category_table->setAccessibleName(QStringLiteral("Category Mappings Table"));
     m_category_table->setToolTip(QStringLiteral("File categories and their associated extensions"));
-    group_layout->addWidget(m_category_table);
+    group_layout->addWidget(m_category_table, 1);
 
-    auto* btn_row = new QHBoxLayout();
+    // The category edits sit at the left of the action row (createOrganizerControls), so the
+    // table has the height their row took.
     m_add_category_button = new QPushButton(tr("Add Category"), this);
     m_add_category_button->setAccessibleName(QStringLiteral("Add Category"));
     m_add_category_button->setToolTip(QStringLiteral("Add a new file category row"));
@@ -506,11 +436,6 @@ QGroupBox* OrganizerPanel::createCategoryMappingGroup() {
     m_reset_categories_button->setToolTip(
         QStringLiteral("Restore the default category-to-extension mappings"));
     m_reset_categories_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    btn_row->addWidget(m_add_category_button);
-    btn_row->addWidget(m_remove_category_button);
-    btn_row->addWidget(m_reset_categories_button);
-    btn_row->addStretch();
-    group_layout->addLayout(btn_row);
 
     return group;
 }
@@ -522,6 +447,8 @@ QGroupBox* OrganizerPanel::createCategoryMappingGroup() {
 QWidget* OrganizerPanel::createOrganizerTab() {
     auto* tab = new QWidget(this);
     auto* scroll_area = new QScrollArea(this);
+    // The sub-tab's page owns its status, so the status bar shows it only while it is shown.
+    m_organizer_page = scroll_area;
     scroll_area->setWidgetResizable(true);
     scroll_area->setFrameShape(QFrame::NoFrame);
 
@@ -531,21 +458,7 @@ QWidget* OrganizerPanel::createOrganizerTab() {
     layout->setSpacing(ui::kSpacingDefault);
 
     layout->addWidget(createTargetDirectoryGroup());
-    layout->addWidget(createCategoryMappingGroup());
-
-    // Hidden options (managed via Settings dialog)
-    m_collision_strategy = new QComboBox(this);
-    m_collision_strategy->addItems({tr("Rename"), tr("Skip"), tr("Overwrite")});
-    m_collision_strategy->setAccessibleName(QStringLiteral("Collision Strategy"));
-    m_collision_strategy->setVisible(false);
-
-
-    m_create_subdirs_checkbox = new QCheckBox(tr("Create Subdirectories"), this);
-    m_create_subdirs_checkbox->setAccessibleName(QStringLiteral("Create Subdirectories"));
-    m_create_subdirs_checkbox->setAccessibleDescription(
-        QStringLiteral("Create category subdirectories"));
-    m_create_subdirs_checkbox->setChecked(true);
-    m_create_subdirs_checkbox->setVisible(false);
+    layout->addWidget(createCategoryMappingGroup(), 1);
 
     // Progress bar
     m_progress_bar = new QProgressBar(this);
@@ -556,37 +469,26 @@ QWidget* OrganizerPanel::createOrganizerTab() {
     m_progress_bar->setAccessibleName(QStringLiteral("Organization Progress"));
     layout->addWidget(m_progress_bar);
 
-    QPushButton* settings_btn = nullptr;
-    createOrganizerControls(layout, settings_btn);
+    createOrganizerControls(layout);
+    createOrganizerOptions();
 
-    connectOrganizerTabSignals(settings_btn);
+    connectOrganizerTabSignals();
 
     scroll_area->setWidget(tab);
     return scroll_area;
 }
 
-void OrganizerPanel::connectOrganizerTabSignals(QPushButton* settings_btn) {
-    connect(m_target_path, &QLineEdit::textChanged, this, &OrganizerPanel::onTargetPathChanged);
-    connect(m_organizer_target_combo,
-            &QComboBox::currentIndexChanged,
+void OrganizerPanel::connectOrganizerTabSignals() {
+    connect(m_organizer_location,
+            &LocationPicker::locationChanged,
             this,
-            &OrganizerPanel::onOrganizerTargetChanged);
-    connect(m_target_refresh_button,
-            &QPushButton::clicked,
+            &OrganizerPanel::onOrganizerLocationChanged);
+    connect(m_organizer_location,
+            &LocationPicker::locationBrowsed,
             this,
-            &OrganizerPanel::refreshMountedFileSystemTargets);
-    connect(
-        m_target_scan_button, &QPushButton::clicked, this, &OrganizerPanel::scanFileSystemTargets);
-    connect(m_target_manual_button,
-            &QPushButton::clicked,
-            this,
-            &OrganizerPanel::addManualFileSystemTarget,
-            Qt::QueuedConnection);
-    connect(m_browse_button,
-            &QPushButton::clicked,
-            this,
-            &OrganizerPanel::onBrowseClicked,
-            Qt::QueuedConnection);
+            [this](const QString& folder) {
+                logMessage(QString("Target directory selected: %1").arg(folder));
+            });
     connect(m_preview_button,
             &QPushButton::clicked,
             this,
@@ -602,11 +504,6 @@ void OrganizerPanel::connectOrganizerTabSignals(QPushButton* settings_btn) {
             this,
             &OrganizerPanel::onCancelClicked,
             Qt::QueuedConnection);
-    connect(settings_btn,
-            &QPushButton::clicked,
-            this,
-            &OrganizerPanel::onSettingsClicked,
-            Qt::QueuedConnection);
     connect(
         m_add_category_button, &QPushButton::clicked, this, &OrganizerPanel::onAddCategoryClicked);
     connect(m_remove_category_button,
@@ -621,15 +518,14 @@ void OrganizerPanel::connectOrganizerTabSignals(QPushButton* settings_btn) {
             Qt::QueuedConnection);
 }
 
-void OrganizerPanel::createOrganizerControls(QVBoxLayout* layout, QPushButton*& settings_btn) {
+void OrganizerPanel::createOrganizerControls(QVBoxLayout* layout) {
     Q_ASSERT(layout);
+    Q_ASSERT(m_add_category_button);
+    // One action row: the category edits at the left, the page's run buttons at the right.
     auto* row = new QHBoxLayout();
-
-    settings_btn = new QPushButton(tr("Settings"), this);
-    settings_btn->setAccessibleName(QStringLiteral("Organizer Settings"));
-    settings_btn->setToolTip(QStringLiteral("Configure collision strategy and preview mode"));
-    settings_btn->setStyleSheet(ui::kSecondaryButtonStyle);
-    row->addWidget(settings_btn);
+    row->addWidget(m_add_category_button);
+    row->addWidget(m_remove_category_button);
+    row->addWidget(m_reset_categories_button);
     row->addStretch();
 
     m_preview_button = new QPushButton(tr("Preview"), this);
@@ -661,6 +557,49 @@ void OrganizerPanel::createOrganizerControls(QVBoxLayout* layout, QPushButton*& 
     layout->addLayout(row);
 }
 
+void OrganizerPanel::createOrganizerOptions() {
+    Q_ASSERT(m_organizer_page);
+    // The two settings the Settings dialog held, in the page's Log footer row (owner,
+    // 2026-11-20). Neither was ever saved; each run reads them as they stand.
+    auto* collision = new QWidget(this);
+    auto* collision_row = new QHBoxLayout(collision);
+    collision_row->setContentsMargins(
+        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
+    collision_row->setSpacing(ui::kSpacingSmall);
+    auto* collision_label = new QLabel(tr("If a name exists:"), collision);
+    m_collision_strategy = new QComboBox(collision);
+    m_collision_strategy->addItems({tr("Rename"), tr("Skip"), tr("Overwrite")});
+    // Named by the words its label shows, so a voice user can say them (WCAG 2.5.3).
+    m_collision_strategy->setAccessibleName(tr("If a name exists"));
+    m_collision_strategy->setAccessibleDescription(tr("Collision strategy"));
+    collision_label->setBuddy(m_collision_strategy);
+    collision_row->addWidget(collision_label);
+    collision_row->addWidget(m_collision_strategy);
+    collision_row->addWidget(new InfoButton(
+        tr("What to do with a file when its category folder already has a file of that name: "
+           "rename the one being moved, skip it, or overwrite the one there"),
+        collision));
+
+    auto* subfolders = new QWidget(this);
+    auto* subfolders_row = new QHBoxLayout(subfolders);
+    subfolders_row->setContentsMargins(
+        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
+    subfolders_row->setSpacing(ui::kSpacingSmall);
+    m_create_subdirs_checkbox = new QCheckBox(tr("Create category subfolders"), subfolders);
+    m_create_subdirs_checkbox->setAccessibleName(tr("Create category subfolders"));
+    m_create_subdirs_checkbox->setAccessibleDescription(
+        QStringLiteral("Create category subdirectories"));
+    m_create_subdirs_checkbox->setChecked(true);
+    subfolders_row->addWidget(m_create_subdirs_checkbox);
+    subfolders_row->addWidget(new InfoButton(
+        tr("Create each category's folder in the target folder when it does not exist yet"),
+        subfolders));
+
+    PanelChrome* chrome = PanelChrome::of(m_organizer_page);
+    chrome->addFooterWidget(collision, FooterRole::Option);
+    chrome->addFooterWidget(subfolders, FooterRole::Option);
+}
+
 // ============================================================================
 // Duplicate Finder -- Group Builders
 // ============================================================================
@@ -668,13 +607,15 @@ void OrganizerPanel::createOrganizerControls(QVBoxLayout* layout, QPushButton*& 
 QGroupBox* OrganizerPanel::createScanDirectoriesGroup() {
     auto* group = new QGroupBox(tr("Scan Directories"), this);
     auto* group_layout = new QVBoxLayout(group);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
 
-    auto* target_row = new QHBoxLayout();
-    m_dedup_target_combo = new QComboBox(this);
-    m_dedup_target_combo->setAccessibleName(tr("Duplicate finder file-system target"));
-    m_dedup_target_combo->setToolTip(tr("Choose a mounted volume or supported raw/image target"));
-    target_row->addWidget(m_dedup_target_combo, 1);
-    group_layout->addLayout(target_row);
+    m_dedup_location =
+        createLocationPicker(tr("Duplicate finder file-system target"),
+                             tr("Choose a mounted volume or supported raw/image target"));
+    m_dedup_location->setBrowseCaption(tr("Select Directory to Scan"));
+    group_layout->addWidget(m_dedup_location);
 
     m_dedup_directory_list = new QListWidget(this);
     m_dedup_directory_list->setMinimumHeight(sak::kListAreaMinH);
@@ -702,13 +643,8 @@ QGroupBox* OrganizerPanel::createScanDirectoriesGroup() {
     btn_row->addStretch();
     group_layout->addLayout(btn_row);
 
-    // Later filled with a mounted device/volume label; shown verbatim for the same reason.
-    m_dedup_summary_label = plainTextLabel(tr("No directories added"), this);
-    m_dedup_summary_label->setStyleSheet(
-        ui::paddedStatusTextStyle(ui::kColorTextMuted, ui::kFontSizeNote));
-    m_dedup_summary_label->setAccessibleDescription(QStringLiteral("Scan Directories Summary"));
-    group_layout->addWidget(m_dedup_summary_label);
-
+    // What the list adds up to is the Duplicate Finder page's status in the main window's status
+    // bar (updateDedupDirectorySummary), not a label under it.
     return group;
 }
 
@@ -753,6 +689,7 @@ void OrganizerPanel::createDedupControls(QVBoxLayout* layout, QPushButton*& sett
 QWidget* OrganizerPanel::createDuplicateFinderTab() {
     auto* tab = new QWidget(this);
     auto* scroll_area = new QScrollArea(this);
+    m_dedup_page = scroll_area;
     scroll_area->setWidgetResizable(true);
     scroll_area->setFrameShape(QFrame::NoFrame);
     auto* layout = new QVBoxLayout(tab);
@@ -785,12 +722,7 @@ QWidget* OrganizerPanel::createDuplicateFinderTab() {
     m_dedup_thread_count->setValue(0);
     m_dedup_thread_count->setVisible(false);
 
-    // Last scan results
-    m_dedup_results_label = new QLabel(this);
-    m_dedup_results_label->setWordWrap(true);
-    m_dedup_results_label->setVisible(false);
-    m_dedup_results_label->setAccessibleDescription(QStringLiteral("Last Scan Results Summary"));
-    layout->addWidget(m_dedup_results_label);
+    // The last scan's results are a secondary of the page's status (onDedupResultsReady).
 
     // Progress bar
     m_dedup_progress_bar = new QProgressBar(this);
@@ -816,8 +748,8 @@ void OrganizerPanel::connectDuplicateFinderTabSignals(QPushButton* settings_btn)
             this,
             &OrganizerPanel::onDedupAddDirectoryClicked,
             Qt::QueuedConnection);
-    connect(m_dedup_target_combo,
-            &QComboBox::currentIndexChanged,
+    connect(m_dedup_location,
+            &LocationPicker::targetChanged,
             this,
             &OrganizerPanel::onDedupTargetChanged);
     connect(m_dedup_remove_button,
@@ -870,41 +802,34 @@ void OrganizerPanel::setupDefaultCategories() {
     }
 }
 
-void OrganizerPanel::onTargetPathChanged(const QString&) {
-    updateDirectorySummary();
-}
-
-void OrganizerPanel::onOrganizerTargetChanged(int) {
-    const auto target = currentOrganizerTarget();
-    if ((m_target_path == nullptr) || target.root_path.isEmpty()) {
-        return;
-    }
-    m_browse_button->setEnabled(target.local_file_system && !m_operation_running);
-    // A Windows folder reads as Windows writes it, as Browse already puts it
-    // ("C:/Users/Username", review 2, N19).
-    m_target_path->setText(target.local_file_system ? QDir::toNativeSeparators(target.root_path)
-                                                    : QStringLiteral("/"));
+void OrganizerPanel::onOrganizerLocationChanged() {
+    // The picker shows a chosen local target as Windows writes it (review 2, N19) and keeps
+    // Browse for folders on this PC.
     updateDirectorySummary();
 }
 
 void OrganizerPanel::updateDirectorySummary() {
-    Q_ASSERT(m_target_path);
-    Q_ASSERT(m_dir_summary_label);
-    const QString path = m_target_path->text().trimmed();
+    Q_ASSERT(m_organizer_location);
+    Q_ASSERT(m_organizer_page);
+    // Target blockers embed paths and device/volume names read off the medium; the status bar
+    // draws its text as it is, never as markup.
+    PanelChrome* chrome = PanelChrome::of(m_organizer_page);
+    const QString path = m_organizer_location->workingPath().trimmed();
     const auto target = currentOrganizerTarget();
     if (path.isEmpty()) {
-        m_dir_summary_label->setText(tr("No directory selected"));
+        // Nothing chosen is nothing to report; the path's placeholder asks for one.
+        chrome->setPrimary(QString());
         return;
     }
 
     if (!target.root_path.isEmpty() && !target.can_organize) {
-        m_dir_summary_label->setText(target.blockers.join(QStringLiteral("; ")));
+        chrome->setPrimary(target.blockers.join(QStringLiteral("; ")));
         return;
     }
 
     const QDir dir(path);
     if (!dir.exists()) {
-        m_dir_summary_label->setText(tr("Directory does not exist"));
+        chrome->setPrimary(tr("Directory does not exist"));
         return;
     }
 
@@ -918,25 +843,10 @@ void OrganizerPanel::updateDirectorySummary() {
 
     const int subdir_count =
         static_cast<int>(dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot).size());
-    m_dir_summary_label->setText(
-        tr("%1 (%2) | %3")
-            .arg(countOf(entries.size(), tr("file"), tr("files")),
-                 size_str,
-                 countOf(subdir_count, tr("subdirectory"), tr("subdirectories"))));
-}
-
-void OrganizerPanel::onBrowseClicked() {
-    Q_ASSERT(m_target_path);
-    const QString dir = QFileDialog::getExistingDirectory(this,
-                                                          tr("Select Directory to Organize"),
-                                                          m_target_path->text(),
-                                                          QFileDialog::ShowDirsOnly |
-                                                              QFileDialog::DontResolveSymlinks);
-
-    if (!dir.isEmpty()) {
-        m_target_path->setText(QDir::toNativeSeparators(dir));
-        logMessage(QString("Target directory selected: %1").arg(dir));
-    }
+    chrome->setPrimary(tr("%1 (%2) | %3")
+                           .arg(countOf(entries.size(), tr("file"), tr("files")),
+                                size_str,
+                                countOf(subdir_count, tr("subdirectory"), tr("subdirectories"))));
 }
 
 void OrganizerPanel::onPreviewClicked() {
@@ -952,7 +862,7 @@ bool OrganizerPanel::validateOrganizerTarget() {
         return false;
     }
 
-    if (m_target_path->text().isEmpty()) {
+    if (m_organizer_location->workingPath().isEmpty()) {
         sak::logWarning("Organization: no target directory selected");
         sak::showWarningLogged(this,
                                tr("Validation Error"),
@@ -960,10 +870,10 @@ bool OrganizerPanel::validateOrganizerTarget() {
         return false;
     }
 
-    const QDir target_dir(m_target_path->text());
+    const QDir target_dir(m_organizer_location->workingPath());
     if (!target_dir.exists()) {
         sak::logWarning("Organization: target directory does not exist: {}",
-                        m_target_path->text().toStdString());
+                        m_organizer_location->workingPath().toStdString());
         sak::showWarningLogged(this,
                                tr("Validation Error"),
                                tr("Target directory does not exist."));
@@ -975,14 +885,14 @@ bool OrganizerPanel::validateOrganizerTarget() {
 bool OrganizerPanel::confirmOrganizerExecution(const QDir& target_dir) {
     const int file_count =
         static_cast<int>(target_dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot).size());
-    auto result = sak::showQuestionLogged(
+    const auto result = sak::showQuestionLogged(
         this,
         tr("Confirm Organization"),
         tr("This will move up to %1 files in:\n%2\n\n"
            "Collision strategy: %3\n\n"
            "This operation cannot be automatically undone. Continue?")
             .arg(file_count)
-            .arg(m_target_path->text(), m_collision_strategy->currentText()),
+            .arg(m_organizer_location->workingPath(), m_collision_strategy->currentText()),
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No);
     return result == QMessageBox::Yes;
@@ -990,7 +900,7 @@ bool OrganizerPanel::confirmOrganizerExecution(const QDir& target_dir) {
 
 OrganizerWorker::Config OrganizerPanel::buildOrganizerConfig() const {
     OrganizerWorker::Config config;
-    config.target_directory = m_target_path->text();
+    config.target_directory = m_organizer_location->workingPath();
     config.category_mapping = getCategoryMapping();
     config.preview_mode = m_preview_run;
     config.create_subdirectories = m_create_subdirs_checkbox->isChecked();
@@ -1060,12 +970,12 @@ void OrganizerPanel::onExecuteClicked() {
 }
 
 void OrganizerPanel::runOrganizer(bool preview) {
-    Q_ASSERT(m_target_path);
+    Q_ASSERT(m_organizer_location);
     if (!validateOrganizerTarget()) {
         return;
     }
 
-    const QDir target_dir(m_target_path->text());
+    const QDir target_dir(m_organizer_location->workingPath());
     if (!preview && !confirmOrganizerExecution(target_dir)) {
         return;
     }
@@ -1093,12 +1003,12 @@ void OrganizerPanel::onAddCategoryClicked() {
 }
 
 void OrganizerPanel::onResetCategoriesClicked() {
-    auto result = sak::showQuestionLogged(this,
-                                          tr("Reset Categories"),
-                                          tr("Reset all categories to their default values?\n"
-                                             "Any custom categories will be lost."),
-                                          QMessageBox::Yes | QMessageBox::No,
-                                          QMessageBox::No);
+    const auto result = sak::showQuestionLogged(this,
+                                                tr("Reset Categories"),
+                                                tr("Reset all categories to their default values?\n"
+                                                   "Any custom categories will be lost."),
+                                                QMessageBox::Yes | QMessageBox::No,
+                                                QMessageBox::No);
     if (result == QMessageBox::Yes) {
         setupDefaultCategories();
         logMessage(tr("Category mappings reset to defaults"));
@@ -1107,7 +1017,7 @@ void OrganizerPanel::onResetCategoriesClicked() {
 
 void OrganizerPanel::onRemoveCategoryClicked() {
     Q_ASSERT(m_category_table);
-    auto selected = m_category_table->selectedItems();
+    const auto selected = m_category_table->selectedItems();
     if (selected.isEmpty()) {
         sak::showInformationLogged(this,
                                    tr("No Selection"),
@@ -1213,8 +1123,8 @@ QMap<QString, QStringList> OrganizerPanel::getCategoryMapping() const {
     QMap<QString, QStringList> mapping;
 
     for (int row = 0; row < m_category_table->rowCount(); ++row) {
-        auto* category_item = m_category_table->item(row, 0);
-        auto* extensions_item = m_category_table->item(row, 1);
+        const auto* category_item = m_category_table->item(row, 0);
+        const auto* extensions_item = m_category_table->item(row, 1);
 
         if ((category_item == nullptr) || (extensions_item == nullptr)) {
             continue;
@@ -1238,18 +1148,12 @@ QMap<QString, QStringList> OrganizerPanel::getCategoryMapping() const {
 }
 
 void OrganizerPanel::setOperationRunning(bool running) {
-    Q_ASSERT(m_target_path);
-    Q_ASSERT(m_browse_button);
-    m_operation_running = running;
-    const auto organizer_target = currentOrganizerTarget();
+    Q_ASSERT(m_organizer_location);
 
-    // Organizer controls
-    m_organizer_target_combo->setEnabled(!running);
-    m_target_refresh_button->setEnabled(!running);
-    m_target_scan_button->setEnabled(!running);
-    m_target_manual_button->setEnabled(!running);
-    m_target_path->setEnabled(!running);
-    m_browse_button->setEnabled(!running && organizer_target.local_file_system);
+    // Organizer controls. The picker itself keeps Browse off for a target not on this PC.
+    m_organizer_location->setEnabled(!running);
+    m_collision_strategy->setEnabled(!running);
+    m_create_subdirs_checkbox->setEnabled(!running);
     m_category_table->setEnabled(!running);
     m_add_category_button->setEnabled(!running);
     m_remove_category_button->setEnabled(!running);
@@ -1275,7 +1179,7 @@ void OrganizerPanel::logMessage(const QString& message) {
 }
 
 bool OrganizerPanel::validateCategoryMapping() const {
-    auto mapping = getCategoryMapping();
+    const auto mapping = getCategoryMapping();
     if (mapping.isEmpty()) {
         sak::logWarning("No valid category mappings defined in organizer");
         sak::showWarningLogged(
@@ -1326,59 +1230,27 @@ void OrganizerPanel::showScrollableResultsDialog(const QString& title, const QSt
     dialog.exec();
 }
 
-void OrganizerPanel::onSettingsClicked() {
-    Q_ASSERT(m_collision_strategy);
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("File Organizer Settings"));
-    dialog.setMinimumWidth(sak::kDialogWidthSmall);
-
-    auto* layout = new QFormLayout(&dialog);
-
-    auto* collision_combo = new QComboBox(&dialog);
-    collision_combo->addItems({tr("Rename"), tr("Skip"), tr("Overwrite")});
-    collision_combo->setCurrentIndex(m_collision_strategy->currentIndex());
-    layout->addRow(
-        InfoButton::createInfoLabel(
-            tr("Collision Strategy:"),
-            tr("How to handle files when a file with the same name already exists in the "
-               "destination folder"),
-            &dialog),
-        collision_combo);
-
-
-    auto* subdir_check = new QCheckBox(tr("Create Subdirectories"), &dialog);
-    subdir_check->setChecked(m_create_subdirs_checkbox->isChecked());
-    auto* subdir_row = new QHBoxLayout();
-    subdir_row->addWidget(subdir_check);
-    subdir_row->addWidget(new InfoButton(
-        tr("Create category subdirectories automatically if they don't exist"), &dialog));
-    subdir_row->addStretch();
-    layout->addRow(subdir_row);
-
-    addDialogButtonRow(layout, &dialog, tr("OK"), tr("Cancel"));
-
-    if (dialog.exec() == QDialog::Accepted) {
-        m_collision_strategy->setCurrentIndex(collision_combo->currentIndex());
-        m_create_subdirs_checkbox->setChecked(subdir_check->isChecked());
-    }
-}
-
 // ============================================================================
 // Duplicate Finder -- logic
 // ============================================================================
 
 void OrganizerPanel::updateDedupDirectorySummary() {
     Q_ASSERT(m_dedup_directory_list);
-    Q_ASSERT(m_dedup_summary_label);
+    Q_ASSERT(m_dedup_page);
+    // A mounted device/volume label is drawn as it is, never as markup.
+    PanelChrome* chrome = PanelChrome::of(m_dedup_page);
     const int count = m_dedup_directory_list->count();
+    // Any count still being read describes an older list.
+    ++m_dedup_summary_generation;
     if (count == 0) {
-        m_dedup_summary_label->setText(tr("No directories added"));
+        // An empty list is nothing to report; Add Directory beside it is the next step.
+        chrome->setPrimary(QString());
         return;
     }
 
     const auto target = currentDedupTarget();
     if (!target.root_path.isEmpty() && !target.local_file_system) {
-        m_dedup_summary_label->setText(
+        chrome->setPrimary(
             tr("%1 virtual directories on %2 - %3")
                 .arg(count)
                 .arg(target.label, FileManagementFileSystemBridge::capabilitySummary(target)));
@@ -1390,19 +1262,15 @@ void OrganizerPanel::updateDedupDirectorySummary() {
     for (int i = 0; i < count; ++i) {
         paths.append(m_dedup_directory_list->item(i)->text());
     }
-    const DedupScanTotals totals = scanDedupTotals(paths, m_dedup_recursive->isChecked());
-    const QString size_str = formatDedupBytes(totals.bytes);
-    // A truncated walk under-counts, so present files and size as a lower bound
-    // rather than a wrong exact figure.
-    m_dedup_summary_label->setText(totals.truncated
-                                       ? tr("%1 | at least %2 (%3+) to scan")
-                                             .arg(countOf(count, tr("folder"), tr("folders")),
-                                                  countOf(totals.files, tr("file"), tr("files")),
-                                                  size_str)
-                                       : tr("%1 | %2 (%3) to scan")
-                                             .arg(countOf(count, tr("folder"), tr("folders")),
-                                                  countOf(totals.files, tr("file"), tr("files")),
-                                                  size_str));
+    // The walk reads up to 20,000 files' entries, seconds on a share or a slow disk: it runs on a
+    // worker thread and the line says so meanwhile (L15). A newer list replaces an older count.
+    chrome->setPrimary(
+        tr("%1 | counting the files to scan...").arg(countOf(count, tr("folder"), tr("folders"))));
+    const bool recursive = m_dedup_recursive->isChecked();
+    const int generation = m_dedup_summary_generation;
+    m_dedup_summary_watcher.setFuture(QtConcurrent::run([paths, recursive, count, generation] {
+        return qMakePair(generation, dedupTotalsText(count, scanDedupTotals(paths, recursive)));
+    }));
 }
 
 void OrganizerPanel::onDedupAddDirectoryClicked() {
@@ -1435,7 +1303,7 @@ void OrganizerPanel::onDedupAddDirectoryClicked() {
 
     const QString dir = QFileDialog::getExistingDirectory(this,
                                                           tr("Select Directory to Scan"),
-                                                          QString(),
+                                                          m_dedup_location->workingPath(),
                                                           QFileDialog::ShowDirsOnly |
                                                               QFileDialog::DontResolveSymlinks);
 
@@ -1457,7 +1325,7 @@ void OrganizerPanel::onDedupAddDirectoryClicked() {
 
 void OrganizerPanel::onDedupRemoveDirectoryClicked() {
     Q_ASSERT(m_dedup_directory_list);
-    auto selected = m_dedup_directory_list->selectedItems();
+    const auto selected = m_dedup_directory_list->selectedItems();
     if (selected.isEmpty()) {
         sak::showInformationLogged(this,
                                    tr("No Selection"),
@@ -1465,7 +1333,7 @@ void OrganizerPanel::onDedupRemoveDirectoryClicked() {
         return;
     }
 
-    for (auto* item : selected) {
+    for (const auto* item : selected) {
         delete item;
     }
     updateDedupDirectorySummary();
@@ -1473,20 +1341,19 @@ void OrganizerPanel::onDedupRemoveDirectoryClicked() {
 
 void OrganizerPanel::onDedupClearAllClicked() {
     Q_ASSERT(m_dedup_directory_list);
-    Q_ASSERT(m_dedup_results_label);
     if (m_dedup_directory_list->count() == 0) {
         return;
     }
 
-    auto result = sak::showQuestionLogged(this,
-                                          tr("Clear All"),
-                                          tr("Remove all directories from the scan list?"),
-                                          QMessageBox::Yes | QMessageBox::No,
-                                          QMessageBox::No);
+    const auto result = sak::showQuestionLogged(this,
+                                                tr("Clear All"),
+                                                tr("Remove all directories from the scan list?"),
+                                                QMessageBox::Yes | QMessageBox::No,
+                                                QMessageBox::No);
     if (result == QMessageBox::Yes) {
         m_dedup_directory_list->clear();
         updateDedupDirectorySummary();
-        m_dedup_results_label->setVisible(false);
+        showDedupResults(QString());
         logMessage(tr("Scan directory list cleared"));
     }
 }
@@ -1535,7 +1402,7 @@ void OrganizerPanel::onDedupScanClicked() {
     setDedupRunning(true);
     m_dedup_progress_bar->setValue(0);
     m_dedup_progress_bar->setVisible(true);
-    m_dedup_results_label->setVisible(false);
+    showDedupResults(QString());
     Q_EMIT statusMessage(tr("Starting duplicate scan..."), 0);
     m_dedup_worker->start();
 
@@ -1560,10 +1427,12 @@ void OrganizerPanel::onDedupSettingsClicked() {
     dialog.setMinimumWidth(sak::kDialogWidthSmall);
 
     auto* layout = new QFormLayout(&dialog);
-    const DedupSettingsDefaults defaults{.min_size_kb = m_dedup_min_size->value(),
-                                         .recursive = m_dedup_recursive->isChecked(),
-                                         .parallel_hashing = m_dedup_parallel_hashing->isChecked(),
-                                         .thread_count = m_dedup_thread_count->value()};
+    const DedupSettingsDefaults defaults{
+        .min_size_kb = m_dedup_min_size->value(),
+        .recursive = m_dedup_recursive->isChecked(),
+        .parallel_hashing = m_dedup_parallel_hashing->isChecked(),
+        .thread_count = m_dedup_thread_count->value(),
+    };
     const auto widgets = addDedupSettingsRows(layout, &dialog, defaults);
     addDialogButtonRow(layout, &dialog, tr("OK"), tr("Cancel"));
 
@@ -1576,10 +1445,11 @@ void OrganizerPanel::onDedupSettingsClicked() {
     }
 }
 
-void OrganizerPanel::onDedupTargetChanged(int) {
-    if (m_dedup_directory_list != nullptr) {
-        m_dedup_directory_list->clear();
+void OrganizerPanel::onDedupTargetChanged() {
+    if (m_dedup_directory_list == nullptr) {
+        return;  // No folder list yet: nothing to clear, and the summary is drawn from it.
     }
+    m_dedup_directory_list->clear();
     updateDedupDirectorySummary();
 }
 
@@ -1643,16 +1513,9 @@ void OrganizerPanel::onDedupResultsReady(const QString& summary,
         tr("Found %1, %2 wasted space")
             .arg(countOf(duplicate_count, tr("duplicate file"), tr("duplicate files")), size_str);
 
-    // Show persistent results label
-    if (duplicate_count > 0) {
-        m_dedup_results_label->setStyleSheet(
-            ui::resultBadgeStyle(ui::kColorBgWarningPanel, ui::kColorWarning));
-    } else {
-        m_dedup_results_label->setStyleSheet(
-            ui::resultBadgeStyle(ui::kColorBgInfoPanel, ui::kColorSuccess));
-    }
-    m_dedup_results_label->setText(results_text);
-    m_dedup_results_label->setVisible(true);
+    // The results stay in the page's status until the next scan or Clear All, in the colours its
+    // results badge had: duplicates found are a warning, none a success.
+    showDedupResults(results_text, duplicate_count > 0 ? StatusTone::Warning : StatusTone::Success);
 
     Q_EMIT statusMessage(results_text, sak::kTimerHealthPollMs);
     logMessage(results_text);
@@ -1660,12 +1523,17 @@ void OrganizerPanel::onDedupResultsReady(const QString& summary,
     showScrollableResultsDialog(tr("Duplicate Scan Results"), summary);
 }
 
+void OrganizerPanel::showDedupResults(const QString& text, StatusTone tone) {
+    Q_ASSERT(m_dedup_page);
+    PanelChrome::of(m_dedup_page)->setSecondary(QStringLiteral("results"), text, {}, tone);
+}
+
 void OrganizerPanel::setDedupRunning(bool running) {
     Q_ASSERT(m_dedup_directory_list);
     Q_ASSERT(m_dedup_add_button);
     m_dedup_running = running;
 
-    m_dedup_target_combo->setEnabled(!running);
+    m_dedup_location->setEnabled(!running);
     m_dedup_directory_list->setEnabled(!running);
     m_dedup_add_button->setEnabled(!running);
     m_dedup_remove_button->setEnabled(!running);

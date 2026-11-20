@@ -15,13 +15,20 @@
 #include "sak/logger.h"
 #include "sak/mbox_parser.h"
 #include "sak/pst_parser.h"
+#include "sak/thread_custody.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QMetaObject>
+#include <QPointer>
 #include <QtConcurrent>
 
+#include <algorithm>
 #include <climits>
+#include <optional>
 
 namespace {
 bool writeReportFile(const QString& path, const QByteArray& content, const char* label) {
@@ -93,6 +100,36 @@ QString cleanupPartialReport(const QString& html_path,
 QString itemsCount(qint64 count) {
     return sak::countOf(count, QStringLiteral("item"), QStringLiteral("items"));
 }
+
+/// What a teardown hands to custody with a task still running: everything a task reaches.
+struct EmailEngines {
+    std::shared_ptr<PstParser> pst;
+    std::shared_ptr<MboxParser> mbox;
+    std::shared_ptr<EmailSearchWorker> search;
+    std::shared_ptr<EmailExportWorker> exporter;
+    std::shared_ptr<EmailProfileManager> profiles;
+};
+
+/// One MBOX attachment read on a pool thread: its bytes (none when it could not be read) and name.
+struct MboxAttachmentRead {
+    std::optional<QByteArray> data;
+    QString filename;
+};
+
+MboxAttachmentRead readMboxAttachment(MboxParser* mbox, int msg_idx, int attachment_index) {
+    MboxAttachmentRead read;
+    auto result = mbox->readAttachmentData(sak::MboxMessageIndex{msg_idx},
+                                           sak::MboxAttachmentIndex{attachment_index});
+    if (!result) {
+        return read;
+    }
+    read.data = *result;
+    auto detail = mbox->readMessageDetail(msg_idx);
+    if (detail && attachment_index >= 0 && attachment_index < detail->attachments.size()) {
+        read.filename = detail->attachments.at(attachment_index).long_filename;
+    }
+    return read;
+}
 }  // namespace
 
 // ============================================================================
@@ -101,11 +138,11 @@ QString itemsCount(qint64 count) {
 
 EmailInspectorController::EmailInspectorController(QObject* parent)
     : QObject(parent)
-    , m_pst_parser(std::make_unique<PstParser>(this))
-    , m_mbox_parser(std::make_unique<MboxParser>(this))
-    , m_search_worker(std::make_unique<EmailSearchWorker>(this))
-    , m_export_worker(std::make_unique<EmailExportWorker>(this))
-    , m_profile_manager(std::make_unique<EmailProfileManager>(this))
+    , m_pst_parser(std::make_shared<PstParser>())
+    , m_mbox_parser(std::make_shared<MboxParser>())
+    , m_search_worker(std::make_shared<EmailSearchWorker>())
+    , m_export_worker(std::make_shared<EmailExportWorker>())
+    , m_profile_manager(std::make_shared<EmailProfileManager>())
     , m_report_generator(std::make_unique<EmailReportGenerator>(this)) {
     connectPstSignals();
     connectMboxSignals();
@@ -115,7 +152,25 @@ EmailInspectorController::EmailInspectorController(QObject* parent)
 }
 
 EmailInspectorController::~EmailInspectorController() {
-    cancelOperation();
+    // Not joined: every parser and worker is told to stop, and a task still returning keeps
+    // them, in custody, until it has, instead of holding the GUI thread.
+    cancelEngines();
+    if (!hasRunningTasks()) {
+        return;
+    }
+    const auto engines = std::make_shared<EmailEngines>(EmailEngines{
+        .pst = m_pst_parser,
+        .mbox = m_mbox_parser,
+        .search = m_search_worker,
+        .exporter = m_export_worker,
+        .profiles = m_profile_manager,
+    });
+    for (const QFuture<void>& task : std::as_const(m_tasks)) {
+        if (!task.isFinished()) {
+            sak::ThreadCustody::retainFuture(
+                task, engines, QStringLiteral("Email Inspector task running at teardown"));
+        }
+    }
 }
 
 // ============================================================================
@@ -154,7 +209,8 @@ bool EmailInspectorController::isBusyWithBackgroundOp() const {
 // ============================================================================
 
 void EmailInspectorController::openFile(const QString& file_path) {
-    if (m_state != State::Idle) {
+    // A task still returning from a Cancel reads the parser that this would reopen.
+    if (!isQuiescent()) {
         Q_EMIT errorOccurred(QStringLiteral("Cannot open file: another operation in progress"));
         return;
     }
@@ -172,7 +228,10 @@ void EmailInspectorController::openFile(const QString& file_path) {
         m_file_type = is_ost ? FileType::Ost : FileType::Pst;
         sak::logInfo("Opening {} file: {}", is_ost ? "OST" : "PST", file_path.toStdString());
         Q_EMIT logOutput(QStringLiteral("Opening %1...").arg(fi.fileName()));
-        m_pst_parser->open(file_path);
+        // Reading a store's structure takes seconds to a minute on a large or remote one: it runs
+        // on a worker thread, so the panel paints and offers Stop meanwhile, and the parser's
+        // signals arrive queued. The state stays Opening until the folder tree is in (L15).
+        runTracked([pst = m_pst_parser.get(), file_path] { pst->open(file_path); });
     } else if (suffix == QStringLiteral("mbox") ||
                (suffix.isEmpty() && MboxParser::looksLikeMailbox(file_path))) {
         // Thunderbird's mailboxes have no extension, so those are recognised by their contents.
@@ -190,12 +249,19 @@ void EmailInspectorController::openFile(const QString& file_path) {
 }
 
 void EmailInspectorController::closeFile() {
-    // Cancel and await any in-flight background task BEFORE tearing down the parser
-    // it may still be reading through: close() otherwise races a QtConcurrent pool
-    // thread still inside the parser (use-after-close). This mirrors the destructor
-    // and the state guards that keep only one operation live at a time. (B7-15)
+    // Cancel any in-flight background task BEFORE tearing down the parser it may still be
+    // reading through: close() otherwise races a QtConcurrent pool thread still inside the
+    // parser (use-after-close). (B7-15) Not waited for here: while a task is still returning,
+    // the close happens when the last one has.
     cancelOperation();
+    if (hasRunningTasks()) {
+        m_close_pending = true;
+        return;
+    }
+    closeParsers();
+}
 
+void EmailInspectorController::closeParsers() {
     if (m_file_type == FileType::Pst || m_file_type == FileType::Ost) {
         m_pst_parser->close();
     } else if (m_file_type == FileType::Mbox) {
@@ -315,30 +381,155 @@ void EmailInspectorController::loadAttachmentContent(uint64_t message_node_id,
         m_pst_parser->loadAttachmentContent(message_node_id, attachment_index);
     } else if (m_file_type == FileType::Mbox) {
         const int msg_idx = static_cast<int>(message_node_id);
-        runTracked([this, msg_idx, attachment_index]() {
-            auto result = m_mbox_parser->readAttachmentData(
-                sak::MboxMessageIndex{msg_idx}, sak::MboxAttachmentIndex{attachment_index});
-            if (result) {
-                auto detail = m_mbox_parser->readMessageDetail(msg_idx);
-                QString filename;
-                if (detail && attachment_index < detail->attachments.size()) {
-                    filename = detail->attachments[attachment_index].long_filename;
-                }
-                Q_EMIT attachmentContentReady(
-                    static_cast<uint64_t>(msg_idx), attachment_index, *result, filename);
-            } else {
-                const QString message = QStringLiteral("Failed to extract attachment");
-                Q_EMIT attachmentContentFailed(static_cast<uint64_t>(msg_idx),
-                                               attachment_index,
-                                               message);
-                Q_EMIT errorOccurred(message);
-            }
+        // The task reaches the parser, never the controller: its answer is posted to the
+        // application thread and given only to a controller that still exists.
+        const QPointer<EmailInspectorController> self(this);
+        MboxParser* mbox = m_mbox_parser.get();
+        runTracked([self, mbox, msg_idx, attachment_index] {
+            const MboxAttachmentRead read = readMboxAttachment(mbox, msg_idx, attachment_index);
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, msg_idx, attachment_index, read] {
+                    if (self.isNull()) {
+                        return;
+                    }
+                    const auto id = static_cast<uint64_t>(msg_idx);
+                    if (read.data) {
+                        Q_EMIT self->attachmentContentReady(
+                            id, attachment_index, *read.data, read.filename);
+                        return;
+                    }
+                    const QString message = QStringLiteral("Failed to extract attachment");
+                    Q_EMIT self->attachmentContentFailed(id, attachment_index, message);
+                    Q_EMIT self->errorOccurred(message);
+                },
+                Qt::QueuedConnection);
         });
     } else {
         const QString message = QStringLiteral("Cannot load attachment: no file is open");
         Q_EMIT attachmentContentFailed(message_node_id, attachment_index, message);
         Q_EMIT errorOccurred(message);
     }
+}
+
+// ============================================================================
+// Background folder reads (Calendar, Contacts)
+// ============================================================================
+
+namespace {
+
+/// The node ids whose records @p request asks for, in folder order, up to its limit.
+QVector<uint64_t> recordsToRead(const EmailFolderReadRequest& request,
+                                const QVector<EmailFolderReadPage>& pages) {
+    QVector<uint64_t> wanted;
+    for (const EmailFolderReadPage& page : pages) {
+        for (const sak::PstItemSummary& item : page.items) {
+            if (!request.detail_types.contains(item.item_type)) {
+                continue;
+            }
+            if (request.max_details > 0 && wanted.size() >= request.max_details) {
+                return wanted;
+            }
+            wanted.append(item.node_id);
+        }
+    }
+    return wanted;
+}
+
+/// The whole read, on a pool thread: the same page and record reads the panel's navigation
+/// makes, one after another.
+EmailFolderReadResult readFolderPagesAndDetails(PstParser* pst,
+                                                const EmailFolderReadRequest& request,
+                                                const std::atomic_bool& stop,
+                                                const std::function<void(int, int)>& progress) {
+    EmailFolderReadResult result;
+    for (const uint64_t folder_id : request.folder_ids) {
+        if (stop.load()) {
+            result.stopped = true;
+            return result;
+        }
+        auto page = pst->readFolderPage(folder_id, 0, request.per_folder_limit);
+        if (!page) {
+            result.error = PstParser::folderItemsError(page.error());
+            return result;
+        }
+        result.pages.append({
+            .folder_id = folder_id,
+            .items = std::move(page->items),
+            .total = page->total,
+        });
+    }
+    const QVector<uint64_t> wanted = recordsToRead(request, result.pages);
+    const int total = static_cast<int>(wanted.size());
+    for (int index = 0; index < total; ++index) {
+        if (stop.load()) {
+            result.stopped = true;
+            return result;
+        }
+        progress(index, total);
+        auto detail = pst->readItemDetail(wanted.at(index));
+        if (detail) {
+            result.details.insert(wanted.at(index), std::move(*detail));
+        }
+    }
+    return result;
+}
+
+}  // namespace
+
+void EmailInspectorController::readFoldersWithDetails(const EmailFolderReadRequest& request) {
+    EmailFolderReadResult refused;
+    if (m_state != State::Idle) {
+        refused.error = QStringLiteral("Cannot read the folders: operation in progress");
+    } else if (!isFileOpen() || (m_file_type != FileType::Pst && m_file_type != FileType::Ost)) {
+        refused.error = QStringLiteral("Cannot read the folders: no PST or OST file is open");
+    }
+    if (!refused.error.isEmpty()) {
+        Q_EMIT foldersRead(refused);
+        return;
+    }
+    setState(State::ReadingFolders);
+    m_folder_read_stop = std::make_shared<std::atomic_bool>(false);
+    // The task reaches the parser and its stop flag, never the controller: progress and the
+    // answer are posted to the application thread and given only to a controller that exists.
+    const QPointer<EmailInspectorController> self(this);
+    PstParser* pst = m_pst_parser.get();
+    runTracked([self, pst, request, stop = m_folder_read_stop] {
+        const auto progress = [self](int done, int total) {
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, done, total] {
+                    if (!self.isNull()) {
+                        Q_EMIT self->foldersReadProgress(done, total);
+                    }
+                },
+                Qt::QueuedConnection);
+        };
+        const EmailFolderReadResult result =
+            readFolderPagesAndDetails(pst, request, *stop, progress);
+        QMetaObject::invokeMethod(
+            QCoreApplication::instance(),
+            [self, result] {
+                if (!self.isNull()) {
+                    self->finishFolderRead(result);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void EmailInspectorController::stopFolderRead() {
+    if (m_folder_read_stop) {
+        m_folder_read_stop->store(true);
+    }
+}
+
+void EmailInspectorController::finishFolderRead(const EmailFolderReadResult& result) {
+    m_folder_read_stop.reset();
+    if (m_state == State::ReadingFolders) {
+        setState(State::Idle);
+    }
+    Q_EMIT foldersRead(result);
 }
 
 // ============================================================================
@@ -362,11 +553,12 @@ void EmailInspectorController::startSearch(const sak::EmailSearchCriteria& crite
 
     Q_EMIT logOutput(QStringLiteral("Searching for \"%1\"...").arg(criteria.query_text));
 
+    EmailSearchWorker* search = m_search_worker.get();
     if (m_file_type == FileType::Pst || m_file_type == FileType::Ost) {
-        runTracked([this, criteria]() { m_search_worker->search(m_pst_parser.get(), criteria); });
+        runTracked([search, pst = m_pst_parser.get(), criteria] { search->search(pst, criteria); });
     } else if (m_file_type == FileType::Mbox) {
         runTracked(
-            [this, criteria]() { m_search_worker->searchMbox(m_mbox_parser.get(), criteria); });
+            [search, mbox = m_mbox_parser.get(), criteria] { search->searchMbox(mbox, criteria); });
     }
 }
 
@@ -389,11 +581,14 @@ void EmailInspectorController::exportItems(const sak::EmailExportConfig& config)
     setState(State::Exporting);
     Q_EMIT logOutput(QStringLiteral("Starting export to %1...").arg(config.output_path));
 
+    EmailExportWorker* exporter = m_export_worker.get();
     if (m_file_type == FileType::Pst || m_file_type == FileType::Ost) {
-        runTracked([this, config]() { m_export_worker->exportItems(m_pst_parser.get(), config); });
-    } else if (m_file_type == FileType::Mbox) {
         runTracked(
-            [this, config]() { m_export_worker->exportMboxItems(m_mbox_parser.get(), config); });
+            [exporter, pst = m_pst_parser.get(), config] { exporter->exportItems(pst, config); });
+    } else if (m_file_type == FileType::Mbox) {
+        runTracked([exporter, mbox = m_mbox_parser.get(), config] {
+            exporter->exportMboxItems(mbox, config);
+        });
     }
 }
 
@@ -413,7 +608,7 @@ void EmailInspectorController::discoverProfiles() {
     setState(State::DiscoveringProfiles);
     Q_EMIT logOutput(QStringLiteral("Discovering email client profiles..."));
 
-    runTracked([this]() { m_profile_manager->discoverProfiles(); });
+    runTracked([profiles = m_profile_manager.get()] { profiles->discoverProfiles(); });
 }
 
 void EmailInspectorController::backupProfiles(const QVector<int>& profile_indices,
@@ -426,8 +621,8 @@ void EmailInspectorController::backupProfiles(const QVector<int>& profile_indice
     setState(State::BackingUp);
     Q_EMIT logOutput(QStringLiteral("Backing up profiles to %1...").arg(backup_path));
 
-    runTracked([this, profile_indices, backup_path]() {
-        m_profile_manager->backupProfiles(profile_indices, backup_path);
+    runTracked([profiles = m_profile_manager.get(), profile_indices, backup_path] {
+        profiles->backupProfiles(profile_indices, backup_path);
     });
 }
 
@@ -440,7 +635,9 @@ void EmailInspectorController::restoreProfiles(const QString& manifest_path) {
     setState(State::Restoring);
     Q_EMIT logOutput(QStringLiteral("Restoring profiles from %1...").arg(manifest_path));
 
-    runTracked([this, manifest_path]() { m_profile_manager->restoreProfiles(manifest_path); });
+    runTracked([profiles = m_profile_manager.get(), manifest_path] {
+        profiles->restoreProfiles(manifest_path);
+    });
 }
 
 // ============================================================================
@@ -511,32 +708,83 @@ void EmailInspectorController::generateReport(const QString& output_path,
 // ============================================================================
 
 void EmailInspectorController::runTracked(std::function<void()> task) {
-    // Retain the future so cancelOperation() can wait for it: a bare, discarded
-    // QtConcurrent::run would let the pool thread outlive the controller and
-    // dereference freed parser/worker members.
-    m_tasks.addFuture(QtConcurrent::run(std::move(task)));
+    // Kept so Cancel, Close and teardown know what still runs. A task reaches the parsers and
+    // workers through raw pointers, never `this`, so teardown can hand them to custody with it.
+    m_tasks.removeIf([](const QFuture<void>& done) { return done.isFinished(); });
+    const QFuture<void> future = QtConcurrent::run(std::move(task));
+    m_tasks.append(future);
+    // Each watcher is a member, so it ends with the controller at the latest; once its task has
+    // finished it is erased after its own signal returns (a watcher must outlive its emission).
+    QFutureWatcher<void>& watcher = m_task_watchers.emplace_back();
+    const auto entry = std::prev(m_task_watchers.end());
+    connect(&watcher, &QFutureWatcherBase::finished, this, [this, entry] {
+        QMetaObject::invokeMethod(
+            this, [this, entry] { m_task_watchers.erase(entry); }, Qt::QueuedConnection);
+        onTrackedTaskFinished();
+    });
+    watcher.setFuture(future);
 }
 
-void EmailInspectorController::cancelOperation() {
-    // Stopping while a mailbox is still being counted abandons the open: it has no message list
-    // to show, and leaving it half-open would leave the panel believing nothing is loaded.
-    const bool abandon_mbox_open = (m_state == State::Opening && m_file_type == FileType::Mbox);
+bool EmailInspectorController::hasRunningTasks() const {
+    return std::ranges::any_of(m_tasks,
+                               [](const QFuture<void>& task) { return !task.isFinished(); });
+}
+
+bool EmailInspectorController::isQuiescent() const {
+    return m_state == State::Idle && !hasRunningTasks();
+}
+
+void EmailInspectorController::onTrackedTaskFinished() {
+    if (hasRunningTasks()) {
+        return;
+    }
+    m_tasks.clear();
+    if (m_cancelling) {
+        finishCancel();
+    }
+    if (m_close_pending) {
+        m_close_pending = false;
+        closeParsers();
+    }
+}
+
+void EmailInspectorController::cancelEngines() {
+    stopFolderRead();
     m_pst_parser->cancel();
     m_mbox_parser->cancel();
     m_search_worker->cancel();
     m_export_worker->cancel();
     m_profile_manager->cancel();
-    // Block until every in-flight task observes the cancel flags and returns, so
-    // no background thread is still inside the parsers/workers when they (and this
-    // controller) are destroyed.
-    // SAK-ALLOW-BLOCKING: every parser and worker was cancelled on the lines above and
-    // polls that flag, so the tasks return on their own; abandoning the wait would leave
-    // them running inside objects about to be freed.
-    m_tasks.waitForFinished();
-    m_tasks.clearFutures();
-    if (abandon_mbox_open) {
-        m_mbox_parser->close();
+}
+
+void EmailInspectorController::cancelOperation() {
+    // Stopping while a mailbox is still being counted abandons the open: it has no message list
+    // to show, and leaving it half-open would leave the panel believing nothing is loaded.
+    if (m_state == State::Opening && m_file_type != FileType::None) {
+        m_abandon_open = true;
+    }
+    cancelEngines();
+    if (hasRunningTasks()) {
+        // Not waited for: every task polls the flags set above. Until the last one returns the
+        // state stays as it is, so new work is refused, and onTrackedTaskFinished settles it.
+        m_cancelling = true;
+        return;
+    }
+    finishCancel();
+}
+
+void EmailInspectorController::finishCancel() {
+    m_cancelling = false;
+    if (m_abandon_open) {
+        m_abandon_open = false;
+        if (m_file_type == FileType::Mbox) {
+            m_mbox_parser->close();
+        } else {
+            m_pst_parser->close();
+        }
         m_file_type = FileType::None;
+        m_cached_file_info = {};
+        m_cached_folder_tree.clear();
     }
     m_folder_request_pending = false;
     m_detail_request_pending = false;
@@ -547,20 +795,40 @@ void EmailInspectorController::cancelOperation() {
 // Signal Connections
 // ============================================================================
 
-void EmailInspectorController::connectPstSignals() {
-    connect(m_pst_parser.get(), &PstParser::fileOpened, this, [this](sak::PstFileInfo info) {
-        m_cached_file_info = info;
-        Q_EMIT fileOpened(info);
-        Q_EMIT logOutput(
-            QStringLiteral("Opened: %1 (%2 items)").arg(info.display_name).arg(info.total_items));
-    });
+bool EmailInspectorController::pstOpenStillWanted() const {
+    // Stopped while opening: the open's results may still be queued, and the store is closed (or
+    // is closed when the open returns), so they are dropped (L15).
+    return m_state == State::Opening && !m_abandon_open;
+}
 
-    connect(
-        m_pst_parser.get(), &PstParser::folderTreeLoaded, this, [this](sak::PstFolderTree tree) {
-            m_cached_folder_tree = tree;
-            Q_EMIT folderTreeLoaded(tree);
-            setState(State::Idle);
-        });
+void EmailInspectorController::onPstFileOpened(const sak::PstFileInfo& info) {
+    if (!pstOpenStillWanted()) {
+        return;
+    }
+    m_cached_file_info = info;
+    Q_EMIT fileOpened(info);
+    Q_EMIT logOutput(
+        QStringLiteral("Opened: %1 (%2 items)").arg(info.display_name).arg(info.total_items));
+}
+
+void EmailInspectorController::onPstFolderTreeLoaded(const sak::PstFolderTree& tree) {
+    if (!pstOpenStillWanted()) {
+        return;
+    }
+    m_cached_folder_tree = tree;
+    Q_EMIT folderTreeLoaded(tree);
+    setState(State::Idle);
+}
+
+void EmailInspectorController::connectPstSignals() {
+    connect(m_pst_parser.get(),
+            &PstParser::fileOpened,
+            this,
+            &EmailInspectorController::onPstFileOpened);
+    connect(m_pst_parser.get(),
+            &PstParser::folderTreeLoaded,
+            this,
+            &EmailInspectorController::onPstFolderTreeLoaded);
 
     connect(m_pst_parser.get(),
             &PstParser::folderItemsLoaded,

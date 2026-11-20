@@ -6,12 +6,16 @@
 
 #include "sak/wifi_manager_panel.h"
 
+#include "sak/app_paths.h"
+#include "sak/checkable_header_view.h"
 #include "sak/detachable_log_window.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/panel_chrome.h"
 #include "sak/process_runner.h"
 #include "sak/style_constants.h"
+#include "sak/thread_custody.h"
 #include "sak/view_empty_state.h"
 #include "sak/widget_helpers.h"
 #include "sak/wifi_profile_scanner.h"
@@ -23,7 +27,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QFileDialog>
@@ -42,14 +45,11 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QMimeData>
-#include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPdfWriter>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QScrollArea>
 #include <QSizePolicy>
 #include <QSplitter>
@@ -67,109 +67,6 @@
 
 #include <algorithm>
 #include <utility>
-
-// -----------------------------------------------------------------------------
-// CheckHeaderView  --  column 0 renders a tri-state "select all" checkbox
-// -----------------------------------------------------------------------------
-namespace {
-constexpr int kHeaderCheckRadiusPx = sak::ui::kCssRadiusSmallPx;
-constexpr int kHeaderCheckTickPenWidth = sak::ui::kCssBorderWidthAccentPx;
-constexpr int kHeaderCheckTickX0 = 3;
-constexpr int kHeaderCheckTickY0 = 8;
-constexpr int kHeaderCheckTickX1 = 6;
-constexpr int kHeaderCheckTickY1 = 11;
-constexpr int kHeaderCheckTickX2 = 13;
-constexpr int kHeaderCheckTickY2 = 4;
-constexpr int kHeaderCheckDashX0 = 4;
-constexpr int kHeaderCheckDashY = 8;
-constexpr int kHeaderCheckDashX1 = 12;
-
-class CheckHeaderView : public QHeaderView {
-    Q_OBJECT
-public:
-    explicit CheckHeaderView(QWidget* parent = nullptr)
-        : QHeaderView(Qt::Horizontal, parent), m_state(Qt::Unchecked) {
-        setSectionsClickable(true);
-    }
-
-    void setTriState(Qt::CheckState state) {
-        if (m_state == state) {
-            return;
-        }
-        m_state = state;
-        viewport()->update();
-    }
-
-Q_SIGNALS:
-    void checkToggled(bool all_checked);
-
-protected:
-    void paintSection(QPainter* painter, const QRect& rect, int logical_index) const override {
-        Q_ASSERT(painter);
-        Q_ASSERT(logical_index >= 0);
-        // Paint default section background first
-        painter->save();
-        QHeaderView::paintSection(painter, rect, logical_index);
-        painter->restore();
-        if (logical_index != 0) {
-            return;
-        }
-
-        // Draw a custom checkbox that matches the table indicator stylesheet tokens.
-        constexpr int kSide = sak::ui::kUiIconSmall;
-        const int cx = rect.x() + ((rect.width() - kSide) / 2);
-        const int cy = rect.y() + ((rect.height() - kSide) / 2);
-        const QRect cb_rect(cx, cy, kSide, kSide);
-
-        painter->save();
-        painter->setRenderHint(QPainter::Antialiasing);
-
-        if (m_state == Qt::Unchecked) {
-            painter->setBrush(sak::ui::themedColor(sak::ui::kColorBgSurface));
-            painter->setPen(QPen(sak::ui::themedColor(sak::ui::kColorBorderMuted),
-                                 sak::ui::kCssBorderWidthDefaultPx));
-            painter->drawRoundedRect(cb_rect, kHeaderCheckRadiusPx, kHeaderCheckRadiusPx);
-        } else {
-            // Checked or PartiallyChecked  --  blue fill
-            painter->setBrush(QColor(QString::fromLatin1(sak::ui::kColorPrimary)));
-            painter->setPen(QPen(QColor(QString::fromLatin1(sak::ui::kColorPrimaryDark)), 1));
-            painter->drawRoundedRect(cb_rect, kHeaderCheckRadiusPx, kHeaderCheckRadiusPx);
-            painter->setPen(QPen(
-                Qt::white, kHeaderCheckTickPenWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter->setBrush(Qt::NoBrush);
-            if (m_state == Qt::Checked) {
-                // White tick mark
-                QPainterPath tick;
-                tick.moveTo(cx + kHeaderCheckTickX0, cy + kHeaderCheckTickY0);
-                tick.lineTo(cx + kHeaderCheckTickX1, cy + kHeaderCheckTickY1);
-                tick.lineTo(cx + kHeaderCheckTickX2, cy + kHeaderCheckTickY2);
-                painter->drawPath(tick);
-            } else {
-                // White horizontal dash for partial
-                painter->drawLine(cx + kHeaderCheckDashX0,
-                                  cy + kHeaderCheckDashY,
-                                  cx + kHeaderCheckDashX1,
-                                  cy + kHeaderCheckDashY);
-            }
-        }
-        painter->restore();
-    }
-
-    void mousePressEvent(QMouseEvent* event) override {
-        if (logicalIndexAt(event->pos()) == 0) {
-            const bool next = (m_state != Qt::Checked);
-            m_state = next ? Qt::Checked : Qt::Unchecked;
-            viewport()->update();
-            Q_EMIT checkToggled(next);
-        } else {
-            QHeaderView::mousePressEvent(event);
-        }
-    }
-
-private:
-    Qt::CheckState m_state;
-};
-}  // anonymous namespace
 
 namespace sak {
 
@@ -192,7 +89,6 @@ QString qrSubdirName(const QString& raw_name) {
 }
 
 constexpr int kWifiPasswordIconSize = ui::kUiIconSmall;
-constexpr int kWifiSelectColumnWidth = kSelectColumnW;
 constexpr int kQrBrowseButtonWidth = kSnapButtonW;
 constexpr int kBatchQrDialogMinWidth = 400;
 constexpr int kQrMultiDialogWidth = kDialogWidthMedium;
@@ -205,7 +101,6 @@ constexpr int kPasswordRevealIconSize = ui::kUiIconCompact;
 constexpr int kFormSplitterStretch = 2;
 constexpr int kTableSplitterStretch = 3;
 constexpr int kCenteringDivisor = 2;
-constexpr int kSearchButtonSpacingExtraPx = 2;
 constexpr int kQrHeaderFontPointSize = 14;
 constexpr int kPdfExportResolutionDpi = 150;
 constexpr int kQrLargeDisplaySize = 360;
@@ -233,16 +128,15 @@ WifiManagerPanel::WifiManagerPanel(QWidget* parent) : QWidget(parent) {
 }
 
 WifiManagerPanel::~WifiManagerPanel() {
-    // Cooperatively cancel then bounded-join the in-flight "add to Windows profiles" install so the
-    // netsh mutation does not run detached past teardown. installWlanProfiles checks the flag
-    // between profiles, so teardown blocks for at most ONE in-flight netsh call (its own process
-    // timeout), not one per selected network. The panel (and this atomic) outlive the wait.
-    m_wlanInstallCancel.store(true);
-    if (m_wlanInstallFuture.isRunning()) {
-        // SAK-ALLOW-BLOCKING: installWlanProfiles checks the flag set above between profiles
-        // and each netsh call has its own process timeout, so this blocks for at most one
-        // in-flight call. Abandoning it would let a netsh mutation run detached past teardown.
-        m_wlanInstallFuture.waitForFinished();
+    // Not joined: the in-flight "add to Windows profiles" install stops before its next profile,
+    // and a netsh call already running (each has its own process timeout) finishes in custody,
+    // with the flag the task reads, instead of holding the GUI thread.
+    m_wlan_install_cancel->store(true);
+    if (!m_wlanInstallFuture.isFinished()) {
+        sak::ThreadCustody::retainFuture(QFuture<void>(m_wlanInstallFuture),
+                                         m_wlan_install_cancel,
+                                         QStringLiteral("Wi-Fi profile install running at Wi-Fi "
+                                                        "Manager teardown"));
     }
 }
 
@@ -301,10 +195,11 @@ void WifiManagerPanel::setupUi() {
     setTabOrder(m_delete_selected_btn, m_add_to_windows_btn);
     setTabOrder(m_add_to_windows_btn, m_save_table_btn);
     setTabOrder(m_save_table_btn, m_load_table_btn);
-    setTabOrder(m_load_table_btn, m_generate_qr_btn);
-    setTabOrder(m_generate_qr_btn, m_export_script_btn);
+    // In the footer row's order: the tools, then Generate QR Code at its right end.
+    setTabOrder(m_load_table_btn, m_export_script_btn);
     setTabOrder(m_export_script_btn, m_export_macos_btn);
     setTabOrder(m_export_macos_btn, m_scan_networks_btn);
+    setTabOrder(m_scan_networks_btn, m_generate_qr_btn);
 }
 
 void WifiManagerPanel::setupNetworkIdentityFields(QFormLayout* layout) {
@@ -389,10 +284,9 @@ void WifiManagerPanel::setupFormGroup() {
     m_form_group = new QGroupBox("Network Details", this);
     auto* layout = new QFormLayout(m_form_group);
     layout->setSpacing(sak::ui::kSpacingMedium);
-    layout->setContentsMargins(sak::ui::kSpacingDefault,
-                               sak::ui::kSpacingLarge + kSearchButtonSpacingExtraPx,
-                               sak::ui::kSpacingDefault,
-                               sak::ui::kSpacingDefault);
+    // The theme pads a group box (UI standard section 2).
+    layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     setupNetworkIdentityFields(layout);
     setupNetworkPasswordField(layout);
     setupNetworkOptionsFields(layout);
@@ -442,20 +336,13 @@ void WifiManagerPanel::setupNetworkTable(QVBoxLayout* layout) {
     Q_ASSERT(layout);
     m_network_table = new QTableWidget(0, kColCount, m_table_group);
     m_network_table->setAccessibleName(QStringLiteral("Saved Wi-Fi Networks Table"));
-    auto* check_header = new CheckHeaderView(m_table_group);
-    m_network_table->setHorizontalHeader(check_header);
+    // The Select column's header is the tri-state Select all box (the app's one, shared).
+    CheckableHeaderView::install(m_network_table);
     m_network_table->setHorizontalHeaderLabels(
         {"", "Location", "SSID", "Password", "Security", "Hidden"});
-    m_network_table->horizontalHeader()->setStretchLastSection(false);
-    m_network_table->horizontalHeader()->setSectionResizeMode(kColSelect, QHeaderView::Fixed);
-    m_network_table->horizontalHeader()->setSectionResizeMode(kColLocation, QHeaderView::Stretch);
-    m_network_table->horizontalHeader()->setSectionResizeMode(kColSsid, QHeaderView::Stretch);
-    m_network_table->horizontalHeader()->setSectionResizeMode(kColPassword, QHeaderView::Stretch);
-    m_network_table->horizontalHeader()->setSectionResizeMode(kColSecurity,
-                                                              QHeaderView::ResizeToContents);
-    m_network_table->horizontalHeader()->setSectionResizeMode(kColHidden,
-                                                              QHeaderView::ResizeToContents);
-    m_network_table->setColumnWidth(kColSelect, kWifiSelectColumnWidth);
+    // Every column as wide as what it holds and the user's to resize; the last fills the row and
+    // SSID takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_network_table->horizontalHeader(), kColSsid);
     m_network_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_network_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_network_table->setAlternatingRowColors(true);
@@ -505,8 +392,6 @@ void WifiManagerPanel::setupTableActionButtons(QVBoxLayout* layout) {
 }
 
 void WifiManagerPanel::setupActionButtons() {
-    auto* bar = new QHBoxLayout();
-
     m_generate_qr_btn = new QPushButton("Generate QR Code", this);
     m_generate_qr_btn->setAccessibleName(QStringLiteral("Generate QR Code"));
     m_generate_qr_btn->setStyleSheet(sak::ui::kPrimaryButtonStyle);
@@ -530,19 +415,13 @@ void WifiManagerPanel::setupActionButtons() {
         "network");
     m_scan_networks_btn->setToolTip("Scan Windows known Wi-Fi profiles and add them to the table");
 
-    bar->addWidget(m_generate_qr_btn);
-    bar->addWidget(m_export_script_btn);
-    bar->addWidget(m_export_macos_btn);
-    bar->addStretch();
-    bar->addWidget(m_scan_networks_btn);
-
-    auto* bar_widget = new QWidget(this);
-    bar_widget->setLayout(bar);
-    if (auto* vbox = qobject_cast<QVBoxLayout*>(layout())) {
-        vbox->addWidget(bar_widget);
-    } else {
-        sak::logError("Wi-Fi panel: parent layout is not a QVBoxLayout");
-    }
+    // In the Log footer row of the page that holds the panel (owner, 2026-11-19): a row of their
+    // own at the panel's foot sat over that row as a second footer.
+    PanelChrome* chrome = PanelChrome::of(this);
+    chrome->addFooterWidget(m_export_script_btn, FooterRole::Action);
+    chrome->addFooterWidget(m_export_macos_btn, FooterRole::Action);
+    chrome->addFooterWidget(m_scan_networks_btn, FooterRole::Action);
+    chrome->addFooterWidget(m_generate_qr_btn, FooterRole::Primary);
 }
 
 void WifiManagerPanel::connectOutputButtons() {
@@ -613,25 +492,6 @@ void WifiManagerPanel::connectSignals() {
             &WifiManagerPanel::onSelectionChanged);
     connect(
         m_network_table, &QTableWidget::itemChanged, this, &WifiManagerPanel::onTableItemChanged);
-
-    // Wire the CheckHeaderView "select all" checkbox
-    auto* check_hdr = qobject_cast<CheckHeaderView*>(m_network_table->horizontalHeader());
-    if (check_hdr != nullptr) {
-        connect(
-            check_hdr, &CheckHeaderView::checkToggled, this, &WifiManagerPanel::setAllCheckStates);
-    }
-}
-
-void WifiManagerPanel::setAllCheckStates(bool all_checked) {
-    m_network_table->blockSignals(true);
-    for (int row_index = 0; row_index < m_network_table->rowCount(); ++row_index) {
-        auto* item = m_network_table->item(row_index, kColSelect);
-        if (item != nullptr) {
-            item->setCheckState(all_checked ? Qt::Checked : Qt::Unchecked);
-        }
-    }
-    m_network_table->blockSignals(false);
-    onSelectionChanged();
 }
 
 // -----------------------------------------------------------------------------
@@ -807,9 +667,11 @@ QWidget* WifiManagerPanel::buildQrFormatPage(const QString& payload,
     opt_layout->addWidget(ctl.chkJpg);
     opt_layout->addWidget(ctl.chkBmp);
     opt_layout->addSpacing(sak::ui::kSpacingDefault);
-    ctl.headerToggle = new LogToggleSwitch(tr("Location header"), opt_widget);
-    ctl.headerToggle->setChecked(true);
-    opt_layout->addWidget(ctl.headerToggle);
+    // A check box, as the formats beside it: the Log switch is the only slider switch (owner,
+    // 2026-11-19).
+    ctl.header_toggle = new QCheckBox(tr("Location header"), opt_widget);
+    ctl.header_toggle->setChecked(true);
+    opt_layout->addWidget(ctl.header_toggle);
     opt_layout->addStretch();
 
     top_row->addWidget(ctl.previewLabel);
@@ -819,7 +681,7 @@ QWidget* WifiManagerPanel::buildQrFormatPage(const QString& payload,
     auto* btn_row = new QHBoxLayout;
     ctl.btnCancel0 = new QPushButton(tr("Cancel"));
     ctl.btnCancel0->setStyleSheet(sak::ui::kSecondaryButtonStyle);
-    ctl.btnNext = new QPushButton(tr("Next >"));
+    ctl.btnNext = new QPushButton(tr("Next"));
     ctl.btnNext->setDefault(true);
     ctl.btnNext->setStyleSheet(sak::ui::kPrimaryButtonStyle);
     // Cancel last, as in every other dialog here and in Windows (review 3, X10).
@@ -853,7 +715,7 @@ QWidget* WifiManagerPanel::buildQrOutputPage(QrWizardControls& ctl) {
     layout->addWidget(ctl.subLabel);
     layout->addStretch();
     auto* btn_row = new QHBoxLayout;
-    ctl.btnBack = new QPushButton("< Back");
+    ctl.btnBack = new QPushButton(tr("Back"));
     ctl.btnBack->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     ctl.btnCancel1 = new QPushButton("Cancel");
     ctl.btnCancel1->setStyleSheet(sak::ui::kSecondaryButtonStyle);
@@ -873,8 +735,8 @@ void WifiManagerPanel::connectSingleQrWizard(QDialog* dlg,
                                              QStackedWidget* stack,
                                              QrWizardControls ctl,
                                              const QrExportContent& content) {
-    QObject::connect(ctl.headerToggle,
-                     &LogToggleSwitch::toggled,
+    QObject::connect(ctl.header_toggle,
+                     &QCheckBox::toggled,
                      [ctl, payload = content.payload, location = content.location](bool on) {
                          const QImage updated = renderQrWithHeader(payload, location, on)
                                                     .scaled(sak::kQrImageSize,
@@ -970,7 +832,7 @@ void WifiManagerPanel::executeSingleQrExport(QDialog* dlg,
         sak::showWarningLogged(dlg, "Error", "Could not create output folder:\n" + out_dir);
         return;
     }
-    const bool show_header = ctl.headerToggle->isChecked();
+    const bool show_header = ctl.header_toggle->isChecked();
     const QImage final_img = renderQrWithHeader(content.payload, content.location, show_header);
     QStringList saved;
     saveCheckedFormats(dlg, ctl, final_img, content, saved);
@@ -1094,7 +956,7 @@ struct BatchQrDialogUi {
     QCheckBox* chk_pdf{nullptr};
     QCheckBox* chk_jpg{nullptr};
     QCheckBox* chk_bmp{nullptr};
-    LogToggleSwitch* header_toggle{nullptr};
+    QCheckBox* header_toggle{nullptr};
     QLineEdit* dir_edit{nullptr};
     QLabel* sub_label{nullptr};
     QPushButton* btn_browse{nullptr};
@@ -1129,7 +991,7 @@ BatchQrDialogUi buildBatchQrDialogUi(QDialog* dlg, int network_count) {
     }
 
     layout->addSpacing(sak::ui::kSpacingMedium);
-    ui.header_toggle = new LogToggleSwitch(QObject::tr("Location header"), dlg);
+    ui.header_toggle = new QCheckBox(QObject::tr("Location header"), dlg);
     ui.header_toggle->setChecked(true);
     layout->addWidget(ui.header_toggle);
     layout->addSpacing(sak::ui::kSpacingMedium);
@@ -1228,7 +1090,7 @@ MultiNetworkQrDialogUi buildMultiNetworkQrDialogUi(QDialog* dlg, int network_cou
 
     auto* nav_bar = new QHBoxLayout();
     ui.prev_btn = new QPushButton(QObject::tr("< Prev"), dlg);
-    ui.next_btn = new QPushButton(QObject::tr("Next >"), dlg);
+    ui.next_btn = new QPushButton(QObject::tr("Next"), dlg);
     ui.close_btn = new QPushButton("Close", dlg);
     ui.prev_btn->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     ui.next_btn->setStyleSheet(sak::ui::kSecondaryButtonStyle);
@@ -1511,39 +1373,14 @@ void WifiManagerPanel::onSaveTableClicked() {
 }
 
 void WifiManagerPanel::saveCheckedRowsToJson(const QString& path, const QList<int>& checked_rows) {
-    QJsonArray arr;
-    for (const int row_index : checked_rows) {
-        const WifiConfig cfg = configFromRow(row_index);
-        QJsonObject obj;
-        obj["location"] = cfg.location;
-        obj["ssid"] = cfg.ssid;
-        obj["password"] = cfg.password;
-        obj["security"] = cfg.security;
-        obj["hidden"] = cfg.hidden;
-        arr.append(obj);
-    }
-    const QJsonDocument doc(arr);
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) {
-        sak::logWarning(("Could not open file for writing: " + path).toStdString());
-        sak::showWarningLogged(this, "Save Error", "Could not open file for writing:\n" + path);
-        return;
-    }
-    const QByteArray json_bytes = doc.toJson();
-    const qint64 written = f.write(json_bytes);
-    // Fail closed: a short write or failed atomic commit must leave the original file untouched
-    // and must NOT report the checked networks as saved.
-    const bool committed = (written == json_bytes.size()) && f.commit();
-    if (!jsonWriteSucceeded(written, json_bytes.size(), committed)) {
-        f.cancelWriting();
-        sak::logWarning("Incomplete write to checked network file: {}", path.toStdString());
-        sak::showWarningLogged(this,
-                               "Save Error",
-                               "Failed to write the network table (file left unchanged):\n" + path);
+    // Fail closed: a short write or failed publish leaves the original file untouched and the
+    // checked networks are NOT reported as saved (an unpublished file is discarded).
+    if (const auto written = writeNetworksJson(path, checked_rows); !written) {
+        sak::showWarningLogged(this, "Save Error", written.error());
         return;
     }
     Q_EMIT statusMessage(QString("Saved %1 to %2")
-                             .arg(countOf(arr.size(),
+                             .arg(countOf(checked_rows.size(),
                                           QStringLiteral("checked network"),
                                           QStringLiteral("checked networks")),
                                   path),
@@ -1753,20 +1590,6 @@ void WifiManagerPanel::onScanNetworksClicked() {
 }
 
 
-void WifiManagerPanel::updateHeaderTriState(int total, int checked) {
-    auto* check_hdr = qobject_cast<CheckHeaderView*>(m_network_table->horizontalHeader());
-    if (check_hdr == nullptr) {
-        return;
-    }
-    if (total == 0 || checked == 0) {
-        check_hdr->setTriState(Qt::Unchecked);
-    } else if (checked == total) {
-        check_hdr->setTriState(Qt::Checked);
-    } else {
-        check_hdr->setTriState(Qt::PartiallyChecked);
-    }
-}
-
 void WifiManagerPanel::updateSaveAndInstallButtons(int total, int checked) {
     if (total == 0) {
         m_save_table_btn->setEnabled(false);
@@ -1795,7 +1618,6 @@ void WifiManagerPanel::onSelectionChanged() {
         }
     }
 
-    updateHeaderTriState(total, checked);
     updateSaveAndInstallButtons(total, checked);
     m_delete_selected_btn->setEnabled(!m_network_table->selectionModel()->selectedRows().isEmpty());
 
@@ -1831,7 +1653,7 @@ void WifiManagerPanel::onTableItemChanged(QTableWidgetItem* item) {
     }
 }
 
-// onSelectAllClicked and onSelectNoneClicked removed  --  replaced by CheckHeaderView
+// onSelectAllClicked and onSelectNoneClicked removed  --  replaced by the header's Select all box
 
 void WifiManagerPanel::onAddToWindowsClicked() {
     Q_ASSERT(m_network_table);
@@ -1876,9 +1698,9 @@ QList<WifiManagerPanel::WifiConfig> WifiManagerPanel::configsFromRows(
 
 void WifiManagerPanel::startAddToWindowsProfiles(const QList<WifiConfig>& configs) {
     // Refuse a second concurrent install: m_wlanInstallFuture holds a SINGLE future, and both tasks
-    // would capture &m_wlanInstallCancel -- overwriting it would leave the older task tracked by
-    // nothing, so the destructor could not join it and it could deref the destroyed atomic. One
-    // install at a time (the button is also disabled during a run; this guards a re-entrant path).
+    // would read the one cancel flag -- overwriting the future would leave the older task tracked
+    // by nothing, so the destructor could not hand it to custody. One install at a time (the
+    // button is also disabled during a run; this guards a re-entrant path).
     if (m_wlanInstallFuture.isRunning()) {
         Q_EMIT statusMessage("A Wi-Fi profile install is already in progress.", 0);
         return;
@@ -1912,11 +1734,12 @@ void WifiManagerPanel::startAddToWindowsProfiles(const QList<WifiConfig>& config
         }
     });
 
-    m_wlanInstallCancel.store(false);
-    const std::atomic<bool>* cancel = &m_wlanInstallCancel;
+    m_wlan_install_cancel->store(false);
+    const std::atomic<bool>* cancel = m_wlan_install_cancel.get();
     m_wlanInstallFuture = QtConcurrent::run(
         [configs, cancel]() { return WifiManagerPanel::installWlanProfiles(configs, cancel); });
     watcher->setFuture(m_wlanInstallFuture);
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) parented; deleteLater on finish
 }
 
 // static
@@ -2352,9 +2175,23 @@ void WifiManagerPanel::highlightSearchMatches() {
 void WifiManagerPanel::saveTableToJson(const QString& path) {
     Q_ASSERT(m_network_table);
     Q_ASSERT(!path.isEmpty());
-    QJsonArray arr;
+    QList<int> rows;
     for (int i = 0; i < m_network_table->rowCount(); ++i) {
-        const WifiConfig cfg = configFromRow(i);
+        rows.append(i);
+    }
+    if (const auto written = writeNetworksJson(path, rows); !written) {
+        sak::showWarningLogged(this, "Save Error", written.error());
+        return;
+    }
+    Q_EMIT statusMessage(QString("Saved %1 to %2").arg(networksCount(rows.size()), path),
+                         sak::kTimerStatusDefaultMs);
+}
+
+std::expected<void, QString> WifiManagerPanel::writeNetworksJson(const QString& path,
+                                                                 const QList<int>& rows) const {
+    QJsonArray arr;
+    for (const int row_index : rows) {
+        const WifiConfig cfg = configFromRow(row_index);
         QJsonObject obj;
         obj["location"] = cfg.location;
         obj["ssid"] = cfg.ssid;
@@ -2363,30 +2200,25 @@ void WifiManagerPanel::saveTableToJson(const QString& path) {
         obj["hidden"] = cfg.hidden;
         arr.append(obj);
     }
-    const QJsonDocument doc(arr);
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) {
-        sak::logWarning(("Could not open file for writing: " + path).toStdString());
-        sak::showWarningLogged(this, "Save Error", "Could not open file for writing:\n" + path);
-        return;
+    // Staged in the held folder and published by name: a link there is never written through.
+    auto f = sak::app_paths::stageFile(path);
+    if (!f) {
+        return std::unexpected(QStringLiteral("Could not open file for writing:\n%1").arg(path));
     }
-    const QByteArray json_bytes = doc.toJson();
-    const qint64 written = f.write(json_bytes);
-    // Fail closed: a short write or a failed atomic commit must leave the
+    const QByteArray json_bytes = QJsonDocument(arr).toJson();
+    const qint64 written = f->device().write(json_bytes);
+    // Fail closed: a short write or a failed publish must leave the
     // original credential table untouched and must NOT report success. The
-    // '&&' short-circuit means commit() is only attempted after a full write;
-    // otherwise the temp file is discarded via cancelWriting().
-    const bool committed = (written == json_bytes.size()) && f.commit();
+    // '&&' short-circuit means publish() is only attempted after a full write;
+    // otherwise the staged file is discarded when it goes out of scope.
+    const bool committed = (written == json_bytes.size()) &&
+                           f->publish(sak::no_follow::Publish::ReplaceName).has_value();
     if (!jsonWriteSucceeded(written, json_bytes.size(), committed)) {
-        f.cancelWriting();
-        sak::logWarning("Incomplete write to network table file: {}", path.toStdString());
-        sak::showWarningLogged(this,
-                               "Save Error",
-                               "Failed to write the network table (file left unchanged):\n" + path);
-        return;
+        return std::unexpected(
+            QStringLiteral("Failed to write the network table (file left unchanged):\n%1")
+                .arg(path));
     }
-    Q_EMIT statusMessage(QString("Saved %1 to %2").arg(networksCount(arr.size()), path),
-                         sak::kTimerStatusDefaultMs);
+    return {};
 }
 
 bool WifiManagerPanel::jsonWriteSucceeded(qint64 written, qint64 expected, bool committed) {
@@ -2433,6 +2265,3 @@ void WifiManagerPanel::loadTableFromJson(const QString& path) {
 }
 
 }  // namespace sak
-
-// Required for Q_OBJECT classes defined in .cpp files
-#include "wifi_manager_panel.moc"

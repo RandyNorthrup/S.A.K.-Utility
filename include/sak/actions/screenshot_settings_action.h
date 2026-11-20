@@ -34,7 +34,7 @@ public:
 
     QString name() const override { return "Screenshot Settings"; }
     QString description() const override { return "Capture screenshots of Windows Settings"; }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::EmergencyRecovery; }
     bool requiresAdmin() const override { return false; }
 
@@ -84,7 +84,7 @@ private:
     enum class PageOutcome {
         Captured,
         NotOnThisWindows,
-        Failed
+        Failed,
     };
 
     /// @brief Watches the pictures one Settings window gives after one ms-settings: link was

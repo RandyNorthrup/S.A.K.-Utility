@@ -12,14 +12,15 @@
 #include "sak/message_box_helpers.h"
 #include "sak/ost_converter_constants.h"
 #include "sak/ost_converter_controller.h"
+#include "sak/panel_chrome.h"
 #include "sak/portable_settings.h"
+#include "sak/process_runner.h"
 #include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateEdit>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QGroupBox>
@@ -34,7 +35,6 @@
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTableWidget>
-#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -102,11 +102,11 @@ void OstConverterWidget::setupUi() {
     content_layout->addWidget(createOutputSettingsSection());
     content_layout->addWidget(createFilterSection());
     content_layout->addWidget(createRecoverySection());
-    content_layout->addWidget(createButtonBar());
     content_layout->addStretch(1);
 
     scroll->setWidget(scroll_content);
     root_layout->addWidget(scroll, 1);
+    createFooterActions();
 }
 
 void OstConverterWidget::connectController() {
@@ -234,7 +234,7 @@ void OstConverterWidget::addOutputFormatRow(QVBoxLayout* layout, QWidget* group)
         m_browse_button,
         &QPushButton::clicked,
         this,
-        [this]() {
+        [this] {
             const QString dir = QFileDialog::getExistingDirectory(this,
                                                                   tr("Select Output Directory"),
                                                                   m_output_dir_edit->text());
@@ -372,7 +372,7 @@ void OstConverterWidget::addFilterTextRows(QVBoxLayout* layout) {
     // start at one edge; they started at 120, 96 and 108 px (review 2, S17).
     const std::initializer_list<QWidget*> leads{m_date_filter_check, sender_label, recipient_label};
     int lead_width = 0;
-    for (QWidget* lead : leads) {
+    for (const QWidget* lead : leads) {
         lead_width = std::max(lead_width, lead->sizeHint().width());
     }
     for (QWidget* lead : leads) {
@@ -405,39 +405,35 @@ QWidget* OstConverterWidget::createRecoverySection() {
     return m_recovery_group;
 }
 
-QWidget* OstConverterWidget::createButtonBar() {
-    auto* bar = new QWidget(this);
-    auto* layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(
-        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
-    layout->setSpacing(ui::kSpacingMedium);
+void OstConverterWidget::createFooterActions() {
+    // View Report, Convert All and Cancel sit in the Email page's Log footer row, at its standard
+    // button height and tones, not in a bar at the end of the scrolling form.
+    PanelChrome* chrome = PanelChrome::of(this);
 
-    m_view_report_button = new QPushButton(tr("View Report"), bar);
+    m_view_report_button = new QPushButton(tr("View Report"), this);
     m_view_report_button->setAccessibleName(tr("View Report"));
     m_view_report_button->setAccessibleDescription(tr("View conversion report"));
     m_view_report_button->setEnabled(false);
     m_view_report_button->setToolTip(tr("Open the batch conversion report in your browser"));
-    applyCompactOstButton(m_view_report_button, ui::kCompactSecondaryButtonStyle);
+    m_view_report_button->setStyleSheet(ui::kSecondaryButtonStyle);
     connect(m_view_report_button,
             &QPushButton::clicked,
             this,
             &OstConverterWidget::onViewReportClicked);
-    layout->addWidget(m_view_report_button);
+    chrome->addFooterWidget(m_view_report_button, FooterRole::Action);
 
-    layout->addStretch(1);
-
-    m_convert_button = new QPushButton(tr("Convert All"), bar);
+    m_convert_button = new QPushButton(tr("Convert All"), this);
     m_convert_button->setAccessibleName(tr("Convert all queued email files"));
     m_convert_button->setToolTip(tr("Start converting all queued files"));
-    applyCompactOstButton(m_convert_button, ui::kCompactPrimaryButtonStyle);
-    layout->addWidget(m_convert_button);
+    m_convert_button->setStyleSheet(ui::kPrimaryButtonStyle);
+    chrome->addFooterWidget(m_convert_button, FooterRole::Primary);
 
-    m_cancel_button = new QPushButton(tr("Cancel"), bar);
+    m_cancel_button = new QPushButton(tr("Cancel"), this);
     m_cancel_button->setAccessibleName(tr("Cancel email conversion"));
     m_cancel_button->setEnabled(false);
     m_cancel_button->setToolTip(tr("Cancel all in-progress conversions"));
-    applyCompactOstButton(m_cancel_button, ui::kCompactDangerButtonStyle);
-    layout->addWidget(m_cancel_button);
+    m_cancel_button->setStyleSheet(ui::kDangerButtonStyle);
+    chrome->addFooterWidget(m_cancel_button, FooterRole::Cancel);
 
     connect(m_convert_button,
             &QPushButton::clicked,
@@ -449,8 +445,6 @@ QWidget* OstConverterWidget::createButtonBar() {
             this,
             &OstConverterWidget::onCancelClicked,
             Qt::QueuedConnection);
-
-    return bar;
 }
 
 // ============================================================================
@@ -500,7 +494,7 @@ void OstConverterWidget::onConvertClicked() {
         return;
     }
 
-    auto config = buildConfig();
+    const auto config = buildConfig();
     m_controller->startConversion(config);
 }
 
@@ -554,7 +548,7 @@ void OstConverterWidget::onFileProgressUpdated(int file_index,
 
     // Update the queue table row
     if (file_index >= 0 && file_index < m_queue_table->rowCount()) {
-        auto progress_text = tr("%1 / %2").arg(items_done).arg(items_total);
+        const auto progress_text = tr("%1 / %2").arg(items_done).arg(items_total);
         auto* item = m_queue_table->item(file_index, ost::ColProgress);
         if (item != nullptr) {
             item->setText(progress_text);
@@ -727,7 +721,8 @@ QString OstConverterWidget::progressSummary(const OstConversionResult& result) {
     }
     // "12 items, 13 not mail" read as 12 items of which 13 were not mail: name what each count is.
     QStringList parts{
-        countOf(result.items_converted, tr("message converted"), tr("messages converted"))};
+        countOf(result.items_converted, tr("message converted"), tr("messages converted")),
+    };
     if (result.items_failed > 0) {
         parts.append(tr("%1 failed").arg(result.items_failed));
     }
@@ -769,16 +764,18 @@ void OstConverterWidget::loadSettings() {
     // which described features that no longer exist. Every key here named a setting for a
     // format the converter no longer produces, so leaving them would restore state for a
     // control that is gone.
-    for (const auto& stale : {QStringLiteral("lastFormat"),
-                              QStringLiteral("outputFormat"),
-                              QStringLiteral("preserveFolders"),
-                              QStringLiteral("prefixDate"),
-                              QStringLiteral("imapHost"),
-                              QStringLiteral("imapPort"),
-                              QStringLiteral("imapSsl"),
-                              QStringLiteral("imapAuth"),
-                              QStringLiteral("imapUser"),
-                              QStringLiteral("skipCorrupt")}) {
+    for (const auto& stale : {
+             QStringLiteral("lastFormat"),
+             QStringLiteral("outputFormat"),
+             QStringLiteral("preserveFolders"),
+             QStringLiteral("prefixDate"),
+             QStringLiteral("imapHost"),
+             QStringLiteral("imapPort"),
+             QStringLiteral("imapSsl"),
+             QStringLiteral("imapAuth"),
+             QStringLiteral("imapUser"),
+             QStringLiteral("skipCorrupt"),
+         }) {
         settings.remove(stale);
     }
 
@@ -817,8 +814,11 @@ void OstConverterWidget::saveSettings() {
 
 void OstConverterWidget::onViewReportClicked() {
     const QString report = m_controller->reportPath();
-    if (!report.isEmpty()) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(report));
+    if (report.isEmpty()) {
+        return;
+    }
+    if (auto opened = sak::openLocalPathInShell(report); !opened) {
+        sak::showOpenFailureLogged(this, opened.error());
     }
 }
 

@@ -137,11 +137,7 @@ void UserProfileBackupCustomizeDataPage::setupUi() {
     m_userTable = new QTableWidget(0, kUserFolderColumnCount, this);
     m_userTable->setAccessibleName(tr("Folders for each user"));
     m_userTable->setHorizontalHeaderLabels({tr("Username"), tr("Folders Selected")});
-    m_userTable->horizontalHeader()->setStretchLastSection(true);
-    m_userTable->horizontalHeader()->setSectionResizeMode(kUserFolderColumnName,
-                                                          QHeaderView::ResizeToContents);
-    m_userTable->horizontalHeader()->setSectionResizeMode(kUserFolderColumnFolders,
-                                                          QHeaderView::Stretch);
+    sak::fitColumnsToContents(m_userTable->horizontalHeader(), kUserFolderColumnFolders);
     m_userTable->verticalHeader()->setVisible(false);
     m_userTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_userTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -945,6 +941,8 @@ UserProfileBackupInstalledAppsPage::UserProfileBackupInstalledAppsPage(QWidget* 
     setSubTitle(tr("Select installed applications to include in the backup for later restoration"));
 
     setupUi();
+    // The tree's check boxes are its selection: rows light on hover only (sak/item_view_rows.h).
+    m_appTree->setSelectionMode(QAbstractItemView::NoSelection);
 }
 
 void UserProfileBackupInstalledAppsPage::setupUi() {
@@ -1038,7 +1036,7 @@ void UserProfileBackupInstalledAppsPage::cleanupPage() {
     // Restore default button text when leaving the page
     auto* wiz = wizard();
     if (wiz != nullptr) {
-        wiz->setButtonText(QWizard::NextButton, tr("Next >"));
+        wiz->setButtonText(QWizard::NextButton, tr("Next"));
     }
 }
 
@@ -1092,7 +1090,7 @@ void UserProfileBackupInstalledAppsPage::updateNextButtonText() {
         }
     }
 
-    wiz->setButtonText(QWizard::NextButton, has_selection ? tr("Next >") : tr("Skip >"));
+    wiz->setButtonText(QWizard::NextButton, has_selection ? tr("Next") : tr("Skip"));
 }
 
 bool UserProfileBackupInstalledAppsPage::isComplete() const {
@@ -1434,19 +1432,17 @@ UserProfileBackupAppDataPage::UserProfileBackupAppDataPage(QVector<UserProfile>&
             &UserProfileBackupAppDataPage::onScanFinished);
 
     setupUi();
+    // The tree's check boxes are its selection: rows light on hover only (sak/item_view_rows.h).
+    m_appDataTree->setSelectionMode(QAbstractItemView::NoSelection);
 }
 
 UserProfileBackupAppDataPage::~UserProfileBackupAppDataPage() {
-    // Cooperatively cancel then join so the scan never outlives the page and
-    // no slot fires on partially destroyed members.
+    // Stop a scan in flight, without waiting for it: its task holds only a copy of the users,
+    // the rules and this shared flag (onScanAppData), never the page, and its result goes to its
+    // own future, which the watcher only observes -- destroying the watcher detaches it, and no
+    // slot fires after. Waiting here froze the GUI thread for as long as one slow folder took.
     if (m_scanCancel) {
         m_scanCancel->store(true);
-    }
-    if ((m_scanWatcher != nullptr) && m_scanWatcher->isRunning()) {
-        // SAK-ALLOW-BLOCKING: m_scanCancel was set above and the scan polls it, so the task
-        // returns on its own. The watcher dies with this page, so abandoning the wait would
-        // free it under a running scan.
-        m_scanWatcher->waitForFinished();
     }
 }
 
@@ -1531,7 +1527,7 @@ bool UserProfileBackupAppDataPage::isComplete() const {
 void UserProfileBackupAppDataPage::cleanupPage() {
     auto* wiz = wizard();
     if (wiz != nullptr) {
-        wiz->setButtonText(QWizard::NextButton, tr("Next >"));
+        wiz->setButtonText(QWizard::NextButton, tr("Next"));
     }
 }
 
@@ -1708,7 +1704,7 @@ void UserProfileBackupAppDataPage::updateNextButtonText() {
         }
     }
 
-    wiz->setButtonText(QWizard::NextButton, has_selection ? tr("Next >") : tr("Skip >"));
+    wiz->setButtonText(QWizard::NextButton, has_selection ? tr("Next") : tr("Skip"));
 }
 
 void UserProfileBackupAppDataPage::onItemChanged(QTreeWidgetItem* item, int column) {
@@ -1778,6 +1774,8 @@ UserProfileBackupKnownNetworksPage::UserProfileBackupKnownNetworksPage(QWidget* 
     setSubTitle(tr("Scan and select Wi-Fi network profiles to include in the backup"));
 
     setupUi();
+    // The tree's check boxes are its selection: rows light on hover only (sak/item_view_rows.h).
+    m_networkTree->setSelectionMode(QAbstractItemView::NoSelection);
 }
 
 void UserProfileBackupKnownNetworksPage::setupUi() {
@@ -1812,8 +1810,7 @@ void UserProfileBackupKnownNetworksPage::setupUi() {
     m_networkTree->setAccessibleName(tr("Known networks"));
     m_networkTree->setHeaderLabels({tr("Network Name (SSID)"), tr("Security Type")});
     m_networkTree->setAlternatingRowColors(true);
-    m_networkTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_networkTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    sak::fitColumnsToContents(m_networkTree->header(), 0);
     m_networkTree->setEnabled(false);
     // An empty list said nothing, before a scan or after one that found nothing (review 2, F35).
     new sak::ui::ViewEmptyState(m_networkTree,
@@ -1862,7 +1859,7 @@ bool UserProfileBackupKnownNetworksPage::isComplete() const {
 void UserProfileBackupKnownNetworksPage::cleanupPage() {
     auto* wiz = wizard();
     if (wiz != nullptr) {
-        wiz->setButtonText(QWizard::NextButton, tr("Next >"));
+        wiz->setButtonText(QWizard::NextButton, tr("Next"));
     }
 }
 
@@ -1886,18 +1883,24 @@ void UserProfileBackupKnownNetworksPage::onScanNetworks() {
     m_scanProgress->setRange(0, 0);
     m_networkTree->clear();
 
-    const QVector<WifiProfileInfo> profiles = sak::scanAllWifiProfiles();
+    // The WLAN reads run on a worker thread, as the Ethernet page's scan does, so the busy bar
+    // above is seen while they run.
+    auto* watcher = new QFutureWatcher<QVector<WifiProfileInfo>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+        const QVector<WifiProfileInfo> profiles = watcher->result();
+        watcher->deleteLater();
+        m_scanned = true;
+        m_scanButton->setEnabled(true);
+        m_selectAllButton->setEnabled(true);
+        m_selectNoneButton->setEnabled(true);
+        m_networkTree->setEnabled(true);
+        m_scanProgress->setVisible(false);
 
-    m_scanned = true;
-    m_scanButton->setEnabled(true);
-    m_selectAllButton->setEnabled(true);
-    m_selectNoneButton->setEnabled(true);
-    m_networkTree->setEnabled(true);
-    m_scanProgress->setVisible(false);
-
-    m_statusLabel->setText(scanStatusText(profiles.size()));
-    populateTree(profiles);
-    updateNextButtonText();
+        m_statusLabel->setText(scanStatusText(profiles.size()));
+        populateTree(profiles);
+        updateNextButtonText();
+    });
+    watcher->setFuture(QtConcurrent::run([] { return sak::scanAllWifiProfiles(); }));
 }
 
 void UserProfileBackupKnownNetworksPage::populateTree(const QVector<WifiProfileInfo>& profiles) {
@@ -1970,7 +1973,7 @@ void UserProfileBackupKnownNetworksPage::updateNextButtonText() {
         }
     }
 
-    wiz->setButtonText(QWizard::NextButton, has_selection ? tr("Next >") : tr("Skip >"));
+    wiz->setButtonText(QWizard::NextButton, has_selection ? tr("Next") : tr("Skip"));
 }
 
 void UserProfileBackupKnownNetworksPage::onItemChanged(QTreeWidgetItem*, int column) {
@@ -2110,7 +2113,7 @@ bool UserProfileBackupEthernetSettingsPage::isComplete() const {
 void UserProfileBackupEthernetSettingsPage::cleanupPage() {
     auto* wiz = wizard();
     if (wiz != nullptr) {
-        wiz->setButtonText(QWizard::NextButton, tr("Next >"));
+        wiz->setButtonText(QWizard::NextButton, tr("Next"));
     }
 }
 
@@ -2263,7 +2266,7 @@ void UserProfileBackupEthernetSettingsPage::updateNextButtonText() {
         }
     }
 
-    wiz->setButtonText(QWizard::NextButton, has_selection ? tr("Next >") : tr("Skip >"));
+    wiz->setButtonText(QWizard::NextButton, has_selection ? tr("Next") : tr("Skip"));
 }
 
 void UserProfileBackupEthernetSettingsPage::onSelectAll() {

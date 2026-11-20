@@ -3,15 +3,29 @@
 
 #include "sak/windows11_theme.h"
 
+#include "sak/button_label_layout.h"
 #include "sak/config_manager.h"
 #include "sak/dialog_button_tones.h"
+#include "sak/field_height_policy.h"
+#include "sak/item_view_rows.h"
 #include "sak/style_constants.h"
+#include "sak/theme_palette_spec.h"
 
+#include <QCoreApplication>
+#include <QEvent>
+#include <QFont>
+#include <QFontMetrics>
 #include <QMenu>
 #include <QPalette>
+#include <QSize>
+#include <QSizePolicy>
 #include <QStyle>
 #include <QStyleHints>
+#include <QTabBar>
+#include <QToolButton>
 #include <QWidget>
+
+#include <algorithm>
 
 namespace sak::ui {
 
@@ -38,6 +52,7 @@ constexpr double kPrimaryGradientTopAlpha = 0.92;
 constexpr double kPrimaryGradientChunkAlpha = 0.90;
 constexpr double kScrollHandleAlpha = 0.60;
 constexpr double kScrollHandleHoverAlpha = 0.70;
+constexpr double kScrollTrackAlpha = 0.25;
 constexpr double kDisabledInputBorderAlpha = 0.60;
 
 /// @p color at @p alpha over @p backdrop, as one opaque colour. A table paints its selection
@@ -105,6 +120,35 @@ QString themeInputStyles() {
         .arg(colorWithAlpha(kColorBorderDefault, kDisabledInputBorderAlpha));
 }
 
+/// The padding around a tree's branch chevron that leaves it 12 px (UI standard section 7) in the
+/// style's indentation: a fixed 4 px left the Windows 11 style's 26 px branch area an 18 px
+/// chevron box (pm5, Advanced Search's tree).
+int branchChevronPadding() {
+    const QStyle* style = QApplication::style();
+    const int indentation = style != nullptr ? style->pixelMetric(QStyle::PM_TreeViewIndentation)
+                                             : kUiIconTiny;
+    constexpr int kBothSides = 2;  // the padding goes on either side of the chevron
+    return std::max(0, (indentation - kUiIconTiny) / kBothSides);
+}
+
+/// One theme's chevron drawings: the outlined set, and the tree branch's solid pair.
+ChevronIconPaths chevronIconPaths(bool dark) {
+    if (dark) {
+        return {
+            .up = kIconSelectorChevronUpDark,
+            .down = kIconSelectorChevronDownDark,
+            .branch_closed = QString::fromLatin1(kIconBranchChevronRightDark),
+            .branch_open = QString::fromLatin1(kIconBranchChevronDownDark),
+        };
+    }
+    return {
+        .up = kIconSelectorChevronUp,
+        .down = kIconSelectorChevronDown,
+        .branch_closed = QString::fromLatin1(kIconBranchChevronRight),
+        .branch_open = QString::fromLatin1(kIconBranchChevronDown),
+    };
+}
+
 QString themeInputSelectorStyles(bool dark) {
     const char* button_background = dark ? kColorDarkBgSurface : kColorBgSurface;
     const char* button_hover = dark ? kColorDarkBgHover : kColorBgPageHover;
@@ -114,23 +158,25 @@ QString themeInputSelectorStyles(bool dark) {
     const QString button_color = QString::fromLatin1(button_background);
     const QString hover_color = QString::fromLatin1(button_hover);
     const QString text_color = QString::fromLatin1(text);
-    const QString down_icon_path = dark ? kIconSelectorChevronDownDark : kIconSelectorChevronDown;
-    const QString up_icon_path = dark ? kIconSelectorChevronUpDark : kIconSelectorChevronUp;
-    const QString calendar_icon_path = dark ? kIconSelectorCalendarDark : kIconSelectorCalendar;
+    const ChevronIconPaths chevrons = chevronIconPaths(dark);
+    const QString& down_icon_path = chevrons.down;
+    const QString& up_icon_path = chevrons.up;
     const QString panel_color = QString::fromLatin1(dark ? kColorDarkBgPanel : kColorBgWhite);
     const QString selection_color = QString::fromLatin1(kColorPrimary);
-    const CalendarPopupSelectorTone calendar_tone{.panel = panel_color,
-                                                  .border = border_color,
-                                                  .hoverBackground = hover_color,
-                                                  .text = text_color,
-                                                  .selection = selection_color,
-                                                  .selectionText =
-                                                      QString::fromLatin1(kColorButtonTextOnTone)};
+    const CalendarPopupSelectorTone calendar_tone{
+        .panel = panel_color,
+        .border = border_color,
+        .hoverBackground = hover_color,
+        .text = text_color,
+        .selection = selection_color,
+        .selectionText = QString::fromLatin1(kColorButtonTextOnTone),
+    };
     return comboBoxSelectorStyle(border_color, button_color, hover_color, down_icon_path) +
            spinBoxSelectorStyle(
                border_color, button_color, hover_color, up_icon_path, down_icon_path) +
-           datePickerSelectorStyle(border_color, button_color, hover_color, calendar_icon_path) +
-           calendarPopupSelectorStyle(calendar_tone);
+           datePickerSelectorStyle(border_color, button_color, hover_color, down_icon_path) +
+           calendarPopupSelectorStyle(calendar_tone) +
+           chevronArrowStyles(chevrons, branchChevronPadding());
 }
 
 QString themeIndicatorStyles() {
@@ -163,6 +209,19 @@ QString themeInputAndIndicatorStyles() {
            themeProgressStyles();
 }
 
+/// Half the title's line: the border runs through its middle.
+constexpr int kLegendLineDivisor = 2;
+
+/// The space above a group box's border: half the title's line, so the border runs through the
+/// middle of the title (a legend). Measured from the font the theme sets on every widget (Segoe UI,
+/// kFontSizeBody), as the platform resolves it: Windows draws a 17 px line, and the offscreen
+/// platform the tests use has a font of its own, 12 px, so a fixed 9 px put the border 3 px under
+/// the title's middle there.
+int groupBoxTitleMarginTop() {
+    const QFont title(QStringLiteral("Segoe UI"), kFontSizeBody);
+    return QFontMetrics(title).height() / kLegendLineDivisor;
+}
+
 QString themeContainerAndTableStyles() {
     const QString selection = blendedOver(kColorPrimary, kSelectionStrongAlpha, kColorBgWhite);
     return QString::fromLatin1(kWindows11ThemeContainerAndTableStyles)
@@ -177,12 +236,14 @@ QString themeContainerAndTableStyles() {
         .arg(selection)
         .arg(colorWithAlpha(kColorBorderMuted, kChromeBorderAlpha))
         .arg(kUiGroupBoxBorderRadius)
-        .arg(kUiGroupBoxTitleMarginTop)
+        .arg(groupBoxTitleMarginTop())
         .arg(kUiGroupBoxContentPaddingTop)
         .arg(kUiGroupBoxContentPaddingHorizontal)
         .arg(kUiGroupBoxContentPaddingBottom)
         .arg(kUiGroupBoxTitlePaddingHorizontal)
-        .arg(QString::fromLatin1(kColorBgSurface));
+        .arg(kUiHeaderEndRadius)
+        // A subtle selection's text: the view's own (QWidget's colour), not a selected colour.
+        .arg(QString::fromLatin1(kColorTextPrimary));
 }
 
 QString themeSliderStyles() {
@@ -200,7 +261,11 @@ QString themeScrollBarStyles() {
         .arg(colorWithAlpha(kColorBorderMuted, kScrollHandleAlpha))
         .arg(colorWithAlpha(kColorPrimary, kScrollHandleHoverAlpha))
         .arg(colorWithAlpha(kColorBgWhite, kChromeTabAlpha))
-        .arg(colorWithAlpha(kColorBorderMuted, kChromeBorderAlpha));
+        .arg(colorWithAlpha(kColorBorderMuted, kChromeBorderAlpha))
+        .arg(kUiScrollBarThickness)
+        .arg(colorWithAlpha(kColorBorderMuted, kScrollTrackAlpha))
+        .arg(kUiScrollBarRadius)
+        .arg(kUiScrollBarMargin);
 }
 
 QString darkBaseChromeStyles() {
@@ -245,7 +310,7 @@ QString darkContainerAndViewStyles() {
         .arg(QString::fromLatin1(kColorDarkSelection))
         .arg(QString::fromLatin1(kColorDarkBorderMuted))
         .arg(QString::fromLatin1(kColorPrimary))
-        .arg(QString::fromLatin1(kColorDarkBgSurface));
+        .arg(colorWithAlpha(kColorDarkBorderDefault, kScrollTrackAlpha));
 }
 
 /// The rules the dark QWidget rule shadows, written again after it (see
@@ -268,53 +333,8 @@ QString darkThemeOverrideStyles() {
                     QString::fromLatin1(kColorDarkTextMuted));
 }
 
-struct ThemePaletteSpec {
-    const char* window;
-    const char* chrome;
-    const char* base;
-    const char* alternate;
-    const char* text;
-    const char* body;
-    const char* muted;
-    const char* disabled;
-    const char* border;
-    const char* light;
-    const char* dark;
-    const char* shadow;
-};
-
-inline constexpr ThemePaletteSpec kLightPaletteSpec{.window = kColorBgPage,
-                                                    .chrome = kColorBgPageHover,
-                                                    .base = kColorBgWhite,
-                                                    .alternate = kColorBgSurface,
-                                                    .text = kColorTextPrimary,
-                                                    .body = kColorTextBody,
-                                                    .muted = kColorTextMuted,
-                                                    .disabled = kColorTextDisabled,
-                                                    .border = kColorBorderDefault,
-                                                    .light = kColorBgWhite,
-                                                    // Dark is secondary text (File Explorer's
-                                                    // section headers and status row); slate-400
-                                                    // was 2.6:1 on white.
-                                                    .dark = kColorTextMuted,
-                                                    .shadow = kColorTextPrimary};
-
-inline constexpr ThemePaletteSpec kDarkPaletteSpec{.window = kColorDarkBgPage,
-                                                   .chrome = kColorDarkBgChrome,
-                                                   .base = kColorDarkBgInput,
-                                                   .alternate = kColorDarkBgSurface,
-                                                   .text = kColorDarkTextPrimary,
-                                                   .body = kColorDarkTextBody,
-                                                   .muted = kColorDarkTextSecondary,
-                                                   .disabled = kColorDarkTextDisabled,
-                                                   .border = kColorDarkBorderDefault,
-                                                   .light = kColorDarkBgHover,
-                                                   // Dark is the muted-text role on both
-                                                   // palettes; the File Explorer's secondary
-                                                   // text uses it (slate-500 was 3.1-3.7:1 here).
-                                                   .dark = kColorDarkTextSecondary,
-                                                   .shadow = kColorDarkBgInputFocus};
-
+/// The token behind each palette role: one spec per theme, shared with the web host's page
+/// variables (theme_palette_spec.h).
 const ThemePaletteSpec& themePaletteSpec(AppThemeMode mode) {
     return mode == AppThemeMode::Dark ? kDarkPaletteSpec : kLightPaletteSpec;
 }
@@ -346,7 +366,6 @@ void requestFrameScheme(ThemePreference preference) {
 
 QPalette themePalette(AppThemeMode mode) {
     QPalette palette;
-    const QColor highlight(QString::fromLatin1(kColorPrimary));
     const ThemePaletteSpec& spec = themePaletteSpec(mode);
     const auto color = [](const char* value) {
         return QColor(QString::fromLatin1(value));
@@ -362,9 +381,8 @@ QPalette themePalette(AppThemeMode mode) {
     palette.setColor(QPalette::Button, color(spec.chrome));
     palette.setColor(QPalette::ButtonText, color(spec.text));
     palette.setColor(QPalette::BrightText, QColor(QString::fromLatin1(kColorButtonTextOnTone)));
-    palette.setColor(QPalette::Highlight, highlight);
-    palette.setColor(QPalette::HighlightedText,
-                     QColor(QString::fromLatin1(kColorButtonTextOnTone)));
+    palette.setColor(QPalette::Highlight, color(spec.highlight));
+    palette.setColor(QPalette::HighlightedText, color(spec.highlighted_text));
     palette.setColor(QPalette::Light, color(spec.light));
     palette.setColor(QPalette::Midlight, color(spec.muted));
     palette.setColor(QPalette::Mid, color(spec.border));
@@ -380,6 +398,78 @@ QPalette themePalette(AppThemeMode mode) {
     palette.setColor(QPalette::Disabled, QPalette::Highlight, color(spec.disabled));
     return palette;
 }
+
+/// Whether a tab bar scroll button points left, kept once its arrow is taken away. Not the main
+/// window's "sakTabScrollDirection", which holds "left" or "right".
+constexpr auto kTabScrollLeftProperty = "sakTabScrollLeft";
+constexpr auto kTabScrollButtonObjectName = "sakTabScrollButton";
+
+void setTabScrollChevronIcon(QToolButton* button, bool left) {
+    button->setIcon(left ? selectorChevronLeftToolButtonIcon()
+                         : selectorChevronRightToolButtonIcon());
+}
+
+/// Gives a tab bar's scroll button the main window's look: a chevron from the set on the
+/// primary-tone button, no filled arrow (UI standard sections 8 and 14).
+void useTabScrollChevron(QToolButton* button, bool left) {
+    button->setProperty(kTabScrollLeftProperty, left);
+    button->setObjectName(QString::fromLatin1(kTabScrollButtonObjectName));
+    button->setArrowType(Qt::NoArrow);
+    button->setText(QString());
+    button->setAutoRaise(false);
+    button->setFixedSize(kUiTabScrollButtonWidth, kUiTabScrollButtonHeight);
+    button->setIconSize(QSize(kUiTabScrollIconSize, kUiTabScrollIconSize));
+    button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    button->setStyleSheet(tabScrollButtonStyle());
+    setTabScrollChevronIcon(button, left);
+    const QString tip = left ? QCoreApplication::translate("sak::ui", "Scroll tabs left")
+                             : QCoreApplication::translate("sak::ui", "Scroll tabs right");
+    button->setToolTip(tip);
+    button->setAccessibleName(tip);
+    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+}
+
+/// Every tab bar's scroll buttons draw the chevron set. Qt gives them filled arrows (arrowType)
+/// and sets those again each time it lays the tabs out, so a button is checked just before it
+/// paints; the main window's tab bar did this alone, and a sub-tab bar that overflowed (Email
+/// Tools' preview, Network Management) showed Qt's arrows. A theme change redraws the chevron.
+class TabScrollChevrons final : public QObject {
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        auto* button = qobject_cast<QToolButton*>(watched);
+        if (button == nullptr || qobject_cast<QTabBar*>(button->parentWidget()) == nullptr) {
+            return false;
+        }
+        switch (event->type()) {
+        case QEvent::Polish:
+            button->installEventFilter(this);
+            break;
+        case QEvent::Show:
+        case QEvent::Paint:
+            restoreChevron(button, false);
+            break;
+        case QEvent::PaletteChange:
+            restoreChevron(button, true);
+            break;
+        default:
+            break;
+        }
+        return false;
+    }
+
+private:
+    static void restoreChevron(QToolButton* button, bool theme_changed) {
+        const Qt::ArrowType arrow = button->arrowType();
+        if (arrow == Qt::LeftArrow || arrow == Qt::RightArrow) {
+            useTabScrollChevron(button, arrow == Qt::LeftArrow);
+        } else if (theme_changed && button->property(kTabScrollLeftProperty).isValid()) {
+            // The icon alone: restyling here would change the palette again.
+            setTabScrollChevronIcon(button, button->property(kTabScrollLeftProperty).toBool());
+        }
+    }
+};
 
 }  // namespace
 
@@ -399,7 +489,9 @@ QString windows11ThemeStyleSheet(AppThemeMode mode) {
     if (mode == AppThemeMode::Dark) {
         style += darkThemeOverrideStyles();
     }
-    return style;
+    // After both themes' button rules: an icon-only button on a field's row keeps its icon whole
+    // in its field-height square (field_height_policy.h).
+    return style + fieldRowIconOnlyButtonStyles();
 }
 
 void applyWindows11Theme(QApplication& app, AppThemeMode mode) {
@@ -465,6 +557,14 @@ void initializeAppTheme(QApplication& app) {
     // The theme makes every push button primary; a dialog's Close, Cancel and No take the
     // secondary tone instead.
     installDialogButtonTones(app);
+    // Every icon-and-text button: the icon kUiIconTextGap from its text, the pair centred.
+    installButtonLabelLayout(app);
+    // Every single-line field one height, and the buttons on its row with it.
+    installFieldHeightPolicy(app);
+    // Every table, tree and row list: hover, selection and stripes one band across the viewport.
+    installItemViewRows(app);
+    // Every tab bar's scroll buttons: the chevron set, never Qt's filled arrows.
+    app.installEventFilter(new TabScrollChevrons(&app));
     const ThemePreference preference = savedThemePreference();
     requestFrameScheme(preference);
     showThemeMode(app, themeModeFor(preference, QGuiApplication::styleHints()->colorScheme()));

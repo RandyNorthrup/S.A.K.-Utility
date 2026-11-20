@@ -1,0 +1,126 @@
+{
+ "url": "https://api.github.com/repos/PartialVolume/shredos.x86_64/releases/409930664",
+ "html_url": "https://github.com/PartialVolume/shredos.x86_64/releases/tag/v2025.11_32_x86-64_0.43.1",
+ "id": 409930664,
+ "tag_name": "v2025.11_32_x86-64_0.43.1",
+ "name": "v2025.11_32_x86-64_0.43.1",
+ "draft": false,
+ "prerelease": false,
+ "created_at": "2026-10-11T21:01:25Z",
+ "published_at": "2026-10-11T21:29:11Z",
+ "assets": [
+  {
+   "name": "shredos-2025.11_32_i686_v0.43.1_20261010_lite.img",
+   "size": 117480704,
+   "content_type": "application/vnd.efi.img",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_i686_v0.43.1_20261010_lite.img",
+   "created_at": "2026-10-11T21:24:53Z"
+  },
+  {
+   "name": "shredos-2025.11_32_i686_v0.43.1_20261010_lite.img.sha1",
+   "size": 92,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_i686_v0.43.1_20261010_lite.img.sha1",
+   "created_at": "2026-10-11T21:25:13Z"
+  },
+  {
+   "name": "shredos-2025.11_32_i686_v0.43.1_20261010_lite.iso",
+   "size": 103809024,
+   "content_type": "application/vnd.efi.iso",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_i686_v0.43.1_20261010_lite.iso",
+   "created_at": "2026-10-11T21:25:18Z"
+  },
+  {
+   "name": "shredos-2025.11_32_i686_v0.43.1_20261010_lite.iso.sha1",
+   "size": 92,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_i686_v0.43.1_20261010_lite.iso.sha1",
+   "created_at": "2026-10-11T21:25:43Z"
+  },
+  {
+   "name": "shredos-2025.11_32_i686_v0.43.1_20261010_lite_plus-partition.iso",
+   "size": 156573696,
+   "content_type": "application/vnd.efi.iso",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_i686_v0.43.1_20261010_lite_plus-partition.iso",
+   "created_at": "2026-10-11T21:27:43Z"
+  },
+  {
+   "name": "shredos-2025.11_32_i686_v0.43.1_20261010_lite_plus-partition.iso.sha1",
+   "size": 107,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_i686_v0.43.1_20261010_lite_plus-partition.iso.sha1",
+   "created_at": "2026-10-11T21:28:05Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010.img",
+   "size": 372612864,
+   "content_type": "application/vnd.efi.img",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010.img",
+   "created_at": "2026-10-11T21:23:09Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010.img.sha1",
+   "size": 89,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010.img.sha1",
+   "created_at": "2026-10-11T21:23:52Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010.iso",
+   "size": 358612992,
+   "content_type": "application/vnd.efi.iso",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010.iso",
+   "created_at": "2026-10-11T21:24:04Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010.iso.sha1",
+   "size": 89,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010.iso.sha1",
+   "created_at": "2026-10-11T21:24:43Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010_lite.img",
+   "size": 122121984,
+   "content_type": "application/vnd.efi.img",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010_lite.img",
+   "created_at": "2026-10-11T21:28:15Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010_lite.img.sha1",
+   "size": 94,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010_lite.img.sha1",
+   "created_at": "2026-10-11T21:28:49Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010_lite.iso",
+   "size": 108003328,
+   "content_type": "application/vnd.efi.iso",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010_lite.iso",
+   "created_at": "2026-10-11T21:28:33Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010_lite.iso.sha1",
+   "size": 94,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010_lite.iso.sha1",
+   "created_at": "2026-10-11T21:28:52Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010_plus-partition.iso",
+   "size": 411377664,
+   "content_type": "application/vnd.efi.iso",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010_plus-partition.iso",
+   "created_at": "2026-10-11T21:26:44Z"
+  },
+  {
+   "name": "shredos-2025.11_32_x86-64_v0.43.1_20261010_plus-partition.iso.sha1",
+   "size": 104,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010_plus-partition.iso.sha1",
+   "created_at": "2026-10-11T21:27:35Z"
+  }
+ ],
+ "body": "(release notes trimmed from this fixture)"
+}

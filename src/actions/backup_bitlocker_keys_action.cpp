@@ -8,6 +8,8 @@
 
 #include "sak/action_constants.h"
 #include "sak/app_action_guards.h"
+#include "sak/app_paths.h"
+#include "sak/drive_root_type.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -24,7 +26,6 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSysInfo>
 #include <QTextStream>
 
@@ -96,9 +97,8 @@ constexpr int kDriveRootLength = 3;
 constexpr unsigned int kWin32DriveRemote = 4;
 static_assert(kWin32DriveRemote == DRIVE_REMOTE, "DRIVE_REMOTE value drifted");
 
-/// @brief Win32 drive type of @p path's "X:\" root, or 0 (DRIVE_UNKNOWN) when the path
-///        has no drive-letter root or the platform has no such concept. GetDriveTypeW
-///        answers from the local mount table, so it does not itself touch the share.
+/// What a drive is formatted as, and whether that file system keeps permissions. (Its drive
+/// type is sak::rootDriveType, drive_root_type.h.)
 struct RootFileSystem {
     QString name;
     bool keeps_permissions{true};
@@ -126,15 +126,6 @@ struct RootFileSystem {
         return {};
     }
     return {QString::fromWCharArray(name), (flags & FILE_PERSISTENT_ACLS) != 0};
-}
-
-[[nodiscard]] unsigned int rootDriveType(const QString& path) {
-    const QString root =
-        QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).left(kDriveRootLength);
-    if (root.size() < kDriveRootLength || root[1] != QLatin1Char(':')) {
-        return 0;
-    }
-    return GetDriveTypeW(reinterpret_cast<LPCWSTR>(root.utf16()));
 }
 
 static constexpr auto kDetectEncryptedVolumesScript = R"PS(
@@ -1068,23 +1059,24 @@ bool BackupBitlockerKeysAction::writeJsonBackup(const QString& backup_dir_path) 
     }
     json_backup["volumes"] = volumes_json;
 
+    // Staged in the backup folder, held without following a link, and renamed into place whole.
     const QString json_path = QDir(backup_dir_path).filePath("bitlocker_keys.json");
-    QSaveFile json_file(json_path);
-    if (!json_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        logError("Failed to write BitLocker key backup JSON: {}",
-                 json_file.errorString().toStdString());
+    auto json_file = sak::app_paths::stageFile(json_path);
+    if (!json_file) {
+        logError("Failed to write BitLocker key backup JSON: {}", json_file.error().toStdString());
         return false;
     }
+    json_file->device().setTextModeEnabled(true);  // CRLF line ends, as before
 
     const QByteArray data = QJsonDocument(json_backup).toJson(QJsonDocument::Indented);
-    if (json_file.write(data) != data.size()) {
-        json_file.cancelWriting();  // discard the partial temp; no truncated JSON remains
+    if (json_file->device().write(data) != data.size()) {
+        // Returning discards the staged file, so no truncated JSON remains.
         logError("Incomplete write of BitLocker key backup JSON");
         return false;
     }
-    if (!json_file.commit()) {
-        logError("Failed to commit BitLocker key backup JSON: {}",
-                 json_file.errorString().toStdString());
+    if (const auto published = json_file->publish(sak::no_follow::Publish::ReplaceName);
+        !published) {
+        logError("Failed to commit BitLocker key backup JSON: {}", published.error().toStdString());
         return false;
     }
     return true;
@@ -1156,13 +1148,14 @@ void BackupBitlockerKeysAction::executeBuildReport(const QDateTime& start_time,
 bool BackupBitlockerKeysAction::writeRecoveryDocument(const QString& backup_dir) {
     const QString doc_path = QDir(backup_dir).filePath("BitLocker_Recovery_Keys.txt");
 
-    QSaveFile file(doc_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    auto file = sak::app_paths::stageFile(doc_path);
+    if (!file) {
         Q_EMIT logMessage("Failed to open recovery document for writing: " + doc_path);
         return false;
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as before
 
-    QTextStream out(&file);
+    QTextStream out(&file->device());
     out.setEncoding(QStringConverter::Utf8);
 
     writeRecoveryDocumentHeader(out);
@@ -1171,11 +1164,10 @@ bool BackupBitlockerKeysAction::writeRecoveryDocument(const QString& backup_dir)
     out.flush();
 
     if (out.status() != QTextStream::Ok) {
-        file.cancelWriting();
         Q_EMIT logMessage("Stream error writing recovery document: " + doc_path);
         return false;
     }
-    if (!file.commit()) {
+    if (!file->publish(sak::no_follow::Publish::ReplaceName)) {
         Q_EMIT logMessage("Failed to commit recovery document: " + doc_path);
         return false;
     }
@@ -1317,13 +1309,14 @@ bool BackupBitlockerKeysAction::writeOneVolumeKeyFile(const QString& backup_dir,
     const QString key_file_name = QString("BitLocker Recovery Key %1.txt").arg(safe_drive);
     const QString key_file_path = QDir(backup_dir).filePath(key_file_name);
 
-    QSaveFile file(key_file_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    auto file = sak::app_paths::stageFile(key_file_path);
+    if (!file) {
         Q_EMIT logMessage("Failed to write key file: " + key_file_path);
         return false;
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as before
 
-    QTextStream out(&file);
+    QTextStream out(&file->device());
     out.setEncoding(QStringConverter::Utf8);
 
     out << "BitLocker Drive Encryption Recovery Key\n";
@@ -1347,11 +1340,10 @@ bool BackupBitlockerKeysAction::writeOneVolumeKeyFile(const QString& backup_dir,
     out.flush();
 
     if (out.status() != QTextStream::Ok) {
-        file.cancelWriting();
         Q_EMIT logMessage("Stream error writing key file: " + key_file_path);
         return false;
     }
-    if (!file.commit()) {
+    if (!file->publish(sak::no_follow::Publish::ReplaceName)) {
         Q_EMIT logMessage("Failed to commit key file: " + key_file_path);
         return false;
     }

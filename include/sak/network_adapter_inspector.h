@@ -11,6 +11,7 @@
 #include <QObject>
 
 #include <atomic>
+#include <optional>
 #include <type_traits>
 
 namespace sak {
@@ -38,6 +39,13 @@ public:
     /// @brief Re-enumerate adapters (alias for scan)
     void refresh();
 
+    /// @brief Ask a scan in progress to stop, from any thread: its disabled-adapter PowerShell
+    ///        query is ended at once and no scanComplete follows. It holds until resetCancel().
+    void cancel();
+
+    /// @brief Let the next scan run (the controller calls it before starting one).
+    void resetCancel();
+
     /// @brief Format link speed to human-readable string
     [[nodiscard]] static QString formatLinkSpeed(uint64_t bps);
 
@@ -47,6 +55,19 @@ public:
 
     /// @brief Format MAC address bytes to colon-separated string
     [[nodiscard]] static QString formatMacAddress(const unsigned char* addr, unsigned long length);
+
+    /// @brief The disabled adapters in Get-NetAdapter's JSON (the shape kDisabledAdaptersScript
+    ///        prints), each marked admin_disabled, "Disabled" and not connected. Pure.
+    [[nodiscard]] static QVector<NetworkAdapterInfo> parseDisabledAdaptersJson(
+        const QByteArray& json);
+
+    /// @brief @p active with every adapter of @p disabled it does not already list appended.
+    [[nodiscard]] static QVector<NetworkAdapterInfo> withDisabledAdapters(
+        QVector<NetworkAdapterInfo> active, const QVector<NetworkAdapterInfo>& disabled);
+
+    /// @brief One adapter by its exact name, read now from Windows' address list (no signal).
+    ///        Empty when no enabled adapter has that name or the list could not be read.
+    [[nodiscard]] static std::optional<NetworkAdapterInfo> findAdapter(const QString& name);
 
 Q_SIGNALS:
     void scanComplete(QVector<sak::NetworkAdapterInfo> adapters);
@@ -58,6 +79,8 @@ private:
     ///        scanComplete only on success so a failed enumeration is never reported as a
     ///        complete "0 adapters" scan.
     [[nodiscard]] QVector<NetworkAdapterInfo> enumerateAdapters(bool& ok);
+
+    std::atomic<bool> m_cancelled{false};
 };
 
 }  // namespace sak
