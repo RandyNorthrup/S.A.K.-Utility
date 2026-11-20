@@ -1,0 +1,255 @@
+{
+  "schema": 1,
+  "name": "Diagnose a slow PC",
+  "group": "Performance",
+  "icon": "gauge",
+  "summary": "Collect hardware, temperature, SMART and startup/CPU/disk evidence without changing anything, then follow the cause it points to.",
+  "order": 130,
+  "guidance": [
+    "instruction:evidence_policy",
+    "skill:drive-health-diagnostics",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin the slow PC diagnosis",
+      "sub": "Evidence first; change nothing yet",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "hardware-scan",
+      "kind": "step",
+      "title": "Scan the hardware",
+      "body": "Read the processor, memory, drives and graphics. A PC with 4 GB of memory or a spinning hard drive as the system disk is slow by design; say so rather than tuning it.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "diagnostics.hardware_scan",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The processor, memory size, system drive type and graphics from the step output.",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "temperatures",
+      "kind": "step",
+      "title": "Read the temperatures",
+      "body": "Read the CPU and drive temperatures. A CPU near its limit at idle points to dust, a failed fan or dried thermal paste, and the PC slows itself down to cope.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "diagnostics.read_temperatures",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The CPU and drive temperatures at the time of the reading, with the load at that moment.",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "smart-scan",
+      "kind": "step",
+      "title": "Read SMART health",
+      "body": "Read each drive's SMART health. Reallocated, pending or uncorrectable sectors, or a high wear level on an SSD, explain slowness that no software change will fix.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "diagnostics.smart_scan",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "Each drive's SMART verdict and any reallocated, pending or uncorrectable sector counts.",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "failing-drive-note",
+      "kind": "gotcha",
+      "title": "A failing drive looks like a slow PC",
+      "body": "If SMART shows reallocated, pending or uncorrectable sectors, stop tuning. Back up the customer's data first, then follow the failing-drive rescue workflow.",
+      "x": 300,
+      "y": 300
+    },
+    {
+      "id": "snapshot",
+      "kind": "step",
+      "title": "Take a startup, CPU and disk snapshot",
+      "body": "Read the processor load, free memory, uptime, the busiest processes, startup entries, free space per volume, physical disk health and the active power plan. Nothing is changed.",
+      "checks": [
+        "Free space on the system drive is noted",
+        "Any process using a lot of CPU or memory is named",
+        "The number of startup entries is noted"
+      ],
+      "action": {
+        "tool": "run_powershell",
+        "operation": "diagnose",
+        "args": {
+          "command": "$ErrorActionPreference='Continue'; Write-Output '== Processor =='; Get-CimInstance Win32_Processor | Select-Object Name,LoadPercentage,NumberOfCores,NumberOfLogicalProcessors,CurrentClockSpeed,MaxClockSpeed; Write-Output '== Memory and uptime =='; Get-CimInstance Win32_OperatingSystem | Select-Object Caption,BuildNumber,LastBootUpTime,@{n='TotalMemory_GB';e={[int]($_.TotalVisibleMemorySize/1MB)}},@{n='FreeMemory_MB';e={[int]($_.FreePhysicalMemory/1KB)}}; Write-Output '== Top 15 processes by CPU time =='; Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,@{n='CPU_s';e={[int]$_.CPU}},@{n='WorkingSet_MB';e={[int]($_.WorkingSet64/1MB)}}; Write-Output '== Startup entries =='; Get-CimInstance Win32_StartupCommand | Select-Object Name,Command,Location,User; Write-Output '== Volumes =='; Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter,FileSystemLabel,FileSystem,HealthStatus,@{n='Free_GB';e={[int]($_.SizeRemaining/1GB)}},@{n='Size_GB';e={[int]($_.Size/1GB)}}; Write-Output '== Physical disks =='; Get-PhysicalDisk | Select-Object FriendlyName,MediaType,BusType,HealthStatus,OperationalStatus; Write-Output '== Active power plan =='; powercfg /getactivescheme",
+          "timeout_seconds": 120,
+          "requires_admin": false,
+          "max_output_bytes": 524288
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The snapshot output: top processes, startup entries, free space per volume and the active power plan.",
+      "x": 0,
+      "y": 400
+    },
+    {
+      "id": "cause",
+      "kind": "decision",
+      "title": "What does the evidence point to?",
+      "body": "Pick the cause the readings above support best. When several apply, take the one with the strongest evidence first.",
+      "decide": "technician",
+      "x": 0,
+      "y": 500
+    },
+    {
+      "id": "to-startup",
+      "kind": "goto",
+      "title": "Startup performance triage",
+      "goto": "startup-performance-triage",
+      "x": -900,
+      "y": 600
+    },
+    {
+      "id": "to-disk-space",
+      "kind": "goto",
+      "title": "Disk space cleanup triage",
+      "goto": "disk-space-cleanup-triage",
+      "x": -600,
+      "y": 600
+    },
+    {
+      "id": "to-malware",
+      "kind": "goto",
+      "title": "Malware and virus removal",
+      "goto": "malware-virus-removal",
+      "x": -300,
+      "y": 600
+    },
+    {
+      "id": "power-plan",
+      "kind": "step",
+      "title": "Switch to a performance power plan",
+      "body": "Run S.A.K.'s power settings optimisation, which switches Windows to a performance plan. On a laptop, tell the customer this uses more battery.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "action.optimize_power_settings",
+          "args": {}
+        }
+      },
+      "risk": "system_change",
+      "evidence": "The power plan before and after, from the step result.",
+      "x": 0,
+      "y": 600
+    },
+    {
+      "id": "recheck",
+      "kind": "step",
+      "title": "Re-check the power plan and CPU speed",
+      "body": "Read the active plan and the processor clock again, then use the PC for a few minutes with the customer's usual apps. Note whether the slowness is gone.",
+      "action": {
+        "tool": "run_powershell",
+        "operation": "diagnose",
+        "args": {
+          "command": "$ErrorActionPreference='Continue'; Write-Output '== Active power plan =='; powercfg /getactivescheme; Write-Output '== Processor =='; Get-CimInstance Win32_Processor | Select-Object Name,LoadPercentage,CurrentClockSpeed,MaxClockSpeed",
+          "timeout_seconds": 60,
+          "requires_admin": false,
+          "max_output_bytes": 65536
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The active power plan and clock speed after the change, and how the PC behaved in use.",
+      "x": 0,
+      "y": 700
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 800
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "hardware-scan",
+      "type": "flow"
+    },
+    {
+      "from": "hardware-scan",
+      "to": "temperatures",
+      "type": "flow"
+    },
+    {
+      "from": "temperatures",
+      "to": "smart-scan",
+      "type": "flow"
+    },
+    {
+      "from": "smart-scan",
+      "to": "failing-drive-note",
+      "type": "attach"
+    },
+    {
+      "from": "smart-scan",
+      "to": "snapshot",
+      "type": "flow"
+    },
+    {
+      "from": "snapshot",
+      "to": "cause",
+      "type": "flow"
+    },
+    {
+      "from": "cause",
+      "to": "to-startup",
+      "type": "flow",
+      "label": "startup"
+    },
+    {
+      "from": "cause",
+      "to": "to-disk-space",
+      "type": "flow",
+      "label": "disk space"
+    },
+    {
+      "from": "cause",
+      "to": "to-malware",
+      "type": "flow",
+      "label": "malware"
+    },
+    {
+      "from": "cause",
+      "to": "power-plan",
+      "type": "flow",
+      "label": "power plan"
+    },
+    {
+      "from": "power-plan",
+      "to": "recheck",
+      "type": "flow"
+    },
+    {
+      "from": "recheck",
+      "to": "report",
+      "type": "flow"
+    }
+  ]
+}

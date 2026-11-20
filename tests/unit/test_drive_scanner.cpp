@@ -9,12 +9,17 @@
 #include "../support/test_hardware_guard.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QtConcurrent>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 // Real drive enumeration goes out to the OS (WMI / SetupAPI / volume APIs) and takes SECONDS.
@@ -49,6 +54,7 @@ private Q_SLOTS:
 
     // Start/Stop
     void startStop_lifecycle();
+    void stopDoesNotWaitForAScanInFlight();
 
     // Rescans come from disk/volume device notifications, debounced -- never from a timer
     void deviceChange_diskAndVolumeInterfacesRequestRescan();
@@ -279,7 +285,7 @@ void DriveScannerTests::refresh_doubleCallStillCompletes() {
     SAK_SKIP_UNLESS_REAL_HARDWARE_ALLOWED();
     DriveScanner scanner;
     scanner.refresh();
-    QVERIFY(scanner.m_isScanning.load());  // the first scan claimed the in-flight guard
+    QVERIFY(scanner.m_is_scanning.load());  // the first scan claimed the in-flight guard
     scanner.refresh();  // Lands while the first scan is still in flight -> swallowed at the CAS.
 
     QTRY_VERIFY_WITH_TIMEOUT(!scanner.getDrives().isEmpty(), kDriveEnumerationTimeoutMs);
@@ -289,12 +295,12 @@ void DriveScannerTests::refresh_doubleCallStillCompletes() {
     // becomes visible -- no timing assumption. The bare !isEmpty() above passes even with the
     // guard left permanently set, because the FIRST scan still landed; a wedged scanner then
     // ignores every later refresh() and hot-plug notification forever.
-    QVERIFY(!scanner.m_isScanning.load());
+    QVERIFY(!scanner.m_is_scanning.load());
 
     // ...and a released guard really does admit the next scan.
     scanner.refresh();
-    QVERIFY(scanner.m_isScanning.load());
-    QTRY_VERIFY_WITH_TIMEOUT(!scanner.m_isScanning.load(), kDriveEnumerationTimeoutMs);
+    QVERIFY(scanner.m_is_scanning.load());
+    QTRY_VERIFY_WITH_TIMEOUT(!scanner.m_is_scanning.load(), kDriveEnumerationTimeoutMs);
     scanner.refresh();  // Lands while the first scan is still in flight.
 
     // The second call is swallowed by the m_isScanning in-flight guard. The point is that
@@ -311,7 +317,7 @@ void DriveScannerTests::refresh_doubleCallStillCompletes() {
 void DriveScannerTests::startStop_lifecycle() {
     SAK_SKIP_UNLESS_REAL_HARDWARE_ALLOWED();
     DriveScanner scanner;
-    QVERIFY(!scanner.m_rescanDebounce->isActive());  // idle until a device change
+    QVERIFY(!scanner.m_rescan_debounce->isActive());  // idle until a device change
     scanner.start();
     // start() runs the initial scan, so the cache fills once it lands.
     QTRY_VERIFY_WITH_TIMEOUT(!scanner.getDrives().isEmpty(), kDriveEnumerationTimeoutMs);
@@ -334,7 +340,7 @@ void DriveScannerTests::startStop_lifecycle() {
     // ...and it drops the subscriptions, so nothing repopulates the cache it just dropped.
     QVERIFY(scanner.m_diskNotify == nullptr);
     QVERIFY(scanner.m_volumeNotify == nullptr);
-    QVERIFY(!scanner.m_rescanDebounce->isActive());
+    QVERIFY(!scanner.m_rescan_debounce->isActive());
     scanner.start();
     QTRY_VERIFY_WITH_TIMEOUT(!scanner.getDrives().isEmpty(), kDriveEnumerationTimeoutMs);
 
@@ -406,7 +412,7 @@ void DriveScannerTests::deviceChange_burstCoalescesIntoOneDebouncedRescan() {
     DriveScanner scanner;
     // Not monitoring yet: a stray notification must not start disk I/O.
     scanner.scheduleRescan();
-    QVERIFY(!scanner.m_rescanDebounce->isActive());
+    QVERIFY(!scanner.m_rescan_debounce->isActive());
 
     scanner.start();
     QTRY_VERIFY_WITH_TIMEOUT(!scanner.isScanning(), kDriveEnumerationTimeoutMs);
@@ -417,16 +423,16 @@ void DriveScannerTests::deviceChange_burstCoalescesIntoOneDebouncedRescan() {
         scanner.scheduleRescan();
         QVERIFY(!scanner.isScanning());
     }
-    QVERIFY(scanner.m_rescanDebounce->isActive());
-    QVERIFY(scanner.m_rescanDebounce->isSingleShot());
-    QTRY_VERIFY_WITH_TIMEOUT(scanner.isScanning() || !scanner.m_rescanDebounce->isActive(),
+    QVERIFY(scanner.m_rescan_debounce->isActive());
+    QVERIFY(scanner.m_rescan_debounce->isSingleShot());
+    QTRY_VERIFY_WITH_TIMEOUT(scanner.isScanning() || !scanner.m_rescan_debounce->isActive(),
                              kDriveEnumerationTimeoutMs);
     QTRY_VERIFY_WITH_TIMEOUT(!scanner.isScanning(), kDriveEnumerationTimeoutMs);
-    QVERIFY(!scanner.m_rescanDebounce->isActive());
+    QVERIFY(!scanner.m_rescan_debounce->isActive());
     QVERIFY(!scanner.getDrives().isEmpty());
     scanner.stop();
     scanner.scheduleRescan();
-    QVERIFY(!scanner.m_rescanDebounce->isActive());
+    QVERIFY(!scanner.m_rescan_debounce->isActive());
 }
 
 // ============================================================================
@@ -821,6 +827,35 @@ void DriveScannerTests::getMountPoints_reportsAuthoritativeEnumeration() {
     for (const QString& mount : mounts) {
         QVERIFY(!mount.isEmpty());
     }
+}
+
+// stop() -- and so the destructor -- joined a scan in flight on the GUI thread without bound. The
+// scan's task touches nothing of the scanner, so it is no longer waited for.
+void DriveScannerTests::stopDoesNotWaitForAScanInFlight() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kSettleTimeoutMs = 10'000;
+    auto may_return = std::make_shared<std::atomic<bool>>(false);
+    auto entered = std::make_shared<std::atomic<bool>>(false);
+    auto returned = std::make_shared<std::atomic<bool>>(false);
+    {
+        DriveScanner scanner;
+        // Stands for an enumeration stuck on a slow drive.
+        scanner.m_scanWatcher.setFuture(QtConcurrent::run([may_return, entered, returned]() {
+            entered->store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!may_return->load() && safety.elapsed() < kSafetyMs) {
+                QThread::msleep(5);
+            }
+            returned->store(true);
+            return sak::DriveScanResult{};
+        }));
+        QTRY_VERIFY_WITH_TIMEOUT(entered->load(), kSettleTimeoutMs);
+        scanner.stop();
+        QVERIFY2(!returned->load(), "stop() waited for the scan in flight");
+    }
+    may_return->store(true);
+    QThreadPool::globalInstance()->waitForDone(kSettleTimeoutMs);
 }
 
 QTEST_GUILESS_MAIN(DriveScannerTests)

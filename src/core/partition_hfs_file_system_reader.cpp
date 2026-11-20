@@ -33,43 +33,43 @@ PartitionHfsFileReadResult withOpenImage(
         result.blockers.append(QStringLiteral("Image path is required"));
         return result;
     }
-    QString openError;
-    auto image = openFileOrRawDeviceReadOnly(imagePath, &openError);
+    QString open_error;
+    const auto image = openFileOrRawDeviceReadOnly(imagePath, &open_error);
     if (!image) {
         result.blockers.append(
-            QStringLiteral("Unable to open HFS+ image read-only: %1").arg(openError));
+            QStringLiteral("Unable to open HFS+ image read-only: %1").arg(open_error));
         return result;
     }
     return callback(image.get());
 }
 
-QString safeExportName(QString name, const QString& fallbackId) {
+QString safeExportName(QString name, const QString& fallback_id) {
     name = name.trimmed();
-    static const QRegularExpression unsafeChars(QStringLiteral(R"([<>:"/\\|?*\x00-\x1F])"));
-    name.replace(unsafeChars, QStringLiteral("_"));
+    static const QRegularExpression kUnsafeChars(QStringLiteral(R"([<>:"/\\|?*\x00-\x1F])"));
+    name.replace(kUnsafeChars, QStringLiteral("_"));
     while (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' '))) {
         name.chop(1);
     }
     if (name.isEmpty()) {
-        name = QStringLiteral("entry_%1").arg(fallbackId);
+        name = QStringLiteral("entry_%1").arg(fallback_id);
     }
     return name.left(kExportNameMaxCharacters);
 }
 
-QString uniquePath(const QDir& dir, const QString& safeName, const QString& suffixId) {
-    QString candidate = dir.filePath(safeName);
+QString uniquePath(const QDir& dir, const QString& safe_name, const QString& suffix_id) {
+    QString candidate = dir.filePath(safe_name);
     if (!QFileInfo::exists(candidate)) {
         return candidate;
     }
 
-    const QFileInfo info(safeName);
-    const QString base = info.completeBaseName().isEmpty() ? safeName : info.completeBaseName();
+    const QFileInfo info(safe_name);
+    const QString base = info.completeBaseName().isEmpty() ? safe_name : info.completeBaseName();
     const QString suffix = info.suffix().isEmpty() ? QString()
                                                    : QStringLiteral(".%1").arg(info.suffix());
     for (int index = kFirstExportNameCollisionIndex; index < kMaxExportNameCollisionAttempts;
          ++index) {
         candidate =
-            dir.filePath(QStringLiteral("%1_%2_%3%4").arg(base, suffixId).arg(index).arg(suffix));
+            dir.filePath(QStringLiteral("%1_%2_%3%4").arg(base, suffix_id).arg(index).arg(suffix));
         if (!QFileInfo::exists(candidate)) {
             return candidate;
         }
@@ -112,20 +112,22 @@ public:
     HfsDirectoryExporter(QIODevice* image,
                          const PartitionHfsDirectoryExportOptions& options,
                          const QString& canonicalRoot)
-        : image_(image), options_(options), canonical_root_(canonicalRoot) {}
+        : m_image(image), m_options(options), canonical_root_(canonicalRoot) {}
 
     PartitionHfsDirectoryExportResult run(const QString& sourcePath,
                                           const QString& outputDirectory) {
-        pending_.append({.source_path = sourcePath.trimmed().isEmpty() ? QStringLiteral("/")
-                                                                       : sourcePath.trimmed(),
-                         .output_directory = outputDirectory});
-        while (!pending_.isEmpty()) {
-            if (!processFrame(pending_.takeLast())) {
+        m_pending.append({
+            .source_path = sourcePath.trimmed().isEmpty() ? QStringLiteral("/")
+                                                          : sourcePath.trimmed(),
+            .output_directory = outputDirectory,
+        });
+        while (!m_pending.isEmpty()) {
+            if (!processFrame(m_pending.takeLast())) {
                 break;
             }
         }
-        result_.ok = result_.blockers.isEmpty();
-        return result_;
+        m_result.ok = m_result.blockers.isEmpty();
+        return m_result;
     }
 
 private:
@@ -134,24 +136,26 @@ private:
         // are genuinely distinct directories that a lowercased path key would collide (dropping
         // one subtree), and HFS+ directory hard links reach one CNID by several paths (a path
         // key would re-export it or loop). The catalog id is unambiguous under either compare.
-        if (visited_directories_.contains(frame.catalog_id)) {
+        if (m_visited_directories.contains(frame.catalog_id)) {
             return true;
         }
-        visited_directories_.insert(frame.catalog_id);
+        m_visited_directories.insert(frame.catalog_id);
 
         const auto listing = PartitionHfsFileSystemReader::listDirectory(
-            image_, frame.source_path, std::max(1, options_.max_entries - result_.entries_scanned));
-        result_.warnings.append(listing.warnings);
+            m_image,
+            frame.source_path,
+            std::max(1, m_options.max_entries - m_result.entries_scanned));
+        m_result.warnings.append(listing.warnings);
         if (!listing.ok) {
-            result_.blockers.append(listing.blockers);
+            m_result.blockers.append(listing.blockers);
             return false;
         }
         return processEntries(listing.entries, QDir(frame.output_directory));
     }
 
-    bool processEntries(const QVector<PartitionHfsFileEntry>& entries, const QDir& targetDir) {
+    bool processEntries(const QVector<PartitionHfsFileEntry>& entries, const QDir& target_dir) {
         for (const auto& entry : entries) {
-            if (!processEntry(entry, targetDir)) {
+            if (!processEntry(entry, target_dir)) {
                 return false;
             }
         }
@@ -166,7 +170,7 @@ private:
         const QString safeName = safeExportName(entry.name, suffixId);
         const QString targetPath = uniquePath(targetDir, safeName, suffixId);
         if (targetPath.isEmpty()) {
-            result_.blockers.append(
+            m_result.blockers.append(
                 QStringLiteral("Unable to allocate unique output path for %1").arg(entry.path));
             return false;
         }
@@ -174,7 +178,7 @@ private:
             return exportDirectory(entry, targetPath);
         }
         if (!entry.regular_file) {
-            result_.warnings.append(
+            m_result.warnings.append(
                 QStringLiteral("Skipped unsupported HFS+ entry: %1").arg(entry.path));
             return true;
         }
@@ -182,39 +186,41 @@ private:
     }
 
     bool consumeEntrySlot() {
-        if (result_.entries_scanned >= options_.max_entries) {
-            result_.blockers.append(QStringLiteral("Export entry cap reached"));
+        if (m_result.entries_scanned >= m_options.max_entries) {
+            m_result.blockers.append(QStringLiteral("Export entry cap reached"));
             return false;
         }
-        ++result_.entries_scanned;
+        ++m_result.entries_scanned;
         return true;
     }
 
     bool exportDirectory(const PartitionHfsFileEntry& entry, const QString& targetPath) {
         if (!QDir().mkpath(targetPath)) {
-            result_.blockers.append(
+            m_result.blockers.append(
                 QStringLiteral("Unable to create exported directory: %1").arg(targetPath));
             return false;
         }
         // mkpath follows an existing reparse point instead of failing, so prove the realized
         // directory is still under the export root before anything is written beneath it.
         if (!pathWithinRoot(canonical_root_, targetPath)) {
-            result_.blockers.append(
+            m_result.blockers.append(
                 QStringLiteral("Exported directory escapes the export root (reparse point): %1")
                     .arg(targetPath));
             return false;
         }
-        ++result_.directories_exported;
-        pending_.append({.source_path = entry.path,
-                         .output_directory = targetPath,
-                         .catalog_id = entry.catalog_id});
+        ++m_result.directories_exported;
+        m_pending.append({
+            .source_path = entry.path,
+            .output_directory = targetPath,
+            .catalog_id = entry.catalog_id,
+        });
         return true;
     }
 
     bool exportFile(const PartitionHfsFileEntry& entry,
-                    const QDir& targetDir,
-                    const QString& safeName,
-                    const QString& suffixId,
+                    const QDir& target_dir,
+                    const QString& safe_name,
+                    const QString& suffix_id,
                     const QString& targetPath) {
         if (!fitsByteCaps(entry, entry.path)) {
             return false;
@@ -223,75 +229,77 @@ private:
             return false;
         }
         return entry.resource_fork_size_bytes == 0 ||
-               exportResourceFork(entry, targetDir, safeName, suffixId);
+               exportResourceFork(entry, target_dir, safe_name, suffix_id);
     }
 
     bool exportDataFork(const PartitionHfsFileEntry& entry, const QString& targetPath) {
-        const auto dataFork =
-            PartitionHfsFileSystemReader::readFile(image_, entry.path, options_.max_file_bytes);
-        result_.warnings.append(dataFork.warnings);
-        if (!dataFork.ok) {
-            result_.blockers.append(dataFork.blockers);
+        const auto data_fork =
+            PartitionHfsFileSystemReader::readFile(m_image, entry.path, m_options.max_file_bytes);
+        m_result.warnings.append(data_fork.warnings);
+        if (!data_fork.ok) {
+            m_result.blockers.append(data_fork.blockers);
             return false;
         }
-        if (!writeFile(targetPath, dataFork.data, &result_.blockers, entry.path, canonical_root_)) {
+        if (!writeFile(
+                targetPath, data_fork.data, &m_result.blockers, entry.path, canonical_root_)) {
             return false;
         }
-        ++result_.files_exported;
-        result_.bytes_exported += static_cast<uint64_t>(dataFork.data.size());
+        ++m_result.files_exported;
+        m_result.bytes_exported += static_cast<uint64_t>(data_fork.data.size());
         return true;
     }
 
     bool exportResourceFork(const PartitionHfsFileEntry& entry,
-                            const QDir& targetDir,
-                            const QString& safeName,
-                            const QString& suffixId) {
-        const auto resourceFork = PartitionHfsFileSystemReader::readResourceFork(
-            image_, entry.path, options_.max_file_bytes);
-        result_.warnings.append(resourceFork.warnings);
-        if (!resourceFork.ok) {
-            result_.blockers.append(resourceFork.blockers);
+                            const QDir& target_dir,
+                            const QString& safe_name,
+                            const QString& suffix_id) {
+        const auto resource_fork = PartitionHfsFileSystemReader::readResourceFork(
+            m_image, entry.path, m_options.max_file_bytes);
+        m_result.warnings.append(resource_fork.warnings);
+        if (!resource_fork.ok) {
+            m_result.blockers.append(resource_fork.blockers);
             return false;
         }
-        const QString resourcePath =
-            uniquePath(targetDir, QStringLiteral("%1.rsrc").arg(safeName), suffixId);
-        if (resourcePath.isEmpty()) {
-            result_.blockers.append(
+        const QString resource_path =
+            uniquePath(target_dir, QStringLiteral("%1.rsrc").arg(safe_name), suffix_id);
+        if (resource_path.isEmpty()) {
+            m_result.blockers.append(
                 QStringLiteral("Unable to allocate resource-fork output path for %1")
                     .arg(entry.path));
             return false;
         }
-        if (!writeFile(resourcePath,
-                       resourceFork.data,
-                       &result_.blockers,
+        if (!writeFile(resource_path,
+                       resource_fork.data,
+                       &m_result.blockers,
                        QStringLiteral("%1 resource fork").arg(entry.path),
                        canonical_root_)) {
             return false;
         }
-        ++result_.resource_forks_exported;
-        result_.bytes_exported += static_cast<uint64_t>(resourceFork.data.size());
+        ++m_result.resource_forks_exported;
+        m_result.bytes_exported += static_cast<uint64_t>(resource_fork.data.size());
         return true;
     }
 
-    bool fitsByteCaps(const PartitionHfsFileEntry& entry, const QString& entryPath) {
-        const uint64_t entryBytes = entry.size_bytes + entry.resource_fork_size_bytes;
-        const bool fileTooLarge = entry.size_bytes > options_.max_file_bytes ||
-                                  entry.resource_fork_size_bytes > options_.max_file_bytes;
-        const bool totalTooLarge = result_.bytes_exported > options_.max_total_bytes ||
-                                   entryBytes > options_.max_total_bytes - result_.bytes_exported;
-        if (fileTooLarge || totalTooLarge) {
-            result_.blockers.append(
-                QStringLiteral("Export byte cap reached before %1").arg(entryPath));
+    bool fitsByteCaps(const PartitionHfsFileEntry& entry, const QString& entry_path) {
+        const uint64_t entry_bytes = entry.size_bytes + entry.resource_fork_size_bytes;
+        const bool file_too_large = entry.size_bytes > m_options.max_file_bytes ||
+                                    entry.resource_fork_size_bytes > m_options.max_file_bytes;
+        const bool total_too_large = m_result.bytes_exported > m_options.max_total_bytes ||
+                                     entry_bytes >
+                                         m_options.max_total_bytes - m_result.bytes_exported;
+        if (file_too_large || total_too_large) {
+            m_result.blockers.append(
+                QStringLiteral("Export byte cap reached before %1").arg(entry_path));
             return false;
         }
         return true;
     }
 
-    QIODevice* image_;
-    PartitionHfsDirectoryExportOptions options_;
-    PartitionHfsDirectoryExportResult result_;
-    QVector<HfsExportFrame> pending_;
-    QSet<uint32_t> visited_directories_;
+    QIODevice* m_image;
+    PartitionHfsDirectoryExportOptions m_options;
+    PartitionHfsDirectoryExportResult m_result;
+    QVector<HfsExportFrame> m_pending;
+    QSet<uint32_t> m_visited_directories;
     const QString canonical_root_;
 };
 
@@ -330,11 +338,11 @@ PartitionHfsConsistencyCheckResult PartitionHfsFileSystemReader::checkConsistenc
         result.blockers.append(QStringLiteral("Image path is required"));
         return result;
     }
-    QString openError;
-    auto image = openFileOrRawDeviceReadOnly(image_path, &openError);
+    QString open_error;
+    const auto image = openFileOrRawDeviceReadOnly(image_path, &open_error);
     if (!image) {
         result.blockers.append(
-            QStringLiteral("Unable to open HFS+ image read-only: %1").arg(openError));
+            QStringLiteral("Unable to open HFS+ image read-only: %1").arg(open_error));
         return result;
     }
     return checkConsistency(image.get(), max_records);
@@ -426,11 +434,11 @@ PartitionHfsAttributeReadResult PartitionHfsFileSystemReader::readAttributeValue
         result.blockers.append(QStringLiteral("Image path is required"));
         return result;
     }
-    QString openError;
-    auto image = openFileOrRawDeviceReadOnly(image_path, &openError);
+    QString open_error;
+    const auto image = openFileOrRawDeviceReadOnly(image_path, &open_error);
     if (!image) {
         result.blockers.append(
-            QStringLiteral("Unable to open HFS+ image read-only: %1").arg(openError));
+            QStringLiteral("Unable to open HFS+ image read-only: %1").arg(open_error));
         return result;
     }
     return readAttributeValue(image.get(), file_id, attribute_name, max_bytes);
@@ -441,32 +449,32 @@ PartitionHfsDirectoryExportResult PartitionHfsFileSystemReader::exportDirectoryF
     const QString& source_path,
     const QString& output_directory,
     const PartitionHfsDirectoryExportOptions& options) {
-    PartitionHfsDirectoryExportResult exportResult;
-    appendHfsExportRequestBlockers(image_path, output_directory, options, &exportResult.blockers);
-    if (!exportResult.blockers.isEmpty()) {
-        return exportResult;
+    PartitionHfsDirectoryExportResult export_result;
+    appendHfsExportRequestBlockers(image_path, output_directory, options, &export_result.blockers);
+    if (!export_result.blockers.isEmpty()) {
+        return export_result;
     }
 
-    QString openError;
-    auto image = openFileOrRawDeviceReadOnly(image_path, &openError);
+    QString open_error;
+    const auto image = openFileOrRawDeviceReadOnly(image_path, &open_error);
     if (!image) {
-        exportResult.blockers.append(
-            QStringLiteral("Unable to open HFS+ image read-only: %1").arg(openError));
-        return exportResult;
+        export_result.blockers.append(
+            QStringLiteral("Unable to open HFS+ image read-only: %1").arg(open_error));
+        return export_result;
     }
 
     const QDir root(output_directory);
     if (!root.mkpath(QStringLiteral("."))) {
-        exportResult.blockers.append(QStringLiteral("Unable to create output directory"));
-        return exportResult;
+        export_result.blockers.append(QStringLiteral("Unable to create output directory"));
+        return export_result;
     }
     // Resolve the export root ONCE: every realized directory and file target is proved to sit
     // under this canonical path, so an image-supplied name or a reparse point planted at an
     // ancestor cannot redirect a write outside it.
     const QString canonicalRoot = QFileInfo(root.absolutePath()).canonicalFilePath();
     if (canonicalRoot.isEmpty()) {
-        exportResult.blockers.append(QStringLiteral("Unable to resolve export root path"));
-        return exportResult;
+        export_result.blockers.append(QStringLiteral("Unable to resolve export root path"));
+        return export_result;
     }
 
     return HfsDirectoryExporter(image.get(), options, canonicalRoot)

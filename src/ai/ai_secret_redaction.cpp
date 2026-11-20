@@ -5,6 +5,8 @@
 
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QRegularExpression>
 #include <QRegularExpressionMatch>
 #include <QSet>
@@ -18,6 +20,19 @@ namespace sak::ai {
 
 namespace {
 
+// Model vendor keys with a shape of their own rather than a plain prefix: Z.ai's are 32 lower-case
+// hex digits, a dot and the secret; Meta Model API keys are LLM_<secret> or LLM|<number>|<secret>
+// (both shapes as prior research, MIT, same owner, checks them). The secret part has no upper
+// bound here, unlike the shape check prior research makes on a pasted key: a longer one must not
+// leave its tail printed.
+void redactModelVendorKeyShapes(QString& result) {
+    static const QRegularExpression kZaiKey(QStringLiteral(R"(\b[0-9a-f]{32}\.[A-Za-z0-9]{8,})"));
+    result.replace(kZaiKey, QStringLiteral("[redacted-zai-key]"));
+    static const QRegularExpression kMetaKey(
+        QStringLiteral(R"(\bLLM(?:_[A-Za-z0-9_\-]{16,}|\|[0-9]+\|[^\s'<>\x22]+))"));
+    result.replace(kMetaKey, QStringLiteral("[redacted-meta-key]"));
+}
+
 // Vendor keys that announce themselves with a fixed prefix. Each is its own pattern rather than
 // one alternation so the replacement can NAME which vendor's credential was found -- a log
 // reader who sees [redacted-aws-key] knows which secret to rotate.
@@ -29,6 +44,17 @@ void redactVendorPrefixedKeys(QString& result) {
     static const QRegularExpression kContext7Key(QStringLiteral(R"(\bctx7sk-[A-Za-z0-9\-]{12,}\b)"),
                                                  QRegularExpression::CaseInsensitiveOption);
     result.replace(kContext7Key, QStringLiteral("[redacted-context7-key]"));
+
+    // Model vendors whose keys carry their own prefix (F-L4-2): xAI (xai-), Groq (gsk_),
+    // Fireworks (fw_). Anthropic (sk-ant-), OpenRouter (sk-or-) and DeepSeek (sk-) are already
+    // taken by the sk- rule above.
+    static const QRegularExpression kXaiKey(QStringLiteral(R"(\bxai-[A-Za-z0-9_\-]{20,}\b)"));
+    result.replace(kXaiKey, QStringLiteral("[redacted-xai-key]"));
+    static const QRegularExpression kGroqKey(QStringLiteral(R"(\bgsk_[A-Za-z0-9]{20,}\b)"));
+    result.replace(kGroqKey, QStringLiteral("[redacted-groq-key]"));
+    static const QRegularExpression kFireworksKey(QStringLiteral(R"(\bfw_[A-Za-z0-9]{20,}\b)"));
+    result.replace(kFireworksKey, QStringLiteral("[redacted-fireworks-key]"));
+    redactModelVendorKeyShapes(result);
 
     // GitHub personal/oauth/server/app/refresh tokens (ghp_, gho_, ghu_, ghs_, ghr_)
     static const QRegularExpression kGitHubToken(
@@ -50,6 +76,11 @@ void redactVendorPrefixedKeys(QString& result) {
     result.replace(kAwsAccessKey, QStringLiteral("[redacted-aws-key]"));
     static const QRegularExpression kGoogleApiKey(QStringLiteral(R"(\bAIza[A-Za-z0-9_\-]{35}\b)"));
     result.replace(kGoogleApiKey, QStringLiteral("[redacted-google-key]"));
+    // Google's newer API keys: "AQ." and URL-safe base64 (the owner's Gemini key had this form in
+    // the 2026-11-19 live run, 53 characters). 40 or more after the dot, so "AQ." in prose or a
+    // short identifier is left alone; no upper bound, so a longer key leaves no tail printed.
+    static const QRegularExpression kGoogleAqKey(QStringLiteral(R"(\bAQ\.[A-Za-z0-9_\-]{40,})"));
+    result.replace(kGoogleAqKey, QStringLiteral("[redacted-google-key]"));
 
     // Slack tokens (xox[bopas]-...) and Stripe keys (sk_live_..., rk_live_...)
     static const QRegularExpression kSlackToken(
@@ -70,6 +101,35 @@ void redactBearerTokens(QString& result) {
                                                 R"((Bearer\s+)[A-Za-z0-9_\-\.~+/=]{12,})"),
                                             QRegularExpression::CaseInsensitiveOption);
     result.replace(kBearer, QStringLiteral("\\1[redacted]"));
+}
+
+// A JSON Web Token (an OAuth access token or an OpenID ID token) outside an Authorization header:
+// in a token response, a log line or a query string (F-L4-2). Header and payload are base64url
+// JSON objects, so each starts "eyJ" (the encoding of `{"`); the signature may be empty for an
+// unsigned token, so it is optional.
+void redactJsonWebTokens(QString& result) {
+    static const QRegularExpression kJwt(
+        QStringLiteral(R"(\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*)"));
+    result.replace(kJwt, QStringLiteral("[redacted-jwt]"));
+}
+
+// Secrets this process holds, by value (registerSecretValue). Longest first, so a value that
+// contains another registered value is replaced whole.
+QMutex& registeredSecretsMutex() {
+    static QMutex mutex;
+    return mutex;
+}
+
+QStringList& registeredSecrets() {
+    static QStringList values;
+    return values;
+}
+
+void redactRegisteredSecrets(QString& result) {
+    const QMutexLocker locker(&registeredSecretsMutex());
+    for (const QString& value : registeredSecrets()) {
+        result.replace(value, QStringLiteral("[redacted-known-secret]"));
+    }
 }
 
 // A Cookie / Set-Cookie HEADER line carries a list of `name=value` pairs separated by "; ", and
@@ -341,9 +401,32 @@ bool keyNamesASecret(const QString& key) {
            std::any_of(words.cbegin(), words.cend() - 1, isSecretKeyQualifier);
 }
 
+void registerSecretValue(const QString& value) {
+    if (value.size() < kMinRegisteredSecretChars) {
+        return;
+    }
+    const QMutexLocker locker(&registeredSecretsMutex());
+    QStringList& values = registeredSecrets();
+    if (values.contains(value)) {
+        return;
+    }
+    values.append(value);
+    std::ranges::stable_sort(values, [](const QString& left, const QString& right) {
+        return left.size() > right.size();
+    });
+}
+
+void forgetSecretValue(const QString& value) {
+    const QMutexLocker locker(&registeredSecretsMutex());
+    registeredSecrets().removeAll(value);
+}
+
 QString redactSecrets(const QString& text) {
     QString result = text;
+    // Known values first: a pattern below may rewrite part of one and leave the rest unmatched.
+    redactRegisteredSecrets(result);
     redactVendorPrefixedKeys(result);
+    redactJsonWebTokens(result);
     redactBearerTokens(result);
     redactCookieHeaders(result);
     redactWifiKeyContent(result);

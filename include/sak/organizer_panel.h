@@ -4,15 +4,19 @@
 #pragma once
 
 #include "sak/file_management_file_system.h"
+#include "sak/location_picker.h"
 #include "sak/organizer_worker.h"
+#include "sak/panel_chrome.h"
 #include "sak/widget_helpers.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFutureWatcher>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMap>
+#include <QPair>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSpinBox>
@@ -27,6 +31,7 @@ class QVBoxLayout;
 class QGroupBox;
 class QDir;
 class DuplicateFinderWorker;
+class OrganizerPanelTests;  // unit-test friend (global namespace)
 
 namespace sak {
 class DetachableLogWindow;
@@ -41,6 +46,7 @@ class LogToggleSwitch;
  */
 class OrganizerPanel : public QWidget {
     Q_OBJECT
+    friend class ::OrganizerPanelTests;
 
 public:
     explicit OrganizerPanel(QWidget* parent = nullptr);
@@ -52,10 +58,10 @@ public:
     OrganizerPanel& operator=(OrganizerPanel&&) = delete;
 
     /** @brief Access the log toggle switch for MainWindow connection */
-    LogToggleSwitch* logToggle() const { return m_logToggle; }
+    [[nodiscard]] LogToggleSwitch* logToggle() const { return m_logToggle; }
 
     /** @brief Access the internal tab widget to add external tabs */
-    QTabWidget* tabWidget() const { return m_tabs; }
+    [[nodiscard]] QTabWidget* tabWidget() const { return m_tabs; }
 
 Q_SIGNALS:
     void statusMessage(const QString& message, int timeout_ms);
@@ -67,16 +73,13 @@ Q_SIGNALS:
 
 private Q_SLOTS:
     // Organizer slots
-    void onBrowseClicked();
     void onPreviewClicked();
     void onExecuteClicked();
     void onCancelClicked();
     void onAddCategoryClicked();
     void onRemoveCategoryClicked();
     void onResetCategoriesClicked();
-    void onSettingsClicked();
-    void onTargetPathChanged(const QString& path);
-    void onOrganizerTargetChanged(int index);
+    void onOrganizerLocationChanged();
 
     void onWorkerStarted();
     void onWorkerFinished();
@@ -92,7 +95,7 @@ private Q_SLOTS:
     void onDedupScanClicked();
     void onDedupCancelClicked();
     void onDedupSettingsClicked();
-    void onDedupTargetChanged(int index);
+    void onDedupTargetChanged();
     void onDedupWorkerStarted();
     void onDedupWorkerFinished();
     void onDedupWorkerFailed(int error_code, const QString& error_message);
@@ -102,33 +105,37 @@ private Q_SLOTS:
 
 private:
     void setupUi();
-    void refreshMountedFileSystemTargets();
-    void scanFileSystemTargets();
-    void addManualFileSystemTarget();
-    void populateFileSystemTargetCombos();
-    [[nodiscard]] FileManagementTarget currentTargetForCombo(const QComboBox* combo) const;
+    /// The quick targets (Home and the mounted volumes), listed once for both location rows.
+    void loadFileSystemTargets();
+    /// The target @p picker's location names, or an empty target when there is no picker.
+    [[nodiscard]] static FileManagementTarget currentTargetOf(const LocationPicker* picker);
+    [[nodiscard]] LocationPicker* createLocationPicker(const QString& name,
+                                                       const QString& description);
     [[nodiscard]] FileManagementTarget currentOrganizerTarget() const;
     [[nodiscard]] FileManagementTarget currentDedupTarget() const;
     void updateHeaderForTab(int index);
     QWidget* createOrganizerTab();
-    void connectOrganizerTabSignals(QPushButton* settings_btn);
+    void connectOrganizerTabSignals();
     QGroupBox* createTargetDirectoryGroup();
     QGroupBox* createCategoryMappingGroup();
-    void createOrganizerControls(QVBoxLayout* layout, QPushButton*& settings_btn);
+    void createOrganizerControls(QVBoxLayout* layout);
+    /// "If a name exists" and "Create category subfolders", each with its info button, as Option
+    /// widgets of the File Organizer page's Log footer row.
+    void createOrganizerOptions();
     QWidget* createDuplicateFinderTab();
     void connectDuplicateFinderTabSignals(QPushButton* settings_btn);
     QGroupBox* createScanDirectoriesGroup();
     void createDedupControls(QVBoxLayout* layout, QPushButton*& settings_btn);
     void setupDefaultCategories();
-    QMap<QString, QStringList> getCategoryMapping() const;
-    bool validateCategoryMapping() const;
+    [[nodiscard]] QMap<QString, QStringList> getCategoryMapping() const;
+    [[nodiscard]] bool validateCategoryMapping() const;
     bool validateOrganizerTarget();
     bool confirmOrganizerExecution(const QDir& target_dir);
     /// @brief Check the target, ask before a real run, and start the worker.
     void runOrganizer(bool preview);
     /// @brief The moved count and every file left behind, once a real run has finished.
     [[nodiscard]] QString organizerFailureReport(const QString& error_message) const;
-    OrganizerWorker::Config buildOrganizerConfig() const;
+    [[nodiscard]] OrganizerWorker::Config buildOrganizerConfig() const;
     void connectOrganizerWorkerSignals();
     void connectDedupWorkerSignals();
     void startOrganizerWorker(const OrganizerWorker::Config& config);
@@ -136,24 +143,25 @@ private:
     void setDedupRunning(bool running);
     void updateDirectorySummary();
     void updateDedupDirectorySummary();
+    /// The last scan's results in the Duplicate Finder page's status (empty removes them), in
+    /// @p tone's colour: duplicates found are a warning, none a success.
+    void showDedupResults(const QString& text, StatusTone tone = StatusTone::Normal);
     void showScrollableResultsDialog(const QString& title, const QString& text);
     void logMessage(const QString& message);
 
     // Tab widget
     QTabWidget* m_tabs{nullptr};
+    /// The File Organizer and Duplicate Finder sub-tab pages, each owning its status section.
+    QWidget* m_organizer_page{nullptr};
+    QWidget* m_dedup_page{nullptr};
     FileManagementExplorerPanel* m_file_explorer_panel{nullptr};
 
     // Dynamic header labels
     PanelHeaderWidgets m_headerWidgets{};
 
     // Organizer widgets
-    QLineEdit* m_target_path{nullptr};
-    QComboBox* m_organizer_target_combo{nullptr};
-    QPushButton* m_target_refresh_button{nullptr};
-    QPushButton* m_target_scan_button{nullptr};
-    QPushButton* m_target_manual_button{nullptr};
-    QPushButton* m_browse_button{nullptr};
-    QLabel* m_dir_summary_label{nullptr};
+    /// The folder to organize and the target it is on (sak::LocationPicker).
+    LocationPicker* m_organizer_location{nullptr};
 
     QTableWidget* m_category_table{nullptr};
     QPushButton* m_add_category_button{nullptr};
@@ -174,18 +182,19 @@ private:
     LogToggleSwitch* m_logToggle{nullptr};
 
     WorkerPtr<OrganizerWorker> m_worker;
-    bool m_operation_running{false};
 
     // Duplicate detection widgets
     QListWidget* m_dedup_directory_list{nullptr};
-    QComboBox* m_dedup_target_combo{nullptr};
+    LocationPicker* m_dedup_location{nullptr};
     QPushButton* m_dedup_add_button{nullptr};
     QPushButton* m_dedup_remove_button{nullptr};
     QPushButton* m_dedup_clear_button{nullptr};
     QPushButton* m_dedup_scan_button{nullptr};
     QPushButton* m_dedup_cancel_button{nullptr};
-    QLabel* m_dedup_summary_label{nullptr};
-    QLabel* m_dedup_results_label{nullptr};
+    /// The summary's file count, read on a worker thread (L15): the count's generation and its
+    /// line. setFuture drops an older count; the generation drops one the list has since outdated.
+    QFutureWatcher<QPair<int, QString>> m_dedup_summary_watcher;
+    int m_dedup_summary_generation{0};
     QProgressBar* m_dedup_progress_bar{nullptr};
     QSpinBox* m_dedup_min_size{nullptr};
     QCheckBox* m_dedup_recursive{nullptr};
@@ -194,7 +203,6 @@ private:
 
     WorkerPtr<DuplicateFinderWorker> m_dedup_worker;
     bool m_dedup_running{false};
-    QVector<FileManagementTarget> m_file_system_targets;
 };
 
 }  // namespace sak

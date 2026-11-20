@@ -64,9 +64,10 @@ struct Win32McpServerPolicy {
 
 /// Shape a ToolResult into the MCP `tools/call` result object. A screenshot (image
 /// present) becomes an `image` content block plus an optional text summary; a text
-/// result stays a single `text` block. Exposed so the content shaping -- including the
+/// result stays a single `text` block. A non-empty @p notice (a browser connection's version
+/// note) follows as a text block of its own. Exposed so the content shaping -- including the
 /// image branch -- is unit-testable without a live browser.
-[[nodiscard]] QJsonObject toolCallResult(const ToolResult& result);
+[[nodiscard]] QJsonObject toolCallResult(const ToolResult& result, const QString& notice = {});
 
 /// Handle one parsed JSON-RPC request. Returns the response object to write back,
 /// or std::nullopt for notifications (no `id`, e.g. notifications/initialized)

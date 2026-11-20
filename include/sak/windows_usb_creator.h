@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "sak/target_disk_guard.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QMutex>
@@ -208,7 +210,7 @@ public:
     /// @brief How long the disk-safety check waits for Windows to describe the target. A cold
     ///        PowerShell with the Storage module took 3.2 s on an idle physical PC; 5 s ran out
     ///        in a busy VM and failed every Windows USB job at once.
-    static constexpr int kDiskSafetyProbeTimeoutMs = 30'000;
+    static constexpr int kDiskSafetyProbeTimeoutMs = sak::target_disk::kSafetyProbeTimeoutMs;
 
 Q_SIGNALS:
     /**

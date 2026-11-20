@@ -4,7 +4,10 @@
 /// @file test_network_diagnostic_controller.cpp
 /// @brief Unit tests for NetworkDiagnosticController
 
+#include "sak/ethernet_config_manager.h"
 #include "sak/network_diagnostic_controller.h"
+#include "sak/process_runner.h"
+#include "sak/thread_custody.h"
 
 #include "../support/tcp_listeners.h"
 
@@ -15,6 +18,10 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+
+#include <atomic>
+#include <memory>
+#include <optional>
 
 using namespace sak;
 
@@ -27,6 +34,7 @@ private Q_SLOTS:
     void initialState_idle();
     void initialState_noActiveOps();
     void cancel_doesNotCrash();
+    void cancelStopsAnAdapterScanAndItsQuery();
     void iperfServer_notRunningInitially();
     void lanTransferServer_notRunningInitially();
     void lanTransferServer_listensOnlyOnTheChosenAddress();
@@ -38,6 +46,10 @@ private Q_SLOTS:
     void runLanTransferTest_durationOverMax_failsClosed();
     void runLanTransferTest_blockSizeOverMax_failsClosed();
     void continuousWiFiScan_firstScanRunsOffTheGuiThread();
+    void teardownRetainsAStuckOperationInsteadOfBlocking();
+    void lanTransferReportsToTheControllerThatStartedIt();
+    void destroyingTheControllerDuringALanTransferEndsItSafely();
+    void restoreSettingsRunsOffTheGuiThread();
 };
 
 void TestNetworkDiagnosticController::construction_default() {
@@ -68,6 +80,35 @@ void TestNetworkDiagnosticController::cancel_doesNotCrash() {
     NetworkDiagnosticController controller;
     controller.cancel();
     QCOMPARE(controller.currentState(), NetworkDiagnosticController::State::Idle);
+}
+
+// Closing the panel or the program during the start-up adapter scan stops it: its disabled-adapter
+// PowerShell query is ended, no result follows, and the teardown does not wait the query out. It
+// used to run its whole 30 s budget, and its thread outlived the 5 s stop deadline (testpc2,
+// 2026-11-21).
+void TestNetworkDiagnosticController::cancelStopsAnAdapterScanAndItsQuery() {
+    // An idle scan answers within seconds; this bounds a loaded PC's, past the query's 30 s.
+    constexpr int kScanTimeoutMs = 90'000;
+    // The controller's teardown deadline (kWorkerStopWaitMs in network_diagnostic_controller.cpp).
+    constexpr qint64 kStopDeadlineMs = 5000;
+    auto controller = std::make_unique<NetworkDiagnosticController>();
+    QSignalSpy complete(controller.get(), &NetworkDiagnosticController::adaptersScanComplete);
+    controller->scanAdapters();
+    controller->cancel();
+    QTRY_VERIFY_WITH_TIMEOUT(controller->canGenerateReport(), kScanTimeoutMs);
+    QCoreApplication::sendPostedEvents();
+    QCOMPARE(complete.count(), 0);
+    // The next scan starts afresh.
+    controller->scanAdapters();
+    QTRY_COMPARE_WITH_TIMEOUT(complete.count(), 1, kScanTimeoutMs);
+    // Torn down mid-scan, it stops within the deadline and leaves no thread behind.
+    const int custody_before = ThreadCustody::retainedCount();
+    controller->scanAdapters();
+    QElapsedTimer teardown;
+    teardown.start();
+    controller.reset();
+    QVERIFY2(teardown.elapsed() < kStopDeadlineMs, qPrintable(QString::number(teardown.elapsed())));
+    QCOMPARE(ThreadCustody::retainedCount(), custody_before);
 }
 
 void TestNetworkDiagnosticController::iperfServer_notRunningInitially() {
@@ -250,6 +291,149 @@ void TestNetworkDiagnosticController::continuousWiFiScan_firstScanRunsOffTheGuiT
     QCOMPARE(scans.count(), 0);
     QTRY_VERIFY_WITH_TIMEOUT(scans.count() >= 1, 60'000);
     controller.stopContinuousWiFiScan();
+}
+
+// Teardown joined every operation thread on the GUI thread without bound: an operation stuck past
+// its cancel froze the window at exit. It is now released within one bound, and a thread still
+// running is retained in ThreadCustody with the work it runs -- which holds what it uses -- until
+// it returns.
+void TestNetworkDiagnosticController::teardownRetainsAStuckOperationInsteadOfBlocking() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kReapTimeoutMs = 60'000;
+    struct Facts {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> may_return{false};
+        std::atomic<bool> returned{false};
+    };
+    auto facts = std::make_shared<Facts>();
+    auto used = std::make_shared<int>(0);  // stands for the worker object an operation uses
+    const std::weak_ptr<int> watch = used;
+    auto controller = std::make_unique<NetworkDiagnosticController>();
+    controller->runOnThread(
+        [facts, used]() {
+            facts->entered.store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!facts->may_return.load() && safety.elapsed() < kSafetyMs) {
+                QThread::msleep(5);
+            }
+            facts->returned.store(true);
+        },
+        NetworkDiagnosticController::State::ScanningAdapters);
+    used.reset();
+    QTRY_VERIFY_WITH_TIMEOUT(facts->entered.load(), kReapTimeoutMs);
+    const int custody_before = ThreadCustody::retainedCount();
+    controller.reset();
+    QVERIFY2(!facts->returned.load(), "teardown waited for a stuck operation");
+    QCOMPARE(ThreadCustody::retainedCount(), custody_before + 1);
+    QVERIFY2(!watch.expired(), "what the stuck operation uses was freed underneath it");
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(ThreadCustody::retainedCount(), custody_before, kReapTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(watch.expired(), kReapTimeoutMs);
+}
+
+// The upload's thread may outlive its controller, so it reports by posting to the application
+// object and reaches the controller there, never through `this`. A real loopback transfer still
+// delivers its progress and its result.
+void TestNetworkDiagnosticController::lanTransferReportsToTheControllerThatStartedIt() {
+    constexpr int kTransferTimeoutMs = 90'000;
+    NetworkDiagnosticController server;
+    QSignalSpy started(&server, &NetworkDiagnosticController::lanTransferServerStarted);
+    server.startLanTransferServer(0, QHostAddress(QHostAddress::LocalHost));
+    QCOMPARE(started.count(), 1);
+    const auto port = started.first().at(0).value<uint16_t>();
+
+    NetworkDiagnosticController client;
+    QSignalSpy progress(&client, &NetworkDiagnosticController::lanTransferProgress);
+    QSignalSpy complete(&client, &NetworkDiagnosticController::lanTransferComplete);
+    QSignalSpy errors(&client, &NetworkDiagnosticController::errorOccurred);
+    // Longer than one progress interval (1 s), so at least one progress report is due.
+    constexpr int kTransferSec = 3;
+    client.runLanTransferTest(QStringLiteral("127.0.0.1"), port, kTransferSec, 64);
+    QTRY_COMPARE_WITH_TIMEOUT(complete.count(), 1, kTransferTimeoutMs);
+    QCOMPARE(errors.count(), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.hasActiveOperations(), kTransferTimeoutMs);
+    server.stopLanTransferServer();
+}
+
+// Destroying the controller mid-upload cancels it; the report the upload posts afterwards finds
+// no controller and is dropped instead of reaching freed memory.
+void TestNetworkDiagnosticController::destroyingTheControllerDuringALanTransferEndsItSafely() {
+    constexpr qint64 kTeardownBoundMs = 5000 + 25'000;  // the bound, with room for load
+    constexpr int kSettleMs = 500;
+    NetworkDiagnosticController server;
+    QSignalSpy started(&server, &NetworkDiagnosticController::lanTransferServerStarted);
+    server.startLanTransferServer(0, QHostAddress(QHostAddress::LocalHost));
+    QCOMPARE(started.count(), 1);
+    const auto port = started.first().at(0).value<uint16_t>();
+
+    auto client = std::make_unique<NetworkDiagnosticController>();
+    QSignalSpy progress(client.get(), &NetworkDiagnosticController::lanTransferProgress);
+    constexpr int kLongTransferSec = 60;
+    client->runLanTransferTest(QStringLiteral("127.0.0.1"), port, kLongTransferSec, 64);
+    QTRY_VERIFY_WITH_TIMEOUT(progress.count() > 0, 60'000);
+    const int custody_before = ThreadCustody::retainedCount();
+    QElapsedTimer clock;
+    clock.start();
+    client.reset();
+    QVERIFY2(clock.elapsed() < kTeardownBoundMs, "teardown waited out the transfer");
+    QCOMPARE(ThreadCustody::retainedCount(), custody_before);
+    QTest::qWait(kSettleMs);  // the cancelled upload's posted report runs against no controller
+    server.stopLanTransferServer();
+}
+
+// Restore Settings ran its netsh calls on the GUI thread (and with the DHCP renew it now does, it
+// would wait there for a lease too). A netsh call that does not return now leaves the call at
+// once; the outcome arrives as ethernetRestoreComplete when the restore has finished.
+void TestNetworkDiagnosticController::restoreSettingsRunsOffTheGuiThread() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kWaitMs = 60'000;
+    struct Facts {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> may_return{false};
+        std::atomic<bool> returned{false};
+    };
+    const auto facts = std::make_shared<Facts>();
+    // Every netsh call succeeds; the first one does not return until the test lets it.
+    const ScopedProcessFaultInjector netsh(
+        [facts](const QString&, const QStringList&) -> std::optional<ProcessResult> {
+            if (!facts->entered.exchange(true)) {
+                QElapsedTimer safety;
+                safety.start();
+                while (!facts->may_return.load() && safety.elapsed() < kSafetyMs) {
+                    QThread::msleep(5);
+                }
+                facts->returned.store(true);
+            }
+            ProcessResult ok;
+            ok.exit_code = 0;
+            ok.std_out = QStringLiteral("Ok.");
+            return ok;
+        });
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    EthernetConfigSnapshot snapshot;
+    snapshot.adapterName = QStringLiteral("L2 Restore Test");
+    snapshot.ipv4Address = QStringLiteral("10.0.3.50");
+    snapshot.ipv4SubnetMask = QStringLiteral("255.255.255.0");
+    snapshot.ipv4Gateway = QStringLiteral("10.0.3.2");
+    snapshot.ipv4DnsServers = {QStringLiteral("1.1.1.1")};
+    snapshot.backupTimestamp = QDateTime::currentDateTime().toString(Qt::ISODate);
+    const QString path = dir.filePath(QStringLiteral("backup.json"));
+    EthernetConfigManager saver;
+    QVERIFY(saver.saveToFile(snapshot, path));
+
+    NetworkDiagnosticController controller;
+    QSignalSpy done(&controller, &NetworkDiagnosticController::ethernetRestoreComplete);
+    controller.restoreEthernetSettings(path, QStringLiteral("L2 Restore Test"));
+    QTRY_VERIFY_WITH_TIMEOUT(facts->entered.load(), kWaitMs);
+    QVERIFY2(!facts->returned.load(), "the restore ran its netsh call on the GUI thread");
+    QCOMPARE(done.count(), 0);
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, kWaitMs);
+    QVERIFY(done.first().at(0).toBool());
 }
 
 QTEST_MAIN(TestNetworkDiagnosticController)

@@ -4,6 +4,9 @@
 #include "sak/file_explorer_details_view.h"
 
 #include "sak/file_explorer_item_model.h"
+#include "sak/file_explorer_style_constants.h"
+#include "sak/multi_select_menu.h"
+#include "sak/path_view_policy.h"
 #include "sak/portable_settings.h"
 #include "sak/widget_helpers.h"
 
@@ -47,12 +50,14 @@ constexpr std::array kDefaultHiddenColumns = {
 /// The narrowest the Name column is made to fit the view.
 constexpr int kNameMinWidthPx = 160;
 
-constexpr std::array<std::pair<int, int>, 4> kDefaultColumnWidths = {{
-    {static_cast<int>(sak::FileExplorerItemModel::NameColumn), 280},
-    {static_cast<int>(sak::FileExplorerItemModel::TypeColumn), 110},
-    {static_cast<int>(sak::FileExplorerItemModel::SizeColumn), 90},
-    {static_cast<int>(sak::FileExplorerItemModel::ModifiedColumn), 140},
-}};
+constexpr std::array<std::pair<int, int>, 4> kDefaultColumnWidths = {
+    {
+        {static_cast<int>(sak::FileExplorerItemModel::NameColumn), 280},
+        {static_cast<int>(sak::FileExplorerItemModel::TypeColumn), 110},
+        {static_cast<int>(sak::FileExplorerItemModel::SizeColumn), 90},
+        {static_cast<int>(sak::FileExplorerItemModel::ModifiedColumn), 140},
+    },
+};
 
 }  // namespace
 
@@ -65,6 +70,10 @@ FileExplorerDetailsView::FileExplorerDetailsView(QWidget* parent) : QTableView(p
     setAccessibleName(tr("File explorer directory listing"));
     setContextMenuPolicy(Qt::CustomContextMenu);
     setShowGrid(false);
+    // Paths whole, shortened in the middle (UI standard, path columns). Not showWholePaths: its
+    // Ctrl+C would take the explorer's own copy of the files; Copy path is the explorer's command,
+    // and the model gives every cell its whole path as the tooltip.
+    showWholePathsInColumns(this, {FileExplorerItemModel::PathColumn});
     horizontalHeader()->setSectionsMovable(true);
     horizontalHeader()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(horizontalHeader(),
@@ -78,6 +87,8 @@ void FileExplorerDetailsView::showColumnMenu(const QPoint& position) {
         return;
     }
     QMenu menu(this);
+    // A column chooser: check boxes, open while several are toggled (sak::MultiSelectMenu).
+    MultiSelectMenu::attach(&menu);
     for (int column = 0; column < model()->columnCount(); ++column) {
         if (column == FileExplorerItemModel::NameColumn) {
             continue;  // Name always stays visible.
@@ -162,11 +173,19 @@ void FileExplorerDetailsView::scheduleFitNameColumn() {
     m_fit_name_queued = true;
     QMetaObject::invokeMethod(
         this,
-        [this]() {
+        [this] {
             m_fit_name_queued = false;
             fitNameColumn();
         },
         Qt::QueuedConnection);
+}
+
+int FileExplorerDetailsView::roomTakenBy(int column) const {
+    // Path stretches into what Name leaves, so it is counted at the width it is to have.
+    if (column == FileExplorerItemModel::PathColumn) {
+        return std::max(columnWidth(column), ui::kExplorerPathColumnMinWidthPx);
+    }
+    return columnWidth(column);
 }
 
 int FileExplorerDetailsView::dropColumnsForRoom(int room) {
@@ -177,7 +196,7 @@ int FileExplorerDetailsView::dropColumnsForRoom(int room) {
     int others = 0;
     for (int column = 0; column < model()->columnCount(); ++column) {
         if (column != FileExplorerItemModel::NameColumn && !isColumnHidden(column)) {
-            others += columnWidth(column);
+            others += roomTakenBy(column);
         }
     }
     for (const int column : kRoomDropOrder) {
@@ -185,7 +204,7 @@ int FileExplorerDetailsView::dropColumnsForRoom(int room) {
             break;
         }
         if (column < model()->columnCount() && !isColumnHidden(column)) {
-            others -= columnWidth(column);
+            others -= roomTakenBy(column);
             setColumnHidden(column, true);
             m_dropped_for_room.insert(column);
         }
@@ -206,12 +225,12 @@ void FileExplorerDetailsView::showEvent(QShowEvent* event) {
                         scheduleFitNameColumn();
                     }
                 });
-        connect(horizontalHeader(), &QHeaderView::sectionResized, this, [this]() {
+        connect(horizontalHeader(), &QHeaderView::sectionResized, this, [this] {
             if (!m_fitting_name) {
                 saveColumnState();
             }
         });
-        connect(horizontalHeader(), &QHeaderView::sectionMoved, this, [this]() {
+        connect(horizontalHeader(), &QHeaderView::sectionMoved, this, [this] {
             saveColumnState();
         });
         m_save_connections_installed = true;
@@ -237,7 +256,7 @@ void FileExplorerDetailsView::configureExplorerColumns() {
     horizontalHeader()->setSectionResizeMode(FileExplorerItemModel::AttributesColumn,
                                              QHeaderView::Interactive);
     horizontalHeader()->setSectionResizeMode(FileExplorerItemModel::PathColumn,
-                                             QHeaderView::Stretch);
+                                             QHeaderView::Interactive);
 }
 
 void FileExplorerDetailsView::saveColumnState() const {
@@ -286,6 +305,14 @@ void FileExplorerDetailsView::restoreColumnState() {
             setColumnHidden(column.toInt(), false);
         }
     }
+    // Every column is the user's to resize and the last fills the row (UI standard, column
+    // sizing). A saved header state carries its own resize modes and stretch setting, and an older
+    // one said Stretch on Path and no stretch at all, so every restore sets them again: set only
+    // in setModel, the restore on show took them away, and the gate's "last column does not fill
+    // the row" and "Path is not user-resizable (mode 1)" came and went with whatever the shared
+    // settings file held (EMAIL's chain8 and INTDRY round 3, 2026-11-24).
+    configureExplorerColumns();
+    horizontalHeader()->setStretchLastSection(true);
     for (int column = 0; column < widths.size() && column < model()->columnCount(); ++column) {
         const int width = widths.at(column).toInt();
         if (width > 0) {

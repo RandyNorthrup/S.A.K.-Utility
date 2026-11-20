@@ -46,6 +46,9 @@ install_manifest.txt
 !cmake/SakProductLibrary.cmake
 # Compiles Partition Manager's scripts into the program; must be tracked despite *.cmake
 !cmake/embed_text_files.cmake
+# Checks the vendored browser extension against its lock and stages it (a -P build step); must be
+# tracked despite *.cmake
+!cmake/verify_shared_extension.cmake
 # The program-file manifest and the script-types pin an elevation checks; first-party build code.
 !cmake/program_manifest.cmake
 !cmake/script_types_pin.cmake
@@ -338,22 +341,62 @@ tramp
 # Report outputs (generated files)
 *.csv
 *.html
+# The vendored shared browser-control extension's own pages (its recorder host and options page).
+!browser/shared-extension/*.html
+# The web host test bundle's pages (tests/unit/test_web_host_policy.cpp, test_web_host_pages.cpp).
+!tests/fixtures/web_host/test/*.html
+!tests/fixtures/web_host/other/*.html
+# The Workflows canvas page's entry (resources/web_flows.qrc); its manifest.json is below.
+!resources/web/flows/index.html
 *.json
+# The Workflows canvas page's SHA-256 manifest (test_flows_canvas_bundle reads it).
+!resources/web/flows/manifest.json
 !resources/ai/workflows/*.json
+# The program's own web bundles (resources/web/<name>/, scripts/web_bundle_manifest.py): every file
+# is pinned by its bundle's manifest.json and compiled in; none is a generated report.
+!resources/web/*/*.html
+!resources/web/**/*.json
 !resources/ai/providers/*.json
+# The model vendor catalogue (docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md 4.1) is hand-written source.
+!resources/ai/model_vendors.json
+# The vendored models.dev catalogue and its manifest (AI plan 4.5; vendor/models-dev/VENDOR.json).
+!vendor/models-dev/*.json
+# Built-in workflows, parts and QC filters (compiled into sak_flow) and the converter's goldens.
+!resources/flows/qc/*.json
+!resources/flows/store/flows/*.json
+!resources/flows/store/parts/*.json
+# Their SHA-256 pin (scripts/builtin_flow_manifest.py writes it).
+!resources/flows/builtin-manifest.json
+!tests/fixtures/flows/converted/*.json
+# The shipped built-ins' recorded changes and the steps relying on the manifest exemption
+# (test_flow_equivalence, test_flow_builtins).
+!tests/fixtures/flows/*.json
 !resources/icons/files/manifest.json
 # CRLF fixture for the AI store resource loader regression tests.
 !tests/fixtures/ai_store_crlf/workflows/*.json
+# The branding check's list of third-party programs it may find a hit in (scripts/check_branding.ps1).
+!scripts/branding_binary_allowlist.json
 # Reset Network fixtures: adapter captures from a stock Windows 11 VM (fix round S).
 !tests/fixtures/network_reset/*.json
-# Browser-control extension + native-host manifests are hand-written source.
-!browser/extension/*.json
+# The chat protocol JSON Schema, vendored byte for byte from the reference harness repo (test data).
+!tests/fixtures/ai_protocol_schema/*.json
+# The vendored shared extension's manifest and its lock; the native-host manifests are hand-written source.
+!browser/shared-extension/*.json
+!browser/shared-extension.lock.json
+# Model vendor wire fixtures: request goldens and redacted captures (AI plan section 6).
+!tests/fixtures/ai_vendors/**/*.json
 !browser/native-host/*.json
 !certification/PARTITION_MANAGER_CERTIFICATION_MATRIX.json
 # Mutation-test catalogs (R5-G18-1) are hand-written source, not report output.
 !scripts/mutation_catalogs/*.json
 # Error-message uniqueness gate baseline (committed allowlist of grandfathered duplicates).
 !scripts/error_message_duplicate_baseline.json
+# Quality ratchets: the coverage subsystem map and ledger, the mutation sweep's subsystems and its
+# survivor baseline. Hand-written or written only by their tools' update commands; not reports.
+!scripts/coverage_subsystems.json
+!scripts/coverage_baseline.json
+!scripts/mutation_sweep.json
+!scripts/mutation_sweep_baseline.json
 
 # Partition Manager non-native filesystem tool bundle. This directory is
 # manifest-gated and may contain exe/dll/json/license/source artifacts.
@@ -495,6 +538,7 @@ scripts/sign-config.ps1
 # actually analyzes (one entry per translation unit instead of one per target).
 build-tidy/
 build-tidy-fp/
+build-tidy-ratchet/
 build-tidy-core/
 # clang-cl tree for source-based BRANCH coverage (R5-G14-16b). OpenCppCoverage
 # measures line coverage only, so an untaken arm that shares a line with a taken
@@ -519,3 +563,8 @@ build-cov/
 # describes the developer's machine, not the product. Project conventions live in the
 # tracked AGENTS.md instead.
 AGENTS.local.md
+
+# The download library, its pinned vendor keys, and the vendor listings its tests replay (v0.9.4).
+!resources/image_catalog/catalog.json
+!resources/image_catalog/keys/*.pem
+!tests/fixtures/image_catalog/**

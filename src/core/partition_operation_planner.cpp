@@ -143,6 +143,7 @@ void insertHfsRisks(QHash<int, OperationRisk>* risks) {
         {static_cast<int>(PartitionOperationType::HfsCreateSymlink), OperationRisk::Destructive},
         {static_cast<int>(PartitionOperationType::HfsCreateHardlink), OperationRisk::Destructive},
         {static_cast<int>(PartitionOperationType::HfsDeleteHardlink), OperationRisk::Destructive},
+        {static_cast<int>(PartitionOperationType::SanitizeDisk), OperationRisk::Destructive},
     };
     insertRiskEntries(risks, entries);
 }

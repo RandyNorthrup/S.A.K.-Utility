@@ -6,8 +6,12 @@
 
 #include "sak/program_enumerator.h"
 
+#include "sak/hive_lease.h"
 #include "sak/layout_constants.h"
+#include "sak/logger.h"
 #include "sak/process_runner.h"
+#include "sak/system_records.h"
+#include "sak/user_accounts.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -457,6 +461,68 @@ QVector<ProgramInfo> ProgramEnumerator::scanRegistryPrograms() {
         scanRegistryHive(HKEY_CURRENT_USER, kUninstallKeyHKCU, ProgramInfo::Source::RegistryHKCU);
     all.append(hkcu);
 
+    // Every other account Windows has a hive loaded for (the person signed in at the PC, when
+    // S.A.K. was elevated as another administrator), through HKEY_USERS\<SID>. A hive that is not
+    // loaded is not loaded for this: see user_accounts.h.
+    const LiveSystemRecords records;
+    const QString own_sid = records.currentUserSid();
+    for (const UserAccount& account : loadedUserHives(records)) {
+        if (account.sid.compare(own_sid, Qt::CaseInsensitive) == 0) {
+            continue;  // that one is HKCU, read above
+        }
+        const QString subkey = account.sid + QLatin1Char('\\') +
+                               QString::fromWCharArray(kUninstallKeyHKCU);
+        // Another account's hive is readable only to an administrator: an unelevated run lists
+        // what it always listed (HKLM and its own HKCU), and does not call that incomplete.
+        if (records.subkeys(RegistryRoot::Users, subkey, RegistryView::Native).status !=
+            ReadStatus::Ok) {
+            sak::logDebug("[ProgramEnumerator] programs of account {} not read (no access)",
+                          account.sid.toStdString());
+            continue;
+        }
+        const std::wstring path = subkey.toStdWString();
+        all.append(scanRegistryHive(HKEY_USERS, path.c_str(), ProgramInfo::Source::RegistryHKU));
+    }
+    all.append(scanUnloadedAccounts(records));
+    return all;
+}
+
+QVector<ProgramInfo> ProgramEnumerator::scanUnloadedAccounts(const SystemRecords& records) {
+    // Owner ruling 2026-11-17: an account nobody is signed in to is read by loading its hive for
+    // the length of the read, under a lease (hive_lease.h). The sweep first unloads any lease a
+    // crashed run left. An unelevated run cannot load a hive and lists what it always listed.
+    const std::unique_ptr<HiveLoader> loader = makeLiveHiveLoader();
+    for (const QString& left : sweepLeftoverLeases(*loader).unloaded) {
+        sak::logInfo("[ProgramEnumerator] unloaded {}, left loaded by an earlier run",
+                     left.toStdString());
+    }
+    QVector<ProgramInfo> all;
+    for (const UnloadedAccount& account : unloadedUserHives(records)) {
+        auto lease = HiveLease::acquire(*loader, account.hive_file, account.sid);
+        if (!lease) {
+            sak::logDebug("[ProgramEnumerator] programs of account {} not read: {}",
+                          account.sid.toStdString(),
+                          lease.error().toStdString());
+            continue;
+        }
+        const QString mount = (*lease)->mountName();
+        const std::wstring path =
+            (mount + QLatin1Char('\\') + QString::fromWCharArray(kUninstallKeyHKCU)).toStdWString();
+        for (ProgramInfo program :
+             scanRegistryHive(HKEY_USERS, path.c_str(), ProgramInfo::Source::RegistryHKU)) {
+            // Named by the account's SID, as a loaded hive's programs are: the lease is gone
+            // after this read, and is taken again for an uninstall.
+            program.registryKeyPath.replace(QStringLiteral("HKU\\") + mount,
+                                            QStringLiteral("HKU\\") + account.sid,
+                                            Qt::CaseInsensitive);
+            all.append(program);
+        }
+        if (const QString failed = (*lease)->release(); !failed.isEmpty()) {
+            sak::logWarning("[ProgramEnumerator] {} did not unload ({}); the next run unloads it",
+                            mount.toStdString(),
+                            failed.toStdString());
+        }
+    }
     return all;
 }
 
@@ -468,6 +534,9 @@ QString hivePrefix(HKEY hive) {
     }
     if (hive == HKEY_CURRENT_USER) {
         return QStringLiteral("HKCU");
+    }
+    if (hive == HKEY_USERS) {
+        return QStringLiteral("HKU");
     }
     return {};
 }

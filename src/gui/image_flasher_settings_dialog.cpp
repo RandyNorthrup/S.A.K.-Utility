@@ -4,6 +4,7 @@
 #include "sak/image_flasher_settings_dialog.h"
 
 #include "sak/app_paths.h"
+#include "sak/busy_feedback.h"
 #include "sak/config_manager.h"
 #include "sak/format_utils.h"
 #include "sak/info_button.h"
@@ -16,12 +17,14 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDirIterator>
+#include <QFutureWatcher>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QtConcurrent>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -69,12 +72,22 @@ constexpr int kLargeDriveThresholdMaximumGb = 2048;
 constexpr int kLargeDriveThresholdStepGb = 8;
 constexpr int kDefaultLargeDriveThresholdGb = 128;
 
+/// A group box's own layout takes no margins: the theme pads a group box (UI standard section 2).
+void useGroupBoxPadding(QLayout* layout) {
+    layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
+}
+
 }  // namespace
 
 ImageFlasherSettingsDialog::ImageFlasherSettingsDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle("Image Flasher Settings");
     setModal(true);
     resize(sak::kFlasherSettingsW, sak::kFlasherSettingsH);
+    connect(&m_cache_watcher, &QFutureWatcherBase::finished, this, [this] {
+        const auto [dir_count, total_bytes] = m_cache_watcher.result();
+        showCacheInfo(dir_count, total_bytes);
+    });
 
     setupUi();
     loadSettings();
@@ -85,6 +98,9 @@ ImageFlasherSettingsDialog::~ImageFlasherSettingsDialog() = default;
 void ImageFlasherSettingsDialog::setupUi() {
     Q_ASSERT(layout() == nullptr);  // setupUi not called twice
     auto* main_layout = new QVBoxLayout(this);
+    // A dialog's margin is 16 (UI standard section 2).
+    main_layout->setContentsMargins(
+        sak::ui::kMarginLarge, sak::ui::kMarginLarge, sak::ui::kMarginLarge, sak::ui::kMarginLarge);
     setupUi_generalSection(main_layout);
     setupUi_advancedSection(main_layout);
     setupUi_buttonBar(main_layout);
@@ -107,6 +123,7 @@ void ImageFlasherSettingsDialog::setupUi_generalSection(QVBoxLayout* main_layout
     // Verification group
     auto* verification_group = new QGroupBox("Verification", this);
     auto* verification_layout = new QGridLayout(verification_group);
+    useGroupBoxPadding(verification_layout);
 
     auto* val_label_widget = sak::InfoButton::createInfoLabel(
         "Validation mode:",
@@ -141,6 +158,7 @@ void ImageFlasherSettingsDialog::setupUi_generalSection(QVBoxLayout* main_layout
 void ImageFlasherSettingsDialog::setupUi_performanceSection(QVBoxLayout* main_layout) {
     auto* performance_group = new QGroupBox("Performance", this);
     auto* performance_layout = new QGridLayout(performance_group);
+    useGroupBoxPadding(performance_layout);
 
     // The unit is the field's suffix: "Buffer Size (MB): 64 MB" gave it twice (review 4, Y18).
     auto* buf_label_widget = sak::InfoButton::createInfoLabel(
@@ -194,6 +212,7 @@ void ImageFlasherSettingsDialog::setupUi_advancedSection(QVBoxLayout* main_layou
     // disable, which is worse than no checkbox at all.
     auto* safety_group = new QGroupBox("Safety", this);
     auto* safety_layout = new QVBoxLayout(safety_group);
+    useGroupBoxPadding(safety_layout);
 
     m_showLargeDriveWarningCheck = new QCheckBox("Show large drive warning", safety_group);
     auto* lg_row = new QHBoxLayout();
@@ -231,6 +250,7 @@ void ImageFlasherSettingsDialog::setupUi_advancedSection(QVBoxLayout* main_layou
     // Behavior group
     auto* behavior_group = new QGroupBox("Behavior", this);
     auto* behavior_layout = new QVBoxLayout(behavior_group);
+    useGroupBoxPadding(behavior_layout);
 
     m_unmountOnCompletionCheck = new QCheckBox("Unmount drives on completion", behavior_group);
     auto* unm_row = new QHBoxLayout();
@@ -256,6 +276,7 @@ void ImageFlasherSettingsDialog::setupUi_buttonBar(QVBoxLayout* main_layout) {
     // Storage group
     auto* storage_group = new QGroupBox("Storage", this);
     auto* storage_layout = new QVBoxLayout(storage_group);
+    useGroupBoxPadding(storage_layout);
 
     m_cacheInfoLabel = new QLabel(storage_group);
     m_cacheInfoLabel->setStyleSheet(
@@ -398,24 +419,23 @@ qint64 ImageFlasherSettingsDialog::calculateCacheSize() {
 void ImageFlasherSettingsDialog::updateCacheInfo() {
     Q_ASSERT(m_cacheInfoLabel);
     Q_ASSERT(m_clearCacheButton);
-    const QStringList dirs = findCacheDirectories();
-    qint64 total_bytes = 0;
-    for (const auto& dir_path : dirs) {
-        QDirIterator it(dir_path, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            it.next();
-            total_bytes += it.fileInfo().size();
-        }
-    }
+    // Sizing walks every cached download's files: on a worker thread, so the dialog opens at
+    // once and says it is measuring (L15).
+    m_cacheInfoLabel->setText("Measuring the download caches...");
+    m_clearCacheButton->setEnabled(false);
+    m_cache_watcher.setFuture(QtConcurrent::run([] {
+        return QPair<qsizetype, qint64>(findCacheDirectories().size(), calculateCacheSize());
+    }));
+}
 
-    if (dirs.isEmpty()) {
+void ImageFlasherSettingsDialog::showCacheInfo(qsizetype dir_count, qint64 total_bytes) {
+    if (dir_count == 0) {
         m_cacheInfoLabel->setText("No cached downloads found.");
         m_clearCacheButton->setEnabled(false);
     } else {
-        QString size_str;
-        size_str = sak::formatBytes(total_bytes);
         m_cacheInfoLabel->setText(
-            QString("%1 using %2.").arg(cachedFoldersCount(dirs.size()), size_str));
+            QString("%1 using %2.")
+                .arg(cachedFoldersCount(dir_count), sak::formatBytes(total_bytes)));
         m_clearCacheButton->setEnabled(true);
     }
 }
@@ -427,10 +447,16 @@ void ImageFlasherSettingsDialog::onClearDownloadCaches() {
         return;
     }
 
-    const qint64 total_bytes = calculateCacheSize();
-    const QString size_str = sak::formatBytes(total_bytes);
+    const std::optional<qint64> measured = sak::runWithBusyDialog<qint64>(
+        this, "Clear Download Caches", "Measuring the download caches...", [] {
+            return calculateCacheSize();
+        });
+    if (!measured.has_value()) {
+        return;  // Cancelled before anything was deleted.
+    }
+    const QString size_str = sak::formatBytes(*measured);
 
-    auto reply =
+    const auto reply =
         sak::showQuestionLogged(this,
                                 "Clear Download Caches",
                                 QString("This will delete %1 (%2) "
@@ -445,18 +471,24 @@ void ImageFlasherSettingsDialog::onClearDownloadCaches() {
         return;
     }
 
-    int removed_count = 0;
-    int failed_count = 0;
-    for (const auto& dir_path : dirs) {
-        // Never through a link: a junction among the cached folders is removed as itself.
-        if (sak::no_follow::removeTree(dir_path)) {
-            removed_count++;
-            sak::logInfo("Cleared download cache: " + dir_path.toStdString());
-        } else {
-            failed_count++;
-            sak::logWarning("Failed to remove cache directory: " + dir_path.toStdString());
-        }
-    }
+    // Deleting gigabytes runs on a worker thread under a busy dialog; it runs to its end, since a
+    // half-removed cache folder is no use to anyone (L15).
+    const auto [removed_count, failed_count] = sak::runWithBusyDialogToEnd<QPair<int, int>>(
+        this, "Clear Download Caches", "Deleting the download caches...", [dirs] {
+            int removed = 0;
+            int failed = 0;
+            for (const auto& dir_path : dirs) {
+                // Never through a link: a junction among the cached folders is removed as itself.
+                if (sak::no_follow::removeTree(dir_path)) {
+                    removed++;
+                    sak::logInfo("Cleared download cache: " + dir_path.toStdString());
+                } else {
+                    failed++;
+                    sak::logWarning("Failed to remove cache directory: " + dir_path.toStdString());
+                }
+            }
+            return QPair<int, int>(removed, failed);
+        });
 
     updateCacheInfo();
 

@@ -6,11 +6,13 @@
 
 #include "sak/ost_converter_constants.h"
 #include "sak/ost_converter_widget.h"
+#include "sak/panel_chrome.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QDateEdit>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -140,6 +142,34 @@ private Q_SLOTS:
                               QStringLiteral("Size"),
                               QStringLiteral("Status"),
                               QStringLiteral("Progress")}));
+    }
+
+    // L13: View Report, Convert All and Cancel were a bar at the end of the scrolling form, out
+    // of sight under a long queue. They are the Email page's footer actions, in footer order,
+    // and still enable as a run starts and ends.
+    void theRunButtonsAreFooterActions() {
+        sak::OstConverterWidget widget;
+        const auto* chrome = sak::PanelChrome::find(&widget);
+        QVERIFY(chrome != nullptr && chrome->footerActions() != nullptr);
+        const auto role = [](const QWidget* button) {
+            return static_cast<sak::FooterRole>(button->property(sak::kFooterRoleProperty).toInt());
+        };
+        QCOMPARE(role(widget.m_view_report_button), sak::FooterRole::Action);
+        QCOMPARE(role(widget.m_convert_button), sak::FooterRole::Primary);
+        QCOMPARE(role(widget.m_cancel_button), sak::FooterRole::Cancel);
+        for (const QPushButton* button :
+             {widget.m_view_report_button, widget.m_convert_button, widget.m_cancel_button}) {
+            QVERIFY2(chrome->footerActions()->isAncestorOf(button), qPrintable(button->text()));
+        }
+        QVERIFY(widget.m_convert_button->isEnabled());
+        QVERIFY(!widget.m_cancel_button->isEnabled());
+        QVERIFY(!widget.m_view_report_button->isEnabled());
+        widget.setConvertingState(true);
+        QVERIFY(!widget.m_convert_button->isEnabled());
+        QVERIFY(widget.m_cancel_button->isEnabled());
+        widget.setConvertingState(false);
+        QVERIFY(widget.m_convert_button->isEnabled());
+        QVERIFY(!widget.m_cancel_button->isEnabled());
     }
 
     // A whole store holding nothing is an answer, not a blank line in the queue.

@@ -15,6 +15,7 @@
 #include "sak/app_action_service.h"
 #include "sak/app_organizer_helpers.h"
 #include "sak/app_partition_op_parse.h"
+#include "sak/app_paths.h"
 #include "sak/cleanup_worker.h"
 #include "sak/dns_diagnostic_tool.h"
 #include "sak/email_attachment_saver.h"
@@ -26,13 +27,17 @@
 #include "sak/file_recovery_engine.h"
 #include "sak/flash_coordinator.h"
 #include "sak/format_utils.h"
+#include "sak/hive_lease.h"
 #include "sak/image_source.h"
+#include "sak/install_footprint.h"
 #include "sak/layout_constants.h"
 #include "sak/leftover_cleanup_item_guard.h"
 #include "sak/leftover_scan_provenance.h"
 #include "sak/logger.h"
 #include "sak/mbox_parser.h"
 #include "sak/network_adapter_admin.h"
+#include "sak/network_adapter_inspector.h"
+#include "sak/offline_windows.h"
 #include "sak/organizer_worker.h"
 #include "sak/ost_conversion_worker.h"
 #include "sak/ost_converter_types.h"
@@ -47,7 +52,10 @@
 #include "sak/recycle_bin.h"
 #include "sak/restore_point_manager.h"
 #include "sak/storage_inventory_worker.h"
+#include "sak/system_records.h"
+#include "sak/uninstall_change_journal.h"
 #include "sak/uninstall_worker.h"
+#include "sak/user_accounts.h"
 #include "sak/wifi_setup_script.h"
 #include "sak/worker_base.h"
 
@@ -67,8 +75,10 @@
 #include <cmath>
 #include <expected>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <windows.h>
 
@@ -2261,6 +2271,7 @@ struct Win32MatchSummary {
     ProgramInfo representative;
     bool saw_name = false;
     bool saw_system_component = false;
+    QString other_account;  ///< an account the name is installed for that is not this one
 };
 
 Win32MatchSummary collectWin32Matches(const QVector<ProgramInfo>& programs, const QString& name) {
@@ -2272,6 +2283,13 @@ Win32MatchSummary collectWin32Matches(const QVector<ProgramInfo>& programs, cons
         summary.saw_name = true;
         if (program.isSystemComponent) {
             summary.saw_system_component = true;  // hidden runtime/driver -- never silent-removed
+            continue;
+        }
+        // Another account's program: its uninstaller would run as this account and remove nothing
+        // of theirs (owner ruling 2026-11-17), so it is never run headless.
+        if (const QString account = accountSidOfRegistryPath(program.registryKeyPath);
+            !account.isEmpty()) {
+            summary.other_account = account;
             continue;
         }
         QString cmd;
@@ -2322,7 +2340,11 @@ AppActionResult uninstallWin32Program(const QJsonObject& args,
     // Standard mode + setHeadlessSilent: run the SILENT native uninstaller (quietUninstallString
     // or msiexec /qn, hard 20-min cap; interactive-only was already refused in resolve) then a
     // fast, REPORT-ONLY leftover scan (ScanLevel::Safe -- it never deletes; cleanup is a separate
-    // step). createRestorePoint false: the gate offers a restore point (a worker one needs admin).
+    // step). createRestorePoint true, as the GUI path makes one: the worker creates a System
+    // Restore point (or reuses one from the last 24 hours) before anything runs, and refuses the
+    // uninstall when there is neither (System Restore off, or no elevation). What the installer
+    // recorded is captured before the uninstaller runs (install_footprint.h), for the scan and for
+    // verifying a later software.clean_leftovers.
     //
     // ACCEPTED RESIDUALS (adversarial review, all bounded, none corrupting): (a) a publisher that
     // mislabels QuietUninstallString with an interactive command slips past the silent check and
@@ -2332,7 +2354,7 @@ AppActionResult uninstallWin32Program(const QJsonObject& args,
     // without a reboot notice (the worker does not surface nativeExitCode). Interactive hang and
     // wrong-program/system-component removal are PREVENTED (resolve refuses them up front).
     const sak::WorkerPtr<UninstallWorker> worker = sak::makeWorker<UninstallWorker>(
-        program, UninstallWorker::Mode::Standard, ScanLevel::Safe, false);
+        program, UninstallWorker::Mode::Standard, ScanLevel::Safe, true);
     worker->setHeadlessSilent(true);
     return driveUninstallWorker(*worker, name, kWin32UninstallTimeoutMs, should_cancel);
 }
@@ -2421,11 +2443,38 @@ QString validateCleanupItem(const QJsonObject& obj, LeftoverItem& out) {
 struct CleanupTally {
     int succeeded = 0;
     int failed = 0;
+    QString journal_file;     // the run's change journal (what undo puts back)
+    QJsonArray verification;  // per footprint: what the installer recorded that is still there
     QStringList recycle_fallback_paths;  // items PERMANENTLY deleted after the Recycle Bin failed
     QStringList errors;
     QMap<QString, QString> errors_by_path;
     QJsonArray per_item;
 };
+
+// The journal's id ("run-<32 hex>"), the name of the folder holding journal.json; empty for none.
+QString journalIdOf(const QString& journal_file) {
+    return journal_file.isEmpty() ? QString() : QFileInfo(journal_file).dir().dirName();
+}
+
+// After a cleanup: for each install footprint captured this session that names a cleaned item, what
+// the installer recorded that is still on the PC (item 5 of the v0.9.4 Advanced Uninstall work).
+QJsonArray verifyCleanedFootprints(const QVector<LeftoverItem>& items) {
+    QJsonArray out;
+    const LiveSystemRecords records;
+    for (const InstallFootprint& footprint :
+         InstallFootprintStore::instance().footprintsFor(items)) {
+        const FootprintVerification verification = verifyFootprintRemoved(footprint, records);
+        out.append(QJsonObject{
+            {QStringLiteral("program"), footprint.program_name},
+            {QStringLiteral("checked"), verification.checked},
+            {
+                QStringLiteral("still_present"),
+                jsonStringArrayCapped(verification.remaining, kMaxReportedListEntries),
+            },
+        });
+    }
+    return out;
+}
 
 // Build the tool result from the accumulated tally. ok = no item outright FAILED. Exact failure
 // reasons and recycle-to-permanent escalations remain explicit in structured output.
@@ -2440,7 +2489,10 @@ AppActionResult buildCleanupResult(int items_total, const CleanupTally& tally) {
         {QStringLiteral("permanently_deleted_count"), tally.recycle_fallback_paths.size()},
         {QStringLiteral("permanently_deleted"),
          jsonStringArrayCapped(tally.recycle_fallback_paths, kMaxReportedListEntries)},
-        {QStringLiteral("items"), tally.per_item}};
+        {QStringLiteral("items"), tally.per_item},
+        {QStringLiteral("journal_id"), journalIdOf(tally.journal_file)},
+        {QStringLiteral("footprint_verification"), tally.verification},
+    };
     QString message = ok ? QStringLiteral("Cleaned %1")
                                .arg(countOf(tally.succeeded,
                                             QStringLiteral("leftover item"),
@@ -2459,6 +2511,23 @@ AppActionResult buildCleanupResult(int items_total, const CleanupTally& tally) {
     return {ok, message, data};
 }
 
+// The journal the run wrote, then -- on WorkerBase::finished, which fires after execute() returns,
+// i.e. AFTER cleanupComplete and itemCleanupError, queued to this caller-thread context in emission
+// order -- the verification of what the installer recorded and the tool result.
+void connectCleanupOutcome(CleanupWorker& worker,
+                           AsyncActionInvocation& inv,
+                           const QVector<LeftoverItem>& items,
+                           CleanupTally& tally) {
+    QObject::connect(&worker,
+                     &CleanupWorker::journalWritten,
+                     inv.context(),
+                     [&tally](const QString& file) { tally.journal_file = file; });
+    QObject::connect(&worker, &WorkerBase::finished, inv.context(), [&inv, &items, &tally]() {
+        tally.verification = verifyCleanedFootprints(items);
+        inv.finish(buildCleanupResult(static_cast<int>(items.size()), tally));
+    });
+}
+
 // Drive a prepared CleanupWorker to completion, accumulating its per-item/error/summary signals,
 // and map the terminal signal to a tool result. The worker continues past
 // individual failures (an un-elevated sc/schtasks/netsh call fails honestly -> counted failed,
@@ -2467,6 +2536,7 @@ AppActionResult buildCleanupResult(int items_total, const CleanupTally& tally) {
 // destroy a running worker; it is never terminated mid-delete.
 AppActionResult runCleanupWorker(const QVector<LeftoverItem>& items,
                                  bool use_recycle_bin,
+                                 const QStringList& confirmed_accounts,
                                  const AppActionCancelCheck& should_cancel) {
     // worker declared BEFORE inv so it is destroyed AFTER inv: a late finished() on teardown then
     // hits an already-gone context and is dropped rather than delivered to a dangling bridge.
@@ -2477,6 +2547,7 @@ AppActionResult runCleanupWorker(const QVector<LeftoverItem>& items,
     // item, so a recycle failure must leave the item in place (reported failed) instead of
     // escalating to a permanent delete. Stated explicitly here, not left to the worker default.
     worker.setRequireRecoverable(use_recycle_bin);
+    worker.setConfirmedAccounts(confirmed_accounts);
     AsyncActionInvocation inv(kCleanupTimeoutMs, should_cancel);
     inv.setStopRequest([&worker]() { worker.requestStop(); });
     CleanupTally tally;
@@ -2516,9 +2587,7 @@ AppActionResult runCleanupWorker(const QVector<LeftoverItem>& items,
     // Finish on WorkerBase::finished (fires after execute() returns, i.e. AFTER cleanupComplete and
     // itemCleanupError, queued to this caller-thread context in emission order), so every
     // accumulator is populated by the time this runs.
-    QObject::connect(&worker, &WorkerBase::finished, inv.context(), [&inv, &items, &tally]() {
-        inv.finish(buildCleanupResult(static_cast<int>(items.size()), tally));
-    });
+    connectCleanupOutcome(worker, inv, items, tally);
     QObject::connect(
         &worker, &WorkerBase::failed, inv.context(), [&inv](int, const QString& error) {
             inv.finish({false, error.isEmpty() ? QStringLiteral("Cleanup failed") : error, {}});
@@ -2586,6 +2655,33 @@ AppActionResult provenanceRefusalResult(const QStringList& unscanned, int total)
                          QStringLiteral("call software.scan_leftovers for this program first")}}};
 }
 
+constexpr qsizetype kMaxEchoedSidChars = 80;  // how much of a bad confirm_accounts entry is echoed
+
+// confirm_accounts: the accounts whose leftovers the caller confirms may be deleted (owner ruling
+// 2026-11-17). Each must be an ordinary account's SID; anything else refuses the call.
+std::expected<QStringList, QString> confirmedAccountsArg(const QJsonObject& args) {
+    static const QRegularExpression kOrdinaryAccount(QStringLiteral(R"(^S-1-5-21(-\d+)+$)"));
+    const QJsonValue value = args.value(QStringLiteral("confirm_accounts"));
+    if (value.isUndefined() || value.isNull()) {
+        return QStringList{};
+    }
+    if (!value.isArray()) {
+        return std::unexpected(
+            QStringLiteral("clean_leftovers 'confirm_accounts' must be an array"));
+    }
+    QStringList accounts;
+    for (const QJsonValue entry : value.toArray()) {
+        const QString sid = entry.toString();
+        if (!kOrdinaryAccount.match(sid).hasMatch()) {
+            return std::unexpected(
+                QStringLiteral("clean_leftovers 'confirm_accounts' holds %1, not an account SID")
+                    .arg(sid.left(kMaxEchoedSidChars)));
+        }
+        accounts.append(sid);
+    }
+    return accounts;
+}
+
 AppActionResult cleanLeftovers(const QJsonObject& args, const AppActionCancelCheck& should_cancel) {
     const QJsonValue items_val = args.value(QStringLiteral("items"));
     if (!items_val.isArray()) {
@@ -2632,7 +2728,11 @@ AppActionResult cleanLeftovers(const QJsonObject& args, const AppActionCancelChe
     // reported rather than permanently deleted. Registry keys/values, services, tasks, and
     // firewall rules have no recycle equivalent -- their deletion is always permanent.
     const bool use_recycle_bin = args.value(QStringLiteral("use_recycle_bin")).toBool(true);
-    return runCleanupWorker(items, use_recycle_bin, should_cancel);
+    const auto accounts = confirmedAccountsArg(args);
+    if (!accounts) {
+        return {.success = false, .message = accounts.error(), .data = {}};
+    }
+    return runCleanupWorker(items, use_recycle_bin, *accounts, should_cancel);
 }
 
 QJsonObject cleanLeftoversParamsSchema() {
@@ -2681,13 +2781,124 @@ QJsonObject cleanLeftoversParamsSchema() {
          QStringLiteral("If true (default), deleted files/folders go to the Recycle Bin "
                         "(recoverable); if false, permanent deletion. Registry keys/values, "
                         "services, tasks, and firewall rules are always permanent.")}};
+    QJsonObject accounts_prop{
+        {QStringLiteral("type"), QStringLiteral("array")},
+        {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+        {
+            QStringLiteral("description"),
+            QStringLiteral("SIDs of the other accounts whose leftovers (account_sid in "
+                           "software.scan_leftovers) the technician confirmed may be deleted. An "
+                           "item of any account not listed is left in place and reported."),
+        },
+    };
     return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"),
-                        QJsonObject{{QStringLiteral("items"), items_prop},
-                                    {QStringLiteral("use_recycle_bin"), recycle_prop}}},
+                       {
+                           QStringLiteral("properties"),
+                           QJsonObject{
+                               {QStringLiteral("items"), items_prop},
+                               {QStringLiteral("use_recycle_bin"), recycle_prop},
+                               {QStringLiteral("confirm_accounts"), accounts_prop},
+                           },
+                       },
                        {QStringLiteral("required"), QJsonArray{QStringLiteral("items")}},
                        {QStringLiteral("additionalProperties"), false}};
 }
+
+// ---------------------------------------------------------------------------
+// software.undo_leftover_cleanup: put back what a software.clean_leftovers run changed, from the
+// change journal it wrote before each change (uninstall_change_journal.h). Safe to run again.
+// ---------------------------------------------------------------------------
+
+QJsonObject undoLeftoverCleanupParamsSchema() {
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("properties"),
+            QJsonObject{
+                {
+                    QStringLiteral("journal_id"),
+                    QJsonObject{
+                        {QStringLiteral("type"), QStringLiteral("string")},
+                        {
+                            QStringLiteral("description"),
+                            QStringLiteral("The journal_id a software.clean_leftovers result "
+                                           "gave (run-<32 hex digits>)"),
+                        },
+                    },
+                },
+            },
+        },
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("journal_id")}},
+        {QStringLiteral("additionalProperties"), false}};
+}
+
+AppActionResult undoLeftoverCleanup(const QJsonObject& args) {
+    static const QRegularExpression kJournalId(QStringLiteral("^run-[0-9a-f]{32}$"));
+    const QString id = args.value(QStringLiteral("journal_id")).toString().trimmed();
+    if (!kJournalId.match(id).hasMatch()) {
+        return {false,
+                QStringLiteral("journal_id must be run-<32 hex digits>, as clean_leftovers "
+                               "gave it"),
+                {}};
+    }
+    auto folder = app_paths::openDataSubdirectory(QStringLiteral("uninstall-journal"));
+    if (!folder) {
+        return {false,
+                QStringLiteral("The journal folder could not be opened: %1").arg(folder.error()),
+                {}};
+    }
+    auto run = folder->child(id, false);
+    if (!run) {
+        return {
+            .success = false,
+            .message = QStringLiteral("No journal %1: %2").arg(id, run.error()),
+            .data = {},
+        };
+    }
+    LiveSystemRecords records;
+    LiveSystemChanges changes;
+    const QString journal_file = run->filePath(QStringLiteral("journal.json"));
+    // Another account's keys in the journal: a hive nobody has loaded is leased for the undo.
+    const std::unique_ptr<HiveLoader> loader = makeLiveHiveLoader();
+    std::vector<std::unique_ptr<HiveLease>> leases;
+    const QStringList accounts = UninstallChangeJournal::accountsIn(journal_file);
+    for (const UnloadedAccount& account : unloadedUserHives(records)) {
+        if (accounts.contains(account.sid, Qt::CaseInsensitive)) {
+            if (auto lease = HiveLease::acquire(*loader, account.hive_file, account.sid)) {
+                leases.push_back(std::move(*lease));
+            }
+        }
+    }
+    const QVector<JournalUndoStep> steps =
+        UninstallChangeJournal::undo(journal_file, records, changes);
+    leases.clear();
+    QJsonArray step_list;
+    int failed = 0;
+    for (const JournalUndoStep& step : steps) {
+        failed += step.ok ? 0 : 1;
+        step_list.append(QJsonObject{
+            {QStringLiteral("target"), clampCleanupLine(step.target)},
+            {QStringLiteral("ok"), step.ok},
+            {QStringLiteral("message"), step.message},
+        });
+    }
+    const QJsonObject data{
+        {QStringLiteral("journal_id"), id},
+        {QStringLiteral("steps"), step_list},
+        {QStringLiteral("failed"), failed},
+    };
+    return {
+        .success = failed == 0,
+        .message =
+            failed == 0
+                ? QStringLiteral("Put back what %1 changed").arg(id)
+                : QStringLiteral("Put back what %1 changed; %2 could not be").arg(id).arg(failed),
+        .data = data,
+    };
+}
+
+void registerUndoLeftoverCleanupOp(const AddMutatingActionFn& add);
+void registerOfflineInventoryOp(const AddMutatingActionFn& add);
 
 void registerSoftwareOps(const AddMutatingActionFn& add) {
     // software.uninstall_uwp_app: removes an installed Store/UWP app via UninstallWorker
@@ -2745,6 +2956,124 @@ void registerSoftwareOps(const AddMutatingActionFn& add) {
     clean.catastrophic = true;
     clean.requires_admin = true;
     add(clean, cleanLeftovers);
+    registerUndoLeftoverCleanupOp(add);
+    registerOfflineInventoryOp(add);
+}
+
+// ---------------------------------------------------------------------------
+// software.offline_inventory: what a Windows that is not running (a dead PC's drive) has
+// installed, from copies of its hives (offline_windows.h; owner ruling 2026-11-17). Report only.
+// ---------------------------------------------------------------------------
+
+constexpr qsizetype kMaxOfflinePrograms = 2000;
+constexpr qsizetype kMaxOfflineRootChars = 260;
+
+QJsonObject offlineInventoryParamsSchema() {
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("properties"),
+            QJsonObject{
+                {
+                    QStringLiteral("windows_root"),
+                    stringProp(QStringLiteral(
+                        "The drive or folder of the offline Windows, the one holding its "
+                        "Windows folder (e.g. E:\\). Must be on NTFS and not the running "
+                        "Windows.")),
+                },
+            },
+        },
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("windows_root")}},
+        {QStringLiteral("additionalProperties"), false}};
+}
+
+QJsonObject offlineProgramJson(const OfflineProgram& program) {
+    return QJsonObject{
+        {QStringLiteral("account"), program.account},
+        {QStringLiteral("name"), clampCleanupLine(program.display_name)},
+        {QStringLiteral("version"), clampCleanupLine(program.display_version)},
+        {QStringLiteral("publisher"), clampCleanupLine(program.publisher)},
+        {
+            QStringLiteral("install_location"),
+            clampCleanupLine(program.install_location),
+        },
+        {
+            QStringLiteral("view"),
+            program.wow32 ? QStringLiteral("32-bit") : QStringLiteral("64-bit"),
+        },
+    };
+}
+
+AppActionResult offlineInventory(const QJsonObject& args) {
+    const QString root = args.value(QStringLiteral("windows_root")).toString().trimmed();
+    if (root.isEmpty() || root.size() > kMaxOfflineRootChars) {
+        return {
+            .success = false,
+            .message = QStringLiteral("windows_root must name the offline Windows' drive"),
+            .data = {},
+        };
+    }
+    const std::unique_ptr<OfflineWindowsHost> host = makeLiveOfflineHost();
+    (void)sweepLeftoverLeases(host->loader());  // what a crashed run left loaded
+    const auto inventory = inventoryOfflineWindows(root, *host);
+    if (!inventory) {
+        return {.success = false, .message = inventory.error(), .data = {}};
+    }
+    QJsonArray programs;
+    for (const OfflineProgram& program : inventory->programs) {
+        if (programs.size() >= kMaxOfflinePrograms) {
+            break;
+        }
+        programs.append(offlineProgramJson(program));
+    }
+    const QJsonObject data{
+        {QStringLiteral("windows_root"), inventory->windows_root},
+        {QStringLiteral("file_system"), inventory->file_system},
+        {QStringLiteral("read_only_volume"), inventory->read_only_volume},
+        {QStringLiteral("accounts"), QJsonArray::fromStringList(inventory->accounts)},
+        {QStringLiteral("program_count"), static_cast<int>(inventory->programs.size())},
+        {QStringLiteral("programs"), programs},
+        {QStringLiteral("notes"), QJsonArray::fromStringList(inventory->notes)},
+    };
+    return {true,
+            QStringLiteral(
+                "%1 programs on the offline Windows at %2 (%3 accounts read); nothing on "
+                "it was changed, and the copies of its registry were deleted")
+                .arg(inventory->programs.size())
+                .arg(inventory->windows_root)
+                .arg(inventory->accounts.size()),
+            data};
+}
+
+void registerOfflineInventoryOp(const AddMutatingActionFn& add) {
+    // Loads copies of another Windows' hives for the read (admin), and writes nothing to that
+    // drive; the copies live in S.A.K.'s data folder for the length of the call.
+    AppActionDescriptor offline = mutatingDescriptor(
+        QStringLiteral("software.offline_inventory"),
+        QStringLiteral("Inventory an offline Windows"),
+        QStringLiteral("List the programs a Windows that is not running (a drive from a dead PC) "
+                       "has installed, machine-wide and for each account, from copies of its "
+                       "registry. The drive is only read; NTFS only. A report, never a deletion."),
+        QStringLiteral("software"));
+    offline.params_schema = offlineInventoryParamsSchema();
+    offline.requires_admin = true;
+    add(offline, AppActionInvoke(offlineInventory));
+}
+
+void registerUndoLeftoverCleanupOp(const AddMutatingActionFn& add) {
+    // software.undo_leftover_cleanup: writes back registry keys and values, re-creates services
+    // and tasks from a cleanup's own journal. It only puts back what that run removed, never
+    // overwrites what is there, and needs admin (HKLM, the Service Control Manager).
+    AppActionDescriptor undo = mutatingDescriptor(
+        QStringLiteral("software.undo_leftover_cleanup"),
+        QStringLiteral("Undo a leftover cleanup"),
+        QStringLiteral("Put back the registry keys and values, services, scheduled tasks and "
+                       "firewall rules a software.clean_leftovers run removed, from the journal it "
+                       "wrote before each change. Deleted files are not kept by the journal."),
+        QStringLiteral("software"));
+    undo.params_schema = undoLeftoverCleanupParamsSchema();
+    undo.requires_admin = true;
+    add(undo, AppActionInvoke(undoLeftoverCleanup));
 }
 
 // ---------------------------------------------------------------------------
@@ -2777,6 +3106,44 @@ QString resolveEthernetAdapter(EthernetConfigManager& manager, const QString& re
         return candidate.compare(requested, Qt::CaseInsensitive) == 0;
     });
     return resolved == adapters.cend() ? QString() : *resolved;
+}
+
+// The set_adapter_dhcp result once the switch has succeeded: asks for the lease now and says what
+// it brought. From a static setup the adapter otherwise had no default gateway until Windows
+// renewed on its own (L5, v0.9.3).
+AppActionResult dhcpActionResult(const QString& resolved, bool dns_applied) {
+    DhcpApplyOutcome lease;
+    lease.succeeded = true;
+    lease.dns_switched = dns_applied;
+    lease.message =
+        dns_applied
+            ? QStringLiteral("Set adapter '%1' to automatic (DHCP), including DNS").arg(resolved)
+            : QStringLiteral(
+                  "Set adapter '%1' IPv4 to automatic (DHCP), but DNS could NOT be set "
+                  "to automatic -- set DNS manually")
+                  .arg(resolved);
+    completeDhcpSwitch(resolved, lease, NetworkAdapterInspector::findAdapter, kDhcpLeaseWaitMs);
+    const QString& message = lease.message;
+    // success stays TRUE even when dns_applied is false: the authoritative IPv4->DHCP step
+    // succeeded, and the DNS sub-step here only sets DNS to AUTOMATIC. netsh reports "DHCP already
+    // enabled" as a non-zero exit with an empty stderr for a DNS list that is ALREADY automatic, so
+    // dns_applied=false does not reliably tell a real failure from a benign already-automatic no-op
+    // -- flipping success to false would falsely fail a legitimate reset (a false-close), which
+    // cannot be validated without live netsh cert (forbidden). Unlike the static-IP path, which
+    // applies user-specified DNS (a real failure when it does not go live), this partial state is
+    // fully and honestly surfaced in both the message and data.dns_automatic below.
+    return {
+        true,
+        message,
+        QJsonObject{
+            {QStringLiteral("adapter_name"), resolved},
+            {QStringLiteral("dhcp_enabled"), true},
+            {QStringLiteral("dns_automatic"), dns_applied},
+            {QStringLiteral("lease_obtained"), lease.lease_obtained},
+            {QStringLiteral("ipv4"), lease.ipv4_address},
+            {QStringLiteral("ipv4_gateway"), lease.ipv4_gateway},
+        },
+    };
 }
 
 // Reset a named network adapter (Ethernet or Wi-Fi) to automatic (DHCP) via EthernetConfigManager
@@ -2831,26 +3198,7 @@ AppActionResult setAdapterDhcp(const QJsonObject& args) {
                     : error_text,
                 {}};
     }
-    const QString message =
-        dns_applied
-            ? QStringLiteral("Set adapter '%1' to automatic (DHCP), including DNS").arg(resolved)
-            : QStringLiteral(
-                  "Set adapter '%1' IPv4 to automatic (DHCP), but DNS could NOT be set "
-                  "to automatic -- set DNS manually")
-                  .arg(resolved);
-    // success stays TRUE even when dns_applied is false: the authoritative IPv4->DHCP step
-    // succeeded, and the DNS sub-step here only sets DNS to AUTOMATIC. netsh reports "DHCP already
-    // enabled" as a non-zero exit with an empty stderr for a DNS list that is ALREADY automatic, so
-    // dns_applied=false does not reliably tell a real failure from a benign already-automatic no-op
-    // -- flipping success to false would falsely fail a legitimate reset (a false-close), which
-    // cannot be validated without live netsh cert (forbidden). Unlike the static-IP path, which
-    // applies user-specified DNS (a real failure when it does not go live), this partial state is
-    // fully and honestly surfaced in both the message and data.dns_automatic below.
-    return {true,
-            message,
-            QJsonObject{{QStringLiteral("adapter_name"), resolved},
-                        {QStringLiteral("dhcp_enabled"), true},
-                        {QStringLiteral("dns_automatic"), dns_applied}}};
+    return dhcpActionResult(resolved, dns_applied);
 }
 
 // ---------------------------------------------------------------------------
@@ -3061,6 +3409,21 @@ AppActionResult staticIpFailureResult(const QString& adapter,
 // elevation, so a non-elevated run fails HONESTLY. Mutating + requires_admin; NOT destructive
 // (reversible config change, no data loss -- use set_adapter_dhcp to revert) and not catastrophic.
 // The panel gate still fires (chat refuses; Assisted confirms with the adapter shown).
+// The DNS servers a static setup keeps: the ones asked for, or else the adapter's current ones. A
+// static address drops the servers a DHCP lease gave, which left the adapter with none (L5,
+// v0.9.3), so they are set again as static servers unless the caller named others.
+QStringList dnsToKeep(const QStringList& requested, const QString& adapter_name) {
+    if (!requested.isEmpty()) {
+        return requested;
+    }
+    const std::optional<NetworkAdapterInfo> current =
+        NetworkAdapterInspector::findAdapter(adapter_name);
+    if (!current.has_value()) {
+        return {};
+    }
+    return {current->ipv4DnsServers.cbegin(), current->ipv4DnsServers.cend()};
+}
+
 AppActionResult setAdapterStaticIp(const QJsonObject& args) {
     const QString adapter = args.value(QStringLiteral("adapter_name")).toString().trimmed();
     const QString ip = args.value(QStringLiteral("ip_address")).toString().trimmed();
@@ -3096,13 +3459,14 @@ AppActionResult setAdapterStaticIp(const QJsonObject& args) {
                          }
                      });
 
+    const QStringList kept_dns = dnsToKeep(dns, resolved);
     EthernetConfigSnapshot snapshot;
     snapshot.adapterName = resolved;
     snapshot.dhcpEnabled = false;
     snapshot.ipv4Address = ip;
     snapshot.ipv4SubnetMask = mask;
     snapshot.ipv4Gateway = gateway;
-    snapshot.ipv4DnsServers = dns;
+    snapshot.ipv4DnsServers = kept_dns;
     snapshot.backupTimestamp = QDateTime::currentDateTime().toString(Qt::ISODate);
     // restoreSettings(static) applies the address+mask+gateway (authoritative, checked) FIRST, then
     // the static DNS list, folding both into one bool. staticIpFailureResult reads error_text to
@@ -3118,10 +3482,14 @@ AppActionResult setAdapterStaticIp(const QJsonObject& args) {
     if (!gateway.isEmpty()) {
         data.insert(QStringLiteral("gateway"), gateway);
     }
-    if (!dns.isEmpty()) {
-        data.insert(QStringLiteral("dns_servers"), QJsonArray::fromStringList(dns));
+    if (!kept_dns.isEmpty()) {
+        data.insert(QStringLiteral("dns_servers"), QJsonArray::fromStringList(kept_dns));
     }
-    return {true, staticIpSuccessMessage(resolved, ip, mask, gateway, dns), data};
+    return {
+        .success = true,
+        .message = staticIpSuccessMessage(resolved, ip, mask, gateway, kept_dns),
+        .data = data,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -3231,11 +3599,11 @@ AppActionResult setAdapterDns(const QJsonObject& args) {
     if (!manager.setDnsServers(resolved, dns, primary_applied)) {
         return dnsFailureResult(resolved, dns.first(), primary_applied, error_text);
     }
-    return {
-        true,
-        QStringLiteral("Set adapter '%1' DNS to %2").arg(resolved, dns.join(QStringLiteral(", "))),
-        QJsonObject{{QStringLiteral("adapter_name"), resolved},
-                    {QStringLiteral("dns_servers"), QJsonArray::fromStringList(dns)}}};
+    return {.success = true,
+            .message = QStringLiteral("Set adapter '%1' DNS to %2")
+                           .arg(resolved, dns.join(QStringLiteral(", "))),
+            .data = QJsonObject{{QStringLiteral("adapter_name"), resolved},
+                                {QStringLiteral("dns_servers"), QJsonArray::fromStringList(dns)}}};
 }
 
 // ---------------------------------------------------------------------------
@@ -3474,11 +3842,13 @@ AppActionResult connectWifi(const QJsonObject& args) {
     if (res.connect_issued) {
         return {true, QStringLiteral("Connected to '%1' (WLAN profile installed)").arg(ssid), data};
     }
-    return {true,
-            QStringLiteral(
-                "Installed the WLAN profile for '%1'; it will connect when in range (%2)")
-                .arg(ssid, res.error),
-            data};
+    return {
+        .success = true,
+        .message = QStringLiteral(
+                       "Installed the WLAN profile for '%1'; it will connect when in range (%2)")
+                       .arg(ssid, res.error),
+        .data = data,
+    };
 }
 
 QJsonObject connectWifiParamsSchema() {
@@ -3864,12 +4234,14 @@ AppActionResult buildArchiveResult(const FileExplorerArchiveResult& res, const Q
         {QStringLiteral("blockers"), clampStringList(res.blockers, kMaxArchiveMessages)},
         {QStringLiteral("warnings"), clampStringList(res.warnings, kMaxArchiveMessages)}};
     if (res.ok) {
-        return {true,
-                QStringLiteral("%1 succeeded: %2 entr%3")
-                    .arg(verb)
-                    .arg(res.entries)
-                    .arg(res.entries == 1 ? QStringLiteral("y") : QStringLiteral("ies")),
-                data};
+        return {
+            .success = true,
+            .message = QStringLiteral("%1 succeeded: %2 entr%3")
+                           .arg(verb)
+                           .arg(res.entries)
+                           .arg(res.entries == 1 ? QStringLiteral("y") : QStringLiteral("ies")),
+            .data = data,
+        };
     }
     const QString reason = res.blockers.isEmpty() ? QStringLiteral("no blocker detail was recorded")
                                                   : res.blockers.first();
@@ -4065,10 +4437,12 @@ QJsonObject deleteToRecycleBinParamsSchema() {
         {QStringLiteral("path"),
          stringProp(QStringLiteral("Absolute path to the single file or directory to move to the "
                                    "Recycle Bin (no wildcards)"))}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"), QJsonArray{QStringLiteral("path")}},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("path")}},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Validate a model-supplied recycle target. Returns an error result to short-circuit on, or nullopt
@@ -4431,6 +4805,18 @@ std::optional<AppActionResult> resolveWin32ProgramFromList(const QVector<Program
                                {}};
     }
     // No silently-uninstallable match. Distinguish the reasons for an actionable message.
+    if (!summary.other_account.isEmpty()) {
+        return AppActionResult{
+            .success = false,
+            .message = QStringLiteral(
+                           "'%1' is installed for another account (%2); its uninstaller would run "
+                           "as this account and remove nothing of theirs. List its leftovers with "
+                           "software.scan_leftovers and delete them with software.clean_leftovers "
+                           "and confirm_accounts, or use Advanced Uninstall in the app")
+                           .arg(name, summary.other_account),
+            .data = QJsonObject(),
+        };
+    }
     if (summary.saw_system_component) {
         return AppActionResult{false,
                                QStringLiteral("'%1' is a protected Windows system component; "
@@ -4518,11 +4904,12 @@ static QJsonObject createRestorePointParamsSchema() {
         {QStringLiteral("description"),
          QStringLiteral(
              "Label for the restore point (1-64 chars), e.g. \"Before driver update\"")}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"),
-                        QJsonObject{{QStringLiteral("description"), desc_prop}}},
-                       {QStringLiteral("required"), QJsonArray{QStringLiteral("description")}},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), QJsonObject{{QStringLiteral("description"), desc_prop}}},
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("description")}},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Create a Windows System Restore checkpoint via RestorePointManager (the same engine the app uses
@@ -4543,18 +4930,22 @@ static AppActionResult createRestorePoint(const QJsonObject& args) {
                 {}};
     }
     if (description.size() > kMaxRestorePointDescriptionChars) {
-        return {false,
-                QStringLiteral("'description' must be %1 characters or fewer")
-                    .arg(kMaxRestorePointDescriptionChars),
-                {}};
+        return {
+            .success = false,
+            .message = QStringLiteral("'description' must be %1 characters or fewer")
+                           .arg(kMaxRestorePointDescriptionChars),
+            .data = {},
+        };
     }
 
     RestorePointManager manager;
     if (!manager.isSystemRestoreEnabled()) {
-        return {false,
-                QStringLiteral("System Restore is disabled on this system; enable it before "
-                               "creating a restore point"),
-                {}};
+        return {
+            .success = false,
+            .message = QStringLiteral("System Restore is disabled on this system; enable it before "
+                                      "creating a restore point"),
+            .data = {},
+        };
     }
 
     QString error_text;
@@ -4568,12 +4959,14 @@ static AppActionResult createRestorePoint(const QJsonObject& args) {
                      });
 
     if (!manager.createRestorePoint(description)) {
-        return {false,
-                error_text.isEmpty()
-                    ? QStringLiteral("Failed to create restore point (creating one needs "
-                                     "administrator rights; run S.A.K. elevated)")
-                    : error_text,
-                {}};
+        return {
+            .success = false,
+            .message = error_text.isEmpty()
+                           ? QStringLiteral("Failed to create restore point (creating one needs "
+                                            "administrator rights; run S.A.K. elevated)")
+                           : error_text,
+            .data = {},
+        };
     }
     return {true,
             QStringLiteral("Created system restore point '%1'").arg(description),

@@ -1,0 +1,161 @@
+{
+  "_comment": "v0.9.4 lane L11 (testpc2, 2026-11-17: a UUPMediaConverter killed with S.A.K. left its VHD attached at data\\temp\\sak_uup_<id>\\c\\<number>, and the next build could not clear the folder, Windows error 32): at start and before a build converts, a virtual disk is detached only when its file, resolved through a handle, is below this install's data\\temp, its run is gone, every folder down to it opens strictly, the file is an ordinary file, and Windows opens it as a VHD (VirtDisk refuses another kind; proved live, not here). Each guard is drilled alone. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/stale_virtual_disks.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_config_manager",
+  "ctest_regex": "^test_config_manager$",
+  "mutants": [
+    {
+      "id": "data temp ends anywhere",
+      "file": "src/core/run_virtual_disks.cpp",
+      "find": "        root.append(kSeparator);",
+      "replace": "        root.append(QString());",
+      "expect": "killed",
+      "why": "A folder beside data\\temp whose name starts the same (temp2) would count as inside it: theTempRootEndsOnlyAtASeparatorAndIgnoresCase fails."
+    },
+    {
+      "id": "case matters",
+      "file": "src/core/run_virtual_disks.cpp",
+      "find": "!path.startsWith(root, Qt::CaseInsensitive)",
+      "replace": "!path.startsWith(root, Qt::CaseSensitive)",
+      "expect": "killed",
+      "why": "The same folder written in another case would not be data\\temp: theTempRootEndsOnlyAtASeparatorAndIgnoresCase fails."
+    },
+    {
+      "id": "the file judged where it is named, not where it is",
+      "file": "src/core/run_virtual_disks.cpp",
+      "find": "        const QString relative = relativeBelow(no_follow::resolvedPath(backing_file), root);",
+      "replace": "        const QString relative = relativeBelow(QDir::toNativeSeparators(backing_file), root);",
+      "expect": "killed",
+      "why": "A disk named through a junction is judged by its name, not by its file (no_follow::resolvedPath since the integration round): theDiskSweepJudgesADiskWhereItReallyIs fails."
+    },
+    {
+      "id": "a live run's disk detached",
+      "file": "src/core/run_virtual_disks.cpp",
+      "find": "    if (!sweep.gone || !sweep.gone(relative.section(kSeparator, 0, 0))) {",
+      "replace": "    if (!sweep.gone) {",
+      "expect": "killed",
+      "why": "The disk of a run that is still converting would be detached: theDiskSweepDetachesOnlyAGoneRunsVhdBelowTemp and aRunsVirtualDiskRecordKeepsItsDiskAttached fail."
+    },
+    {
+      "id": "the folders down to the file follow links",
+      "file": "src/core/run_virtual_disks.cpp",
+      "find": "        auto held = temp_root.descend(relative.left(last), false);",
+      "replace": "        auto held = no_follow::HeldDirectory::openAnchor(temp_root.filePath(relative.left(last)));",
+      "expect": "killed",
+      "why": "A folder swapped for a junction after the file was judged would be followed to a disk elsewhere: theDiskSweepRefusesAFolderSwappedForAJunction fails."
+    },
+    {
+      "id": "the file itself may be a link",
+      "file": "src/core/run_virtual_disks.cpp",
+      "find": "    if (no_follow::entryKind(file) != no_follow::EntryKind::File) {",
+      "replace": "    if (no_follow::entryKind(file) == no_follow::EntryKind::Missing) {",
+      "expect": "killed",
+      "why": "A file swapped for a link would be handed to VirtDisk: theDiskSweepRefusesAFileSwappedForALink fails."
+    },
+    {
+      "id": "this run's own disk is stale",
+      "file": "src/core/app_paths.cpp",
+      "find": "        return pid < 0 || (pid != own_pid && !(alive && alive(pid)));",
+      "replace": "        return pid < 0 || !(alive && alive(pid));",
+      "expect": "killed",
+      "why": "This run's own converter disk would be detached: aDiskBelowTempIsStaleOnlyWhenItsRunIsGone and aRunsVirtualDiskRecordKeepsItsDiskAttached fail."
+    },
+    {
+      "id": "a live run's process not asked",
+      "file": "src/core/app_paths.cpp",
+      "find": "        return pid < 0 || (pid != own_pid && !(alive && alive(pid)));",
+      "replace": "        return pid < 0 || (pid != own_pid);",
+      "expect": "killed",
+      "why": "Another live run's disk would count as stale: aDiskBelowTempIsStaleOnlyWhenItsRunIsGone fails."
+    },
+    {
+      "id": "one gone run that recorded it is enough",
+      "file": "src/core/app_paths.cpp",
+      "find": "    return std::all_of(runs.begin(), runs.end(), [&gone](const QString& run) {",
+      "replace": "    return std::any_of(runs.begin(), runs.end(), [&gone](const QString& run) {",
+      "expect": "killed",
+      "why": "A workspace a live run records again after a crashed one would count as stale: aDiskBelowTempIsStaleOnlyWhenItsRunIsGone fails."
+    },
+    {
+      "id": "a workspace no run records is kept",
+      "file": "src/core/app_paths.cpp",
+      "find": "    return std::all_of(runs.begin(), runs.end(), [&gone](const QString& run) {",
+      "replace": "    return !runs.isEmpty() && std::all_of(runs.begin(), runs.end(), [&gone](const QString& run) {",
+      "expect": "killed",
+      "why": "A disk whose run and record are both gone would never be detached: aDiskBelowTempIsStaleOnlyWhenItsRunIsGone and aRunsVirtualDiskRecordKeepsItsDiskAttached fail."
+    },
+    {
+      "id": "a run folder judged by records",
+      "file": "src/core/app_paths.cpp",
+      "find": "    if (const qint64 pid = runFolderPid(entry); pid >= 0) {",
+      "replace": "    if (const qint64 pid = runFolderPid(entry); pid >= 1000) {",
+      "expect": "killed",
+      "why": "A disk in a live run's own folder would count as stale: aDiskBelowTempIsStaleOnlyWhenItsRunIsGone fails."
+    },
+    {
+      "id": "a live run's folder judged without asking whether it runs",
+      "file": "src/core/app_paths.cpp",
+      "find": "        return gone(pid);",
+      "replace": "        return pid != own_pid;",
+      "expect": "killed",
+      "why": "A disk a live run's converter has just attached in that run's folder, before any record, would be detached (coordinator 2026-11-17): aLiveRunsFolderKeepsItsUnrecordedDisk and aDiskBelowTempIsStaleOnlyWhenItsRunIsGone fail."
+    },
+    {
+      "id": "the record never found",
+      "file": "src/core/app_paths.cpp",
+      "find": "    const QString record = state.run->filePath(entry + kVirtualDiskRecordSuffix);",
+      "replace": "    const QString record = state.run->filePath(entry + QStringLiteral(\".none\"));",
+      "expect": "killed",
+      "why": "This run's record would not be where a sweep looks, so its own disk would be detached: aRunsVirtualDiskRecordKeepsItsDiskAttached fails."
+    },
+    {
+      "id": "the runs' records not read",
+      "file": "src/core/app_paths.cpp",
+      "find": ".entryList({QStringLiteral(\"*\") + kVirtualDiskRecordSuffix},",
+      "replace": ".entryList({QStringLiteral(\"x*\") + kVirtualDiskRecordSuffix},",
+      "expect": "killed",
+      "why": "No run's record would be read, so this run's disk would be detached: aRunsVirtualDiskRecordKeepsItsDiskAttached fails."
+    },
+    {
+      "id": "the record never released",
+      "file": "src/core/app_paths.cpp",
+      "find": "        QFile::remove(state.run->filePath(entry + kVirtualDiskRecordSuffix));",
+      "replace": "        QFile::remove(state.run->filePath(entry + QStringLiteral(\".none\")));",
+      "expect": "killed",
+      "why": "A finished conversion's record would stay, and its disk would never be detached in this run: aRunsVirtualDiskRecordKeepsItsDiskAttached fails."
+    },
+    {
+      "id": "a record name with a slash",
+      "file": "src/core/app_paths.cpp",
+      "find": "!entry.contains(QLatin1Char('/')) &&",
+      "replace": "",
+      "expect": "killed",
+      "why": "a/b would record a file in a folder of the run folder: aRunsVirtualDiskRecordKeepsItsDiskAttached fails."
+    },
+    {
+      "id": "a record name with a backslash",
+      "file": "src/core/app_paths.cpp",
+      "find": "!entry.contains(QLatin1Char('\\\\')) &&",
+      "replace": "",
+      "expect": "killed",
+      "why": "a\\b would record a file in a folder of the run folder: aRunsVirtualDiskRecordKeepsItsDiskAttached fails."
+    },
+    {
+      "id": "a record named dot",
+      "file": "src/core/app_paths.cpp",
+      "find": "entry != QStringLiteral(\".\") &&",
+      "replace": "",
+      "expect": "killed",
+      "why": "A record for '.' would be accepted: aRunsVirtualDiskRecordKeepsItsDiskAttached fails."
+    },
+    {
+      "id": "a record named dot dot",
+      "file": "src/core/app_paths.cpp",
+      "find": "entry != QStringLiteral(\"..\");",
+      "replace": "!entry.isNull();",
+      "expect": "killed",
+      "why": "A record for '..' would be accepted: aRunsVirtualDiskRecordKeepsItsDiskAttached fails."
+    }
+  ]
+}

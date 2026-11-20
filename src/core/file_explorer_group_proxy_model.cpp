@@ -408,7 +408,7 @@ QModelIndex FileExplorerGroupProxyModel::index(const int row,
     return createIndex(row, column);
 }
 
-QModelIndex FileExplorerGroupProxyModel::parent(const QModelIndex&) const {
+QModelIndex FileExplorerGroupProxyModel::parent(const QModelIndex& /*child*/) const {
     return {};
 }
 

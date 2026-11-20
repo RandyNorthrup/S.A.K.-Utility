@@ -131,13 +131,21 @@ void PartitionOperationRequestsTests::createCarriesEachChoice() {
     QVERIFY(payload.value("full_format").toBool());
     QCOMPARE(payload.value("drive_letter").toString(), QStringLiteral("T"));
 
-    const auto mbr = createPartitionPayload({.partition_type = QStringLiteral("mbr:IFS")});
+    const auto mbr = createPartitionPayload({.file_system = QString(),
+                                             .partition_type = QStringLiteral("mbr:IFS"),
+                                             .label = QString(),
+                                             .drive_letter = QString()});
     QCOMPARE(mbr.value("mbr_type").toString(), QStringLiteral("IFS"));
     QVERIFY(!mbr.contains("gpt_type"));
 }
 
 void PartitionOperationRequestsTests::createOmitsALetterNobodyChose() {
-    QVERIFY(!createPartitionPayload({.size_bytes = kMiB}).contains("drive_letter"));
+    QVERIFY(!createPartitionPayload({.size_bytes = kMiB,
+                                     .file_system = QString(),
+                                     .partition_type = QString(),
+                                     .label = QString(),
+                                     .drive_letter = QString()})
+                 .contains("drive_letter"));
 }
 
 void PartitionOperationRequestsTests::formatCarriesEachChoice() {
@@ -230,7 +238,8 @@ void PartitionOperationRequestsTests::assistantRequestStatesIntentOnly() {
                               "target_wipe_confirmed",
                               "overwrite_confirmed",
                               "target_path"}) {
-        QJsonObject payload = formatPartitionPayload({.file_system = QStringLiteral("ext4")});
+        QJsonObject payload =
+            formatPartitionPayload({.file_system = QStringLiteral("ext4"), .label = QString()});
         payload[QString::fromLatin1(field)] = true;
         const auto refused =
             assistantPartitionOperation(PartitionOperationType::Format, named, payload, inventory);
@@ -252,11 +261,11 @@ void PartitionOperationRequestsTests::assistantRequestStatesIntentOnly() {
     QCOMPARE(ext4->target.size_bytes, 512 * kMiB);
     QCOMPARE(ext4->target.partition_guid, QStringLiteral("{PART}"));
     QCOMPARE(ext4->target.disk_size_bytes, 1024 * kMiB);  // the disk's identity, as a queue binds
-    const auto ntfs =
-        assistantPartitionOperation(PartitionOperationType::Format,
-                                    named,
-                                    formatPartitionPayload({.file_system = QStringLiteral("NTFS")}),
-                                    inventory);
+    const auto ntfs = assistantPartitionOperation(
+        PartitionOperationType::Format,
+        named,
+        formatPartitionPayload({.file_system = QStringLiteral("NTFS"), .label = QString()}),
+        inventory);
     QVERIFY(ntfs && !ntfs->payload.contains("non_native_file_system_tool"));
 
     // Resize and Check take the file system from the scan.
@@ -563,6 +572,7 @@ void PartitionOperationRequestsTests::migrateCarriesItsPlanAndTheChoice() {
     source.is_boot = true;
     const CopyChoices choices{.source_path = rawDiskPath(3),
                               .target_path = rawDiskPath(4),
+                              .verify_mode = QString(),
                               .target_size_bytes = 2048 * kMiB,
                               .target_wipe_confirmed = true};
     const auto payload = migrateOsPayload(source, choices, true);

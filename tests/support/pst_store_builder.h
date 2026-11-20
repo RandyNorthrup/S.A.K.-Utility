@@ -1024,7 +1024,9 @@ private:
     void addNameToIdNode() {
         // A real store's map is never empty, and a reader may refuse one that is.
         if (m_named_ids.isEmpty()) {
-            m_named_ids.append({.set_byte = kBuilderSetCommon, .long_id = kBuilderLidCommonStart});
+            m_named_ids.append({.set_byte = kBuilderSetCommon,
+                                .long_id = kBuilderLidCommonStart,
+                                .value = QByteArray()});
         }
         // GUID stream: one entry per set in use, then NAMEIDs pointing at them by wGuid = 3 +
         // index.

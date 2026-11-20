@@ -376,6 +376,15 @@ void ConfigManager::setThemePreference(const QString& preference) {
     setValue("ui/theme", preference);
 }
 
+bool ConfigManager::getWebHostPrefersGpu() const {
+    // Anything but a stored "true" (an older INI, a hand edit) keeps the software default.
+    return getValue("web_host/prefer_gpu", false).toString() == QLatin1String("true");
+}
+
+void ConfigManager::setWebHostPrefersGpu(bool prefers_gpu) {
+    setValue("web_host/prefer_gpu", prefers_gpu);
+}
+
 QByteArray ConfigManager::getWindowGeometry() const {
     return getValue("ui/window_geometry", QByteArray()).toByteArray();
 }

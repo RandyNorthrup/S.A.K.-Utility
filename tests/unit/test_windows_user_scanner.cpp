@@ -29,6 +29,9 @@ private Q_SLOTS:
     void getDefaultFolderSelections_invalidPath();
     void sumFolderFileSizes_sumsRealFiles();  // B10-31 per-folder sizing
     void scanUsers_findsThisAccount();
+    void scanUserAccounts_sameAccountsWithoutSizes();
+    void scanUsers_stopsWhenCancelled();
+    void getDefaultFolderSelections_countAndSizeMatchTheFileCap();
 };
 
 void TestWindowsUserScanner::sumFolderFileSizes_sumsRealFiles() {
@@ -142,6 +145,89 @@ void TestWindowsUserScanner::scanUsers_findsThisAccount() {
         return user.username.compare(me, Qt::CaseInsensitive) == 0;
     });
     QVERIFY2(found, qPrintable(me));
+}
+
+// The restore wizard's destination list needs the accounts, not their sizes: the names-only scan
+// finds the same accounts and sizes nothing.
+void TestWindowsUserScanner::scanUserAccounts_sameAccountsWithoutSizes() {
+    WindowsUserScanner scanner;
+    bool sized_ok = false;
+    const QVector<UserProfile> sized = scanner.scanUsers(sized_ok);
+    bool names_ok = false;
+    const QVector<UserProfile> names = scanner.scanUserAccounts(names_ok);
+    QVERIFY(sized_ok && names_ok);
+    QCOMPARE(names.size(), sized.size());
+    for (int i = 0; i < names.size(); ++i) {
+        QCOMPARE(names[i].username, sized[i].username);
+        QCOMPARE(names[i].profile_path, sized[i].profile_path);
+        QCOMPARE(names[i].total_size_estimated, static_cast<qint64>(0));
+        QVERIFY(names[i].folder_selections.isEmpty());
+    }
+    QVERIFY(std::ranges::any_of(sized, [](const UserProfile& user) {
+        return !user.folder_selections.isEmpty();
+    }));
+}
+
+// Stop on the Select Users page: a stopped scan hands back no users and says it did not complete,
+// never a short list that reads as every account on the PC.
+void TestWindowsUserScanner::scanUsers_stopsWhenCancelled() {
+    WindowsUserScanner scanner;
+    int polls = 0;
+    scanner.setCancelCheck([&polls] {
+        ++polls;
+        return true;
+    });
+    bool query_ok = true;
+    const QVector<UserProfile> users = scanner.scanUsers(query_ok);
+    QVERIFY(!query_ok);
+    QVERIFY(users.isEmpty());
+    QVERIFY(polls > 0);
+
+    // A cancel check reaches the folder walks too, so one large profile cannot hold Stop up.
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    QVERIFY(QDir(profile.path()).mkpath(QStringLiteral("Documents")));
+    QFile file(profile.filePath(QStringLiteral("Documents/a.txt")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("abc");
+    file.close();
+    int walk_polls = 0;
+    const qint64 size = WindowsUserScanner::sumFolderFileSizes(
+        profile.filePath(QStringLiteral("Documents")), 1000, [&walk_polls] {
+            ++walk_polls;
+            return true;
+        });
+    QCOMPARE(size, static_cast<qint64>(0));
+    QCOMPARE(walk_polls, 1);
+}
+
+// One walk now gives a selection both its size and its count: they still describe the same first
+// files, up to the cap, as the two separate walks did.
+void TestWindowsUserScanner::getDefaultFolderSelections_countAndSizeMatchTheFileCap() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    QVERIFY(QDir(profile.path()).mkpath(QStringLiteral("Pictures/deep/er")));
+    const QStringList files = {QStringLiteral("Pictures/one.jpg"),
+                               QStringLiteral("Pictures/deep/two.jpg"),
+                               QStringLiteral("Pictures/deep/er/three.jpg")};
+    qint64 expected = 0;
+    for (int i = 0; i < files.size(); ++i) {
+        QFile file(profile.filePath(files[i]));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray bytes(10 * (i + 1), 'p');
+        file.write(bytes);
+        expected += bytes.size();
+    }
+    const auto selections = WindowsUserScanner::getDefaultFolderSelections(profile.path());
+    const auto pictures = std::ranges::find_if(selections, [](const FolderSelection& selection) {
+        return selection.type == FolderType::Pictures;
+    });
+    QVERIFY(pictures != selections.end());
+    QCOMPARE(pictures->size_bytes, expected);
+    QCOMPARE(pictures->file_count, 3);
+    QCOMPARE(pictures->size_bytes,
+             WindowsUserScanner::sumFolderFileSizes(profile.filePath(QStringLiteral("Pictures")),
+                                                    1000));
 }
 
 QTEST_MAIN(TestWindowsUserScanner)

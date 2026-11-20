@@ -52,6 +52,7 @@ public:
     [[nodiscard]] bool atEnd() const override;
 
     /// Windows' error code for the failed open, seek or read, 0 when none failed.
+    // NOLINTNEXTLINE(google-runtime-int) ; GetLastError's DWORD; this header has no windows.h
     [[nodiscard]] unsigned long windowsError() const { return m_error; }
 
 protected:
@@ -72,6 +73,7 @@ private:
     qint64 m_chunk_pos{0};
     qint64 m_size{0};
     qint64 m_read_from_file{0};
+    // NOLINTNEXTLINE(google-runtime-int) ; GetLastError's DWORD; this header has no windows.h
     unsigned long m_error{0};
 };
 

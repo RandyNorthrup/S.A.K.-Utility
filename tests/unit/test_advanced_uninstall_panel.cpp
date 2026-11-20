@@ -7,8 +7,10 @@
 #include "sak/advanced_uninstall_controller.h"
 #include "sak/advanced_uninstall_panel.h"
 #include "sak/advanced_uninstall_types.h"
+#include "sak/panel_chrome.h"
 #include "sak/style_constants.h"
 #include "sak/view_empty_state.h"
+#include "sak/widget_helpers.h"
 
 #include <QApplication>
 #include <QDialog>
@@ -20,6 +22,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -65,6 +68,7 @@ private Q_SLOTS:
     void theBatchDialogHasOneStrongButtonAndCountsItsPrograms();
     void aRefreshSaysLoadingOnlyOverAnEmptyList();
     void theToolbarAndListToolsAreSecondary();
+    void theCountsAreStatusAndTheActionsAreInTheFooter();
 };
 
 // Review 3 (X10): Remove Selected and Clear Queue were primary blue beside the danger-toned Start
@@ -376,29 +380,78 @@ void AdvancedUninstallPanelTests::theNameColoursHaveAKey() {
     orphan.isOrphaned = true;
     const std::unique_ptr<QTableWidgetItem> bloat_name(panel.programNameItem(bloat, 0));
     const std::unique_ptr<QTableWidgetItem> orphan_name(panel.programNameItem(orphan, 1));
-    auto* bloat_key = panel.findChild<QLabel*>(QStringLiteral("programColorKeyBloatware"));
-    auto* orphan_key = panel.findChild<QLabel*>(QStringLiteral("programColorKeyOrphaned"));
-    QVERIFY(bloat_key != nullptr && orphan_key != nullptr);
-    QCOMPARE(bloat_key->text(), bloat_name->toolTip());
-    QCOMPARE(orphan_key->text(), orphan_name->toolTip());
+    // L13: the key is the panel's status legend, dots in the names' colours, from the start.
+    const auto* chrome = sak::PanelChrome::find(&panel);
+    QVERIFY(chrome != nullptr);
+    const QList<sak::StatusLegendEntry> legend = chrome->legend();
+    QCOMPARE(legend.size(), 2);
+    QCOMPARE(legend.at(0).label, bloat_name->toolTip());
+    QCOMPARE(legend.at(0).colour, bloat_name->foreground().color());
+    QCOMPARE(legend.at(1).label, orphan_name->toolTip());
+    QCOMPARE(legend.at(1).colour, orphan_name->foreground().color());
+    QVERIFY(panel.findChild<QLabel*>(QStringLiteral("programColorKeyBloatware")) == nullptr);
+    QVERIFY(panel.findChild<QLabel*>(QStringLiteral("programColorKeyOrphaned")) == nullptr);
+}
+
+// L13: "N programs" and "Total: X" sat in a row under the list, "N items (M safe)" over the
+// leftovers, and Settings and Cancel in a row of their own under the page. The counts are the
+// panel's status in the main window's status bar; Settings and Cancel are in the Log footer row.
+void AdvancedUninstallPanelTests::theCountsAreStatusAndTheActionsAreInTheFooter() {
+    sak::AdvancedUninstallPanel panel;
+    const auto* chrome = sak::PanelChrome::find(&panel);
+    QVERIFY(chrome != nullptr);
+    // Before the first scan there is no count to give.
+    QVERIFY(chrome->primary().isEmpty());
+
+    sak::ProgramInfo program;
+    program.displayName = QStringLiteral("7-Zip 26.05 (x64)");
+    program.estimatedSizeKB = 2048;
+    panel.onEnumerationFinished({program});
+    QCOMPARE(chrome->primary(), QStringLiteral("1 program"));
+    QList<sak::StatusSecondaryItem> secondaries = chrome->secondaries();
+    QCOMPARE(secondaries.size(), 1);
+    QCOMPARE(secondaries.at(0).key, QStringLiteral("total"));
+    QVERIFY2(secondaries.at(0).text.startsWith(QStringLiteral("Total: ")),
+             qPrintable(secondaries.at(0).text));
+
+    sak::LeftoverItem safe;
+    safe.path = QStringLiteral("C:/ProgramData/7-Zip");
+    safe.risk = sak::LeftoverItem::RiskLevel::Safe;
+    sak::LeftoverItem review;
+    review.path = QStringLiteral("HKCU/Software/7-Zip");
+    review.risk = sak::LeftoverItem::RiskLevel::Review;
+    panel.displayLeftovers({safe, review});
+    secondaries = chrome->secondaries();
+    QCOMPARE(secondaries.size(), 2);
+    QCOMPARE(secondaries.at(1).key, QStringLiteral("leftovers"));
+    QCOMPARE(secondaries.at(1).text, QStringLiteral("2 leftover items (1 safe)"));
+    panel.clearLeftoverTable();
+    QCOMPARE(chrome->secondaries().size(), 1);
+
+    const QRegularExpression count(QStringLiteral("^\\d+ (programs?|items)|^Total|safe\\)$"));
+    for (const QLabel* label : panel.findChildren<QLabel*>()) {
+        QVERIFY2(!count.match(label->text()).hasMatch(), qPrintable(label->text()));
+    }
+
+    QVERIFY(chrome->footerActions() != nullptr);
+    QVERIFY(chrome->footerActions()->isAncestorOf(panel.m_settings_button));
+    QVERIFY(chrome->footerActions()->isAncestorOf(panel.m_cancel_button));
+    QCOMPARE(panel.m_settings_button->property(sak::kFooterRoleProperty).toInt(),
+             static_cast<int>(sak::FooterRole::Action));
+    QCOMPARE(panel.m_cancel_button->property(sak::kFooterRoleProperty).toInt(),
+             static_cast<int>(sak::FooterRole::Cancel));
 }
 
 // Review 3 (S15): a fixed Version column cut "10.0.19640...." beside half-empty Size and Install
-// Date columns.
+// Date columns; review 4 (Y8): a fixed Publisher column cut its names. Every column now fits what
+// it holds and stays the user's to resize (fitColumnsToContents; UI standard, column sizing).
 void AdvancedUninstallPanelTests::versionSizeAndDateColumnsFitWhatTheyHold() {
     sak::AdvancedUninstallPanel panel;
     QTableWidget* programs = panel.m_program_table;
     QVERIFY(programs != nullptr);
+    QVERIFY(sak::hasReadableColumns(programs->horizontalHeader()));
     for (int column = 0; column < programs->columnCount(); ++column) {
-        const QString label = programs->horizontalHeaderItem(column) != nullptr
-                                  ? programs->horizontalHeaderItem(column)->text()
-                                  : QString();
-        // Review 4 (Y8): and a fixed Publisher column cut its names.
-        if (label == QStringLiteral("Publisher") || label == QStringLiteral("Version") ||
-            label == QStringLiteral("Size") || label == QStringLiteral("Install Date")) {
-            QCOMPARE(programs->horizontalHeader()->sectionResizeMode(column),
-                     QHeaderView::ResizeToContents);
-        }
+        QCOMPARE(programs->horizontalHeader()->sectionResizeMode(column), QHeaderView::Interactive);
     }
 }
 

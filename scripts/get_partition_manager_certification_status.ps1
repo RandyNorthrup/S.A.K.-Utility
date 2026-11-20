@@ -70,15 +70,19 @@ function Get-RowVerdict {
     $listed = $null -ne $index -and $indexReasons.Count -eq 0 -and
         @($index.rows | Where-Object { "$($_.id)" -ceq "$($Spec.id)" }).Count -eq 1
     $physicalClaim = [bool]$Spec.ran_on.physical_claim
+    # A supplementary row names the level row it copies; the words count by it.
+    $baseProperty = $Spec.PSObject.Properties['base']
+    $base = if ($null -ne $baseProperty) { "$($baseProperty.Value)" } else { '' }
     if (-not $listed) {
         $why = if ($null -eq $index) { 'no evidence has been selected' } elseif ($indexReasons.Count -gt 0) { $indexReasons -join '; ' } else { 'the selected run has no evidence for this row' }
-        return [ordered]@{ id = "$($Spec.id)"; name = "$($Spec.name)"; accepted = $false; failed = $false; physical_claim = $physicalClaim; reasons = @($why); ran_on = $null }
+        return [ordered]@{ id = "$($Spec.id)"; name = "$($Spec.name)"; base = $base; accepted = $false; failed = $false; physical_claim = $physicalClaim; reasons = @($why); ran_on = $null }
     }
     $reasons = @(Test-PmRowEvidence -Spec $Spec -RowDir $rowDir -CurrentCodeDigest $CodeDigest)
     $report = Get-Content -LiteralPath (Join-Path $rowDir 'report.json') -Raw | ConvertFrom-Json
     return [ordered]@{
         id = "$($Spec.id)"
         name = "$($Spec.name)"
+        base = $base
         accepted = ($reasons.Count -eq 0)
         failed = ("$($report.status)" -ceq 'Failed')
         physical_claim = $physicalClaim
@@ -90,6 +94,12 @@ function Get-RowVerdict {
 $vhdRows = @($matrix.vhd_scenarios | ForEach-Object { Get-RowVerdict -Spec $_ })
 $externalRows = @($matrix.external_gates | ForEach-Object { Get-RowVerdict -Spec $_ })
 $allRows = @($vhdRows + $externalRows)
+# Supplementary rows (v0.9.4): another guest Windows, an emulated SATA bus. Never part of the level below;
+# each accepted one only adds its own sentence to the site's words.
+$supplementaryProperty = $matrix.PSObject.Properties['supplementary_gates']
+$supplementarySpecs = if ($null -ne $supplementaryProperty) { @($supplementaryProperty.Value) } else { @() }
+$supplementaryRows = @($supplementarySpecs | ForEach-Object { Get-RowVerdict -Spec $_ })
+$supplementaryIncomplete = @($supplementaryRows | Where-Object { -not $_.accepted } | ForEach-Object { $_.id })
 $vhdIncomplete = @($vhdRows | Where-Object { -not $_.accepted } | ForEach-Object { $_.id })
 $externalIncomplete = @($externalRows | Where-Object { -not $_.accepted } | ForEach-Object { $_.id })
 $failedIds = @($allRows | Where-Object { $_.failed } | ForEach-Object { $_.id })
@@ -106,7 +116,7 @@ elseif ($virtualWhereItMatters.Count -gt 0) { 'VirtualMachinesValidated' }
 else { 'NamedDevicesValidated' }
 
 $incompleteReasons = [ordered]@{}
-foreach ($row in @($allRows | Where-Object { -not $_.accepted })) { $incompleteReasons[$row.id] = @($row.reasons) }
+foreach ($row in @(@($allRows + $supplementaryRows) | Where-Object { -not $_.accepted })) { $incompleteReasons[$row.id] = @($row.reasons) }
 
 $version = (Get-Content -LiteralPath (Join-Path $projectRoot 'VERSION') -Raw).Trim()
 $appleMatrix = Get-Content -LiteralPath (Join-Path $projectRoot 'certification\APPLE_FILESYSTEM_CAPABILITY_MATRIX.json') -Raw | ConvertFrom-Json
@@ -122,11 +132,12 @@ $summary = [ordered]@{
     evidence_completed_utc = if ($null -ne $index) { "$($index.completed_utc)" } else { '' }
     vhd_data_disk = [ordered]@{ passed = $vhdRows.Count - $vhdIncomplete.Count; required = $vhdRows.Count; incomplete_ids = @($vhdIncomplete) }
     external_gates = [ordered]@{ passed = $externalRows.Count - $externalIncomplete.Count; required = $externalRows.Count; incomplete_ids = @($externalIncomplete) }
+    supplementary_gates = [ordered]@{ passed = $supplementaryRows.Count - $supplementaryIncomplete.Count; required = $supplementaryRows.Count; incomplete_ids = @($supplementaryIncomplete) }
     failed_ids = @($failedIds)
     virtual_where_a_device_matters = @($virtualWhereItMatters)
     incomplete_reasons = $incompleteReasons
-    rows = @($allRows | ForEach-Object { [ordered]@{ id = $_.id; accepted = $_.accepted; ran_on = $_.ran_on } })
-    site_wording = (Get-PmSiteWording -ClaimLevel $claimLevel -Version $version -Rows $allRows -VhdRowCount $vhdRows.Count -AppleMatrix $appleMatrix)
+    rows = @(@($allRows + $supplementaryRows) | ForEach-Object { [ordered]@{ id = $_.id; accepted = $_.accepted; ran_on = $_.ran_on } })
+    site_wording = (Get-PmSiteWording -ClaimLevel $claimLevel -Version $version -Rows $allRows -VhdRowCount $vhdRows.Count -AppleMatrix $appleMatrix -SupplementaryRows $supplementaryRows)
 }
 
 $json = $summary | ConvertTo-Json -Depth 12

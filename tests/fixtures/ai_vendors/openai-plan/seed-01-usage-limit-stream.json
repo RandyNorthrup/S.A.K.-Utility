@@ -1,0 +1,365 @@
+{
+  "provider": "openai-plan",
+  "step": "seed-01-usage-limit-stream",
+  "capturedAt": "2026-10-05",
+  "billed": false,
+  "source": "prior research (MIT, same owner): its ChatGPT plan capture of 2026-10-05 (request on /v1/responses with the plan token, stream true, store false), redacted there; the two error codes it had redacted are restored to the documented subscription_sharing_usage_limit_exceeded (developers.openai.com/siwc, errors and recovery), whose message the capture carries verbatim",
+  "request": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/responses",
+    "headers": {
+      "authorization": "<redacted>",
+      "Content-Type": "application/json",
+      "Accept": "text/event-stream"
+    },
+    "body": {
+      "model": "gpt-5.6-luna",
+      "input": [
+        {
+          "role": "user",
+          "content": "Call ping once. Write no explanation."
+        }
+      ],
+      "tools": [
+        {
+          "type": "namespace",
+          "name": "capture",
+          "description": "One harmless test function.",
+          "tools": [
+            {
+              "type": "function",
+              "name": "ping",
+              "description": "Return a short test acknowledgment.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "strict": true
+            }
+          ]
+        }
+      ],
+      "store": false,
+      "stream": true,
+      "reasoning": {
+        "effort": "low"
+      },
+      "include": [
+        "reasoning.encrypted_content"
+      ],
+      "prompt_cache_key": "m95b-capture"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "transfer-encoding": "chunked",
+      "x-oai-request-id": "<redacted>"
+    },
+    "events": [
+      {
+        "event": "response.created",
+        "data": {
+          "type": "response.created",
+          "response": {
+            "id": "<redacted>",
+            "object": "response",
+            "created_at": 1791229947,
+            "status": "in_progress",
+            "access_programs": {
+              "cyber": "daybreak_blue"
+            },
+            "background": false,
+            "completed_at": null,
+            "error": null,
+            "frequency_penalty": 0.0,
+            "incomplete_details": null,
+            "instructions": null,
+            "max_output_tokens": null,
+            "max_tool_calls": null,
+            "model": "gpt-5.6-luna",
+            "moderation": null,
+            "output": [],
+            "parallel_tool_calls": true,
+            "presence_penalty": 0.0,
+            "previous_response_id": null,
+            "prompt_cache_key": "<redacted>",
+            "prompt_cache_retention": "24h",
+            "reasoning": {
+              "context": "all_turns",
+              "effort": "low",
+              "mode": "standard",
+              "summary": null
+            },
+            "safety_identifier": "<redacted>",
+            "service_tier": "auto",
+            "store": false,
+            "temperature": 1.0,
+            "text": {
+              "format": {
+                "type": "text"
+              },
+              "verbosity": "medium"
+            },
+            "tool_choice": "auto",
+            "tool_usage": {
+              "image_gen": {
+                "input_tokens": 0,
+                "input_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 0
+                },
+                "total_tokens": 0
+              },
+              "web_search": {
+                "num_requests": 0
+              }
+            },
+            "tools": [
+              {
+                "type": "namespace",
+                "description": "One harmless test function.",
+                "name": "capture",
+                "tools": [
+                  {
+                    "type": "function",
+                    "description": "Return a short test acknowledgment.",
+                    "name": "ping",
+                    "output_schema": null,
+                    "parameters": {
+                      "type": "object",
+                      "properties": {},
+                      "required": [],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                ]
+              }
+            ],
+            "top_logprobs": 0,
+            "top_p": 0.98,
+            "truncation": "disabled",
+            "usage": null,
+            "user": null,
+            "metadata": {}
+          },
+          "sequence_number": 0
+        }
+      },
+      {
+        "event": "response.in_progress",
+        "data": {
+          "type": "response.in_progress",
+          "response": {
+            "id": "<redacted>",
+            "object": "response",
+            "created_at": 1791229947,
+            "status": "in_progress",
+            "access_programs": {
+              "cyber": "daybreak_blue"
+            },
+            "background": false,
+            "completed_at": null,
+            "error": null,
+            "frequency_penalty": 0.0,
+            "incomplete_details": null,
+            "instructions": null,
+            "max_output_tokens": null,
+            "max_tool_calls": null,
+            "model": "gpt-5.6-luna",
+            "moderation": null,
+            "output": [],
+            "parallel_tool_calls": true,
+            "presence_penalty": 0.0,
+            "previous_response_id": null,
+            "prompt_cache_key": "<redacted>",
+            "prompt_cache_retention": "24h",
+            "reasoning": {
+              "context": "all_turns",
+              "effort": "low",
+              "mode": "standard",
+              "summary": null
+            },
+            "safety_identifier": "<redacted>",
+            "service_tier": "auto",
+            "store": false,
+            "temperature": 1.0,
+            "text": {
+              "format": {
+                "type": "text"
+              },
+              "verbosity": "medium"
+            },
+            "tool_choice": "auto",
+            "tool_usage": {
+              "image_gen": {
+                "input_tokens": 0,
+                "input_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 0
+                },
+                "total_tokens": 0
+              },
+              "web_search": {
+                "num_requests": 0
+              }
+            },
+            "tools": [
+              {
+                "type": "namespace",
+                "description": "One harmless test function.",
+                "name": "capture",
+                "tools": [
+                  {
+                    "type": "function",
+                    "description": "Return a short test acknowledgment.",
+                    "name": "ping",
+                    "output_schema": null,
+                    "parameters": {
+                      "type": "object",
+                      "properties": {},
+                      "required": [],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                ]
+              }
+            ],
+            "top_logprobs": 0,
+            "top_p": 0.98,
+            "truncation": "disabled",
+            "usage": null,
+            "user": null,
+            "metadata": {}
+          },
+          "sequence_number": 1
+        }
+      },
+      {
+        "event": "error",
+        "data": {
+          "type": "error",
+          "error": {
+            "type": "invalid_request_error",
+            "code": "subscription_sharing_usage_limit_exceeded",
+            "message": "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.",
+            "param": null
+          },
+          "sequence_number": 2
+        }
+      },
+      {
+        "event": "response.failed",
+        "data": {
+          "type": "response.failed",
+          "response": {
+            "id": "<redacted>",
+            "object": "response",
+            "created_at": 1791229947,
+            "status": "failed",
+            "access_programs": {
+              "cyber": "daybreak_blue"
+            },
+            "background": false,
+            "completed_at": null,
+            "error": {
+              "code": "subscription_sharing_usage_limit_exceeded",
+              "message": "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead."
+            },
+            "frequency_penalty": 0.0,
+            "incomplete_details": null,
+            "instructions": null,
+            "max_output_tokens": null,
+            "max_tool_calls": null,
+            "model": "gpt-5.6-luna",
+            "moderation": null,
+            "output": [],
+            "parallel_tool_calls": true,
+            "presence_penalty": 0.0,
+            "previous_response_id": null,
+            "prompt_cache_key": "<redacted>",
+            "prompt_cache_retention": "24h",
+            "reasoning": {
+              "context": "all_turns",
+              "effort": "low",
+              "mode": "standard",
+              "summary": null
+            },
+            "safety_identifier": "<redacted>",
+            "service_tier": "auto",
+            "store": false,
+            "temperature": 1.0,
+            "text": {
+              "format": {
+                "type": "text"
+              },
+              "verbosity": "medium"
+            },
+            "tool_choice": "auto",
+            "tool_usage": {
+              "image_gen": {
+                "input_tokens": 0,
+                "input_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 0
+                },
+                "output_tokens": 0,
+                "output_tokens_details": {
+                  "image_tokens": 0,
+                  "text_tokens": 0
+                },
+                "total_tokens": 0
+              },
+              "web_search": {
+                "num_requests": 0
+              }
+            },
+            "tools": [
+              {
+                "type": "namespace",
+                "description": "One harmless test function.",
+                "name": "capture",
+                "tools": [
+                  {
+                    "type": "function",
+                    "description": "Return a short test acknowledgment.",
+                    "name": "ping",
+                    "output_schema": null,
+                    "parameters": {
+                      "type": "object",
+                      "properties": {},
+                      "required": [],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                ]
+              }
+            ],
+            "top_logprobs": 0,
+            "top_p": 0.98,
+            "truncation": "disabled",
+            "usage": null,
+            "user": null,
+            "metadata": {}
+          },
+          "sequence_number": 3
+        }
+      }
+    ]
+  }
+}

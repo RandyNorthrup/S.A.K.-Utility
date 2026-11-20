@@ -83,14 +83,17 @@ FileExplorerGroupInfo sizeGroupInfo(const FileExplorerGroupSource& source) {
     int index = static_cast<int>(std::size(kSizeBuckets));
     for (const SizeBucket& bucket : kSizeBuckets) {
         if (source.size_bytes > bucket.threshold) {
-            return {.text = QStringLiteral("%1 (%2)").arg(trGroup(bucket.name),
-                                                          trGroup(bucket.range)),
-                    .sort_index = index};
+            return {
+                .text = QStringLiteral("%1 (%2)").arg(trGroup(bucket.name), trGroup(bucket.range)),
+                .sort_index = index,
+            };
         }
         --index;
     }
-    return {.text = QStringLiteral("%1 (%2)").arg(trGroup("Tiny"), trGroup("0 B - 16 KB")),
-            .sort_index = 0};
+    return {
+        .text = QStringLiteral("%1 (%2)").arg(trGroup("Tiny"), trGroup("0 B - 16 KB")),
+        .sort_index = 0,
+    };
 }
 
 // Files AbstractDateTimeFormatter.ToTimeSpanLabel ladder, split by rung. The
@@ -105,8 +108,10 @@ std::optional<FileExplorerGroupInfo> weekDateGroup(const QDate& date,
     const int week = date.weekNumber(&week_year);
     const int now_week = today.weekNumber(&now_week_year);
     if (day_diff <= kDaysPerWeek && week == now_week && week_year == now_week_year) {
-        return FileExplorerGroupInfo{.text = trGroup("Earlier this week"),
-                                     .sort_index = kSortEarlierThisWeek};
+        return FileExplorerGroupInfo{
+            .text = trGroup("Earlier this week"),
+            .sort_index = kSortEarlierThisWeek,
+        };
     }
     int last_week_year = 0;
     const int last_week = today.addDays(-kDaysPerWeek).weekNumber(&last_week_year);
@@ -129,9 +134,11 @@ FileExplorerGroupInfo monthAndYearDateGroup(const QDate& date,
         return {.text = trGroup("Last month"), .sort_index = kSortLastMonth};
     }
     if (unit == FileExplorerGroupDateUnit::Month) {
-        return {.text = QLocale().toString(date, QStringLiteral("MMMM yyyy")),
-                .sort_index = static_cast<int>(
-                    std::min<qint64>(kSortMonthBucketBase + month_diff, kMaxDateSortIndex))};
+        return {
+            .text = QLocale().toString(date, QStringLiteral("MMMM yyyy")),
+            .sort_index = static_cast<int>(
+                std::min<qint64>(kSortMonthBucketBase + month_diff, kMaxDateSortIndex)),
+        };
     }
     if (date.year() == today.year()) {
         return {.text = trGroup("Earlier this year"), .sort_index = kSortEarlierThisYear};
@@ -139,9 +146,11 @@ FileExplorerGroupInfo monthAndYearDateGroup(const QDate& date,
     if (date.year() == today.year() - 1) {
         return {.text = trGroup("Last year"), .sort_index = kSortLastYear};
     }
-    return {.text = QString::number(date.year()),
-            .sort_index = static_cast<int>(
-                std::clamp<qint64>(kSortYearBucketBase + year_delta, 0, kMaxDateSortIndex))};
+    return {
+        .text = QString::number(date.year()),
+        .sort_index = static_cast<int>(
+            std::clamp<qint64>(kSortYearBucketBase + year_delta, 0, kMaxDateSortIndex)),
+    };
 }
 
 FileExplorerGroupInfo dateGroupInfo(const QDateTime& time,
@@ -163,9 +172,11 @@ FileExplorerGroupInfo dateGroupInfo(const QDateTime& time,
         return {.text = trGroup("Yesterday"), .sort_index = 1};
     }
     if (unit == FileExplorerGroupDateUnit::Day) {
-        return {.text = QLocale().toString(date, QLocale::LongFormat),
-                .sort_index = kSortDayBucketBase +
-                              static_cast<int>(std::min<qint64>(day_diff, kMaxDateSortIndex))};
+        return {
+            .text = QLocale().toString(date, QLocale::LongFormat),
+            .sort_index = kSortDayBucketBase +
+                          static_cast<int>(std::min<qint64>(day_diff, kMaxDateSortIndex)),
+        };
     }
     if (const auto week_group = weekDateGroup(date, today, day_diff)) {
         return *week_group;
@@ -192,9 +203,11 @@ FileExplorerGroupInfo fileExplorerGroupInfo(const FileExplorerGroupSource& sourc
     switch (option) {
     case FileExplorerGroupOption::Name:
         // Files: the first character uppercased, digits and symbols as-is.
-        return {.text = source.name.isEmpty() ? QStringLiteral("?")
-                                              : QString(source.name.at(0)).toUpper(),
-                .sort_index = 0};
+        return {
+            .text = source.name.isEmpty() ? QStringLiteral("?")
+                                          : QString(source.name.at(0)).toUpper(),
+            .sort_index = 0,
+        };
     case FileExplorerGroupOption::DateModified:
         return dateGroupInfo(source.modified_time, date_unit, now);
     case FileExplorerGroupOption::DateCreated:

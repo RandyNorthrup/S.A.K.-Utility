@@ -142,6 +142,16 @@ Q_SIGNALS:
                      sak::QuickAction::ActionStatus status);
 
 private:
+    /// A finished run whose thread has not returned from its action yet (retireCurrentThread).
+    struct RetiringRun {
+        quint64 id{0};
+        QThread* thread{nullptr};
+        QuickAction* action{nullptr};
+        /// Still not returned kThreadShutdownWaitMs after its run finished: reported, and the
+        /// action refuses runs until the thread returns.
+        bool overran{false};
+    };
+
     void startRun(const QuickActionRun& run);
     void startInProcess(QuickAction* action);
     void startElevated(QuickAction* action);
@@ -153,11 +163,22 @@ private:
                          const QString& message,
                          QuickAction::ActionStatus status);
     void startNextQueued();
-    void joinCurrentThread();
+    /// Watches @p thread's finished() for its whole life; called just before it starts.
+    void watchRunThread(QThread* thread);
+    /// A finished run's thread is told to quit and, without waiting for it, kept as retiring
+    /// until its finished() hands @p action back to this thread. Never blocks.
+    void retireCurrentThread(QuickAction* action);
+    void onRunThreadFinished(QThread* thread);
+    void onRetiringOverrun(quint64 retiring_id);
+    /// The retiring run of @p action_name, or nullptr when that action is free to run.
+    [[nodiscard]] const RetiringRun* retiringRunOf(const QString& action_name) const;
+    [[nodiscard]] static QString notReturnedMessage(const QString& action_name);
 
-    /// Destruction-only: joins the running worker within its bound, or reports the overrun and
-    /// hands the thread, the action it runs and (for an elevated run) the broker to ThreadCustody.
-    void retireThreadOnDestroy();
+    /// Destruction-only: joins the running worker and every retiring one within one bound, or
+    /// reports each overrun and hands the thread, the action it runs and (for an elevated run)
+    /// the broker to ThreadCustody.
+    void retireThreadsOnDestroy();
+    void retainOrDestroyThread(QThread* thread, QuickAction* action, bool elevated, int wait_ms);
 
     void logRun(const QuickActionRun& run, const QString& message);
     void writeLogLine(const QString& line) const;
@@ -171,6 +192,9 @@ private:
     QuickAction* m_current_action{nullptr};
     bool m_current_elevated{false};
     QThread* m_thread{nullptr};
+
+    std::vector<RetiringRun> m_retiring;
+    quint64 m_next_retiring_id{1};
 
     std::unique_ptr<ElevationBroker> m_broker;
     QString m_log_file_path;

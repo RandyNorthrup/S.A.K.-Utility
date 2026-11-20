@@ -137,7 +137,7 @@ QRect paintCardFrameAndIcon(QPainter* painter,
     painter->drawRoundedRect(card, kCardRadius, kCardRadius);
 
     const int box = card.height();
-    const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
+    const auto icon = index.data(Qt::DecorationRole).value<QIcon>();
     if (!icon.isNull()) {
         const QSize icon_size = option.decorationSize;
         icon.paint(painter,
@@ -205,8 +205,8 @@ void FileExplorerCardDelegate::paint(QPainter* painter,
 }
 
 QWidget* FileExplorerNameDelegate::createEditor(QWidget* parent,
-                                                const QStyleOptionViewItem&,
-                                                const QModelIndex&) const {
+                                                const QStyleOptionViewItem& /*option*/,
+                                                const QModelIndex& /*index*/) const {
     return new FileExplorerRenameLineEdit(parent);
 }
 
@@ -232,7 +232,7 @@ void FileExplorerNameDelegate::setEditorData(QWidget* editor, const QModelIndex&
     // after this call, so the Files-style base-name selection must win later.
     QMetaObject::invokeMethod(
         line_edit,
-        [line_edit, selection_length]() { line_edit->setSelection(0, selection_length); },
+        [line_edit, selection_length] { line_edit->setSelection(0, selection_length); },
         Qt::QueuedConnection);
 }
 

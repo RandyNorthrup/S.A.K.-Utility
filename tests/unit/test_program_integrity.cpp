@@ -14,6 +14,7 @@
 #include "../support/junction_fixture.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -107,6 +108,8 @@ private Q_SLOTS:
     void signaturesOfRealFiles();
     void cleanFolderIsHeldAndAPlantedDllRefused();
     void tamperedPinnedFileIsRefused();
+    void webHostDllsArePinnedAndATamperedOneRefusesTheElevation();
+    void webEngineRuntimeIsPinnedAndChromiumDataIsHeld();
     void junctionInsideTheProgramFolderIsRefused();
     void heldFilesCannotBeChangedOrReplaced();
     void moduleRule();
@@ -391,6 +394,111 @@ void ProgramIntegrityTests::tamperedPinnedFileIsRefused() {
     const auto refused = pi::ProgramHold::verify(program.path());
     QVERIFY(!refused);
     QVERIFY(refused.error().file.endsWith(qtCoreName(), Qt::CaseInsensitive));
+}
+
+// The web host's first-party DLLs (R5): each is pinned by the SHA-256 of the DLL this build linked
+// (cmake/web_host_pin.cmake), so the folder an elevated start verifies holds them as it holds
+// Qt's, and one changed byte refuses the elevation and names the DLL. sak_web_host.dll exists
+// only in a build configured with SAK_WEB_HOST; the policy DLL always.
+void ProgramIntegrityTests::webHostDllsArePinnedAndATamperedOneRefusesTheElevation() {
+    // Recorded here too, so the hold below holds when this case runs alone (a drill runs it so).
+    pi::captureRunningImageIdentity();
+    QStringList present;
+    for (const char* name : {"sak_web_host_policy.dll", "sak_web_host.dll"}) {
+        if (QFile::exists(appFile(QLatin1String(name)))) {
+            present.append(QLatin1String(name));
+        }
+    }
+    QVERIFY2(present.contains(QStringLiteral("sak_web_host_policy.dll")),
+             "the build put no sak_web_host_policy.dll beside its programs");
+    for (const QString& name : present) {
+        QFile built(appFile(name));
+        QVERIFY(built.open(QIODevice::ReadOnly));
+        const QByteArray actual = QCryptographicHash::hash(built.readAll(),
+                                                           QCryptographicHash::Sha256);
+        built.close();
+        const auto pinned = pi::pinnedSha256(name);
+        QVERIFY2(pinned.has_value(), qPrintable(name + QStringLiteral(" is not pinned")));
+        QVERIFY2(*pinned == actual,
+                 qPrintable(name + QStringLiteral(" is pinned with another hash")));
+
+        QTemporaryDir program;
+        QVERIFY(program.isValid());
+        QVERIFY(copyInto(appFile(name), program.path(), name));
+        {
+            const auto hold = pi::ProgramHold::verify(program.path());
+            QVERIFY2(hold,
+                     qPrintable(hold ? QString() : hold.error().file + ": " + hold.error().reason));
+        }
+        QVERIFY(flipByteNearMiddle(QDir(program.path()).filePath(name)));
+        const auto refused = pi::ProgramHold::verify(program.path());
+        QVERIFY2(!refused, qPrintable(name + QStringLiteral(" was accepted with a changed byte")));
+        QVERIFY2(refused.error().file.endsWith(name, Qt::CaseInsensitive),
+                 qPrintable(refused.error().file));
+        QVERIFY(!pi::refusalMessage(refused.error()).isEmpty());
+    }
+}
+
+// Qt WebEngine's runtime with the web host (W3): QtWebEngineProcess.exe and every file of
+// Chromium's data beside the programs (resources\, translations\qtwebengine_locales\) are pinned by
+// the bytes of the Qt this build used; the data is held like the programs, and a changed or an
+// unlisted data file refuses the elevation and is named. A data file elsewhere is not Chromium's
+// and is not checked. Without the web host nothing of Qt WebEngine is pinned at all.
+void ProgramIntegrityTests::webEngineRuntimeIsPinnedAndChromiumDataIsHeld() {
+    pi::captureRunningImageIdentity();
+    const QString helper = QStringLiteral("QtWebEngineProcess.exe");
+    if (!QFile::exists(appFile(QStringLiteral("sak_web_host.dll")))) {
+        QVERIFY2(!pi::pinnedSha256(helper),
+                 "a build without the web host pins Qt WebEngine's helper");
+        return;
+    }
+    QStringList shipped = {helper};
+    for (const QString& folder :
+         {QStringLiteral("resources"), QStringLiteral("translations/qtwebengine_locales")}) {
+        for (const QString& name : QDir(appFile(folder)).entryList(QDir::Files)) {
+            shipped.append(folder + QLatin1Char('/') + name);
+        }
+    }
+    QVERIFY2(shipped.size() > 2, "the build put no Chromium data beside its programs");
+    for (const QString& relative : shipped) {
+        QFile built(appFile(relative));
+        QVERIFY(built.open(QIODevice::ReadOnly));
+        const auto pinned = pi::pinnedSha256(relative);
+        QVERIFY2(pinned && *pinned == QCryptographicHash::hash(built.readAll(),
+                                                               QCryptographicHash::Sha256),
+                 qPrintable(relative + QStringLiteral(" is not pinned with its bytes")));
+    }
+    QTemporaryDir program;
+    QVERIFY(program.isValid());
+    const QString root = program.path();
+    const QString pak = QStringLiteral("resources/qtwebengine_resources.pak");
+    const QString locale = QStringLiteral("translations/qtwebengine_locales/en-US.pak");
+    for (const QString& relative : {helper, pak, locale}) {
+        const QFileInfo target(QDir(root).filePath(relative));
+        QVERIFY(copyInto(appFile(relative), target.path(), target.fileName()));
+    }
+    // Not Chromium's: the person's data, and a pak below a resources subfolder.
+    QVERIFY(copyInto(appFile(locale), root + "/data", QStringLiteral("x.pak")));
+    QVERIFY(copyInto(appFile(locale), root + "/resources/extra", QStringLiteral("x.pak")));
+    {
+        const auto hold = pi::ProgramHold::verify(root);
+        QVERIFY2(hold,
+                 qPrintable(hold ? QString() : hold.error().file + ": " + hold.error().reason));
+        QCOMPARE(hold->heldFiles().size(), 3);
+    }
+    QVERIFY(copyInto(appFile(locale), root + "/resources", QStringLiteral("planted.pak")));
+    const auto planted = pi::ProgramHold::verify(root);
+    QVERIFY2(!planted, "an unlisted pak in resources was accepted");
+    QVERIFY2(planted.error().file.endsWith(QStringLiteral("planted.pak"), Qt::CaseInsensitive),
+             qPrintable(planted.error().file));
+    QVERIFY(pi::refusalMessage(planted.error()).contains(QStringLiteral("isn't part of S.A.K.")));
+    QVERIFY(QFile::remove(QDir(root).filePath(QStringLiteral("resources/planted.pak"))));
+    QVERIFY(flipByteNearMiddle(QDir(root).filePath(pak)));
+    const auto tampered = pi::ProgramHold::verify(root);
+    QVERIFY2(!tampered, "a changed resource pak was accepted");
+    QVERIFY2(tampered.error().file.endsWith(QStringLiteral("qtwebengine_resources.pak"),
+                                            Qt::CaseInsensitive),
+             qPrintable(tampered.error().file));
 }
 
 void ProgramIntegrityTests::junctionInsideTheProgramFolderIsRefused() {

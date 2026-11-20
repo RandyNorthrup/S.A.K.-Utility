@@ -24,6 +24,8 @@ class EmailToolsViewsTests;
 
 namespace sak {
 
+class BusyStrip;
+
 /// @brief Modal dialog displaying a searchable address book of contacts.
 ///
 /// Contacts and distribution lists from the PST/OST file are displayed
@@ -39,6 +41,11 @@ public:
                                  QWidget* parent = nullptr);
     ~EmailContactsDialog() override;
 
+    EmailContactsDialog(const EmailContactsDialog&) = delete;
+    EmailContactsDialog& operator=(const EmailContactsDialog&) = delete;
+    EmailContactsDialog(EmailContactsDialog&&) = delete;
+    EmailContactsDialog& operator=(EmailContactsDialog&&) = delete;
+
 private Q_SLOTS:
     void onSearchTextChanged(const QString& text);
     void onContactSelected(int row, int column);
@@ -49,6 +56,7 @@ private Q_SLOTS:
     /// Read every listed contact's record, for the table's columns.
     void loadContactDetails();
     void onControllerError(const QString& error);
+    void onFoldersRead(const EmailFolderReadResult& result);
 
 private:
     void setupUi();
@@ -71,6 +79,11 @@ private:
     QPushButton* m_export_csv_button{nullptr};
     QPushButton* m_close_button{nullptr};
     QLabel* m_status_label{nullptr};
+    /// Says the contacts are being read, with a count and Stop (L15).
+    BusyStrip* m_read_strip{nullptr};
+    /// Every contact's record, read with the folders on a worker thread.
+    QHash<uint64_t, sak::PstItemDetail> m_prefetched_details;
+    bool m_reading{false};
 
     // Debounce timer so rapid keystrokes coalesce into a single
     // O(N) refilter pass instead of one per character.

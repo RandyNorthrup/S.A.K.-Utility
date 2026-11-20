@@ -3,7 +3,10 @@
 
 #include "sak/process_runner.h"
 
+#include "sak/app_paths.h"
 #include "sak/contained_process_quarantine.h"
+#include "sak/desktop_shell.h"
+#include "sak/elevation_manager.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/process_runner_containment.h"
@@ -19,15 +22,21 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThread>
+#include <QUrl>
+#include <QUrlQuery>
 
 #include <algorithm>
 #include <expected>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <utility>
 
 #include <windows.h>
+
+#include <objbase.h>
+#include <shellapi.h>
 
 namespace sak {
 
@@ -47,6 +56,55 @@ std::optional<bool> injectedDetachedLaunchResult(const QString& program, const Q
         return std::nullopt;
     }
     return injected->completedSuccessfully();
+}
+
+// The shell's default action on @p file, with the program it starts given @p directory as its
+// working directory. As QDesktopServices::openUrl does it: the default verb, on a thread of its own
+// in a single-threaded apartment, so a shell extension that pumps messages cannot run this thread's
+// posted events (QTBUG-85676). SEE_MASK_NOASYNC: that thread ends straight after.
+bool shellOpenOnItsOwnThread(const std::wstring& file, const QString& directory, int show_command) {
+    const std::wstring native_directory = QDir::toNativeSeparators(directory).toStdWString();
+    bool opened = false;
+    std::thread shell([&file, &native_directory, show_command, &opened] {
+        // COINIT is a plain enum (int): each flag as the DWORD CoInitializeEx takes, then joined.
+        const HRESULT com = CoInitializeEx(nullptr,
+                                           static_cast<DWORD>(COINIT_APARTMENTTHREADED) |
+                                               static_cast<DWORD>(COINIT_DISABLE_OLE1DDE));
+        SHELLEXECUTEINFOW info{};
+        info.cbSize = sizeof(info);
+        info.fMask = SEE_MASK_NOASYNC;
+        info.lpFile = file.c_str();
+        info.lpDirectory = native_directory.c_str();
+        info.nShow = show_command;
+        opened = ShellExecuteExW(&info) != FALSE;
+        if (SUCCEEDED(com)) {
+            CoUninitialize();
+        }
+    });
+    shell.join();
+    return opened;
+}
+
+// The header fields (RFC 6068 hfields) a mailto address from an email may carry. Some mail
+// programs honour others, attach= and its kin among them, which can attach a local file the
+// reader never chose; an address with any other field is refused whole.
+bool isAllowedMailtoField(const QString& name) {
+    static const QStringList kAllowed{
+        QStringLiteral("to"),
+        QStringLiteral("cc"),
+        QStringLiteral("bcc"),
+        QStringLiteral("subject"),
+        QStringLiteral("body"),
+    };
+    return kAllowed.contains(name, Qt::CaseInsensitive);
+}
+
+// How many of @p url's header fields are not allowed (isAllowedMailtoField), names decoded.
+int disallowedMailtoFields(const QUrl& url) {
+    const QList<std::pair<QString, QString>> fields = QUrlQuery(url).queryItems(QUrl::FullyDecoded);
+    return static_cast<int>(std::ranges::count_if(fields, [](const auto& field) {
+        return !isAllowedMailtoField(field.first);
+    }));
 }
 
 // Hard per-stream ceiling on retained output. A runaway child (e.g. a script
@@ -71,6 +129,7 @@ struct ProcessRunRequest {
     ProcessStartedCallback on_started;
     ProcessRunOptions options{};
     QByteArray std_in{};
+    QString working_directory{};
 };
 
 void appendOutput(ProcessResult* result,
@@ -335,11 +394,43 @@ void retainUnprovenRun(ContainedProcessRun& run, const QString& error) {
 // PowerShell 7 window, or CI's) finds 7's Microsoft.PowerShell.Utility first and cannot load
 // Get-FileHash from it (measured), which the partition scripts' tool hash checks call. A Windows
 // PowerShell child gets no PSModulePath and builds its own.
+// Windows PowerShell writes temporary files of its own on every start (its AppLocker probe,
+// __PSScriptPolicyTest_*.ps1 and .psm1), and scripts use $env:TEMP. TMP and TEMP name this
+// run's folder in the program's folder (owner, 2026-11-11: nothing of ours on the PC, not even
+// briefly), even when a caller hands in an environment that names another. A process that made
+// no run folder (a tool, a test) keeps its own.
+void forceRunTemp(QProcessEnvironment& environment) {
+    const QString run_temp = app_paths::sessionTempDirectory();
+    if (run_temp.isEmpty()) {
+        return;
+    }
+    const QString native = QDir::toNativeSeparators(run_temp);
+    environment.insert(QStringLiteral("TMP"), native);
+    environment.insert(QStringLiteral("TEMP"), native);
+}
+
 bool isWindowsPowerShell(const QString& program) {
     const QString system = systemPowerShellPath();
     return !system.isEmpty() &&
            QFileInfo(program).absoluteFilePath().compare(QFileInfo(system).absoluteFilePath(),
                                                          Qt::CaseInsensitive) == 0;
+}
+
+/// The working directory the child is given (W-D9): the one a run asked for, which must be an
+/// absolute path to a directory or the run is refused before anything starts; otherwise
+/// app_paths::childWorkingDirectory(), never this process's own of the moment (data\webwd while
+/// the web host makes a page's QtWebEngine objects, W-D7).
+std::expected<QString, QString> childDirectoryFor(const QString& requested) {
+    if (requested.isEmpty()) {
+        return app_paths::childWorkingDirectory();
+    }
+    const QFileInfo directory(requested);
+    if (!directory.isAbsolute() || !directory.isDir()) {
+        return std::unexpected(
+            QStringLiteral("Refused working directory %1: not an absolute path to a directory")
+                .arg(requested));
+    }
+    return directory.absoluteFilePath();
 }
 
 std::expected<void, QString> startProcess(const ProcessRunRequest& request,
@@ -351,6 +442,7 @@ std::expected<void, QString> startProcess(const ProcessRunRequest& request,
         powerShellEnvironment = environment != nullptr ? *environment
                                                        : QProcessEnvironment::systemEnvironment();
         powerShellEnvironment->remove(QStringLiteral("PSModulePath"));
+        forceRunTemp(*powerShellEnvironment);
         environment = &*powerShellEnvironment;
     }
     if (elevatedProcess()) {
@@ -358,6 +450,11 @@ std::expected<void, QString> startProcess(const ProcessRunRequest& request,
     } else if (environment != nullptr) {
         proc->setProcessEnvironment(*environment);
     }
+    const auto directory = childDirectoryFor(request.working_directory);
+    if (!directory) {
+        return std::unexpected(directory.error());
+    }
+    proc->setWorkingDirectory(*directory);
     const auto installed = job.installOn(*proc);
     if (!installed) {
         return std::unexpected(
@@ -495,7 +592,8 @@ ProcessResult runProcessInternal(const ProcessRunRequest& request) {
         return result;
     }
 
-    auto created_job = WindowsProcessJob::create();
+    auto created_job = WindowsProcessJob::createFor(
+        request.options.children_leave_job ? JobChildren::MayLeave : JobChildren::Contained);
     if (!created_job) {
         appendProcessFailure(
             &result,
@@ -830,10 +928,9 @@ bool startDetachedSystem32Tool(const QString& relativeExe,
     if (const auto injected = injectedDetachedLaunchResult(program, args)) {
         return *injected;
     }
-    if (!working_directory.isEmpty()) {
-        return QProcess::startDetached(program, args, working_directory);
-    }
-    return QProcess::startDetached(program, args);
+    const QString directory = working_directory.isEmpty() ? app_paths::childWorkingDirectory()
+                                                          : working_directory;
+    return QProcess::startDetached(program, args, directory);
 }
 
 bool startDetachedWindowsTool(const QString& relativeExe, const QStringList& args) {
@@ -844,7 +941,318 @@ bool startDetachedWindowsTool(const QString& relativeExe, const QStringList& arg
     if (const auto injected = injectedDetachedLaunchResult(program, args)) {
         return *injected;
     }
-    return QProcess::startDetached(program, args);
+    return QProcess::startDetached(program, args, app_paths::childWorkingDirectory());
+}
+
+bool startDetachedProgram(const QString& program, const QStringList& args) {
+    if (!QFileInfo(program).isAbsolute()) {
+        return false;  // fail closed: a bare or relative name would go through the search order
+    }
+    if (const auto injected = injectedDetachedLaunchResult(program, args)) {
+        return *injected;
+    }
+    return QProcess::startDetached(program, args, app_paths::childWorkingDirectory());
+}
+
+namespace {
+
+/// The test seams in force, if any (ScopedShellOpenSeams).
+std::optional<ShellOpenSeams>& testShellOpenSeams() {
+    static std::optional<ShellOpenSeams> seams;
+    return seams;
+}
+
+ShellOpenSeams shellOpenSeams() {
+    return testShellOpenSeams().value_or(systemShellOpenSeams());
+}
+
+/// @p arg in quotes as the C runtime reads a command line back: each quote escaped, and the
+/// backslashes before a quote (or before the closing one) doubled.
+QString quotedArgument(const QString& arg) {
+    const QChar backslash(u'\\');
+    const QChar quote(u'"');
+    QString out(quote);
+    qsizetype backslashes = 0;
+    for (const QChar character : arg) {
+        if (character == backslash) {
+            ++backslashes;
+            continue;
+        }
+        const qsizetype doubled = character == quote ? backslashes + backslashes + 1 : backslashes;
+        out += QString(doubled, backslash);
+        out += character;
+        backslashes = 0;
+    }
+    out += QString(backslashes + backslashes, backslash);
+    out += quote;
+    return out;
+}
+
+/// @p args as one Windows command line, quoted where QProcess quotes them: an argument that is
+/// empty or holds a space, a tab or a quote.
+QString commandLineOf(const QStringList& args) {
+    QStringList quoted;
+    for (const QString& arg : args) {
+        const bool plain = !arg.isEmpty() && !arg.contains(QLatin1Char(' ')) &&
+                           !arg.contains(QLatin1Char('\t')) && !arg.contains(QLatin1Char('"'));
+        quoted.append(plain ? arg : quotedArgument(arg));
+    }
+    return quoted.join(QLatin1Char(' '));
+}
+
+/// Opens @p target (with @p arguments) by the route S.A.K.'s elevation calls for. @p shown names
+/// it in the reason; @p direct_failure is the reason when the direct open fails.
+std::expected<void, QString> openForTheUser(const QString& target,
+                                            const QStringList& arguments,
+                                            int show_command,
+                                            const QString& shown,
+                                            const QString& direct_failure) {
+    const ShellOpenSeams seams = shellOpenSeams();
+    if (!seams.is_elevated || !seams.open_direct || !seams.open_through_desktop_shell) {
+        return std::unexpected(QStringLiteral("No way to open %1 was given.").arg(shown));
+    }
+    if (seams.is_elevated()) {
+        // Never a program with S.A.K.'s administrator token: the desktop shell or nothing.
+        if (auto opened = seams.open_through_desktop_shell(target, commandLineOf(arguments));
+            !opened) {
+            logWarning("The desktop shell could not open a target at the user's level: {}",
+                       opened.error().toStdString());
+            return std::unexpected(elevatedOpenRefusal(shown, opened.error()));
+        }
+        return {};
+    }
+    if (!seams.open_direct(target, arguments, show_command)) {
+        return std::unexpected(direct_failure);
+    }
+    return {};
+}
+
+}  // namespace
+
+ShellOpenSeams systemShellOpenSeams() {
+    ShellOpenSeams seams;
+    seams.is_elevated = [] {
+        return ElevationManager::isElevated();
+    };
+    seams.open_direct = [](const QString& target, const QStringList& arguments, int show_command) {
+        if (!arguments.isEmpty()) {
+            return QProcess::startDetached(target, arguments, app_paths::childWorkingDirectory());
+        }
+        return shellOpenOnItsOwnThread(target.toStdWString(),
+                                       app_paths::childWorkingDirectory(),
+                                       show_command);
+    };
+    seams.open_through_desktop_shell = [](const QString& target, const QString& command_line) {
+        return desktopShellExecute(target,
+                                   command_line,
+                                   QStringLiteral("Out of memory for what was to open"));
+    };
+    return seams;
+}
+
+ScopedShellOpenSeams::ScopedShellOpenSeams(ShellOpenSeams seams)
+    : m_previous(std::exchange(testShellOpenSeams(), std::move(seams))) {}
+
+ScopedShellOpenSeams::~ScopedShellOpenSeams() {
+    testShellOpenSeams() = std::move(m_previous);
+}
+
+QString elevatedOpenRefusal(const QString& shown, const QString& why) {
+    return QStringLiteral(
+               "S.A.K. is running as administrator, and Windows could not open %1 at your own "
+               "level (%2), so it was not opened. Open it yourself from File Explorer or your "
+               "browser.")
+        .arg(shown, why);
+}
+
+std::expected<void, QString> openLocalPathInShell(const QString& path) {
+    return openLocalPathInShell(path, SW_SHOWNORMAL);
+}
+
+std::expected<void, QString> openLocalPathInShell(const QString& path, int show_command) {
+    if (path.isEmpty()) {
+        return std::unexpected(QStringLiteral("No file or folder was named to open."));
+    }
+    // Absolute against this process's working directory, as QUrl::fromLocalFile was: the shell
+    // would otherwise resolve a relative path against lpDirectory.
+    const QString file = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+    return openForTheUser(
+        file, {}, show_command, file, QStringLiteral("Windows could not open %1.").arg(file));
+}
+
+std::expected<void, QString> openWebUrlInShell(const QUrl& url) {
+    const QString scheme = url.scheme();  // QUrl keeps a scheme in lower case
+    const bool web = scheme == QLatin1String("http") || scheme == QLatin1String("https");
+    if (!url.isValid() || !web || url.host().isEmpty()) {
+        // Only the scheme is logged: the rest of a refused address can carry anything.
+        logWarning("Refused to open a '{}' address in the browser: only http and https open there.",
+                   scheme.isEmpty() ? std::string("(no scheme)") : scheme.toStdString());
+        return std::unexpected(
+            QStringLiteral("Only an http or https address with a host opens in the browser."));
+    }
+    const QString address = url.toString(QUrl::FullyEncoded);
+    const QString directory = app_paths::childWorkingDirectory();
+    // A test sees what would be opened, and in which directory, instead of a real browser.
+    if (const auto injected = injectedDetachedLaunchResult(address, {directory})) {
+        if (!*injected) {
+            return std::unexpected(QStringLiteral("TEST: the browser launch was refused"));
+        }
+        return {};
+    }
+    const QString shown = url.toString(QUrl::RemoveUserInfo);
+    auto opened = openForTheUser(
+        address,
+        {},
+        SW_SHOWNORMAL,
+        shown,
+        QStringLiteral("Windows could not open %1 in the default browser.").arg(shown));
+    if (!opened) {
+        logWarning("The shell could not open {} in the default browser.",
+                   url.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment)
+                       .toStdString());
+    }
+    return opened;
+}
+
+std::expected<void, QString> openWebUrlInShell(const QString& exact_url) {
+    const QUrl url(exact_url, QUrl::StrictMode);
+    const QString scheme = url.scheme();  // QUrl keeps a scheme in lower case
+    const bool web = scheme == QLatin1String("http") || scheme == QLatin1String("https");
+    if (!url.isValid() || !web || url.host().isEmpty() || !url.userInfo().isEmpty()) {
+        // Only the scheme is logged: the rest of a refused address can carry anything.
+        logWarning(
+            "Refused to open a '{}' address in the browser: only http and https, with a "
+            "host and no user name or password, open there.",
+            scheme.isEmpty() ? std::string("(no scheme)") : scheme.toStdString());
+        return std::unexpected(QStringLiteral(
+            "Only an http or https address with a host, and no user name or password in it, "
+            "opens in the browser."));
+    }
+    const QString directory = app_paths::childWorkingDirectory();
+    // A test sees exactly what would be opened, instead of a real browser.
+    if (const auto injected = injectedDetachedLaunchResult(exact_url, {directory})) {
+        if (!*injected) {
+            return std::unexpected(
+                QStringLiteral("TEST: the exact-address browser launch was refused"));
+        }
+        return {};
+    }
+    // The address exactly as given: the browser gets the bytes the page reported.
+    auto opened = openForTheUser(
+        exact_url,
+        {},
+        SW_SHOWNORMAL,
+        exact_url,
+        QStringLiteral("Windows could not open %1 in the default browser.").arg(exact_url));
+    if (!opened) {
+        logWarning("The shell could not open {} in the default browser.",
+                   url.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment)
+                       .toStdString());
+    }
+    return opened;
+}
+
+namespace {
+
+/// Why the mail link @p url is refused, or empty when it may open (see openMailtoInShell).
+QString mailtoRefusal(const QUrl& url, const QString& address) {
+    const QString scheme = url.scheme();  // QUrl keeps a scheme in lower case: MAILTO is mailto
+    if (!url.isValid() || scheme != QLatin1String("mailto")) {
+        // Only the scheme is logged: the rest of a refused address can carry anything.
+        logWarning("Refused to open a '{}' address in the mail program: only mailto opens there.",
+                   scheme.isEmpty() ? std::string("(no scheme)") : scheme.toStdString());
+        return QStringLiteral("Only a mailto address opens in the mail program.");
+    }
+    if (address.size() > kMaxMailtoUrlChars) {
+        logWarning("Refused to open a mailto address of {} characters: the limit is {}.",
+                   address.size(),
+                   kMaxMailtoUrlChars);
+        return QStringLiteral("This mail link is too long to open.");
+    }
+    // Only how many fields were refused is logged: their names and values are the email's text.
+    if (const int refused = disallowedMailtoFields(url); refused > 0) {
+        logWarning(
+            "Refused to open a mailto address: {} of its header fields are not to, cc, bcc, "
+            "subject or body.",
+            refused);
+        return QStringLiteral(
+            "This mail link asks for more than an address, a subject and a message, so it was "
+            "not opened.");
+    }
+    return {};
+}
+
+}  // namespace
+
+std::expected<void, QString> openMailtoInShell(const QUrl& url) {
+    const QString address = url.toString(QUrl::FullyEncoded);
+    if (const QString refusal = mailtoRefusal(url, address); !refusal.isEmpty()) {
+        return std::unexpected(refusal);
+    }
+    const QString directory = app_paths::childWorkingDirectory();
+    // A test sees what would be opened, and in which directory, instead of a real mail program.
+    if (const auto injected = injectedDetachedLaunchResult(address, {directory})) {
+        if (!*injected) {
+            return std::unexpected(QStringLiteral("TEST: the mail program launch was refused"));
+        }
+        return {};
+    }
+    const QString shown = url.toString(QUrl::RemoveQuery);
+    auto opened = openForTheUser(
+        address,
+        {},
+        SW_SHOWNORMAL,
+        shown,
+        QStringLiteral("Windows could not open %1 in the default mail program.").arg(shown));
+    if (!opened) {
+        logWarning("The shell could not open a mailto address in the default mail program.");
+    }
+    return opened;
+}
+
+std::expected<void, QString> openInExplorer(const QStringList& arguments) {
+    const QString program = windowsDirPath(QStringLiteral("explorer.exe"));
+    const QString shown = arguments.join(QLatin1Char(' '));
+    if (program.isEmpty()) {
+        // Fail closed: never retry with the bare, search-order-resolved name.
+        return std::unexpected(
+            QStringLiteral("File Explorer could not be found in the Windows folder, so %1 was not "
+                           "opened.")
+                .arg(shown));
+    }
+    if (const auto injected = injectedDetachedLaunchResult(program, arguments)) {
+        if (!*injected) {
+            return std::unexpected(QStringLiteral("TEST: the Explorer launch was refused"));
+        }
+        return {};
+    }
+    return openForTheUser(program,
+                          arguments,
+                          SW_SHOWNORMAL,
+                          shown,
+                          QStringLiteral("File Explorer could not open %1.").arg(shown));
+}
+
+std::expected<void, QString> openProgramForTheUser(const QString& program,
+                                                   const QStringList& arguments) {
+    if (!QFileInfo(program).isAbsolute()) {
+        // Fail closed: a bare or relative name would go through the search order.
+        return std::unexpected(
+            QStringLiteral("%1 is not a full path to a program, so it was not started.")
+                .arg(program));
+    }
+    if (const auto injected = injectedDetachedLaunchResult(program, arguments)) {
+        if (!*injected) {
+            return std::unexpected(QStringLiteral("TEST: the program launch was refused"));
+        }
+        return {};
+    }
+    const QString shown = QDir::toNativeSeparators(program);
+    return openForTheUser(shown,
+                          arguments,
+                          SW_SHOWNORMAL,
+                          shown,
+                          QStringLiteral("Windows could not start %1.").arg(shown));
 }
 
 QString systemPowerShellPath() {
@@ -866,6 +1274,7 @@ ProcessResult runProcessStreaming(const ProcessStreamingRequest& request) {
         .on_started = request.on_started,
         .options = request.options,
         .std_in = request.std_in,
+        .working_directory = request.working_directory,
     });
 }
 

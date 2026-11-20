@@ -25,6 +25,7 @@ try {
     $licenseText = Get-Content -LiteralPath $licensePath -Raw
     $requiredSections = @(
         "Qt 6.12",
+        "Qt WebEngine (Chromium)",
         "qrcodegen",
         "Context7 MCP",
         "Microsoft Learn MCP",
@@ -32,13 +33,16 @@ try {
         "aria2",
         "UUPMediaCreator",
         "wimlib / libwim",
+        "Monocypher",
         "zlib",
         "bzip2",
         "XZ Utils (liblzma)",
         "Chocolatey",
         "smartmontools",
         "iPerf3",
-        "Icons8"
+        "Icons8",
+        "models.dev catalogue",
+        "Chat UI bundle components"
     )
 
     $missingSections = @()
@@ -52,11 +56,24 @@ try {
         throw "Missing third-party license sections: $($missingSections -join ', ')"
     }
 
+    # The chat UI bundle's notices are pinned in its bundle script; the section names that file's
+    # hash, so a new bundle cannot land without its licence list.
+    $chatBundleScript = Get-Content -LiteralPath "scripts/bundle_chat_ui.ps1" -Raw
+    $noticesPin = [regex]::Match($chatBundleScript, "PinnedNoticesSha256 = '([0-9A-F]{64})'")
+    if (-not $noticesPin.Success) {
+        throw "scripts/bundle_chat_ui.ps1 pins no THIRD_PARTY_NOTICES.txt SHA-256"
+    }
+    if (-not $licenseText.Contains($noticesPin.Groups[1].Value.ToLowerInvariant())) {
+        throw "THIRD_PARTY_LICENSES.md's Chat UI bundle components section is not from the pinned notices file"
+    }
+
     foreach ($requiredPhrase in @(
             "read a Context7 API key",
             "no authentication is",
             "complete source code for aria2",
             "complete source code for smartmontools",
+            "complete corresponding Qt WebEngine and Chromium source code",
+            "Proprietary codecs are not built in",
             "Attribution is provided")) {
         if (-not $licenseText.Contains($requiredPhrase)) {
             throw "License documentation missing required compliance phrase: $requiredPhrase"

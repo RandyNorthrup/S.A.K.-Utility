@@ -178,8 +178,10 @@ struct EncodedWord {
     const QByteArray text = match.captured(kTextGroup).toLatin1();
     const bool base64 =
         match.captured(kEncodingGroup).compare(QLatin1String("b"), Qt::CaseInsensitive) == 0;
-    return {.charset = match.captured(kCharsetGroup).section(QLatin1Char('*'), 0, 0),
-            .bytes = base64 ? decodeBEncoding(text) : decodeQEncoding(text)};
+    return {
+        .charset = match.captured(kCharsetGroup).section(QLatin1Char('*'), 0, 0),
+        .bytes = base64 ? decodeBEncoding(text) : decodeQEncoding(text),
+    };
 }
 
 /// A header value stays on one line, whatever an encoded word smuggled into it.
@@ -224,11 +226,13 @@ inline void blankControlCharacters(QString& text) {
             out += between;
         }
         if (parsed.bytes.has_value()) {
-            run = {.active = true,
-                   .charset = parsed.charset,
-                   .bytes = *parsed.bytes,
-                   .raw_start = match.capturedStart(),
-                   .raw_end = copied};
+            run = {
+                .active = true,
+                .charset = parsed.charset,
+                .bytes = *parsed.bytes,
+                .raw_start = match.capturedStart(),
+                .raw_end = copied,
+            };
         } else {
             out += match.captured(0);
         }

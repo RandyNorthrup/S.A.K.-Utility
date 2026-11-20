@@ -1,0 +1,220 @@
+{
+ "about": "The built-in shell steps that call a resolved program or a script block of their own with the call operator, which the engine reads as indirection (commandLooksObfuscated). Each will rely on the built-in manifest exemption (a built-in step whose command matches the SHA-pinned built-in manifest byte for byte skips only the obfuscation/indirection check; H3, not wired yet). test_flow_builtins fails on a flagged step not listed here, on a listed step no longer flagged, on a listed form not in its command, on a listed step flagged for anything beyond its forms, and on a listed step below system_change. Each step also records its provenance: \"built-in manifest\" (its command is pinned byte for byte and fills no input, so its call may carry provenance and skip that check) or \"no provenance: fills inputs\" (its command splices ${inputs}, so it never carries provenance and stays flagged: a native confirmation in Assisted, refused in Unattended); test_flow_builtins fails when the record and the built-in manifest disagree.",
+ "steps": [
+  {
+   "collection": "flows",
+   "id": "drive-health-deep-check",
+   "step": "collect-health",
+   "risk": "system_change",
+   "forms": [
+    "& $b"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $b: the TrySection helper runs each evidence block, a script block written in this same command, with the call operator"
+  },
+  {
+   "collection": "flows",
+   "id": "full-pc-health-check",
+   "step": "collect-system-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $b"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $b: the TrySection helper runs each evidence block, a script block written in this same command, with the call operator"
+  },
+  {
+   "collection": "flows",
+   "id": "full-pc-health-check",
+   "step": "collect-storage-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $b"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $b: the TrySection helper runs each evidence block, a script block written in this same command, with the call operator"
+  },
+  {
+   "collection": "flows",
+   "id": "full-pc-health-check",
+   "step": "collect-security-performance-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $b"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $b: the TrySection helper runs each evidence block, a script block written in this same command, with the call operator"
+  },
+  {
+   "collection": "flows",
+   "id": "full-pc-health-check",
+   "step": "collect-event-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $b"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $b: the TrySection helper runs each evidence block, a script block written in this same command, with the call operator"
+  },
+  {
+   "collection": "flows",
+   "id": "laptop-battery-health",
+   "step": "collect-battery-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $powercfg"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $powercfg: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "malware-virus-removal",
+   "step": "collect-security-baseline",
+   "risk": "system_change",
+   "forms": [
+    "& $b"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $b: the TrySection helper runs each evidence block, a script block written in this same command, with the call operator"
+  },
+  {
+   "collection": "flows",
+   "id": "malware-virus-removal",
+   "step": "run-autoruns-inventory",
+   "risk": "system_change",
+   "forms": [
+    "& $exe"
+   ],
+   "provenance": "no provenance: fills inputs",
+   "reason": "& $exe: runs autorunsc.exe from the Autoruns download only after its Authenticode signature is checked as Valid"
+  },
+  {
+   "collection": "flows",
+   "id": "pc-cleanup-bloatware-adware",
+   "step": "collect-storage-cleanup-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $b",
+    "& $dism"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $b: the TrySection helper runs each evidence block, a script block written in this same command, with the call operator; & $dism: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "pc-cleanup-bloatware-adware",
+   "step": "collect-bloatware-adware-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $b",
+    "& $netsh",
+    "& $reg"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $b: the TrySection helper runs each evidence block, a script block written in this same command, with the call operator; & $netsh: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup; & $reg: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "pc-cleanup-bloatware-adware",
+   "step": "run-safe-cleanup",
+   "risk": "system_change",
+   "forms": [
+    "& $schtasks"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $schtasks: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "pc-cleanup-bloatware-adware",
+   "step": "verify-cleanup",
+   "risk": "system_change",
+   "forms": [
+    "& $schtasks"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $schtasks: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "technician-tool-assisted-task",
+   "step": "run-tool",
+   "risk": "system_change",
+   "forms": [
+    "& $tool"
+   ],
+   "provenance": "no provenance: fills inputs",
+   "reason": "& $tool: runs the technician tool the workflow downloaded and checked against its SHA-256 in the steps before it"
+  },
+  {
+   "collection": "flows",
+   "id": "time-sync-repair",
+   "step": "collect-time-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $w32tm"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $w32tm: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "time-sync-repair",
+   "step": "approved-time-resync",
+   "risk": "system_change",
+   "forms": [
+    "& $w32tm"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $w32tm: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "time-sync-repair",
+   "step": "verify-time",
+   "risk": "system_change",
+   "forms": [
+    "& $w32tm"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $w32tm: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "windows-update-repair",
+   "step": "collect-update-evidence",
+   "risk": "system_change",
+   "forms": [
+    "& $dism",
+    "& $netsh"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $dism: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup; & $netsh: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "windows-update-repair",
+   "step": "execute-repair",
+   "risk": "system_change",
+   "forms": [
+    "& $dism",
+    "& $sfc"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $dism: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup; & $sfc: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup"
+  },
+  {
+   "collection": "flows",
+   "id": "windows-update-repair",
+   "step": "verify",
+   "risk": "system_change",
+   "forms": [
+    "& $dism",
+    "New-Object"
+   ],
+   "provenance": "built-in manifest",
+   "reason": "& $dism: runs a Windows tool by the full path the command resolves under $env:SystemRoot and checks first, never by a PATH lookup; New-Object: creates the Windows Update COM session (Microsoft.Update.Session) that lists the available updates"
+  }
+ ]
+}

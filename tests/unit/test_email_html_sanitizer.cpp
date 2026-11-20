@@ -5,7 +5,6 @@
 
 #include <QtTest/QtTest>
 
-using sak::emailResourceIsAllowed;
 using sak::sanitizeEmailBodyHtml;
 
 namespace {
@@ -60,11 +59,6 @@ private Q_SLOTS:
     void slashDelimitedEventHandlerIsRemoved();
     void multiLineScriptBlockIsRemoved();
     void reassembledScriptTagIsRemoved();
-
-    void resourcePolicyAllowsOnlyDataUris();
-    void resourcePolicyDeniesLocalFileAndUnc();
-    void resourcePolicyDeniesRemoteAndCid();
-    void resourcePolicyDeniesRelativeAndEmpty();
 };
 
 void EmailHtmlSanitizerTests::scriptBlockAndItsContentsAreRemoved() {
@@ -144,8 +138,8 @@ void EmailHtmlSanitizerTests::ordinaryFormattingSurvives() {
 }
 
 void EmailHtmlSanitizerTests::sanitizerIsIdempotent() {
-    // buildPreviewHtml() sanitizes at one choke point that several paths funnel through; running
-    // the sanitizer twice must not corrupt an already-clean body.
+    // Several export paths funnel through the sanitizer; running it twice must not corrupt an
+    // already-clean body.
     const QString once = sanitizeEmailBodyHtml(hostileNewsletter());
     QCOMPARE(sanitizeEmailBodyHtml(once), once);
 }
@@ -187,38 +181,6 @@ void EmailHtmlSanitizerTests::reassembledScriptTagIsRemoved() {
     // now-inert "alert(1)" body text that legitimately survives once no tag wraps it.
     QVERIFY(!containsCi(clean, "<script"));
     QVERIFY(clean.contains(QStringLiteral("tail")));
-}
-
-void EmailHtmlSanitizerTests::resourcePolicyAllowsOnlyDataUris() {
-    // data: is self-contained -- it is what the inspector rewrites cid:/downloaded images into,
-    // so allowing it is what keeps inline images working.
-    QVERIFY(emailResourceIsAllowed(QUrl(QStringLiteral("data:image/png;base64,iVBORw0KGgo="))));
-    QVERIFY(emailResourceIsAllowed(QUrl(QStringLiteral("DATA:image/gif;base64,R0lGOD"))));
-}
-
-void EmailHtmlSanitizerTests::resourcePolicyDeniesLocalFileAndUnc() {
-    // The disclosure vector: QTextBrowser would otherwise read these off the technician's machine
-    // and hand the bytes to the rendered document.
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("file:///C:/Users/Username/.ssh/id_rsa"))));
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("file://server/share/secret.png"))));
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("qrc:/icons/x.svg"))));
-}
-
-void EmailHtmlSanitizerTests::resourcePolicyDeniesRemoteAndCid() {
-    // The tracking-pixel vector.
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("http://evil.example/beacon.gif"))));
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("https://evil.example/beacon.gif"))));
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("ftp://evil.example/x"))));
-    // cid: is resolved into a data: URI before rendering; the raw form is never loaded.
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("cid:image001@01D9"))));
-}
-
-void EmailHtmlSanitizerTests::resourcePolicyDeniesRelativeAndEmpty() {
-    // Fail closed: no scheme means it would resolve against the document base, so refuse it.
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("beacon.gif"))));
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("../../secret.png"))));
-    QVERIFY(!emailResourceIsAllowed(QUrl(QStringLiteral("//evil.example/beacon.gif"))));
-    QVERIFY(!emailResourceIsAllowed(QUrl()));
 }
 
 QTEST_GUILESS_MAIN(EmailHtmlSanitizerTests)

@@ -1,0 +1,145 @@
+{
+ "schema": 1,
+ "name": "Technician Service Report",
+ "group": "Reporting",
+ "icon": "report",
+ "summary": "Create a technician/customer handoff report from current session evidence, actions, verification results, risks, and next steps.",
+ "order": 58,
+ "requires": [
+  {
+   "id": "report_button",
+   "kind": "bundled_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:reporting_standard",
+  "instruction:evidence_policy",
+  "skill:customer-handoff-report",
+  "skill:artifact-verification",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"technician_service_report\". Changes: role and agents dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Create a technician service report from this AI session.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "collect-session",
+   "kind": "check",
+   "title": "Collect session",
+   "body": "Collect session transcript, commands, artifacts, citations, token/tool summary, and user goal.",
+   "evidence": "Session evidence is ready.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "draft-report",
+   "kind": "step",
+   "title": "Draft report",
+   "body": "Draft a technician-readable service report with issue, context, evidence, actions/tools used, verification, artifacts, cleanup status, residual risk, and follow-up. Use only evidence present in this run context: when session evidence is missing, say so explicitly and never invent commands, results, or artifacts. Redact secrets, credentials, keys, tokens, and unnecessary personal data as you write, because a cancelled run preserves this draft.",
+   "evidence": "Report draft is complete, carries no raw secrets, and marks every gap in the evidence it was given. Output: service_report.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "redaction-review",
+   "kind": "step",
+   "title": "Redaction review",
+   "body": "Check for secrets, personal data, unsupported claims, missing evidence, and unclear next steps. Fail this review when a secret, a personal-data leak, or a claim without evidence is still present.",
+   "evidence": "Report is cleared for sharing, or the blocking secrets/unsupported claims are listed and the report is not finalized. Output: report_review.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "finalize-gate",
+   "kind": "decision",
+   "title": "Did redaction review succeed?",
+   "decide": "result:redaction-review",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "finalize",
+   "kind": "check",
+   "title": "Finalize",
+   "body": "Finalize report and add it to artifacts.",
+   "evidence": "Report artifact exists and is referenced.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve final report and supporting evidence; remove only temporary draft scratch files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Report includes evidence and actions.",
+    "Secrets and unnecessary personal data are removed.",
+    "Verification and residual risk are included.",
+    "Generated report is saved as artifact."
+   ],
+   "x": 0,
+   "y": 700
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "collect-session",
+   "type": "flow"
+  },
+  {
+   "from": "collect-session",
+   "to": "draft-report",
+   "type": "flow"
+  },
+  {
+   "from": "draft-report",
+   "to": "redaction-review",
+   "type": "flow"
+  },
+  {
+   "from": "redaction-review",
+   "to": "finalize-gate",
+   "type": "flow"
+  },
+  {
+   "from": "finalize-gate",
+   "to": "finalize",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "finalize",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "finalize-gate",
+   "to": "cleanup",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

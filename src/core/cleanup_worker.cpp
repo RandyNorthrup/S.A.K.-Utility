@@ -6,17 +6,26 @@
 
 #include "sak/cleanup_worker.h"
 
+#include "sak/hive_lease.h"
 #include "sak/layout_constants.h"
 #include "sak/leftover_cleanup_guard.h"
+#include "sak/leftover_cleanup_item_guard.h"
 #include "sak/logger.h"
+#include "sak/own_file_entry.h"
 #include "sak/process_runner.h"
 #include "sak/recycle_bin.h"
+#include "sak/system_records.h"
+#include "sak/user_accounts.h"
 
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QRegularExpression>
 
+#include <array>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include <windows.h>
 
@@ -109,6 +118,58 @@ bool verifiedDeleteKindMatches(DWORD attributes,
         return is_reparse;
     }
     return !is_reparse && is_directory == expectedDirectory;
+}
+
+/// One entry of a folder as the folder itself records it: its path and its OWN attributes and
+/// reparse tag. Never a link's or a .lnk shortcut's target: Qt's QFileInfo takes a shortcut's type
+/// and existence from its target (and calls it a symlink), so a Start Menu folder of shortcuts was
+/// never deleted.
+struct OwnFolderEntry {
+    QString path;
+    DWORD attributes = 0;
+    DWORD reparse_tag = 0;
+
+    [[nodiscard]] bool isLink() const {
+        return (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+               (reparse_tag == IO_REPARSE_TAG_SYMLINK || reparse_tag == IO_REPARSE_TAG_MOUNT_POINT);
+    }
+    [[nodiscard]] bool isDirectory() const { return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0; }
+};
+
+/// Every entry of @p folder but "." and "..", or nullopt when it cannot be listed whole.
+std::optional<QVector<OwnFolderEntry>> ownEntriesOf(const QString& folder) {
+    const QString pattern = QDir::toNativeSeparators(folder) + QStringLiteral("\\*");
+    WIN32_FIND_DATAW data{};
+    HANDLE find = FindFirstFileExW(reinterpret_cast<LPCWSTR>(pattern.utf16()),
+                                   FindExInfoBasic,
+                                   &data,
+                                   FindExSearchNameMatch,
+                                   nullptr,
+                                   0);
+    if (find == INVALID_HANDLE_VALUE) {
+        return std::nullopt;  // even an empty folder lists "." and ".."
+    }
+    QVector<OwnFolderEntry> entries;
+    const QDir parent(folder);
+    // FindFirstFileExW already holds the first entry; each pass (a continue too) asks for the next.
+    for (bool more = true; more; more = FindNextFileW(find, &data) != 0) {
+        const QString name = QString::fromWCharArray(data.cFileName);
+        if (name == QLatin1String(".") || name == QLatin1String("..")) {
+            continue;
+        }
+        const bool reparse = (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        entries.append({
+            .path = parent.filePath(name),
+            .attributes = data.dwFileAttributes,
+            .reparse_tag = reparse ? data.dwReserved0 : 0,
+        });
+    }
+    const DWORD error = GetLastError();
+    FindClose(find);
+    if (error != ERROR_NO_MORE_FILES) {
+        return std::nullopt;
+    }
+    return entries;
 }
 
 QString verifiedDeleteHandleRefusal(const QString& path,
@@ -218,10 +279,11 @@ constexpr qint64 kRecoverableRecycleSizeCap = 4LL * 1024 * 1024 * 1024;
 // On-disk size of @p path, summed but SHORT-CIRCUITED once it exceeds @p limit (so a huge tree is
 // not fully walked). Does not follow symlinks (QDirIterator default).
 qint64 boundedItemSize(const QString& path, qint64 limit) {
-    const QFileInfo info(path);
-    if (info.isFile()) {
-        return info.size();
+    // A file's own size: a .lnk shortcut's, not the program's it opens.
+    if (const qint64 own = sak::ownFileSize(path); own >= 0) {
+        return own;
     }
+    const QFileInfo info(path);
     if (!info.isDir()) {
         return 0;
     }
@@ -304,6 +366,11 @@ CleanupWorker::CleanupWorker(const QVector<LeftoverItem>& selectedItems,
     // (the GUI manual clean) opts back out explicitly via setRequireRecoverable(false).
     : WorkerBase(parent)
     , m_items(selectedItems)
+    , m_evidence_provider(
+          [](const SharedEvidenceExclusions& exclusions, const std::atomic<bool>& stop) {
+              const LiveSystemRecords records;
+              return readSharedItemEvidence(records, exclusions, stop);
+          })
     , m_useRecycleBin(useRecycleBin)
     , m_requireRecoverable(useRecycleBin) {}
 
@@ -313,6 +380,11 @@ auto CleanupWorker::execute() -> std::expected<void, sak::error_code> {
     qint64 bytes_recovered = 0;
 
     const int total = static_cast<int>(m_items.size());
+
+    if (checkStop()) {
+        return {};  // see the loop's own check: a cancel is not a completed run
+    }
+    prepareRun();
 
     for (int idx = 0; idx < total; ++idx) {
         if (checkStop()) {
@@ -353,14 +425,57 @@ auto CleanupWorker::execute() -> std::expected<void, sak::error_code> {
         Q_EMIT itemCleaned(item.path, ok);
     }
 
+    finishRun(succeeded, failed, bytes_recovered);
+    return {};
+}
+
+void CleanupWorker::prepareRun() {
+    // What another installed program still uses is kept (leftover_shared_item_guard.h). The
+    // records are read once, before anything is touched, and every item is screened against them.
+    reportProgress(0,
+                   static_cast<int>(m_items.size()),
+                   QStringLiteral("Reading what installed programs still use..."));
+    const std::atomic<bool> stop_snapshot{stopRequested()};
+    m_evidence = m_evidence_provider(exclusionsFromItems(m_items), stop_snapshot);
+    m_accounts = AccountPaths::read(LiveSystemRecords());
+    leaseConfirmedAccounts();
+    openJournal();
+}
+
+void CleanupWorker::leaseConfirmedAccounts() {
+    // A confirmed account nobody is signed in to: its hive is loaded for this run, under a lease,
+    // so its keys can be recorded and deleted (owner ruling 2026-11-17).
+    if (m_confirmed_accounts.isEmpty()) {
+        return;
+    }
+    m_hive_loader = makeLiveHiveLoader();
+    (void)sweepLeftoverLeases(*m_hive_loader);
+    for (const UnloadedAccount& account : unloadedUserHives(LiveSystemRecords())) {
+        if (!m_confirmed_accounts.contains(account.sid.toLower())) {
+            continue;
+        }
+        auto lease = HiveLease::acquire(*m_hive_loader, account.hive_file, account.sid);
+        if (lease) {
+            m_account_leases.push_back(std::move(*lease));
+        } else {
+            sak::logWarning("CleanupWorker: the registry of account " + account.sid.toStdString() +
+                            " could not be loaded: " + lease.error().toStdString());
+        }
+    }
+}
+
+void CleanupWorker::finishRun(int succeeded, int failed, qint64 bytes_recovered) {
+    m_account_leases.clear();  // every lease of the run is unloaded before it reports
+    const int total = static_cast<int>(m_items.size());
     reportProgress(total, total, "Cleanup complete");
+    if (m_journal && !m_journal->isEmpty()) {
+        Q_EMIT journalWritten(m_journal->filePath());
+    }
     Q_EMIT cleanupComplete(succeeded, failed, bytes_recovered);
 
     if (!m_recycleFallbackPaths.isEmpty()) {
         Q_EMIT recycleFallbackItems(m_recycleFallbackPaths);
     }
-
-    return {};
 }
 
 void CleanupWorker::noteItemFailure(const QString& reason) {
@@ -376,44 +491,60 @@ void CleanupWorker::noteRecycleFallback(bool fallback, const QString& path) {
     }
 }
 
-QString CleanupWorker::startupEntryCleanupRefusal(const LeftoverItem& item) {
-    // A startup leftover is either a Run/RunOnce registry value or an on-disk shortcut/exe; screen
-    // whichever this one is, mirroring cleanStartupEntry's own dispatch.
-    if (!item.registryValueName.isEmpty()) {
-        return registryValueDeletionRefusal(item.path, item.registryValueName);
-    }
-    return filePathDeletionRefusal(item.path);
+QString CleanupWorker::itemCleanupRefusal(const LeftoverItem& item) {
+    // The one per-type dispatch the controller and the AI op screen with, so the worker can never
+    // disagree with them about which screen an item gets (a startup entry with a value name is a
+    // registry value; without, a file).
+    return cleanupItemRefusal(item);
 }
 
-QString CleanupWorker::itemCleanupRefusal(const LeftoverItem& item) {
-    switch (item.type) {
-    case LeftoverItem::Type::File:
-    case LeftoverItem::Type::Folder:
-        return filePathDeletionRefusal(item.path);
-    case LeftoverItem::Type::RegistryKey:
-    case LeftoverItem::Type::ShellExtension:
-        return registryKeyDeletionRefusal(item.path);
-    case LeftoverItem::Type::RegistryValue:
-        return registryValueDeletionRefusal(item.path, item.registryValueName);
-    case LeftoverItem::Type::Service:
-        return serviceDeletionRefusal(item.path);
-    case LeftoverItem::Type::ScheduledTask:
-        return scheduledTaskDeletionRefusal(item.path);
-    case LeftoverItem::Type::FirewallRule:
-        return firewallRuleDeletionRefusal(item.path);
-    case LeftoverItem::Type::StartupEntry:
-        return startupEntryCleanupRefusal(item);
+QString CleanupWorker::itemCleanupRefusal(const LeftoverItem& item,
+                                          const SharedItemEvidence& evidence) {
+    const QString refusal = itemCleanupRefusal(item);
+    return refusal.isEmpty() ? sharedItemRefusal(item, evidence) : refusal;
+}
+
+void CleanupWorker::openJournal() {
+    auto journal = m_journal_parent.isEmpty() ? UninstallChangeJournal::createInDataFolder()
+                                              : UninstallChangeJournal::create(m_journal_parent);
+    if (journal) {
+        m_journal = std::move(*journal);
+    } else {
+        m_journal_error = journal.error();
     }
-    return QStringLiteral("unknown leftover item type");
+}
+
+QString CleanupWorker::recordInJournal(const LeftoverItem& item) {
+    if (!m_journal) {
+        return QStringLiteral("the change journal could not be opened (%1)").arg(m_journal_error);
+    }
+    const LiveSystemRecords records;
+    return m_journal->recordBefore(item, records);
 }
 
 bool CleanupWorker::cleanItemIfAllowed(const LeftoverItem& item) {
-    const QString refusal = itemCleanupRefusal(item);
+    // Whose it is comes from the path, never from the item: another account's leftover is left
+    // unless the technician confirmed that account (owner ruling 2026-11-17).
+    if (const QString account = m_accounts.ownerOf(item.path);
+        !account.isEmpty() && !m_confirmed_accounts.contains(account.toLower())) {
+        noteItemFailure(QStringLiteral("Left %1 in place: it belongs to account %2, which was not "
+                                       "confirmed for this cleanup")
+                            .arg(item.path, accountDisplayName(account)));
+        return false;
+    }
+    const QString refusal = itemCleanupRefusal(item, m_evidence);
     if (!refusal.isEmpty()) {
         noteItemFailure(QStringLiteral("Refusing cleanup of %1: %2").arg(item.path, refusal));
         return false;
     }
-    return cleanSingleItem(item);
+    // Record before every change: what cannot be recorded is not changed.
+    if (const QString unrecorded = recordInJournal(item); !unrecorded.isEmpty()) {
+        noteItemFailure(QStringLiteral("Left %1 in place: %2").arg(item.path, unrecorded));
+        return false;
+    }
+    const bool cleaned = cleanSingleItem(item);
+    m_journal->recordOutcome(cleaned);
+    return cleaned;
 }
 
 bool CleanupWorker::cleanSingleItem(const LeftoverItem& item) {
@@ -593,10 +724,10 @@ bool CleanupWorker::deleteFile(const QString& path) {
         return false;
     }
     const QFileInfo info(path);
-    // Leaf reparse check uses isSymLink/isJunction (which read the LINK's own attributes, no
+    // Leaf reparse check uses isSymbolicLink/isJunction (which read the LINK's own attributes, no
     // follow) BEFORE exists() (which FOLLOWS the link and would trigger an SMB/NTLM handshake if
     // the leaf was swapped to a UNC symlink). A file symlink leftover is unlinked as the LINK only.
-    if (info.isSymLink() || info.isJunction()) {
+    if (info.isSymbolicLink() || info.isJunction()) {
         if (m_requireRecoverable) {
             noteItemFailure(QStringLiteral("Auto-clean left reparse-point item %1 in place for "
                                            "manual review.")
@@ -605,7 +736,7 @@ bool CleanupWorker::deleteFile(const QString& path) {
         }
         return deletePathByVerifiedHandle(path, VerifiedDeleteKind::ReparsePoint);
     }
-    if (!info.exists()) {
+    if (sak::ownEntryAbsent(path)) {
         return true;  // Already gone
     }
 
@@ -666,11 +797,11 @@ bool CleanupWorker::deleteFolder(const QString& path) {
         return false;
     }
 
-    // Leaf reparse check via isSymLink/isJunction (no follow) BEFORE QDir::exists() (which FOLLOWS
-    // the link -- a leaf swapped to a UNC junction would trigger a remote handshake). A reparse
-    // point is UNLINKED (link only), never recursed into.
+    // Leaf reparse check via isSymbolicLink/isJunction (no follow) BEFORE QDir::exists() (which
+    // FOLLOWS the link -- a leaf swapped to a UNC junction would trigger a remote handshake). A
+    // reparse point is UNLINKED (link only), never recursed into.
     const QFileInfo info(path);
-    if (info.isSymLink() || info.isJunction()) {
+    if (info.isSymbolicLink() || info.isJunction()) {
         // Recycle-only (auto-clean): unlinking a reparse point is a permanent (non-recycled)
         // operation, so leave it for human review rather than auto-remove it.
         if (m_requireRecoverable) {
@@ -731,8 +862,10 @@ bool CleanupWorker::removeFolderPermanent(const QString& path) {
     return removeFolderTreeVerified(path);
 }
 
-bool CleanupWorker::removeVerifiedFolderEntry(const QFileInfo& entry, int depth) {
-    const QString child = entry.absoluteFilePath();
+bool CleanupWorker::removeVerifiedFolderEntry(const QString& child,
+                                              bool is_link,
+                                              bool is_directory,
+                                              int depth) {
     // Guard the string-based paths below against an ANCESTOR swapped into a junction after the
     // parent verify: if any ancestor is now a reparse point the child string would resolve
     // elsewhere, so refuse fail-closed (the leaf being a reparse itself is fine to unlink).
@@ -742,11 +875,12 @@ bool CleanupWorker::removeVerifiedFolderEntry(const QFileInfo& entry, int depth)
                             .arg(child));
         return false;
     }
-    // A reparse point (junction / dir-symlink): unlink the LINK only, never recurse through it.
-    if (entry.isSymLink() || entry.isJunction()) {
+    // A link (junction / symbolic link): unlink the LINK only, never recurse through it. A .lnk
+    // shortcut is no link: it is an ordinary file, deleted as one.
+    if (is_link) {
         return deletePathByVerifiedHandle(child, VerifiedDeleteKind::ReparsePoint);
     }
-    if (entry.isDir()) {
+    if (is_directory) {
         return removeFolderTreeVerified(child, depth);  // recurse; re-verifies the subdir by handle
     }
     return deletePathByVerifiedHandle(child, VerifiedDeleteKind::RegularFile);
@@ -767,12 +901,16 @@ bool CleanupWorker::removeFolderTreeVerified(const QString& path, int depth) {
     if (!deleteTimeRedirectSafe(path)) {
         return false;
     }
+    const std::optional<QVector<OwnFolderEntry>> entries = ownEntriesOf(path);
+    if (!entries) {
+        noteItemFailure(
+            QStringLiteral("Could not list everything in %1; it was left in place.").arg(path));
+        return false;
+    }
     bool all_handled = true;
-    const QDir dir(path);
-    const auto entries = dir.entryInfoList(
-        QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::DirsLast);
-    for (const QFileInfo& entry : entries) {
-        if (!removeVerifiedFolderEntry(entry, depth + 1)) {
+    for (const OwnFolderEntry& entry : *entries) {
+        if (!removeVerifiedFolderEntry(
+                entry.path, entry.isLink(), entry.isDirectory(), depth + 1)) {
             all_handled = false;
         }
     }
@@ -794,24 +932,47 @@ bool CleanupWorker::deleteFolderTreeVerified(const QString& path) {
     return worker.removeFolderTreeVerified(path);
 }
 
+namespace {
+
+// The hive and subkey a cleanup's registry path names, as Windows names them. The hive match is
+// case-insensitive: the registry is, and the clean_leftovers guard accepts a mixed-case hive, so a
+// guard-approved "hklm\..." item must not silently no-op (guard/worker parity). Another ordinary
+// account's key, HKU\<S-1-5-21-...>\rest, goes through HKEY_USERS, a leased account's SID as its
+// lease key (owner ruling 2026-11-17); the bare account key is refused. False: refused.
+bool registryTarget(const QString& full_path, HKEY& hive, QString& subkey) {
+    static const std::array<std::pair<const char*, HKEY>, 3> kHives = {
+        {
+            {"HKLM\\", HKEY_LOCAL_MACHINE},
+            {"HKCU\\", HKEY_CURRENT_USER},
+            {"HKCR\\", HKEY_CLASSES_ROOT},
+        },
+    };
+    for (const auto& [prefix, root] : kHives) {
+        if (full_path.startsWith(QLatin1String(prefix), Qt::CaseInsensitive)) {
+            hive = root;
+            subkey = full_path.mid(kRegistryHivePrefixLength);
+            return true;
+        }
+    }
+    static const QRegularExpression kAccountKey(
+        QStringLiteral(R"(^(?:HKU|HKEY_USERS)\\(S-1-5-21(?:-\d+)+\\.+)$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = kAccountKey.match(full_path);
+    if (!match.hasMatch()) {
+        return false;
+    }
+    hive = HKEY_USERS;
+    subkey = leasedUsersPath(match.captured(1));
+    return true;
+}
+
+}  // namespace
+
 bool CleanupWorker::deleteRegistryKey(const QString& fullKeyPath) {
     // An empty path matches no hive prefix and is rejected by the else branch below.
-    QString path = fullKeyPath;
+    QString path;
     HKEY hive = nullptr;
-
-    // Case-insensitive hive match: the Windows registry is case-insensitive, and the AI-assistant
-    // clean_leftovers guard accepts a mixed-case hive -- so the worker must too, or a
-    // guard-approved "hklm\..." item would silently no-op (guard/worker parity).
-    if (path.startsWith("HKLM\\", Qt::CaseInsensitive)) {
-        hive = HKEY_LOCAL_MACHINE;
-        path = path.mid(kRegistryHivePrefixLength);
-    } else if (path.startsWith("HKCU\\", Qt::CaseInsensitive)) {
-        hive = HKEY_CURRENT_USER;
-        path = path.mid(kRegistryHivePrefixLength);
-    } else if (path.startsWith("HKCR\\", Qt::CaseInsensitive)) {
-        hive = HKEY_CLASSES_ROOT;
-        path = path.mid(kRegistryHivePrefixLength);
-    } else {
+    if (!registryTarget(fullKeyPath, hive, path)) {
         return false;
     }
 
@@ -843,20 +1004,9 @@ bool CleanupWorker::deleteRegistryValue(const QString& keyPath, const QString& v
     // valueName (which would delete the key's DEFAULT value) is rejected earlier, by
     // registryValueDeletionRefusal in cleanItemIfAllowed/startupEntryCleanupRefusal.
     Q_ASSERT(!valueName.isEmpty());
-    QString path = keyPath;
+    QString path;
     HKEY hive = nullptr;
-
-    // Case-insensitive hive match (see deleteRegistryKey): parity with the clean_leftovers guard.
-    if (path.startsWith("HKLM\\", Qt::CaseInsensitive)) {
-        hive = HKEY_LOCAL_MACHINE;
-        path = path.mid(kRegistryHivePrefixLength);
-    } else if (path.startsWith("HKCU\\", Qt::CaseInsensitive)) {
-        hive = HKEY_CURRENT_USER;
-        path = path.mid(kRegistryHivePrefixLength);
-    } else if (path.startsWith("HKCR\\", Qt::CaseInsensitive)) {
-        hive = HKEY_CLASSES_ROOT;
-        path = path.mid(kRegistryHivePrefixLength);
-    } else {
+    if (!registryTarget(keyPath, hive, path)) {
         return false;
     }
 

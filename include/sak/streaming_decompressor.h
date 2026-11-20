@@ -79,13 +79,13 @@ public:
     [[nodiscard]] virtual qint64 uncompressedSize() const = 0;
 
     /// @brief Last error message
-    [[nodiscard]] QString lastError() const { return m_lastError; }
+    [[nodiscard]] QString lastError() const { return m_last_error; }
 
     /// @brief Format name (e.g. "gzip", "bzip2", "xz")
     [[nodiscard]] virtual QString formatName() const = 0;
 
 Q_SIGNALS:
-    void progressUpdated(qint64 compressedBytes, qint64 decompressedBytes);
+    void progressUpdated(qint64 compressed_bytes, qint64 decompressed_bytes);
 
 protected:
     /// @brief Result from one decompression step
@@ -129,7 +129,7 @@ protected:
 
     static constexpr int CHUNK_SIZE = 128 * 1024;  ///< 128 KB input buffer
     uint8_t m_inputBuffer[CHUNK_SIZE]{};
-    QString m_lastError;
+    QString m_last_error;
 
 private:
     /// @brief What a decoder-reported member end resolved to.
@@ -177,13 +177,13 @@ private:
     /// cannot keep pumping a broken library stream -- and can never be handed the 0 that
     /// means "clean end of file" for a stream that in fact failed.
     bool m_failed{false};
-    qint64 m_compressedBytesRead{0};
-    qint64 m_decompressedBytesProduced{0};
+    qint64 m_compressed_bytes_read{0};
+    qint64 m_decompressed_bytes_produced{0};
     /// Optional ceiling on total decompressed output; <= 0 disables it (the default,
     /// which keeps reads unbounded for the fixed-capacity flash consumer). A file-target
     /// consumer sets a positive bound via setMaxDecompressedBytes() so read() fails
     /// closed once the running total exceeds it.
-    qint64 m_maxDecompressedBytes{0};
+    qint64 m_max_decompressed_bytes{0};
 };
 
 }  // namespace sak

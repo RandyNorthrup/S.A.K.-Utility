@@ -155,7 +155,7 @@ constexpr uint16_t kHfsPrivateDirFlags = 0x0010;
 constexpr uint16_t kHfsPrivateDirFinderFlags = 0x5000;
 constexpr uint16_t kHfsPrivateDirFinderLocV = 0x4000;
 constexpr qsizetype kHfsCatalogFileDataForkOffset = 88;
-constexpr qsizetype kHfsForkDataBytes = kHfsForkExtentsOffset + kHfsExtentBytes * kHfsExtentCount;
+constexpr qsizetype kHfsForkDataBytes = kHfsForkExtentsOffset + (kHfsExtentBytes * kHfsExtentCount);
 constexpr qsizetype kHfsCatalogFileResourceForkOffset = kHfsCatalogFileDataForkOffset +
                                                         kHfsForkDataBytes;
 constexpr qsizetype kHfsCatalogFolderRecordBytes = 88;
@@ -169,7 +169,7 @@ constexpr qsizetype kHfsCatalogThreadParentIdOffset = 4;
 constexpr qsizetype kHfsCatalogThreadNameLengthOffset = 8;
 constexpr qsizetype kHfsCatalogThreadNameOffset = 10;
 constexpr qsizetype kHfsCatalogThreadRecordBytes = kHfsCatalogThreadNameOffset +
-                                                   kHfsMaximumNameChars * kUint16Size;
+                                                   (kHfsMaximumNameChars * kUint16Size);
 constexpr qsizetype kHfsExtentsKeyLength = 10;
 constexpr qsizetype kHfsExtentsKeyForkTypeOffset = 2;
 constexpr qsizetype kHfsExtentsKeyFileIdOffset = 4;
@@ -584,7 +584,7 @@ QByteArray hfsCatalogKeyBytes(uint32_t parentId, const QString& name) {
     writeBe32(&key, kHfsCatalogKeyParentIdOffset, parentId);
     writeBe16(&key, kHfsCatalogKeyNameLengthOffset, static_cast<uint16_t>(name.size()));
     for (qsizetype index = 0; index < name.size(); ++index) {
-        writeBe16(&key, kHfsCatalogKeyNameOffset + index * kUint16Size, name.at(index).unicode());
+        writeBe16(&key, kHfsCatalogKeyNameOffset + (index * kUint16Size), name.at(index).unicode());
     }
     return key;
 }
@@ -596,7 +596,7 @@ uint32_t hfsCurrentTimestamp() {
 // Stamps the HFS+ catalog dates and HFSPlusBSDInfo (owner root:wheel, mode) that
 // macOS expects; without these a created entry shows _unknown owner and a 1904/1970
 // epoch date and is not production-clean even though fsck_hfs tolerates it.
-void hfsStampCommonCatalogFields(QByteArray* record, uint16_t fileMode) {
+void hfsStampCommonCatalogFields(QByteArray* record, uint16_t file_mode) {
     const uint32_t now = hfsCurrentTimestamp();
     writeBe32(record, kHfsCatalogCreateDateOffset, now);
     writeBe32(record, kHfsCatalogContentModDateOffset, now);
@@ -604,7 +604,7 @@ void hfsStampCommonCatalogFields(QByteArray* record, uint16_t fileMode) {
     writeBe32(record, kHfsCatalogAccessDateOffset, now);
     writeBe32(record, kHfsCatalogBsdOwnerIdOffset, 0);
     writeBe32(record, kHfsCatalogBsdGroupIdOffset, 0);
-    writeBe16(record, kHfsCatalogBsdFileModeOffset, fileMode);
+    writeBe16(record, kHfsCatalogBsdFileModeOffset, file_mode);
 }
 
 QByteArray hfsCatalogEmptyFileRecord(uint32_t fileId) {
@@ -622,7 +622,7 @@ QByteArray hfsForkDataRecordBytes(const HfsForkData& fork) {
     writeBe32(&bytes, kHfsForkTotalBlocksOffset, fork.total_blocks);
     const int count = std::min<int>(fork.extents.size(), kHfsExtentCount);
     for (int index = 0; index < count; ++index) {
-        const qsizetype offset = kHfsForkExtentsOffset + index * kHfsExtentBytes;
+        const qsizetype offset = kHfsForkExtentsOffset + (index * kHfsExtentBytes);
         writeBe32(&bytes, offset + kHfsExtentStartBlockOffset, fork.extents.at(index).start_block);
         writeBe32(&bytes, offset + kHfsExtentBlockCountOffset, fork.extents.at(index).block_count);
     }
@@ -631,8 +631,8 @@ QByteArray hfsForkDataRecordBytes(const HfsForkData& fork) {
 
 QByteArray hfsCatalogFileRecordWithDataFork(uint32_t fileId, const HfsForkData& fork) {
     QByteArray record = hfsCatalogEmptyFileRecord(fileId);
-    const QByteArray forkBytes = hfsForkDataRecordBytes(fork);
-    record.replace(kHfsCatalogFileDataForkOffset, forkBytes.size(), forkBytes);
+    const QByteArray fork_bytes = hfsForkDataRecordBytes(fork);
+    record.replace(kHfsCatalogFileDataForkOffset, fork_bytes.size(), fork_bytes);
     return record;
 }
 
@@ -663,8 +663,8 @@ QByteArray hfsCatalogSymlinkRecord(uint32_t fileId, const HfsForkData& fork) {
     writeBe32(&record, kHfsCatalogBsdSpecialOffset, 1);
     writeBe32(&record, kHfsCatalogFileTypeOffset, kHfsSymlinkFileType);
     writeBe32(&record, kHfsCatalogFileCreatorOffset, kHfsSymlinkFileCreator);
-    const QByteArray forkBytes = hfsForkDataRecordBytes(fork);
-    record.replace(kHfsCatalogFileDataForkOffset, forkBytes.size(), forkBytes);
+    const QByteArray fork_bytes = hfsForkDataRecordBytes(fork);
+    record.replace(kHfsCatalogFileDataForkOffset, fork_bytes.size(), fork_bytes);
     return record;
 }
 
@@ -672,7 +672,7 @@ QByteArray hfsCatalogSymlinkRecord(uint32_t fileId, const HfsForkData& fork) {
 // inode in place: keep its mode, type/creator, dates, and fork data (so the inode
 // owns the original blocks), and only set the link-chain flag, hl_firstLinkID @4,
 // and the BSDInfo.special @44 = linkCount. Byte layout harvested from macOS Sequoia.
-void hfsStampHardLinkInodeFields(QByteArray* payload, uint32_t firstLinkId, uint32_t linkCount) {
+void hfsStampHardLinkInodeFields(QByteArray* payload, uint32_t first_link_id, uint32_t link_count) {
     // Preserve the inode's other catalog flags (notably kHfsCatalogHasAttributesMask when it owns
     // extended attributes / a resource fork, and kHfsCatalogHasSecurityMask) and only ADD the
     // thread-exists + link-chain bits. Overwriting the whole field cleared HasAttributes on an
@@ -682,36 +682,36 @@ void hfsStampHardLinkInodeFields(QByteArray* payload, uint32_t firstLinkId, uint
     writeBe16(payload,
               kHfsCatalogRecordFlagsOffset,
               flags | kHfsCatalogThreadExistsMask | kHfsCatalogHasLinkChainMask);
-    writeBe32(payload, kHfsCatalogFirstLinkIdOffset, firstLinkId);
-    writeBe32(payload, kHfsCatalogBsdSpecialOffset, linkCount);
+    writeBe32(payload, kHfsCatalogFirstLinkIdOffset, first_link_id);
+    writeBe32(payload, kHfsCatalogBsdSpecialOffset, link_count);
 }
 
 // H5: a hard-link alias catalog file record (the user-visible name). The BSDInfo
 // owner/group fields @32/@36 are repurposed as hl_prevLinkID / hl_nextLinkID, the
 // special @44 = the inode's CNID (iNodeNum), type/creator 'hlnk'/'hfs+'; forks empty.
-QByteArray hfsCatalogHardLinkAliasRecord(uint32_t aliasId,
-                                         uint32_t inodeId,
+QByteArray hfsCatalogHardLinkAliasRecord(uint32_t alias_id,
+                                         uint32_t inode_id,
                                          uint16_t inodeFileMode,
-                                         uint32_t prevLinkId,
-                                         uint32_t nextLinkId) {
+                                         uint32_t prev_link_id,
+                                         uint32_t next_link_id) {
     QByteArray record(kHfsCatalogFileRecordBytes, '\0');
     writeBe16(&record, kHfsCatalogRecordTypeOffset, kHfsCatalogFileRecord);
     writeBe16(&record,
               kHfsCatalogRecordFlagsOffset,
               kHfsCatalogThreadExistsMask | kHfsCatalogHasLinkChainMask);
-    writeBe32(&record, kHfsCatalogRecordIdOffset, aliasId);
+    writeBe32(&record, kHfsCatalogRecordIdOffset, alias_id);
     const uint32_t now = hfsCurrentTimestamp();
     writeBe32(&record, kHfsCatalogCreateDateOffset, now);
     writeBe32(&record, kHfsCatalogContentModDateOffset, now);
     writeBe32(&record, kHfsCatalogAttributeModDateOffset, now);
     writeBe32(&record, kHfsCatalogAccessDateOffset, now);
-    writeBe32(&record, kHfsCatalogBsdOwnerIdOffset, prevLinkId);
-    writeBe32(&record, kHfsCatalogBsdGroupIdOffset, nextLinkId);
+    writeBe32(&record, kHfsCatalogBsdOwnerIdOffset, prev_link_id);
+    writeBe32(&record, kHfsCatalogBsdGroupIdOffset, next_link_id);
     record[kHfsCatalogBsdOwnerFlagsOffset] = static_cast<char>(kHfsHardLinkAliasOwnerFlags);
     writeBe16(&record,
               kHfsCatalogBsdFileModeOffset,
               static_cast<uint16_t>(inodeFileMode & ~kHfsFileModeWriteBits));
-    writeBe32(&record, kHfsCatalogBsdSpecialOffset, inodeId);
+    writeBe32(&record, kHfsCatalogBsdSpecialOffset, inode_id);
     writeBe32(&record, kHfsCatalogFileTypeOffset, kHfsHardLinkFileType);
     writeBe32(&record, kHfsCatalogFileCreatorOffset, kHfsHardLinkFileCreator);
     writeBe16(&record, kHfsCatalogFileFinderFlagsOffset, kHfsHardLinkAliasFinderFlags);
@@ -738,13 +738,13 @@ QByteArray hfsCatalogPrivateDirRecord(uint32_t folderId, uint32_t valence) {
 }
 
 QByteArray hfsCatalogThreadRecord(uint16_t recordType, uint32_t parentId, const QString& name) {
-    QByteArray record(kHfsCatalogThreadNameOffset + name.size() * kUint16Size, '\0');
+    QByteArray record(kHfsCatalogThreadNameOffset + (name.size() * kUint16Size), '\0');
     writeBe16(&record, kHfsCatalogRecordTypeOffset, recordType);
     writeBe32(&record, kHfsCatalogThreadParentIdOffset, parentId);
     writeBe16(&record, kHfsCatalogThreadNameLengthOffset, static_cast<uint16_t>(name.size()));
     for (qsizetype index = 0; index < name.size(); ++index) {
         writeBe16(&record,
-                  kHfsCatalogThreadNameOffset + index * kUint16Size,
+                  kHfsCatalogThreadNameOffset + (index * kUint16Size),
                   name.at(index).unicode());
     }
     return record;
@@ -872,8 +872,10 @@ std::optional<HfsDecmpfsHeader> parseDecmpfsHeader(const QByteArray& attribute) 
     if (attribute.size() < kHfsDecmpfsHeaderBytes || le32(attribute, 0) != kHfsDecmpfsMagic) {
         return std::nullopt;
     }
-    return HfsDecmpfsHeader{.compression_type = le32(attribute, kHfsDecmpfsTypeOffset),
-                            .uncompressed_size = le64(attribute, kHfsDecmpfsSizeOffset)};
+    return HfsDecmpfsHeader{
+        .compression_type = le32(attribute, kHfsDecmpfsTypeOffset),
+        .uncompressed_size = le64(attribute, kHfsDecmpfsSizeOffset),
+    };
 }
 
 QByteArray decmpfsHeaderBytes(uint32_t compressionType, uint64_t uncompressedSize) {
@@ -884,24 +886,24 @@ QByteArray decmpfsHeaderBytes(uint32_t compressionType, uint64_t uncompressedSiz
     return header;
 }
 
-std::optional<QByteArray> zlibDecompressStream(const QByteArray& stream, uint32_t expectedBytes) {
+std::optional<QByteArray> zlibDecompressStream(const QByteArray& stream, uint32_t expected_bytes) {
     // Inflate no further than the declared size: qUncompress grew its buffer to whatever the
     // stream held and was checked only afterwards, so a crafted chunk could inflate to gigabytes.
-    return inflateZlibExactly(stream, static_cast<qsizetype>(expectedBytes));
+    return inflateZlibExactly(stream, static_cast<qsizetype>(expected_bytes));
 }
 
-std::optional<QByteArray> decodeDecmpfsChunk(const QByteArray& chunk, uint32_t expectedBytes) {
+std::optional<QByteArray> decodeDecmpfsChunk(const QByteArray& chunk, uint32_t expected_bytes) {
     if (chunk.isEmpty()) {
         return std::nullopt;
     }
     if (static_cast<uint8_t>(chunk.at(0)) == kHfsDecmpfsRawChunkMarker) {
         const QByteArray raw = chunk.mid(1);
-        if (raw.size() != static_cast<qsizetype>(expectedBytes)) {
+        if (raw.size() != static_cast<qsizetype>(expected_bytes)) {
             return std::nullopt;
         }
         return raw;
     }
-    return zlibDecompressStream(chunk, expectedBytes);
+    return zlibDecompressStream(chunk, expected_bytes);
 }
 
 QByteArray encodeDecmpfsChunk(const QByteArray& chunk) {
@@ -963,23 +965,23 @@ size_t sakLzfseDecode(void* dst, size_t dst_size, const void* src, size_t src_si
            compressionType == kHfsDecmpfsTypeLzbitmapResource;
 }
 
-std::optional<QByteArray> decodeLzvnChunk(const QByteArray& chunk, uint32_t expectedBytes) {
+std::optional<QByteArray> decodeLzvnChunk(const QByteArray& chunk, uint32_t expected_bytes) {
     if (chunk.isEmpty()) {
         return std::nullopt;
     }
     if (chunk.at(0) == kHfsDecmpfsLzvnRawChunkMarker) {
         const QByteArray raw = chunk.mid(1);
-        if (raw.size() != static_cast<qsizetype>(expectedBytes)) {
+        if (raw.size() != static_cast<qsizetype>(expected_bytes)) {
             return std::nullopt;
         }
         return raw;
     }
-    QByteArray output(static_cast<qsizetype>(expectedBytes), '\0');
+    QByteArray output(static_cast<qsizetype>(expected_bytes), '\0');
     const size_t decoded = sakLzvnDecode(output.data(),
                                          static_cast<size_t>(output.size()),
                                          chunk.constData(),
                                          static_cast<size_t>(chunk.size()));
-    if (decoded != expectedBytes) {
+    if (decoded != expected_bytes) {
         return std::nullopt;
     }
     return output;
@@ -1002,16 +1004,16 @@ QByteArray encodeLzvnChunk(const QByteArray& chunk) {
     return compressed;
 }
 
-std::optional<QByteArray> decodeLzfseChunk(const QByteArray& chunk, uint32_t expectedBytes) {
+std::optional<QByteArray> decodeLzfseChunk(const QByteArray& chunk, uint32_t expected_bytes) {
     if (chunk.isEmpty()) {
         return std::nullopt;
     }
-    QByteArray output(static_cast<qsizetype>(expectedBytes), '\0');
+    QByteArray output(static_cast<qsizetype>(expected_bytes), '\0');
     const size_t decoded = sakLzfseDecode(output.data(),
                                           static_cast<size_t>(output.size()),
                                           chunk.constData(),
                                           static_cast<size_t>(chunk.size()));
-    if (decoded != expectedBytes) {
+    if (decoded != expected_bytes) {
         return std::nullopt;
     }
     return output;
@@ -1031,8 +1033,8 @@ QByteArray encodeLzfseChunk(const QByteArray& chunk) {
 
 // One decmpfs LZBITMAP block: the exact 64 KiB-block codec APFS uses (algorithm 14),
 // reused here. Each on-disk block is a 0x5A LZBITMAP stream or a 0x0F-nibble stored block.
-std::optional<QByteArray> decodeLzbitmapChunk(const QByteArray& chunk, uint32_t expectedBytes) {
-    return apfsLzbitmapDecodeBlock(chunk, static_cast<int>(expectedBytes));
+std::optional<QByteArray> decodeLzbitmapChunk(const QByteArray& chunk, uint32_t expected_bytes) {
+    return apfsLzbitmapDecodeBlock(chunk, static_cast<int>(expected_bytes));
 }
 
 QByteArray encodeLzbitmapChunk(const QByteArray& chunk) {
@@ -1041,17 +1043,17 @@ QByteArray encodeLzbitmapChunk(const QByteArray& chunk) {
 
 std::optional<QByteArray> decodeDecmpfsCodecChunk(uint32_t compressionType,
                                                   const QByteArray& chunk,
-                                                  uint32_t expectedBytes) {
+                                                  uint32_t expected_bytes) {
     if (decmpfsTypeUsesLzvn(compressionType)) {
-        return decodeLzvnChunk(chunk, expectedBytes);
+        return decodeLzvnChunk(chunk, expected_bytes);
     }
     if (decmpfsTypeUsesLzfse(compressionType)) {
-        return decodeLzfseChunk(chunk, expectedBytes);
+        return decodeLzfseChunk(chunk, expected_bytes);
     }
     if (decmpfsTypeUsesLzbitmap(compressionType)) {
-        return decodeLzbitmapChunk(chunk, expectedBytes);
+        return decodeLzbitmapChunk(chunk, expected_bytes);
     }
-    return decodeDecmpfsChunk(chunk, expectedBytes);
+    return decodeDecmpfsChunk(chunk, expected_bytes);
 }
 
 QByteArray encodeDecmpfsCodecChunk(uint32_t compressionType, const QByteArray& chunk) {
@@ -1081,19 +1083,19 @@ QByteArray decmpfsResourceTrailerBytes() {
 }
 
 QByteArray buildDecmpfsResourceFork(const QByteArray& data) {
-    const int chunkCount =
+    const int chunk_count =
         std::max(1,
                  static_cast<int>((static_cast<uint64_t>(data.size()) + kHfsDecmpfsChunkBytes - 1) /
                                   kHfsDecmpfsChunkBytes));
     QVector<QByteArray> chunks;
-    chunks.reserve(chunkCount);
-    for (int index = 0; index < chunkCount; ++index) {
+    chunks.reserve(chunk_count);
+    for (int index = 0; index < chunk_count; ++index) {
         chunks.append(encodeDecmpfsChunk(data.mid(
             static_cast<qsizetype>(index) * kHfsDecmpfsChunkBytes, kHfsDecmpfsChunkBytes)));
     }
 
     const qsizetype tableBytes = kUint32Size +
-                                 static_cast<qsizetype>(chunkCount) * kHfsDecmpfsChunkEntryBytes;
+                                 (static_cast<qsizetype>(chunk_count) * kHfsDecmpfsChunkEntryBytes);
     qsizetype chunkAreaBytes = 0;
     for (const auto& chunk : chunks) {
         chunkAreaBytes += chunk.size();
@@ -1111,18 +1113,20 @@ QByteArray buildDecmpfsResourceFork(const QByteArray& data) {
               kHfsDecmpfsRsrcMapLengthFieldOffset,
               static_cast<uint32_t>(kHfsDecmpfsResourceTrailerBytes));
     writeBe32(&fork, kHfsDecmpfsResourceBlockLenOffset, static_cast<uint32_t>(blockLen));
-    writeLe32(&fork, kHfsDecmpfsResourceTableOffset, static_cast<uint32_t>(chunkCount));
+    writeLe32(&fork, kHfsDecmpfsResourceTableOffset, static_cast<uint32_t>(chunk_count));
 
-    qsizetype chunkCursor = tableBytes;
-    for (int index = 0; index < chunkCount; ++index) {
-        const qsizetype entryOffset = kHfsDecmpfsResourceTableOffset + kUint32Size +
-                                      static_cast<qsizetype>(index) * kHfsDecmpfsChunkEntryBytes;
-        writeLe32(&fork, entryOffset, static_cast<uint32_t>(chunkCursor));
-        writeLe32(&fork, entryOffset + kUint32Size, static_cast<uint32_t>(chunks.at(index).size()));
+    qsizetype chunk_cursor = tableBytes;
+    for (int index = 0; index < chunk_count; ++index) {
+        const qsizetype entry_offset = kHfsDecmpfsResourceTableOffset + kUint32Size +
+                                       (static_cast<qsizetype>(index) * kHfsDecmpfsChunkEntryBytes);
+        writeLe32(&fork, entry_offset, static_cast<uint32_t>(chunk_cursor));
+        writeLe32(&fork,
+                  entry_offset + kUint32Size,
+                  static_cast<uint32_t>(chunks.at(index).size()));
         std::copy(chunks.at(index).cbegin(),
                   chunks.at(index).cend(),
-                  fork.begin() + kHfsDecmpfsResourceTableOffset + chunkCursor);
-        chunkCursor += chunks.at(index).size();
+                  fork.begin() + kHfsDecmpfsResourceTableOffset + chunk_cursor);
+        chunk_cursor += chunks.at(index).size();
     }
     const QByteArray trailer = decmpfsResourceTrailerBytes();
     std::copy(trailer.cbegin(), trailer.cend(), fork.begin() + mapOffset);
@@ -1139,27 +1143,27 @@ void setDecmpfsDecodeError(QString* error, const QString& message) {
 // resource fork: (chunkCount + 1) offsets, where entry 0 doubles as the table
 // size and chunk i occupies [offset[i], offset[i + 1]).
 QByteArray buildDecmpfsChunkedResourceFork(uint32_t compressionType, const QByteArray& data) {
-    const int chunkCount =
+    const int chunk_count =
         std::max(1,
                  static_cast<int>((static_cast<uint64_t>(data.size()) + kHfsDecmpfsChunkBytes - 1) /
                                   kHfsDecmpfsChunkBytes));
     QVector<QByteArray> chunks;
-    chunks.reserve(chunkCount);
-    for (int index = 0; index < chunkCount; ++index) {
+    chunks.reserve(chunk_count);
+    for (int index = 0; index < chunk_count; ++index) {
         chunks.append(
             encodeDecmpfsCodecChunk(compressionType,
                                     data.mid(static_cast<qsizetype>(index) * kHfsDecmpfsChunkBytes,
                                              kHfsDecmpfsChunkBytes)));
     }
-    const qsizetype tableBytes = static_cast<qsizetype>(chunkCount + 1) * kUint32Size;
-    qsizetype total = tableBytes;
+    const qsizetype table_bytes = static_cast<qsizetype>(chunk_count + 1) * kUint32Size;
+    qsizetype total = table_bytes;
     for (const auto& chunk : chunks) {
         total += chunk.size();
     }
     QByteArray fork(total, '\0');
-    qsizetype cursor = tableBytes;
-    writeLe32(&fork, 0, static_cast<uint32_t>(tableBytes));
-    for (int index = 0; index < chunkCount; ++index) {
+    qsizetype cursor = table_bytes;
+    writeLe32(&fork, 0, static_cast<uint32_t>(table_bytes));
+    for (int index = 0; index < chunk_count; ++index) {
         std::copy(chunks.at(index).cbegin(), chunks.at(index).cend(), fork.begin() + cursor);
         cursor += chunks.at(index).size();
         writeLe32(&fork,
@@ -1177,12 +1181,12 @@ std::optional<uint32_t> chunkedResourceForkChunkCount(const QByteArray& fork,
         return std::nullopt;
     }
     const uint32_t tableBytes = le32(fork, 0);
-    const uint64_t expectedChunks = std::max<uint64_t>(
+    const uint64_t expected_chunks = std::max<uint64_t>(
         1, (uncompressedSize + kHfsDecmpfsChunkBytes - 1) / kHfsDecmpfsChunkBytes);
     const uint32_t chunkCount = tableBytes / kUint32Size - 1;
     if (tableBytes % kUint32Size != 0 || tableBytes < kHfsDecmpfsChunkTableMinimumBytes ||
         static_cast<qsizetype>(tableBytes) > fork.size() || chunkCount > kHfsDecmpfsMaxChunkCount ||
-        chunkCount != expectedChunks) {
+        chunkCount != expected_chunks) {
         setDecmpfsDecodeError(error,
                               QStringLiteral("decmpfs resource fork offset table is invalid"));
         return std::nullopt;
@@ -1194,15 +1198,15 @@ std::optional<QByteArray> decodeDecmpfsChunkedResourceFork(uint32_t compressionT
                                                            const QByteArray& fork,
                                                            uint64_t uncompressedSize,
                                                            QString* error) {
-    const auto chunkCountChecked = chunkedResourceForkChunkCount(fork, uncompressedSize, error);
-    if (!chunkCountChecked.has_value()) {
+    const auto chunk_count_checked = chunkedResourceForkChunkCount(fork, uncompressedSize, error);
+    if (!chunk_count_checked.has_value()) {
         return std::nullopt;
     }
-    const uint32_t chunkCount = *chunkCountChecked;
+    const uint32_t chunk_count = *chunk_count_checked;
     QByteArray output;
     output.reserve(static_cast<qsizetype>(uncompressedSize));
     uint64_t remaining = uncompressedSize;
-    for (uint32_t index = 0; index < chunkCount; ++index) {
+    for (uint32_t index = 0; index < chunk_count; ++index) {
         const uint32_t start = le32(fork, static_cast<qsizetype>(index) * kUint32Size);
         const uint32_t end = le32(fork, static_cast<qsizetype>(index + 1) * kUint32Size);
         if (end < start || static_cast<qsizetype>(end) > fork.size()) {
@@ -1210,19 +1214,19 @@ std::optional<QByteArray> decodeDecmpfsChunkedResourceFork(uint32_t compressionT
                 error, QStringLiteral("decmpfs resource fork chunk entry is out of range"));
             return std::nullopt;
         }
-        const uint32_t expectedBytes =
+        const uint32_t expected_bytes =
             static_cast<uint32_t>(std::min<uint64_t>(remaining, kHfsDecmpfsChunkBytes));
         const auto chunk = decodeDecmpfsCodecChunk(compressionType,
                                                    fork.mid(static_cast<qsizetype>(start),
                                                             static_cast<qsizetype>(end - start)),
-                                                   expectedBytes);
+                                                   expected_bytes);
         if (!chunk.has_value()) {
             setDecmpfsDecodeError(
                 error, QStringLiteral("decmpfs resource fork chunk failed to decompress"));
             return std::nullopt;
         }
         output.append(*chunk);
-        remaining -= expectedBytes;
+        remaining -= expected_bytes;
     }
     if (remaining != 0) {
         setDecmpfsDecodeError(error,
@@ -1236,20 +1240,21 @@ std::optional<QByteArray> decodeDecmpfsResourceChunkAt(const QByteArray& fork,
                                                        uint32_t index,
                                                        uint64_t remaining,
                                                        QString* error) {
-    const qsizetype entryOffset = kHfsDecmpfsResourceTableOffset + kUint32Size +
-                                  static_cast<qsizetype>(index) * kHfsDecmpfsChunkEntryBytes;
-    const uint32_t chunkOffset = le32(fork, entryOffset);
-    const uint32_t chunkSize = le32(fork, entryOffset + kUint32Size);
-    const qsizetype absolute = kHfsDecmpfsResourceTableOffset + static_cast<qsizetype>(chunkOffset);
-    if (chunkSize == 0 || !hasBytes(fork, absolute, static_cast<qsizetype>(chunkSize))) {
+    const qsizetype entry_offset = kHfsDecmpfsResourceTableOffset + kUint32Size +
+                                   (static_cast<qsizetype>(index) * kHfsDecmpfsChunkEntryBytes);
+    const uint32_t chunk_offset = le32(fork, entry_offset);
+    const uint32_t chunk_size = le32(fork, entry_offset + kUint32Size);
+    const qsizetype absolute = kHfsDecmpfsResourceTableOffset +
+                               static_cast<qsizetype>(chunk_offset);
+    if (chunk_size == 0 || !hasBytes(fork, absolute, static_cast<qsizetype>(chunk_size))) {
         setDecmpfsDecodeError(error,
                               QStringLiteral("decmpfs resource fork chunk entry is out of range"));
         return std::nullopt;
     }
-    const uint32_t expectedBytes =
+    const uint32_t expected_bytes =
         static_cast<uint32_t>(std::min<uint64_t>(remaining, kHfsDecmpfsChunkBytes));
-    const auto chunk = decodeDecmpfsChunk(fork.mid(absolute, static_cast<qsizetype>(chunkSize)),
-                                          expectedBytes);
+    const auto chunk = decodeDecmpfsChunk(fork.mid(absolute, static_cast<qsizetype>(chunk_size)),
+                                          expected_bytes);
     if (!chunk.has_value()) {
         setDecmpfsDecodeError(error,
                               QStringLiteral("decmpfs resource fork chunk failed to decompress"));
@@ -1269,11 +1274,11 @@ std::optional<QByteArray> decodeDecmpfsResourceFork(const QByteArray& fork,
         setDecmpfsDecodeError(error, QStringLiteral("decmpfs resource fork header is invalid"));
         return std::nullopt;
     }
-    const uint32_t chunkCount = le32(fork, kHfsDecmpfsResourceTableOffset);
-    const uint64_t expectedChunks = (uncompressedSize + kHfsDecmpfsChunkBytes - 1) /
-                                    kHfsDecmpfsChunkBytes;
-    if (chunkCount == 0 || chunkCount > kHfsDecmpfsMaxChunkCount ||
-        (uncompressedSize > 0 && chunkCount != expectedChunks)) {
+    const uint32_t chunk_count = le32(fork, kHfsDecmpfsResourceTableOffset);
+    const uint64_t expected_chunks = (uncompressedSize + kHfsDecmpfsChunkBytes - 1) /
+                                     kHfsDecmpfsChunkBytes;
+    if (chunk_count == 0 || chunk_count > kHfsDecmpfsMaxChunkCount ||
+        (uncompressedSize > 0 && chunk_count != expected_chunks)) {
         setDecmpfsDecodeError(error,
                               QStringLiteral("decmpfs resource fork chunk table is invalid"));
         return std::nullopt;
@@ -1281,7 +1286,7 @@ std::optional<QByteArray> decodeDecmpfsResourceFork(const QByteArray& fork,
     QByteArray output;
     output.reserve(static_cast<qsizetype>(uncompressedSize));
     uint64_t remaining = uncompressedSize;
-    for (uint32_t index = 0; index < chunkCount; ++index) {
+    for (uint32_t index = 0; index < chunk_count; ++index) {
         const auto chunk = decodeDecmpfsResourceChunkAt(fork, index, remaining, error);
         if (!chunk.has_value()) {
             return std::nullopt;
@@ -1302,10 +1307,10 @@ int compareCatalogNames(QString left, QString right, uint8_t keyCompareType) {
         // Case-sensitive HFSX volumes: raw code-unit comparison, no folding.
         const int common = std::min(left.size(), right.size());
         for (int index = 0; index < common; ++index) {
-            const ushort leftChar = left.at(index).unicode();
-            const ushort rightChar = right.at(index).unicode();
-            if (leftChar != rightChar) {
-                return leftChar < rightChar ? -1 : 1;
+            const ushort left_char = left.at(index).unicode();
+            const ushort right_char = right.at(index).unicode();
+            if (left_char != right_char) {
+                return left_char < right_char ? -1 : 1;
             }
         }
         if (left.size() == right.size()) {
@@ -1321,26 +1326,27 @@ int compareCatalogNames(QString left, QString right, uint8_t keyCompareType) {
                               static_cast<int>(right.size()));
 }
 
-int compareCatalogKeys(uint32_t leftParent,
-                       const QString& leftName,
-                       uint32_t rightParent,
-                       const QString& rightName,
+int compareCatalogKeys(uint32_t left_parent,
+                       const QString& left_name,
+                       uint32_t right_parent,
+                       const QString& right_name,
                        uint8_t keyCompareType) {
-    if (leftParent < rightParent) {
+    if (left_parent < right_parent) {
         return -1;
     }
-    if (leftParent > rightParent) {
+    if (left_parent > right_parent) {
         return 1;
     }
-    return compareCatalogNames(leftName, rightName, keyCompareType);
+    return compareCatalogNames(left_name, right_name, keyCompareType);
 }
 
-bool catalogKeysEqual(uint32_t leftParent,
-                      const QString& leftName,
-                      uint32_t rightParent,
-                      const QString& rightName,
+bool catalogKeysEqual(uint32_t left_parent,
+                      const QString& left_name,
+                      uint32_t right_parent,
+                      const QString& right_name,
                       uint8_t keyCompareType) {
-    return compareCatalogKeys(leftParent, leftName, rightParent, rightName, keyCompareType) == 0;
+    return compareCatalogKeys(left_parent, left_name, right_parent, right_name, keyCompareType) ==
+           0;
 }
 
 bool appendCatalogRecordToNode(QByteArray* node,
@@ -1350,21 +1356,21 @@ bool appendCatalogRecordToNode(QByteArray* node,
     if (!node || !offsets || !cursor) {
         return false;
     }
-    const qsizetype nextCursor = *cursor + record.size();
-    const qsizetype offsetTableStart =
+    const qsizetype next_cursor = *cursor + record.size();
+    const qsizetype offset_table_start =
         node->size() - ((offsets->size() + kHfsNodeOffsetTableReservedEntries) * kUint16Size);
-    if (*cursor < kBTreeNodeDescriptorBytes || nextCursor > offsetTableStart) {
+    if (*cursor < kBTreeNodeDescriptorBytes || next_cursor > offset_table_start) {
         return false;
     }
     offsets->append(*cursor);
     std::copy(record.cbegin(), record.cend(), node->begin() + *cursor);
-    *cursor = nextCursor;
+    *cursor = next_cursor;
     return true;
 }
 
 void writeCatalogNodeOffsets(QByteArray* node,
                              const QVector<qsizetype>& offsets,
-                             qsizetype freeOffset) {
+                             qsizetype free_offset) {
     for (int index = 0; index < offsets.size(); ++index) {
         writeBe16(node,
                   node->size() - ((index + 1) * kUint16Size),
@@ -1372,7 +1378,7 @@ void writeCatalogNodeOffsets(QByteArray* node,
     }
     writeBe16(node,
               node->size() - ((offsets.size() + 1) * kUint16Size),
-              static_cast<uint16_t>(freeOffset));
+              static_cast<uint16_t>(free_offset));
 }
 
 

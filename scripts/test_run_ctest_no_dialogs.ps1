@@ -27,6 +27,15 @@ try {
     Set-Content -LiteralPath $reporter -Encoding ascii -Value @'
 Add-Type -Namespace Probe -Name Mode -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint GetErrorMode();'
 "errormode=0x{0:X4} qpa={1}" -f [Probe.Mode]::GetErrorMode(), $env:QT_QPA_PLATFORM
+# The programs above this one, nearest first: a Windows PowerShell 5.1 in the chain reports 0x8001 or 0x0001
+# (testpc2, 2026-11-20), so a failure names its own cause.
+$chain = @(); $id = $PID
+for ($i = 0; $i -lt 6 -and $id; $i++) {
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+    if (-not $p) { break }
+    $chain += $p.Name; $id = $p.ParentProcessId
+}
+"ancestry=$($chain -join ' < ')"
 '@
     $shellPath = ((Get-Process -Id $PID).Path -replace '\\', '/')
     $reporterPath = ($reporter -replace '\\', '/')
@@ -47,7 +56,8 @@ Add-Type -Namespace Probe -Name Mode -MemberDefinition '[DllImport("kernel32.dll
     $match = [regex]::Match($inherited.Text, 'errormode=0x([0-9A-F]{4})')
     Assert-True $match.Success "the test reported no error mode: $($inherited.Text)"
     $mode = [Convert]::ToUInt32($match.Groups[1].Value, 16)
-    Assert-True (($mode -band 0x3) -eq 0x3) "the test inherited error mode 0x$($match.Groups[1].Value), without both flags"
+    $ancestry = [regex]::Match($inherited.Text, 'ancestry=([^\r\n]*)').Groups[1].Value
+    Assert-True (($mode -band 0x3) -eq 0x3) "the test inherited error mode 0x$($match.Groups[1].Value), without both flags (ancestry: $ancestry)"
 
     Assert-True ($inherited.Text -match 'qpa=offscreen') 'QT_QPA_PLATFORM=offscreen did not reach the test'
 

@@ -12,6 +12,7 @@
 
 #include "sak/format_utils.h"
 #include "sak/partition_hfs_core.h"
+#include "sak/partition_raw_device_io.h"
 
 #include <memory>
 
@@ -98,9 +99,14 @@ private:
     bool m_is_file{false};
 };
 
+// The checked durable flush the engine's write barriers run (flushDeviceBuffers in the product; the
+// writer's test seam can stand in for it).
+using HfsDurableFlush = bool (*)(QIODevice* device, QString* error_message);
+
 class HfsReader {
 public:
-    explicit HfsReader(QIODevice* device) : m_device(device) {}
+    explicit HfsReader(QIODevice* device, HfsDurableFlush durable_flush = &flushDeviceBuffers)
+        : m_device(device), m_durable_flush(durable_flush) {}
 
     [[nodiscard]] bool load() {
         if (!m_device || !m_device->isReadable()) {
@@ -300,10 +306,10 @@ public:
     // space. Produces a byte-identical image to createFileWithData for the same payload.
     [[nodiscard]] PartitionHfsFileWriteResult createFileFromHostPathStreamed(
         const QString& path,
-        const QString& hostPath,
+        const QString& host_path,
         uint64_t size,
         const PartitionHfsFileWriteOptions& options) {
-        return createFileWithSource(path, HfsForkDataSource::fromFile(hostPath, size), options);
+        return createFileWithSource(path, HfsForkDataSource::fromFile(host_path, size), options);
     }
 
     [[nodiscard]] PartitionHfsFileWriteResult createFileWithSource(
@@ -330,15 +336,15 @@ public:
         if (!chunks.has_value()) {
             return result;
         }
-        const auto afterHash =
+        const auto after_hash =
             readBackCreatedFileData(*plan, source, options.max_write_bytes, &result.blockers);
-        if (!afterHash.has_value()) {
+        if (!after_hash.has_value()) {
             return result;
         }
         if (!appendForkGrowthCounterReadBack(plan->allocated_blocks, &result)) {
             return result;
         }
-        result.after_sha256 = *afterHash;
+        result.after_sha256 = *after_hash;
         result.bytes_written = source.size();
         result.chunks_written = *chunks;
         result.warnings.append(m_warnings);
@@ -362,37 +368,37 @@ public:
         result.file_system = m_volume.file_system;
         result.path = normalizedDisplayPath(path);
         result.evidence_id = options.evidence_id;
-        const QByteArray targetBytes = target.toUtf8();
-        appendWriterOptionBlockers(targetBytes, options, &result.blockers);
+        const QByteArray target_bytes = target.toUtf8();
+        appendWriterOptionBlockers(target_bytes, options, &result.blockers);
         if (!result.blockers.isEmpty()) {
             return result;
         }
-        if (targetBytes.isEmpty()) {
+        if (target_bytes.isEmpty()) {
             result.blockers.append(QStringLiteral("HFS+ symbolic link target must not be empty"));
             return result;
         }
         const auto plan =
-            prepareSymlinkCreate(path, targetBytes, &result.blockers, &result.warnings);
+            prepareSymlinkCreate(path, target_bytes, &result.blockers, &result.warnings);
         if (!plan.has_value()) {
             return result;
         }
         result.catalog_id = plan->file_id;
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
-        auto targetSource = HfsForkDataSource::fromBytes(targetBytes);
-        const auto chunks = writeCreatedFileDataAndMetadata(*plan, targetSource, &result.blockers);
+        auto target_source = HfsForkDataSource::fromBytes(target_bytes);
+        const auto chunks = writeCreatedFileDataAndMetadata(*plan, target_source, &result.blockers);
         if (!chunks.has_value()) {
             return result;
         }
-        const auto afterHash =
-            readBackCreatedFileData(*plan, targetSource, options.max_write_bytes, &result.blockers);
-        if (!afterHash.has_value()) {
+        const auto after_hash = readBackCreatedFileData(
+            *plan, target_source, options.max_write_bytes, &result.blockers);
+        if (!after_hash.has_value()) {
             return result;
         }
         if (!appendForkGrowthCounterReadBack(plan->allocated_blocks, &result)) {
             return result;
         }
-        result.after_sha256 = *afterHash;
-        result.bytes_written = static_cast<uint64_t>(targetBytes.size());
+        result.after_sha256 = *after_hash;
+        result.bytes_written = static_cast<uint64_t>(target_bytes.size());
         result.chunks_written = *chunks;
         result.warnings.append(m_warnings);
         result.warnings.append(
@@ -485,19 +491,19 @@ public:
         }
         result.catalog_id = plan->alias_record.catalog_id;
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
-        const auto catalogChunks =
+        const auto catalog_chunks =
             applyCatalogTreeMutation(plan->mutation,
                                      HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
                                                              plan->file_count_delta,
                                                              0,
                                                              m_volume.next_catalog_id},
                                      &result.blockers);
-        if (!catalogChunks.has_value()) {
+        if (!catalog_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
-        const auto extraChunks = reclaimRemovedHardlinkInode(*plan, options, &result.blockers);
-        if (!extraChunks.has_value()) {
+        const auto extra_chunks = reclaimRemovedHardlinkInode(*plan, options, &result.blockers);
+        if (!extra_chunks.has_value()) {
             return result;
         }
         if (findChild(plan->alias_record.parent_id, plan->alias_record.name).has_value()) {
@@ -507,7 +513,7 @@ public:
         if (!appendCatalogLeafAfterHash(plan->mutation.insert_node_number, &result)) {
             return result;
         }
-        result.chunks_written = *catalogChunks + *extraChunks;
+        result.chunks_written = *catalog_chunks + *extra_chunks;
         result.warnings.append(m_warnings);
         result.warnings.append(
             plan->inode_removed
@@ -596,40 +602,40 @@ public:
         result.catalog_id = plan->record.catalog_id;
         result.bytes_written = plan->released_bytes;
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
-        const auto wipeChunks = wipeReleasedExtentsIfRequested(options.secure_wipe_deleted_blocks,
-                                                               plan->released_extents,
-                                                               &result.blockers);
-        if (!wipeChunks.has_value()) {
+        const auto wipe_chunks = wipeReleasedExtentsIfRequested(options.secure_wipe_deleted_blocks,
+                                                                plan->released_extents,
+                                                                &result.blockers);
+        if (!wipe_chunks.has_value()) {
             return result;
         }
-        const auto catalogChunks =
+        const auto catalog_chunks =
             applyCatalogTreeMutation(plan->mutation,
                                      HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
                                                              kHfsEmptyFileDeleteFileCountDelta,
                                                              0,
                                                              m_volume.next_catalog_id},
                                      &result.blockers);
-        if (!catalogChunks.has_value()) {
+        if (!catalog_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
-        const auto extentsChunks = applyDeleteExtentsMutationStep(
+        const auto extents_chunks = applyDeleteExtentsMutationStep(
             plan->extents_mutation,
             QStringLiteral("HFS+ extents-overflow records for the deleted file were removed"),
             &result);
-        if (!extentsChunks.has_value()) {
+        if (!extents_chunks.has_value()) {
             return result;
         }
-        const auto releaseChunks =
+        const auto release_chunks =
             writeAllocationRelease(plan->allocation_bytes, plan->released_blocks, &result.blockers);
-        if (!releaseChunks.has_value()) {
+        if (!release_chunks.has_value()) {
             return result;
         }
         if (!appendAllocatedFileDeleteReadBack(
                 plan->record, plan->mutation.insert_node_number, plan->released_blocks, &result)) {
             return result;
         }
-        result.chunks_written = *wipeChunks + *catalogChunks + *extentsChunks + *releaseChunks;
+        result.chunks_written = *wipe_chunks + *catalog_chunks + *extents_chunks + *release_chunks;
         result.warnings.append(m_warnings);
         result.warnings.append(options.secure_wipe_deleted_blocks
                                    ? QStringLiteral("HFS+ file deleted after zeroing released "
@@ -660,47 +666,47 @@ public:
         result.catalog_id = plan->record.catalog_id;
         result.bytes_written = plan->released_bytes;
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
-        const auto wipeChunks = wipeReleasedExtentsIfRequested(options.secure_wipe_deleted_blocks,
-                                                               plan->released_extents,
-                                                               &result.blockers);
-        if (!wipeChunks.has_value()) {
+        const auto wipe_chunks = wipeReleasedExtentsIfRequested(options.secure_wipe_deleted_blocks,
+                                                                plan->released_extents,
+                                                                &result.blockers);
+        if (!wipe_chunks.has_value()) {
             return result;
         }
-        const auto catalogChunks =
+        const auto catalog_chunks =
             applyCatalogTreeMutation(plan->mutation,
                                      HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
                                                              -plan->removed_files,
                                                              -plan->removed_folders,
                                                              m_volume.next_catalog_id},
                                      &result.blockers);
-        if (!catalogChunks.has_value()) {
+        if (!catalog_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
-        const auto extentsChunks = applyDeleteExtentsMutationStep(
+        const auto extents_chunks = applyDeleteExtentsMutationStep(
             plan->extents_mutation,
             QStringLiteral(
                 "HFS+ extents-overflow records for deleted folder-tree files were removed"),
             &result);
-        if (!extentsChunks.has_value()) {
+        if (!extents_chunks.has_value()) {
             return result;
         }
-        const auto bitmapChunks = writeUpdatedAllocationBitmapBytes(plan->allocation_bytes);
-        if (!bitmapChunks.has_value()) {
+        const auto bitmap_chunks = writeUpdatedAllocationBitmapBytes(plan->allocation_bytes);
+        if (!bitmap_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
-        const auto freeBlockChunks = writeReleasedFreeBlockCounter(plan->released_blocks,
-                                                                   &result.blockers);
-        if (!freeBlockChunks.has_value()) {
+        const auto free_block_chunks = writeReleasedFreeBlockCounter(plan->released_blocks,
+                                                                     &result.blockers);
+        if (!free_block_chunks.has_value()) {
             return result;
         }
         if (!appendFolderTreeDeleteReadBack(
                 plan->record, plan->mutation.insert_node_number, plan->released_blocks, &result)) {
             return result;
         }
-        result.chunks_written = *wipeChunks + *catalogChunks + *extentsChunks + *bitmapChunks +
-                                *freeBlockChunks;
+        result.chunks_written = *wipe_chunks + *catalog_chunks + *extents_chunks + *bitmap_chunks +
+                                *free_block_chunks;
         result.warnings.append(m_warnings);
         result.warnings.append(
             folderTreeDeleteWarning(options.secure_wipe_deleted_blocks, plan->released_blocks));
@@ -892,24 +898,24 @@ public:
         }
 
         result.before_sha256 = sha256Hex(record->inline_data);
-        const auto writtenChunks = writeInlineAttributeValueBytes(*record, data, &result.blockers);
-        if (!writtenChunks.has_value()) {
+        const auto written_chunks = writeInlineAttributeValueBytes(*record, data, &result.blockers);
+        if (!written_chunks.has_value()) {
             return result;
         }
 
-        const auto readBack =
+        const auto read_back =
             readAttributeValue(result.file_id, result.attribute_name, options.max_write_bytes);
-        if (!readBack.ok || readBack.data != data) {
+        if (!read_back.ok || read_back.data != data) {
             result.blockers.append(
                 QStringLiteral("HFS+ inline attribute write read-back verification failed"));
-            result.blockers.append(readBack.blockers);
+            result.blockers.append(read_back.blockers);
             result.blockers.append(m_blockers);
             return result;
         }
 
-        result.after_sha256 = sha256Hex(readBack.data);
+        result.after_sha256 = sha256Hex(read_back.data);
         result.bytes_written = static_cast<uint64_t>(data.size());
-        result.chunks_written = *writtenChunks;
+        result.chunks_written = *written_chunks;
         result.warnings = m_warnings;
         result.warnings.append(QStringLiteral(
             "HFS+ inline attribute value changed only within existing record capacity"));
@@ -923,30 +929,31 @@ public:
     // of these three writes is load-bearing for fsck certification.
     [[nodiscard]] std::optional<int> writeInlineAttributeValueBytes(
         const HfsAttributeRecord& record, const QByteArray& data, QStringList* blockers) {
-        const auto sizeChunks = writeForkBytes(m_volume.attributes_fork,
-                                               kHfsAttributesFileId,
-                                               kHfsDataForkType,
-                                               record.inline_size_offset,
-                                               be32Bytes(static_cast<uint32_t>(data.size())));
-        if (!sizeChunks.has_value()) {
+        const auto size_chunks = writeForkBytes(m_volume.attributes_fork,
+                                                kHfsAttributesFileId,
+                                                kHfsDataForkType,
+                                                record.inline_size_offset,
+                                                be32Bytes(static_cast<uint32_t>(data.size())));
+        if (!size_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto dataChunks = writeForkBytes(m_volume.attributes_fork,
-                                               kHfsAttributesFileId,
-                                               kHfsDataForkType,
-                                               record.inline_data_offset,
-                                               data);
-        if (!dataChunks.has_value()) {
+        const auto data_chunks = writeForkBytes(m_volume.attributes_fork,
+                                                kHfsAttributesFileId,
+                                                kHfsDataForkType,
+                                                record.inline_data_offset,
+                                                data);
+        if (!data_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto zeroChunks = zeroInlineAttributeTail(record, static_cast<uint64_t>(data.size()));
-        if (!zeroChunks.has_value()) {
+        const auto zero_chunks = zeroInlineAttributeTail(record,
+                                                         static_cast<uint64_t>(data.size()));
+        if (!zero_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        return *sizeChunks + *dataChunks + *zeroChunks;
+        return *size_chunks + *data_chunks + *zero_chunks;
     }
 
     [[nodiscard]] PartitionHfsAttributeWriteResult replaceForkAttributeValueWithinAllocatedBlocks(
@@ -1012,39 +1019,40 @@ public:
         }
         result.before_sha256 = sha256Hex(*before);
 
-        const auto dataChunks = writeAttributeForkBytesWithinAllocated(
+        const auto data_chunks = writeAttributeForkBytesWithinAllocated(
             selection.record, selection.all_records, 0, data);
-        if (!dataChunks.has_value()) {
+        if (!data_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
-        const auto zeroChunks = zeroForkAttributeTail(selection.record,
-                                                      selection.all_records,
-                                                      static_cast<uint64_t>(data.size()));
-        if (!zeroChunks.has_value()) {
+        const auto zero_chunks = zeroForkAttributeTail(selection.record,
+                                                       selection.all_records,
+                                                       static_cast<uint64_t>(data.size()));
+        if (!zero_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
-        const auto metadataChunks =
+        const auto metadata_chunks =
             updateForkAttributeLogicalSize(selection.record, static_cast<uint64_t>(data.size()));
-        if (!metadataChunks.has_value()) {
+        if (!metadata_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
 
-        const auto readBack =
+        const auto read_back =
             readAttributeValue(result.file_id, result.attribute_name, options.max_write_bytes);
-        if (!readBack.ok || readBack.storage != QStringLiteral("fork") || readBack.data != data) {
+        if (!read_back.ok || read_back.storage != QStringLiteral("fork") ||
+            read_back.data != data) {
             result.blockers.append(
                 QStringLiteral("HFS+ fork attribute write read-back verification failed"));
-            result.blockers.append(readBack.blockers);
+            result.blockers.append(read_back.blockers);
             result.blockers.append(m_blockers);
             return result;
         }
 
-        result.after_sha256 = sha256Hex(readBack.data);
+        result.after_sha256 = sha256Hex(read_back.data);
         result.bytes_written = static_cast<uint64_t>(data.size());
-        result.chunks_written = *dataChunks + *zeroChunks + *metadataChunks;
+        result.chunks_written = *data_chunks + *zero_chunks + *metadata_chunks;
         result.warnings = m_warnings;
         result.warnings.append(QStringLiteral(
             "HFS+ fork attribute length changed only within already allocated blocks"));
@@ -1060,10 +1068,10 @@ public:
         return replaceForkAttributeValueWithAllocationGrowthImpl(fileId, name, data, options);
     }
 
-    [[nodiscard]] PartitionHfsConsistencyCheckResult checkConsistency(int maxRecords) {
+    [[nodiscard]] PartitionHfsConsistencyCheckResult checkConsistency(int max_records) {
         PartitionHfsConsistencyCheckResult result;
         result.file_system = m_volume.file_system;
-        const auto summary = scanCatalogRecords(std::max(1, maxRecords));
+        const auto summary = scanCatalogRecords(std::max(1, max_records));
         if (summary.has_value()) {
             result.records_scanned = summary->records;
             result.directories = summary->directories;
@@ -1073,7 +1081,7 @@ public:
             result.invalid_records_skipped = summary->invalid_records;
             appendConsistencyDetails(*summary, &result.details);
         }
-        const auto attributes = scanAttributeRecords(std::max(1, maxRecords));
+        const auto attributes = scanAttributeRecords(std::max(1, max_records));
         if (attributes.has_value()) {
             result.attributes_present = attributes->present;
             result.attribute_records_scanned = attributes->records;
@@ -1093,13 +1101,13 @@ public:
     }
 
     [[nodiscard]] PartitionHfsConsistencyCheckResult consistencyFailureResult(
-        const QString& fallbackBlocker) const {
+        const QString& fallback_blocker) const {
         PartitionHfsConsistencyCheckResult result;
         result.file_system = m_volume.file_system;
         result.blockers = m_blockers;
         result.warnings = m_warnings;
         if (result.blockers.isEmpty()) {
-            result.blockers.append(fallbackBlocker);
+            result.blockers.append(fallback_blocker);
         }
         return result;
     }
@@ -1174,10 +1182,10 @@ private:
     // A single-map-node tree has no segments, so this appends nothing (byte-identical).
     template <class AppendWriteFn>
     static void appendDirtyMapNodeWrites(const HfsBTreeHeaderNodeContext& header,
-                                         AppendWriteFn appendWrite) {
+                                         AppendWriteFn append_write) {
         for (const auto& segment : header.map_nodes) {
             if (segment.dirty) {
-                appendWrite(segment.node_number, segment.node);
+                append_write(segment.node_number, segment.node);
             }
         }
     }
@@ -1358,18 +1366,19 @@ private:
         }
         result.before_sha256 = sha256Hex(*before);
 
-        const HfsAttributeRecord grownRecord = grownAttributeRecord(plan->record, plan->new_fork);
+        const HfsAttributeRecord grown_record = grownAttributeRecord(plan->record, plan->new_fork);
         const auto chunksWritten = writeForkAttributeAllocationGrowth(
-            grownRecord, plan->all_records, data, *plan, &result.blockers);
+            grown_record, plan->all_records, data, *plan, &result.blockers);
         if (!chunksWritten.has_value()) {
             return result;
         }
-        const auto readBack =
+        const auto read_back =
             readAttributeValue(result.file_id, result.attribute_name, options.max_write_bytes);
-        if (!readBack.ok || readBack.storage != QStringLiteral("fork") || readBack.data != data) {
+        if (!read_back.ok || read_back.storage != QStringLiteral("fork") ||
+            read_back.data != data) {
             result.blockers.append(QStringLiteral(
                 "HFS+ fork attribute allocation-growth read-back verification failed"));
-            result.blockers.append(readBack.blockers);
+            result.blockers.append(read_back.blockers);
             result.blockers.append(m_blockers);
             return result;
         }
@@ -1377,7 +1386,7 @@ private:
             return result;
         }
 
-        result.after_sha256 = sha256Hex(readBack.data);
+        result.after_sha256 = sha256Hex(read_back.data);
         result.bytes_written = static_cast<uint64_t>(data.size());
         result.chunks_written = *chunksWritten;
         result.warnings = m_warnings;
@@ -1473,16 +1482,16 @@ private:
             blockers->append(
                 QStringLiteral("HFS+ fork attribute existing value exceeds configured write cap"));
         }
-        const auto requiredBlocks = requiredAllocationBlocksForBytes(data, blockers);
-        if (!requiredBlocks.has_value()) {
+        const auto required_blocks = requiredAllocationBlocksForBytes(data, blockers);
+        if (!required_blocks.has_value()) {
             return;
         }
-        if (*requiredBlocks <= record.fork_data.total_blocks) {
+        if (*required_blocks <= record.fork_data.total_blocks) {
             blockers->append(QStringLiteral(
                 "HFS+ fork attribute replacement does not require allocation growth"));
             return;
         }
-        if (*requiredBlocks - record.fork_data.total_blocks > m_volume.free_blocks) {
+        if (*required_blocks - record.fork_data.total_blocks > m_volume.free_blocks) {
             blockers->append(QStringLiteral("HFS+ volume does not have enough free blocks"));
         }
     }
@@ -1495,9 +1504,9 @@ private:
                 QStringLiteral("HFS+ existing fork attribute extents are not available"));
             return;
         }
-        const auto oldExtents = initialForkExtentsForAllocatedBlocks(
+        const auto old_extents = initialForkExtentsForAllocatedBlocks(
             record.fork_data, QStringLiteral("fork attribute"), blockers);
-        if (!oldExtents.has_value()) {
+        if (!old_extents.has_value()) {
             return;
         }
         const auto allocatedBytes = forkAllocatedBytes(record.fork_data);
@@ -1519,42 +1528,43 @@ private:
     }
 
     [[nodiscard]] std::optional<int> writeForkAttributeAllocationGrowth(
-        const HfsAttributeRecord& grownRecord,
+        const HfsAttributeRecord& grown_record,
         const QVector<HfsAttributeRecord>& allRecords,
         const QByteArray& data,
         const HfsForkAttributeAllocationGrowthPlan& plan,
         QStringList* blockers) {
-        const auto dataChunks =
-            writeAttributeForkBytesWithinAllocated(grownRecord, allRecords, 0, data);
-        if (!dataChunks.has_value()) {
+        const auto data_chunks =
+            writeAttributeForkBytesWithinAllocated(grown_record, allRecords, 0, data);
+        if (!data_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto slackChunks = zeroForkAttributeAllocationSlack(
-            grownRecord, allRecords, static_cast<uint64_t>(data.size()));
-        if (!slackChunks.has_value()) {
+        const auto slack_chunks = zeroForkAttributeAllocationSlack(
+            grown_record, allRecords, static_cast<uint64_t>(data.size()));
+        if (!slack_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto bitmapChunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
-        if (!bitmapChunks.has_value()) {
+        const auto bitmap_chunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
+        if (!bitmap_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto metadataChunks = updateForkAttributeForkData(plan.record, plan.new_fork);
-        if (!metadataChunks.has_value()) {
+        const auto metadata_chunks = updateForkAttributeForkData(plan.record, plan.new_fork);
+        if (!metadata_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto freeBlockChunks =
+        const auto free_block_chunks =
             writeVolumeHeaderCounter(kHfsFreeBlocksOffset,
                                      m_volume.free_blocks,
                                      -static_cast<int>(plan.allocated_blocks),
                                      blockers);
-        if (!freeBlockChunks.has_value()) {
+        if (!free_block_chunks.has_value()) {
             return std::nullopt;
         }
-        return *dataChunks + *slackChunks + *bitmapChunks + *metadataChunks + *freeBlockChunks;
+        return *data_chunks + *slack_chunks + *bitmap_chunks + *metadata_chunks +
+               *free_block_chunks;
     }
 
     [[nodiscard]] std::optional<int> zeroForkAttributeAllocationSlack(
@@ -1569,53 +1579,54 @@ private:
         if (logicalSize >= *allocatedBytes) {
             return 0;
         }
-        const uint64_t slackBytes = *allocatedBytes - logicalSize;
-        if (slackBytes > m_volume.block_size ||
-            slackBytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
+        const uint64_t slack_bytes = *allocatedBytes - logicalSize;
+        if (slack_bytes > m_volume.block_size ||
+            slack_bytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
             m_blockers.append(
                 QStringLiteral("HFS+ fork attribute allocation slack zeroing is too large"));
             return std::nullopt;
         }
-        const QByteArray zeros(static_cast<qsizetype>(slackBytes), '\0');
+        const QByteArray zeros(static_cast<qsizetype>(slack_bytes), '\0');
         return writeAttributeForkBytesWithinAllocated(record, allRecords, logicalSize, zeros);
     }
 
     [[nodiscard]] std::optional<int> updateForkAttributeForkData(const HfsAttributeRecord& record,
                                                                  const HfsForkData& fork) {
-        uint64_t forkBaseOffset = 0;
+        uint64_t fork_base_offset = 0;
         if (!checkedAdd(
-                record.attribute_data_offset, kHfsAttributeForkDataOffset, &forkBaseOffset)) {
+                record.attribute_data_offset, kHfsAttributeForkDataOffset, &fork_base_offset)) {
             m_blockers.append(QStringLiteral("HFS+ fork attribute data offset overflow"));
             return std::nullopt;
         }
         int chunks = 0;
-        const auto logicalSizeChunks = writeForkBytes(m_volume.attributes_fork,
-                                                      kHfsAttributesFileId,
-                                                      kHfsDataForkType,
-                                                      forkBaseOffset + kHfsForkLogicalSizeOffset,
-                                                      be64Bytes(fork.logical_size));
-        if (!logicalSizeChunks.has_value()) {
+        const auto logical_size_chunks =
+            writeForkBytes(m_volume.attributes_fork,
+                           kHfsAttributesFileId,
+                           kHfsDataForkType,
+                           fork_base_offset + kHfsForkLogicalSizeOffset,
+                           be64Bytes(fork.logical_size));
+        if (!logical_size_chunks.has_value()) {
             return std::nullopt;
         }
-        chunks += *logicalSizeChunks;
-        const auto totalBlockChunks = writeForkBytes(m_volume.attributes_fork,
-                                                     kHfsAttributesFileId,
-                                                     kHfsDataForkType,
-                                                     forkBaseOffset + kHfsForkTotalBlocksOffset,
-                                                     be32Bytes(fork.total_blocks));
-        if (!totalBlockChunks.has_value()) {
+        chunks += *logical_size_chunks;
+        const auto total_block_chunks = writeForkBytes(m_volume.attributes_fork,
+                                                       kHfsAttributesFileId,
+                                                       kHfsDataForkType,
+                                                       fork_base_offset + kHfsForkTotalBlocksOffset,
+                                                       be32Bytes(fork.total_blocks));
+        if (!total_block_chunks.has_value()) {
             return std::nullopt;
         }
-        chunks += *totalBlockChunks;
-        const auto extentChunks = writeForkBytes(m_volume.attributes_fork,
-                                                 kHfsAttributesFileId,
-                                                 kHfsDataForkType,
-                                                 forkBaseOffset + kHfsForkExtentsOffset,
-                                                 hfsForkExtentBytes(fork.extents));
-        if (!extentChunks.has_value()) {
+        chunks += *total_block_chunks;
+        const auto extent_chunks = writeForkBytes(m_volume.attributes_fork,
+                                                  kHfsAttributesFileId,
+                                                  kHfsDataForkType,
+                                                  fork_base_offset + kHfsForkExtentsOffset,
+                                                  hfsForkExtentBytes(fork.extents));
+        if (!extent_chunks.has_value()) {
             return std::nullopt;
         }
-        return chunks + *extentChunks;
+        return chunks + *extent_chunks;
     }
 
     struct HfsFolderTreeDeletePlan {
@@ -1693,10 +1704,10 @@ private:
 
     [[nodiscard]] static std::optional<HfsCatalogMutationTarget> catalogMutationTarget(
         const QString& path, QStringList* blockers) {
-        QStringList pathBlockers;
-        const QStringList parts = hfsPathParts(path, &pathBlockers);
-        blockers->append(pathBlockers);
-        if (!pathBlockers.isEmpty()) {
+        QStringList path_blockers;
+        const QStringList parts = hfsPathParts(path, &path_blockers);
+        blockers->append(path_blockers);
+        if (!path_blockers.isEmpty()) {
             return std::nullopt;
         }
         if (parts.isEmpty()) {
@@ -1933,10 +1944,10 @@ private:
             return std::nullopt;
         }
         const uint32_t parentId = be32(bytes, payload + kHfsCatalogThreadParentIdOffset);
-        const uint16_t nameLength = be16(bytes, payload + kHfsCatalogThreadNameLengthOffset);
+        const uint16_t name_length = be16(bytes, payload + kHfsCatalogThreadNameLengthOffset);
         QString name;
-        name.reserve(nameLength);
-        for (uint16_t i = 0; i < nameLength; ++i) {
+        name.reserve(name_length);
+        for (uint16_t i = 0; i < name_length; ++i) {
             name.append(
                 QChar(be16(bytes, payload + kHfsCatalogThreadNameOffset + i * kUint16Size)));
         }
@@ -2209,14 +2220,15 @@ private:
         if (!payload.has_value()) {
             return std::nullopt;
         }
-        const bool isAlias =
+        const bool is_alias =
             (be16(*payload, kHfsCatalogRecordFlagsOffset) & kHfsCatalogHasLinkChainMask) != 0 &&
             be32(*payload, kHfsCatalogFileTypeOffset) == kHfsHardLinkFileType;
         const HfsHardlinkBuildContext ctx{
             &*model, inputs->link_parent, inputs->link_target.name, baseId};
         auto plan =
-            isAlias ? prepareHardlinkAddLink(ctx, *payload, blockers, warnings)
-                    : prepareHardlinkFirstLink(ctx, inputs->existing, *payload, blockers, warnings);
+            is_alias
+                ? prepareHardlinkAddLink(ctx, *payload, blockers, warnings)
+                : prepareHardlinkFirstLink(ctx, inputs->existing, *payload, blockers, warnings);
         if (plan.has_value()) {
             plan->link_target = inputs->link_target;
         }
@@ -2287,8 +2299,8 @@ private:
             return std::nullopt;
         }
         const uint16_t flags = be16(*aliasPayload, kHfsCatalogRecordFlagsOffset);
-        const uint32_t fdType = be32(*aliasPayload, kHfsCatalogFileTypeOffset);
-        if ((flags & kHfsCatalogHasLinkChainMask) == 0 || fdType != kHfsHardLinkFileType) {
+        const uint32_t fd_type = be32(*aliasPayload, kHfsCatalogFileTypeOffset);
+        if ((flags & kHfsCatalogHasLinkChainMask) == 0 || fd_type != kHfsHardLinkFileType) {
             blockers->append(QStringLiteral("HFS+ hard-link delete target is not a hard link"));
             return std::nullopt;
         }
@@ -2378,13 +2390,13 @@ private:
         edit->valence_updates.append({step.priv_dir_cnid, -1});
         plan->inode_removed = true;
         plan->file_count_delta = -2;
-        HfsCatalogRecord inodeRecord;
-        inodeRecord.catalog_id = plan->inode_cnid;
-        inodeRecord.record_type = kHfsCatalogFileRecord;
-        inodeRecord.data_fork = parseFork(step.inode_payload, kHfsCatalogFileDataForkOffset);
-        inodeRecord.resource_fork = parseFork(step.inode_payload,
-                                              kHfsCatalogFileResourceForkOffset);
-        const auto release = prepareFileReleaseAllocation(inodeRecord, options, blockers);
+        HfsCatalogRecord inode_record;
+        inode_record.catalog_id = plan->inode_cnid;
+        inode_record.record_type = kHfsCatalogFileRecord;
+        inode_record.data_fork = parseFork(step.inode_payload, kHfsCatalogFileDataForkOffset);
+        inode_record.resource_fork = parseFork(step.inode_payload,
+                                               kHfsCatalogFileResourceForkOffset);
+        const auto release = prepareFileReleaseAllocation(inode_record, options, blockers);
         if (!release.has_value()) {
             return false;
         }
@@ -2396,20 +2408,20 @@ private:
 
     [[nodiscard]] std::optional<int> writeHardlinkInodeReclaim(const HfsHardlinkDeletePlan& plan,
                                                                QStringList* blockers) {
-        const auto bitmapChunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
-        if (!bitmapChunks.has_value()) {
+        const auto bitmap_chunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
+        if (!bitmap_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto freeBlockChunks =
+        const auto free_block_chunks =
             writeVolumeHeaderCounter(kHfsFreeBlocksOffset,
                                      m_volume.free_blocks,
                                      static_cast<int>(plan.released_blocks),
                                      blockers);
-        if (!freeBlockChunks.has_value()) {
+        if (!free_block_chunks.has_value()) {
             return std::nullopt;
         }
-        return *bitmapChunks + *freeBlockChunks;
+        return *bitmap_chunks + *free_block_chunks;
     }
 
     // Reclaim the inode once the last alias is gone: honor a requested secure wipe of its released
@@ -2428,32 +2440,32 @@ private:
         // inode frees its data blocks, and without this those blocks keep their plaintext on
         // the medium. Zero them (with read-back) before the bitmap marks them free, exactly as
         // the single-file delete path does.
-        const auto wipeChunks = wipeReleasedExtentsIfRequested(options.secure_wipe_deleted_blocks,
-                                                               plan.released_extents,
-                                                               blockers);
-        if (!wipeChunks.has_value()) {
+        const auto wipe_chunks = wipeReleasedExtentsIfRequested(options.secure_wipe_deleted_blocks,
+                                                                plan.released_extents,
+                                                                blockers);
+        if (!wipe_chunks.has_value()) {
             return std::nullopt;
         }
         const auto reclaimed = writeHardlinkInodeReclaim(plan, blockers);
         if (!reclaimed.has_value()) {
             return std::nullopt;
         }
-        return *wipeChunks + *reclaimed;
+        return *wipe_chunks + *reclaimed;
     }
 
     [[nodiscard]] std::optional<HfsFileCreateAllocationPlan> prepareFileCreateAllocation(
         uint64_t dataSize, QStringList* blockers) {
         appendAllocationForkGrowthBlockers(blockers);
-        const auto requiredBlocks = requiredAllocationBlocksForBytes(dataSize, blockers);
-        if (!requiredBlocks.has_value()) {
+        const auto required_blocks = requiredAllocationBlocksForBytes(dataSize, blockers);
+        if (!required_blocks.has_value()) {
             return std::nullopt;
         }
-        if (*requiredBlocks > m_volume.free_blocks) {
+        if (*required_blocks > m_volume.free_blocks) {
             blockers->append(QStringLiteral("HFS+ volume does not have enough free blocks"));
             return std::nullopt;
         }
         const auto extents =
-            findFreeAllocationExtents(*requiredBlocks, QStringLiteral("created file"), blockers);
+            findFreeAllocationExtents(*required_blocks, QStringLiteral("created file"), blockers);
         if (!extents.has_value()) {
             return std::nullopt;
         }
@@ -2463,62 +2475,62 @@ private:
         }
         HfsFileCreateAllocationPlan plan;
         plan.data_fork.logical_size = dataSize;
-        plan.data_fork.total_blocks = *requiredBlocks;
+        plan.data_fork.total_blocks = *required_blocks;
         plan.data_fork.extents = *extents;
         plan.allocation_bytes = *allocationBytes;
-        plan.allocated_blocks = *requiredBlocks;
+        plan.allocated_blocks = *required_blocks;
         return plan;
     }
 
     [[nodiscard]] std::optional<int> writeCreatedFileDataAndMetadata(const HfsFileCreatePlan& plan,
                                                                      HfsForkDataSource& source,
                                                                      QStringList* blockers) {
-        const auto dataChunks =
+        const auto data_chunks =
             writeForkBytesFromSource(plan.data_fork, plan.file_id, kHfsDataForkType, 0, source);
-        if (!dataChunks.has_value()) {
+        if (!data_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto slackChunks =
+        const auto slack_chunks =
             zeroForkAllocationSlack(plan.data_fork, plan.file_id, kHfsDataForkType, source.size());
-        if (!slackChunks.has_value()) {
+        if (!slack_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto bitmapChunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
-        if (!bitmapChunks.has_value()) {
+        const auto bitmap_chunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
+        if (!bitmap_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        int extentsChunks = 0;
+        int extents_chunks = 0;
         if (plan.extents_mutation.has_value()) {
-            const auto treeChunks = applyExtentsTreeMutation(*plan.extents_mutation, blockers);
-            if (!treeChunks.has_value()) {
+            const auto tree_chunks = applyExtentsTreeMutation(*plan.extents_mutation, blockers);
+            if (!tree_chunks.has_value()) {
                 return std::nullopt;
             }
-            extentsChunks = *treeChunks;
+            extents_chunks = *tree_chunks;
         }
-        const auto catalogChunks =
+        const auto catalog_chunks =
             applyCatalogTreeMutation(plan.mutation,
                                      HfsCatalogCounterUpdate{plan.mutation.leaf_record_delta,
                                                              kHfsEmptyFileCreateFileCountDelta,
                                                              0,
                                                              plan.file_id + 1},
                                      blockers);
-        if (!catalogChunks.has_value()) {
+        if (!catalog_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto freeBlockChunks =
+        const auto free_block_chunks =
             writeVolumeHeaderCounter(kHfsFreeBlocksOffset,
                                      m_volume.free_blocks,
                                      -static_cast<int>(plan.allocated_blocks),
                                      blockers);
-        if (!freeBlockChunks.has_value()) {
+        if (!free_block_chunks.has_value()) {
             return std::nullopt;
         }
-        return *dataChunks + *slackChunks + *bitmapChunks + extentsChunks + *catalogChunks +
-               *freeBlockChunks;
+        return *data_chunks + *slack_chunks + *bitmap_chunks + extents_chunks + *catalog_chunks +
+               *free_block_chunks;
     }
 
     // Self-check the freshly created fork and return its after-image SHA-256 hex. A memory
@@ -2532,12 +2544,12 @@ private:
         if (source.isFile()) {
             return streamedReadBackHash(plan, source, blockers);
         }
-        const auto readBack = readFile(plan.target.path, maxBytes);
-        if (readBack.ok && readBack.data == source.bytes()) {
-            return sha256Hex(readBack.data);
+        const auto read_back = readFile(plan.target.path, maxBytes);
+        if (read_back.ok && read_back.data == source.bytes()) {
+            return sha256Hex(read_back.data);
         }
         blockers->append(QStringLiteral("HFS+ file create read-back failed"));
-        blockers->append(readBack.blockers);
+        blockers->append(read_back.blockers);
         blockers->append(m_blockers);
         return std::nullopt;
     }
@@ -2653,16 +2665,16 @@ private:
     }
 
     bool appendEmptyFileCreateReadBack(const QString& path,
-                                       uint32_t leafNode,
+                                       uint32_t leaf_node,
                                        PartitionHfsFileWriteResult* result) {
-        const auto readBack = readFile(path, 1);
-        if (!readBack.ok || !readBack.data.isEmpty()) {
+        const auto read_back = readFile(path, 1);
+        if (!read_back.ok || !read_back.data.isEmpty()) {
             result->blockers.append(QStringLiteral("HFS+ empty-file create read-back failed"));
-            result->blockers.append(readBack.blockers);
+            result->blockers.append(read_back.blockers);
             result->blockers.append(m_blockers);
             return false;
         }
-        return appendCatalogLeafAfterHash(leafNode, result);
+        return appendCatalogLeafAfterHash(leaf_node, result);
     }
 
     [[nodiscard]] std::optional<HfsEmptyFolderCreatePlan> prepareEmptyFolderCreate(
@@ -2714,7 +2726,7 @@ private:
     }
 
     bool appendEmptyFolderCreateReadBack(const QString& path,
-                                         uint32_t leafNode,
+                                         uint32_t leaf_node,
                                          PartitionHfsFileWriteResult* result) {
         const auto folderId = resolveFolderPath(path);
         if (!folderId.has_value()) {
@@ -2728,7 +2740,7 @@ private:
             result->blockers.append(m_blockers);
             return false;
         }
-        return appendCatalogLeafAfterHash(leafNode, result);
+        return appendCatalogLeafAfterHash(leaf_node, result);
     }
 
     [[nodiscard]] static HfsCatalogTreeEdit catalogDeleteEdit(const HfsCatalogRecord& record) {
@@ -2862,9 +2874,9 @@ private:
     }
 
     [[nodiscard]] QVector<QPair<uint32_t, uint8_t>> folderTreeOverflowRemovals(
-        const QVector<HfsCatalogRecord>& deletedRecords) const {
+        const QVector<HfsCatalogRecord>& deleted_records) const {
         QVector<QPair<uint32_t, uint8_t>> removals;
-        for (const auto& deleted : deletedRecords) {
+        for (const auto& deleted : deleted_records) {
             if (deleted.regularFile()) {
                 removals.append(overflowRemovalsForFile(deleted.catalog_id));
             }
@@ -2873,23 +2885,23 @@ private:
     }
 
     [[nodiscard]] QVector<QPair<uint32_t, uint8_t>> overflowRemovalsForFile(uint32_t fileId) const {
-        bool hasData = false;
-        bool hasResource = false;
+        bool has_data = false;
+        bool has_resource = false;
         for (const auto& record : m_overflow_extents) {
             if (record.file_id != fileId) {
                 continue;
             }
             if (record.fork_type == kHfsDataForkType) {
-                hasData = true;
+                has_data = true;
             } else if (record.fork_type == kHfsResourceForkType) {
-                hasResource = true;
+                has_resource = true;
             }
         }
         QVector<QPair<uint32_t, uint8_t>> removals;
-        if (hasData) {
+        if (has_data) {
             removals.append({fileId, kHfsDataForkType});
         }
-        if (hasResource) {
+        if (has_resource) {
             removals.append({fileId, kHfsResourceForkType});
         }
         return removals;
@@ -3061,22 +3073,24 @@ private:
         }
 
         const auto& source = resolved->source_record;
-        const int sourceLeaf = catalogModelLeafContainingKey(*model, source.parent_id, source.name);
-        const int threadLeaf = catalogModelLeafContainingKey(*model, source.catalog_id, QString());
-        if (sourceLeaf < 0 || threadLeaf < 0) {
+        const int source_leaf =
+            catalogModelLeafContainingKey(*model, source.parent_id, source.name);
+        const int thread_leaf = catalogModelLeafContainingKey(*model, source.catalog_id, QString());
+        if (source_leaf < 0 || thread_leaf < 0) {
             blockers->append(
                 QStringLiteral("HFS+ rename/move source catalog records were not found"));
             return std::nullopt;
         }
-        const auto& sourceRecords = model->leaves.at(sourceLeaf).records;
-        const auto sourceRaw =
-            sourceRecords.at(findRawCatalogRecord(sourceRecords, source.parent_id, source.name));
-        const auto mainPayload = catalogRecordPayload(sourceRaw, source.record_type, blockers);
-        if (!mainPayload.has_value()) {
+        const auto& source_records = model->leaves.at(source_leaf).records;
+        const auto source_raw =
+            source_records.at(findRawCatalogRecord(source_records, source.parent_id, source.name));
+        const auto main_payload = catalogRecordPayload(source_raw, source.record_type, blockers);
+        if (!main_payload.has_value()) {
             return std::nullopt;
         }
 
-        const HfsCatalogTreeEdit edit = buildCatalogRenameMoveEdit(source, *resolved, *mainPayload);
+        const HfsCatalogTreeEdit edit =
+            buildCatalogRenameMoveEdit(source, *resolved, *main_payload);
         const auto mutation = finishCatalogTreeMutation(&*model, edit, blockers, warnings);
         if (!mutation.has_value()) {
             return std::nullopt;
@@ -3097,8 +3111,8 @@ private:
         const HfsCatalogRecord& source,
         const HfsCatalogRenameMoveResolved& resolved,
         const QByteArray& mainPayload) {
-        const uint16_t threadType = source.directory() ? kHfsCatalogFolderThreadRecord
-                                                       : kHfsCatalogFileThreadRecord;
+        const uint16_t thread_type = source.directory() ? kHfsCatalogFolderThreadRecord
+                                                        : kHfsCatalogFileThreadRecord;
 
         HfsCatalogTreeEdit edit;
         edit.removals.append({source.parent_id, source.name});
@@ -3113,11 +3127,11 @@ private:
         edit.replacements.append(HfsRawCatalogRecord{
             .parent_id = source.catalog_id,
             .name = QString(),
-            .record_type = threadType,
+            .record_type = thread_type,
             .catalog_id = 0,
             .bytes = hfsCatalogRecordBytes(source.catalog_id,
                                            QString(),
-                                           hfsCatalogThreadRecord(threadType,
+                                           hfsCatalogThreadRecord(thread_type,
                                                                   resolved.destination_parent_id,
                                                                   resolved.destination.name))});
         if (source.parent_id != resolved.destination_parent_id) {
@@ -3131,30 +3145,30 @@ private:
 
     [[nodiscard]] static std::optional<QByteArray> catalogRecordPayload(
         const HfsRawCatalogRecord& raw, uint16_t recordType, QStringList* blockers) {
-        const qsizetype payloadSize = recordType == kHfsCatalogFileRecord
-                                          ? kHfsCatalogFileRecordBytes
-                                          : kHfsCatalogFolderRecordBytes;
+        const qsizetype payload_size = recordType == kHfsCatalogFileRecord
+                                           ? kHfsCatalogFileRecordBytes
+                                           : kHfsCatalogFolderRecordBytes;
         if (!catalogRecordTypeIsPayload(recordType)) {
             blockers->append(QStringLiteral("HFS+ rename/move source record type is unsupported"));
             return std::nullopt;
         }
-        const uint16_t keyLength = be16(raw.bytes, 0);
-        const qsizetype payloadOffset = kUint16Size + keyLength;
-        if (!hasBytes(raw.bytes, payloadOffset, payloadSize)) {
+        const uint16_t key_length = be16(raw.bytes, 0);
+        const qsizetype payload_offset = kUint16Size + key_length;
+        if (!hasBytes(raw.bytes, payload_offset, payload_size)) {
             blockers->append(QStringLiteral("HFS+ rename/move source record payload is truncated"));
             return std::nullopt;
         }
-        return raw.bytes.mid(payloadOffset, payloadSize);
+        return raw.bytes.mid(payload_offset, payload_size);
     }
 
     [[nodiscard]] bool catalogParentChainContains(const QVector<HfsRawCatalogRecord>& records,
-                                                  uint32_t startParentId,
-                                                  uint32_t searchedAncestorId,
+                                                  uint32_t start_parent_id,
+                                                  uint32_t searched_ancestor_id,
                                                   QStringList* blockers) const {
-        uint32_t current = startParentId;
+        uint32_t current = start_parent_id;
         QSet<uint32_t> visited;
         while (current != 0 && current != kHfsRootFolderId) {
-            if (current == searchedAncestorId) {
+            if (current == searched_ancestor_id) {
                 return true;
             }
             if (visited.contains(current)) {
@@ -3168,7 +3182,7 @@ private:
             }
             current = *next;
         }
-        return current == searchedAncestorId;
+        return current == searched_ancestor_id;
     }
 
     [[nodiscard]] std::optional<uint32_t> threadParentId(
@@ -3186,13 +3200,13 @@ private:
             blockers->append(QStringLiteral("HFS+ catalog thread record type is invalid"));
             return std::nullopt;
         }
-        const uint16_t keyLength = be16(raw.bytes, 0);
-        const qsizetype payloadOffset = kUint16Size + keyLength;
-        if (!hasBytes(raw.bytes, payloadOffset + kHfsCatalogThreadParentIdOffset, kUint32Size)) {
+        const uint16_t key_length = be16(raw.bytes, 0);
+        const qsizetype payload_offset = kUint16Size + key_length;
+        if (!hasBytes(raw.bytes, payload_offset + kHfsCatalogThreadParentIdOffset, kUint32Size)) {
             blockers->append(QStringLiteral("HFS+ catalog thread parent ID is unavailable"));
             return std::nullopt;
         }
-        return be32(raw.bytes, payloadOffset + kHfsCatalogThreadParentIdOffset);
+        return be32(raw.bytes, payload_offset + kHfsCatalogThreadParentIdOffset);
     }
 
     bool appendCatalogRenameMoveReadBack(const QString& sourcePath,
@@ -3422,18 +3436,18 @@ private:
     }
 
     bool appendEmptyFileDeleteReadBack(const HfsCatalogRecord& record,
-                                       uint32_t leafNode,
+                                       uint32_t leaf_node,
                                        PartitionHfsFileWriteResult* result) {
         if (findChild(record.parent_id, record.name).has_value()) {
             result->blockers.append(QStringLiteral("HFS+ empty-file delete read-back failed"));
             result->blockers.append(m_blockers);
             return false;
         }
-        return appendCatalogLeafAfterHash(leafNode, result);
+        return appendCatalogLeafAfterHash(leaf_node, result);
     }
 
     bool appendAllocatedFileDeleteReadBack(const HfsCatalogRecord& record,
-                                           uint32_t leafNode,
+                                           uint32_t leaf_node,
                                            uint32_t releasedBlocks,
                                            PartitionHfsFileWriteResult* result) {
         if (findChild(record.parent_id, record.name).has_value()) {
@@ -3448,11 +3462,11 @@ private:
             result->blockers.append(m_blockers);
             return false;
         }
-        return appendCatalogLeafAfterHash(leafNode, result);
+        return appendCatalogLeafAfterHash(leaf_node, result);
     }
 
     bool appendFolderTreeDeleteReadBack(const HfsCatalogRecord& record,
-                                        uint32_t leafNode,
+                                        uint32_t leaf_node,
                                         uint32_t releasedBlocks,
                                         PartitionHfsFileWriteResult* result) {
         if (findChild(record.parent_id, record.name).has_value()) {
@@ -3461,7 +3475,7 @@ private:
             return false;
         }
         if (releasedBlocks == 0) {
-            return appendCatalogLeafAfterHash(leafNode, result);
+            return appendCatalogLeafAfterHash(leaf_node, result);
         }
         const auto header = readVolumeHeaderAt(m_volume.volume_offset);
         if (!header.has_value() || be32(*header, kHfsFreeBlocksOffset) != m_volume.free_blocks ||
@@ -3471,16 +3485,16 @@ private:
             result->blockers.append(m_blockers);
             return false;
         }
-        return appendCatalogLeafAfterHash(leafNode, result);
+        return appendCatalogLeafAfterHash(leaf_node, result);
     }
 
-    bool appendCatalogLeafAfterHash(uint32_t leafNode, PartitionHfsFileWriteResult* result) {
-        const auto afterLeaf = readCatalogNode(leafNode);
-        if (!afterLeaf.has_value()) {
+    bool appendCatalogLeafAfterHash(uint32_t leaf_node, PartitionHfsFileWriteResult* result) {
+        const auto after_leaf = readCatalogNode(leaf_node);
+        if (!after_leaf.has_value()) {
             result->blockers.append(m_blockers);
             return false;
         }
-        result->after_sha256 = sha256Hex(*afterLeaf);
+        result->after_sha256 = sha256Hex(*after_leaf);
         return true;
     }
 
@@ -3708,10 +3722,10 @@ private:
 
     [[nodiscard]] bool releaseExtentLooksSafe(const HfsExtent& extent,
                                               QStringList* blockers) const {
-        uint64_t endBlock = 0;
+        uint64_t end_block = 0;
         if (extent.block_count == 0 ||
-            !checkedAdd(extent.start_block, extent.block_count, &endBlock) ||
-            endBlock > m_volume.total_blocks) {
+            !checkedAdd(extent.start_block, extent.block_count, &end_block) ||
+            end_block > m_volume.total_blocks) {
             blockers->append(QStringLiteral("HFS+ allocated-file delete extent is out of range"));
             return false;
         }
@@ -3758,28 +3772,28 @@ private:
     }
 
     [[nodiscard]] static bool extentsOverlap(const HfsExtent& left, const HfsExtent& right) {
-        const uint64_t leftEnd = static_cast<uint64_t>(left.start_block) + left.block_count;
-        const uint64_t rightEnd = static_cast<uint64_t>(right.start_block) + right.block_count;
-        return left.block_count != 0 && right.block_count != 0 && left.start_block < rightEnd &&
-               right.start_block < leftEnd;
+        const uint64_t left_end = static_cast<uint64_t>(left.start_block) + left.block_count;
+        const uint64_t right_end = static_cast<uint64_t>(right.start_block) + right.block_count;
+        return left.block_count != 0 && right.block_count != 0 && left.start_block < right_end &&
+               right.start_block < left_end;
     }
 
     [[nodiscard]] std::optional<int> wipeReleasedExtentsWithReadBack(
         const QVector<HfsExtent>& extents, QStringList* blockers) {
         int chunks = 0;
         for (const auto& extent : extents) {
-            const auto extentChunks = wipeReleasedExtentWithReadBack(extent, blockers);
-            if (!extentChunks.has_value()) {
+            const auto extent_chunks = wipeReleasedExtentWithReadBack(extent, blockers);
+            if (!extent_chunks.has_value()) {
                 return std::nullopt;
             }
-            chunks += *extentChunks;
+            chunks += *extent_chunks;
         }
         return chunks;
     }
 
     [[nodiscard]] std::optional<int> wipeReleasedExtentsIfRequested(
-        bool secureWipe, const QVector<HfsExtent>& extents, QStringList* blockers) {
-        if (!secureWipe) {
+        bool secure_wipe, const QVector<HfsExtent>& extents, QStringList* blockers) {
+        if (!secure_wipe) {
             return 0;
         }
         return wipeReleasedExtentsWithReadBack(extents, blockers);
@@ -3793,17 +3807,17 @@ private:
         const QVector<HfsAllocationBitmapByte>& allocationBytes,
         uint64_t releasedBlocks,
         QStringList* blockers) {
-        const auto bitmapChunks = writeUpdatedAllocationBitmapBytes(allocationBytes);
-        if (!bitmapChunks.has_value()) {
+        const auto bitmap_chunks = writeUpdatedAllocationBitmapBytes(allocationBytes);
+        if (!bitmap_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto freeBlockChunks = writeVolumeHeaderCounter(
+        const auto free_block_chunks = writeVolumeHeaderCounter(
             kHfsFreeBlocksOffset, m_volume.free_blocks, static_cast<int>(releasedBlocks), blockers);
-        if (!freeBlockChunks.has_value()) {
+        if (!free_block_chunks.has_value()) {
             return std::nullopt;
         }
-        return *bitmapChunks + *freeBlockChunks;
+        return *bitmap_chunks + *free_block_chunks;
     }
 
     [[nodiscard]] std::optional<int> writeReleasedFreeBlockCounter(uint64_t releasedBlocks,
@@ -3835,25 +3849,25 @@ private:
         uint64_t cursor = 0;
         int chunks = 0;
         while (remaining > 0) {
-            const uint64_t chunkSize = std::min<uint64_t>(remaining, kHfsSecureWipeChunkBytes);
-            const auto deviceOffset = deviceOffsetForReleasedExtentCursor(extent, cursor);
-            if (!deviceOffset.has_value()) {
+            const uint64_t chunk_size = std::min<uint64_t>(remaining, kHfsSecureWipeChunkBytes);
+            const auto device_offset = deviceOffsetForReleasedExtentCursor(extent, cursor);
+            if (!device_offset.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            const QByteArray zeros(static_cast<qsizetype>(chunkSize), '\0');
-            if (!writeAt(*deviceOffset, zeros.constData(), chunkSize)) {
+            const QByteArray zeros(static_cast<qsizetype>(chunk_size), '\0');
+            if (!writeAt(*device_offset, zeros.constData(), chunk_size)) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            const auto readBack = readAt(*deviceOffset, zeros.size());
-            if (!readBack.has_value() || *readBack != zeros) {
+            const auto read_back = readAt(*device_offset, zeros.size());
+            if (!read_back.has_value() || *read_back != zeros) {
                 blockers->append(QStringLiteral("HFS+ secure delete zero read-back failed"));
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            cursor += chunkSize;
-            remaining -= chunkSize;
+            cursor += chunk_size;
+            remaining -= chunk_size;
             ++chunks;
         }
         return chunks;
@@ -3861,14 +3875,14 @@ private:
 
     [[nodiscard]] std::optional<uint64_t> deviceOffsetForReleasedExtentCursor(
         const HfsExtent& extent, uint64_t cursor) {
-        const uint64_t blockDelta = cursor / m_volume.block_size;
-        const uint64_t withinBlock = cursor % m_volume.block_size;
+        const uint64_t block_delta = cursor / m_volume.block_size;
+        const uint64_t within_block = cursor % m_volume.block_size;
         uint64_t block = 0;
-        if (!checkedAdd(extent.start_block, blockDelta, &block)) {
+        if (!checkedAdd(extent.start_block, block_delta, &block)) {
             m_blockers.append(QStringLiteral("HFS+ secure delete extent offset overflow"));
             return std::nullopt;
         }
-        return deviceOffsetForPhysicalBlock(block, withinBlock);
+        return deviceOffsetForPhysicalBlock(block, within_block);
     }
 
     [[nodiscard]] std::optional<QVector<HfsAllocationBitmapByte>> prepareAllocationBitmapClear(
@@ -3877,11 +3891,11 @@ private:
         if (!bytes.has_value()) {
             return std::nullopt;
         }
-        auto updatedBytes = *bytes;
-        if (!clearAllocationBits(extents, &updatedBytes, blockers)) {
+        auto updated_bytes = *bytes;
+        if (!clearAllocationBits(extents, &updated_bytes, blockers)) {
             return std::nullopt;
         }
-        return updatedBytes;
+        return updated_bytes;
     }
 
     [[nodiscard]] std::optional<QVector<HfsAllocationBitmapByte>> loadAllocationBitmapBytes(
@@ -3892,7 +3906,7 @@ private:
         }
         QVector<HfsAllocationBitmapByte> bytes;
         bytes.reserve(offsets->size());
-        for (uint64_t offset : *offsets) {
+        for (const uint64_t offset : *offsets) {
             const auto byte = readForkBytes(
                 m_volume.allocation_fork, kHfsAllocationFileId, kHfsDataForkType, offset, 1);
             if (!byte.has_value() || byte->size() != 1) {
@@ -3923,14 +3937,14 @@ private:
                                                          QVector<uint64_t>* offsets,
                                                          QStringList* blockers) const {
         for (uint32_t block = 0; block < extent.block_count; ++block) {
-            const uint64_t allocationBlock = static_cast<uint64_t>(extent.start_block) + block;
-            const uint64_t byteOffset = allocationBlock / 8U;
-            if (byteOffset >= m_volume.allocation_fork.logical_size) {
+            const uint64_t allocation_block = static_cast<uint64_t>(extent.start_block) + block;
+            const uint64_t byte_offset = allocation_block / 8U;
+            if (byte_offset >= m_volume.allocation_fork.logical_size) {
                 blockers->append(
                     QStringLiteral("HFS+ allocation bitmap does not cover file extent"));
                 return false;
             }
-            offsets->append(byteOffset);
+            offsets->append(byte_offset);
         }
         return true;
     }
@@ -3950,8 +3964,8 @@ private:
                                                         QVector<HfsAllocationBitmapByte>* bytes,
                                                         QStringList* blockers) {
         for (uint32_t block = 0; block < extent.block_count; ++block) {
-            const uint64_t allocationBlock = static_cast<uint64_t>(extent.start_block) + block;
-            if (!clearAllocationBlockBit(allocationBlock, bytes, blockers)) {
+            const uint64_t allocation_block = static_cast<uint64_t>(extent.start_block) + block;
+            if (!clearAllocationBlockBit(allocation_block, bytes, blockers)) {
                 return false;
             }
         }
@@ -3961,9 +3975,9 @@ private:
     [[nodiscard]] static bool clearAllocationBlockBit(uint64_t allocationBlock,
                                                       QVector<HfsAllocationBitmapByte>* bytes,
                                                       QStringList* blockers) {
-        const uint64_t byteOffset = allocationBlock / 8U;
+        const uint64_t byte_offset = allocationBlock / 8U;
         const quint8 mask = static_cast<quint8>(0x80U >> (allocationBlock % 8U));
-        auto* byte = allocationBitmapByte(bytes, byteOffset);
+        auto* byte = allocationBitmapByte(bytes, byte_offset);
         if (!byte) {
             blockers->append(QStringLiteral("HFS+ allocation bitmap byte was not staged"));
             return false;
@@ -3978,14 +3992,14 @@ private:
     }
 
     [[nodiscard]] static HfsAllocationBitmapByte* allocationBitmapByte(
-        QVector<HfsAllocationBitmapByte>* bytes, uint64_t byteOffset) {
+        QVector<HfsAllocationBitmapByte>* bytes, uint64_t byte_offset) {
         auto it = std::lower_bound(bytes->begin(),
                                    bytes->end(),
-                                   byteOffset,
+                                   byte_offset,
                                    [](const HfsAllocationBitmapByte& byte, uint64_t offset) {
                                        return byte.fork_offset < offset;
                                    });
-        return it != bytes->end() && it->fork_offset == byteOffset ? &(*it) : nullptr;
+        return it != bytes->end() && it->fork_offset == byte_offset ? &(*it) : nullptr;
     }
 
     [[nodiscard]] std::optional<int> writeUpdatedAllocationBitmapBytes(
@@ -4056,8 +4070,8 @@ private:
 
     [[nodiscard]] std::optional<QVector<HfsRawCatalogRecord>> rawCatalogRecordsFromLeaf(
         const QByteArray& node, uint32_t nodeNumber) {
-        const uint16_t numRecords = be16(node, kBTreeNumRecordsOffset);
-        const auto offsets = recordOffsets(node, numRecords);
+        const uint16_t num_records = be16(node, kBTreeNumRecordsOffset);
+        const auto offsets = recordOffsets(node, num_records);
         if (!offsets.has_value()) {
             return std::nullopt;
         }
@@ -4138,18 +4152,18 @@ private:
             }
             const uint16_t keyLength = be16(record.bytes, 0);
             const qsizetype dataOffset = kUint16Size + keyLength;
-            const qsizetype valenceOffset = dataOffset + kHfsCatalogFolderValenceOffset;
-            if (!hasBytes(record.bytes, valenceOffset, kUint32Size)) {
+            const qsizetype valence_offset = dataOffset + kHfsCatalogFolderValenceOffset;
+            if (!hasBytes(record.bytes, valence_offset, kUint32Size)) {
                 warnings->append(
                     QStringLiteral("HFS+ parent folder valence field was unavailable"));
                 return;
             }
-            const uint32_t oldValence = be32(record.bytes, valenceOffset);
-            const uint32_t newValence =
+            const uint32_t old_valence = be32(record.bytes, valence_offset);
+            const uint32_t new_valence =
                 delta < 0
-                    ? oldValence - std::min<uint32_t>(oldValence, static_cast<uint32_t>(-delta))
-                    : oldValence + static_cast<uint32_t>(delta);
-            writeBe32(&record.bytes, valenceOffset, newValence);
+                    ? old_valence - std::min<uint32_t>(old_valence, static_cast<uint32_t>(-delta))
+                    : old_valence + static_cast<uint32_t>(delta);
+            writeBe32(&record.bytes, valence_offset, new_valence);
             return;
         }
         warnings->append(
@@ -4158,13 +4172,13 @@ private:
 
     [[nodiscard]] uint32_t nextSafeCatalogId(const QVector<HfsRawCatalogRecord>& records,
                                              QStringList* blockers) const {
-        uint32_t maxCatalogId = kHfsRootFolderId;
+        uint32_t max_catalog_id = kHfsRootFolderId;
         for (const auto& record : records) {
-            maxCatalogId = std::max(maxCatalogId, record.catalog_id);
+            max_catalog_id = std::max(max_catalog_id, record.catalog_id);
         }
         uint32_t nextId = std::max(m_volume.next_catalog_id,
-                                   std::max(kHfsMinimumUserCatalogId, maxCatalogId + 1));
-        if (nextId <= maxCatalogId || nextId == 0 ||
+                                   std::max(kHfsMinimumUserCatalogId, max_catalog_id + 1));
+        if (nextId <= max_catalog_id || nextId == 0 ||
             nextId == std::numeric_limits<uint32_t>::max()) {
             blockers->append(QStringLiteral("HFS+ next catalog ID is unavailable"));
             return 0;
@@ -4190,13 +4204,13 @@ private:
             blockers->append(QStringLiteral("HFS+ %1 header node is invalid").arg(label));
             return std::nullopt;
         }
-        const uint16_t numRecords = be16(node, kBTreeNumRecordsOffset);
-        if (numRecords < kBTreeHeaderNodeRecordCount) {
+        const uint16_t num_records = be16(node, kBTreeNumRecordsOffset);
+        if (num_records < kBTreeHeaderNodeRecordCount) {
             blockers->append(
                 QStringLiteral("HFS+ %1 header node record table is invalid").arg(label));
             return std::nullopt;
         }
-        const auto offsets = recordOffsets(node, numRecords);
+        const auto offsets = recordOffsets(node, num_records);
         if (!offsets.has_value() || offsets->size() <= kBTreeHeaderMapRecordIndex) {
             blockers->append(m_blockers);
             blockers->append(QStringLiteral("HFS+ %1 header node offsets are invalid").arg(label));
@@ -4218,7 +4232,7 @@ private:
     // (byte-identical to the pre-multi-map behaviour). @p readNode reads a node by number.
     template <class ReaderFn>
     [[nodiscard]] bool loadHeaderMapNodeChain(HfsBTreeHeaderNodeContext* ctx,
-                                              ReaderFn readNode,
+                                              ReaderFn read_node,
                                               const QString& label,
                                               QStringList* blockers) {
         uint32_t next = be32(ctx->node, kBTreeNodeForwardLinkOffset);
@@ -4229,7 +4243,7 @@ private:
                 return false;
             }
             visited.insert(next);
-            const auto node = readNode(next);
+            const auto node = read_node(next);
             if (!node.has_value()) {
                 blockers->append(m_blockers);
                 return false;
@@ -4239,9 +4253,9 @@ private:
                     QStringLiteral("HFS+ %1 map node %2 is invalid").arg(label).arg(next));
                 return false;
             }
-            const uint16_t numRecords = be16(*node, kBTreeNumRecordsOffset);
-            const auto offsets = recordOffsets(*node, numRecords);
-            if (numRecords < 1 || !offsets.has_value() || offsets->isEmpty()) {
+            const uint16_t num_records = be16(*node, kBTreeNumRecordsOffset);
+            const auto offsets = recordOffsets(*node, num_records);
+            if (num_records < 1 || !offsets.has_value() || offsets->isEmpty()) {
                 blockers->append(QStringLiteral("HFS+ %1 map node %2 record table is invalid")
                                      .arg(label)
                                      .arg(next));
@@ -4300,26 +4314,26 @@ private:
 
     [[nodiscard]] static bool headerMapBitSet(const HfsBTreeHeaderNodeContext& header,
                                               uint32_t nodeNumber) {
-        const uint64_t headerBits = mapSegmentBits(header.map_offset, header.map_end);
-        if (nodeNumber < headerBits) {
-            const qsizetype byteOffset = header.map_offset +
-                                         static_cast<qsizetype>(nodeNumber / kBitsPerByte);
-            const auto value = static_cast<quint8>(header.node.at(byteOffset));
+        const uint64_t header_bits = mapSegmentBits(header.map_offset, header.map_end);
+        if (nodeNumber < header_bits) {
+            const qsizetype byte_offset = header.map_offset +
+                                          static_cast<qsizetype>(nodeNumber / kBitsPerByte);
+            const auto value = static_cast<quint8>(header.node.at(byte_offset));
             const auto mask = static_cast<quint8>(0x80U >> (nodeNumber % kBitsPerByte));
             return (value & mask) != 0;
         }
         // Continuation map node: locate the segment that covers this node number.
-        uint64_t base = headerBits;
+        uint64_t base = header_bits;
         for (const auto& segment : header.map_nodes) {
-            const uint64_t segBits = mapSegmentBits(segment.map_offset, segment.map_end);
-            if (nodeNumber < base + segBits) {
+            const uint64_t seg_bits = mapSegmentBits(segment.map_offset, segment.map_end);
+            if (nodeNumber < base + seg_bits) {
                 const auto rel = static_cast<qsizetype>(nodeNumber - base);
                 const qsizetype byteOffset = segment.map_offset + rel / kBitsPerByte;
                 const auto value = static_cast<quint8>(segment.node.at(byteOffset));
                 const auto mask = static_cast<quint8>(0x80U >> (rel % kBitsPerByte));
                 return (value & mask) != 0;
             }
-            base += segBits;
+            base += seg_bits;
         }
         return false;
     }
@@ -4327,8 +4341,8 @@ private:
     static void writeHeaderMapBit(HfsBTreeHeaderNodeContext* header,
                                   uint32_t nodeNumber,
                                   bool set) {
-        const uint64_t headerBits = mapSegmentBits(header->map_offset, header->map_end);
-        if (nodeNumber < headerBits) {
+        const uint64_t header_bits = mapSegmentBits(header->map_offset, header->map_end);
+        if (nodeNumber < header_bits) {
             const qsizetype byteOffset = header->map_offset +
                                          static_cast<qsizetype>(nodeNumber / kBitsPerByte);
             const auto value = static_cast<quint8>(header->node.at(byteOffset));
@@ -4337,10 +4351,10 @@ private:
                 static_cast<char>(set ? (value | mask) : (value & static_cast<quint8>(~mask)));
             return;
         }
-        uint64_t base = headerBits;
+        uint64_t base = header_bits;
         for (auto& segment : header->map_nodes) {
-            const uint64_t segBits = mapSegmentBits(segment.map_offset, segment.map_end);
-            if (nodeNumber < base + segBits) {
+            const uint64_t seg_bits = mapSegmentBits(segment.map_offset, segment.map_end);
+            if (nodeNumber < base + seg_bits) {
                 const auto rel = static_cast<qsizetype>(nodeNumber - base);
                 const qsizetype byteOffset = segment.map_offset + rel / kBitsPerByte;
                 const auto value = static_cast<quint8>(segment.node.at(byteOffset));
@@ -4350,18 +4364,18 @@ private:
                 segment.dirty = true;
                 return;
             }
-            base += segBits;
+            base += seg_bits;
         }
     }
 
     [[nodiscard]] static std::optional<QByteArray> rawRecordKeyBytes(
-        const QByteArray& recordBytes) {
-        const uint16_t keyLength = be16(recordBytes, 0);
-        const qsizetype total = kUint16Size + keyLength;
-        if (keyLength == 0 || !hasBytes(recordBytes, 0, total)) {
+        const QByteArray& record_bytes) {
+        const uint16_t key_length = be16(record_bytes, 0);
+        const qsizetype total = kUint16Size + key_length;
+        if (key_length == 0 || !hasBytes(record_bytes, 0, total)) {
             return std::nullopt;
         }
-        QByteArray key = recordBytes.left(total);
+        QByteArray key = record_bytes.left(total);
         if ((key.size() % kHfsRecordAlignmentBytes) != 0) {
             key.append('\0');
         }
@@ -4369,12 +4383,12 @@ private:
     }
 
     [[nodiscard]] std::optional<QByteArray> buildCatalogLeafNodeBytes(
-        uint32_t forwardLink,
-        uint32_t backwardLink,
+        uint32_t forward_link,
+        uint32_t backward_link,
         const QVector<HfsRawCatalogRecord>& records) const {
         QByteArray node(m_catalog.node_size, '\0');
-        writeBe32(&node, kBTreeNodeForwardLinkOffset, forwardLink);
-        writeBe32(&node, kBTreeNodeBackwardLinkOffset, backwardLink);
+        writeBe32(&node, kBTreeNodeForwardLinkOffset, forward_link);
+        writeBe32(&node, kBTreeNodeBackwardLinkOffset, backward_link);
         node[kBTreeKindOffset] = static_cast<char>(kBTreeLeafNode);
         node[kBTreeHeightOffset] = static_cast<char>(kHfsLeafNodeHeight);
         writeBe16(&node, kBTreeNumRecordsOffset, static_cast<uint16_t>(records.size()));
@@ -4472,8 +4486,8 @@ private:
 
     [[nodiscard]] std::optional<QVector<QPair<QByteArray, uint32_t>>> parseCatalogIndexEntries(
         const QByteArray& node, QStringList* blockers) {
-        const uint16_t numRecords = be16(node, kBTreeNumRecordsOffset);
-        const auto offsets = recordOffsets(node, numRecords);
+        const uint16_t num_records = be16(node, kBTreeNumRecordsOffset);
+        const auto offsets = recordOffsets(node, num_records);
         if (!offsets.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
@@ -4483,16 +4497,16 @@ private:
         for (int index = 0; index < offsets->size(); ++index) {
             const qsizetype start = offsets->at(index);
             const qsizetype end = recordEnd(node, *offsets, index);
-            const uint16_t keyLength = be16(node, start);
-            qsizetype keyTotal = kUint16Size + keyLength;
-            if ((keyTotal % kHfsRecordAlignmentBytes) != 0) {
-                ++keyTotal;
+            const uint16_t key_length = be16(node, start);
+            qsizetype key_total = kUint16Size + key_length;
+            if ((key_total % kHfsRecordAlignmentBytes) != 0) {
+                ++key_total;
             }
-            if (end <= start || !hasBytes(node, start + keyTotal, kUint32Size)) {
+            if (end <= start || !hasBytes(node, start + key_total, kUint32Size)) {
                 blockers->append(QStringLiteral("Invalid HFS+ catalog index record"));
                 return std::nullopt;
             }
-            entries.append({node.mid(start, keyTotal), be32(node, start + keyTotal)});
+            entries.append({node.mid(start, key_total), be32(node, start + key_total)});
         }
         return entries;
     }
@@ -4528,8 +4542,8 @@ private:
                                                QStringList* blockers) const {
         // Node-map bit capacity now includes any continuation map nodes loaded off the header
         // (arbitrary-width trees). A node count exceeding even that is a genuine inconsistency.
-        const uint64_t mapCapacityBits = headerMapCapacityBits(model.header);
-        if (static_cast<uint64_t>(m_catalog.total_nodes) > mapCapacityBits) {
+        const uint64_t map_capacity_bits = headerMapCapacityBits(model.header);
+        if (static_cast<uint64_t>(m_catalog.total_nodes) > map_capacity_bits) {
             blockers->append(QStringLiteral(
                 "HFS+ catalog B-tree node map is larger than the header and map-node bitmaps"));
             return false;
@@ -4545,16 +4559,16 @@ private:
 
     [[nodiscard]] std::optional<QVector<QPair<QByteArray, uint32_t>>>
     readCatalogIndexEntriesChecked(uint32_t nodeNumber,
-                                   uint8_t expectedHeight,
+                                   uint8_t expected_height,
                                    const HfsCatalogTreeModel& model,
                                    QStringList* blockers) {
-        const auto indexNode = readCatalogNode(nodeNumber);
-        if (!indexNode.has_value()) {
+        const auto index_node = readCatalogNode(nodeNumber);
+        if (!index_node.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        if (static_cast<int8_t>(indexNode->at(kBTreeKindOffset)) != kBTreeIndexNode ||
-            static_cast<uint8_t>(indexNode->at(kBTreeHeightOffset)) != expectedHeight) {
+        if (static_cast<int8_t>(index_node->at(kBTreeKindOffset)) != kBTreeIndexNode ||
+            static_cast<uint8_t>(index_node->at(kBTreeHeightOffset)) != expected_height) {
             blockers->append(QStringLiteral("Invalid HFS+ catalog index node"));
             return std::nullopt;
         }
@@ -4563,7 +4577,7 @@ private:
                 "HFS+ catalog B-tree node map is inconsistent with allocated nodes"));
             return std::nullopt;
         }
-        auto entries = parseCatalogIndexEntries(*indexNode, blockers);
+        auto entries = parseCatalogIndexEntries(*index_node, blockers);
         if (entries.has_value() && entries->isEmpty()) {
             blockers->append(QStringLiteral("Invalid HFS+ catalog index node"));
             return std::nullopt;
@@ -4572,11 +4586,11 @@ private:
     }
 
     [[nodiscard]] bool loadCatalogModelIndexLevel(uint32_t nodeNumber,
-                                                  uint8_t expectedHeight,
+                                                  uint8_t expected_height,
                                                   HfsCatalogTreeModel* model,
                                                   QStringList* blockers) {
         const auto entries =
-            readCatalogIndexEntriesChecked(nodeNumber, expectedHeight, *model, blockers);
+            readCatalogIndexEntriesChecked(nodeNumber, expected_height, *model, blockers);
         if (!entries.has_value()) {
             return false;
         }
@@ -4588,11 +4602,11 @@ private:
                         .arg(kHfsMaxMutationLeaves));
                 return false;
             }
-            const bool childOk =
-                expectedHeight == kHfsRootIndexNodeHeight
-                    ? loadCatalogModelLeaf(entry.second, model, blockers)
-                    : loadCatalogModelIndexLevel(entry.second, expectedHeight - 1, model, blockers);
-            if (!childOk) {
+            const bool child_ok = expected_height == kHfsRootIndexNodeHeight
+                                      ? loadCatalogModelLeaf(entry.second, model, blockers)
+                                      : loadCatalogModelIndexLevel(
+                                            entry.second, expected_height - 1, model, blockers);
+            if (!child_ok) {
                 return false;
             }
         }
@@ -4693,7 +4707,7 @@ private:
 
     [[nodiscard]] bool removeCatalogModelKey(HfsCatalogTreeModel* model,
                                              const HfsCatalogKeyRemoval& removal,
-                                             int* removedCount,
+                                             int* removed_count,
                                              QStringList* warnings,
                                              QStringList* blockers) const {
         const int leafIndex =
@@ -4707,10 +4721,11 @@ private:
             return true;
         }
         auto& leaf = (*model).leaves[leafIndex];
-        const int recordIndex = findRawCatalogRecord(leaf.records, removal.parent_id, removal.name);
-        leaf.records.removeAt(recordIndex);
+        const int record_index =
+            findRawCatalogRecord(leaf.records, removal.parent_id, removal.name);
+        leaf.records.removeAt(record_index);
         leaf.dirty = true;
-        ++(*removedCount);
+        ++(*removed_count);
         return true;
     }
 
@@ -4721,10 +4736,10 @@ private:
             for (const auto& record : leaf.records) {
                 if (record.record_type == kHfsCatalogFolderRecord &&
                     record.catalog_id == update.folder_id) {
-                    QStringList localWarnings;
+                    QStringList local_warnings;
                     updateParentFolderValence(
-                        &leaf.records, update.folder_id, update.delta, &localWarnings);
-                    warnings->append(localWarnings);
+                        &leaf.records, update.folder_id, update.delta, &local_warnings);
+                    warnings->append(local_warnings);
                     leaf.dirty = true;
                     return;
                 }
@@ -4736,14 +4751,14 @@ private:
 
     static void applyCatalogModelTokenRemovals(HfsCatalogTreeModel* model,
                                                const QSet<QString>& removalTokens,
-                                               int* removedCount) {
+                                               int* removed_count) {
         for (auto& leaf : model->leaves) {
             for (int index = leaf.records.size() - 1; index >= 0; --index) {
                 const auto& record = leaf.records.at(index);
                 if (removalTokens.contains(catalogKeyToken(record.parent_id, record.name))) {
                     leaf.records.removeAt(index);
                     leaf.dirty = true;
-                    ++(*removedCount);
+                    ++(*removed_count);
                 }
             }
         }
@@ -4789,13 +4804,13 @@ private:
 
     [[nodiscard]] bool applyCatalogEditToModel(HfsCatalogTreeModel* model,
                                                const HfsCatalogTreeEdit& edit,
-                                               int* removedCount,
+                                               int* removed_count,
                                                QStringList* warnings,
                                                QStringList* blockers) const {
         for (const auto& removal : edit.removals) {
             if (!removeCatalogModelKey(model,
                                        {removal.first, removal.second, true},
-                                       removedCount,
+                                       removed_count,
                                        warnings,
                                        blockers)) {
                 return false;
@@ -4804,13 +4819,13 @@ private:
         for (const auto& removal : edit.optional_removals) {
             if (!removeCatalogModelKey(model,
                                        {removal.first, removal.second, false},
-                                       removedCount,
+                                       removed_count,
                                        warnings,
                                        blockers)) {
                 return false;
             }
         }
-        applyCatalogModelTokenRemovals(model, edit.removal_tokens, removedCount);
+        applyCatalogModelTokenRemovals(model, edit.removal_tokens, removed_count);
         if (!applyCatalogModelReplacements(model, edit.replacements, blockers)) {
             return false;
         }
@@ -4879,9 +4894,9 @@ private:
             const auto& right = model->leaves.at(index + 1);
             QVector<HfsRawCatalogRecord> combined = left.records;
             combined.append(right.records);
-            const bool eitherUnderfull = catalogLeafUnderfull(left.records) ||
-                                         catalogLeafUnderfull(right.records);
-            if (!eitherUnderfull || !catalogLeafRecordsFit(combined)) {
+            const bool either_underfull = catalogLeafUnderfull(left.records) ||
+                                          catalogLeafUnderfull(right.records);
+            if (!either_underfull || !catalogLeafRecordsFit(combined)) {
                 ++index;
                 continue;
             }
@@ -4907,24 +4922,24 @@ private:
                     "HFS+ catalog B-tree split requires big keys and variable-length index keys"));
                 return false;
             }
-            const auto newLeft = allocateCatalogModelNode(model, blockers);
-            if (!newLeft.has_value()) {
+            const auto new_left = allocateCatalogModelNode(model, blockers);
+            if (!new_left.has_value()) {
                 return false;
             }
             freeCatalogModelNode(model, leaf.node_number);
-            leaf.node_number = *newLeft;
+            leaf.node_number = *new_left;
             leaf.is_new = true;
         }
         const auto splitIndex = catalogRootLeafSplitIndex(leaf.records, blockers);
         if (!splitIndex.has_value()) {
             return false;
         }
-        const auto rightNode = allocateCatalogModelNode(model, blockers);
-        if (!rightNode.has_value()) {
+        const auto right_node = allocateCatalogModelNode(model, blockers);
+        if (!right_node.has_value()) {
             return false;
         }
         HfsCatalogWorkingLeaf right;
-        right.node_number = *rightNode;
+        right.node_number = *right_node;
         right.records = leaf.records.mid(*splitIndex);
         right.dirty = true;
         right.is_new = true;
@@ -5012,15 +5027,15 @@ private:
         while (cursor < entries.size()) {
             // Reserve the descriptor plus one trailing free-space offset slot;
             // each entry costs its key, a child pointer, and an offset slot.
-            qsizetype usedBytes = kBTreeNodeDescriptorBytes + kUint16Size;
+            qsizetype used_bytes = kBTreeNodeDescriptorBytes + kUint16Size;
             int count = 0;
             while (cursor + count < entries.size()) {
                 const auto& entry = entries.at(cursor + count);
-                const qsizetype entryBytes = entry.first.size() + kUint32Size + kUint16Size;
-                if (count > 0 && usedBytes + entryBytes > m_catalog.node_size) {
+                const qsizetype entry_bytes = entry.first.size() + kUint32Size + kUint16Size;
+                if (count > 0 && used_bytes + entry_bytes > m_catalog.node_size) {
                     break;
                 }
-                usedBytes += entryBytes;
+                used_bytes += entry_bytes;
                 ++count;
             }
             const QVector<QPair<QByteArray, uint32_t>> group = entries.mid(cursor, count);
@@ -5091,29 +5106,29 @@ private:
     void composeCatalogTreeHeader(const HfsCatalogTreeModel& model,
                                   const HfsCatalogTreeShape& shape,
                                   HfsCatalogTreeMutation* mutation) {
-        const uint32_t newLeafRecords =
+        const uint32_t new_leaf_records =
             mutation->leaf_record_delta < 0
                 ? m_catalog.leaf_records -
                       std::min<uint32_t>(m_catalog.leaf_records,
                                          static_cast<uint32_t>(-mutation->leaf_record_delta))
                 : m_catalog.leaf_records + static_cast<uint32_t>(mutation->leaf_record_delta);
         HfsBTreeHeaderNodeContext updatedHeader = model.header;
-        const qsizetype headerRecord = kBTreeHeaderRecordOffset;
+        const qsizetype header_record = kBTreeHeaderRecordOffset;
         writeBe16(&updatedHeader.node,
-                  headerRecord + kBTreeHeaderTreeDepthOffset,
+                  header_record + kBTreeHeaderTreeDepthOffset,
                   shape.tree_depth);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderRootNodeOffset, shape.root_node);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderRootNodeOffset, shape.root_node);
         writeBe32(&updatedHeader.node,
-                  headerRecord + kBTreeHeaderLeafRecordsOffset,
-                  newLeafRecords);
+                  header_record + kBTreeHeaderLeafRecordsOffset,
+                  new_leaf_records);
         writeBe32(&updatedHeader.node,
-                  headerRecord + kBTreeHeaderFirstLeafNodeOffset,
+                  header_record + kBTreeHeaderFirstLeafNodeOffset,
                   model.leaves.first().node_number);
         writeBe32(&updatedHeader.node,
-                  headerRecord + kBTreeHeaderLastLeafNodeOffset,
+                  header_record + kBTreeHeaderLastLeafNodeOffset,
                   model.leaves.last().node_number);
         writeBe32(&updatedHeader.node,
-                  headerRecord + kBTreeHeaderFreeNodesOffset,
+                  header_record + kBTreeHeaderFreeNodesOffset,
                   static_cast<uint32_t>(model.working_free_nodes));
         mutation->header_node = updatedHeader.node;
         appendDirtyMapNodeWrites(model.header, [&](uint32_t nodeNumber, const QByteArray& bytes) {
@@ -5123,7 +5138,7 @@ private:
         mutation->updated_header = m_catalog;
         mutation->updated_header.tree_depth = shape.tree_depth;
         mutation->updated_header.root_node = shape.root_node;
-        mutation->updated_header.leaf_records = newLeafRecords;
+        mutation->updated_header.leaf_records = new_leaf_records;
         mutation->updated_header.first_leaf_node = model.leaves.first().node_number;
         mutation->updated_header.last_leaf_node = model.leaves.last().node_number;
         mutation->updated_header.free_nodes = static_cast<uint32_t>(model.working_free_nodes);
@@ -5132,11 +5147,11 @@ private:
     [[nodiscard]] std::optional<HfsCatalogTreeMutation> emitCatalogTreeMutation(
         HfsCatalogTreeModel* model,
         const HfsCatalogTreeEdit& edit,
-        int removedCount,
+        int removed_count,
         QStringList* blockers) {
         HfsCatalogTreeMutation mutation;
-        mutation.removed_records = removedCount;
-        mutation.leaf_record_delta = static_cast<int>(edit.insertions.size()) - removedCount;
+        mutation.removed_records = removed_count;
+        mutation.leaf_record_delta = static_cast<int>(edit.insertions.size()) - removed_count;
 
         // Index levels are rebuilt from scratch on every mutation: the old
         // index nodes stay intact until the header-node commit write switches
@@ -5149,23 +5164,23 @@ private:
         }
         HfsCatalogTreeShape shape{model->leaves.first().node_number, 1};
         if (model->leaves.size() > 1) {
-            const auto indexShape = emitCatalogIndexLevels(model, &mutation, blockers);
-            if (!indexShape.has_value()) {
+            const auto index_shape = emitCatalogIndexLevels(model, &mutation, blockers);
+            if (!index_shape.has_value()) {
                 return std::nullopt;
             }
-            shape = *indexShape;
+            shape = *index_shape;
         }
-        for (uint32_t freed : model->freed_nodes) {
+        for (const uint32_t freed : model->freed_nodes) {
             mutation.post_commit_writes.append(
                 HfsBTreeNodeWrite{freed, QByteArray(m_catalog.node_size, '\0')});
         }
         composeCatalogTreeHeader(*model, shape, &mutation);
 
-        const int readBackLeaf =
+        const int read_back_leaf =
             edit.read_back_name.isEmpty() && edit.read_back_parent_id == 0
                 ? 0
                 : catalogModelLeafForKey(*model, edit.read_back_parent_id, edit.read_back_name);
-        mutation.insert_node_number = model->leaves.at(readBackLeaf).node_number;
+        mutation.insert_node_number = model->leaves.at(read_back_leaf).node_number;
         return mutation;
     }
 
@@ -5187,26 +5202,26 @@ private:
         const HfsCatalogTreeEdit& edit,
         QStringList* blockers,
         QStringList* warnings) {
-        const uint32_t beforeNode =
+        const uint32_t before_node =
             model->leaves.at(catalogModelReadBackLeaf(*model, edit)).node_number;
         QByteArray beforeBytes;
-        const auto beforeRead = readCatalogNode(beforeNode);
-        if (beforeRead.has_value()) {
-            beforeBytes = *beforeRead;
+        const auto before_read = readCatalogNode(before_node);
+        if (before_read.has_value()) {
+            beforeBytes = *before_read;
         }
-        int removedCount = 0;
-        if (!applyCatalogEditToModel(model, edit, &removedCount, warnings, blockers)) {
+        int removed_count = 0;
+        if (!applyCatalogEditToModel(model, edit, &removed_count, warnings, blockers)) {
             return std::nullopt;
         }
         if (!rebalanceCatalogModel(model, blockers)) {
             return std::nullopt;
         }
-        auto mutation = emitCatalogTreeMutation(model, edit, removedCount, blockers);
+        auto mutation = emitCatalogTreeMutation(model, edit, removed_count, blockers);
         if (!mutation.has_value()) {
             return std::nullopt;
         }
         mutation->before_leaf_bytes = beforeBytes;
-        mutation->before_leaf_node = beforeNode;
+        mutation->before_leaf_node = before_node;
         if (m_catalog.tree_depth == 1 &&
             mutation->updated_header.tree_depth == kHfsRootLeafSplitTreeDepth) {
             warnings->append(QStringLiteral(
@@ -5243,12 +5258,12 @@ private:
     [[nodiscard]] bool writeSpecialFileForkToVolumeHeader(qsizetype forkOffset,
                                                           const HfsForkData& fork,
                                                           QStringList* blockers) {
-        uint64_t headerOffset = 0;
-        if (!checkedAdd(m_volume.volume_offset, kHfsVolumeHeaderOffset, &headerOffset)) {
+        uint64_t header_offset = 0;
+        if (!checkedAdd(m_volume.volume_offset, kHfsVolumeHeaderOffset, &header_offset)) {
             blockers->append(QStringLiteral("HFS+ volume header offset overflow"));
             return false;
         }
-        const auto descriptor = readAt(headerOffset + static_cast<uint64_t>(forkOffset),
+        const auto descriptor = readAt(header_offset + static_cast<uint64_t>(forkOffset),
                                        kHfsForkDataBytes);
         if (!descriptor.has_value() || descriptor->size() != kHfsForkDataBytes) {
             blockers->append(QStringLiteral("HFS+ special-file fork descriptor read failed"));
@@ -5261,9 +5276,10 @@ private:
         bytes.replace(kHfsForkExtentsOffset,
                       kHfsExtentsRecordBytes,
                       hfsForkExtentBytes(fork.extents));
-        if (!writeAt(headerOffset + static_cast<uint64_t>(forkOffset),
-                     bytes.constData(),
-                     bytes.size())) {
+        if (!writeTopLevelAt(header_offset + static_cast<uint64_t>(forkOffset),
+                             bytes,
+                             HfsTopLevelHeader::VolumeHeader,
+                             blockers)) {
             blockers->append(QStringLiteral("HFS+ special-file fork descriptor write failed"));
             return false;
         }
@@ -5324,8 +5340,8 @@ private:
         }
         // Includes any existing continuation map nodes so growth of a tree that already spans
         // map nodes is permitted up to their combined bitmap size.
-        auto headerCtx = loadSpecialTreeHeaderWithMapChain(tree, nodeSize, blockers);
-        if (!headerCtx.has_value()) {
+        auto header_ctx = loadSpecialTreeHeaderWithMapChain(tree, nodeSize, blockers);
+        if (!header_ctx.has_value()) {
             return std::nullopt;
         }
         const uint64_t oldForkBytes = static_cast<uint64_t>(tree.fork->total_blocks) * blockSize;
@@ -5337,8 +5353,8 @@ private:
         }
         const uint64_t newForkBytes = oldForkBytes + static_cast<uint64_t>(addBlocks) * blockSize;
         const uint32_t newTotalNodes = static_cast<uint32_t>(newForkBytes / nodeSize);
-        const uint64_t mapCapacityBits = headerMapCapacityBits(*headerCtx);
-        if (static_cast<uint64_t>(newTotalNodes) > mapCapacityBits) {
+        const uint64_t map_capacity_bits = headerMapCapacityBits(*header_ctx);
+        if (static_cast<uint64_t>(newTotalNodes) > map_capacity_bits) {
             blockers->append(QStringLiteral("HFS+ %1 node-pool growth past the header and map-node "
                                             "bitmap capacity is not supported")
                                  .arg(tree.label));
@@ -5377,7 +5393,7 @@ private:
                                     .total_blocks = tree.fork->total_blocks + addBlocks,
                                     .extents = combined},
             .allocation_bytes = *allocationBytes,
-            .header_node = headerCtx->node,
+            .header_node = header_ctx->node,
             .add_blocks = addBlocks,
             .new_total_nodes = newTotalNodes,
             .new_nodes = newTotalNodes - tree.header->total_nodes,
@@ -5493,16 +5509,16 @@ private:
     // doubles each retry until the prepare fits or the volume cannot grow further.
     // prepareOnce(blockers, warnings) -> optional<Plan>.
     template <typename PrepareOnce>
-    [[nodiscard]] auto withCatalogNodePoolGrowth(PrepareOnce prepareOnce,
+    [[nodiscard]] auto withCatalogNodePoolGrowth(PrepareOnce prepare_once,
                                                  QStringList* blockers,
                                                  QStringList* warnings)
-        -> decltype(prepareOnce(blockers, warnings)) {
-        const QStringList savedBlockers = m_blockers;
+        -> decltype(prepare_once(blockers, warnings)) {
+        const QStringList saved_blockers = m_blockers;
         QStringList attempt;
-        QStringList attemptWarnings;
-        auto plan = prepareOnce(&attempt, &attemptWarnings);
+        QStringList attempt_warnings;
+        auto plan = prepare_once(&attempt, &attempt_warnings);
         if (plan.has_value()) {
-            warnings->append(attemptWarnings);
+            warnings->append(attempt_warnings);
             return plan;
         }
         if (!blockersIndicateNodeExhaustion(attempt)) {
@@ -5512,16 +5528,16 @@ private:
         uint32_t target = m_catalog.free_nodes + static_cast<uint32_t>(m_catalog.tree_depth) +
                           kHfsNodePoolGrowthReserve;
         while (true) {
-            m_blockers = savedBlockers;
+            m_blockers = saved_blockers;
             if (!ensureCatalogFreeNodes(target, blockers)) {
                 return std::nullopt;
             }
-            m_blockers = savedBlockers;
+            m_blockers = saved_blockers;
             QStringList retry;
-            QStringList retryWarnings;
-            plan = prepareOnce(&retry, &retryWarnings);
+            QStringList retry_warnings;
+            plan = prepare_once(&retry, &retry_warnings);
             if (plan.has_value()) {
-                warnings->append(retryWarnings);
+                warnings->append(retry_warnings);
                 return plan;
             }
             if (!blockersIndicateNodeExhaustion(retry) || target > kHfsMaxNodePoolGrowthTarget) {
@@ -5544,8 +5560,8 @@ private:
     [[nodiscard]] std::optional<HfsCatalogTreeMutation> prepareCatalogTreeMutation(
         const HfsCatalogTreeEdit& edit, QStringList* blockers, QStringList* warnings) {
         return withCatalogNodePoolGrowth(
-            [&](QStringList* attemptBlockers, QStringList* attemptWarnings) {
-                return prepareCatalogTreeMutationOnce(edit, attemptBlockers, attemptWarnings);
+            [&](QStringList* attempt_blockers, QStringList* attempt_warnings) {
+                return prepareCatalogTreeMutationOnce(edit, attempt_blockers, attempt_warnings);
             },
             blockers,
             warnings);
@@ -5556,69 +5572,70 @@ private:
         const HfsCatalogCounterUpdate& update,
         QStringList* blockers) {
         int chunks = 0;
-        for (const auto& nodeWrite : mutation.orphan_writes) {
-            const auto nodeChunks = writeCatalogLeafNode(nodeWrite.node_number, nodeWrite.bytes);
-            if (!nodeChunks.has_value()) {
+        for (const auto& node_write : mutation.orphan_writes) {
+            const auto node_chunks = writeCatalogLeafNode(node_write.node_number, node_write.bytes);
+            if (!node_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *nodeChunks;
+            chunks += *node_chunks;
         }
-        for (const auto& nodeWrite : mutation.commit_writes) {
-            const auto nodeChunks = writeCatalogLeafNode(nodeWrite.node_number, nodeWrite.bytes);
-            if (!nodeChunks.has_value()) {
+        for (const auto& node_write : mutation.commit_writes) {
+            const auto node_chunks = writeCatalogLeafNode(node_write.node_number, node_write.bytes);
+            if (!node_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *nodeChunks;
+            chunks += *node_chunks;
         }
-        const auto headerChunks = writeCatalogLeafNode(0, mutation.header_node);
-        if (!headerChunks.has_value()) {
+        const auto header_chunks = writeCatalogLeafNode(0, mutation.header_node);
+        if (!header_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        chunks += *headerChunks;
+        chunks += *header_chunks;
         m_catalog = mutation.updated_header;
-        for (const auto& nodeWrite : mutation.post_commit_writes) {
-            const auto eraseChunks = writeCatalogLeafNode(nodeWrite.node_number, nodeWrite.bytes);
-            if (!eraseChunks.has_value()) {
+        for (const auto& node_write : mutation.post_commit_writes) {
+            const auto erase_chunks = writeCatalogLeafNode(node_write.node_number,
+                                                           node_write.bytes);
+            if (!erase_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *eraseChunks;
+            chunks += *erase_chunks;
         }
-        const auto counterChunks = applyCatalogVolumeCounters(update, blockers);
-        if (!counterChunks.has_value()) {
+        const auto counter_chunks = applyCatalogVolumeCounters(update, blockers);
+        if (!counter_chunks.has_value()) {
             return std::nullopt;
         }
-        return chunks + *counterChunks;
+        return chunks + *counter_chunks;
     }
 
     [[nodiscard]] std::optional<int> applyCatalogVolumeCounters(
         const HfsCatalogCounterUpdate& update, QStringList* blockers) {
         int chunks = 0;
-        const auto fileCountChunks = writeVolumeHeaderCounter(
+        const auto file_count_chunks = writeVolumeHeaderCounter(
             kHfsFileCountOffset, m_volume.file_count, update.file_count_delta, blockers);
-        if (!fileCountChunks.has_value()) {
+        if (!file_count_chunks.has_value()) {
             return std::nullopt;
         }
-        chunks += *fileCountChunks;
+        chunks += *file_count_chunks;
         if (update.folder_count_delta != 0) {
-            const auto folderCountChunks = writeVolumeHeaderCounter(
+            const auto folder_count_chunks = writeVolumeHeaderCounter(
                 kHfsFolderCountOffset, m_volume.folder_count, update.folder_count_delta, blockers);
-            if (!folderCountChunks.has_value()) {
+            if (!folder_count_chunks.has_value()) {
                 return std::nullopt;
             }
-            chunks += *folderCountChunks;
+            chunks += *folder_count_chunks;
         }
         if (update.next_catalog_id != m_volume.next_catalog_id) {
-            const auto nextIdChunks = writeVolumeHeaderU32(kHfsNextCatalogIdOffset,
-                                                           update.next_catalog_id);
-            if (!nextIdChunks.has_value()) {
+            const auto next_id_chunks = writeVolumeHeaderU32(kHfsNextCatalogIdOffset,
+                                                             update.next_catalog_id);
+            if (!next_id_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *nextIdChunks;
+            chunks += *next_id_chunks;
         }
         return chunks;
     }
@@ -5665,12 +5682,12 @@ private:
     }
 
     [[nodiscard]] std::optional<QByteArray> buildExtentsLeafNodeBytes(
-        uint32_t forwardLink,
-        uint32_t backwardLink,
+        uint32_t forward_link,
+        uint32_t backward_link,
         const QVector<HfsOverflowExtentRecord>& records) const {
         QByteArray node(m_extents.node_size, '\0');
-        writeBe32(&node, kBTreeNodeForwardLinkOffset, forwardLink);
-        writeBe32(&node, kBTreeNodeBackwardLinkOffset, backwardLink);
+        writeBe32(&node, kBTreeNodeForwardLinkOffset, forward_link);
+        writeBe32(&node, kBTreeNodeBackwardLinkOffset, backward_link);
         node[kBTreeKindOffset] = static_cast<char>(kBTreeLeafNode);
         node[kBTreeHeightOffset] = static_cast<char>(kHfsLeafNodeHeight);
         writeBe16(&node, kBTreeNumRecordsOffset, static_cast<uint16_t>(records.size()));
@@ -5726,8 +5743,8 @@ private:
             blockers->append(QStringLiteral("Invalid HFS+ extents overflow leaf node"));
             return false;
         }
-        const uint16_t numRecords = be16(*node, kBTreeNumRecordsOffset);
-        const auto offsets = recordOffsets(*node, numRecords);
+        const uint16_t num_records = be16(*node, kBTreeNumRecordsOffset);
+        const auto offsets = recordOffsets(*node, num_records);
         if (!offsets.has_value()) {
             blockers->append(m_blockers);
             return false;
@@ -5759,8 +5776,8 @@ private:
         return true;
     }
 
-    [[nodiscard]] bool loadExtentsModelChild(uint32_t childNode,
-                                             uint8_t parentHeight,
+    [[nodiscard]] bool loadExtentsModelChild(uint32_t child_node,
+                                             uint8_t parent_height,
                                              HfsExtentsTreeModel* model,
                                              QStringList* blockers) {
         if (model->leaves.size() > kHfsMaxMutationLeaves) {
@@ -5769,22 +5786,22 @@ private:
                     .arg(kHfsMaxMutationLeaves));
             return false;
         }
-        return parentHeight == kHfsRootIndexNodeHeight
-                   ? loadExtentsModelLeaf(childNode, model, blockers)
-                   : loadExtentsModelIndexLevel(childNode, parentHeight - 1, model, blockers);
+        return parent_height == kHfsRootIndexNodeHeight
+                   ? loadExtentsModelLeaf(child_node, model, blockers)
+                   : loadExtentsModelIndexLevel(child_node, parent_height - 1, model, blockers);
     }
 
     [[nodiscard]] bool loadExtentsModelIndexLevel(uint32_t nodeNumber,
-                                                  uint8_t expectedHeight,
+                                                  uint8_t expected_height,
                                                   HfsExtentsTreeModel* model,
                                                   QStringList* blockers) {
-        const auto indexNode = readExtentsNode(nodeNumber);
-        if (!indexNode.has_value()) {
+        const auto index_node = readExtentsNode(nodeNumber);
+        if (!index_node.has_value()) {
             blockers->append(m_blockers);
             return false;
         }
-        if (static_cast<int8_t>(indexNode->at(kBTreeKindOffset)) != kBTreeIndexNode ||
-            static_cast<uint8_t>(indexNode->at(kBTreeHeightOffset)) != expectedHeight) {
+        if (static_cast<int8_t>(index_node->at(kBTreeKindOffset)) != kBTreeIndexNode ||
+            static_cast<uint8_t>(index_node->at(kBTreeHeightOffset)) != expected_height) {
             blockers->append(QStringLiteral("Invalid HFS+ extents overflow index node"));
             return false;
         }
@@ -5793,7 +5810,7 @@ private:
                 "HFS+ extents overflow B-tree node map is inconsistent with allocated nodes"));
             return false;
         }
-        const auto entries = parseCatalogIndexEntries(*indexNode, blockers);
+        const auto entries = parseCatalogIndexEntries(*index_node, blockers);
         if (!entries.has_value() || entries->isEmpty()) {
             if (entries.has_value()) {
                 blockers->append(QStringLiteral("Invalid HFS+ extents overflow index node"));
@@ -5802,7 +5819,7 @@ private:
         }
         model->old_index_nodes.append(nodeNumber);
         for (const auto& entry : *entries) {
-            if (!loadExtentsModelChild(entry.second, expectedHeight, model, blockers)) {
+            if (!loadExtentsModelChild(entry.second, expected_height, model, blockers)) {
                 return false;
             }
         }
@@ -5811,8 +5828,8 @@ private:
 
     [[nodiscard]] bool validateExtentsModelMap(const HfsExtentsTreeModel& model,
                                                QStringList* blockers) const {
-        const uint64_t mapCapacityBits = headerMapCapacityBits(model.header);
-        if (static_cast<uint64_t>(m_extents.total_nodes) > mapCapacityBits) {
+        const uint64_t map_capacity_bits = headerMapCapacityBits(model.header);
+        if (static_cast<uint64_t>(m_extents.total_nodes) > map_capacity_bits) {
             blockers->append(QStringLiteral(
                 "HFS+ extents overflow B-tree node map is larger than the header and map-node "
                 "bitmaps"));
@@ -5855,9 +5872,9 @@ private:
         // (leaf_records>0) as empty -- the mutation then materialized a fresh tree and orphaned
         // every existing overflow-extent record. Only a fully-empty header is empty; any
         // disagreement fails closed.
-        const bool allEmpty = m_extents.tree_depth == 0 && m_extents.leaf_records == 0 &&
-                              m_extents.first_leaf_node == 0;
-        if (allEmpty) {
+        const bool all_empty = m_extents.tree_depth == 0 && m_extents.leaf_records == 0 &&
+                               m_extents.first_leaf_node == 0;
+        if (all_empty) {
             return true;
         }
         if (m_extents.tree_depth == 0 || m_extents.leaf_records == 0 ||
@@ -5971,8 +5988,8 @@ private:
     }
 
     static void removeExtentsModelForks(HfsExtentsTreeModel* model,
-                                        const QVector<QPair<uint32_t, uint8_t>>& removeForks) {
-        for (const auto& removal : removeForks) {
+                                        const QVector<QPair<uint32_t, uint8_t>>& remove_forks) {
+        for (const auto& removal : remove_forks) {
             for (auto& leaf : model->leaves) {
                 leaf.records.erase(
                     std::remove_if(leaf.records.begin(),
@@ -6021,11 +6038,12 @@ private:
         return true;
     }
 
-    [[nodiscard]] bool applyExtentsEditToModel(HfsExtentsTreeModel* model,
-                                               const QVector<QPair<uint32_t, uint8_t>>& removeForks,
-                                               const QVector<HfsOverflowExtentRecord>& insertions,
-                                               QStringList* blockers) const {
-        removeExtentsModelForks(model, removeForks);
+    [[nodiscard]] bool applyExtentsEditToModel(
+        HfsExtentsTreeModel* model,
+        const QVector<QPair<uint32_t, uint8_t>>& remove_forks,
+        const QVector<HfsOverflowExtentRecord>& insertions,
+        QStringList* blockers) const {
+        removeExtentsModelForks(model, remove_forks);
         for (const auto& insertion : insertions) {
             if (!applyExtentsModelInsertion(model, insertion, blockers)) {
                 return false;
@@ -6053,24 +6071,24 @@ private:
             // Splitting the depth-1 root leaf: relocate the surviving half to a
             // fresh node so the old root leaf stays intact until the header-node
             // commit write switches the tree to the new root index node.
-            const auto newLeft = allocateExtentsModelNode(model, blockers);
-            if (!newLeft.has_value()) {
+            const auto new_left = allocateExtentsModelNode(model, blockers);
+            if (!new_left.has_value()) {
                 return false;
             }
             freeExtentsModelNode(model, leaf.node_number);
-            leaf.node_number = *newLeft;
+            leaf.node_number = *new_left;
             leaf.is_new = true;
         }
         const auto splitIndex = extentsRootLeafSplitIndex(leaf.records, blockers);
         if (!splitIndex.has_value()) {
             return false;
         }
-        const auto rightNode = allocateExtentsModelNode(model, blockers);
-        if (!rightNode.has_value()) {
+        const auto right_node = allocateExtentsModelNode(model, blockers);
+        if (!right_node.has_value()) {
             return false;
         }
         HfsExtentsWorkingLeaf right;
-        right.node_number = *rightNode;
+        right.node_number = *right_node;
         right.records = leaf.records.mid(*splitIndex);
         right.is_new = true;
         (*model).leaves[leafIndex].records = (*model).leaves[leafIndex].records.mid(0, *splitIndex);
@@ -6087,9 +6105,9 @@ private:
             const auto& right = model->leaves.at(index + 1);
             QVector<HfsOverflowExtentRecord> combined = left.records;
             combined.append(right.records);
-            const bool eitherUnderfull = extentsLeafUnderfull(left.records) ||
-                                         extentsLeafUnderfull(right.records);
-            if (!eitherUnderfull || !extentsLeafRecordsFit(combined)) {
+            const bool either_underfull = extentsLeafUnderfull(left.records) ||
+                                          extentsLeafUnderfull(right.records);
+            if (!either_underfull || !extentsLeafRecordsFit(combined)) {
                 ++index;
                 continue;
             }
@@ -6158,15 +6176,15 @@ private:
         QVector<HfsBTreeNodeWrite> levelWrites;
         int cursor = 0;
         while (cursor < entries.size()) {
-            qsizetype usedBytes = kBTreeNodeDescriptorBytes + kUint16Size;
+            qsizetype used_bytes = kBTreeNodeDescriptorBytes + kUint16Size;
             int count = 0;
             while (cursor + count < entries.size()) {
                 const auto& entry = entries.at(cursor + count);
-                const qsizetype entryBytes = entry.first.size() + kUint32Size + kUint16Size;
-                if (count > 0 && usedBytes + entryBytes > m_extents.node_size) {
+                const qsizetype entry_bytes = entry.first.size() + kUint32Size + kUint16Size;
+                if (count > 0 && used_bytes + entry_bytes > m_extents.node_size) {
                     break;
                 }
-                usedBytes += entryBytes;
+                used_bytes += entry_bytes;
                 ++count;
             }
             const QVector<QPair<QByteArray, uint32_t>> group = entries.mid(cursor, count);
@@ -6229,18 +6247,18 @@ private:
                                   HfsExtentsTreeMutation* mutation) const {
         const bool empty = model.leaves.isEmpty();
         HfsBTreeHeaderNodeContext updatedHeader = model.header;
-        const qsizetype headerRecord = kBTreeHeaderRecordOffset;
+        const qsizetype header_record = kBTreeHeaderRecordOffset;
         const uint16_t treeDepth = empty ? 0 : shape.tree_depth;
         const uint32_t rootNode = empty ? 0 : shape.root_node;
-        const uint32_t firstLeaf = empty ? 0 : model.leaves.first().node_number;
-        const uint32_t lastLeaf = empty ? 0 : model.leaves.last().node_number;
-        writeBe16(&updatedHeader.node, headerRecord + kBTreeHeaderTreeDepthOffset, treeDepth);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderRootNodeOffset, rootNode);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderLeafRecordsOffset, leafRecords);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderFirstLeafNodeOffset, firstLeaf);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderLastLeafNodeOffset, lastLeaf);
+        const uint32_t first_leaf = empty ? 0 : model.leaves.first().node_number;
+        const uint32_t last_leaf = empty ? 0 : model.leaves.last().node_number;
+        writeBe16(&updatedHeader.node, header_record + kBTreeHeaderTreeDepthOffset, treeDepth);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderRootNodeOffset, rootNode);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderLeafRecordsOffset, leafRecords);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderFirstLeafNodeOffset, first_leaf);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderLastLeafNodeOffset, last_leaf);
         writeBe32(&updatedHeader.node,
-                  headerRecord + kBTreeHeaderFreeNodesOffset,
+                  header_record + kBTreeHeaderFreeNodesOffset,
                   static_cast<uint32_t>(model.working_free_nodes));
         mutation->header_node = updatedHeader.node;
         appendDirtyMapNodeWrites(model.header, [&](uint32_t nodeNumber, const QByteArray& bytes) {
@@ -6250,8 +6268,8 @@ private:
         mutation->updated_header.tree_depth = treeDepth;
         mutation->updated_header.root_node = rootNode;
         mutation->updated_header.leaf_records = leafRecords;
-        mutation->updated_header.first_leaf_node = firstLeaf;
-        mutation->updated_header.last_leaf_node = lastLeaf;
+        mutation->updated_header.first_leaf_node = first_leaf;
+        mutation->updated_header.last_leaf_node = last_leaf;
         mutation->updated_header.free_nodes = static_cast<uint32_t>(model.working_free_nodes);
     }
 
@@ -6273,13 +6291,13 @@ private:
         HfsCatalogTreeShape shape{model->leaves.isEmpty() ? 0 : model->leaves.first().node_number,
                                   1};
         if (model->leaves.size() > 1) {
-            const auto indexShape = emitExtentsIndexLevels(model, &mutation, blockers);
-            if (!indexShape.has_value()) {
+            const auto index_shape = emitExtentsIndexLevels(model, &mutation, blockers);
+            if (!index_shape.has_value()) {
                 return std::nullopt;
             }
-            shape = *indexShape;
+            shape = *index_shape;
         }
-        for (uint32_t freed : model->freed_nodes) {
+        for (const uint32_t freed : model->freed_nodes) {
             mutation.post_commit_writes.append(
                 HfsBTreeNodeWrite{freed, QByteArray(m_extents.node_size, '\0')});
         }
@@ -6288,17 +6306,17 @@ private:
     }
 
     [[nodiscard]] std::optional<HfsExtentsTreeMutation> prepareExtentsTreeMutation(
-        const QVector<QPair<uint32_t, uint8_t>>& removeForks,
+        const QVector<QPair<uint32_t, uint8_t>>& remove_forks,
         const QVector<HfsOverflowExtentRecord>& insertions,
         QStringList* blockers) {
         const QStringList saved = m_blockers;
-        QStringList firstAttempt;
-        auto mutation = prepareExtentsTreeMutationOnce(removeForks, insertions, &firstAttempt);
+        QStringList first_attempt;
+        auto mutation = prepareExtentsTreeMutationOnce(remove_forks, insertions, &first_attempt);
         if (mutation.has_value()) {
             return mutation;
         }
-        if (!blockersIndicateNodeExhaustion(firstAttempt)) {
-            blockers->append(firstAttempt);
+        if (!blockersIndicateNodeExhaustion(first_attempt)) {
+            blockers->append(first_attempt);
             return std::nullopt;
         }
         m_blockers = saved;
@@ -6307,18 +6325,18 @@ private:
                                     blockers)) {
             return std::nullopt;
         }
-        return prepareExtentsTreeMutationOnce(removeForks, insertions, blockers);
+        return prepareExtentsTreeMutationOnce(remove_forks, insertions, blockers);
     }
 
     [[nodiscard]] std::optional<HfsExtentsTreeMutation> prepareExtentsTreeMutationOnce(
-        const QVector<QPair<uint32_t, uint8_t>>& removeForks,
+        const QVector<QPair<uint32_t, uint8_t>>& remove_forks,
         const QVector<HfsOverflowExtentRecord>& insertions,
         QStringList* blockers) {
         auto model = loadExtentsTreeForMutation(blockers);
         if (!model.has_value()) {
             return std::nullopt;
         }
-        if (!applyExtentsEditToModel(&*model, removeForks, insertions, blockers)) {
+        if (!applyExtentsEditToModel(&*model, remove_forks, insertions, blockers)) {
             return std::nullopt;
         }
         if (!rebalanceExtentsModel(&*model, blockers)) {
@@ -6340,24 +6358,24 @@ private:
     };
 
     // Mirrors Apple's CompareAttributeKeys: fileID, then attrName (binary Unicode).
-    [[nodiscard]] static int compareAttributeRawKeys(uint32_t leftId,
-                                                     const QString& leftName,
-                                                     uint32_t rightId,
-                                                     const QString& rightName) {
-        if (leftId != rightId) {
-            return leftId < rightId ? -1 : 1;
+    [[nodiscard]] static int compareAttributeRawKeys(uint32_t left_id,
+                                                     const QString& left_name,
+                                                     uint32_t right_id,
+                                                     const QString& right_name) {
+        if (left_id != right_id) {
+            return left_id < right_id ? -1 : 1;
         }
-        return compareCatalogNames(leftName, rightName, kHfsBinaryCompare);
+        return compareCatalogNames(left_name, right_name, kHfsBinaryCompare);
     }
 
     // Full record order: the attribute key, then startBlock (so a fork-data record
     // at startBlock 0 sorts before its overflow extents records).
     [[nodiscard]] static int compareAttributeRawRecords(const HfsAttributeRawRecord& left,
                                                         const HfsAttributeRawRecord& right) {
-        const int byKey =
+        const int by_key =
             compareAttributeRawKeys(left.file_id, left.name, right.file_id, right.name);
-        if (byKey != 0) {
-            return byKey;
+        if (by_key != 0) {
+            return by_key;
         }
         if (left.start_block != right.start_block) {
             return left.start_block < right.start_block ? -1 : 1;
@@ -6431,8 +6449,8 @@ private:
         return true;
     }
 
-    [[nodiscard]] bool loadAttributesModelChild(uint32_t childNode,
-                                                uint8_t parentHeight,
+    [[nodiscard]] bool loadAttributesModelChild(uint32_t child_node,
+                                                uint8_t parent_height,
                                                 HfsAttributesTreeModel* model,
                                                 QStringList* blockers) {
         if (model->leaves.size() > kHfsMaxMutationLeaves) {
@@ -6441,22 +6459,22 @@ private:
                     .arg(kHfsMaxMutationLeaves));
             return false;
         }
-        return parentHeight == kHfsRootIndexNodeHeight
-                   ? loadAttributesModelLeaf(childNode, model, blockers)
-                   : loadAttributesModelIndexLevel(childNode, parentHeight - 1, model, blockers);
+        return parent_height == kHfsRootIndexNodeHeight
+                   ? loadAttributesModelLeaf(child_node, model, blockers)
+                   : loadAttributesModelIndexLevel(child_node, parent_height - 1, model, blockers);
     }
 
     [[nodiscard]] bool loadAttributesModelIndexLevel(uint32_t nodeNumber,
-                                                     uint8_t expectedHeight,
+                                                     uint8_t expected_height,
                                                      HfsAttributesTreeModel* model,
                                                      QStringList* blockers) {
-        const auto indexNode = readAttributesNode(model->tree, nodeNumber);
-        if (!indexNode.has_value()) {
+        const auto index_node = readAttributesNode(model->tree, nodeNumber);
+        if (!index_node.has_value()) {
             blockers->append(m_blockers);
             return false;
         }
-        if (static_cast<int8_t>(indexNode->at(kBTreeKindOffset)) != kBTreeIndexNode ||
-            static_cast<uint8_t>(indexNode->at(kBTreeHeightOffset)) != expectedHeight) {
+        if (static_cast<int8_t>(index_node->at(kBTreeKindOffset)) != kBTreeIndexNode ||
+            static_cast<uint8_t>(index_node->at(kBTreeHeightOffset)) != expected_height) {
             blockers->append(QStringLiteral("Invalid HFS+ attributes index node"));
             return false;
         }
@@ -6465,7 +6483,7 @@ private:
                 "HFS+ attributes B-tree node map is inconsistent with allocated nodes"));
             return false;
         }
-        const auto entries = parseCatalogIndexEntries(*indexNode, blockers);
+        const auto entries = parseCatalogIndexEntries(*index_node, blockers);
         if (!entries.has_value() || entries->isEmpty()) {
             if (entries.has_value()) {
                 blockers->append(QStringLiteral("Invalid HFS+ attributes index node"));
@@ -6474,7 +6492,7 @@ private:
         }
         model->old_index_nodes.append(nodeNumber);
         for (const auto& entry : *entries) {
-            if (!loadAttributesModelChild(entry.second, expectedHeight, model, blockers)) {
+            if (!loadAttributesModelChild(entry.second, expected_height, model, blockers)) {
                 return false;
             }
         }
@@ -6515,9 +6533,9 @@ private:
         // empty via tree_depth==0 or leaf_records==0 while first_leaf_node heads a real chain would
         // let the mutation rebuild a fresh tree and orphan every existing xattr. Only a fully-empty
         // header is empty; any disagreement fails closed.
-        const bool allEmpty = tree.tree_depth == 0 && tree.leaf_records == 0 &&
-                              tree.first_leaf_node == 0;
-        if (allEmpty) {
+        const bool all_empty = tree.tree_depth == 0 && tree.leaf_records == 0 &&
+                               tree.first_leaf_node == 0;
+        if (all_empty) {
             return true;
         }
         if (tree.tree_depth == 0 || tree.leaf_records == 0 || tree.first_leaf_node == 0) {
@@ -6551,8 +6569,8 @@ private:
         model.tree = tree;
         model.header = *header;
         model.working_free_nodes = static_cast<int>(tree.free_nodes);
-        const uint64_t mapCapacityBits = headerMapCapacityBits(model.header);
-        if (static_cast<uint64_t>(tree.total_nodes) > mapCapacityBits) {
+        const uint64_t map_capacity_bits = headerMapCapacityBits(model.header);
+        if (static_cast<uint64_t>(tree.total_nodes) > map_capacity_bits) {
             blockers->append(QStringLiteral(
                 "HFS+ attributes B-tree node map is larger than the header and map-node bitmaps"));
             return std::nullopt;
@@ -6703,24 +6721,24 @@ private:
                                                        QStringList* blockers) {
         auto& leaf = (*model).leaves[leafIndex];
         if (model->old_index_nodes.isEmpty() && !leaf.is_new) {
-            const auto newLeft = allocateAttributesModelNode(model, blockers);
-            if (!newLeft.has_value()) {
+            const auto new_left = allocateAttributesModelNode(model, blockers);
+            if (!new_left.has_value()) {
                 return false;
             }
             freeAttributesModelNode(model, leaf.node_number);
-            leaf.node_number = *newLeft;
+            leaf.node_number = *new_left;
             leaf.is_new = true;
         }
         const auto splitIndex = attributesRootLeafSplitIndex(leaf.records, blockers);
         if (!splitIndex.has_value()) {
             return false;
         }
-        const auto rightNode = allocateAttributesModelNode(model, blockers);
-        if (!rightNode.has_value()) {
+        const auto right_node = allocateAttributesModelNode(model, blockers);
+        if (!right_node.has_value()) {
             return false;
         }
         HfsAttributesWorkingLeaf right;
-        right.node_number = *rightNode;
+        right.node_number = *right_node;
         right.records = leaf.records.mid(*splitIndex);
         right.is_new = true;
         (*model).leaves[leafIndex].records = (*model).leaves[leafIndex].records.mid(0, *splitIndex);
@@ -6734,9 +6752,9 @@ private:
             const auto& right = model->leaves.at(index + 1);
             QVector<HfsAttributeRawRecord> combined = left.records;
             combined.append(right.records);
-            const bool eitherUnderfull = attributesLeafUnderfull(model->tree, left.records) ||
-                                         attributesLeafUnderfull(model->tree, right.records);
-            if (!eitherUnderfull || !attributesLeafRecordsFit(model->tree, combined)) {
+            const bool either_underfull = attributesLeafUnderfull(model->tree, left.records) ||
+                                          attributesLeafUnderfull(model->tree, right.records);
+            if (!either_underfull || !attributesLeafRecordsFit(model->tree, combined)) {
                 ++index;
                 continue;
             }
@@ -6803,15 +6821,15 @@ private:
         QVector<HfsBTreeNodeWrite> levelWrites;
         int cursor = 0;
         while (cursor < entries.size()) {
-            qsizetype usedBytes = kBTreeNodeDescriptorBytes + kUint16Size;
+            qsizetype used_bytes = kBTreeNodeDescriptorBytes + kUint16Size;
             int count = 0;
             while (cursor + count < entries.size()) {
                 const auto& entry = entries.at(cursor + count);
-                const qsizetype entryBytes = entry.first.size() + kUint32Size + kUint16Size;
-                if (count > 0 && usedBytes + entryBytes > model->tree.node_size) {
+                const qsizetype entry_bytes = entry.first.size() + kUint32Size + kUint16Size;
+                if (count > 0 && used_bytes + entry_bytes > model->tree.node_size) {
                     break;
                 }
-                usedBytes += entryBytes;
+                used_bytes += entry_bytes;
                 ++count;
             }
             const QVector<QPair<QByteArray, uint32_t>> group = entries.mid(cursor, count);
@@ -6879,18 +6897,18 @@ private:
                                             HfsExtentsTreeMutation* mutation) {
         const bool empty = model.leaves.isEmpty();
         HfsBTreeHeaderNodeContext updatedHeader = model.header;
-        const qsizetype headerRecord = kBTreeHeaderRecordOffset;
+        const qsizetype header_record = kBTreeHeaderRecordOffset;
         const uint16_t treeDepth = empty ? 0 : shape.tree_depth;
         const uint32_t rootNode = empty ? 0 : shape.root_node;
-        const uint32_t firstLeaf = empty ? 0 : model.leaves.first().node_number;
-        const uint32_t lastLeaf = empty ? 0 : model.leaves.last().node_number;
-        writeBe16(&updatedHeader.node, headerRecord + kBTreeHeaderTreeDepthOffset, treeDepth);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderRootNodeOffset, rootNode);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderLeafRecordsOffset, leafRecords);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderFirstLeafNodeOffset, firstLeaf);
-        writeBe32(&updatedHeader.node, headerRecord + kBTreeHeaderLastLeafNodeOffset, lastLeaf);
+        const uint32_t first_leaf = empty ? 0 : model.leaves.first().node_number;
+        const uint32_t last_leaf = empty ? 0 : model.leaves.last().node_number;
+        writeBe16(&updatedHeader.node, header_record + kBTreeHeaderTreeDepthOffset, treeDepth);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderRootNodeOffset, rootNode);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderLeafRecordsOffset, leafRecords);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderFirstLeafNodeOffset, first_leaf);
+        writeBe32(&updatedHeader.node, header_record + kBTreeHeaderLastLeafNodeOffset, last_leaf);
         writeBe32(&updatedHeader.node,
-                  headerRecord + kBTreeHeaderFreeNodesOffset,
+                  header_record + kBTreeHeaderFreeNodesOffset,
                   static_cast<uint32_t>(model.working_free_nodes));
         mutation->header_node = updatedHeader.node;
         appendDirtyMapNodeWrites(model.header, [&](uint32_t nodeNumber, const QByteArray& bytes) {
@@ -6900,8 +6918,8 @@ private:
         mutation->updated_header.tree_depth = treeDepth;
         mutation->updated_header.root_node = rootNode;
         mutation->updated_header.leaf_records = leafRecords;
-        mutation->updated_header.first_leaf_node = firstLeaf;
-        mutation->updated_header.last_leaf_node = lastLeaf;
+        mutation->updated_header.first_leaf_node = first_leaf;
+        mutation->updated_header.last_leaf_node = last_leaf;
         mutation->updated_header.free_nodes = static_cast<uint32_t>(model.working_free_nodes);
     }
 
@@ -6922,13 +6940,13 @@ private:
         HfsCatalogTreeShape shape{model->leaves.isEmpty() ? 0 : model->leaves.first().node_number,
                                   1};
         if (model->leaves.size() > 1) {
-            const auto indexShape = emitAttributesIndexLevels(model, &mutation, blockers);
-            if (!indexShape.has_value()) {
+            const auto index_shape = emitAttributesIndexLevels(model, &mutation, blockers);
+            if (!index_shape.has_value()) {
                 return std::nullopt;
             }
-            shape = *indexShape;
+            shape = *index_shape;
         }
-        for (uint32_t freed : model->freed_nodes) {
+        for (const uint32_t freed : model->freed_nodes) {
             mutation.post_commit_writes.append(
                 HfsBTreeNodeWrite{freed, QByteArray(model->tree.node_size, '\0')});
         }
@@ -6964,13 +6982,13 @@ private:
     [[nodiscard]] std::optional<HfsExtentsTreeMutation> prepareAttributesStreamingMutation(
         const HfsBTreeHeader& tree, const HfsAttributesTreeEdit& edit, QStringList* blockers) {
         const QStringList saved = m_blockers;
-        QStringList firstAttempt;
-        auto mutation = prepareAttributesStreamingMutationOnce(tree, edit, &firstAttempt);
+        QStringList first_attempt;
+        auto mutation = prepareAttributesStreamingMutationOnce(tree, edit, &first_attempt);
         if (mutation.has_value()) {
             return mutation;
         }
-        if (!blockersIndicateNodeExhaustion(firstAttempt)) {
-            blockers->append(firstAttempt);
+        if (!blockersIndicateNodeExhaustion(first_attempt)) {
+            blockers->append(first_attempt);
             return std::nullopt;
         }
         uint32_t target = tree.free_nodes + static_cast<uint32_t>(tree.tree_depth) +
@@ -7016,10 +7034,10 @@ private:
     [[nodiscard]] static QByteArray attributeKeyBytes(uint32_t fileId,
                                                       const QString& name,
                                                       uint32_t startBlock = 0) {
-        const auto keyLength = static_cast<uint16_t>(kHfsAttributeKeyNameOffset - kUint16Size +
-                                                     name.size() * kUint16Size);
-        QByteArray key(kUint16Size + keyLength, '\0');
-        writeBe16(&key, 0, keyLength);
+        const auto key_length = static_cast<uint16_t>(kHfsAttributeKeyNameOffset - kUint16Size +
+                                                      name.size() * kUint16Size);
+        QByteArray key(kUint16Size + key_length, '\0');
+        writeBe16(&key, 0, key_length);
         writeBe32(&key, kHfsAttributeKeyFileIdOffset, fileId);
         writeBe32(&key, kHfsAttributeKeyStartBlockOffset, startBlock);
         writeBe16(&key, kHfsAttributeKeyNameLengthOffset, static_cast<uint16_t>(name.size()));
@@ -7084,8 +7102,8 @@ private:
             blockers->append(QStringLiteral("Invalid HFS+ attributes leaf node"));
             return std::nullopt;
         }
-        const uint16_t numRecords = be16(*node, kBTreeNumRecordsOffset);
-        const auto offsets = recordOffsets(*node, numRecords);
+        const uint16_t num_records = be16(*node, kBTreeNumRecordsOffset);
+        const auto offsets = recordOffsets(*node, num_records);
         if (!offsets.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
@@ -7095,9 +7113,9 @@ private:
         for (int index = 0; index < offsets->size(); ++index) {
             const qsizetype start = offsets->at(index);
             const qsizetype end = recordEnd(*node, *offsets, index);
-            const uint16_t keyLength = be16(*node, start);
+            const uint16_t key_length = be16(*node, start);
             const uint16_t nameLength = be16(*node, start + kHfsAttributeKeyNameLengthOffset);
-            if (end <= start || keyLength < kHfsAttributeMinimumKeyBytes ||
+            if (end <= start || key_length < kHfsAttributeMinimumKeyBytes ||
                 !hasBytes(*node,
                           start + kHfsAttributeKeyNameOffset,
                           static_cast<qsizetype>(nameLength) * kUint16Size)) {
@@ -7122,12 +7140,12 @@ private:
 
     [[nodiscard]] static std::optional<QByteArray> buildAttributesLeafNodeBytes(
         const HfsBTreeHeader& tree,
-        uint32_t forwardLink,
-        uint32_t backwardLink,
+        uint32_t forward_link,
+        uint32_t backward_link,
         const QVector<HfsAttributeRawRecord>& records) {
         QByteArray node(tree.node_size, '\0');
-        writeBe32(&node, kBTreeNodeForwardLinkOffset, forwardLink);
-        writeBe32(&node, kBTreeNodeBackwardLinkOffset, backwardLink);
+        writeBe32(&node, kBTreeNodeForwardLinkOffset, forward_link);
+        writeBe32(&node, kBTreeNodeBackwardLinkOffset, backward_link);
         node[kBTreeKindOffset] = static_cast<char>(kBTreeLeafNode);
         node[kBTreeHeightOffset] = static_cast<char>(kHfsLeafNodeHeight);
         writeBe16(&node, kBTreeNumRecordsOffset, static_cast<uint16_t>(records.size()));
@@ -7190,19 +7208,19 @@ private:
             blockers->append(QStringLiteral("HFS+ catalog ID for attribute create was not found"));
             return std::nullopt;
         }
-        const uint16_t keyLength = be16(record->bytes, 0);
-        const qsizetype flagsOffset = kUint16Size + keyLength + kHfsCatalogRecordFlagsOffset;
-        if (!hasBytes(record->bytes, flagsOffset, kUint16Size)) {
+        const uint16_t key_length = be16(record->bytes, 0);
+        const qsizetype flags_offset = kUint16Size + key_length + kHfsCatalogRecordFlagsOffset;
+        if (!hasBytes(record->bytes, flags_offset, kUint16Size)) {
             blockers->append(QStringLiteral("HFS+ catalog record flags field is unavailable"));
             return std::nullopt;
         }
-        const uint16_t flags = be16(record->bytes, flagsOffset);
+        const uint16_t flags = be16(record->bytes, flags_offset);
         if (((flags & kHfsCatalogHasAttributesMask) != 0) == set) {
             return 0;
         }
         HfsRawCatalogRecord replacement = *record;
         writeBe16(&replacement.bytes,
-                  flagsOffset,
+                  flags_offset,
                   set ? flags | kHfsCatalogHasAttributesMask
                       : flags & ~kHfsCatalogHasAttributesMask);
         HfsCatalogTreeEdit edit;
@@ -7221,39 +7239,39 @@ private:
     [[nodiscard]] std::optional<int> applyAttributesTreeMutation(
         const HfsBTreeHeader& tree, const HfsExtentsTreeMutation& mutation, QStringList* blockers) {
         int chunks = 0;
-        for (const auto& nodeWrite : mutation.node_writes) {
-            const auto nodeChunks =
-                writeAttributesNode(tree, nodeWrite.node_number, nodeWrite.bytes);
-            if (!nodeChunks.has_value()) {
+        for (const auto& node_write : mutation.node_writes) {
+            const auto node_chunks =
+                writeAttributesNode(tree, node_write.node_number, node_write.bytes);
+            if (!node_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *nodeChunks;
+            chunks += *node_chunks;
         }
         if (mutation.leaf_rewrite.has_value()) {
-            const auto leafChunks = writeAttributesNode(tree,
-                                                        mutation.leaf_rewrite->node_number,
-                                                        mutation.leaf_rewrite->bytes);
-            if (!leafChunks.has_value()) {
+            const auto leaf_chunks = writeAttributesNode(tree,
+                                                         mutation.leaf_rewrite->node_number,
+                                                         mutation.leaf_rewrite->bytes);
+            if (!leaf_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *leafChunks;
+            chunks += *leaf_chunks;
         }
-        const auto headerChunks = writeAttributesNode(tree, 0, mutation.header_node);
-        if (!headerChunks.has_value()) {
+        const auto header_chunks = writeAttributesNode(tree, 0, mutation.header_node);
+        if (!header_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        chunks += *headerChunks;
-        for (const auto& nodeWrite : mutation.post_commit_writes) {
-            const auto eraseChunks =
-                writeAttributesNode(tree, nodeWrite.node_number, nodeWrite.bytes);
-            if (!eraseChunks.has_value()) {
+        chunks += *header_chunks;
+        for (const auto& node_write : mutation.post_commit_writes) {
+            const auto erase_chunks =
+                writeAttributesNode(tree, node_write.node_number, node_write.bytes);
+            if (!erase_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *eraseChunks;
+            chunks += *erase_chunks;
         }
         return chunks;
     }
@@ -7278,11 +7296,11 @@ private:
     }
 
     [[nodiscard]] bool attributeCreateTargetExists(uint32_t fileId, QStringList* blockers) {
-        auto catalogModel = loadCatalogTreeForMutation(blockers);
-        if (!catalogModel.has_value()) {
+        auto catalog_model = loadCatalogTreeForMutation(blockers);
+        if (!catalog_model.has_value()) {
             return false;
         }
-        const auto flattened = flattenedCatalogModelRecords(*catalogModel);
+        const auto flattened = flattenedCatalogModelRecords(*catalog_model);
         const bool targetExists = std::any_of(
             flattened.cbegin(), flattened.cend(), [fileId](const HfsRawCatalogRecord& record) {
                 return record.catalog_id == fileId &&
@@ -7335,12 +7353,12 @@ public:
         if (!chunks.has_value()) {
             return result;
         }
-        const auto flagChunks =
+        const auto flag_chunks =
             setCatalogRecordAttributesFlag(fileId, true, &result.blockers, &result.warnings);
-        if (!flagChunks.has_value()) {
+        if (!flag_chunks.has_value()) {
             return result;
         }
-        finishAttributeCreateResult(data, options, *mutation, *chunks + *flagChunks, &result);
+        finishAttributeCreateResult(data, options, *mutation, *chunks + *flag_chunks, &result);
         return result;
     }
 
@@ -7350,16 +7368,17 @@ private:
                                      const HfsExtentsTreeMutation& mutation,
                                      int chunks,
                                      PartitionHfsAttributeWriteResult* result) {
-        const auto readBack =
+        const auto read_back =
             readAttributeValue(result->file_id, result->attribute_name, options.max_write_bytes);
-        if (!readBack.ok || readBack.storage != QStringLiteral("inline") || readBack.data != data) {
+        if (!read_back.ok || read_back.storage != QStringLiteral("inline") ||
+            read_back.data != data) {
             result->blockers.append(
                 QStringLiteral("HFS+ attribute create read-back verification failed"));
-            result->blockers.append(readBack.blockers);
+            result->blockers.append(read_back.blockers);
             result->blockers.append(m_blockers);
             return;
         }
-        result->after_sha256 = sha256Hex(readBack.data);
+        result->after_sha256 = sha256Hex(read_back.data);
         result->bytes_written = static_cast<uint64_t>(data.size());
         result->chunks_written = chunks;
         result->warnings = m_warnings;
@@ -7379,8 +7398,8 @@ private:
         QByteArray record = attributeKeyBytes(fileId, name);
         QByteArray payload(kHfsAttributeForkDataOffset + kHfsForkDataBytes, '\0');
         writeBe32(&payload, 0, kHfsAttributeForkDataRecord);
-        const QByteArray forkBytes = hfsForkDataRecordBytes(fork);
-        payload.replace(kHfsAttributeForkDataOffset, forkBytes.size(), forkBytes);
+        const QByteArray fork_bytes = hfsForkDataRecordBytes(fork);
+        payload.replace(kHfsAttributeForkDataOffset, fork_bytes.size(), fork_bytes);
         record.append(payload);
         return record;
     }
@@ -7432,9 +7451,9 @@ private:
                     groupStart = covered;
                 }
                 group.append(fork.extents.at(index));
-                const bool lastInGroup = group.size() == kHfsExtentCount ||
-                                         index + 1 == fork.extents.size();
-                if (lastInGroup) {
+                const bool last_in_group = group.size() == kHfsExtentCount ||
+                                           index + 1 == fork.extents.size();
+                if (last_in_group) {
                     records.append(HfsAttributeRawRecord{
                         .file_id = fileId,
                         .name = name,
@@ -7461,15 +7480,15 @@ private:
         const QByteArray& data,
         QStringList* blockers) {
         appendAllocationForkGrowthBlockers(blockers);
-        const auto requiredBlocks = requiredAllocationBlocksForBytes(data, blockers);
-        if (!requiredBlocks.has_value()) {
+        const auto required_blocks = requiredAllocationBlocksForBytes(data, blockers);
+        if (!required_blocks.has_value()) {
             return std::nullopt;
         }
-        if (*requiredBlocks > m_volume.free_blocks) {
+        if (*required_blocks > m_volume.free_blocks) {
             blockers->append(QStringLiteral("HFS+ volume does not have enough free blocks"));
             return std::nullopt;
         }
-        const auto extents = findFreeAllocationExtents(*requiredBlocks,
+        const auto extents = findFreeAllocationExtents(*required_blocks,
                                                        QStringLiteral("created attribute fork"),
                                                        blockers);
         if (!extents.has_value()) {
@@ -7481,10 +7500,10 @@ private:
         }
         HfsForkAttributeCreatePlan plan;
         plan.fork.logical_size = static_cast<uint64_t>(data.size());
-        plan.fork.total_blocks = *requiredBlocks;
+        plan.fork.total_blocks = *required_blocks;
         plan.fork.extents = *extents;
         plan.allocation_bytes = *allocationBytes;
-        plan.allocated_blocks = *requiredBlocks;
+        plan.allocated_blocks = *required_blocks;
         // A fork attribute with more than 8 fragments needs kHFSPlusAttrExtents
         // overflow records (fork-data record holds the first 8; overflow records
         // hold the rest, keyed by cumulative startBlock). The streaming engine
@@ -7504,38 +7523,38 @@ private:
         const HfsForkAttributeCreatePlan& plan,
         const QByteArray& data,
         QStringList* blockers) {
-        const auto dataChunks = writeForkBytesWithinAllocated(
+        const auto data_chunks = writeForkBytesWithinAllocated(
             plan.fork, kHfsAttributesFileId, kHfsDataForkType, 0, data);
-        if (!dataChunks.has_value()) {
+        if (!data_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto slackChunks =
+        const auto slack_chunks =
             zeroForkAllocationSlack(plan.fork, kHfsAttributesFileId, kHfsDataForkType, data.size());
-        if (!slackChunks.has_value()) {
+        if (!slack_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto bitmapChunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
-        if (!bitmapChunks.has_value()) {
+        const auto bitmap_chunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
+        if (!bitmap_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto treeChunks = applyAttributesTreeMutation(tree, plan.tree_mutation, blockers);
-        if (!treeChunks.has_value()) {
+        const auto tree_chunks = applyAttributesTreeMutation(tree, plan.tree_mutation, blockers);
+        if (!tree_chunks.has_value()) {
             return std::nullopt;
         }
-        const auto freeBlockChunks =
+        const auto free_block_chunks =
             writeVolumeHeaderCounter(kHfsFreeBlocksOffset,
                                      m_volume.free_blocks,
                                      -static_cast<int>(plan.allocated_blocks),
                                      blockers);
-        if (!freeBlockChunks.has_value()) {
+        if (!free_block_chunks.has_value()) {
             return std::nullopt;
         }
         // writeVolumeHeaderCounter above already updated m_volume.free_blocks; a second manual
         // subtraction here double-decremented it in memory (same defect as the node-pool growth).
-        return *dataChunks + *slackChunks + *bitmapChunks + *treeChunks + *freeBlockChunks;
+        return *data_chunks + *slack_chunks + *bitmap_chunks + *tree_chunks + *free_block_chunks;
     }
 
 public:
@@ -7579,16 +7598,16 @@ public:
         if (!chunks.has_value()) {
             return result;
         }
-        const auto flagChunks =
+        const auto flag_chunks =
             setCatalogRecordAttributesFlag(fileId, true, &result.blockers, &result.warnings);
-        if (!flagChunks.has_value()) {
+        if (!flag_chunks.has_value()) {
             return result;
         }
         if (!verifyAttributeCreateReadBack(QStringLiteral("fork"), data, options, &result)) {
             return result;
         }
         result.bytes_written = static_cast<uint64_t>(data.size());
-        result.chunks_written = *chunks + *flagChunks;
+        result.chunks_written = *chunks + *flag_chunks;
         result.warnings = m_warnings;
         result.warnings.append(
             QStringLiteral("HFS+ fork-backed attribute created with %1 allocated blocks")
@@ -7599,20 +7618,20 @@ public:
     }
 
 private:
-    [[nodiscard]] bool verifyAttributeCreateReadBack(const QString& expectedStorage,
+    [[nodiscard]] bool verifyAttributeCreateReadBack(const QString& expected_storage,
                                                      const QByteArray& data,
                                                      const PartitionHfsFileWriteOptions& options,
                                                      PartitionHfsAttributeWriteResult* result) {
-        const auto readBack =
+        const auto read_back =
             readAttributeValue(result->file_id, result->attribute_name, options.max_write_bytes);
-        if (!readBack.ok || readBack.storage != expectedStorage || readBack.data != data) {
+        if (!read_back.ok || read_back.storage != expected_storage || read_back.data != data) {
             result->blockers.append(
                 QStringLiteral("HFS+ attribute create read-back verification failed"));
-            result->blockers.append(readBack.blockers);
+            result->blockers.append(read_back.blockers);
             result->blockers.append(m_blockers);
             return false;
         }
-        result->after_sha256 = sha256Hex(readBack.data);
+        result->after_sha256 = sha256Hex(read_back.data);
         return true;
     }
 
@@ -7660,11 +7679,11 @@ public:
         if (!mutation.has_value()) {
             return result;
         }
-        std::optional<QVector<HfsAllocationBitmapByte>> releaseBytes;
+        std::optional<QVector<HfsAllocationBitmapByte>> release_bytes;
         if (selection->fork_backed) {
-            releaseBytes = prepareAllocationBitmapClear(selection->removed_fork.extents,
-                                                        &result.blockers);
-            if (!releaseBytes.has_value()) {
+            release_bytes = prepareAllocationBitmapClear(selection->removed_fork.extents,
+                                                         &result.blockers);
+            if (!release_bytes.has_value()) {
                 return result;
             }
         }
@@ -7672,13 +7691,13 @@ public:
         if (!chunks.has_value()) {
             return result;
         }
-        const auto releaseChunks =
-            applyDeletedForkRelease(*selection, releaseBytes, &result.blockers);
-        if (!releaseChunks.has_value()) {
+        const auto release_chunks =
+            applyDeletedForkRelease(*selection, release_bytes, &result.blockers);
+        if (!release_chunks.has_value()) {
             return result;
         }
         finishAttributeDeleteResult(
-            *selection, mutation->free_tree, *chunks + *releaseChunks, &result);
+            *selection, mutation->free_tree, *chunks + *release_chunks, &result);
         return result;
     }
 
@@ -7696,10 +7715,10 @@ private:
         }
         HfsAttributeDeleteSelection selection;
         bool found = false;
-        QSet<QString> otherNamesForFile;
+        QSet<QString> other_names_for_file;
         for (const auto& record : attributes->parsed_records) {
-            const bool sameAttr = record.file_id == fileId && record.name == name;
-            if (sameAttr) {
+            const bool same_attr = record.file_id == fileId && record.name == name;
+            if (same_attr) {
                 found = true;
                 if (record.record_type == kHfsAttributeForkDataRecord && record.has_fork_data) {
                     selection.fork_backed = true;
@@ -7711,11 +7730,11 @@ private:
                     selection.removed_fork.extents.append(record.extents);
                 }
             } else if (record.file_id == fileId) {
-                otherNamesForFile.insert(record.name);
+                other_names_for_file.insert(record.name);
             }
         }
         selection.found = found;
-        selection.last_attribute_for_file = otherNamesForFile.isEmpty();
+        selection.last_attribute_for_file = other_names_for_file.isEmpty();
         return selection;
     }
 
@@ -7757,30 +7776,32 @@ private:
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto freeBlockChunks =
+        const auto free_block_chunks =
             writeVolumeHeaderCounter(kHfsFreeBlocksOffset,
                                      m_volume.free_blocks,
                                      static_cast<int>(selection.removed_fork.total_blocks),
                                      blockers);
-        if (!freeBlockChunks.has_value()) {
+        if (!free_block_chunks.has_value()) {
             return std::nullopt;
         }
-        m_volume.free_blocks += selection.removed_fork.total_blocks;
-        return *bitmapChunks + *freeBlockChunks;
+        // writeVolumeHeaderCounter above already updated m_volume.free_blocks; a second manual
+        // addition here double-counted the released blocks in memory (same defect as the
+        // node-pool growth and the attribute-fork growth).
+        return *bitmapChunks + *free_block_chunks;
     }
 
     void finishAttributeDeleteResult(const HfsAttributeDeleteSelection& selection,
-                                     bool treeFreed,
+                                     bool tree_freed,
                                      int chunks,
                                      PartitionHfsAttributeWriteResult* result) {
-        int flagChunks = 0;
+        int flag_chunks = 0;
         if (selection.last_attribute_for_file) {
             const auto cleared = setCatalogRecordAttributesFlag(
                 result->file_id, false, &result->blockers, &result->warnings);
             if (!cleared.has_value()) {
                 return;
             }
-            flagChunks = *cleared;
+            flag_chunks = *cleared;
         }
         if (fileHasAttribute(result->file_id, result->attribute_name)) {
             result->blockers.append(
@@ -7790,10 +7811,10 @@ private:
         }
         result->after_sha256 = sha256Hex(QByteArray());
         result->bytes_written = 0;
-        result->chunks_written = chunks + flagChunks;
+        result->chunks_written = chunks + flag_chunks;
         result->warnings = m_warnings;
         result->warnings.append(
-            treeFreed
+            tree_freed
                 ? QStringLiteral("HFS+ attribute deleted; empty attributes B-tree leaf was freed")
                 : QStringLiteral("HFS+ attribute deleted"));
         if (selection.fork_backed) {
@@ -7828,10 +7849,10 @@ private:
                                                  uint64_t position,
                                                  uint64_t delta) {
         uint64_t next = position + delta;
-        const uint64_t dataBytes = region.size - region.header_bytes;
+        const uint64_t data_bytes = region.size - region.header_bytes;
         while (next >= region.size) {
             next = region.header_bytes + (next - region.size);
-            if (dataBytes == 0) {
+            if (data_bytes == 0) {
                 break;
             }
         }
@@ -7908,29 +7929,29 @@ private:
             blockers->append(QStringLiteral("HFS+ volume is not journaled"));
             return std::nullopt;
         }
-        const auto volumeHeader = readVolumeHeaderAt(m_volume.volume_offset);
-        if (!volumeHeader.has_value()) {
+        const auto volume_header = readVolumeHeaderAt(m_volume.volume_offset);
+        if (!volume_header.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const uint32_t jibBlock = be32(*volumeHeader, kHfsVolumeJournalInfoBlockOffset);
+        const uint32_t jib_block = be32(*volume_header, kHfsVolumeJournalInfoBlockOffset);
         // A journaled-flagged volume whose journalInfoBlock field is 0 has no journal region
         // allocated at all: there is no journal, hence no logged transaction that a mount could
         // replay over our write. Treat it exactly like a needs-init journal (nothing to replay)
         // rather than refusing -- the pending-transaction hazard this check exists for cannot
         // arise when no journal exists. A NON-zero pointer that then fails to resolve is a real
         // read/arithmetic failure and still fails closed below.
-        if (jibBlock == 0) {
+        if (jib_block == 0) {
             HfsJournalState state;
             state.needs_init = true;
             return state;
         }
-        uint64_t jibOffset = 0;
-        if (!checkedMul(jibBlock, m_volume.block_size, &jibOffset)) {
+        uint64_t jib_offset = 0;
+        if (!checkedMul(jib_block, m_volume.block_size, &jib_offset)) {
             blockers->append(QStringLiteral("HFS+ journal info block offset overflowed"));
             return std::nullopt;
         }
-        const auto jib = readAt(m_volume.volume_offset + jibOffset,
+        const auto jib = readAt(m_volume.volume_offset + jib_offset,
                                 kHfsJournalInfoSizeField + kUint64Size);
         if (!jib.has_value()) {
             blockers->append(m_blockers);
@@ -7970,10 +7991,10 @@ private:
         state.region.journal_offset = be64(jib, kHfsJournalInfoOffsetField);
         state.region.size = be64(jib, kHfsJournalInfoSizeField);
         uint64_t totalBytes = 0;
-        uint64_t journalEnd = 0;
+        uint64_t journal_end = 0;
         if (!checkedMul(m_volume.total_blocks, m_volume.block_size, &totalBytes) ||
-            !checkedAdd(state.region.journal_offset, state.region.size, &journalEnd) ||
-            state.region.size < kHfsJournalHeaderBytes || journalEnd > totalBytes) {
+            !checkedAdd(state.region.journal_offset, state.region.size, &journal_end) ||
+            state.region.size < kHfsJournalHeaderBytes || journal_end > totalBytes) {
             blockers->append(QStringLiteral("HFS+ journal location is invalid"));
             return std::nullopt;
         }
@@ -8002,9 +8023,9 @@ private:
             blockers->append(QStringLiteral("HFS+ journal header magic is invalid"));
             return false;
         }
-        QByteArray checksumInput = *header;
-        writeLe32(&checksumInput, kHfsJournalHeaderChecksumField, 0);  // zero = endian-agnostic
-        if (hfsJournalChecksum(checksumInput) !=
+        QByteArray checksum_input = *header;
+        writeLe32(&checksum_input, kHfsJournalHeaderChecksumField, 0);  // zero = endian-agnostic
+        if (hfsJournalChecksum(checksum_input) !=
             ju32(*state, *header, kHfsJournalHeaderChecksumField)) {
             blockers->append(QStringLiteral("HFS+ journal header checksum is invalid"));
             return false;
@@ -8062,9 +8083,9 @@ private:
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        QByteArray checksumInput = blhdr->left(kHfsJournalBlhdrChecksumBytes);
-        writeLe32(&checksumInput, kHfsJournalBlhdrChecksumField, 0);  // zero = endian-agnostic
-        if (hfsJournalChecksum(checksumInput) !=
+        QByteArray checksum_input = blhdr->left(kHfsJournalBlhdrChecksumBytes);
+        writeLe32(&checksum_input, kHfsJournalBlhdrChecksumField, 0);  // zero = endian-agnostic
+        if (hfsJournalChecksum(checksum_input) !=
             ju32(state, *blhdr, kHfsJournalBlhdrChecksumField)) {
             blockers->append(QStringLiteral("HFS+ journal transaction checksum is invalid"));
             return std::nullopt;
@@ -8083,14 +8104,14 @@ private:
     }
 
     [[nodiscard]] bool replayJournalBlock(const QByteArray& data,
-                                          uint64_t blockNumber,
+                                          uint64_t block_number,
                                           HfsJournalReplayProgress* progress,
                                           QStringList* blockers) {
         uint64_t destination = 0;
-        uint64_t destinationEnd = 0;
-        if (!checkedMul(blockNumber, kHfsJournalSectorBytes, &destination) ||
-            !checkedAdd(destination, static_cast<uint64_t>(data.size()), &destinationEnd) ||
-            destinationEnd > progress->volume_bytes) {
+        uint64_t destination_end = 0;
+        if (!checkedMul(block_number, kHfsJournalSectorBytes, &destination) ||
+            !checkedAdd(destination, static_cast<uint64_t>(data.size()), &destination_end) ||
+            destination_end > progress->volume_bytes) {
             blockers->append(
                 QStringLiteral("HFS+ journal transaction targets blocks outside the volume"));
             return false;
@@ -8115,13 +8136,13 @@ private:
                                                 const QByteArray& blhdr,
                                                 HfsJournalReplayProgress* progress,
                                                 QStringList* blockers) {
-        const uint16_t numBlocks = ju16(state, blhdr, kHfsJournalBlhdrNumBlocksField);
+        const uint16_t num_blocks = ju16(state, blhdr, kHfsJournalBlhdrNumBlocksField);
         const uint32_t bytesUsed = ju32(state, blhdr, kHfsJournalBlhdrBytesUsedField);
         uint64_t consumed = state.blhdr_size;
-        uint64_t dataPosition = journalAdvance(state.region, progress->position, state.blhdr_size);
-        for (uint16_t index = 1; index < numBlocks; ++index) {
+        uint64_t data_position = journalAdvance(state.region, progress->position, state.blhdr_size);
+        for (uint16_t index = 1; index < num_blocks; ++index) {
             const qsizetype info = kHfsJournalBlockInfoOffset + index * kHfsJournalBlockInfoBytes;
-            const uint64_t blockNumber = ju64(state, blhdr, info);
+            const uint64_t block_number = ju64(state, blhdr, info);
             const uint32_t blockSize = ju32(state, blhdr, info + kHfsJournalBlockInfoSizeField);
             if (blockSize == 0) {
                 continue;
@@ -8136,16 +8157,16 @@ private:
                     QStringLiteral("HFS+ journal transaction block sizes exceed its bytes_used"));
                 return false;
             }
-            const auto data = readJournalCircular(state.region, dataPosition, blockSize);
+            const auto data = readJournalCircular(state.region, data_position, blockSize);
             if (!data.has_value()) {
                 blockers->append(m_blockers);
                 return false;
             }
-            dataPosition = journalAdvance(state.region, dataPosition, blockSize);
-            if (blockNumber == std::numeric_limits<uint64_t>::max()) {
+            data_position = journalAdvance(state.region, data_position, blockSize);
+            if (block_number == std::numeric_limits<uint64_t>::max()) {
                 continue;
             }
-            if (!replayJournalBlock(*data, blockNumber, progress, blockers)) {
+            if (!replayJournalBlock(*data, block_number, progress, blockers)) {
                 return false;
             }
         }
@@ -8190,9 +8211,12 @@ private:
                   &updatedHeader,
                   kHfsJournalHeaderChecksumField,
                   hfsJournalChecksum(updatedHeader));
-        if (!writeAt(m_volume.volume_offset + state.region.journal_offset,
-                     updatedHeader.constData(),
-                     static_cast<uint64_t>(updatedHeader.size()))) {
+        // The replayed blocks must be durable before the journal says they no longer need
+        // replaying (issue #9 barrier).
+        if (!writeTopLevelAt(m_volume.volume_offset + state.region.journal_offset,
+                             updatedHeader,
+                             HfsTopLevelHeader::JournalHeader,
+                             blockers)) {
             blockers->append(m_blockers);
             return false;
         }
@@ -8274,40 +8298,40 @@ private:
     [[nodiscard]] std::optional<int> applyExtentsTreeMutation(
         const HfsExtentsTreeMutation& mutation, QStringList* blockers) {
         int chunks = 0;
-        for (const auto& nodeWrite : mutation.node_writes) {
-            const auto nodeChunks = writeExtentsNode(nodeWrite.node_number, nodeWrite.bytes);
-            if (!nodeChunks.has_value()) {
+        for (const auto& node_write : mutation.node_writes) {
+            const auto node_chunks = writeExtentsNode(node_write.node_number, node_write.bytes);
+            if (!node_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *nodeChunks;
+            chunks += *node_chunks;
         }
         if (mutation.leaf_rewrite.has_value()) {
-            const auto leafChunks = writeExtentsNode(mutation.leaf_rewrite->node_number,
-                                                     mutation.leaf_rewrite->bytes);
-            if (!leafChunks.has_value()) {
+            const auto leaf_chunks = writeExtentsNode(mutation.leaf_rewrite->node_number,
+                                                      mutation.leaf_rewrite->bytes);
+            if (!leaf_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *leafChunks;
+            chunks += *leaf_chunks;
         }
         if (!mutation.header_node.isEmpty()) {
-            const auto headerChunks = writeExtentsNode(0, mutation.header_node);
-            if (!headerChunks.has_value()) {
+            const auto header_chunks = writeExtentsNode(0, mutation.header_node);
+            if (!header_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *headerChunks;
+            chunks += *header_chunks;
         }
         m_extents = mutation.updated_header;
         m_overflow_extents = mutation.final_records;
-        for (const auto& nodeWrite : mutation.post_commit_writes) {
-            const auto eraseChunks = writeExtentsNode(nodeWrite.node_number, nodeWrite.bytes);
-            if (!eraseChunks.has_value()) {
+        for (const auto& node_write : mutation.post_commit_writes) {
+            const auto erase_chunks = writeExtentsNode(node_write.node_number, node_write.bytes);
+            if (!erase_chunks.has_value()) {
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            chunks += *eraseChunks;
+            chunks += *erase_chunks;
         }
         return chunks;
     }
@@ -8334,12 +8358,13 @@ private:
             // an error -- record it and leave ok unaffected.
             result->warnings.append(QStringLiteral(
                 "HFS+ volume too small for an alternate volume header; none to synchronize"));
+            flushAfterTopLevelWrites(&result->blockers);
             return;
         }
-        const uint64_t alternateOffset = m_volume.volume_offset + totalBytes -
-                                         kHfsVolumeHeaderOffset;
-        if (!writeAt(
-                alternateOffset, primary->constData(), static_cast<uint64_t>(primary->size()))) {
+        const uint64_t alternate_offset = m_volume.volume_offset + totalBytes -
+                                          kHfsVolumeHeaderOffset;
+        if (!writeTopLevelAt(
+                alternate_offset, *primary, HfsTopLevelHeader::VolumeHeader, &result->blockers)) {
             // The backup write itself failed: fail closed for the same reason as above.
             result->blockers.append(
                 QStringLiteral("HFS+ alternate volume header synchronization failed"));
@@ -8347,6 +8372,7 @@ private:
         }
         result->chunks_written += 1;
         result->warnings.append(QStringLiteral("HFS+ alternate volume header synchronized"));
+        flushAfterTopLevelWrites(&result->blockers);
     }
 
     [[nodiscard]] std::optional<int> writeVolumeHeaderCounter(qsizetype offset,
@@ -8381,14 +8407,14 @@ private:
     }
 
     [[nodiscard]] std::optional<int> writeVolumeHeaderU32(qsizetype fieldOffset, uint32_t value) {
-        uint64_t headerOffset = 0;
-        if (!checkedAdd(m_volume.volume_offset, kHfsVolumeHeaderOffset, &headerOffset) ||
-            !checkedAdd(headerOffset, static_cast<uint64_t>(fieldOffset), &headerOffset)) {
+        uint64_t header_offset = 0;
+        if (!checkedAdd(m_volume.volume_offset, kHfsVolumeHeaderOffset, &header_offset) ||
+            !checkedAdd(header_offset, static_cast<uint64_t>(fieldOffset), &header_offset)) {
             m_blockers.append(QStringLiteral("HFS+ volume header field offset overflow"));
             return std::nullopt;
         }
         const QByteArray bytes = be32Bytes(value);
-        if (!writeAt(headerOffset, bytes.constData(), bytes.size())) {
+        if (!writeTopLevelAt(header_offset, bytes, HfsTopLevelHeader::VolumeHeader, &m_blockers)) {
             return std::nullopt;
         }
         if (fieldOffset == kHfsFileCountOffset) {
@@ -8427,8 +8453,8 @@ private:
 
         const auto& fork = catalogForkFor(*record, selector);
         const uint8_t forkType = catalogForkType(selector);
-        const uint64_t forkSize = catalogForkSize(*record, selector);
-        const auto before = readForkBytes(fork, record->catalog_id, forkType, 0, forkSize);
+        const uint64_t fork_size = catalogForkSize(*record, selector);
+        const auto before = readForkBytes(fork, record->catalog_id, forkType, 0, fork_size);
         if (!before.has_value()) {
             result.blockers.append(m_blockers);
             return result;
@@ -8464,29 +8490,29 @@ private:
         const HfsAllocatedForkWriteTarget& target,
         const QByteArray& data,
         PartitionHfsFileWriteResult* result) {
-        const auto dataChunks = writeForkBytesWithinAllocated(
+        const auto data_chunks = writeForkBytesWithinAllocated(
             target.fork, target.record.catalog_id, target.forkType, 0, data);
-        if (!dataChunks.has_value()) {
+        if (!data_chunks.has_value()) {
             result->blockers.append(m_blockers);
             return false;
         }
-        const auto zeroChunks =
+        const auto zero_chunks =
             zeroStaleTail(target.record, target.selector, static_cast<uint64_t>(data.size()));
-        if (!zeroChunks.has_value()) {
+        if (!zero_chunks.has_value()) {
             result->blockers.append(m_blockers);
             return false;
         }
-        const auto metadataChunks = updateCatalogFileForkLogicalSize(
+        const auto metadata_chunks = updateCatalogFileForkLogicalSize(
             target.record, target.selector, static_cast<uint64_t>(data.size()));
-        if (!metadataChunks.has_value()) {
+        if (!metadata_chunks.has_value()) {
             result->blockers.append(m_blockers);
             return false;
         }
 
-        HfsForkData resizedFork = target.fork;
-        resizedFork.logical_size = static_cast<uint64_t>(data.size());
+        HfsForkData resized_fork = target.fork;
+        resized_fork.logical_size = static_cast<uint64_t>(data.size());
         const auto after = readForkBytes(
-            resizedFork, target.record.catalog_id, target.forkType, 0, resizedFork.logical_size);
+            resized_fork, target.record.catalog_id, target.forkType, 0, resized_fork.logical_size);
         if (!after.has_value()) {
             result->blockers.append(m_blockers);
             return false;
@@ -8500,7 +8526,7 @@ private:
 
         result->after_sha256 = sha256Hex(*after);
         result->bytes_written = static_cast<uint64_t>(data.size());
-        result->chunks_written = *dataChunks + *zeroChunks + *metadataChunks;
+        result->chunks_written = *data_chunks + *zero_chunks + *metadata_chunks;
         return true;
     }
 
@@ -8586,46 +8612,46 @@ private:
         const HfsForkAllocationGrowthPlan& plan,
         QStringList* blockers) {
         const uint8_t forkType = catalogForkType(selector);
-        const auto dataChunks =
+        const auto data_chunks =
             writeForkBytesWithinAllocated(plan.new_fork, record.catalog_id, forkType, 0, data);
-        if (!dataChunks.has_value()) {
+        if (!data_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto slackChunks = zeroForkAllocationSlack(
+        const auto slack_chunks = zeroForkAllocationSlack(
             plan.new_fork, record.catalog_id, forkType, static_cast<uint64_t>(data.size()));
-        if (!slackChunks.has_value()) {
+        if (!slack_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto bitmapChunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
-        if (!bitmapChunks.has_value()) {
+        const auto bitmap_chunks = writeUpdatedAllocationBitmapBytes(plan.allocation_bytes);
+        if (!bitmap_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        int extentsChunks = 0;
+        int extents_chunks = 0;
         if (plan.extents_mutation.has_value()) {
-            const auto treeChunks = applyExtentsTreeMutation(*plan.extents_mutation, blockers);
-            if (!treeChunks.has_value()) {
+            const auto tree_chunks = applyExtentsTreeMutation(*plan.extents_mutation, blockers);
+            if (!tree_chunks.has_value()) {
                 return std::nullopt;
             }
-            extentsChunks = *treeChunks;
+            extents_chunks = *tree_chunks;
         }
-        const auto metadataChunks = updateCatalogFileForkData(record, selector, plan.new_fork);
-        if (!metadataChunks.has_value()) {
+        const auto metadata_chunks = updateCatalogFileForkData(record, selector, plan.new_fork);
+        if (!metadata_chunks.has_value()) {
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        const auto freeBlockChunks =
+        const auto free_block_chunks =
             writeVolumeHeaderCounter(kHfsFreeBlocksOffset,
                                      m_volume.free_blocks,
                                      -static_cast<int>(plan.allocated_blocks),
                                      blockers);
-        if (!freeBlockChunks.has_value()) {
+        if (!free_block_chunks.has_value()) {
             return std::nullopt;
         }
-        return *dataChunks + *slackChunks + *bitmapChunks + extentsChunks + *metadataChunks +
-               *freeBlockChunks;
+        return *data_chunks + *slack_chunks + *bitmap_chunks + extents_chunks + *metadata_chunks +
+               *free_block_chunks;
     }
 
     [[nodiscard]] std::optional<QByteArray> readBackForkAllocationGrowth(
@@ -8674,34 +8700,34 @@ private:
 
         const auto& fork = catalogForkFor(*record, selector);
         const uint8_t forkType = catalogForkType(selector);
-        const uint64_t forkSize = catalogForkSize(*record, selector);
-        const auto before = readForkBytes(fork, record->catalog_id, forkType, 0, forkSize);
+        const uint64_t fork_size = catalogForkSize(*record, selector);
+        const auto before = readForkBytes(fork, record->catalog_id, forkType, 0, fork_size);
         if (!before.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
         result.before_sha256 = sha256Hex(*before);
-        const auto zeroChunks = zeroStaleTail(*record, selector, 0);
-        if (!zeroChunks.has_value()) {
+        const auto zero_chunks = zeroStaleTail(*record, selector, 0);
+        if (!zero_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
-        const auto metadataChunks = updateCatalogFileForkLogicalSize(*record, selector, 0);
-        if (!metadataChunks.has_value()) {
+        const auto metadata_chunks = updateCatalogFileForkLogicalSize(*record, selector, 0);
+        if (!metadata_chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
         }
 
-        HfsForkData truncatedFork = fork;
-        truncatedFork.logical_size = 0;
-        const auto after = readForkBytes(truncatedFork, record->catalog_id, forkType, 0, 0);
+        HfsForkData truncated_fork = fork;
+        truncated_fork.logical_size = 0;
+        const auto after = readForkBytes(truncated_fork, record->catalog_id, forkType, 0, 0);
         if (!after.has_value() || !after->isEmpty()) {
             result.blockers.append(QStringLiteral("HFS+ truncate read-back verification failed"));
             result.blockers.append(m_blockers);
             return result;
         }
         result.after_sha256 = sha256Hex(*after);
-        result.chunks_written = *zeroChunks + *metadataChunks;
+        result.chunks_written = *zero_chunks + *metadata_chunks;
         result.warnings = m_warnings;
         result.warnings.append(
             QStringLiteral("HFS+ %1 truncated to zero bytes inside already allocated blocks")
@@ -8790,9 +8816,9 @@ private:
 
     [[nodiscard]] static std::optional<QByteArray> decodeCompressedInlineFile(
         const HfsDecmpfsHeader& header,
-        const QByteArray& attributeData,
+        const QByteArray& attribute_data,
         PartitionHfsFileReadResult* result) {
-        const QByteArray payload = attributeData.mid(kHfsDecmpfsHeaderBytes);
+        const QByteArray payload = attribute_data.mid(kHfsDecmpfsHeaderBytes);
         const auto decoded = decodeDecmpfsCodecChunk(
             header.compression_type, payload, static_cast<uint32_t>(header.uncompressed_size));
         if (!decoded.has_value()) {
@@ -8816,14 +8842,14 @@ private:
         if (!fork.has_value()) {
             return std::nullopt;
         }
-        QString decodeError;
+        QString decode_error;
         const auto decoded =
             decmpfsTypeUsesChunkedOffsetTable(header.compression_type)
                 ? decodeDecmpfsChunkedResourceFork(
-                      header.compression_type, *fork, header.uncompressed_size, &decodeError)
-                : decodeDecmpfsResourceFork(*fork, header.uncompressed_size, &decodeError);
+                      header.compression_type, *fork, header.uncompressed_size, &decode_error)
+                : decodeDecmpfsResourceFork(*fork, header.uncompressed_size, &decode_error);
         if (!decoded.has_value()) {
-            result->blockers.append(QStringLiteral("HFS+ %1").arg(decodeError));
+            result->blockers.append(QStringLiteral("HFS+ %1").arg(decode_error));
             return std::nullopt;
         }
         result->warnings.append(
@@ -8860,14 +8886,14 @@ private:
         if (!fileHasAttribute(record.catalog_id, QLatin1String(kHfsDecmpfsAttributeName))) {
             return std::nullopt;
         }
-        QByteArray attributeData;
+        QByteArray attribute_data;
         const auto header =
-            readDecmpfsHeaderForRecord(record, maxBytes, &attributeData, &result->blockers);
+            readDecmpfsHeaderForRecord(record, maxBytes, &attribute_data, &result->blockers);
         if (!header.has_value()) {
             return std::nullopt;
         }
         if (decmpfsTypeIsInline(header->compression_type)) {
-            return decodeCompressedInlineFile(*header, attributeData, result);
+            return decodeCompressedInlineFile(*header, attribute_data, result);
         }
         if (decmpfsTypeIsResource(header->compression_type)) {
             return decodeCompressedResourceFile(record, *header, result);
@@ -8892,15 +8918,15 @@ private:
             return std::nullopt;
         }
         PartitionHfsFileReadResult before = baseResult();
-        const auto beforeData =
+        const auto before_data =
             tryReadCompressedFile(*record, kHfsDecmpfsMaxSupportedBytes, &before);
-        if (!beforeData.has_value()) {
+        if (!before_data.has_value()) {
             result->blockers.append(QStringLiteral(
                 "HFS+ compressed-file replacement requires a readable supported decmpfs payload"));
             result->blockers.append(before.blockers);
             return std::nullopt;
         }
-        result->before_sha256 = sha256Hex(*beforeData);
+        result->before_sha256 = sha256Hex(*before_data);
         return record;
     }
 
@@ -8917,16 +8943,16 @@ private:
         const QByteArray& data,
         const PartitionHfsFileWriteOptions& options,
         QStringList* blockers) {
-        QByteArray newAttribute = decmpfsHeaderBytes(compressionType,
-                                                     static_cast<uint64_t>(data.size()));
-        newAttribute.append(encodeDecmpfsCodecChunk(compressionType, data));
-        const auto attrWrite = replaceInlineAttributeValue(
-            record.catalog_id, QLatin1String(kHfsDecmpfsAttributeName), newAttribute, options);
-        if (!attrWrite.ok) {
-            blockers->append(attrWrite.blockers);
+        QByteArray new_attribute = decmpfsHeaderBytes(compressionType,
+                                                      static_cast<uint64_t>(data.size()));
+        new_attribute.append(encodeDecmpfsCodecChunk(compressionType, data));
+        const auto attr_write = replaceInlineAttributeValue(
+            record.catalog_id, QLatin1String(kHfsDecmpfsAttributeName), new_attribute, options);
+        if (!attr_write.ok) {
+            blockers->append(attr_write.blockers);
             return std::nullopt;
         }
-        return attrWrite.chunks_written;
+        return attr_write.chunks_written;
     }
 
     [[nodiscard]] std::optional<int> writeCompressedResourceReplacement(
@@ -8943,27 +8969,27 @@ private:
                 QStringLiteral("HFS+ compressed resource fork allocation is unavailable"));
             return std::nullopt;
         }
-        const auto forkWrite =
+        const auto fork_write =
             static_cast<uint64_t>(forkBytes.size()) <= *allocatedBytes
                 ? replaceCatalogForkWithinAllocatedBlocks(
                       request.path, forkBytes, *request.options, HfsForkSelector::Resource)
                 : replaceCatalogForkWithAllocationGrowth(
                       request.path, forkBytes, *request.options, HfsForkSelector::Resource);
-        if (!forkWrite.ok) {
-            blockers->append(forkWrite.blockers);
+        if (!fork_write.ok) {
+            blockers->append(fork_write.blockers);
             return std::nullopt;
         }
-        const QByteArray newAttribute = decmpfsHeaderBytes(compressionType,
-                                                           static_cast<uint64_t>(data.size()));
-        const auto attrWrite = replaceInlineAttributeValue(request.record->catalog_id,
-                                                           QLatin1String(kHfsDecmpfsAttributeName),
-                                                           newAttribute,
-                                                           *request.options);
-        if (!attrWrite.ok) {
-            blockers->append(attrWrite.blockers);
+        const QByteArray new_attribute = decmpfsHeaderBytes(compressionType,
+                                                            static_cast<uint64_t>(data.size()));
+        const auto attr_write = replaceInlineAttributeValue(request.record->catalog_id,
+                                                            QLatin1String(kHfsDecmpfsAttributeName),
+                                                            new_attribute,
+                                                            *request.options);
+        if (!attr_write.ok) {
+            blockers->append(attr_write.blockers);
             return std::nullopt;
         }
-        return forkWrite.chunks_written + attrWrite.chunks_written;
+        return fork_write.chunks_written + attr_write.chunks_written;
     }
 
     [[nodiscard]] std::optional<int> writeCompressedReplacementForType(
@@ -9005,9 +9031,9 @@ public:
         if (!record.has_value()) {
             return result;
         }
-        QByteArray attributeData;
+        QByteArray attribute_data;
         const auto header = readDecmpfsHeaderForRecord(
-            *record, kHfsDecmpfsMaxSupportedBytes, &attributeData, &result.blockers);
+            *record, kHfsDecmpfsMaxSupportedBytes, &attribute_data, &result.blockers);
         if (!header.has_value()) {
             return result;
         }
@@ -9019,18 +9045,18 @@ public:
             return result;
         }
 
-        const auto readBack = readCatalogFileFork(
+        const auto read_back = readCatalogFileFork(
             result.path,
             std::max<uint64_t>(options.max_write_bytes, static_cast<uint64_t>(data.size())),
             HfsForkSelector::Data);
-        if (!readBack.ok || readBack.data != data) {
+        if (!read_back.ok || read_back.data != data) {
             result.blockers.append(
                 QStringLiteral("HFS+ compressed-file replacement read-back verification failed"));
-            result.blockers.append(readBack.blockers);
+            result.blockers.append(read_back.blockers);
             result.blockers.append(m_blockers);
             return result;
         }
-        result.after_sha256 = sha256Hex(readBack.data);
+        result.after_sha256 = sha256Hex(read_back.data);
         result.bytes_written = static_cast<uint64_t>(data.size());
         result.chunks_written = *chunks;
         result.warnings.append(m_warnings);
@@ -9048,15 +9074,15 @@ private:
     // macOS kernel, which reads every alias's content through this indirection.
     [[nodiscard]] std::optional<HfsCatalogRecord> resolveHardLinkInode(
         const HfsCatalogRecord& alias) {
-        const auto privateDir = findChild(kHfsRootFolderId, hfsPrivateDataDirName());
-        if (!privateDir.has_value() || !privateDir->directory()) {
+        const auto private_dir = findChild(kHfsRootFolderId, hfsPrivateDataDirName());
+        if (!private_dir.has_value() || !private_dir->directory()) {
             m_blockers.append(
                 QStringLiteral("HFS+ hard-link metadata directory is missing for alias %1")
                     .arg(alias.name));
             return std::nullopt;
         }
         const QString inodeName = QStringLiteral("iNode%1").arg(alias.bsd_special);
-        const auto inode = findChild(privateDir->catalog_id, inodeName);
+        const auto inode = findChild(private_dir->catalog_id, inodeName);
         if (!inode.has_value()) {
             m_blockers.append(
                 QStringLiteral("HFS+ hard-link inode %1 referenced by alias %2 was not found")
@@ -9113,12 +9139,12 @@ private:
             return result;
         }
         const bool resource = selector == HfsForkSelector::Resource;
-        const uint64_t forkSize = resource ? effective.resource_size : effective.data_size;
-        if (forkSize > maxBytes) {
+        const uint64_t fork_size = resource ? effective.resource_size : effective.data_size;
+        if (fork_size > maxBytes) {
             result.blockers.append(
                 QStringLiteral("Selected HFS+ %1 is larger than the read cap (%2 > %3 bytes)")
                     .arg(resource ? QStringLiteral("resource fork") : QStringLiteral("file"))
-                    .arg(forkSize)
+                    .arg(fork_size)
                     .arg(maxBytes));
             result.blockers.append(m_blockers);
             return result;
@@ -9127,7 +9153,7 @@ private:
                                          effective.catalog_id,
                                          resource ? kHfsResourceForkType : kHfsDataForkType,
                                          0,
-                                         forkSize);
+                                         fork_size);
         if (!bytes.has_value()) {
             result.blockers = m_blockers;
             return result;
@@ -9215,13 +9241,13 @@ private:
                 // replays its queued transactions over the very blocks we are about to commit, at
                 // the next mount -- silently reverting the write. Prove the journal is empty; fail
                 // closed if it has pending transactions or cannot be read.
-                QStringList journalBlockers;
-                const auto state = loadJournalState(&journalBlockers);
+                QStringList journal_blockers;
+                const auto state = loadJournalState(&journal_blockers);
                 if (!state.has_value()) {
                     blockers->append(
                         QStringLiteral("HFS+ journaled volume write refused: the "
                                        "journal state could not be read"));
-                    blockers->append(journalBlockers);
+                    blockers->append(journal_blockers);
                 } else if (!state->needs_init && state->start != state->end) {
                     blockers->append(QStringLiteral(
                         "HFS+ journaled volume has pending transactions (the journal is not "
@@ -9335,23 +9361,23 @@ private:
         }
         const uint64_t payloadBytes = static_cast<uint64_t>(data.size());
         const auto& fork = catalogForkFor(record, selector);
-        const uint64_t forkSize = catalogForkSize(record, selector);
-        const QString forkLabel = hfsForkLabel(selector);
+        const uint64_t fork_size = catalogForkSize(record, selector);
+        const QString fork_label = hfsForkLabel(selector);
         const auto allocatedBytes = forkAllocatedBytes(fork);
         if (!allocatedBytes.has_value() || *allocatedBytes == 0) {
-            blockers->append(QStringLiteral("HFS+ %1 allocation is not writable").arg(forkLabel));
+            blockers->append(QStringLiteral("HFS+ %1 allocation is not writable").arg(fork_label));
             return;
         }
         if (payloadBytes > *allocatedBytes) {
             blockers->append(
                 QStringLiteral(
                     "HFS+ %1 allocated-block replacement cannot grow beyond existing allocation")
-                    .arg(forkLabel));
+                    .arg(fork_label));
         }
         if (record.catalog_data_offset == 0) {
             blockers->append(QStringLiteral("HFS+ catalog file record location is unavailable"));
         }
-        if (payloadBytes < forkSize && forkSize - payloadBytes > options.max_write_bytes) {
+        if (payloadBytes < fork_size && fork_size - payloadBytes > options.max_write_bytes) {
             blockers->append(
                 QStringLiteral("HFS+ stale-tail zeroing exceeds configured write cap"));
         }
@@ -9366,9 +9392,9 @@ private:
             return;
         }
         const auto& fork = catalogForkFor(record, selector);
-        const QString forkLabel = hfsForkLabel(selector);
+        const QString fork_label = hfsForkLabel(selector);
         if (fork.logical_size == 0 || fork.extents.isEmpty()) {
-            blockers->append(QStringLiteral("HFS+ %1 is not writable in-place").arg(forkLabel));
+            blockers->append(QStringLiteral("HFS+ %1 is not writable in-place").arg(fork_label));
         }
         if (!forkCoveredByInitialExtents(fork) && m_overflow_extents.isEmpty()) {
             blockers->append(QStringLiteral("HFS+ overflow extents are required for this file"));
@@ -9410,8 +9436,8 @@ private:
         uint32_t coveredBlocks = 0;
         for (int index = 0; index < combinedExtents.size(); ++index) {
             if (index >= kHfsExtentCount) {
-                const int groupOffset = (index - kHfsExtentCount) % kHfsExtentCount;
-                if (groupOffset == 0) {
+                const int group_offset = (index - kHfsExtentCount) % kHfsExtentCount;
+                if (group_offset == 0) {
                     records.append(HfsOverflowExtentRecord{.fork_type = forkType,
                                                            .file_id = fileId,
                                                            .start_block = coveredBlocks,
@@ -9435,14 +9461,14 @@ private:
             return std::nullopt;
         }
         const auto oldExtents = writableForkExtentsForGrowth(record, selector, blockers);
-        const auto requiredBlocks = requiredAllocationBlocksForBytes(data, blockers);
-        if (!oldExtents.has_value() || !requiredBlocks.has_value()) {
+        const auto required_blocks = requiredAllocationBlocksForBytes(data, blockers);
+        if (!oldExtents.has_value() || !required_blocks.has_value()) {
             return std::nullopt;
         }
-        const uint32_t oldBlocks = catalogForkFor(record, selector).total_blocks;
-        const uint32_t newBlocks = *requiredBlocks - oldBlocks;
+        const uint32_t old_blocks = catalogForkFor(record, selector).total_blocks;
+        const uint32_t new_blocks = *required_blocks - old_blocks;
         const auto newExtents =
-            findFreeAllocationExtents(newBlocks, hfsForkLabel(selector), blockers);
+            findFreeAllocationExtents(new_blocks, hfsForkLabel(selector), blockers);
         if (!newExtents.has_value()) {
             return std::nullopt;
         }
@@ -9455,12 +9481,12 @@ private:
         HfsForkAllocationGrowthPlan plan{
             .record = record,
             .new_fork = HfsForkData{.logical_size = static_cast<uint64_t>(data.size()),
-                                    .total_blocks = *requiredBlocks,
+                                    .total_blocks = *required_blocks,
                                     .extents = combinedExtents},
             .allocated_extents = *newExtents,
             .allocation_bytes = *allocationBytes,
-            .allocated_blocks = newBlocks,
-            .allocated_bytes = static_cast<uint64_t>(newBlocks) * m_volume.block_size,
+            .allocated_blocks = new_blocks,
+            .allocated_bytes = static_cast<uint64_t>(new_blocks) * m_volume.block_size,
             .overflow_records = {},
             .extents_mutation = std::nullopt};
         if (combinedExtents.size() > kHfsExtentCount) {
@@ -9512,17 +9538,17 @@ private:
                                                 const QByteArray& data,
                                                 HfsForkSelector selector,
                                                 QStringList* blockers) const {
-        const auto requiredBlocks = requiredAllocationBlocksForBytes(data, blockers);
-        if (!requiredBlocks.has_value()) {
+        const auto required_blocks = requiredAllocationBlocksForBytes(data, blockers);
+        if (!required_blocks.has_value()) {
             return;
         }
-        if (*requiredBlocks <= fork.total_blocks) {
+        if (*required_blocks <= fork.total_blocks) {
             blockers->append(
                 QStringLiteral("HFS+ %1 replacement does not require allocation growth")
                     .arg(hfsForkLabel(selector)));
             return;
         }
-        if (*requiredBlocks - fork.total_blocks > m_volume.free_blocks) {
+        if (*required_blocks - fork.total_blocks > m_volume.free_blocks) {
             blockers->append(QStringLiteral("HFS+ volume does not have enough free blocks"));
         }
     }
@@ -9562,9 +9588,10 @@ private:
     // Allocation block count is a pure function of the byte count, so the streamed create
     // path sizes its allocation from the payload size alone (no resident payload).
     [[nodiscard]] std::optional<uint32_t> requiredAllocationBlocksForBytes(
-        uint64_t byteCount, QStringList* blockers) const {
+        uint64_t byte_count, QStringList* blockers) const {
         uint64_t rounded = 0;
-        if (m_volume.block_size == 0 || !checkedAdd(byteCount, m_volume.block_size - 1, &rounded)) {
+        if (m_volume.block_size == 0 ||
+            !checkedAdd(byte_count, m_volume.block_size - 1, &rounded)) {
             blockers->append(QStringLiteral("HFS+ allocation-growth size overflow"));
             return std::nullopt;
         }
@@ -9607,10 +9634,10 @@ private:
     [[nodiscard]] bool forkExtentLooksWritable(const HfsExtent& extent,
                                                const QString& label,
                                                QStringList* blockers) const {
-        uint64_t endBlock = 0;
+        uint64_t end_block = 0;
         if (extent.block_count == 0 ||
-            !checkedAdd(extent.start_block, extent.block_count, &endBlock) ||
-            endBlock > m_volume.total_blocks) {
+            !checkedAdd(extent.start_block, extent.block_count, &end_block) ||
+            end_block > m_volume.total_blocks) {
             blockers->append(QStringLiteral("HFS+ %1 extent is out of range").arg(label));
             return false;
         }
@@ -9639,27 +9666,27 @@ private:
             .extents = {},
             .blockers = blockers,
         };
-        uint64_t bitmapOffset = 0;
-        const uint64_t bitmapBytes = std::min<uint64_t>(m_volume.allocation_fork.logical_size,
-                                                        (m_volume.total_blocks + 7ULL) / 8ULL);
-        while (bitmapOffset < bitmapBytes && scan.found_blocks < scan.blocks_needed) {
-            const uint64_t chunkSize = std::min<uint64_t>(kHfsAllocationBitmapScanChunkBytes,
-                                                          bitmapBytes - bitmapOffset);
+        uint64_t bitmap_offset = 0;
+        const uint64_t bitmap_bytes = std::min<uint64_t>(m_volume.allocation_fork.logical_size,
+                                                         (m_volume.total_blocks + 7ULL) / 8ULL);
+        while (bitmap_offset < bitmap_bytes && scan.found_blocks < scan.blocks_needed) {
+            const uint64_t chunk_size = std::min<uint64_t>(kHfsAllocationBitmapScanChunkBytes,
+                                                           bitmap_bytes - bitmap_offset);
             const auto bytes = readForkBytes(m_volume.allocation_fork,
                                              kHfsAllocationFileId,
                                              kHfsDataForkType,
-                                             bitmapOffset,
-                                             chunkSize);
+                                             bitmap_offset,
+                                             chunk_size);
             if (!bytes.has_value()) {
                 blockers->append(QStringLiteral("Unable to scan HFS+ allocation bitmap"));
                 blockers->append(m_blockers);
                 return std::nullopt;
             }
-            appendFreeExtentsFromBitmapChunk(*bytes, bitmapOffset, label, &scan);
+            appendFreeExtentsFromBitmapChunk(*bytes, bitmap_offset, label, &scan);
             if (!blockers->isEmpty()) {
                 return std::nullopt;
             }
-            bitmapOffset += chunkSize;
+            bitmap_offset += chunk_size;
         }
         if (scan.found_blocks != scan.blocks_needed) {
             blockers->append(
@@ -9670,17 +9697,18 @@ private:
     }
 
     void appendFreeExtentsFromBitmapChunk(const QByteArray& bytes,
-                                          uint64_t bitmapOffset,
+                                          uint64_t bitmap_offset,
                                           const QString& label,
                                           HfsFreeExtentScanState* scan) const {
-        for (qsizetype byteIndex = 0;
-             byteIndex < bytes.size() && scan->found_blocks < scan->blocks_needed;
-             ++byteIndex) {
-            const auto value = static_cast<quint8>(bytes.at(byteIndex));
-            const uint64_t byteBlockBase = (bitmapOffset + static_cast<uint64_t>(byteIndex)) * 8ULL;
+        for (qsizetype byte_index = 0;
+             byte_index < bytes.size() && scan->found_blocks < scan->blocks_needed;
+             ++byte_index) {
+            const auto value = static_cast<quint8>(bytes.at(byte_index));
+            const uint64_t byte_block_base = (bitmap_offset + static_cast<uint64_t>(byte_index)) *
+                                             8ULL;
             for (uint32_t bit = 0; bit < kBitsPerByte && scan->found_blocks < scan->blocks_needed;
                  ++bit) {
-                const uint64_t block = byteBlockBase + bit;
+                const uint64_t block = byte_block_base + bit;
                 if (block >= m_volume.total_blocks) {
                     return;
                 }
@@ -9711,8 +9739,8 @@ private:
         }
         if (!target->isEmpty()) {
             auto& last = target->last();
-            const uint64_t lastEnd = static_cast<uint64_t>(last.start_block) + last.block_count;
-            if (lastEnd == extent.start_block) {
+            const uint64_t last_end = static_cast<uint64_t>(last.start_block) + last.block_count;
+            if (last_end == extent.start_block) {
                 last.block_count += extent.block_count;
                 return;
             }
@@ -9726,11 +9754,11 @@ private:
         if (!bytes.has_value()) {
             return std::nullopt;
         }
-        auto updatedBytes = *bytes;
-        if (!setAllocationBits(extents, &updatedBytes, blockers)) {
+        auto updated_bytes = *bytes;
+        if (!setAllocationBits(extents, &updated_bytes, blockers)) {
             return std::nullopt;
         }
-        return updatedBytes;
+        return updated_bytes;
     }
 
     [[nodiscard]] static bool setAllocationBits(const QVector<HfsExtent>& extents,
@@ -9748,8 +9776,8 @@ private:
                                                       QVector<HfsAllocationBitmapByte>* bytes,
                                                       QStringList* blockers) {
         for (uint32_t block = 0; block < extent.block_count; ++block) {
-            const uint64_t allocationBlock = static_cast<uint64_t>(extent.start_block) + block;
-            if (!setAllocationBlockBit(allocationBlock, bytes, blockers)) {
+            const uint64_t allocation_block = static_cast<uint64_t>(extent.start_block) + block;
+            if (!setAllocationBlockBit(allocation_block, bytes, blockers)) {
                 return false;
             }
         }
@@ -9759,9 +9787,9 @@ private:
     [[nodiscard]] static bool setAllocationBlockBit(uint64_t allocationBlock,
                                                     QVector<HfsAllocationBitmapByte>* bytes,
                                                     QStringList* blockers) {
-        const uint64_t byteOffset = allocationBlock / 8U;
+        const uint64_t byte_offset = allocationBlock / 8U;
         const quint8 mask = static_cast<quint8>(0x80U >> (allocationBlock % 8U));
-        auto* byte = allocationBitmapByte(bytes, byteOffset);
+        auto* byte = allocationBitmapByte(bytes, byte_offset);
         if (!byte) {
             blockers->append(QStringLiteral("HFS+ allocation bitmap byte was not staged"));
             return false;
@@ -9825,24 +9853,27 @@ private:
             m_blockers.append(QStringLiteral("Requested HFS+ fork write is out of range"));
             return std::nullopt;
         }
+        if (!orderForkWrite(fork, fileId)) {
+            return std::nullopt;
+        }
 
         int chunks = 0;
         uint64_t remaining = static_cast<uint64_t>(data.size());
         uint64_t cursor = offset;
         qsizetype dataOffset = 0;
         while (remaining > 0) {
-            const uint64_t withinBlock = cursor % m_volume.block_size;
-            const uint64_t chunkSize = std::min<uint64_t>(remaining,
-                                                          m_volume.block_size - withinBlock);
-            const auto deviceOffset =
-                deviceOffsetForForkCursor(fork, fileId, forkType, cursor, withinBlock);
-            if (!deviceOffset.has_value() ||
-                !writeAt(*deviceOffset, data.constData() + dataOffset, chunkSize)) {
+            const uint64_t within_block = cursor % m_volume.block_size;
+            const uint64_t chunk_size = std::min<uint64_t>(remaining,
+                                                           m_volume.block_size - within_block);
+            const auto device_offset =
+                deviceOffsetForForkCursor(fork, fileId, forkType, cursor, within_block);
+            if (!device_offset.has_value() ||
+                !writeAt(*device_offset, data.constData() + dataOffset, chunk_size)) {
                 return std::nullopt;
             }
-            cursor += chunkSize;
-            remaining -= chunkSize;
-            dataOffset += static_cast<qsizetype>(chunkSize);
+            cursor += chunk_size;
+            remaining -= chunk_size;
+            dataOffset += static_cast<qsizetype>(chunk_size);
             ++chunks;
         }
         return chunks;
@@ -9873,23 +9904,26 @@ private:
             m_blockers.append(QStringLiteral("Requested HFS+ fork write exceeds allocation"));
             return std::nullopt;
         }
+        if (!orderForkWrite(fork, fileId)) {
+            return std::nullopt;
+        }
 
         int chunks = 0;
         uint64_t remaining = source.size();
         uint64_t cursor = offset;
         while (remaining > 0) {
-            const uint64_t withinBlock = cursor % m_volume.block_size;
-            const uint64_t chunkSize = std::min<uint64_t>(remaining,
-                                                          m_volume.block_size - withinBlock);
-            const auto chunk = source.nextChunk(chunkSize);
-            const auto deviceOffset =
-                deviceOffsetForForkCursor(fork, fileId, forkType, cursor, withinBlock);
-            if (!chunk.has_value() || !deviceOffset.has_value() ||
-                !writeAt(*deviceOffset, chunk->constData(), chunkSize)) {
+            const uint64_t within_block = cursor % m_volume.block_size;
+            const uint64_t chunk_size = std::min<uint64_t>(remaining,
+                                                           m_volume.block_size - within_block);
+            const auto chunk = source.nextChunk(chunk_size);
+            const auto device_offset =
+                deviceOffsetForForkCursor(fork, fileId, forkType, cursor, within_block);
+            if (!chunk.has_value() || !device_offset.has_value() ||
+                !writeAt(*device_offset, chunk->constData(), chunk_size)) {
                 return std::nullopt;
             }
-            cursor += chunkSize;
-            remaining -= chunkSize;
+            cursor += chunk_size;
+            remaining -= chunk_size;
             ++chunks;
         }
         return chunks;
@@ -9897,77 +9931,78 @@ private:
 
     [[nodiscard]] std::optional<int> zeroStaleTail(const HfsCatalogRecord& record,
                                                    HfsForkSelector selector,
-                                                   uint64_t newSize) {
-        const uint64_t forkSize = catalogForkSize(record, selector);
-        if (newSize >= forkSize) {
+                                                   uint64_t new_size) {
+        const uint64_t fork_size = catalogForkSize(record, selector);
+        if (new_size >= fork_size) {
             return 0;
         }
-        const uint64_t staleBytes = forkSize - newSize;
-        if (staleBytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
+        const uint64_t stale_bytes = fork_size - new_size;
+        if (stale_bytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
             m_blockers.append(QStringLiteral("HFS+ stale-tail zeroing is too large"));
             return std::nullopt;
         }
-        const QByteArray zeros(static_cast<qsizetype>(staleBytes), '\0');
+        const QByteArray zeros(static_cast<qsizetype>(stale_bytes), '\0');
         return writeForkBytes(catalogForkFor(record, selector),
                               record.catalog_id,
                               catalogForkType(selector),
-                              newSize,
+                              new_size,
                               zeros);
     }
 
     [[nodiscard]] std::optional<int> updateCatalogFileForkLogicalSize(
-        const HfsCatalogRecord& record, HfsForkSelector selector, uint64_t newSize) {
-        uint64_t sizeFieldOffset = 0;
+        const HfsCatalogRecord& record, HfsForkSelector selector, uint64_t new_size) {
+        uint64_t size_field_offset = 0;
         if (!checkedAdd(record.catalog_data_offset,
                         catalogForkRecordOffset(selector) + kHfsForkLogicalSizeOffset,
-                        &sizeFieldOffset)) {
+                        &size_field_offset)) {
             m_blockers.append(QStringLiteral("HFS+ catalog size-field offset overflow"));
             return std::nullopt;
         }
         return writeForkBytes(m_volume.catalog_fork,
                               kHfsCatalogFileId,
                               kHfsDataForkType,
-                              sizeFieldOffset,
-                              be64Bytes(newSize));
+                              size_field_offset,
+                              be64Bytes(new_size));
     }
 
     [[nodiscard]] std::optional<int> updateCatalogFileForkData(const HfsCatalogRecord& record,
                                                                HfsForkSelector selector,
                                                                const HfsForkData& fork) {
-        uint64_t forkBaseOffset = 0;
+        uint64_t fork_base_offset = 0;
         if (!checkedAdd(
-                record.catalog_data_offset, catalogForkRecordOffset(selector), &forkBaseOffset)) {
+                record.catalog_data_offset, catalogForkRecordOffset(selector), &fork_base_offset)) {
             m_blockers.append(QStringLiteral("HFS+ catalog fork-data offset overflow"));
             return std::nullopt;
         }
         int chunks = 0;
-        const auto logicalSizeChunks = writeForkBytes(m_volume.catalog_fork,
-                                                      kHfsCatalogFileId,
-                                                      kHfsDataForkType,
-                                                      forkBaseOffset + kHfsForkLogicalSizeOffset,
-                                                      be64Bytes(fork.logical_size));
-        if (!logicalSizeChunks.has_value()) {
+        const auto logical_size_chunks =
+            writeForkBytes(m_volume.catalog_fork,
+                           kHfsCatalogFileId,
+                           kHfsDataForkType,
+                           fork_base_offset + kHfsForkLogicalSizeOffset,
+                           be64Bytes(fork.logical_size));
+        if (!logical_size_chunks.has_value()) {
             return std::nullopt;
         }
-        chunks += *logicalSizeChunks;
-        const auto totalBlockChunks = writeForkBytes(m_volume.catalog_fork,
-                                                     kHfsCatalogFileId,
-                                                     kHfsDataForkType,
-                                                     forkBaseOffset + kHfsForkTotalBlocksOffset,
-                                                     be32Bytes(fork.total_blocks));
-        if (!totalBlockChunks.has_value()) {
+        chunks += *logical_size_chunks;
+        const auto total_block_chunks = writeForkBytes(m_volume.catalog_fork,
+                                                       kHfsCatalogFileId,
+                                                       kHfsDataForkType,
+                                                       fork_base_offset + kHfsForkTotalBlocksOffset,
+                                                       be32Bytes(fork.total_blocks));
+        if (!total_block_chunks.has_value()) {
             return std::nullopt;
         }
-        chunks += *totalBlockChunks;
-        const auto extentChunks = writeForkBytes(m_volume.catalog_fork,
-                                                 kHfsCatalogFileId,
-                                                 kHfsDataForkType,
-                                                 forkBaseOffset + kHfsForkExtentsOffset,
-                                                 hfsForkExtentBytes(fork.extents));
-        if (!extentChunks.has_value()) {
+        chunks += *total_block_chunks;
+        const auto extent_chunks = writeForkBytes(m_volume.catalog_fork,
+                                                  kHfsCatalogFileId,
+                                                  kHfsDataForkType,
+                                                  fork_base_offset + kHfsForkExtentsOffset,
+                                                  hfsForkExtentBytes(fork.extents));
+        if (!extent_chunks.has_value()) {
             return std::nullopt;
         }
-        return chunks + *extentChunks;
+        return chunks + *extent_chunks;
     }
 
     [[nodiscard]] static QByteArray hfsForkExtentBytes(const QVector<HfsExtent>& extents) {
@@ -9994,13 +10029,13 @@ private:
         if (logicalSize >= *allocatedBytes) {
             return 0;
         }
-        const uint64_t slackBytes = *allocatedBytes - logicalSize;
-        if (slackBytes > m_volume.block_size ||
-            slackBytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
+        const uint64_t slack_bytes = *allocatedBytes - logicalSize;
+        if (slack_bytes > m_volume.block_size ||
+            slack_bytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
             m_blockers.append(QStringLiteral("HFS+ allocation-growth slack zeroing is too large"));
             return std::nullopt;
         }
-        const QByteArray zeros(static_cast<qsizetype>(slackBytes), '\0');
+        const QByteArray zeros(static_cast<qsizetype>(slack_bytes), '\0');
         return writeForkBytesWithinAllocated(fork, fileId, forkType, logicalSize, zeros);
     }
 
@@ -10036,6 +10071,9 @@ private:
             m_blockers.append(QStringLiteral("HFS+ write request is out of range"));
             return false;
         }
+        // From here the device may hold bytes that are not yet durable.
+        m_unflushed_writes = true;
+        m_unflushed_body_writes = true;
         if (!m_device->seek(static_cast<qint64>(offset))) {
             m_blockers.append(
                 QStringLiteral("Unable to seek HFS+ fork data for write at byte %1: %2")
@@ -10049,6 +10087,122 @@ private:
             return false;
         }
         return true;
+    }
+
+    // Which top-level structure a write barrier guards.
+    enum class HfsTopLevelHeader : std::uint8_t {
+        VolumeHeader,
+        JournalHeader,
+    };
+
+    // Issue #9 write barrier. The volume header (with its alternate copy) and, during a journal
+    // replay, the journal header are the structures a reader trusts first: the volume header
+    // holds the special files' extents and the volume counters, and the journal header says
+    // whether the logged blocks still need replaying. The engine writes in place on an image file
+    // or a raw whole-disk handle, neither of which is write-through, and the OS and drive caches
+    // may reorder writes; so every write made before a top-level header write is made durable
+    // first. Writes since the last flush that were themselves header writes need no flush (the
+    // header is not ordered against itself). A failed flush fails the operation before the header
+    // is written.
+    [[nodiscard]] bool flushBeforeTopLevelWrite(HfsTopLevelHeader header, QStringList* blockers) {
+        if (!m_unflushed_body_writes) {
+            return true;
+        }
+        QString flush_error;
+        if (!m_durable_flush(m_device, &flush_error)) {
+            blockers->append(QStringLiteral("HFS+ write barrier: the durable flush before the "
+                                            "%1 write failed: %2")
+                                 .arg(header == HfsTopLevelHeader::VolumeHeader
+                                          ? QStringLiteral("volume header")
+                                          : QStringLiteral("journal header"),
+                                      flush_error));
+            return false;
+        }
+        m_unflushed_body_writes = false;
+        m_unflushed_writes = false;
+        m_unflushed_file_data_writes = false;
+        return true;
+    }
+
+    // True when a fork write lands in a B-tree special file -- the catalog, the extents overflow
+    // file or the attributes file -- whose records name file data. A fork attribute's own blocks
+    // are written under the attributes file's id too, so the attributes file is told apart by its
+    // first extent (a B-tree's grown fork keeps that extent; file data never shares a block).
+    [[nodiscard]] bool isBTreeForkWrite(const HfsForkData& fork, uint32_t file_id) const {
+        if (file_id == kHfsCatalogFileId || file_id == kHfsExtentsFileId) {
+            return true;
+        }
+        const QVector<HfsExtent>& attributes = m_volume.attributes_fork.extents;
+        return file_id == kHfsAttributesFileId && !fork.extents.isEmpty() &&
+               !attributes.isEmpty() && attributes.constFirst().block_count != 0 &&
+               fork.extents.constFirst().start_block == attributes.constFirst().start_block;
+    }
+
+    // Issue #9 data barrier (found by the crash replayer, lane ENGINEP1 round 2). Every HFS+
+    // data-writing operation writes a file's new data blocks and then the catalog (or extents or
+    // attributes B-tree) record that names them, in place, through caches that may reorder
+    // writes: a power cut could leave the record on the media and not the data, so the file is
+    // listed at its new size with stale bytes, silently. So a B-tree write that follows file-data
+    // writes waits for a checked durable flush; a failed flush fails the operation before the
+    // record is written. Allocation-bitmap writes are neither (a bitmap bit without its record
+    // only leaks blocks). Run before each fork write; returns false when the operation must stop.
+    [[nodiscard]] bool orderForkWrite(const HfsForkData& fork, uint32_t file_id) {
+        if (file_id == kHfsAllocationFileId) {
+            return true;
+        }
+        if (!isBTreeForkWrite(fork, file_id)) {
+            m_unflushed_file_data_writes = true;
+            return true;
+        }
+        if (!m_unflushed_file_data_writes) {
+            return true;
+        }
+        QString flush_error;
+        if (!m_durable_flush(m_device, &flush_error)) {
+            m_blockers.append(QStringLiteral("HFS+ write barrier: the durable flush between a "
+                                             "file's data and the catalog record that names it "
+                                             "failed: %1")
+                                  .arg(flush_error));
+            return false;
+        }
+        m_unflushed_file_data_writes = false;
+        m_unflushed_body_writes = false;
+        m_unflushed_writes = false;
+        return true;
+    }
+
+    // Write a top-level header region behind the barrier above. The bytes written here are
+    // header bytes, so they do not count as body writes a later header write must wait for.
+    [[nodiscard]] bool writeTopLevelAt(uint64_t offset,
+                                       const QByteArray& bytes,
+                                       HfsTopLevelHeader header,
+                                       QStringList* blockers) {
+        if (!flushBeforeTopLevelWrite(header, blockers)) {
+            return false;
+        }
+        const bool written =
+            writeAt(offset, bytes.constData(), static_cast<uint64_t>(bytes.size()));
+        m_unflushed_body_writes = false;
+        return written;
+    }
+
+    // The second barrier: once an operation's last top-level header write (the alternate volume
+    // header) is issued, flush it so the operation is not reported done while its headers sit in
+    // a cache.
+    void flushAfterTopLevelWrites(QStringList* blockers) {
+        if (!m_unflushed_writes) {
+            return;
+        }
+        QString flush_error;
+        if (!m_durable_flush(m_device, &flush_error)) {
+            blockers->append(QStringLiteral("HFS+ write barrier: the durable flush after the "
+                                            "volume header write failed: %1")
+                                 .arg(flush_error));
+            return;
+        }
+        m_unflushed_body_writes = false;
+        m_unflushed_writes = false;
+        m_unflushed_file_data_writes = false;
     }
 
     [[nodiscard]] static QString sha256Hex(const QByteArray& data) {
@@ -10106,20 +10260,20 @@ private:
             return std::nullopt;
         }
         const uint32_t allocationBlockSize = be32(mdb, kHfsWrapperAllocationBlockSizeOffset);
-        const uint16_t allocationStartSector = be16(mdb, kHfsWrapperAllocationBlockStartOffset);
+        const uint16_t allocation_start_sector = be16(mdb, kHfsWrapperAllocationBlockStartOffset);
         const uint16_t extentStartBlock = be16(mdb, kHfsWrapperEmbeddedExtentStartOffset);
         const uint16_t extentBlockCount = be16(mdb, kHfsWrapperEmbeddedExtentCountOffset);
         if (!wrapperGeometryLooksValid(allocationBlockSize, extentBlockCount)) {
             return std::nullopt;
         }
         const auto offset =
-            wrapperEmbeddedOffset(allocationStartSector, extentStartBlock, allocationBlockSize);
-        uint64_t extentBytes = 0;
+            wrapperEmbeddedOffset(allocation_start_sector, extentStartBlock, allocationBlockSize);
+        uint64_t extent_bytes = 0;
         if (!offset.has_value() ||
-            !checkedMul(extentBlockCount, allocationBlockSize, &extentBytes)) {
+            !checkedMul(extentBlockCount, allocationBlockSize, &extent_bytes)) {
             return std::nullopt;
         }
-        return HfsWrapperExtent{.offset = *offset, .length_bytes = extentBytes};
+        return HfsWrapperExtent{.offset = *offset, .length_bytes = extent_bytes};
     }
 
     [[nodiscard]] static bool wrapperHeaderLooksLikeHfsPlus(const QByteArray& mdb) {
@@ -10135,23 +10289,23 @@ private:
 
     [[nodiscard]] static std::optional<uint64_t> wrapperEmbeddedOffset(
         uint16_t allocationStartSector, uint16_t extentStartBlock, uint32_t allocationBlockSize) {
-        uint64_t allocationStartBytes = 0;
-        uint64_t extentStartBytes = 0;
-        uint64_t embeddedOffset = 0;
-        if (!checkedMul(allocationStartSector, kHfsWrapperSectorBytes, &allocationStartBytes) ||
-            !checkedMul(extentStartBlock, allocationBlockSize, &extentStartBytes) ||
-            !checkedAdd(allocationStartBytes, extentStartBytes, &embeddedOffset)) {
+        uint64_t allocation_start_bytes = 0;
+        uint64_t extent_start_bytes = 0;
+        uint64_t embedded_offset = 0;
+        if (!checkedMul(allocationStartSector, kHfsWrapperSectorBytes, &allocation_start_bytes) ||
+            !checkedMul(extentStartBlock, allocationBlockSize, &extent_start_bytes) ||
+            !checkedAdd(allocation_start_bytes, extent_start_bytes, &embedded_offset)) {
             return std::nullopt;
         }
-        return embeddedOffset;
+        return embedded_offset;
     }
 
     [[nodiscard]] std::optional<QByteArray> readVolumeHeaderAt(uint64_t volumeOffset) {
-        uint64_t headerOffset = 0;
-        if (!checkedAdd(volumeOffset, kHfsVolumeHeaderOffset, &headerOffset)) {
+        uint64_t header_offset = 0;
+        if (!checkedAdd(volumeOffset, kHfsVolumeHeaderOffset, &header_offset)) {
             return std::nullopt;
         }
-        const auto header = readAt(headerOffset, kHfsVolumeHeaderSize);
+        const auto header = readAt(header_offset, kHfsVolumeHeaderSize);
         if (!header.has_value() || hfsFamilyName(*header, 0).isEmpty()) {
             return std::nullopt;
         }
@@ -10256,14 +10410,14 @@ private:
             return true;
         }
         uint64_t volumeBytes = 0;
-        uint64_t volumeEnd = 0;
-        uint64_t extentEnd = 0;
+        uint64_t volume_end = 0;
+        uint64_t extent_end = 0;
         if (!checkedMul(m_volume.total_blocks, m_volume.block_size, &volumeBytes) ||
-            !checkedAdd(m_volume.volume_offset, volumeBytes, &volumeEnd) ||
-            !checkedAdd(m_volume.volume_offset, m_volume.embedded_extent_bytes, &extentEnd)) {
+            !checkedAdd(m_volume.volume_offset, volumeBytes, &volume_end) ||
+            !checkedAdd(m_volume.volume_offset, m_volume.embedded_extent_bytes, &extent_end)) {
             return true;
         }
-        return volumeEnd > extentEnd;
+        return volume_end > extent_end;
     }
 
     void appendCatalogForkBlockers() {
@@ -10554,64 +10708,66 @@ private:
                                                                 uint8_t forkType,
                                                                 uint64_t cursor,
                                                                 uint64_t remaining) {
-        const uint64_t withinBlock = cursor % m_volume.block_size;
-        const uint64_t chunkSize = std::min<uint64_t>(remaining, m_volume.block_size - withinBlock);
-        const auto deviceOffset =
-            deviceOffsetForForkCursor(fork, fileId, forkType, cursor, withinBlock);
-        if (!deviceOffset.has_value()) {
+        const uint64_t within_block = cursor % m_volume.block_size;
+        const uint64_t chunk_size = std::min<uint64_t>(remaining,
+                                                       m_volume.block_size - within_block);
+        const auto device_offset =
+            deviceOffsetForForkCursor(fork, fileId, forkType, cursor, within_block);
+        if (!device_offset.has_value()) {
             return std::nullopt;
         }
-        const auto bytes = readAt(*deviceOffset, static_cast<qsizetype>(chunkSize));
+        const auto bytes = readAt(*device_offset, static_cast<qsizetype>(chunk_size));
         if (!bytes.has_value()) {
             m_blockers.append(QStringLiteral("Unable to read HFS+ fork data"));
             return std::nullopt;
         }
-        return HfsForkReadChunk{.bytes = *bytes, .size = chunkSize};
+        return HfsForkReadChunk{.bytes = *bytes, .size = chunk_size};
     }
 
     [[nodiscard]] std::optional<HfsForkReadChunk> readForkChunkInitialExtents(
         const HfsForkData& fork, uint64_t cursor, uint64_t remaining) {
-        const uint64_t withinBlock = cursor % m_volume.block_size;
-        const uint64_t chunkSize = std::min<uint64_t>(remaining, m_volume.block_size - withinBlock);
-        const auto deviceOffset = deviceOffsetForInitialForkCursor(fork, cursor, withinBlock);
-        if (!deviceOffset.has_value()) {
+        const uint64_t within_block = cursor % m_volume.block_size;
+        const uint64_t chunk_size = std::min<uint64_t>(remaining,
+                                                       m_volume.block_size - within_block);
+        const auto device_offset = deviceOffsetForInitialForkCursor(fork, cursor, within_block);
+        if (!device_offset.has_value()) {
             return std::nullopt;
         }
-        const auto bytes = readAt(*deviceOffset, static_cast<qsizetype>(chunkSize));
+        const auto bytes = readAt(*device_offset, static_cast<qsizetype>(chunk_size));
         if (!bytes.has_value()) {
             m_blockers.append(QStringLiteral("Unable to read HFS+ fork data"));
             return std::nullopt;
         }
-        return HfsForkReadChunk{.bytes = *bytes, .size = chunkSize};
+        return HfsForkReadChunk{.bytes = *bytes, .size = chunk_size};
     }
 
     [[nodiscard]] std::optional<uint64_t> deviceOffsetForForkCursor(const HfsForkData& fork,
                                                                     uint32_t fileId,
                                                                     uint8_t forkType,
                                                                     uint64_t cursor,
-                                                                    uint64_t withinBlock) {
+                                                                    uint64_t within_block) {
         const auto block = physicalBlockForForkOffset(fork, fileId, forkType, cursor);
         if (!block.has_value()) {
             return std::nullopt;
         }
-        return deviceOffsetForPhysicalBlock(*block, withinBlock);
+        return deviceOffsetForPhysicalBlock(*block, within_block);
     }
 
     [[nodiscard]] std::optional<uint64_t> deviceOffsetForInitialForkCursor(const HfsForkData& fork,
                                                                            uint64_t cursor,
-                                                                           uint64_t withinBlock) {
-        const uint64_t logicalBlock = cursor / m_volume.block_size;
-        const auto block = physicalBlockInExtents(fork.extents, 0, logicalBlock);
+                                                                           uint64_t within_block) {
+        const uint64_t logical_block = cursor / m_volume.block_size;
+        const auto block = physicalBlockInExtents(fork.extents, 0, logical_block);
         if (!block.has_value()) {
             m_blockers.append(
                 QStringLiteral("HFS+ initial extents do not cover requested fork read"));
             return std::nullopt;
         }
-        return deviceOffsetForPhysicalBlock(*block, withinBlock);
+        return deviceOffsetForPhysicalBlock(*block, within_block);
     }
 
     [[nodiscard]] std::optional<uint64_t> deviceOffsetForPhysicalBlock(uint64_t block,
-                                                                       uint64_t withinBlock) {
+                                                                       uint64_t within_block) {
         // Bound the block to the volume: a malformed extent's start block would otherwise
         // read PAST the volume into unrelated device regions (a raw-device mount reads other
         // partitions' bytes as file content).
@@ -10620,45 +10776,46 @@ private:
                 QStringLiteral("HFS+ extent block %1 lies outside the volume").arg(block));
             return std::nullopt;
         }
-        uint64_t deviceOffset = 0;
-        uint64_t blockOffset = 0;
-        if (!checkedMul(block, m_volume.block_size, &blockOffset) ||
-            !checkedAdd(m_volume.volume_offset, blockOffset, &deviceOffset) ||
-            !checkedAdd(deviceOffset, withinBlock, &deviceOffset)) {
+        uint64_t device_offset = 0;
+        uint64_t block_offset = 0;
+        if (!checkedMul(block, m_volume.block_size, &block_offset) ||
+            !checkedAdd(m_volume.volume_offset, block_offset, &device_offset) ||
+            !checkedAdd(device_offset, within_block, &device_offset)) {
             m_blockers.append(QStringLiteral("HFS+ device offset overflow"));
             return std::nullopt;
         }
-        return deviceOffset;
+        return device_offset;
     }
 
     [[nodiscard]] std::optional<uint64_t> physicalBlockForForkOffset(const HfsForkData& fork,
                                                                      uint32_t fileId,
                                                                      uint8_t forkType,
                                                                      uint64_t offset) {
-        const uint64_t logicalBlock = offset / m_volume.block_size;
-        const auto initialBlock = physicalBlockInExtents(fork.extents, 0, logicalBlock);
-        if (initialBlock.has_value()) {
-            return initialBlock;
+        const uint64_t logical_block = offset / m_volume.block_size;
+        const auto initial_block = physicalBlockInExtents(fork.extents, 0, logical_block);
+        if (initial_block.has_value()) {
+            return initial_block;
         }
-        const auto overflowBlock = physicalBlockFromOverflowExtents(fileId, forkType, logicalBlock);
-        if (overflowBlock.has_value()) {
-            return overflowBlock;
+        const auto overflow_block =
+            physicalBlockFromOverflowExtents(fileId, forkType, logical_block);
+        if (overflow_block.has_value()) {
+            return overflow_block;
         }
         m_blockers.append(QStringLiteral("HFS+ overflow extent record was not found"));
         return std::nullopt;
     }
 
     [[nodiscard]] static std::optional<uint64_t> physicalBlockInExtents(
-        const QVector<HfsExtent>& extents, uint64_t logicalBase, uint64_t logicalBlock) {
+        const QVector<HfsExtent>& extents, uint64_t logical_base, uint64_t logical_block) {
         for (const auto& extent : extents) {
-            uint64_t extentEnd = 0;
-            if (!checkedAdd(logicalBase, extent.block_count, &extentEnd)) {
+            uint64_t extent_end = 0;
+            if (!checkedAdd(logical_base, extent.block_count, &extent_end)) {
                 return std::nullopt;
             }
-            if (logicalBlock >= logicalBase && logicalBlock < extentEnd) {
-                return static_cast<uint64_t>(extent.start_block) + (logicalBlock - logicalBase);
+            if (logical_block >= logical_base && logical_block < extent_end) {
+                return static_cast<uint64_t>(extent.start_block) + (logical_block - logical_base);
             }
-            logicalBase = extentEnd;
+            logical_base = extent_end;
         }
         return std::nullopt;
     }
@@ -10698,7 +10855,7 @@ private:
                              m_catalog.node_size);
     }
 
-    [[nodiscard]] std::optional<HfsCatalogScanSummary> scanCatalogRecords(int maxRecords) {
+    [[nodiscard]] std::optional<HfsCatalogScanSummary> scanCatalogRecords(int max_records) {
         HfsCatalogScanSummary summary;
         uint32_t nodeNumber = m_catalog.first_leaf_node;
         int visited = 0;
@@ -10709,7 +10866,7 @@ private:
             }
             const auto node = readCatalogNode(nodeNumber);
             if (!node.has_value() ||
-                !scanCatalogLeafNode(*node, nodeNumber, maxRecords, &summary)) {
+                !scanCatalogLeafNode(*node, nodeNumber, max_records, &summary)) {
                 return std::nullopt;
             }
             nodeNumber = be32(*node, 0);
@@ -10726,20 +10883,20 @@ private:
 
     [[nodiscard]] bool scanCatalogLeafNode(const QByteArray& node,
                                            uint32_t nodeNumber,
-                                           int maxRecords,
+                                           int max_records,
                                            HfsCatalogScanSummary* summary) {
         if (static_cast<int8_t>(node.at(kBTreeKindOffset)) != kBTreeLeafNode ||
             static_cast<uint8_t>(node.at(kBTreeHeightOffset)) != 1) {
             m_blockers.append(QStringLiteral("Invalid HFS+ catalog leaf node"));
             return false;
         }
-        const uint16_t numRecords = be16(node, kBTreeNumRecordsOffset);
-        const auto offsets = recordOffsets(node, numRecords);
+        const uint16_t num_records = be16(node, kBTreeNumRecordsOffset);
+        const auto offsets = recordOffsets(node, num_records);
         if (!offsets.has_value()) {
             return false;
         }
         for (int index = 0; index < offsets->size(); ++index) {
-            if (summary->records >= maxRecords) {
+            if (summary->records >= max_records) {
                 m_blockers.append(QStringLiteral("HFS+ catalog consistency record cap reached"));
                 return false;
             }
@@ -10817,7 +10974,7 @@ private:
         details->append(QStringLiteral("Other records: %1").arg(summary.other_records));
     }
 
-    [[nodiscard]] std::optional<HfsAttributeScanSummary> scanAttributeRecords(int maxRecords) {
+    [[nodiscard]] std::optional<HfsAttributeScanSummary> scanAttributeRecords(int max_records) {
         HfsAttributeScanSummary summary;
         if (m_volume.attributes_fork.logical_size == 0 ||
             m_volume.attributes_fork.extents.isEmpty()) {
@@ -10839,7 +10996,7 @@ private:
             const auto node = readAttributeNode(attributes, nodeNumber);
             if (!node.has_value() ||
                 !scanAttributeLeafNode(
-                    *node, attributes.node_size, nodeNumber, maxRecords, &summary)) {
+                    *node, attributes.node_size, nodeNumber, max_records, &summary)) {
                 return std::nullopt;
             }
             nodeNumber = be32(*node, 0);
@@ -10908,20 +11065,20 @@ private:
     [[nodiscard]] bool scanAttributeLeafNode(const QByteArray& node,
                                              uint16_t nodeSize,
                                              uint32_t nodeNumber,
-                                             int maxRecords,
+                                             int max_records,
                                              HfsAttributeScanSummary* summary) {
         if (static_cast<int8_t>(node.at(kBTreeKindOffset)) != kBTreeLeafNode ||
             static_cast<uint8_t>(node.at(kBTreeHeightOffset)) != 1) {
             m_blockers.append(QStringLiteral("Invalid HFS+ attributes leaf node"));
             return false;
         }
-        const uint16_t numRecords = be16(node, kBTreeNumRecordsOffset);
-        const auto offsets = recordOffsets(node, numRecords);
+        const uint16_t num_records = be16(node, kBTreeNumRecordsOffset);
+        const auto offsets = recordOffsets(node, num_records);
         if (!offsets.has_value()) {
             return false;
         }
         for (int index = 0; index < offsets->size(); ++index) {
-            if (summary->records >= maxRecords) {
+            if (summary->records >= max_records) {
                 m_blockers.append(QStringLiteral("HFS+ attributes consistency record cap reached"));
                 return false;
             }
@@ -10996,13 +11153,13 @@ private:
         if (dataOffset + kHfsAttributeRecordTypeBytes > end) {
             return std::nullopt;
         }
-        const uint16_t nameLength = be16(node, offset + kHfsAttributeKeyNameLengthOffset);
-        if (nameLength > kHfsMaximumNameChars) {
+        const uint16_t name_length = be16(node, offset + kHfsAttributeKeyNameLengthOffset);
+        if (name_length > kHfsMaximumNameChars) {
             return std::nullopt;
         }
-        const qsizetype nameBytes = static_cast<qsizetype>(nameLength) * kUint16Size;
-        const qsizetype nameOffset = offset + kHfsAttributeKeyNameOffset;
-        if (nameOffset > dataOffset || dataOffset - nameOffset < nameBytes) {
+        const qsizetype name_bytes = static_cast<qsizetype>(name_length) * kUint16Size;
+        const qsizetype name_offset = offset + kHfsAttributeKeyNameOffset;
+        if (name_offset > dataOffset || dataOffset - name_offset < name_bytes) {
             return std::nullopt;
         }
 
@@ -11010,7 +11167,7 @@ private:
         key.file_id = be32(node, offset + kHfsAttributeKeyFileIdOffset);
         key.start_block = be32(node, offset + kHfsAttributeKeyStartBlockOffset);
         key.data_offset = dataOffset;
-        key.name = unicodeField(node, nameOffset, nameLength);
+        key.name = unicodeField(node, name_offset, name_length);
         if (key.name.contains(QChar::Null)) {
             return std::nullopt;
         }
@@ -11020,9 +11177,9 @@ private:
     [[nodiscard]] static bool attributeDataOffset(const HfsAttributeRecordBounds& bounds,
                                                   qsizetype dataOffset,
                                                   uint64_t* output) {
-        uint64_t nodeBase = 0;
-        return dataOffset >= 0 && checkedMul(bounds.node_number, bounds.node_size, &nodeBase) &&
-               checkedAdd(nodeBase, static_cast<uint64_t>(dataOffset), output);
+        uint64_t node_base = 0;
+        return dataOffset >= 0 && checkedMul(bounds.node_number, bounds.node_size, &node_base) &&
+               checkedAdd(node_base, static_cast<uint64_t>(dataOffset), output);
     }
 
     void parseAttributePayload(const QByteArray& node,
@@ -11034,14 +11191,14 @@ private:
             return;
         }
 
-        const qsizetype typedPayloadOffset = dataOffset + kHfsAttributeForkDataOffset;
+        const qsizetype typed_payload_offset = dataOffset + kHfsAttributeForkDataOffset;
         if (record->record_type == kHfsAttributeForkDataRecord) {
-            if (!hasBytes(node, typedPayloadOffset, kHfsForkDataBytes) ||
-                typedPayloadOffset + kHfsForkDataBytes > end) {
+            if (!hasBytes(node, typed_payload_offset, kHfsForkDataBytes) ||
+                typed_payload_offset + kHfsForkDataBytes > end) {
                 record->payload_complete = false;
                 return;
             }
-            const HfsForkData fork = parseFork(node, typedPayloadOffset);
+            const HfsForkData fork = parseFork(node, typed_payload_offset);
             record->has_fork_data = true;
             record->fork_data = fork;
             record->fork_logical_size = fork.logical_size;
@@ -11051,14 +11208,14 @@ private:
         }
 
         if (record->record_type == kHfsAttributeExtentsRecord) {
-            if (!hasBytes(node, typedPayloadOffset, kHfsExtentsRecordBytes) ||
-                typedPayloadOffset + kHfsExtentsRecordBytes > end) {
+            if (!hasBytes(node, typed_payload_offset, kHfsExtentsRecordBytes) ||
+                typed_payload_offset + kHfsExtentsRecordBytes > end) {
                 record->payload_complete = false;
                 return;
             }
             record->has_extent_data = true;
-            record->extent_count = countExtents(node, typedPayloadOffset);
-            record->extents = parseExtents(node, typedPayloadOffset);
+            record->extent_count = countExtents(node, typed_payload_offset);
+            record->extents = parseExtents(node, typed_payload_offset);
         }
     }
 
@@ -11066,15 +11223,15 @@ private:
                                      qsizetype dataOffset,
                                      qsizetype end,
                                      HfsAttributeRecord* record) const {
-        const qsizetype sizeOffset = dataOffset + kHfsAttributeInlineSizeOffset;
-        const qsizetype valueOffset = dataOffset + kHfsAttributeInlineDataOffset;
-        if (!hasBytes(node, sizeOffset, kUint32Size) || valueOffset > end) {
+        const qsizetype size_offset = dataOffset + kHfsAttributeInlineSizeOffset;
+        const qsizetype value_offset = dataOffset + kHfsAttributeInlineDataOffset;
+        if (!hasBytes(node, size_offset, kUint32Size) || value_offset > end) {
             record->payload_complete = false;
             record->inline_available_bytes =
                 std::max<qsizetype>(0, end - (dataOffset + kHfsAttributeRecordTypeBytes));
             return;
         }
-        record->inline_size = be32(node, sizeOffset);
+        record->inline_size = be32(node, size_offset);
         if (!checkedAdd(record->attribute_data_offset,
                         kHfsAttributeInlineSizeOffset,
                         &record->inline_size_offset) ||
@@ -11084,13 +11241,13 @@ private:
             record->payload_complete = false;
             return;
         }
-        record->inline_available_bytes = std::max<qsizetype>(0, end - valueOffset);
+        record->inline_available_bytes = std::max<qsizetype>(0, end - value_offset);
         if (record->inline_size > static_cast<uint32_t>(record->inline_available_bytes)) {
             record->payload_complete = false;
             return;
         }
         record->has_inline_data = true;
-        record->inline_data = node.mid(valueOffset, static_cast<qsizetype>(record->inline_size));
+        record->inline_data = node.mid(value_offset, static_cast<qsizetype>(record->inline_size));
     }
 
     [[nodiscard]] static int countExtents(const QByteArray& node, qsizetype offset) {
@@ -11278,21 +11435,21 @@ private:
     }
 
     [[nodiscard]] std::optional<int> zeroInlineAttributeTail(const HfsAttributeRecord& record,
-                                                             uint64_t newSize) {
-        if (newSize >= record.inline_size) {
+                                                             uint64_t new_size) {
+        if (new_size >= record.inline_size) {
             return 0;
         }
-        const uint64_t staleBytes = record.inline_size - newSize;
-        if (staleBytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
+        const uint64_t stale_bytes = record.inline_size - new_size;
+        if (stale_bytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
             m_blockers.append(
                 QStringLiteral("HFS+ inline attribute stale-tail zeroing is too large"));
             return std::nullopt;
         }
-        const QByteArray zeros(static_cast<qsizetype>(staleBytes), '\0');
+        const QByteArray zeros(static_cast<qsizetype>(stale_bytes), '\0');
         return writeForkBytes(m_volume.attributes_fork,
                               kHfsAttributesFileId,
                               kHfsDataForkType,
-                              record.inline_data_offset + newSize,
+                              record.inline_data_offset + new_size,
                               zeros);
     }
 
@@ -11306,9 +11463,9 @@ private:
             return;
         }
         appendForkAttributeSizeBlockers(record, data, options, blockers);
-        const uint64_t bytesToCover = std::max(static_cast<uint64_t>(data.size()),
-                                               record.fork_logical_size);
-        appendAttributeForkPhysicalMapBlockers(record, allRecords, bytesToCover, blockers);
+        const uint64_t bytes_to_cover = std::max(static_cast<uint64_t>(data.size()),
+                                                 record.fork_logical_size);
+        appendAttributeForkPhysicalMapBlockers(record, allRecords, bytes_to_cover, blockers);
     }
 
     static void appendForkAttributeTypeBlockers(const HfsAttributeRecord& record,
@@ -11356,25 +11513,25 @@ private:
 
     void appendAttributeForkPhysicalMapBlockers(const HfsAttributeRecord& record,
                                                 const QVector<HfsAttributeRecord>& allRecords,
-                                                uint64_t bytesToCover,
+                                                uint64_t bytes_to_cover,
                                                 QStringList* blockers) {
-        if (bytesToCover == 0) {
+        if (bytes_to_cover == 0) {
             return;
         }
-        uint64_t logicalBlocks = bytesToCover / m_volume.block_size;
-        if ((bytesToCover % m_volume.block_size) != 0) {
-            ++logicalBlocks;
+        uint64_t logical_blocks = bytes_to_cover / m_volume.block_size;
+        if ((bytes_to_cover % m_volume.block_size) != 0) {
+            ++logical_blocks;
         }
-        QSet<uint64_t> seenBlocks;
-        for (uint64_t logicalBlock = 0; logicalBlock < logicalBlocks; ++logicalBlock) {
-            const auto physicalBlock =
-                physicalBlockForAttributeLogicalBlock(record, allRecords, logicalBlock);
-            if (!physicalBlock.has_value()) {
+        QSet<uint64_t> seen_blocks;
+        for (uint64_t logical_block = 0; logical_block < logical_blocks; ++logical_block) {
+            const auto physical_block =
+                physicalBlockForAttributeLogicalBlock(record, allRecords, logical_block);
+            if (!physical_block.has_value()) {
                 blockers->append(QStringLiteral(
                     "HFS+ fork attribute extent map does not cover existing allocation"));
                 return;
             }
-            if (!attributePhysicalBlockIsWritable(*physicalBlock, &seenBlocks, blockers)) {
+            if (!attributePhysicalBlockIsWritable(*physical_block, &seen_blocks, blockers)) {
                 return;
             }
         }
@@ -11383,47 +11540,48 @@ private:
     [[nodiscard]] static std::optional<uint64_t> physicalBlockForAttributeLogicalBlock(
         const HfsAttributeRecord& record,
         const QVector<HfsAttributeRecord>& allRecords,
-        uint64_t logicalBlock) {
-        const auto initialBlock = physicalBlockInExtents(record.fork_data.extents, 0, logicalBlock);
-        if (initialBlock.has_value()) {
-            return initialBlock;
+        uint64_t logical_block) {
+        const auto initial_block =
+            physicalBlockInExtents(record.fork_data.extents, 0, logical_block);
+        if (initial_block.has_value()) {
+            return initial_block;
         }
-        return physicalBlockFromAttributeExtents(record, allRecords, logicalBlock);
+        return physicalBlockFromAttributeExtents(record, allRecords, logical_block);
     }
 
-    [[nodiscard]] bool attributePhysicalBlockIsWritable(uint64_t physicalBlock,
-                                                        QSet<uint64_t>* seenBlocks,
+    [[nodiscard]] bool attributePhysicalBlockIsWritable(uint64_t physical_block,
+                                                        QSet<uint64_t>* seen_blocks,
                                                         QStringList* blockers) {
-        if (physicalBlock == 0 || physicalBlock >= m_volume.total_blocks ||
-            physicalBlock > std::numeric_limits<uint32_t>::max()) {
+        if (physical_block == 0 || physical_block >= m_volume.total_blocks ||
+            physical_block > std::numeric_limits<uint32_t>::max()) {
             blockers->append(QStringLiteral("HFS+ fork attribute extent is out of range"));
             return false;
         }
-        const HfsExtent oneBlock{.start_block = static_cast<uint32_t>(physicalBlock),
-                                 .block_count = 1};
-        if (extentOverlapsMetadata(oneBlock)) {
+        const HfsExtent one_block{.start_block = static_cast<uint32_t>(physical_block),
+                                  .block_count = 1};
+        if (extentOverlapsMetadata(one_block)) {
             blockers->append(QStringLiteral(
                 "HFS+ fork attribute write refuses extents that overlap metadata forks"));
             return false;
         }
-        if (seenBlocks->contains(physicalBlock)) {
+        if (seen_blocks->contains(physical_block)) {
             blockers->append(
                 QStringLiteral("HFS+ fork attribute write refuses overlapping attribute extents"));
             return false;
         }
-        seenBlocks->insert(physicalBlock);
-        return allocationBlockIsMarked(physicalBlock, blockers);
+        seen_blocks->insert(physical_block);
+        return allocationBlockIsMarked(physical_block, blockers);
     }
 
     [[nodiscard]] bool allocationBlockIsMarked(uint64_t physicalBlock, QStringList* blockers) {
-        const uint64_t byteOffset = physicalBlock / 8U;
-        if (byteOffset >= m_volume.allocation_fork.logical_size) {
+        const uint64_t byte_offset = physicalBlock / 8U;
+        if (byte_offset >= m_volume.allocation_fork.logical_size) {
             blockers->append(
                 QStringLiteral("HFS+ allocation bitmap does not cover attribute extent"));
             return false;
         }
         const auto byte = readForkBytes(
-            m_volume.allocation_fork, kHfsAllocationFileId, kHfsDataForkType, byteOffset, 1);
+            m_volume.allocation_fork, kHfsAllocationFileId, kHfsDataForkType, byte_offset, 1);
         if (!byte.has_value() || byte->size() != 1) {
             blockers->append(QStringLiteral("Unable to read HFS+ allocation bitmap byte"));
             blockers->append(m_blockers);
@@ -11448,24 +11606,27 @@ private:
             m_blockers.append(QStringLiteral("Requested HFS+ attribute write exceeds allocation"));
             return std::nullopt;
         }
+        // A fork attribute's blocks are file data: the attributes B-tree record that names them
+        // waits for a flush (the data barrier, orderForkWrite).
+        m_unflushed_file_data_writes = true;
 
         int chunks = 0;
         uint64_t remaining = static_cast<uint64_t>(data.size());
         uint64_t cursor = offset;
         qsizetype dataOffset = 0;
         while (remaining > 0) {
-            const uint64_t withinBlock = cursor % m_volume.block_size;
-            const uint64_t chunkSize = std::min<uint64_t>(remaining,
-                                                          m_volume.block_size - withinBlock);
-            const auto deviceOffset =
-                deviceOffsetForAttributeForkCursor(record, allRecords, cursor, withinBlock);
-            if (!deviceOffset.has_value() ||
-                !writeAt(*deviceOffset, data.constData() + dataOffset, chunkSize)) {
+            const uint64_t within_block = cursor % m_volume.block_size;
+            const uint64_t chunk_size = std::min<uint64_t>(remaining,
+                                                           m_volume.block_size - within_block);
+            const auto device_offset =
+                deviceOffsetForAttributeForkCursor(record, allRecords, cursor, within_block);
+            if (!device_offset.has_value() ||
+                !writeAt(*device_offset, data.constData() + dataOffset, chunk_size)) {
                 return std::nullopt;
             }
-            cursor += chunkSize;
-            remaining -= chunkSize;
-            dataOffset += static_cast<qsizetype>(chunkSize);
+            cursor += chunk_size;
+            remaining -= chunk_size;
+            dataOffset += static_cast<qsizetype>(chunk_size);
             ++chunks;
         }
         return chunks;
@@ -11474,34 +11635,34 @@ private:
     [[nodiscard]] std::optional<int> zeroForkAttributeTail(
         const HfsAttributeRecord& record,
         const QVector<HfsAttributeRecord>& allRecords,
-        uint64_t newSize) {
-        if (newSize >= record.fork_logical_size) {
+        uint64_t new_size) {
+        if (new_size >= record.fork_logical_size) {
             return 0;
         }
-        const uint64_t staleBytes = record.fork_logical_size - newSize;
-        if (staleBytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
+        const uint64_t stale_bytes = record.fork_logical_size - new_size;
+        if (stale_bytes > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
             m_blockers.append(
                 QStringLiteral("HFS+ fork attribute stale-tail zeroing is too large"));
             return std::nullopt;
         }
-        const QByteArray zeros(static_cast<qsizetype>(staleBytes), '\0');
-        return writeAttributeForkBytesWithinAllocated(record, allRecords, newSize, zeros);
+        const QByteArray zeros(static_cast<qsizetype>(stale_bytes), '\0');
+        return writeAttributeForkBytesWithinAllocated(record, allRecords, new_size, zeros);
     }
 
     [[nodiscard]] std::optional<int> updateForkAttributeLogicalSize(
-        const HfsAttributeRecord& record, uint64_t newSize) {
-        uint64_t sizeFieldOffset = 0;
+        const HfsAttributeRecord& record, uint64_t new_size) {
+        uint64_t size_field_offset = 0;
         if (!checkedAdd(record.attribute_data_offset,
                         kHfsAttributeForkDataOffset + kHfsForkLogicalSizeOffset,
-                        &sizeFieldOffset)) {
+                        &size_field_offset)) {
             m_blockers.append(QStringLiteral("HFS+ fork attribute size-field offset overflow"));
             return std::nullopt;
         }
         return writeForkBytes(m_volume.attributes_fork,
                               kHfsAttributesFileId,
                               kHfsDataForkType,
-                              sizeFieldOffset,
-                              be64Bytes(newSize));
+                              size_field_offset,
+                              be64Bytes(new_size));
     }
 
     [[nodiscard]] PartitionHfsAttributeReadResult readAttributeRecordValue(
@@ -11606,46 +11767,48 @@ private:
         const QVector<HfsAttributeRecord>& allRecords,
         uint64_t cursor,
         uint64_t remaining) {
-        const uint64_t withinBlock = cursor % m_volume.block_size;
-        const uint64_t chunkSize = std::min<uint64_t>(remaining, m_volume.block_size - withinBlock);
-        const auto deviceOffset =
-            deviceOffsetForAttributeForkCursor(record, allRecords, cursor, withinBlock);
-        if (!deviceOffset.has_value()) {
+        const uint64_t within_block = cursor % m_volume.block_size;
+        const uint64_t chunk_size = std::min<uint64_t>(remaining,
+                                                       m_volume.block_size - within_block);
+        const auto device_offset =
+            deviceOffsetForAttributeForkCursor(record, allRecords, cursor, within_block);
+        if (!device_offset.has_value()) {
             return std::nullopt;
         }
-        const auto bytes = readAt(*deviceOffset, static_cast<qsizetype>(chunkSize));
+        const auto bytes = readAt(*device_offset, static_cast<qsizetype>(chunk_size));
         if (!bytes.has_value()) {
             m_blockers.append(QStringLiteral("Unable to read HFS+ attribute data"));
             return std::nullopt;
         }
-        return HfsForkReadChunk{.bytes = *bytes, .size = chunkSize};
+        return HfsForkReadChunk{.bytes = *bytes, .size = chunk_size};
     }
 
     [[nodiscard]] std::optional<uint64_t> deviceOffsetForAttributeForkCursor(
         const HfsAttributeRecord& record,
         const QVector<HfsAttributeRecord>& allRecords,
         uint64_t cursor,
-        uint64_t withinBlock) {
+        uint64_t within_block) {
         const auto block = physicalBlockForAttributeForkOffset(record, allRecords, cursor);
         if (!block.has_value()) {
             return std::nullopt;
         }
-        return deviceOffsetForPhysicalBlock(*block, withinBlock);
+        return deviceOffsetForPhysicalBlock(*block, within_block);
     }
 
     [[nodiscard]] std::optional<uint64_t> physicalBlockForAttributeForkOffset(
         const HfsAttributeRecord& record,
         const QVector<HfsAttributeRecord>& allRecords,
         uint64_t offset) {
-        const uint64_t logicalBlock = offset / m_volume.block_size;
-        const auto initialBlock = physicalBlockInExtents(record.fork_data.extents, 0, logicalBlock);
-        if (initialBlock.has_value()) {
-            return initialBlock;
+        const uint64_t logical_block = offset / m_volume.block_size;
+        const auto initial_block =
+            physicalBlockInExtents(record.fork_data.extents, 0, logical_block);
+        if (initial_block.has_value()) {
+            return initial_block;
         }
-        const auto overflowBlock =
-            physicalBlockFromAttributeExtents(record, allRecords, logicalBlock);
-        if (overflowBlock.has_value()) {
-            return overflowBlock;
+        const auto overflow_block =
+            physicalBlockFromAttributeExtents(record, allRecords, logical_block);
+        if (overflow_block.has_value()) {
+            return overflow_block;
         }
         m_blockers.append(QStringLiteral("HFS+ attribute overflow extent record was not found"));
         return std::nullopt;
@@ -11654,12 +11817,12 @@ private:
     [[nodiscard]] static std::optional<uint64_t> physicalBlockFromAttributeExtents(
         const HfsAttributeRecord& owner,
         const QVector<HfsAttributeRecord>& allRecords,
-        uint64_t logicalBlock) {
+        uint64_t logical_block) {
         const HfsAttributeRecord* best = nullptr;
         for (const auto& record : allRecords) {
             if (record.record_type != kHfsAttributeExtentsRecord || !record.has_extent_data ||
                 record.file_id != owner.file_id || record.name != owner.name ||
-                record.start_block > logicalBlock) {
+                record.start_block > logical_block) {
                 continue;
             }
             if (!best || record.start_block > best->start_block) {
@@ -11669,7 +11832,7 @@ private:
         if (!best) {
             return std::nullopt;
         }
-        return physicalBlockInExtents(best->extents, best->start_block, logicalBlock);
+        return physicalBlockInExtents(best->extents, best->start_block, logical_block);
     }
 
     [[nodiscard]] std::optional<QByteArray> readExtentsNode(uint32_t nodeNumber) {
@@ -11686,17 +11849,18 @@ private:
     }
 
     [[nodiscard]] std::optional<QVector<qsizetype>> recordOffsets(const QByteArray& node,
-                                                                  uint16_t numRecords) {
+                                                                  uint16_t num_records) {
         const qsizetype nodeSize = node.size();
-        if (numRecords == 0 || nodeSize < kBTreeNodeDescriptorBytes + (numRecords * kUint16Size)) {
+        if (num_records == 0 ||
+            nodeSize < kBTreeNodeDescriptorBytes + (num_records * kUint16Size)) {
             return QVector<qsizetype>();
         }
 
         QVector<qsizetype> offsets;
-        offsets.reserve(numRecords);
-        for (uint16_t index = 0; index < numRecords; ++index) {
-            const qsizetype tableOffset = nodeSize - ((index + 1) * kUint16Size);
-            const uint16_t offset = be16(node, tableOffset);
+        offsets.reserve(num_records);
+        for (uint16_t index = 0; index < num_records; ++index) {
+            const qsizetype table_offset = nodeSize - ((index + 1) * kUint16Size);
+            const uint16_t offset = be16(node, table_offset);
             if (offset < kBTreeNodeDescriptorBytes || offset >= nodeSize) {
                 m_blockers.append(QStringLiteral("Invalid HFS+ B-tree record offset"));
                 return std::nullopt;
@@ -11725,8 +11889,8 @@ private:
     }
 
     void appendExtentsOverflowRecords(const QByteArray& node) {
-        const uint16_t numRecords = be16(node, kBTreeNumRecordsOffset);
-        const auto offsets = recordOffsets(node, numRecords);
+        const uint16_t num_records = be16(node, kBTreeNumRecordsOffset);
+        const auto offsets = recordOffsets(node, num_records);
         if (!offsets.has_value()) {
             return;
         }
@@ -11789,9 +11953,9 @@ private:
         if (length > kHfsMaximumNameChars) {
             return std::nullopt;
         }
-        const qsizetype nameBytes = static_cast<qsizetype>(length) * kUint16Size;
+        const qsizetype name_bytes = static_cast<qsizetype>(length) * kUint16Size;
         const qsizetype nameOffset = offset + kHfsCatalogKeyNameOffset;
-        if (nameOffset > end || end - nameOffset < nameBytes) {
+        if (nameOffset > end || end - nameOffset < name_bytes) {
             return std::nullopt;
         }
 
@@ -11837,10 +12001,10 @@ private:
         if (!name.has_value()) {
             return std::nullopt;
         }
-        uint64_t nodeBase = 0;
+        uint64_t node_base = 0;
         uint64_t catalogDataOffset = 0;
-        if (!checkedMul(nodeNumber, m_catalog.node_size, &nodeBase) ||
-            !checkedAdd(nodeBase, static_cast<uint64_t>(dataOffset), &catalogDataOffset)) {
+        if (!checkedMul(nodeNumber, m_catalog.node_size, &node_base) ||
+            !checkedAdd(node_base, static_cast<uint64_t>(dataOffset), &catalogDataOffset)) {
             return std::nullopt;
         }
         return HfsCatalogKeyInfo{.parent_id = be32(node, offset + kHfsCatalogKeyParentIdOffset),
@@ -11868,16 +12032,16 @@ private:
         }
         record.catalog_id = be32(node, key.data_offset + kHfsCatalogRecordIdOffset);
         if (record.regularFile()) {
-            const qsizetype dataForkOffset = key.data_offset + kHfsCatalogFileDataForkOffset;
-            const qsizetype resourceForkOffset = key.data_offset +
-                                                 kHfsCatalogFileResourceForkOffset;
-            if (!hasBytes(node, dataForkOffset, kHfsForkDataBytes) ||
-                !hasBytes(node, resourceForkOffset, kHfsForkDataBytes)) {
+            const qsizetype data_fork_offset = key.data_offset + kHfsCatalogFileDataForkOffset;
+            const qsizetype resource_fork_offset = key.data_offset +
+                                                   kHfsCatalogFileResourceForkOffset;
+            if (!hasBytes(node, data_fork_offset, kHfsForkDataBytes) ||
+                !hasBytes(node, resource_fork_offset, kHfsForkDataBytes)) {
                 return std::nullopt;
             }
-            record.data_fork = parseFork(node, dataForkOffset);
+            record.data_fork = parseFork(node, data_fork_offset);
             record.data_size = record.data_fork.logical_size;
-            record.resource_fork = parseFork(node, resourceForkOffset);
+            record.resource_fork = parseFork(node, resource_fork_offset);
             record.resource_size = record.resource_fork.logical_size;
             // userInfo fdType/fdCreator @48/@52 and BSDInfo.special @44 identify
             // hard-link aliases ('hlnk'/'hfs+', special = iNodeNum) and symlinks
@@ -11920,8 +12084,8 @@ private:
         // surfaced as a truncation warning, rather than pre-truncated to exactly the budget and
         // reported as a complete listing (the exporter's cap detector never fires on a listing
         // that already fits, so the drop was silent).
-        const int scanCap = maxEntries < std::numeric_limits<int>::max() ? maxEntries + 1
-                                                                         : maxEntries;
+        const int scan_cap = maxEntries < std::numeric_limits<int>::max() ? maxEntries + 1
+                                                                          : maxEntries;
         uint32_t nodeNumber = m_catalog.first_leaf_node;
         int visited = 0;
         QSet<uint32_t> seen;
@@ -11930,8 +12094,8 @@ private:
             if (!node.has_value()) {
                 return std::nullopt;
             }
-            appendChildRecords(*node, nodeNumber, folderId, scanCap, &records);
-            if (!m_blockers.isEmpty() || records.size() >= scanCap) {
+            appendChildRecords(*node, nodeNumber, folderId, scan_cap, &records);
+            if (!m_blockers.isEmpty() || records.size() >= scan_cap) {
                 break;
             }
             nodeNumber = be32(*node, 0);
@@ -11962,8 +12126,8 @@ private:
                             uint32_t folderId,
                             int maxEntries,
                             QVector<HfsCatalogRecord>* records) {
-        const uint16_t numRecords = be16(node, kBTreeNumRecordsOffset);
-        const auto offsets = recordOffsets(node, numRecords);
+        const uint16_t num_records = be16(node, kBTreeNumRecordsOffset);
+        const auto offsets = recordOffsets(node, num_records);
         if (!offsets.has_value()) {
             return;
         }
@@ -12087,19 +12251,28 @@ private:
     // must not fail the whole listing, so a failed resolution downgrades to a
     // warning rather than a blocker.
     void enrichHardLinkEntrySize(const HfsCatalogRecord& alias, PartitionHfsFileEntry* entry) {
-        const qsizetype blockerMark = m_blockers.size();
+        const qsizetype blocker_mark = m_blockers.size();
         const auto inode = resolveHardLinkInode(alias);
         if (inode.has_value()) {
             entry->size_bytes = inode->data_size;
             entry->resource_fork_size_bytes = inode->resource_size;
             return;
         }
-        while (m_blockers.size() > blockerMark) {
+        while (m_blockers.size() > blocker_mark) {
             m_warnings.append(m_blockers.takeLast());
         }
     }
 
     QIODevice* m_device{nullptr};
+    HfsDurableFlush m_durable_flush{&flushDeviceBuffers};
+    // Issue #9 write barriers: any write since the last durable flush, and any such write that
+    // was not itself a top-level header write.
+    bool m_unflushed_writes{false};
+    bool m_unflushed_body_writes{false};
+    // Issue #9 data barrier: a file's data (a data or resource fork, or a fork attribute's
+    // blocks) was written since the last durable flush, so the next catalog, extents or
+    // attributes B-tree write must wait for a flush.
+    bool m_unflushed_file_data_writes{false};
     HfsVolume m_volume;
     HfsBTreeHeader m_catalog;
     HfsBTreeHeader m_extents;

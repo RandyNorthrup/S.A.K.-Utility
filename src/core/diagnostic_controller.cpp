@@ -16,6 +16,7 @@
 #include "sak/smart_disk_analyzer.h"
 #include "sak/stress_test_worker.h"
 #include "sak/thermal_monitor.h"
+#include "sak/thread_custody.h"
 #include "sak/worker_base.h"
 
 #include <QDateTime>
@@ -62,8 +63,8 @@ bool stopWorkerAndWait(WorkerBase* worker, const char* name) {
 
 DiagnosticController::DiagnosticController(QObject* parent)
     : QObject(parent)
-    , m_hardware_scanner(std::make_unique<HardwareInventoryScanner>(this))
-    , m_smart_analyzer(std::make_unique<SmartDiskAnalyzer>(this))
+    , m_hardware_scanner(std::make_shared<HardwareInventoryScanner>())
+    , m_smart_analyzer(std::make_shared<SmartDiskAnalyzer>())
     , m_cpu_benchmark(makeWorker<CpuBenchmarkWorker>(this))
     , m_disk_benchmark(makeWorker<DiskBenchmarkWorker>(this))
     , m_memory_benchmark(makeWorker<MemoryBenchmarkWorker>(this))
@@ -232,6 +233,21 @@ void DiagnosticController::connectReportGenerator() {
 DiagnosticController::~DiagnosticController() {
     cancelCurrent();
     m_thermal_monitor->stop();
+    // cancelCurrent() asked both scanners to stop and did not wait: a pool task cannot be joined
+    // within a bound. A scan still running keeps its scanner alive in custody until it returns,
+    // instead of this (the GUI) thread waiting for it.
+    if (m_hw_scan_future.isRunning()) {
+        ThreadCustody::retainFuture(m_hw_scan_future,
+                                    m_hardware_scanner,
+                                    QStringLiteral(
+                                        "Hardware scan running at Diagnostics teardown"));
+    }
+    if (m_smart_analysis_future.isRunning()) {
+        ThreadCustody::retainFuture(m_smart_analysis_future,
+                                    m_smart_analyzer,
+                                    QStringLiteral(
+                                        "SMART analysis running at Diagnostics teardown"));
+    }
 }
 
 // ============================================================================
@@ -346,20 +362,12 @@ void DiagnosticController::cancelCurrent() {
     Q_ASSERT(m_smart_analyzer);
     logInfo("Cancelling current diagnostic operation");
 
+    // Both scans poll these flags and end on their own. Nothing waits for them here: Cancel is a
+    // button on the GUI thread, and a scan stuck in a slow WMI or SMART query would freeze the
+    // window until it returned. A new scan is refused while the old task still runs
+    // (runHardwareScan, runSmartAnalysis), and teardown hands a running one to custody.
     m_hardware_scanner->cancel();
     m_smart_analyzer->cancel();
-
-    // Wait for QtConcurrent futures to prevent dangling raw pointers
-    if (m_hw_scan_future.isRunning()) {
-        // SAK-ALLOW-BLOCKING: both scanners were cancelled on the lines above and poll that
-        // flag, and their tasks hold raw pointers into this controller. Giving up on either
-        // wait would leave a task dereferencing them.
-        m_hw_scan_future.waitForFinished();
-    }
-    if (m_smart_analysis_future.isRunning()) {
-        // SAK-ALLOW-BLOCKING: same contract as the hardware scan future above.
-        m_smart_analysis_future.waitForFinished();
-    }
 
     // Check each wait(): a worker that does not stop within the timeout is still
     // running, and proceeding to teardown while it holds raw pointers into this

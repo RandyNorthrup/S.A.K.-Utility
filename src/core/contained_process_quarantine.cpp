@@ -30,8 +30,8 @@ struct Custody {
 // owner whose cleanup is unproven -- the exact live QProcess/Job/thread teardown custody exists to
 // prevent. Leaving it to the OS is what keeps each retained Job handle open until process exit.
 Custody& custody() {
-    static auto* const instance = new Custody;
-    return *instance;
+    static auto* const kInstance = new Custody;
+    return *kInstance;
 }
 
 }  // namespace
@@ -49,7 +49,7 @@ void ContainedProcessQuarantine::retain(std::unique_ptr<Owner> owner, const QStr
         reason.toStdString());
     Custody& registry = custody();
     const QMutexLocker lock(&registry.mutex);
-    registry.owners.push_back(RetainedOwner{std::move(owner), reason});
+    registry.owners.push_back(RetainedOwner{.owner = std::move(owner), .reason = reason});
 }
 
 int ContainedProcessQuarantine::retainedCount() {

@@ -64,6 +64,18 @@ constexpr char16_t kDeleteControlCodePoint = 0x7F;
 constexpr uint64_t kMinimumDiskPartSizeMb = 1;
 constexpr uint64_t kHfsStagedCopyBufferBytes = 4ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kHfsStaleSignatureClearBytes = 16ULL * 1024ULL * 1024ULL;
+// The HFS+ volume header lies this far from the start of the volume, and its alternate this far
+// from the end; each is one 512-byte sector (Apple TN1150).
+constexpr uint64_t kHfsVolumeHeaderOffsetBytes = 1024ULL;
+// The write-back writes each header as the whole 4 KiB-aligned block that holds it: 4 KiB is the
+// largest logical sector Windows supports, and a drive with 4 KiB logical sectors (4Kn) refuses
+// a write to its volume that does not start and end on a sector boundary.
+constexpr uint64_t kHfsHeaderWindowBytes = 4096ULL;
+// The smallest target whose two header blocks neither overlap nor touch: the primary block is
+// [0, 4096), and the alternate's starts at the 4 KiB boundary at or below size - 1024, which has
+// to lie at 8192 or above.
+constexpr uint64_t kHfsMinimumHeaderTargetBytes = kHfsHeaderWindowBytes + kHfsHeaderWindowBytes +
+                                                  kHfsVolumeHeaderOffsetBytes;
 constexpr auto kNonNativeFileSystemToolPayload = "non_native_file_system_tool";
 constexpr auto kTargetWipeConfirmedPayload = "target_wipe_confirmed";
 constexpr auto kApfsRootFileNamePayload = "apfs_root_file_name";
@@ -4650,10 +4662,67 @@ static QString hfsRangeCopyFunctionsScript() {
         .arg(uintArg(kHfsStagedCopyBufferBytes));
 }
 
-static QString hfsSparseImageWritebackFunctionScript() {
+namespace {
+
+// Issue #9 (power-cut safety): the HFS+ volume header and its alternate point at everything
+// else on the volume (catalog, extents, allocation file, journal). The write-back copies every
+// other byte first and flushes it to the device, and only then writes the two headers (the
+// alternate first), behind a second flush: a power cut or a failed write before that leaves
+// a partition with no HFS+ header at all (its edges were zeroed), never headers that point at
+// half-written structures.
+QString hfsHeaderWindowFunctionsScript() {
+    return QStringLiteral(
+               // The 4 KiB-aligned blocks that hold the volume header and the alternate volume
+               // header, in ascending order; a target too small to keep them apart is refused.
+               "function Get-SakHfsHeaderWindows {\n"
+               "  param([uint64]$TargetSizeBytes)\n"
+               "  if ($TargetSizeBytes -lt [uint64]%3) { throw ('The raw target is {0} bytes, "
+               "too small to hold the HFS+ volume header and its alternate in separate {1}-byte "
+               "blocks; it needs at least {2} bytes.' -f $TargetSizeBytes, %2, %3) }\n"
+               "  $alternateHeader = $TargetSizeBytes - [uint64]%1\n"
+               "  $alternate = $alternateHeader - ($alternateHeader % [uint64]%2)\n"
+               "  return @([pscustomobject]@{ offset = [uint64]0; length = [uint64]%2 }, "
+               "[pscustomobject]@{ offset = $alternate; length = [uint64][Math]::Min([uint64]%2, "
+               "$TargetSizeBytes - $alternate) })\n"
+               "}\n"
+               // Copies [Offset, Offset + Length) except the header windows, which
+               // Write-SakHfsVolumeHeaders writes last.
+               "function Copy-SakFileRangeExceptHeaders {\n"
+               "  param([System.IO.FileStream]$SourceStream, [System.IO.FileStream]$TargetStream, "
+               "[uint64]$Offset, [uint64]$Length, [object[]]$Windows)\n"
+               "  $cursor = $Offset\n"
+               "  $end = [uint64]($Offset + $Length)\n"
+               "  foreach ($window in $Windows) {\n"
+               "    $pieceEnd = [uint64][Math]::Min($end, [uint64]$window.offset)\n"
+               "    if ($cursor -lt $pieceEnd) { Copy-SakFileRange -SourceStream $SourceStream "
+               "-TargetStream $TargetStream -Offset $cursor -Length ($pieceEnd - $cursor) }\n"
+               "    $cursor = [uint64][Math]::Max($cursor, [uint64]($window.offset + "
+               "$window.length))\n"
+               "  }\n"
+               "  if ($cursor -lt $end) { Copy-SakFileRange -SourceStream $SourceStream "
+               "-TargetStream $TargetStream -Offset $cursor -Length ($end - $cursor) }\n"
+               "}\n"
+               // Both header windows, from the staged image (a hole there reads as zeros), the
+               // alternate first; the checked flush throws when the device did not take them.
+               "function Write-SakHfsVolumeHeaders {\n"
+               "  param([System.IO.FileStream]$SourceStream, [System.IO.FileStream]$TargetStream, "
+               "[object[]]$Windows)\n"
+               "  Copy-SakFileRange -SourceStream $SourceStream -TargetStream $TargetStream "
+               "-Offset $Windows[1].offset -Length $Windows[1].length\n"
+               "  Copy-SakFileRange -SourceStream $SourceStream -TargetStream $TargetStream "
+               "-Offset $Windows[0].offset -Length $Windows[0].length\n"
+               "  $TargetStream.Flush($true)\n"
+               "}\n")
+        .arg(uintArg(kHfsVolumeHeaderOffsetBytes),
+             uintArg(kHfsHeaderWindowBytes),
+             uintArg(kHfsMinimumHeaderTargetBytes));
+}
+
+QString hfsSparseImageWritebackCopyScript() {
     return QStringLiteral(
                "function Copy-SakSparseImageToRawTarget {\n"
                "  param([string]$ImagePath, [string]$RawTarget, [uint64]$TargetSizeBytes)\n"
+               "  $windows = @(Get-SakHfsHeaderWindows -TargetSizeBytes $TargetSizeBytes)\n"
                // newfs_hfs, fsck_hfs, the staging copy and the file writer all leave the image
                // unflushed; a range the query then misses would keep the partition's old bytes,
                // and the read-back below checks only the ranges it was given.
@@ -4686,28 +4755,44 @@ static QString hfsSparseImageWritebackFunctionScript() {
                "offset {0} length {1} exceeds raw target size {2}; refusing to clip filesystem "
                "data' -f $range.offset, $rangeLength, $TargetSizeBytes) }\n"
                "      if ($rangeLength -eq 0) { continue }\n"
-               "      Copy-SakFileRange -SourceStream $source -TargetStream $target -Offset "
-               "$range.offset -Length $rangeLength\n"
+               "      Copy-SakFileRangeExceptHeaders -SourceStream $source -TargetStream $target "
+               "-Offset $range.offset -Length $rangeLength -Windows $windows\n"
                "      $copiedBytes += $rangeLength\n"
-               "    }\n"
-               "    $target.Flush($true)\n"
-               // Post-copy read-back: re-read every written range from the raw target and
-               // compare it against the staged image so a torn/short write fails closed. This
-               // is the verification the surrounding flow's comments assert must pass.
-               "    foreach ($range in $ranges) {\n"
-               "      $verifyLength = [uint64]$range.length\n"
-               "      if ($verifyLength -eq 0) { continue }\n"
-               "      Assert-SakFileRangeReadBack -SourceStream $source -TargetStream $target "
-               "-Offset $range.offset -Length $verifyLength\n"
-               "    }\n"
-               "  } finally {\n"
-               "    $source.Dispose()\n"
-               "    $target.Dispose()\n"
-               "  }\n"
-               "  Write-Output ('Copied staged HFS image to raw target and verified read-back: "
-               "ranges={0}; bytes={1}' -f $ranges.Count, $copiedBytes)\n"
-               "}\n")
+               "    }\n")
         .arg(uintArg(kHfsStaleSignatureClearBytes));
+}
+
+QString hfsSparseImageWritebackFinishScript() {
+    return QStringLiteral(
+        // The write barrier: everything but the headers reaches the device before either header
+        // is written. Flush($true) throws when it fails, and nothing here catches it, so no
+        // header is written after a failed flush.
+        "    $target.Flush($true)\n"
+        "    Write-SakHfsVolumeHeaders -SourceStream $source -TargetStream $target -Windows "
+        "$windows\n"
+        // Post-copy read-back: re-read every written range from the raw target and
+        // compare it against the staged image so a torn/short write fails closed. This
+        // is the verification the surrounding flow's comments assert must pass.
+        "    foreach ($range in $ranges) {\n"
+        "      $verifyLength = [uint64]$range.length\n"
+        "      if ($verifyLength -eq 0) { continue }\n"
+        "      Assert-SakFileRangeReadBack -SourceStream $source -TargetStream $target "
+        "-Offset $range.offset -Length $verifyLength\n"
+        "    }\n"
+        "  } finally {\n"
+        "    $source.Dispose()\n"
+        "    $target.Dispose()\n"
+        "  }\n"
+        "  Write-Output ('Copied staged HFS image to raw target and verified read-back: "
+        "ranges={0}; bytes={1}' -f $ranges.Count, $copiedBytes)\n"
+        "}\n");
+}
+
+}  // namespace
+
+static QString hfsSparseImageWritebackFunctionScript() {
+    return hfsHeaderWindowFunctionsScript() + hfsSparseImageWritebackCopyScript() +
+           hfsSparseImageWritebackFinishScript();
 }
 
 static QString hfsRawTargetStagingFunctionScript() {
@@ -5154,6 +5239,8 @@ void PartitionScriptBuilder::appendAdvancedBuilders(QHash<int, Builder>* builder
                      &PartitionScriptBuilder::buildChangeVolumeSerialNumberScript);
     builders->insert(static_cast<int>(PartitionOperationType::ConvertDynamicDiskToBasic),
                      &PartitionScriptBuilder::buildConvertDynamicDiskToBasicScript);
+    builders->insert(static_cast<int>(PartitionOperationType::SanitizeDisk),
+                     &PartitionScriptBuilder::buildSanitizeDiskScript);
     for (const auto type : {PartitionOperationType::ApfsWriteRootFile,
                             PartitionOperationType::ApfsPatchRootFile,
                             PartitionOperationType::ApfsPatchRootDirectoryFile,
@@ -5446,8 +5533,7 @@ PartitionScript PartitionScriptBuilder::buildCreateScript(
                                          ? format + QLatin1Char('\n')
                                          : windowsContinuedLine(WindowsContinuedWork::FullFormat,
                                                                 QStringLiteral("$p.Size"),
-                                                                format)) +
-        QStringLiteral("$p | ConvertTo-Json -Compress\n");
+                                                                format));
     return out;
 }
 
@@ -7291,6 +7377,37 @@ QString dynamicDiskAdmissionScript(const PartitionTarget& target) {
 }
 
 }  // namespace
+
+// Sanitize Disk: the drive erases itself (nvme_sanitize.ps1). The disk is pinned by its identity
+// before anything is asked of it, and the script asks the drive and Windows again everything the
+// queue checked from the scan.
+PartitionScript PartitionScriptBuilder::buildSanitizeDiskScript(
+    const PartitionOperation& operation) const {
+    const QString method = payloadString(operation, QStringLiteral("sanitize_method")).trimmed();
+    if (method != QStringLiteral("block-erase") && method != QStringLiteral("crypto-erase")) {
+        return invalidScript(QStringLiteral("Sanitize needs Block Erase or Crypto Erase"));
+    }
+    if (operation.target.kind != PartitionTargetKind::Disk ||
+        operation.target.disk_unique_id.trimmed().isEmpty() ||
+        operation.target.disk_size_bytes == 0) {
+        return invalidScript(QStringLiteral("Destructive disk identity was not pinned"));
+    }
+    if (!payloadBool(operation, QStringLiteral("sanitize_confirmed"))) {
+        return invalidScript(QStringLiteral("Sanitize needs its typed confirmation"));
+    }
+    PartitionScript out;
+    out.preview = QStringLiteral("Sanitize Disk %1 (%2)")
+                      .arg(operation.target.disk_number.value())
+                      .arg(nvmeSanitizeMethodText(method));
+    out.script = commonHeader(out.preview) + requireDiskIdentity(operation.target) +
+                 nvmeSanitizeFunctionsScript() +
+                 QStringLiteral("Invoke-SakNvmeSanitize -DiskNumber %1 -Method %2\n")
+                     .arg(operation.target.disk_number.value())
+                     .arg(quotePowerShell(method));
+    // The drive may take hours; nothing stops it once it has the command.
+    out.timeout_seconds = kPartitionLongTaskTimeoutSeconds;
+    return out;
+}
 
 PartitionScript PartitionScriptBuilder::buildConvertDynamicDiskToBasicScript(
     const PartitionOperation& operation) const {

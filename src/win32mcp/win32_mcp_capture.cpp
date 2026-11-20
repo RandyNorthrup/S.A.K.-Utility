@@ -78,8 +78,8 @@ bool blitSource(void* hwnd, HDC mem_dc, HDC screen, const RECT& rect) {
 
 // Copy a DIB's pixels out to a byte array (width*height*4, top-down BGRA).
 QByteArray copyDibBytes(const void* bits, int width, int height) {
-    return QByteArray(static_cast<const char*>(bits),
-                      static_cast<qsizetype>(width) * height * kDibBytesPerPixel);
+    return {static_cast<const char*>(bits),
+            static_cast<qsizetype>(width) * height * kDibBytesPerPixel};
 }
 
 // StretchBlt the source DC into a fresh destination DIB and return its bytes. HALFTONE keeps
@@ -139,8 +139,10 @@ QString renderToBytes(const Surface& s,
     if (!blitSource(req.hwnd, s.m_mem_dc, s.m_screen, rect)) {
         return QStringLiteral("The capture failed (the window may be minimized or protected).");
     }
-    const Size src{.m_w = static_cast<int>(rect.right - rect.left),
-                   .m_h = static_cast<int>(rect.bottom - rect.top)};
+    const Size src{
+        .m_w = static_cast<int>(rect.right - rect.left),
+        .m_h = static_cast<int>(rect.bottom - rect.top),
+    };
     const Scaled sc = scaledSize(src.m_w, src.m_h, req.max_edge);
     QByteArray bytes =
         (sc.scale < 1.0)

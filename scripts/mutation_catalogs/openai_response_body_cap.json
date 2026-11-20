@@ -6,67 +6,67 @@
   "mutants": [
     {
       "id": "create-response-does-not-install-live-body-watchers",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "    watchReplyBody(reply, max_bytes, QStringLiteral(\"OpenAI response body exceeds the size limit\"));",
-      "replace": "    reply->setReadBufferSize(max_bytes + 1);",
+      "file": "src/ai/ai_model_transport.cpp",
+      "find": "    policy.max_retries = quirks.max_retries.value_or(kModelDefaultMaxRetries);",
+      "replace": "    policy.max_retries = quirks.max_retries.value_or(kModelDefaultMaxRetries);\r\n    policy.max_body_bytes *= 2;",
       "expect": "killed",
-      "why": "liveResponseReadyReadOverflowAborts drives the same attachCreateReply authority as production and requires live overflow watchers to be installed."
+      "why": "modelClientRefusesADeclaredBodyOverTheCap and modelClientRefusesACountedBodyOverTheCap send through the policy ModelClient builds for every request, which must carry the 64 MiB cap (OpenAIResponsesClient installed its body watchers on every reply; it was retired)."
     },
     {
       "id": "live-response-read-buffer-exceeds-hard-cap",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "    reply->setReadBufferSize(max_bytes + 1);",
-      "replace": "    reply->setReadBufferSize(max_bytes + 2);",
+      "file": "src/ai/ai_model_transport.cpp",
+      "find": "    if (m_body.size() > m_policy.max_body_bytes) {",
+      "replace": "    if (m_body.size() > m_policy.max_body_bytes + 1) {",
       "expect": "killed",
-      "why": "liveResponseReadyReadOverflowAborts pins the one-byte sentinel buffer used to detect overflow without unbounded growth."
+      "why": "modelClientRefusesACountedBodyOverTheCap sends exactly one byte past the cap; a bound one byte looser lets it through."
     },
     {
       "id": "ready-read-overflow-does-not-abort-live-response",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "        if (reply->bytesAvailable() > max_bytes) {",
-      "replace": "        if (reply->bytesAvailable() > max_bytes && limit_error.isEmpty()) {",
+      "file": "src/ai/ai_model_transport.cpp",
+      "find": "    if (m_body.size() > m_policy.max_body_bytes) {",
+      "replace": "    if (m_body.size() > m_policy.max_body_bytes && m_status < 0) {",
       "expect": "killed",
-      "why": "liveResponseReadyReadOverflowAborts requires the live buffer crossing its cap to abort before final body collection."
+      "why": "modelClientRefusesACountedBodyOverTheCap requires the running count of an undeclared body to end the request once it passes the cap."
     },
     {
       "id": "download-progress-overflow-does-not-abort-live-response",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "                if (received > max_bytes || total > max_bytes) {",
-      "replace": "                if ((received > max_bytes || total > max_bytes) && limit_error.isEmpty()) {",
+      "file": "src/ai/ai_model_transport.cpp",
+      "find": "    if (declared && length > m_policy.max_body_bytes) {",
+      "replace": "    if (declared && length > m_policy.max_body_bytes && m_status < 0) {",
       "expect": "killed",
-      "why": "liveResponseDownloadProgressOverflowAborts requires known or received transfer size overflow to abort immediately."
+      "why": "modelClientRefusesADeclaredBodyOverTheCap requires a declared length over the cap to end the request before the body is read."
     },
     {
       "id": "streaming-overflow-is-classified-as-network-cancel",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "    reply->setProperty(kBodyLimitErrorProperty, limit_error);",
-      "replace": "    reply->setProperty(kBodyLimitErrorProperty, limit_error.left(0));",
+      "file": "src/ai/ai_model_transport.cpp",
+      "find": "        finish(ModelTransportOutcome::BodyTooLarge,\r\n               QStringLiteral(\"The model's answer is larger than its limit\"));\r\n        return false;",
+      "replace": "        finish(ModelTransportOutcome::NetworkError,\r\n               QStringLiteral(\"The model's answer is larger than its limit\").left(0));\r\n        return false;",
       "expect": "killed",
-      "why": "liveResponseDownloadProgressOverflowAborts requires an overflow abort to surface the size-limit reason, never OperationCanceledError."
+      "why": "modelClientRefusesADeclaredBodyOverTheCap requires an overflow to surface the size-limit reason, never an empty network failure."
     },
     {
       "id": "final-body-pre-read-cap-is-bypassed",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "    if ((declared && content_length > max_bytes) || reply->bytesAvailable() > max_bytes) {",
-      "replace": "    if (((declared && content_length > max_bytes) || reply->bytesAvailable() > max_bytes) && limit_error.isEmpty()) {",
+      "file": "src/ai/ai_model_transport.cpp",
+      "find": "    if (declared && length > m_policy.max_body_bytes) {",
+      "replace": "    if (declared && length > m_policy.max_body_bytes * 2) {",
       "expect": "killed",
-      "why": "finalResponseBodyCapRejectsUnderreportedOverflow proves visible overflow is refused before readAll consumes any bytes."
+      "why": "modelClientRefusesADeclaredBodyOverTheCap declares one byte past the cap; a looser declared bound reads the body."
     },
     {
       "id": "final-body-post-read-cap-is-bypassed",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "    if (body.size() > max_bytes) {",
-      "replace": "    if (body.size() > max_bytes && limit_error.isEmpty()) {",
+      "file": "src/ai/ai_model_transport.cpp",
+      "find": "    if (m_body.size() > m_policy.max_body_bytes) {",
+      "replace": "    if (m_body.size() > m_policy.max_body_bytes * 2) {",
       "expect": "killed",
-      "why": "finalResponseBodyCapRejectsUnderreportedOverflow requires the final cap to catch a reply that underreports bytesAvailable."
+      "why": "modelClientRefusesACountedBodyOverTheCap requires the counted body to be refused at the cap itself, not at a looser bound."
     },
     {
       "id": "user-cancel-is-reclassified-as-network-failure",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "    reply->disconnect(this);\r\n    reply->abort();\r\n    reply->deleteLater();\r\n    Q_EMIT requestFinished();",
-      "replace": "    if (reply->isFinished()) {\r\n        reply->disconnect(this);\r\n    }\r\n    reply->abort();\r\n    reply->deleteLater();\r\n    Q_EMIT requestFinished();",
+      "file": "src/ai/ai_model_client.cpp",
+      "find": "    m_wire.reset();\r\n    Q_EMIT requestFinished();\r\n}\r\n\r\nvoid ModelClient::onEvent",
+      "replace": "    m_wire.reset();\r\n    Q_EMIT requestFailed(QStringLiteral(\"Operation canceled\"));\r\n    Q_EMIT requestFinished();\r\n}\r\n\r\nvoid ModelClient::onEvent",
       "expect": "killed",
-      "why": "userCancellationIsNotClassifiedAsResponseFailure requires deliberate cancel to emit one completion and no requestFailed signal."
+      "why": "userCancellationIsNotClassifiedAsResponseFailure requires a deliberate cancel to emit one completion and no requestFailed signal."
     }
   ]
 }

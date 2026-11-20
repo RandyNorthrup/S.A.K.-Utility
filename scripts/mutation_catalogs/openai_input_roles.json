@@ -6,7 +6,7 @@
   "mutants": [
     {
       "id": "untrusted-message-becomes-developer-role",
-      "file": "src/ai/openai_responses_client.cpp",
+      "file": "src/ai/ai_model_wire_responses.cpp",
       "find": "    message[QStringLiteral(\"role\")] = QStringLiteral(\"user\");",
       "replace": "    message[QStringLiteral(\"role\")] = QStringLiteral(\"developer\");",
       "expect": "killed",
@@ -14,7 +14,7 @@
     },
     {
       "id": "unsupported-role-is-accepted",
-      "file": "src/ai/openai_responses_client.cpp",
+      "file": "src/ai/ai_model_wire_responses.cpp",
       "find": "        if (message.role != OpenAIInputMessageRole::User) {",
       "replace": "        if (message.text.isEmpty() && message.role != OpenAIInputMessageRole::User) {",
       "expect": "killed",
@@ -22,7 +22,7 @@
     },
     {
       "id": "empty-user-message-is-accepted",
-      "file": "src/ai/openai_responses_client.cpp",
+      "file": "src/ai/ai_model_wire_responses.cpp",
       "find": "        if (message.text.trimmed().isEmpty()) {",
       "replace": "        if (message.role != OpenAIInputMessageRole::User && message.text.trimmed().isEmpty()) {",
       "expect": "killed",
@@ -30,7 +30,7 @@
     },
     {
       "id": "untrusted-messages-are-dropped",
-      "file": "src/ai/openai_responses_client.cpp",
+      "file": "src/ai/ai_model_wire_responses.cpp",
       "find": "        input_items.append(userTextInputMessage(message.text));",
       "replace": "        if (message.text.isEmpty()) { input_items.append(userTextInputMessage(message.text)); }",
       "expect": "killed",
@@ -38,7 +38,7 @@
     },
     {
       "id": "function-output-path-drops-user-context",
-      "file": "src/ai/openai_responses_client.cpp",
+      "file": "src/ai/ai_model_wire_responses.cpp",
       "find": "        input_items = functionOutputInputItems(request.function_outputs);",
       "replace": "        return functionOutputInputItems(request.function_outputs);",
       "expect": "killed",
@@ -46,15 +46,15 @@
     },
     {
       "id": "generation-does-not-reject-malformed-role",
-      "file": "src/ai/openai_responses_client.cpp",
-      "find": "        Q_EMIT requestFailed(input_message_error);",
-      "replace": "        if (request.input.isEmpty()) { Q_EMIT requestFailed(input_message_error); }",
+      "file": "src/ai/ai_model_client.cpp",
+      "find": "        Q_EMIT requestFailed(transport_request.error());",
+      "replace": "        if (request.input.isEmpty()) { Q_EMIT requestFailed(transport_request.error()); }",
       "expect": "killed",
-      "why": "rejectsMalformedUntrustedInputMessages requires createResponse to reject before opening a network request."
+      "why": "rejectsMalformedUntrustedInputMessages requires ModelClient::createResponse to report the wire's refusal before opening a network request (OpenAIResponsesClient, which did this before, was retired)."
     },
     {
       "id": "test-payload-serializes-malformed-role",
-      "file": "src/ai/openai_responses_client.cpp",
+      "file": "src/ai/ai_model_wire_responses.cpp",
       "find": "    if (!untrustedInputMessageError(request).isEmpty()) {",
       "replace": "    if (request.model.isEmpty() && !untrustedInputMessageError(request).isEmpty()) {",
       "expect": "killed",
@@ -62,7 +62,7 @@
     },
     {
       "id": "upstream-validation-error-is-ignored",
-      "file": "src/ai/openai_responses_client.cpp",
+      "file": "src/ai/ai_model_wire_responses.cpp",
       "find": "    if (!request.validation_error.trimmed().isEmpty()) {",
       "replace": "    if (!request.validation_error.trimmed().isEmpty() && request.model.isEmpty()) {",
       "expect": "killed",

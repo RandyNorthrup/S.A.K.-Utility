@@ -11,11 +11,11 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
-#include <QSaveFile>
 
 #include <algorithm>
 #include <optional>
@@ -72,26 +72,40 @@ bool customEntryAccepted(const RegexPatternInfo& info,
     }
     return true;
 }
+
+/// The library's own store, data/config/custom_regex_patterns.json, or empty when there is no
+/// data folder (persistence is then disabled).
+QString defaultStorageFile() {
+    const QString data_dir = sak::app_paths::configDirectory();
+    return data_dir.isEmpty()
+               ? QString()
+               : QDir(data_dir).filePath(QStringLiteral("custom_regex_patterns.json"));
+}
 }  // namespace
 
 // -- Construction ------------------------------------------------------------
 
-RegexPatternLibrary::RegexPatternLibrary(QObject* parent) : QObject(parent) {
+RegexPatternLibrary::RegexPatternLibrary(QObject* parent)
+    : RegexPatternLibrary(defaultStorageFile(), parent) {}
+
+RegexPatternLibrary::RegexPatternLibrary(const QString& storage_file, QObject* parent)
+    : QObject(parent) {
     initBuiltinPatterns();
 
-    const QString dataDir = sak::app_paths::configDirectory();
-    // Fail closed: without a concrete, creatable config directory we must NOT fall
-    // back to a CWD-relative "custom_regex_patterns.json" -- an elevated process would
-    // then read and write an attacker-influenceable path. Leave m_storage_file empty
-    // so persistence is disabled; the built-in patterns still work and custom
-    // add/save refuse rather than persist to a guessed target.
-    if (dataDir.isEmpty() || !QDir().mkpath(dataDir)) {
+    // Fail closed: without a concrete, absolute path in a folder that can be created and held
+    // without following a link, we must NOT fall back to a CWD-relative
+    // "custom_regex_patterns.json" -- an elevated process would then read and write an
+    // attacker-influenceable path. Leave m_storage_file empty so persistence is disabled; the
+    // built-in patterns still work and custom add/save refuse rather than persist to a guessed
+    // target.
+    if (storage_file.isEmpty() || !QDir::isAbsolutePath(storage_file) ||
+        !sak::app_paths::holdFolder(QFileInfo(storage_file).absolutePath(), true)) {
         sak::logError(
             "RegexPatternLibrary: no usable config directory; custom pattern "
             "persistence disabled");
         return;
     }
-    m_storage_file = QDir(dataDir).filePath(QStringLiteral("custom_regex_patterns.json"));
+    m_storage_file = storage_file;
 
     loadCustomPatterns();
 }
@@ -454,23 +468,26 @@ bool RegexPatternLibrary::saveCustomPatterns() {
 
     const QJsonDocument doc(arr);
 
-    // QSaveFile writes to a temporary and atomically renames on commit(), so a
-    // short write / crash / full disk leaves the previously valid library intact
-    // instead of truncating it to partial or empty JSON.
-    QSaveFile file(m_storage_file);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        logError("RegexPatternLibrary: failed to open '{}' for writing",
-                 m_storage_file.toStdString());
+    // Staged under a random name in the held config folder and published by name, so a
+    // short write / crash / full disk leaves the previously valid library intact instead of
+    // truncating it to partial or empty JSON, and a link at the folder or the name is never
+    // written through (an elevated process writes here).
+    auto file = sak::app_paths::stageFile(m_storage_file);
+    if (!file) {
+        logError("RegexPatternLibrary: failed to open '{}' for writing: {}",
+                 m_storage_file.toStdString(),
+                 file.error().toStdString());
         return false;
     }
 
-    const QByteArray json_bytes = doc.toJson(QJsonDocument::Indented);
-    if (file.write(json_bytes) != json_bytes.size()) {
+    // CRLF line ends, as the text-mode write this replaced produced.
+    const QByteArray json_bytes =
+        doc.toJson(QJsonDocument::Indented).replace('\n', QByteArrayLiteral("\r\n"));
+    if (file->device().write(json_bytes) != json_bytes.size()) {
         logError("RegexPatternLibrary: incomplete write of custom patterns");
-        file.cancelWriting();
-        return false;
+        return false;  // the staged file is discarded unpublished
     }
-    if (!file.commit()) {
+    if (!file->publish(no_follow::Publish::ReplaceName)) {
         logError("RegexPatternLibrary: failed to commit custom patterns to '{}'",
                  m_storage_file.toStdString());
         return false;

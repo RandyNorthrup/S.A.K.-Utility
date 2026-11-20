@@ -83,10 +83,15 @@ function Get-WarningLevelOwnershipViolations {
             $issues.Add('CMakeLists.txt: bare global /W4 conflicts with a vendored /w target')
         }
     }
+    # Several vendored /w targets share one exclusion list (v0.9.4: sak_lzfse and sak_monocypher):
+    # $<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,a;b>>:/W4>, which names each one exactly.
+    $inList = [regex]::Match($Source,
+        '\$<\$<NOT:\$<IN_LIST:\$<TARGET_PROPERTY:NAME>,(?<names>[A-Za-z0-9_;]+)>>:/W4>')
+    $listedTargets = if ($inList.Success) { @($inList.Groups['names'].Value -split ';') } else { @() }
     foreach ($targetName in $DisabledTargets) {
         $scopedWarningLevel = '$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,' +
             $targetName + '>>:/W4>'
-        if (-not $Source.Contains($scopedWarningLevel)) {
+        if (-not $Source.Contains($scopedWarningLevel) -and $listedTargets -notcontains $targetName) {
             $issues.Add("CMakeLists.txt: /W4 must exclude warning-disabled target " +
                         "'$targetName' without weakening other targets")
         }

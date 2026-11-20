@@ -6,6 +6,7 @@
 
 #include "sak/network_diagnostic_report_generator.h"
 
+#include "sak/app_paths.h"
 #include "sak/io_write_utils.h"
 #include "sak/report_style_constants.h"
 
@@ -13,7 +14,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QTextStream>
 
 namespace sak {
@@ -95,27 +95,27 @@ void NetworkDiagnosticReportGenerator::setShareData(const QVector<NetworkShareIn
 }
 
 void NetworkDiagnosticReportGenerator::generateHtml(const QString& outputPath) {
-    // QSaveFile stages to a temporary and renames on commit(), so a failed or
-    // short write never truncates a pre-existing report. The QTextStream must be
-    // flushed AND destroyed BEFORE commit() -- the previous code closed the file
-    // while the still-live stream held buffered data, then always emitted success
-    // regardless (B9-12).
-    QSaveFile file(outputPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // The report is staged under a random name in its folder, held without following a link,
+    // and renamed into place by publish(), so a failed or short write never truncates a
+    // pre-existing report. The QTextStream must be flushed AND destroyed BEFORE publish() --
+    // the previous code closed the file while the still-live stream held buffered data, then
+    // always emitted success regardless (B9-12).
+    auto file = sak::app_paths::stageFile(outputPath);
+    if (!file) {
         Q_EMIT errorOccurred(QStringLiteral("Cannot write to %1").arg(outputPath));
         return;
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as before
     {
-        QTextStream out(&file);
+        QTextStream out(&file->device());
         out << toHtml();
         out.flush();
         if (out.status() != QTextStream::Status::Ok) {
-            file.cancelWriting();
             Q_EMIT errorOccurred(QStringLiteral("Incomplete write to %1").arg(outputPath));
             return;
         }
     }
-    if (!file.commit()) {
+    if (!file->publish(sak::no_follow::Publish::ReplaceName)) {
         Q_EMIT errorOccurred(QStringLiteral("Could not finalize %1").arg(outputPath));
         return;
     }
@@ -123,18 +123,18 @@ void NetworkDiagnosticReportGenerator::generateHtml(const QString& outputPath) {
 }
 
 void NetworkDiagnosticReportGenerator::generateJson(const QString& outputPath) {
-    QSaveFile file(outputPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    auto file = sak::app_paths::stageFile(outputPath);
+    if (!file) {
         Q_EMIT errorOccurred(QStringLiteral("Cannot write to %1").arg(outputPath));
         return;
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as before
 
-    if (!sak::writeFully(file, toJson().toUtf8())) {
-        file.cancelWriting();
+    if (!sak::writeFully(file->device(), toJson().toUtf8())) {
         Q_EMIT errorOccurred(QStringLiteral("Incomplete write to %1").arg(outputPath));
         return;
     }
-    if (!file.commit()) {
+    if (!file->publish(sak::no_follow::Publish::ReplaceName)) {
         Q_EMIT errorOccurred(QStringLiteral("Could not finalize %1").arg(outputPath));
         return;
     }

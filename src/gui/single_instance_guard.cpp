@@ -188,7 +188,7 @@ void SingleInstanceGuard::listenForActivation() {
         return;
     }
     m_notifier = new QWinEventNotifier(static_cast<HANDLE>(m_activation_event), this);
-    connect(m_notifier, &QWinEventNotifier::activated, this, [this]() {
+    connect(m_notifier, &QWinEventNotifier::activated, this, [this] {
         Q_EMIT activationRequested();
     });
 }

@@ -35,11 +35,11 @@ namespace sak {
 namespace {
 constexpr int kWlanClientVersion = 2;
 constexpr int kMacAddrLen = 6;
-constexpr uint32_t kFreq2_4GHzBase = 2'412'000;
-constexpr uint32_t kFreq2_4GHzStep = 5000;
-constexpr uint32_t kFreq2_4GHzCh14 = 2'484'000;
+constexpr uint32_t kFreq24GHzBase = 2'412'000;
+constexpr uint32_t kFreq24GHzStep = 5000;
+constexpr uint32_t kFreq24GHzCh14 = 2'484'000;
 constexpr uint32_t kFreq5GHzBase = 5'000'000;
-constexpr int kChannel2_4GHzBase = 1;
+constexpr int kChannel24GHzBase = 1;
 constexpr int kChannel14 = 14;
 constexpr int kMaxOuiPrefixLen = 8;
 constexpr int kStrongSignalRssiDbm = -50;
@@ -63,14 +63,14 @@ using WlanPtr = std::unique_ptr<T, void (*)(void*)>;
                              static_cast<int>(ssid.uSSIDLength));
 }
 
-[[nodiscard]] int signalQualityFromRssi(int rssiDbm) {
-    if (rssiDbm >= kStrongSignalRssiDbm) {
+[[nodiscard]] int signalQualityFromRssi(int rssi_dbm) {
+    if (rssi_dbm >= kStrongSignalRssiDbm) {
         return kPercentMax;
     }
-    if (rssiDbm <= kMinimumSignalRssiDbm) {
+    if (rssi_dbm <= kMinimumSignalRssiDbm) {
         return 0;
     }
-    return kRssiToQualityScale * (rssiDbm - kMinimumSignalRssiDbm);
+    return kRssiToQualityScale * (rssi_dbm - kMinimumSignalRssiDbm);
 }
 
 [[nodiscard]] QString bssTypeString(DOT11_BSS_TYPE type) {
@@ -177,16 +177,16 @@ struct IeSecurityScan {
     bool wpa1 = false;
 };
 
-[[nodiscard]] IeSecurityScan scanSecurityIes(const unsigned char* ie, int ieLen) {
+[[nodiscard]] IeSecurityScan scanSecurityIes(const unsigned char* ie, int ie_len) {
     IeSecurityScan scan;
     if (ie == nullptr) {
         return scan;
     }
     int pos = 0;
-    while (pos + kIeHeaderLen <= ieLen) {
+    while (pos + kIeHeaderLen <= ie_len) {
         const int id = ie[pos];
         const int len = ie[pos + 1];
-        if (pos + kIeHeaderLen + len > ieLen) {
+        if (pos + kIeHeaderLen + len > ie_len) {
             break;
         }
         const unsigned char* data = ie + pos + kIeHeaderLen;
@@ -213,16 +213,16 @@ struct IeSpan {
 // falls back to the beacon Privacy bit instead of walking the IE parser at an out-of-bounds base.
 [[nodiscard]] IeSpan validatedIeSpan(const WLAN_BSS_ENTRY& bss,
                                      const unsigned char* listBase,
-                                     size_t listSize) {
+                                     size_t list_size) {
     const auto* entryBase = reinterpret_cast<const unsigned char*>(&bss);
     if (entryBase < listBase) {
         return {};
     }
     const size_t entryStart = static_cast<size_t>(entryBase - listBase);
-    if (listSize < entryStart || listSize - entryStart < sizeof(WLAN_BSS_ENTRY)) {
+    if (list_size < entryStart || list_size - entryStart < sizeof(WLAN_BSS_ENTRY)) {
         return {};
     }
-    const size_t room = listSize - entryStart;  // bytes from this entry to the allocation end
+    const size_t room = list_size - entryStart;  // bytes from this entry to the allocation end
     if (bss.ulIeOffset < sizeof(WLAN_BSS_ENTRY) || bss.ulIeSize == 0 || bss.ulIeOffset > room ||
         bss.ulIeSize > room - bss.ulIeOffset) {
         return {};
@@ -231,8 +231,8 @@ struct IeSpan {
 }
 
 [[nodiscard]] WiFiNetworkInfo networkFromBssEntry(const WLAN_BSS_ENTRY& bss,
-                                                  const unsigned char* listBase,
-                                                  size_t listSize) {
+                                                  const unsigned char* list_base,
+                                                  size_t list_size) {
     WiFiNetworkInfo info;
 
     info.ssid = ssidFromDot11Ssid(bss.dot11Ssid);
@@ -250,7 +250,7 @@ struct IeSpan {
     // AP cannot borrow a sibling BSSID's security label via a shared SSID. The IE
     // blob location is bounds-checked against the returned allocation first.
     const bool privacy = (bss.usCapabilityInformation & kCapabilityPrivacy) != 0;
-    const IeSpan ie = validatedIeSpan(bss, listBase, listSize);
+    const IeSpan ie = validatedIeSpan(bss, list_base, list_size);
     const WiFiBssSecurity sec = WiFiAnalyzer::deriveBssSecurity(privacy, ie.data, ie.len);
     info.authentication = sec.authentication;
     info.encryption = sec.encryption;
@@ -260,12 +260,12 @@ struct IeSpan {
     return info;
 }
 
-void appendBssNetworks(const WLAN_BSS_LIST& bssList, QVector<WiFiNetworkInfo>& networks) {
-    const auto* listBase = reinterpret_cast<const unsigned char*>(&bssList);
-    const size_t listSize = bssList.dwTotalSize;
-    for (DWORD j = 0; j < bssList.dwNumberOfItems; ++j) {
-        const auto& bss = bssList.wlanBssEntries[j];
-        networks.append(networkFromBssEntry(bss, listBase, listSize));
+void appendBssNetworks(const WLAN_BSS_LIST& bss_list, QVector<WiFiNetworkInfo>& networks) {
+    const auto* list_base = reinterpret_cast<const unsigned char*>(&bss_list);
+    const size_t list_size = bss_list.dwTotalSize;
+    for (DWORD j = 0; j < bss_list.dwNumberOfItems; ++j) {
+        const auto& bss = bss_list.wlanBssEntries[j];
+        networks.append(networkFromBssEntry(bss, list_base, list_size));
     }
 }
 
@@ -333,36 +333,36 @@ void applyAuthAndEncryption(const WLAN_AVAILABLE_NETWORK& net, WiFiNetworkInfo& 
     // (typically richer) auth/cipher labels when the aggregate agrees with this
     // BSSID's security class -- never let it flip isSecure. Otherwise an Open
     // evil-twin sharing a secured SSID would inherit the secure label.
-    QString aggEncryption;
-    bool aggSecure = false;
-    mapCipherAlgorithm(net.dot11DefaultCipherAlgorithm, aggEncryption, aggSecure);
-    if (aggSecure != info.isSecure) {
+    QString agg_encryption;
+    bool agg_secure = false;
+    mapCipherAlgorithm(net.dot11DefaultCipherAlgorithm, agg_encryption, agg_secure);
+    if (agg_secure != info.isSecure) {
         return;
     }
     info.authentication = mapAuthAlgorithm(net.dot11DefaultAuthAlgorithm);
-    info.encryption = aggEncryption;
+    info.encryption = std::move(agg_encryption);
 }
 
 void applyAvailableNetwork(const WLAN_AVAILABLE_NETWORK& net, QVector<WiFiNetworkInfo>& networks) {
     const QString ssid = ssidFromDot11Ssid(net.dot11Ssid);
-    const bool isConnected = (net.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
+    const bool is_connected = (net.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
 
     for (auto& info : networks) {
         if (info.ssid != ssid) {
             continue;
         }
 
-        if (isConnected) {
+        if (is_connected) {
             info.isConnected = true;
         }
         applyAuthAndEncryption(net, info);
     }
 }
 
-void applyAvailableNetworkList(const WLAN_AVAILABLE_NETWORK_LIST& netList,
+void applyAvailableNetworkList(const WLAN_AVAILABLE_NETWORK_LIST& net_list,
                                QVector<WiFiNetworkInfo>& networks) {
-    for (DWORD k = 0; k < netList.dwNumberOfItems; ++k) {
-        applyAvailableNetwork(netList.Network[k], networks);
+    for (DWORD k = 0; k < net_list.dwNumberOfItems; ++k) {
+        applyAvailableNetwork(net_list.Network[k], networks);
     }
 }
 
@@ -380,7 +380,7 @@ constexpr int kScanCompleteTimeoutMs = 4000;  // upper bound on waiting for a sc
 // reads it to surface the staleness instead of emitting a stale list as a fresh success.
 // thread_local: the whole scan pass runs synchronously on the calling thread, so concurrent
 // WiFiAnalyzer scans on different threads never clobber one another's flag.
-thread_local bool t_freshScanUnconfirmed = false;
+thread_local bool t_fresh_scan_unconfirmed = false;
 
 void CALLBACK onWlanScanNotification(PWLAN_NOTIFICATION_DATA data, PVOID context) {
     if (context == nullptr || data == nullptr) {
@@ -400,23 +400,24 @@ void CALLBACK onWlanScanNotification(PWLAN_NOTIFICATION_DATA data, PVOID context
 // cache read is surfaced; the fixed sleep is used only when the scan started but we
 // could not register for the completion notification (no signal to wait on).
 void triggerScanAndWait(HANDLE handle, const GUID& guid) {
-    HANDLE scanDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    DWORD prevSource = 0;
-    const bool registered = scanDone != nullptr &&
+    HANDLE scan_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    DWORD prev_source = 0;
+    const bool registered = scan_done != nullptr &&
                             WlanRegisterNotification(handle,
                                                      WLAN_NOTIFICATION_SOURCE_ACM,
                                                      FALSE,
                                                      &onWlanScanNotification,
-                                                     scanDone,
+                                                     scan_done,
                                                      nullptr,
-                                                     &prevSource) == ERROR_SUCCESS;
+                                                     &prev_source) == ERROR_SUCCESS;
 
     bool confirmed = false;
-    const DWORD scanStatus = WlanScan(handle, &guid, nullptr, nullptr, nullptr);
-    if (scanStatus != ERROR_SUCCESS) {
-        logWarning("Wi-Fi: WlanScan failed ({}); reading the driver's cached BSS list", scanStatus);
+    const DWORD scan_status = WlanScan(handle, &guid, nullptr, nullptr, nullptr);
+    if (scan_status != ERROR_SUCCESS) {
+        logWarning("Wi-Fi: WlanScan failed ({}); reading the driver's cached BSS list",
+                   scan_status);
     } else if (registered) {
-        const DWORD waited = WaitForSingleObject(scanDone, kScanCompleteTimeoutMs);
+        const DWORD waited = WaitForSingleObject(scan_done, kScanCompleteTimeoutMs);
         if (waited == WAIT_OBJECT_0) {
             confirmed = true;
         } else {
@@ -433,47 +434,47 @@ void triggerScanAndWait(HANDLE handle, const GUID& guid) {
     // Record that this fresh scan could not be confirmed complete so scan() can surface the
     // resulting stale-cache read rather than passing it off as a fresh success.
     if (!confirmed) {
-        t_freshScanUnconfirmed = true;
+        t_fresh_scan_unconfirmed = true;
     }
 
     if (registered) {
         WlanRegisterNotification(
-            handle, WLAN_NOTIFICATION_SOURCE_NONE, FALSE, nullptr, nullptr, nullptr, &prevSource);
+            handle, WLAN_NOTIFICATION_SOURCE_NONE, FALSE, nullptr, nullptr, nullptr, &prev_source);
     }
-    if (scanDone != nullptr) {
-        CloseHandle(scanDone);
+    if (scan_done != nullptr) {
+        CloseHandle(scan_done);
     }
 }
 
 void scanInterface(HANDLE handle,
-                   const WLAN_INTERFACE_INFO& ifInfo,
-                   bool triggerScan,
+                   const WLAN_INTERFACE_INFO& if_info,
+                   bool trigger_scan,
                    QVector<WiFiNetworkInfo>& networks,
-                   bool& readOk) {
-    if (triggerScan) {
-        triggerScanAndWait(handle, ifInfo.InterfaceGuid);
+                   bool& read_ok) {
+    if (trigger_scan) {
+        triggerScanAndWait(handle, if_info.InterfaceGuid);
     }
 
-    readOk = false;
+    read_ok = false;
 
-    PWLAN_BSS_LIST rawBssList = nullptr;
+    PWLAN_BSS_LIST raw_bss_list = nullptr;
     DWORD result = WlanGetNetworkBssList(
-        handle, &ifInfo.InterfaceGuid, nullptr, dot11_BSS_type_any, FALSE, nullptr, &rawBssList);
+        handle, &if_info.InterfaceGuid, nullptr, dot11_BSS_type_any, FALSE, nullptr, &raw_bss_list);
 
-    const WlanPtr<WLAN_BSS_LIST> bssList(rawBssList, &wlanFreeMemory);
-    if (result == ERROR_SUCCESS && bssList != nullptr) {
-        appendBssNetworks(*bssList, networks);
-        readOk = true;
+    const WlanPtr<WLAN_BSS_LIST> bss_list(raw_bss_list, &wlanFreeMemory);
+    if (result == ERROR_SUCCESS && bss_list != nullptr) {
+        appendBssNetworks(*bss_list, networks);
+        read_ok = true;
     }
 
-    PWLAN_AVAILABLE_NETWORK_LIST rawNetList = nullptr;
-    result = WlanGetAvailableNetworkList(handle, &ifInfo.InterfaceGuid, 0, nullptr, &rawNetList);
-    const WlanPtr<WLAN_AVAILABLE_NETWORK_LIST> netList(rawNetList, &wlanFreeMemory);
+    PWLAN_AVAILABLE_NETWORK_LIST raw_net_list = nullptr;
+    result = WlanGetAvailableNetworkList(handle, &if_info.InterfaceGuid, 0, nullptr, &raw_net_list);
+    const WlanPtr<WLAN_AVAILABLE_NETWORK_LIST> net_list(raw_net_list, &wlanFreeMemory);
 
-    if (result == ERROR_SUCCESS && netList != nullptr) {
+    if (result == ERROR_SUCCESS && net_list != nullptr) {
         // Annotates existing (BSS-derived) networks only; never adds entries, so it
         // must NOT mark the read successful on its own -- see the function comment.
-        applyAvailableNetworkList(*netList, networks);
+        applyAvailableNetworkList(*net_list, networks);
     }
 }
 
@@ -541,7 +542,7 @@ void seedFallbackVendors(QHash<QString, QString>& db) {
 /// initializer runs exactly once even under concurrent first calls, so parallel
 /// scans can no longer race the previous hand-rolled `loaded` flag / QHash fill.
 [[nodiscard]] const QHash<QString, QString>& ouiDatabase() {
-    static const QHash<QString, QString> db = [] {
+    static const QHash<QString, QString> kDb = [] {
         QHash<QString, QString> table;
         loadOuiDatabaseFile(table);
         if (table.isEmpty()) {
@@ -554,7 +555,7 @@ void seedFallbackVendors(QHash<QString, QString>& db) {
         }
         return table;
     }();
-    return db;
+    return kDb;
 }
 }  // namespace
 
@@ -568,51 +569,51 @@ WiFiAnalyzer::~WiFiAnalyzer() {
 }
 
 bool WiFiAnalyzer::initializeWlan() {
-    if (m_wlanInitialized.load()) {
+    if (m_wlan_initialized.load()) {
         return true;
     }
 
-    DWORD negotiatedVersion = 0;
+    DWORD negotiated_version = 0;
     HANDLE handle = nullptr;
-    const DWORD result = WlanOpenHandle(kWlanClientVersion, nullptr, &negotiatedVersion, &handle);
+    const DWORD result = WlanOpenHandle(kWlanClientVersion, nullptr, &negotiated_version, &handle);
 
     if (result != ERROR_SUCCESS) {
         return false;
     }
 
-    m_wlanHandle = handle;
-    m_wlanInitialized.store(true);
+    m_wlan_handle = handle;
+    m_wlan_initialized.store(true);
     return true;
 }
 
 void WiFiAnalyzer::cleanupWlan() {
-    if (m_wlanHandle != nullptr) {
-        WlanCloseHandle(m_wlanHandle, nullptr);
-        m_wlanHandle = nullptr;
-        m_wlanInitialized.store(false);
+    if (m_wlan_handle != nullptr) {
+        WlanCloseHandle(m_wlan_handle, nullptr);
+        m_wlan_handle = nullptr;
+        m_wlan_initialized.store(false);
     }
 }
 
 bool WiFiAnalyzer::isWiFiAvailable() const {
-    return m_wlanInitialized.load();
+    return m_wlan_initialized.load();
 }
 
 void WiFiAnalyzer::scan() {
-    if (!m_wlanInitialized.load()) {
+    if (!m_wlan_initialized.load()) {
         Q_EMIT errorOccurred(QStringLiteral("Wi-Fi adapter not available"));
         Q_EMIT scanComplete({});
         return;
     }
 
-    bool scanError = false;
-    t_freshScanUnconfirmed = false;
-    auto networks = performWlanScan(true, scanError);
-    m_lastScan = networks;
+    bool scan_error = false;
+    t_fresh_scan_unconfirmed = false;
+    const auto networks = performWlanScan(true, scan_error);
+    m_last_scan = networks;
 
     // Fail CLOSED: a driver/radio failure that yields NO data (e.g. the radio is off) is reported
     // honestly via errorOccurred rather than as a misleading "0 networks" success. A partial scan
     // (some interface produced data) is still a success.
-    if (scanError && networks.isEmpty()) {
+    if (scan_error && networks.isEmpty()) {
         Q_EMIT errorOccurred(QStringLiteral(
             "Wi-Fi scan failed (no data from the adapter -- the radio may be off or there is no "
             "wireless interface)"));
@@ -623,46 +624,47 @@ void WiFiAnalyzer::scan() {
     // The scan returned data but its completion could not be confirmed, so the list may be the
     // driver's cached results. Surface that as an advisory WITHOUT withholding the still-useful
     // data -- scanComplete is emitted below regardless.
-    if (t_freshScanUnconfirmed) {
+    if (t_fresh_scan_unconfirmed) {
         Q_EMIT errorOccurred(QStringLiteral(
             "Wi-Fi scan results may be stale: the adapter did not confirm scan completion"));
     }
 
     Q_EMIT scanComplete(networks);
 
-    auto channels = calculateChannelUtilization(networks);
+    const auto channels = calculateChannelUtilization(networks);
     Q_EMIT channelUtilizationUpdated(channels);
 }
 
-void WiFiAnalyzer::startContinuousScan(int intervalMs) {
-    if (intervalMs <= 0) {
+void WiFiAnalyzer::startContinuousScan(int interval_ms) {
+    if (interval_ms <= 0) {
         // Reject 0 too: a 0 ms timer fires every event-loop turn, spinning the CPU
         // and hammering the driver. A continuous scan needs a positive interval.
         sak::logWarning("WiFiAnalyzer::startContinuousScan: ignoring non-positive interval {}",
-                        intervalMs);
+                        interval_ms);
         return;
     }
     stopContinuousScan();
 
-    m_scanTimer = new QTimer(this);
-    connect(m_scanTimer, &QTimer::timeout, this, [this]() {
+    m_scan_timer = new QTimer(this);
+    connect(m_scan_timer, &QTimer::timeout, this, [this] {
         // Continuous scans skip WlanScan + Sleep to avoid blocking the GUI
-        if (!m_wlanInitialized.load()) {
+        if (!m_wlan_initialized.load()) {
             return;
         }
-        bool scanError = false;  // background refresh: a transient read error just yields no update
-        auto networks = performWlanScan(false, scanError);
-        if (scanError && networks.isEmpty()) {
+        bool scan_error =
+            false;  // background refresh: a transient read error just yields no update
+        const auto networks = performWlanScan(false, scan_error);
+        if (scan_error && networks.isEmpty()) {
             // Transient driver/radio failure -> keep the last good scan rather than
             // clobbering it with an empty list and emitting a misleading "0 networks".
             return;
         }
-        m_lastScan = networks;
+        m_last_scan = networks;
         Q_EMIT scanComplete(networks);
-        auto channels = calculateChannelUtilization(networks);
+        const auto channels = calculateChannelUtilization(networks);
         Q_EMIT channelUtilizationUpdated(channels);
     });
-    m_scanTimer->start(intervalMs);
+    m_scan_timer->start(interval_ms);
     // No initial scan here. The first scan triggers a fresh WlanScan and waits for its
     // completion notification, which must not run on the GUI thread; the caller runs it on a
     // worker first (NetworkDiagnosticController::startContinuousWiFiScan) and only then starts
@@ -670,51 +672,51 @@ void WiFiAnalyzer::startContinuousScan(int intervalMs) {
 }
 
 void WiFiAnalyzer::stopContinuousScan() {
-    if (m_scanTimer != nullptr) {
-        m_scanTimer->stop();
-        delete m_scanTimer;
-        m_scanTimer = nullptr;
+    if (m_scan_timer != nullptr) {
+        m_scan_timer->stop();
+        delete m_scan_timer;
+        m_scan_timer = nullptr;
     }
 }
 
 QVector<WiFiNetworkInfo> WiFiAnalyzer::getLastScanResults() const {
-    return m_lastScan;
+    return m_last_scan;
 }
 
-QVector<WiFiNetworkInfo> WiFiAnalyzer::performWlanScan(bool triggerScan, bool& scanError) {
-    scanError = false;
+QVector<WiFiNetworkInfo> WiFiAnalyzer::performWlanScan(bool trigger_scan, bool& scan_error) {
+    scan_error = false;
     QVector<WiFiNetworkInfo> networks;
 
-    if (m_wlanHandle == nullptr) {
-        scanError = true;
+    if (m_wlan_handle == nullptr) {
+        scan_error = true;
         return networks;
     }
 
-    auto* handle = static_cast<HANDLE>(m_wlanHandle);
+    auto* handle = static_cast<HANDLE>(m_wlan_handle);
 
-    PWLAN_INTERFACE_INFO_LIST rawIfList = nullptr;
-    const DWORD result = WlanEnumInterfaces(handle, nullptr, &rawIfList);
-    const WlanPtr<WLAN_INTERFACE_INFO_LIST> ifList(rawIfList, &wlanFreeMemory);
-    if (result != ERROR_SUCCESS || ifList == nullptr || ifList->dwNumberOfItems == 0) {
-        scanError = true;  // no wireless interface to scan (enum failed or zero adapters)
+    PWLAN_INTERFACE_INFO_LIST raw_if_list = nullptr;
+    const DWORD result = WlanEnumInterfaces(handle, nullptr, &raw_if_list);
+    const WlanPtr<WLAN_INTERFACE_INFO_LIST> if_list(raw_if_list, &wlanFreeMemory);
+    if (result != ERROR_SUCCESS || if_list == nullptr || if_list->dwNumberOfItems == 0) {
+        scan_error = true;  // no wireless interface to scan (enum failed or zero adapters)
         return networks;
     }
 
-    bool anyInterfaceOk = false;
-    for (DWORD i = 0; i < ifList->dwNumberOfItems; ++i) {
-        bool interfaceOk = false;
-        scanInterface(handle, ifList->InterfaceInfo[i], triggerScan, networks, interfaceOk);
-        anyInterfaceOk = anyInterfaceOk || interfaceOk;
+    bool any_interface_ok = false;
+    for (DWORD i = 0; i < if_list->dwNumberOfItems; ++i) {
+        bool interface_ok = false;
+        scanInterface(handle, if_list->InterfaceInfo[i], trigger_scan, networks, interface_ok);
+        any_interface_ok = any_interface_ok || interface_ok;
     }
     // Every interface's list reads errored (e.g. radio off) -> the scan FAILED; distinguish that
     // from a genuine empty result (a read succeeded with zero networks).
-    scanError = !anyInterfaceOk;
+    scan_error = !any_interface_ok;
     return networks;
 }
 
 WiFiNetworkInfo WiFiAnalyzer::getCurrentConnection() const {
     // Return the connected network from last scan
-    for (const auto& net : m_lastScan) {
+    for (const auto& net : m_last_scan) {
         if (net.isConnected) {
             return net;
         }
@@ -722,38 +724,38 @@ WiFiNetworkInfo WiFiAnalyzer::getCurrentConnection() const {
     return {};
 }
 
-int WiFiAnalyzer::frequencyToChannel(uint32_t freqKHz) {
+int WiFiAnalyzer::frequencyToChannel(uint32_t freq_k_hz) {
     // 2.4 GHz band: channels 1-13 (2412 MHz to 2472 MHz, 5 MHz spacing)
-    if (freqKHz >= kFreq2_4GHzBase && freqKHz < kFreq2_4GHzCh14) {
-        return kChannel2_4GHzBase + static_cast<int>((freqKHz - kFreq2_4GHzBase) / kFreq2_4GHzStep);
+    if (freq_k_hz >= kFreq24GHzBase && freq_k_hz < kFreq24GHzCh14) {
+        return kChannel24GHzBase + static_cast<int>((freq_k_hz - kFreq24GHzBase) / kFreq24GHzStep);
     }
 
     // Channel 14 (Japan only): 2484 MHz
-    if (freqKHz == kFreq2_4GHzCh14) {
+    if (freq_k_hz == kFreq24GHzCh14) {
         return kChannel14;
     }
 
     // 6 GHz band (5955 MHz - 7115 MHz): channels 1, 5, 9, ... with 5 MHz spacing
-    if (freqKHz >= netdiag::kFreq6GHzStart) {
-        return 1 + static_cast<int>((freqKHz - netdiag::kFreq6GHzStart) / kFreq2_4GHzStep);
+    if (freq_k_hz >= netdiag::kFreq6GHzStart) {
+        return 1 + static_cast<int>((freq_k_hz - netdiag::kFreq6GHzStart) / kFreq24GHzStep);
     }
 
     // 5 GHz band
-    if (freqKHz >= kFreq5GHzBase) {
-        return static_cast<int>((freqKHz - kFreq5GHzBase) / kFreq2_4GHzStep);
+    if (freq_k_hz >= kFreq5GHzBase) {
+        return static_cast<int>((freq_k_hz - kFreq5GHzBase) / kFreq24GHzStep);
     }
 
     return 0;
 }
 
-QString WiFiAnalyzer::frequencyToBand(uint32_t freqKHz) {
-    if (freqKHz >= netdiag::kFreq6GHzStart && freqKHz <= netdiag::kFreq6GHzEnd) {
+QString WiFiAnalyzer::frequencyToBand(uint32_t freq_k_hz) {
+    if (freq_k_hz >= netdiag::kFreq6GHzStart && freq_k_hz <= netdiag::kFreq6GHzEnd) {
         return QStringLiteral("6 GHz");
     }
-    if (freqKHz >= netdiag::kFreq5GHzStart && freqKHz <= netdiag::kFreq5GHzEnd) {
+    if (freq_k_hz >= netdiag::kFreq5GHzStart && freq_k_hz <= netdiag::kFreq5GHzEnd) {
         return QStringLiteral("5 GHz");
     }
-    if (freqKHz >= netdiag::kFreq2GHzStart && freqKHz <= netdiag::kFreq2GHzEnd) {
+    if (freq_k_hz >= netdiag::kFreq2GHzStart && freq_k_hz <= netdiag::kFreq2GHzEnd) {
         return QStringLiteral("2.4 GHz");
     }
     return QStringLiteral("Unknown");
@@ -767,31 +769,31 @@ QString WiFiAnalyzer::lookupVendor(const QString& bssid) {
     // OUI is first 3 octets: "AA:BB:CC"
     const QString prefix = bssid.left(kMaxOuiPrefixLen).toUpper();
     const auto& db = ouiDatabase();
-    auto it = db.find(prefix);
+    const auto it = db.find(prefix);
     if (it != db.end()) {
         return it.value();
     }
     return {};
 }
 
-WiFiBssSecurity WiFiAnalyzer::deriveBssSecurity(bool privacyBit,
+WiFiBssSecurity WiFiAnalyzer::deriveBssSecurity(bool privacy_bit,
                                                 const unsigned char* ie,
-                                                int ieLen) {
+                                                int ie_len) {
     WiFiBssSecurity sec;
-    const IeSecurityScan ieScan = scanSecurityIes(ie, ieLen);
-    if (ieScan.rsn) {
-        sec.authentication = ieScan.sae ? QStringLiteral("WPA3") : QStringLiteral("WPA2");
+    const IeSecurityScan ie_scan = scanSecurityIes(ie, ie_len);
+    if (ie_scan.rsn) {
+        sec.authentication = ie_scan.sae ? QStringLiteral("WPA3") : QStringLiteral("WPA2");
         sec.encryption = QStringLiteral("AES-CCMP");
         sec.isSecure = true;
         return sec;
     }
-    if (ieScan.wpa1) {
+    if (ie_scan.wpa1) {
         sec.authentication = QStringLiteral("WPA");
         sec.encryption = QStringLiteral("TKIP");
         sec.isSecure = true;
         return sec;
     }
-    if (privacyBit) {
+    if (privacy_bit) {
         // Privacy bit set but no RSN/WPA IE => legacy WEP (encrypted, but weak).
         sec.authentication = QStringLiteral("WEP");
         sec.encryption = QStringLiteral("WEP");

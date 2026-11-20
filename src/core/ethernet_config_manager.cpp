@@ -6,6 +6,7 @@
 
 #include "sak/ethernet_config_manager.h"
 
+#include "sak/app_paths.h"
 #include "sak/io_write_utils.h"
 #include "sak/logger.h"
 // The single owner of every netsh adapter command and of the dotted-IPv4 check.
@@ -22,7 +23,6 @@
 #include <QJsonObject>
 #include <QNetworkInterface>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSysInfo>
 #include <QTextStream>
 
@@ -210,22 +210,23 @@ bool EthernetConfigManager::saveToFile(const EthernetConfigSnapshot& snapshot,
         return false;
     }
 
-    // QSaveFile stages to a temporary and renames on commit(), so a failed or
-    // short write never truncates a pre-existing backup (the previous QFile
-    // opened WriteOnly, truncating the target before writing) (B9-12).
-    QSaveFile file(filePath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // Staged under a random name in the held folder and published by name, so a failed or
+    // short write never truncates a pre-existing backup (the previous QFile opened WriteOnly,
+    // truncating the target before writing) (B9-12), and a link at the folder or the name is
+    // never written through.
+    auto file = app_paths::stageFile(filePath);
+    if (!file) {
         Q_EMIT errorOccurred(QString("Cannot write to file: %1").arg(filePath));
         return false;
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as the text-mode open wrote them
 
     const QJsonDocument doc(snapshot.toJson());
-    if (!sak::writeFully(file, doc.toJson(QJsonDocument::Indented))) {
-        file.cancelWriting();
+    if (!sak::writeFully(file->device(), doc.toJson(QJsonDocument::Indented))) {
         Q_EMIT errorOccurred(QString("Incomplete write to file: %1").arg(filePath));
-        return false;
+        return false;  // the staged file is discarded unpublished
     }
-    if (!file.commit()) {
+    if (!file->publish(no_follow::Publish::ReplaceName)) {
         Q_EMIT errorOccurred(QString("Could not finalize file: %1").arg(filePath));
         return false;
     }
@@ -284,9 +285,18 @@ EthernetConfigSnapshot EthernetConfigManager::loadFromFile(const QString& filePa
 // Before R5-IDX-19b these legs and the diagnostic panel each built their own, and the two sets
 // had already drifted apart.
 
+void EthernetConfigManager::setDhcpLeaseCheck(AdapterReadback read_back, int lease_wait_ms) {
+    m_dhcp_read_back = std::move(read_back);
+    m_dhcp_lease_wait_ms = lease_wait_ms;
+}
+
 bool EthernetConfigManager::restoreDhcpMode(const QString& adapterName, bool* dnsApplied) {
-    Q_EMIT logOutput("Setting adapter to DHCP mode...");
-    const DhcpApplyOutcome outcome = setAdapterDhcpMode(adapterName);
+    // The same switch as the panel's Enable DHCP: it renews the lease and waits for an address
+    // and a gateway, so a restore from a static setup is not left without a gateway (L5, v0.9.3).
+    Q_EMIT logOutput("Setting adapter to DHCP mode and renewing its lease...");
+    const DhcpApplyOutcome outcome =
+        m_dhcp_read_back ? enableAdapterDhcp(adapterName, m_dhcp_read_back, m_dhcp_lease_wait_ms)
+                         : enableAdapterDhcp(adapterName);
     if (dnsApplied != nullptr) {
         *dnsApplied = outcome.dns_switched;
     }

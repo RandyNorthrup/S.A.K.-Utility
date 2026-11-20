@@ -50,21 +50,21 @@ std::unique_ptr<sak::StreamingDecompressor> openForMeasuring(const QString& file
 class MeasureProgress {
 public:
     MeasureProgress(const std::function<void(qint64, qint64)>& report, qint64 compressedTotal)
-        : m_report(report), m_compressedTotal(compressedTotal) {}
+        : m_report(report), m_compressed_total(compressedTotal) {}
 
     void update(qint64 compressedRead) {
         const qint64 percent =
-            m_compressedTotal > 0 ? (compressedRead * sak::kPercentMax) / m_compressedTotal : 0;
-        if (m_report && percent != m_lastPercent) {
-            m_lastPercent = percent;
-            m_report(compressedRead, m_compressedTotal);
+            m_compressed_total > 0 ? (compressedRead * sak::kPercentMax) / m_compressed_total : 0;
+        if (m_report && percent != m_last_percent) {
+            m_last_percent = percent;
+            m_report(compressedRead, m_compressed_total);
         }
     }
 
 private:
     const std::function<void(qint64, qint64)>& m_report;
-    qint64 m_compressedTotal;
-    qint64 m_lastPercent = -1;
+    qint64 m_compressed_total;
+    qint64 m_last_percent = -1;
 };
 }  // namespace
 
@@ -79,7 +79,7 @@ ImageSource::ImageSource(QObject* parent) : QObject(parent) {}
 // ============================================================================
 
 FileImageSource::FileImageSource(const QString& filePath, QObject* parent)
-    : ImageSource(parent), m_filePath(filePath), m_device(nullptr) {
+    : ImageSource(parent), m_file_path(filePath), m_device(nullptr) {
     m_metadata.name = QFileInfo(filePath).fileName();
     m_metadata.path = filePath;
     m_metadata.format = detectFormat(filePath);
@@ -98,9 +98,9 @@ bool FileImageSource::open() {
         return true;
     }
 
-    auto file = std::make_unique<QFile>(m_filePath);
+    auto file = std::make_unique<QFile>(m_file_path);
     if (!file->open(QIODevice::ReadOnly)) {
-        sak::logError(QString("Failed to open file: %1").arg(m_filePath).toStdString());
+        sak::logError(QString("Failed to open file: %1").arg(m_file_path).toStdString());
         Q_EMIT readError(QString("Failed to open file: %1").arg(file->errorString()));
         return false;
     }
@@ -110,9 +110,9 @@ bool FileImageSource::open() {
     // the constructor: a reparse-point or file swap between construction and open() would leave
     // size() reporting file A while every read comes from file B. The open handle is the
     // authority the capacity gate must trust.
-    const qint64 openedSize = m_device->size();
-    if (openedSize >= 0) {
-        m_metadata.size = openedSize;
+    const qint64 opened_size = m_device->size();
+    if (opened_size >= 0) {
+        m_metadata.size = opened_size;
     }
     sak::logInfo(QString("Opened image: %1 (%2 bytes)")
                      .arg(m_metadata.name)
@@ -145,15 +145,15 @@ qint64 FileImageSource::read(char* data, qint64 maxSize) {
         return -1;
     }
 
-    const qint64 bytesRead = m_device->read(data, maxSize);
-    if (bytesRead < 0) {
+    const qint64 bytes_read = m_device->read(data, maxSize);
+    if (bytes_read < 0) {
         sak::logError(QString("Read error: %1")
                           .arg(static_cast<QFile*>(m_device.get())->errorString())
                           .toStdString());
         Q_EMIT readError("Read error");
     }
 
-    return bytesRead;
+    return bytes_read;
 }
 
 qint64 FileImageSource::size() const {
@@ -188,17 +188,17 @@ sak::ImageMetadata FileImageSource::metadata() const {
 QString FileImageSource::calculateChecksum() {
     if (!isOpen()) {
         if (!open()) {
-            return QString();
+            return {};
         }
     }
 
-    const qint64 oldPos = position();
+    const qint64 old_pos = position();
     // A seek that failed leaves the cursor wherever it was, so the hash would cover a SUFFIX of
     // the image and be returned as the checksum of the whole thing -- a wrong digest is worse
     // than no digest, because the caller compares it and believes the answer.
     if (!m_device->seek(0)) {
         sak::logError("Could not rewind the image to checksum it");
-        return QString();
+        return {};
     }
 
     // Calculate SHA-512
@@ -206,28 +206,28 @@ QString FileImageSource::calculateChecksum() {
 
     const qint64 bufferSize = 64 * 1024 * 1024;  // 64MB
     QByteArray buffer(bufferSize, 0);
-    qint64 totalRead = 0;
+    qint64 total_read = 0;
     // size() is metadata; the device is the thing being read. A stale or zero size would divide
     // by zero below, and progress is a report about the read, so it is derived from what the
     // device says it holds and simply omitted when that is not known.
     const qint64 totalBytes = m_device->size();
 
     while (!atEnd()) {
-        const qint64 bytesRead = read(buffer.data(), bufferSize);
-        if (bytesRead < 0) {
+        const qint64 bytes_read = read(buffer.data(), bufferSize);
+        if (bytes_read < 0) {
             sak::logError("Error reading file for checksum");
             // Restore before returning: this function is a read-only observation, and leaving
             // the cursor parked mid-image silently changes what every later read of this source
             // returns. The failure is reported by the empty checksum, not by moving the file.
-            static_cast<void>(m_device->seek(oldPos));
-            return QString();
+            static_cast<void>(m_device->seek(old_pos));
+            return {};
         }
 
-        hash.addData(QByteArrayView(buffer.data(), static_cast<qsizetype>(bytesRead)));
-        totalRead += bytesRead;
+        hash.addData(QByteArrayView(buffer.data(), static_cast<qsizetype>(bytes_read)));
+        total_read += bytes_read;
 
         if (totalBytes > 0) {
-            const int percentage = static_cast<int>((totalRead * sak::kPercentMax) / totalBytes);
+            const int percentage = static_cast<int>((total_read * sak::kPercentMax) / totalBytes);
             Q_EMIT checksumProgress(percentage);
         }
     }
@@ -236,14 +236,14 @@ QString FileImageSource::calculateChecksum() {
     // the handle reported before the loop, a concurrent truncation or growth raced the read and
     // the digest would certify a prefix (or a short read) as the whole image. A wrong digest the
     // caller compares and trusts is worse than none, so fail closed.
-    if (totalBytes >= 0 && totalRead != totalBytes) {
+    if (totalBytes >= 0 && total_read != totalBytes) {
         sak::logError("Image length changed during checksum; refusing to certify a partial read");
-        static_cast<void>(m_device->seek(oldPos));
-        return QString();
+        static_cast<void>(m_device->seek(old_pos));
+        return {};
     }
 
     // Restore position
-    static_cast<void>(m_device->seek(oldPos));
+    static_cast<void>(m_device->seek(old_pos));
 
     QString checksum = hash.result().toHex();
     m_metadata.checksum = checksum;
@@ -289,9 +289,9 @@ sak::ImageFormat FileImageSource::detectFormat(const QString& filePath) {
         {.suffix = ".bz2", .format = sak::ImageFormat::BZIP2},
         {.suffix = ".xz", .format = sak::ImageFormat::XZ},
     };
-    QString fullExt = QFileInfo(filePath).completeSuffix().toLower();
-    const auto* const cit = std::ranges::find_if(kCompound, [&fullExt](const auto& entry) {
-        return fullExt.endsWith(QLatin1String(entry.suffix));
+    QString full_ext = QFileInfo(filePath).completeSuffix().toLower();
+    const auto* const cit = std::ranges::find_if(kCompound, [&full_ext](const auto& entry) {
+        return full_ext.endsWith(QLatin1String(entry.suffix));
     });
     if (cit != std::end(kCompound)) {
         return cit->format;
@@ -305,7 +305,7 @@ sak::ImageFormat FileImageSource::detectFormat(const QString& filePath) {
 // ============================================================================
 
 CompressedImageSource::CompressedImageSource(const QString& filePath, QObject* parent)
-    : ImageSource(parent), m_filePath(filePath), m_decompressor(nullptr), m_totalDecompressed(0) {
+    : ImageSource(parent), m_file_path(filePath), m_decompressor(nullptr), m_totalDecompressed(0) {
     m_metadata.name = QFileInfo(filePath).fileName();
     m_metadata.path = filePath;
     m_metadata.format = FileImageSource::detectFormat(filePath);
@@ -340,19 +340,19 @@ bool CompressedImageSource::open() {
     }
 
     // Create decompressor using factory
-    m_decompressor = sak::DecompressorFactory::create(m_filePath);
+    m_decompressor = sak::DecompressorFactory::create(m_file_path);
     if (!m_decompressor) {
         const QString error =
-            QString("Unsupported or undetected compression format: %1").arg(m_filePath);
+            QString("Unsupported or undetected compression format: %1").arg(m_file_path);
         sak::logError(error.toStdString());
         Q_EMIT readError(error);
         return false;
     }
 
     // Open the decompressor
-    if (!m_decompressor->open(m_filePath)) {
+    if (!m_decompressor->open(m_file_path)) {
         const QString error = QString("Failed to open compressed file: %1 (%2)")
-                                  .arg(m_filePath, m_decompressor->lastError());
+                                  .arg(m_file_path, m_decompressor->lastError());
         sak::logError(error.toStdString());
         Q_EMIT readError(error);
         m_decompressor.reset();
@@ -372,17 +372,17 @@ bool CompressedImageSource::open() {
     connect(m_decompressor.get(),
             &sak::StreamingDecompressor::progressUpdated,
             this,
-            [this](qint64 compressedBytes, qint64) {
+            [this](qint64 compressed_bytes, qint64) {
                 // Calculate percentage based on compressed file size
                 if (m_metadata.size > 0) {
                     const int percentage =
-                        static_cast<int>((compressedBytes * sak::kPercentMax) / m_metadata.size);
+                        static_cast<int>((compressed_bytes * sak::kPercentMax) / m_metadata.size);
                     Q_EMIT decompressionProgress(percentage);
                 }
             });
 
     sak::logInfo(QString("Opened compressed image: %1 (format: %2)")
-                     .arg(m_filePath)
+                     .arg(m_file_path)
                      .arg(m_decompressor->formatName())
                      .toStdString());
 
@@ -419,18 +419,18 @@ qint64 CompressedImageSource::read(char* data, qint64 maxSize) {
         return -1;
     }
 
-    const qint64 bytesRead = m_decompressor->read(data, maxSize);
-    if (bytesRead < 0) {
+    const qint64 bytes_read = m_decompressor->read(data, maxSize);
+    if (bytes_read < 0) {
         // Surface the decompressor's real failure instead of a bare -1: malformed compressed
         // input must reach the caller as the actual error, not a silent short read.
         const QString err = m_decompressor->lastError();
         sak::logError(QString("Decompressor read error: %1").arg(err).toStdString());
         Q_EMIT readError(err.isEmpty() ? QStringLiteral("Decompressor read error") : err);
-    } else if (bytesRead > 0) {
-        m_totalDecompressed += bytesRead;
+    } else if (bytes_read > 0) {
+        m_totalDecompressed += bytes_read;
     }
 
-    return bytesRead;
+    return bytes_read;
 }
 
 qint64 CompressedImageSource::size() const {
@@ -484,14 +484,14 @@ sak::ImageMetadata CompressedImageSource::metadata() const {
 QString CompressedImageSource::calculateChecksum() {
     if (!isOpen()) {
         sak::logError("Cannot calculate checksum on closed CompressedImageSource");
-        return QString();
+        return {};
     }
 
     // Close and reopen to reset decompression stream
     close();
     if (!open()) {
         sak::logError("Failed to reopen CompressedImageSource for checksum calculation");
-        return QString();
+        return {};
     }
 
     // Calculate checksum while reading
@@ -500,15 +500,15 @@ QString CompressedImageSource::calculateChecksum() {
     std::vector<char> buffer(bufferSize);
 
     while (!atEnd()) {
-        const qint64 bytesRead = read(buffer.data(), bufferSize);
-        if (bytesRead < 0) {
+        const qint64 bytes_read = read(buffer.data(), bufferSize);
+        if (bytes_read < 0) {
             sak::logError(QString("Error reading data during checksum calculation: %1")
                               .arg(m_decompressor ? m_decompressor->lastError() : QString())
                               .toStdString());
-            return QString();
+            return {};
         }
-        if (bytesRead > 0) {
-            hash.addData(QByteArrayView(buffer.data(), static_cast<qsizetype>(bytesRead)));
+        if (bytes_read > 0) {
+            hash.addData(QByteArrayView(buffer.data(), static_cast<qsizetype>(bytes_read)));
         }
     }
 
@@ -540,7 +540,7 @@ bool CompressedImageSource::isCompressed(const QString& filePath) {
 
 sak::CompressedImageMeasurement CompressedImageSource::measure(
     const QString& filePath,
-    const std::function<bool()>& shouldStop,
+    const std::function<bool()>& should_stop,
     const std::function<void(qint64, qint64)>& progress) {
     sak::CompressedImageMeasurement outcome;
     const auto decompressor = openForMeasuring(filePath, &outcome.error);
@@ -552,7 +552,7 @@ sak::CompressedImageMeasurement CompressedImageSource::measure(
     std::vector<char> discard(static_cast<size_t>(kDiscardBufferBytes));
     qint64 total = 0;
     while (!decompressor->atEnd()) {
-        if (shouldStop && shouldStop()) {
+        if (should_stop && should_stop()) {
             outcome.cancelled = true;
             return outcome;
         }

@@ -18,6 +18,7 @@
 #include "sak/diagnostic_benchmark_panel.h"
 #include "sak/elevation_gate.h"
 #include "sak/elevation_manager.h"
+#include "sak/eliding_status_bar.h"
 #include "sak/email_inspector_panel.h"
 #include "sak/image_flasher_panel.h"
 #include "sak/layout_constants.h"
@@ -26,7 +27,9 @@
 #include "sak/network_diagnostic_panel.h"
 #include "sak/organizer_panel.h"
 #include "sak/ost_converter_widget.h"
+#include "sak/panel_chrome.h"
 #include "sak/partition_manager_panel.h"
+#include "sak/process_runner.h"
 #include "sak/quick_action_controller.h"
 #include "sak/rich_text_safety.h"
 #include "sak/running_work_exit_guard.h"
@@ -34,6 +37,7 @@
 #include "sak/user_migration_panel.h"
 #include "sak/version.h"
 #include "sak/vulnerability_panel.h"
+#include "sak/whole_tabs_tab_bar.h"
 #include "sak/widget_helpers.h"
 #include "sak/wifi_manager_panel.h"
 #include "sak/windows11_theme.h"
@@ -45,7 +49,6 @@
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
@@ -171,7 +174,7 @@ Built with modern C++23 and Qt 6 for Windows 10/11 x64.</div>
     <ul>
         <li><b>Image Flasher</b> - Flash ISOs/IMGs to USB with streaming decompression and system-drive protection</li>
         <li><b>Windows ISO Download</b> - Build Windows ISOs from Microsoft UUP payloads through the UUP Dump API and bundled UUP-to-ISO tooling</li>
-        <li><b>Linux ISO Download</b> - Built-in distro catalog (Ubuntu, Fedora, Debian, Arch, Mint, Kali, SystemRescue, Clonezilla, and more)</li>
+        <li><b>Linux &amp; Boot Tools</b> - Download library of verified boot images: Linux desktops and servers, rescue and disk tools, memory tests, Proxmox, TrueNAS, OPNsense and more, each checked against its vendor's checksum and signature</li>
     </ul>
 </div>
 
@@ -446,7 +449,15 @@ QTextBrowser* createHtmlBrowser(QWidget* parent, const char* html, const QString
     Q_ASSERT(!accessible_name.isEmpty());
 
     auto* browser = new QTextBrowser(parent);
-    browser->setOpenExternalLinks(true);
+    // Its links open through openWebUrlInShell, which gives the browser the child working
+    // directory (W-D9); Qt's own link handling would open them with QDesktopServices::openUrl.
+    browser->setOpenExternalLinks(false);
+    browser->setOpenLinks(false);
+    QObject::connect(browser, &QTextBrowser::anchorClicked, browser, [browser](const QUrl& url) {
+        if (auto opened = sak::openWebUrlInShell(url); !opened) {
+            sak::showOpenFailureLogged(browser, opened.error());
+        }
+    });
     browser->setAccessibleName(accessible_name);
     browser->setProperty("sakThemedHtmlBrowser", true);
     browser->setProperty("sakHtmlContent", QString::fromUtf8(html));
@@ -536,8 +547,9 @@ void MainWindow::setupUi() {
     resize(sak::kMainWindowInitW, sak::kMainWindowInitH);
 
 
-    // Create central tab widget
-    m_tab_widget = new QTabWidget(this);
+    // Create central tab widget. When the tabs scroll, a tab that would show only in part beside
+    // the arrows is left out ("ager" of Partition Manager, cut at the arrow).
+    m_tab_widget = new sak::WholeTabsTabWidget(this);
     m_tab_widget->setTabPosition(QTabWidget::North);
     m_tab_widget->setDocumentMode(true);
     m_tab_widget->setUsesScrollButtons(true);   // Scroll tabs when window is narrow
@@ -573,7 +585,7 @@ void MainWindow::setupUi() {
     QTimer::singleShot(0, this, &MainWindow::applyTabBarChevrons);
     connect(m_tab_widget, &QTabWidget::currentChanged, this, [this](int) {
         QTimer::singleShot(0, this, &MainWindow::applyTabBarChevrons);
-        updateVulnerabilityStatusBarVisibility();
+        updatePanelStatus();
 #if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
         updateAiStatusBarVisibility();
 #endif
@@ -590,9 +602,17 @@ void MainWindow::createStatusBar() {
         logger::instance().flush();
     }
 
+    // A timed message too long for the bar is shortened in its middle, the whole of it in the
+    // tooltip: Reset Network's result lost the folder it named ("saved to C:\SA").
+    setStatusBar(new sak::ElidingStatusBar(this));
+
     // Persistent status label. Every panel relays status text through it, and that text embeds
-    // file paths, program names, adapter names and AI output, so it renders verbatim.
-    m_status_label = sak::plainTextLabel("Ready", this);
+    // file paths, program names, adapter names and AI output, so it renders verbatim, shortened
+    // in its middle like a timed message when it does not fit.
+    m_status_label = new sak::ElidingLabel(this);
+    m_status_label->setTextFormat(Qt::PlainText);
+    m_status_label->setElideMode(Qt::ElideMiddle);
+    m_status_label->setFullText(tr("Ready"));
     m_status_label->setContentsMargins(
         sak::ui::kMarginTight, sak::ui::kMarginNone, sak::ui::kMarginTight, sak::ui::kMarginNone);
     statusBar()->addWidget(m_status_label, 1);
@@ -602,15 +622,16 @@ void MainWindow::createStatusBar() {
         logger::instance().flush();
     }
 
-    m_vulnerability_summary_label = new QLabel(this);
-    m_vulnerability_summary_label->setContentsMargins(sak::ui::kSpacingDefault,
-                                                      sak::ui::kMarginNone,
-                                                      sak::ui::kSpacingDefault,
-                                                      sak::ui::kMarginNone);
-    m_vulnerability_summary_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_vulnerability_summary_label->setStyleSheet(
-        sak::ui::fontWeightAndColorStyle(ui::kFontWeightSemibold, sak::ui::kColorTextSecondary));
-    m_vulnerability_summary_label->setVisible(false);
+    // The status, counts and colour key of the panel or sub-tab on screen (sak::PanelChrome). Not
+    // permanent, so a timed message covers it as it covers the label; it takes the label's place
+    // while the panel has status and nothing else is being said.
+    m_panel_status_strip = new sak::PanelStatusStrip(this);
+    m_panel_status_strip->setVisible(false);
+    statusBar()->addWidget(m_panel_status_strip, 1);
+    connect(sak::PanelChromeHub::instance(),
+            &sak::PanelChromeHub::activeChromeMayHaveChanged,
+            this,
+            &MainWindow::updatePanelStatus);
 
 #if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
     // Mirrors the AI panel's run details (model/tool text), so it renders verbatim too.
@@ -650,7 +671,6 @@ void MainWindow::createStatusBar() {
 #if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
     statusBar()->addPermanentWidget(m_ai_status_label);
 #endif
-    statusBar()->addPermanentWidget(m_vulnerability_summary_label);
 
     createThemeSelector();
     createElevationStatusWidgets();
@@ -1103,7 +1123,6 @@ void MainWindow::createAppManagementPanel() {
 
     auto* app_tabs = new QTabWidget(app_mgmt_wrapper);
     app_tabs->setAccessibleName(tr("Application management tabs"));
-    m_application_tabs = app_tabs;
     app_mgmt_layout->addWidget(app_tabs, 1);
     addWrapperLogFooter(app_mgmt_wrapper, app_mgmt_layout);
     clearStatusWhenSubTabChanges(app_tabs);
@@ -1141,10 +1160,9 @@ void MainWindow::createAppManagementPanel() {
                                    QCoreApplication::translate("MainWindow", m.title),
                                    QCoreApplication::translate("MainWindow", m.subtitle));
         }
-        updateVulnerabilityStatusBarVisibility();
+        updatePanelStatus();
     });
 
-    updateVulnerabilityStatusBarVisibility();
     logDebug("MainWindow: Application Management panels initialized");
 }
 
@@ -1256,8 +1274,9 @@ void MainWindow::clearTabStatus() {
     }
     statusBar()->clearMessage();
     if (m_status_label != nullptr) {
-        m_status_label->setText(tr("Ready"));
+        m_status_label->setFullText(tr("Ready"));
     }
+    updatePanelStatus();
 }
 
 void MainWindow::clearStatusWhenSubTabChanges(QTabWidget* sub_tabs) {
@@ -1415,10 +1434,13 @@ QHBoxLayout* MainWindow::createHelpRow_requestsAndBugs(QWidget* parent) {
     feature_btn->setAccessibleDescription(QStringLiteral("Submit feature request on GitHub"));
     feature_btn->setToolTip(
         QStringLiteral("Opens a GitHub issue form to submit a feature request"));
-    connect(feature_btn, &QPushButton::clicked, this, []() {
-        QDesktopServices::openUrl(
-            QUrl(QStringLiteral("https://github.com/RandyNorthrup/S.A.K.-Utility/issues/new"
-                                "?template=feature_request.yml&title=%5BFeature+Request%5D%3A+")));
+    connect(feature_btn, &QPushButton::clicked, this, [this] {
+        if (auto opened = sak::openWebUrlInShell(QUrl(
+                QStringLiteral("https://github.com/RandyNorthrup/S.A.K.-Utility/issues/new"
+                               "?template=feature_request.yml&title=%5BFeature+Request%5D%3A+")));
+            !opened) {
+            sak::showOpenFailureLogged(this, opened.error());
+        }
     });
 
     row->addWidget(createActionCard(parent,
@@ -1434,10 +1456,13 @@ QHBoxLayout* MainWindow::createHelpRow_requestsAndBugs(QWidget* parent) {
     bug_btn->setStyleSheet(ui::kDangerButtonStyle);
     bug_btn->setAccessibleName(QStringLiteral("Report a bug on GitHub"));
     bug_btn->setToolTip(QStringLiteral("Opens a GitHub issue form to report a bug"));
-    connect(bug_btn, &QPushButton::clicked, this, []() {
-        QDesktopServices::openUrl(
-            QUrl(QStringLiteral("https://github.com/RandyNorthrup/S.A.K.-Utility/issues/new"
-                                "?template=bug_report.yml&title=%5BBug%5D%3A+")));
+    connect(bug_btn, &QPushButton::clicked, this, [this] {
+        if (auto opened = sak::openWebUrlInShell(
+                QUrl(QStringLiteral("https://github.com/RandyNorthrup/S.A.K.-Utility/issues/new"
+                                    "?template=bug_report.yml&title=%5BBug%5D%3A+")));
+            !opened) {
+            sak::showOpenFailureLogged(this, opened.error());
+        }
     });
 
     row->addWidget(createActionCard(parent,
@@ -1461,8 +1486,12 @@ QHBoxLayout* MainWindow::createHelpRow_wikiAndCommunity(QWidget* parent) {
     wiki_btn->setStyleSheet(ui::kSecondaryButtonStyle);
     wiki_btn->setAccessibleName(QStringLiteral("Open help wiki"));
     wiki_btn->setToolTip(QStringLiteral("Opens the S.A.K. Utility wiki at sakutility.com"));
-    connect(wiki_btn, &QPushButton::clicked, this, []() {
-        QDesktopServices::openUrl(QUrl(QStringLiteral("https://sakutility.com/wiki")));
+    connect(wiki_btn, &QPushButton::clicked, this, [this] {
+        if (auto opened =
+                sak::openWebUrlInShell(QUrl(QStringLiteral("https://sakutility.com/wiki")));
+            !opened) {
+            sak::showOpenFailureLogged(this, opened.error());
+        }
     });
 
     row->addWidget(createActionCard(parent,
@@ -1486,8 +1515,12 @@ QFrame* MainWindow::createCommunityCard(QWidget* parent) {
     discord_btn->setAccessibleName(QStringLiteral("Join Discord"));
     discord_btn->setAccessibleDescription(QStringLiteral("Join S.A.K. Utility Discord server"));
     discord_btn->setToolTip(QStringLiteral("Opens the general discussion Discord channel"));
-    connect(discord_btn, &QPushButton::clicked, this, []() {
-        QDesktopServices::openUrl(QUrl(QStringLiteral("https://discord.gg/pMh2n9kSK3")));
+    connect(discord_btn, &QPushButton::clicked, this, [this] {
+        if (auto opened =
+                sak::openWebUrlInShell(QUrl(QStringLiteral("https://discord.gg/pMh2n9kSK3")));
+            !opened) {
+            sak::showOpenFailureLogged(this, opened.error());
+        }
     });
 
     return createActionCard(parent,
@@ -1632,6 +1665,10 @@ void MainWindow::wireEmailPanels() {
             &EmailInspectorPanel::progressUpdate,
             this,
             &MainWindow::updateProgress);
+    connect(m_email_inspector_panel.get(),
+            &EmailInspectorPanel::progressReset,
+            this,
+            &MainWindow::resetProgress);
     connectPanelLog(m_email_inspector_panel.get());
 }
 
@@ -1671,20 +1708,18 @@ void MainWindow::wireAppManagementPanels() {
             [this](const QString& msg, int timeout_ms) {
                 updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
             });
+    // The scan summary is the panel's status-bar section, shown while its sub-tab is.
+    sak::PanelChrome* vulnerability_chrome = sak::PanelChrome::of(m_vulnerability_panel.get());
     connect(m_vulnerability_panel.get(),
             &VulnerabilityPanel::summaryStatusChanged,
-            this,
-            [this](const QString& summary) {
-                if (m_vulnerability_summary_label) {
-                    m_vulnerability_summary_label->setText(summary);
-                    m_vulnerability_summary_label->setToolTip(summary);
-                }
-                updateVulnerabilityStatusBarVisibility();
+            vulnerability_chrome,
+            [vulnerability_chrome](const QString& summary) {
+                vulnerability_chrome->setPrimary(summary);
             });
+    vulnerability_chrome->setPrimary(m_vulnerability_panel->statusSummary());
     connectPanelLog(m_app_installation_panel.get());
     connectPanelLog(m_vulnerability_panel.get());
     connectPanelLog(m_advanced_uninstall_panel.get());
-    updateVulnerabilityStatusBarVisibility();
 }
 
 void MainWindow::wireNetworkPanels() {
@@ -1731,25 +1766,34 @@ void MainWindow::wireAiPanel() {
 }
 #endif
 
-bool MainWindow::isVulnerabilityPanelActive() const {
-    return (m_tab_widget != nullptr) && (m_application_tabs != nullptr) && m_vulnerability_panel &&
-           m_tab_widget->currentIndex() == findPanelTabIndex(m_vulnerability_panel.get()) &&
-           m_application_tabs->currentWidget() == m_vulnerability_panel.get();
-}
-
-void MainWindow::updateVulnerabilityStatusBarVisibility() {
-    if (m_shutting_down || (m_vulnerability_summary_label == nullptr)) {
+void MainWindow::updatePanelStatus() {
+    if (m_shutting_down || (m_panel_status_strip == nullptr) || (m_status_label == nullptr) ||
+        (m_tab_widget == nullptr)) {
         return;
     }
+    sak::PanelChrome* chrome = sak::activePanelChrome(m_tab_widget->currentWidget());
+    const bool has_status = (chrome != nullptr) && chrome->hasStatus();
+    m_panel_status_strip->showChrome(has_status ? chrome : nullptr);
+    // The panel's status stands in for "Ready"; a lasting message the panel sent stays beside it.
+    const bool panel_speaks = has_status && m_status_label->fullText() == tr("Ready");
+    setStatusItemVisible(m_status_label, !panel_speaks);
+    setStatusItemVisible(m_panel_status_strip, has_status);
+}
 
-    const bool active = isVulnerabilityPanelActive();
-    if (active && m_vulnerability_panel) {
-        const QString summary = m_vulnerability_panel->statusSummary();
-        m_vulnerability_summary_label->setText(summary);
-        m_vulnerability_summary_label->setToolTip(summary);
+void MainWindow::setStatusItemVisible(QWidget* item, bool visible) {
+    if (!visible) {
+        item->hide();
+        return;
     }
-    m_vulnerability_summary_label->setVisible(active &&
-                                              !m_vulnerability_summary_label->text().isEmpty());
+    if (statusBar()->currentMessage().isEmpty()) {
+        item->show();
+        return;
+    }
+    // A timed message has the bar and has hidden its items. Left as one the bar hid itself, this
+    // one comes back with them when the message goes, rather than showing over it now.
+    if (item->isHidden()) {
+        item->setAttribute(Qt::WA_WState_ExplicitShowHide, false);
+    }
 }
 
 #if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
@@ -1882,7 +1926,9 @@ void MainWindow::updateStatus(const QString& message, int timeout_ms) {
         return;
     }
     if (timeout_ms <= 0) {
-        m_status_label->setText(message);
+        m_status_label->setFullText(message);
+        // Whether "Ready" gives way to the panel's own status (updatePanelStatus).
+        sak::PanelChromeHub::instance()->notify();
         return;
     }
     // While the bar shows work still running, the message about that work stays until the next
@@ -2021,7 +2067,6 @@ void MainWindow::onTabChanged(int index) {
     }
     Q_ASSERT(m_tab_widget);
     Q_ASSERT(index >= -1 && index < m_tab_widget->count());
-    updateVulnerabilityStatusBarVisibility();
 #if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
     updateAiStatusBarVisibility();
 #endif

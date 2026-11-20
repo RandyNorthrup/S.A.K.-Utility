@@ -4,6 +4,7 @@
 /// @file test_process_runner.cpp
 /// @brief Unit tests for process execution utilities
 
+#include "sak/app_paths.h"
 #include "sak/contained_process_quarantine.h"
 #include "sak/process_runner.h"
 #include "sak/process_runner_containment.h"
@@ -20,9 +21,12 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
+#include <QUrl>
 
 #include <atomic>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -60,8 +64,28 @@ private Q_SLOTS:
     void runPowerShell_scriptError();
     void powerShellInvocation_longScriptReadsItselfFromStandardInput();
     void runProcessStreaming_standardInputReachesTheChild();
+    void runProcessStreaming_workingDirectoryIsTheOneAskedFor();
+    void runProcess_childStartsInTheChildWorkingDirectoryNotOurs();
+    void detachedLaunches_childStartsInTheChildWorkingDirectoryNotOurs();
+    void openLocalPathInShell_childStartsInTheChildWorkingDirectoryNotOurs();
+    void detachedAndShellLaunches_refuseWhatTheyCannotPlace();
+    void guiLaunches_goThroughTheChildWorkingDirectoryHelpers_data();
+    void guiLaunches_goThroughTheChildWorkingDirectoryHelpers();
+    void openWebUrlInShell_refusesAnythingButAWebAddress_data();
+    void openWebUrlInShell_refusesAnythingButAWebAddress();
+    void openWebUrlInShell_opensTheAddressInTheChildWorkingDirectory();
+    void openMailtoInShell_refusesAnythingButAMailAddress_data();
+    void openMailtoInShell_refusesAnythingButAMailAddress();
+    void openMailtoInShell_opensTheAddressInTheChildWorkingDirectory();
+    void webLinks_goThroughTheChildWorkingDirectoryHelper_data();
+    void webLinks_goThroughTheChildWorkingDirectoryHelper();
+    void opensForTheUser_elevatedGoThroughTheDesktopShellOrNowhere();
+    void openInExplorer_followsTheSameRule();
+    void openProgramForTheUser_followsTheSameRule();
+    void openWebUrlInShell_anExactAddressReachesBothRoutesUnchanged();
     void runPowerShell_longScriptRunsAndKeepsItsExitCode();
     void runPowerShell_childBuildsItsOwnModulePath();
+    void runPowerShell_childTempIsTheRunFolder();
 
     // B5-07: bounded output accumulation
     void appendCappedOutput_boundsAccumulation();
@@ -86,6 +110,19 @@ private Q_SLOTS:
 
 namespace {
 using Generation = sak::testfixtures::mcp::ProcessGeneration;
+
+// A family the Job stops lives this long on its own, and its end is waited for this long: far
+// longer than a loaded PC needs to end a stopped process (5 s was not, on testpc2), and still
+// shorter than the family's own life, so an exit inside the wait is the Job's doing (its exit
+// code says so too).
+constexpr int kStoppedFamilySeconds = 120;
+constexpr DWORD kStoppedFamilyExitWaitMs = 60'000;
+
+// The bound on a short command that must FINISH (cmd's echo, a one-line PowerShell script). The
+// runner returns as soon as it exits, so the bound costs a passing run nothing; 10 s was not
+// enough for a Windows PowerShell cold start on a loaded test PC (T2 r4: exit -1, "did not finish
+// before cleanup deadline"). Tests whose timeout must FIRE keep their own short bound.
+constexpr int kFinishesWithinMs = 120'000;
 
 QString readRepoSource(const QString& relative_path) {
     const QDir repo_root(QStringLiteral(SAK_REPO_ROOT));
@@ -158,7 +195,7 @@ void captureChildGeneration(const QString& chunk,
 // ============================================================================
 
 void ProcessRunnerTests::runProcess_echoCommand() {
-    auto result = sak::runProcess("cmd.exe", {"/C", "echo Hello World"}, 10'000);
+    auto result = sak::runProcess("cmd.exe", {"/C", "echo Hello World"}, kFinishesWithinMs);
 
     QCOMPARE(result.exit_code, 0);
     QVERIFY(!result.timed_out);
@@ -177,14 +214,14 @@ void ProcessRunnerTests::runProcess_echoCommand() {
 }
 
 void ProcessRunnerTests::runProcess_exitCode() {
-    auto result = sak::runProcess("cmd.exe", {"/C", "exit /b 42"}, 10'000);
+    auto result = sak::runProcess("cmd.exe", {"/C", "exit /b 42"}, kFinishesWithinMs);
 
     QCOMPARE(result.exit_code, 42);
     QVERIFY(!result.timed_out);
 }
 
 void ProcessRunnerTests::runProcess_stderrCapture() {
-    auto result = sak::runProcess("cmd.exe", {"/C", "echo error message 1>&2"}, 10'000);
+    auto result = sak::runProcess("cmd.exe", {"/C", "echo error message 1>&2"}, kFinishesWithinMs);
 
     // cmd writes only the echoed text to stderr; trimmed() strips the trailing space/CRLF.
     QCOMPARE(result.std_err.trimmed(), QStringLiteral("error message"));
@@ -330,7 +367,7 @@ void ProcessRunnerTests::waitForJobEmpty_reportsAndStopsAFamilyThatOutlivesTheWa
     QString transcript;
     QString error;
     std::optional<Generation> child;
-    auto request = relaunchingProgram(30, &transcript, &child, &error);
+    auto request = relaunchingProgram(kStoppedFamilySeconds, &transcript, &child, &error);
     request.options = {.child_policy = sak::ChildProcessPolicy::WaitForJobEmpty,
                        .job_wait_ms = 2000};
 
@@ -340,7 +377,7 @@ void ProcessRunnerTests::waitForJobEmpty_reportsAndStopsAFamilyThatOutlivesTheWa
     QVERIFY(!result.cancelled);
     QCOMPARE(result.exit_code, 0);
     QVERIFY2(result.std_err.contains(QStringLiteral("still running")), qPrintable(result.std_err));
-    const auto stopped = child->waitForExit();
+    const auto stopped = child->waitForExit(kStoppedFamilyExitWaitMs);
     QVERIFY2(stopped.has_value(), qPrintable(sak::testfixtures::mcp::failureDiagnostic(stopped)));
     QCOMPARE(*stopped, sak::kWindowsProcessJobFailureExitCode);
 }
@@ -349,7 +386,7 @@ void ProcessRunnerTests::waitForJobEmpty_cancelStopsTheFamily() {
     QString transcript;
     QString error;
     std::optional<Generation> child;
-    auto request = relaunchingProgram(30, &transcript, &child, &error);
+    auto request = relaunchingProgram(kStoppedFamilySeconds, &transcript, &child, &error);
     request.options = {.child_policy = sak::ChildProcessPolicy::WaitForJobEmpty,
                        .job_wait_ms = 120'000};
     QElapsedTimer clock;
@@ -366,7 +403,7 @@ void ProcessRunnerTests::waitForJobEmpty_cancelStopsTheFamily() {
     QVERIFY(!result.descendants_stopped);
     QVERIFY(!result.completedSuccessfully());
     QVERIFY2(clock.elapsed() < 60'000, "cancel must cut the family wait short");
-    const auto stopped = child->waitForExit();
+    const auto stopped = child->waitForExit(kStoppedFamilyExitWaitMs);
     QVERIFY2(stopped.has_value(), qPrintable(sak::testfixtures::mcp::failureDiagnostic(stopped)));
     QCOMPARE(*stopped, sak::kWindowsProcessJobFailureExitCode);
 }
@@ -533,7 +570,7 @@ void ProcessRunnerTests::runProcess_cancellationKillsChild() {
 // ============================================================================
 
 void ProcessRunnerTests::runPowerShell_simpleScript() {
-    auto result = sak::runPowerShell("Write-Output 'PowerShell Test'", 10'000);
+    auto result = sak::runPowerShell("Write-Output 'PowerShell Test'", kFinishesWithinMs);
 
     QCOMPARE(result.exit_code, 0);
     QVERIFY(!result.timed_out);
@@ -542,7 +579,7 @@ void ProcessRunnerTests::runPowerShell_simpleScript() {
 
 void ProcessRunnerTests::runPowerShell_withNoProfile() {
     auto result = sak::runPowerShell("Write-Output $PSVersionTable.PSVersion.Major",
-                                     10'000,
+                                     kFinishesWithinMs,
                                      true,   // no_profile
                                      true);  // bypass_policy
 
@@ -602,7 +639,7 @@ void ProcessRunnerTests::runPowerShell_withNoProfile() {
 
 void ProcessRunnerTests::runPowerShell_scriptError() {
     auto result = sak::runPowerShell("Get-Item 'C:\\NonExistent_xyz_12345' -ErrorAction Stop",
-                                     10'000);
+                                     kFinishesWithinMs);
 
     // Should fail with non-zero exit code
     QVERIFY(result.exit_code != 0);
@@ -638,6 +675,531 @@ void ProcessRunnerTests::runProcessStreaming_standardInputReachesTheChild() {
     const auto result = sak::runProcessStreaming(request);
     QVERIFY2(result.completedSuccessfully(), qPrintable(result.std_err));
     QVERIFY2(result.std_out.contains(QStringLiteral("marker line")), qPrintable(result.std_out));
+}
+
+// Ventoy2Disk reads boot\ and ventoy\ relative to its working directory, and an elevated child
+// otherwise starts in System32. A working directory asked for is the one the child gets; a relative
+// or missing one refuses the run before anything starts.
+void ProcessRunnerTests::runProcessStreaming_workingDirectoryIsTheOneAskedFor() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString cmd = sak::system32Path(QStringLiteral("cmd.exe"));
+    QVERIFY(!cmd.isEmpty());
+    sak::ProcessStreamingRequest request;
+    request.program = cmd;
+    request.args = {QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("cd")};
+    request.timeout_ms = 60'000;
+    request.working_directory = dir.path();
+    const auto ran = sak::runProcessStreaming(request);
+    QVERIFY2(ran.completedSuccessfully(), qPrintable(ran.std_err));
+    QCOMPARE(QDir::cleanPath(ran.std_out.trimmed()).toLower(),
+             QDir::cleanPath(dir.path()).toLower());
+
+    for (const QString& refused : {QStringLiteral("relative\\folder"), dir.filePath("missing")}) {
+        request.working_directory = refused;
+        const auto result = sak::runProcessStreaming(request);
+        QVERIFY2(!result.completedSuccessfully(), qPrintable(refused));
+        QVERIFY2(result.std_err.contains(QStringLiteral("Refused working directory")),
+                 qPrintable(result.std_err));
+    }
+}
+
+namespace {
+
+/// W-D9 fixture: this process's working directory moved to a fresh folder for the scope (the
+/// way the web host moves it to data\webwd), and set back after.
+class ForeignWorkingDirectory {
+public:
+    ForeignWorkingDirectory() : m_previous(QDir::currentPath()) {
+        m_moved = m_folder.isValid() && QDir::setCurrent(m_folder.path());
+    }
+    ~ForeignWorkingDirectory() { QDir::setCurrent(m_previous); }
+    ForeignWorkingDirectory(const ForeignWorkingDirectory&) = delete;
+    ForeignWorkingDirectory& operator=(const ForeignWorkingDirectory&) = delete;
+
+    [[nodiscard]] bool moved() const { return m_moved; }
+    [[nodiscard]] QString path() const { return m_folder.path(); }
+
+private:
+    QTemporaryDir m_folder;
+    QString m_previous;
+    bool m_moved{false};
+};
+
+QString comparablePath(const QString& path) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(path.trimmed())).toLower();
+}
+
+/// The first line of @p path once a detached child has written it (up to 30 s).
+QString waitForLine(const QString& path) {
+    QElapsedTimer waited;
+    waited.start();
+    while (waited.elapsed() < 30'000) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            const QString text = QString::fromLocal8Bit(file.readAll());
+            if (text.contains(QLatin1Char('\n'))) {
+                return text.section(QLatin1Char('\n'), 0, 0).trimmed();
+            }
+        }
+        QTest::qWait(100);
+    }
+    return {};
+}
+
+}  // namespace
+
+// W-D9: a run that names no working directory gives its child app_paths::childWorkingDirectory(),
+// never this process's own of the moment (data\webwd while the web host makes a page's objects).
+void ProcessRunnerTests::runProcess_childStartsInTheChildWorkingDirectoryNotOurs() {
+    const ForeignWorkingDirectory foreign;
+    QVERIFY(foreign.moved());
+    const QString expected = comparablePath(sak::app_paths::childWorkingDirectory());
+    QVERIFY(!expected.isEmpty());
+    QVERIFY2(expected != comparablePath(foreign.path()), qPrintable(expected));
+    const QString cmd = sak::system32Path(QStringLiteral("cmd.exe"));
+    sak::ProcessStreamingRequest request;
+    request.program = cmd;
+    request.args = {QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("cd")};
+    request.timeout_ms = 60'000;
+    const auto streamed = sak::runProcessStreaming(request);
+    QVERIFY2(streamed.completedSuccessfully(), qPrintable(streamed.std_err));
+    QCOMPARE(comparablePath(streamed.std_out), expected);
+    const auto ran = sak::runProcess(cmd, request.args, 60'000);
+    QVERIFY2(ran.completedSuccessfully(), qPrintable(ran.std_err));
+    QCOMPARE(comparablePath(ran.std_out), expected);
+}
+
+// The detached launchers: each child writes its own working directory to a file.
+void ProcessRunnerTests::detachedLaunches_childStartsInTheChildWorkingDirectoryNotOurs() {
+    const ForeignWorkingDirectory foreign;
+    QVERIFY(foreign.moved());
+    QTemporaryDir out;
+    QVERIFY(out.isValid());
+    const QString expected = comparablePath(sak::app_paths::childWorkingDirectory());
+    QVERIFY2(expected != comparablePath(foreign.path()), qPrintable(expected));
+    const auto probe = [&out](const QString& name) {
+        return QStringList{QStringLiteral("/d"),
+                           QStringLiteral("/c"),
+                           QStringLiteral("cd"),
+                           QStringLiteral(">"),
+                           QDir::toNativeSeparators(out.filePath(name))};
+    };
+    QVERIFY(sak::startDetachedSystem32Tool(QStringLiteral("cmd.exe"), probe("system32.txt")));
+    QVERIFY(
+        sak::startDetachedWindowsTool(QStringLiteral("System32/cmd.exe"), probe("windows.txt")));
+    QVERIFY(sak::startDetachedProgram(sak::system32Path(QStringLiteral("cmd.exe")),
+                                      probe("program.txt")));
+    QCOMPARE(comparablePath(waitForLine(out.filePath(QStringLiteral("system32.txt")))), expected);
+    QCOMPARE(comparablePath(waitForLine(out.filePath(QStringLiteral("windows.txt")))), expected);
+    QCOMPARE(comparablePath(waitForLine(out.filePath(QStringLiteral("program.txt")))), expected);
+    // A directory asked for still wins over the default.
+    QVERIFY(sak::startDetachedSystem32Tool(
+        QStringLiteral("cmd.exe"), probe("asked.txt"), QDir::toNativeSeparators(out.path())));
+    QCOMPARE(comparablePath(waitForLine(out.filePath(QStringLiteral("asked.txt")))),
+             comparablePath(out.path()));
+}
+
+// What QDesktopServices::openUrl(QUrl::fromLocalFile(...)) did, with the working directory named:
+// a .cmd opened with its default action runs in cmd.exe, which writes where it started.
+void ProcessRunnerTests::openLocalPathInShell_childStartsInTheChildWorkingDirectoryNotOurs() {
+    const ForeignWorkingDirectory foreign;
+    QVERIFY(foreign.moved());
+    QTemporaryDir out;
+    QVERIFY(out.isValid());
+    const QString result = QDir::toNativeSeparators(out.filePath(QStringLiteral("shell.txt")));
+    const QString script = out.filePath(QStringLiteral("probe.cmd"));
+    QFile file(script);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QStringLiteral("@cd > \"%1\"\r\n").arg(result).toLocal8Bit());
+    file.close();
+    const QString expected = comparablePath(sak::app_paths::childWorkingDirectory());
+    QVERIFY2(expected != comparablePath(foreign.path()), qPrintable(expected));
+    QVERIFY(sak::openLocalPathInShell(script, SW_HIDE));
+    QCOMPARE(comparablePath(waitForLine(result)), expected);
+}
+
+void ProcessRunnerTests::detachedAndShellLaunches_refuseWhatTheyCannotPlace() {
+    QVERIFY(!sak::startDetachedProgram(QStringLiteral("cmd.exe"), {QStringLiteral("/c")}));
+    QVERIFY(!sak::startDetachedProgram(QString()));
+    QVERIFY(!sak::openLocalPathInShell(QString()));
+}
+
+// W-D9 in the panels: each file or folder they open with its default action goes through
+// openLocalPathInShell, and each browser they start through startDetachedProgram, whose children
+// the cases above prove start in app_paths::childWorkingDirectory().
+void ProcessRunnerTests::guiLaunches_goThroughTheChildWorkingDirectoryHelpers_data() {
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<int>("shell_opens");
+    QTest::addColumn<int>("detached_programs");
+    QTest::addColumn<QString>("also");
+    QTest::newRow("advanced_search_panel")
+        << QStringLiteral("src/gui/advanced_search_panel.cpp") << 3 << 0
+        << QStringLiteral("sei.lpDirectory = reinterpret_cast<LPCWSTR>(directory.utf16());");
+    QTest::newRow("advanced_uninstall_panel")
+        << QStringLiteral("src/gui/advanced_uninstall_panel.cpp") << 1 << 0 << QString();
+    // The browsers it starts on their extensions pages go through openProgramForTheUser, which
+    // is startDetachedProgram's rule at the user's level.
+    QTest::newRow("ai_assistant_panel")
+        << QStringLiteral("src/gui/ai_assistant_panel.cpp") << 3 << 0
+        << QStringLiteral("auto opened = sak::openProgramForTheUser(browser, {page});");
+    QTest::newRow("email_file_scanner_dialog")
+        << QStringLiteral("src/gui/email_file_scanner_dialog.cpp") << 1 << 0 << QString();
+    QTest::newRow("ost_converter_widget")
+        << QStringLiteral("src/gui/ost_converter_widget.cpp") << 1 << 0 << QString();
+    // The Space Analyzer's two opens share openLocalPathOrSay, which says why one did not open.
+    QTest::newRow("partition_manager_panel")
+        << QStringLiteral("src/gui/partition_manager_panel.cpp") << 2 << 0
+        << QStringLiteral("void openLocalPathOrSay(QWidget* parent, const QString& path) {");
+}
+
+void ProcessRunnerTests::guiLaunches_goThroughTheChildWorkingDirectoryHelpers() {
+    QFETCH(QString, source);
+    QFETCH(int, shell_opens);
+    QFETCH(int, detached_programs);
+    QFETCH(QString, also);
+    const QString text = readRepoSource(source);
+    QVERIFY2(!text.isEmpty(), qPrintable(source));
+    QCOMPARE(text.count(QStringLiteral("sak::openLocalPathInShell(")), shell_opens);
+    QCOMPARE(text.count(QStringLiteral("sak::startDetachedProgram(")), detached_programs);
+    QVERIFY(!text.contains(QStringLiteral("QDesktopServices::openUrl(QUrl::fromLocalFile")));
+    QVERIFY2(also.isEmpty() || text.contains(also), qPrintable(also));
+}
+
+namespace {
+
+/// What openWebUrlInShell would have handed the shell: the address and the directory, instead of a
+/// real browser (no test opens one).
+struct ShellOpenRecord {
+    QStringList addresses;
+    QList<QStringList> directories;
+};
+
+sak::ProcessFaultInjector recordShellOpens(ShellOpenRecord& record) {
+    return [&record](const QString& address,
+                     const QStringList& args) -> std::optional<sak::ProcessResult> {
+        record.addresses << address;
+        record.directories << args;
+        sak::ProcessResult accepted;
+        accepted.exit_code = 0;  // the shell took it
+        return accepted;
+    };
+}
+
+}  // namespace
+
+// Ruling 2026-11-22: only a web address opens in the browser. A file, a mail address, a protocol
+// handler or an address with no scheme or host is refused before anything reaches the shell.
+void ProcessRunnerTests::openWebUrlInShell_refusesAnythingButAWebAddress_data() {
+    QTest::addColumn<QUrl>("url");
+    QTest::newRow("file") << QUrl::fromLocalFile(sak::system32Path(QStringLiteral("cmd.exe")));
+    QTest::newRow("file-url") << QUrl(QStringLiteral("file:///C:/Windows/System32/calc.exe"));
+    QTest::newRow("mailto") << QUrl(QStringLiteral("mailto:someone@example.org"));
+    QTest::newRow("ftp") << QUrl(QStringLiteral("ftp://example.org/file.iso"));
+    QTest::newRow("javascript") << QUrl(QStringLiteral("javascript:alert(1)"));
+    QTest::newRow("protocol-handler") << QUrl(QStringLiteral("ms-settings:windowsupdate"));
+    QTest::newRow("unc") << QUrl(QStringLiteral("\\\\server\\share\\run.exe"));
+    QTest::newRow("no-scheme") << QUrl(QStringLiteral("example.org/page"));
+    QTest::newRow("no-host") << QUrl(QStringLiteral("https:///page"));
+    QTest::newRow("empty") << QUrl();
+}
+
+void ProcessRunnerTests::openWebUrlInShell_refusesAnythingButAWebAddress() {
+    QFETCH(QUrl, url);
+    ShellOpenRecord record;
+    const sak::ScopedProcessFaultInjector guard(recordShellOpens(record));
+    QVERIFY2(!sak::openWebUrlInShell(url), qPrintable(url.toString()));
+    QVERIFY2(record.addresses.isEmpty(), qPrintable(record.addresses.join(u' ')));
+}
+
+// The shell gets the whole address and the child working directory, never this process's own of
+// the moment. The thread and the ShellExecuteExW call it would make are openLocalPathInShell's,
+// whose child the case above proves starts in that directory.
+void ProcessRunnerTests::openWebUrlInShell_opensTheAddressInTheChildWorkingDirectory() {
+    const ForeignWorkingDirectory foreign;
+    QVERIFY(foreign.moved());
+    const QString expected = sak::app_paths::childWorkingDirectory();
+    QVERIFY2(comparablePath(expected) != comparablePath(foreign.path()), qPrintable(expected));
+    ShellOpenRecord record;
+    const sak::ScopedProcessFaultInjector guard(recordShellOpens(record));
+    const QUrl issue(QStringLiteral(
+        "https://github.com/RandyNorthrup/S.A.K.-Utility/issues/new?template=bug_report.yml"
+        "&title=%5BBug%5D%3A+"));
+    QVERIFY(sak::openWebUrlInShell(issue));
+    QVERIFY(sak::openWebUrlInShell(QUrl(QStringLiteral("HTTP://Example.org/a b"))));
+    QCOMPARE(record.addresses,
+             (QStringList{issue.toString(QUrl::FullyEncoded),
+                          QStringLiteral("http://example.org/a%20b")}));
+    QCOMPARE(record.directories, (QList<QStringList>{{expected}, {expected}}));
+    // The shell's answer is passed on.
+    const sak::ScopedProcessFaultInjector refused(
+        [](const QString&, const QStringList&) -> std::optional<sak::ProcessResult> {
+            sak::ProcessResult failed;
+            failed.exit_code = 1;
+            return failed;
+        });
+    QVERIFY(!sak::openWebUrlInShell(QUrl(QStringLiteral("https://example.org/"))));
+}
+
+// W-D9 (coordinator 2026-11-24): a mail link from an email opens only as a mailto address of
+// bounded length; a web address, a file, a script or an overlong address reaches no shell.
+void ProcessRunnerTests::openMailtoInShell_refusesAnythingButAMailAddress_data() {
+    QTest::addColumn<QUrl>("url");
+    QTest::newRow("https") << QUrl(QStringLiteral("https://example.org/"));
+    QTest::newRow("file-url") << QUrl(QStringLiteral("file:///C:/Windows/System32/calc.exe"));
+    QTest::newRow("javascript") << QUrl(QStringLiteral("javascript:alert(1)"));
+    QTest::newRow("protocol-handler") << QUrl(QStringLiteral("ms-settings:windowsupdate"));
+    QTest::newRow("no-scheme") << QUrl(QStringLiteral("someone@example.org"));
+    QTest::newRow("empty") << QUrl();
+    QTest::newRow("too-long") << QUrl(QStringLiteral("mailto:someone@example.org?body=") +
+                                      QString(sak::kMaxMailtoUrlChars, QLatin1Char('x')));
+    // Header fields some mail programs honour to attach a local file: the address is refused
+    // whole, never opened without them.
+    QTest::newRow("attach") << QUrl(
+        QStringLiteral("mailto:someone@example.org?attach=C:/Windows/win.ini"));
+    QTest::newRow("attachment") << QUrl(
+        QStringLiteral("mailto:someone@example.org?subject=Hi&attachment=%5C%5Cserver%5Cshare"));
+    QTest::newRow("Attach-mixed-case")
+        << QUrl(QStringLiteral("mailto:someone@example.org?body=x&Attach=C:/secret.txt"));
+    QTest::newRow("unknown-x-foo") << QUrl(QStringLiteral("mailto:someone@example.org?x-foo=1"));
+}
+
+void ProcessRunnerTests::openMailtoInShell_refusesAnythingButAMailAddress() {
+    QFETCH(QUrl, url);
+    ShellOpenRecord record;
+    const sak::ScopedProcessFaultInjector guard(recordShellOpens(record));
+    QVERIFY2(!sak::openMailtoInShell(url), qPrintable(url.toString().left(80)));
+    QVERIFY2(record.addresses.isEmpty(), qPrintable(record.addresses.join(u' ').left(80)));
+}
+
+void ProcessRunnerTests::openMailtoInShell_opensTheAddressInTheChildWorkingDirectory() {
+    const ForeignWorkingDirectory foreign;
+    QVERIFY(foreign.moved());
+    const QString expected = sak::app_paths::childWorkingDirectory();
+    QVERIFY2(comparablePath(expected) != comparablePath(foreign.path()), qPrintable(expected));
+    ShellOpenRecord record;
+    const sak::ScopedProcessFaultInjector guard(recordShellOpens(record));
+    // The scheme in any case is mailto; the shell gets the encoded address.
+    QVERIFY(sak::openMailtoInShell(QUrl(QStringLiteral("MAILTO:someone@example.org?subject=a b"))));
+    // The allowed header fields together, in any case.
+    QVERIFY(sak::openMailtoInShell(QUrl(QStringLiteral(
+        "mailto:someone@example.org?Subject=Ticket&body=See%20you&CC=desk@example.org"))));
+    QCOMPARE(record.addresses,
+             (QStringList{QStringLiteral("mailto:someone@example.org?subject=a%20b"),
+                          QStringLiteral("mailto:someone@example.org?Subject=Ticket&body=See%20you"
+                                         "&CC=desk@example.org")}));
+    QCOMPARE(record.directories,
+             (QList<QStringList>{QStringList{expected}, QStringList{expected}}));
+}
+
+// Ruling 2026-11-22 in the panels: every web link goes through openWebUrlInShell, and no widget
+// opens its own links (Qt would use QDesktopServices::openUrl, which names no working directory).
+void ProcessRunnerTests::webLinks_goThroughTheChildWorkingDirectoryHelper_data() {
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<int>("web_opens");
+    QTest::addColumn<QString>("also");
+    QTest::newRow("main_window GitHub, wiki and Discord buttons, About links")
+        << QStringLiteral("src/gui/main_window.cpp") << 5
+        << QStringLiteral("QObject::connect(browser, &QTextBrowser::anchorClicked, browser,");
+    QTest::newRow("image_flasher_panel Microsoft ISO page")
+        << QStringLiteral("src/gui/image_flasher_panel.cpp") << 1
+        << QStringLiteral("if (!sak::openWebUrlInShell(microsoft_windows_iso_url)) {");
+    QTest::newRow("linux_iso_download_dialog distribution homepage")
+        << QStringLiteral("src/gui/linux_iso_download_dialog.cpp") << 1
+        << QStringLiteral("connect(m_distro_homepage_label, &QLabel::linkActivated, this,");
+    QTest::newRow("email_preview_pane a link from an email, said Yes to")
+        << QStringLiteral("src/gui/email_preview_pane.cpp") << 1
+        << QStringLiteral("sak::openMailtoInShell(url);");
+}
+
+void ProcessRunnerTests::webLinks_goThroughTheChildWorkingDirectoryHelper() {
+    QFETCH(QString, source);
+    QFETCH(int, web_opens);
+    QFETCH(QString, also);
+    const QString text = readRepoSource(source);
+    QVERIFY2(!text.isEmpty(), qPrintable(source));
+    QCOMPARE(text.count(QStringLiteral("sak::openWebUrlInShell(")), web_opens);
+    QVERIFY(text.contains(also));
+    QVERIFY(!text.contains(QStringLiteral("QDesktopServices::openUrl(")));
+    QVERIFY(!text.contains(QStringLiteral("setOpenExternalLinks(true)")));
+    QVERIFY(!text.contains(QStringLiteral("#include <QDesktopServices>")));
+}
+
+namespace {
+
+/// Seams that record every open instead of making one: S.A.K.'s elevation as the test sets it,
+/// the direct open and the desktop shell's, each answering as the test says.
+class RecordedOpens {
+public:
+    void setElevated(bool elevated) { m_elevated = elevated; }
+    void setDirectWorks(bool works) { m_direct_works = works; }
+    void failShell(const QString& reason) { m_shell_failure = reason; }
+    [[nodiscard]] const QString& shellFailure() const { return m_shell_failure; }
+
+    [[nodiscard]] sak::ShellOpenSeams seams() {
+        sak::ShellOpenSeams out;
+        out.is_elevated = [this] {
+            return m_elevated;
+        };
+        out.open_direct = [this](const QString& target, const QStringList& arguments, int) {
+            direct.append({target, arguments});
+            return m_direct_works;
+        };
+        out.open_through_desktop_shell =
+            [this](const QString& target,
+                   const QString& command_line) -> std::expected<void, QString> {
+            shell.append({target, command_line});
+            if (!m_shell_failure.isEmpty()) {
+                return std::unexpected(m_shell_failure);
+            }
+            return {};
+        };
+        return out;
+    }
+
+    QList<QPair<QString, QStringList>> direct;
+    QList<QPair<QString, QString>> shell;
+
+private:
+    bool m_elevated{false};
+    bool m_direct_works{true};
+    QString m_shell_failure;
+};
+
+}  // namespace
+
+// Owner ruling 2026-11-27: whatever S.A.K. opens for the user runs at the user's level. Elevated:
+// the desktop shell opens it, or nothing does (refused, naming it); never a direct open, whose
+// program would carry S.A.K.'s administrator token. Not elevated: the direct open, as always.
+void ProcessRunnerTests::opensForTheUser_elevatedGoThroughTheDesktopShellOrNowhere() {
+    RecordedOpens opens;
+    const sak::ScopedShellOpenSeams guard(opens.seams());
+    const QString report = QStringLiteral("C:/Reports/report 1.html");
+    const QString native = QDir::toNativeSeparators(report);
+
+    QVERIFY(sak::openLocalPathInShell(report).has_value());
+    QCOMPARE(opens.direct.size(), qsizetype{1});
+    QCOMPARE(opens.direct.first().first, native);
+    QVERIFY(opens.shell.isEmpty());
+
+    opens.setElevated(true);
+    opens.direct.clear();
+    QVERIFY(sak::openLocalPathInShell(report).has_value());
+    QVERIFY(
+        sak::openWebUrlInShell(QUrl(QStringLiteral("https://sakutility.com/wiki"))).has_value());
+    QVERIFY(sak::openMailtoInShell(QUrl(QStringLiteral("mailto:desk@example.org"))).has_value());
+    QCOMPARE(opens.shell.size(), qsizetype{3});
+    QCOMPARE(opens.shell.at(0).first, native);
+    QCOMPARE(opens.shell.at(1).first, QStringLiteral("https://sakutility.com/wiki"));
+    QCOMPARE(opens.shell.at(2).first, QStringLiteral("mailto:desk@example.org"));
+    QVERIFY(opens.direct.isEmpty());
+
+    opens.failShell(QStringLiteral("TEST: no desktop shell"));
+    const auto refused = sak::openLocalPathInShell(report);
+    QVERIFY(!refused.has_value());
+    QCOMPARE(refused.error(), sak::elevatedOpenRefusal(native, opens.shellFailure()));
+    QVERIFY2(refused.error().contains(native), qPrintable(refused.error()));
+    QVERIFY(
+        !sak::openWebUrlInShell(QUrl(QStringLiteral("https://sakutility.com/wiki"))).has_value());
+    QVERIFY(opens.direct.isEmpty());  // never a direct open in its place
+
+    opens.setElevated(false);
+    opens.setDirectWorks(false);
+    const auto failed = sak::openLocalPathInShell(report);
+    QVERIFY(!failed.has_value());
+    QVERIFY2(failed.error().contains(native), qPrintable(failed.error()));
+}
+
+// openInExplorer: explorer.exe by its absolute Windows-directory path, with its arguments, by the
+// same rule; the command line the desktop shell gets is quoted as QProcess quotes it.
+void ProcessRunnerTests::openInExplorer_followsTheSameRule() {
+    RecordedOpens opens;
+    const sak::ScopedShellOpenSeams guard(opens.seams());
+    const QString explorer = sak::windowsDirPath(QStringLiteral("explorer.exe"));
+    QVERIFY(!explorer.isEmpty());
+
+    QVERIFY(sak::openInExplorer({QStringLiteral("ms-settings:bluetooth")}).has_value());
+    QCOMPARE(opens.direct.size(), qsizetype{1});
+    QCOMPARE(opens.direct.first().first, explorer);
+    QCOMPARE(opens.direct.first().second, QStringList{QStringLiteral("ms-settings:bluetooth")});
+
+    opens.setElevated(true);
+    QVERIFY(sak::openInExplorer({QStringLiteral("/select,"), QStringLiteral("C:\\a b\\c.txt")})
+                .has_value());
+    QVERIFY(sak::openInExplorer({QStringLiteral("\\\\server\\share\\folder\\")}).has_value());
+    QVERIFY(sak::openInExplorer({QStringLiteral("say \"hi\"")}).has_value());
+    QCOMPARE(opens.shell.size(), qsizetype{3});
+    QCOMPARE(opens.shell.at(0).first, explorer);
+    QCOMPARE(opens.shell.at(0).second, QStringLiteral("/select, \"C:\\a b\\c.txt\""));
+    QCOMPARE(opens.shell.at(1).second, QStringLiteral("\\\\server\\share\\folder\\"));
+    QCOMPARE(opens.shell.at(2).second, QStringLiteral("\"say \\\"hi\\\"\""));
+    QCOMPARE(opens.direct.size(), qsizetype{1});
+
+    opens.failShell(QStringLiteral("TEST: no desktop shell"));
+    const auto refused = sak::openInExplorer({QStringLiteral("\\\\server\\share")});
+    QVERIFY(!refused.has_value());
+    QVERIFY2(refused.error().contains(QStringLiteral("\\\\server\\share")),
+             qPrintable(refused.error()));
+    QCOMPARE(opens.direct.size(), qsizetype{1});
+}
+
+// openProgramForTheUser (Browser Control's Chrome or Edge on its extensions page): a full path
+// only, then the same rule.
+void ProcessRunnerTests::openProgramForTheUser_followsTheSameRule() {
+    RecordedOpens opens;
+    const sak::ScopedShellOpenSeams guard(opens.seams());
+    const QString chrome =
+        QStringLiteral("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe");
+    const QStringList page{QStringLiteral("chrome://extensions")};
+
+    QVERIFY(!sak::openProgramForTheUser(QStringLiteral("chrome.exe"), page).has_value());
+    QVERIFY(opens.direct.isEmpty());
+    QVERIFY(opens.shell.isEmpty());
+
+    QVERIFY(sak::openProgramForTheUser(chrome, page).has_value());
+    QCOMPARE(opens.direct.size(), qsizetype{1});
+    QCOMPARE(opens.direct.first().first, chrome);
+    QCOMPARE(opens.direct.first().second, page);
+
+    opens.setElevated(true);
+    QVERIFY(sak::openProgramForTheUser(chrome, page).has_value());
+    QCOMPARE(opens.shell.size(), qsizetype{1});
+    QCOMPARE(opens.shell.first().first, chrome);
+    QCOMPARE(opens.shell.first().second, QStringLiteral("chrome://extensions"));
+
+    opens.failShell(QStringLiteral("TEST: no desktop shell"));
+    const auto refused = sak::openProgramForTheUser(chrome, page);
+    QVERIFY(!refused.has_value());
+    QVERIFY2(refused.error().contains(chrome), qPrintable(refused.error()));
+    QCOMPARE(opens.direct.size(), qsizetype{1});  // never started directly in its place
+}
+
+// The chat page's link reaches the browser exactly as the page reported it, by either route: no
+// re-encoding of an upper-case host, percent escapes, the query or the fragment. A user name or
+// password in it, another scheme, or no host is refused.
+void ProcessRunnerTests::openWebUrlInShell_anExactAddressReachesBothRoutesUnchanged() {
+    RecordedOpens opens;
+    const sak::ScopedShellOpenSeams guard(opens.seams());
+    const QString exact =
+        QStringLiteral("HTTPS://Docs.EXAMPLE.org/a%20b/%7Euser?q=r%26d&lang=EN#Section%202");
+
+    QVERIFY(sak::openWebUrlInShell(exact).has_value());
+    opens.setElevated(true);
+    QVERIFY(sak::openWebUrlInShell(exact).has_value());
+    QCOMPARE(opens.direct.size(), qsizetype{1});
+    QCOMPARE(opens.direct.first().first, exact);
+    QCOMPARE(opens.shell.size(), qsizetype{1});
+    QCOMPARE(opens.shell.first().first, exact);
+
+    for (const QString& refused : {QStringLiteral("https://user:secret@example.org/"),
+                                   QStringLiteral("javascript:alert(1)"),
+                                   QStringLiteral("file:///C:/Windows/notepad.exe"),
+                                   QStringLiteral("https:///no-host"),
+                                   QStringLiteral("https://exa mple.org/")}) {
+        QVERIFY2(!sak::openWebUrlInShell(refused).has_value(), qPrintable(refused));
+    }
+    QCOMPARE(opens.direct.size(), qsizetype{1});
+    QCOMPARE(opens.shell.size(), qsizetype{1});
 }
 
 void ProcessRunnerTests::runPowerShell_longScriptRunsAndKeepsItsExitCode() {
@@ -701,6 +1263,50 @@ void ProcessRunnerTests::runPowerShell_childBuildsItsOwnModulePath() {
                         {QStringLiteral("/c"), QStringLiteral("echo %PSModulePath%")},
                         30'000);
     QVERIFY2(other.std_out.contains(planted), qPrintable(other.std_out));
+}
+
+// Windows PowerShell writes temporary files of its own on every start (__PSScriptPolicyTest_*), so
+// a Windows PowerShell child's TMP and TEMP are this run's folder in the program's folder (owner,
+// 2026-11-11), even when the environment it is handed names another.
+void ProcessRunnerTests::runPowerShell_childTempIsTheRunFolder() {
+    const QByteArray saved_tmp = qgetenv("TMP");
+    const QByteArray saved_temp = qgetenv("TEMP");
+    const auto restore = qScopeGuard([&] {
+        sak::app_paths::removeSessionTempDirectory();
+        qputenv("TMP", saved_tmp);
+        qputenv("TEMP", saved_temp);
+    });
+    const auto run = sak::app_paths::establishSessionTempDirectory();
+    QVERIFY2(run, qPrintable(run ? QString() : run.error()));
+    const QString expected = QDir::cleanPath(QDir::fromNativeSeparators(*run));
+    const auto names_run = [&expected](const QStringList& lines, const QString& key) {
+        for (const QString& line : lines) {
+            if (line.startsWith(key) &&
+                QDir::cleanPath(QDir::fromNativeSeparators(line.mid(key.size())))
+                        .compare(expected, Qt::CaseInsensitive) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // The environment the child is built from now names another folder.
+    const QByteArray foreign = "C:\\sak-foreign-temp";
+    qputenv("TMP", foreign);
+    qputenv("TEMP", foreign);
+    const auto powershell =
+        sak::runPowerShell(QStringLiteral("'TEMP=' + $env:TEMP; 'TMP=' + $env:TMP; "
+                                          "'PATH=' + [IO.Path]::GetTempPath().TrimEnd('\\')"),
+                           60'000);
+    const QStringList lines = powershell.std_out.split(QRegularExpression(QStringLiteral("\r?\n")),
+                                                       Qt::SkipEmptyParts);
+    QVERIFY2(names_run(lines, QStringLiteral("TEMP=")), qPrintable(powershell.std_out));
+    QVERIFY2(names_run(lines, QStringLiteral("TMP=")), qPrintable(powershell.std_out));
+    QVERIFY2(names_run(lines, QStringLiteral("PATH=")), qPrintable(powershell.std_out));
+    // Any other child keeps the environment it was handed.
+    const auto other = sak::runProcess(sak::system32Path(QStringLiteral("cmd.exe")),
+                                       {QStringLiteral("/c"), QStringLiteral("echo %TEMP%")},
+                                       30'000);
+    QVERIFY2(other.std_out.contains(QString::fromLatin1(foreign)), qPrintable(other.std_out));
 }
 
 // B5-07: output accumulation must be bounded so a runaway child cannot exhaust
@@ -890,14 +1496,14 @@ void ProcessRunnerTests::processFaultInjector_substitutesResultForEveryLauncher(
 
     // A command that would REALLY succeed (exit 0) instead returns the injected failure --
     // proving no real process ran.
-    const auto direct = sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, 10'000);
+    const auto direct = sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, kFinishesWithinMs);
     QCOMPARE(direct.exit_code, 7);
     QCOMPARE(direct.exit_status, 1);
     QCOMPARE(direct.std_err, QStringLiteral("INJECTED-FAILURE"));
     QVERIFY(!direct.succeeded());
 
     // runPowerShell funnels through runProcess -> the same internal runner, so it is injected too.
-    const auto shell = sak::runPowerShell("Write-Output 'would-succeed'", 10'000);
+    const auto shell = sak::runPowerShell("Write-Output 'would-succeed'", kFinishesWithinMs);
     QCOMPARE(shell.exit_code, 7);
     QCOMPARE(shell.std_err, QStringLiteral("INJECTED-FAILURE"));
 
@@ -937,8 +1543,7 @@ void ProcessRunnerTests::detachedToolLaunchersConsultFaultInjector() {
 
     const QString runner = readRepoSource(QStringLiteral("src/core/process_runner.cpp"));
     QVERIFY2(!runner.isEmpty(), "process_runner.cpp could not be read");
-    QVERIFY(runner.contains(
-        QStringLiteral("QProcess::startDetached(program, args, working_directory)")));
+    QVERIFY(runner.contains(QStringLiteral("QProcess::startDetached(program, args, directory)")));
 }
 
 void ProcessRunnerTests::guiDetachedLaunchFailuresAreGuarded() {
@@ -951,21 +1556,26 @@ void ProcessRunnerTests::guiDetachedLaunchFailuresAreGuarded() {
     QVERIFY2(!files.isEmpty(), "file_management_explorer_panel.cpp could not be read");
     QVERIFY2(!partitions.isEmpty(), "partition_manager_panel.cpp could not be read");
 
-    QCOMPARE(advanced.count(QStringLiteral("if (!sak::startDetachedWindowsTool")), 1);
-    QVERIFY(advanced.contains(
-        QStringLiteral("sak::showWarningLogged(this, tr(\"Open Directory\"), failure);")));
+    // Open Directory: Explorer at the user's level, its failure shown with the reason.
+    QCOMPARE(advanced.count(QStringLiteral("startDetachedWindowsTool")), 0);
+    QCOMPARE(advanced.count(QStringLiteral("if (auto opened = sak::openInExplorer(")), 1);
+    QVERIFY(advanced.contains(QStringLiteral("sak::showOpenFailureLogged(this, failure + ")));
+    QVERIFY(advanced.contains(QStringLiteral("QStringLiteral(\"\\n\\n\") + opened.error());")));
 
     QCOMPARE(files.count(QStringLiteral("if (!sak::startDetachedSystem32Tool")), 2);
     QVERIFY(files.contains(
         QStringLiteral("sak::showWarningLogged(this, tr(\"Edit in Notepad\"), failure);")));
 
     QCOMPARE(partitions.count(QStringLiteral("if (!sak::startDetachedSystem32Tool")), 1);
-    QCOMPARE(partitions.count(QStringLiteral("if (!sak::startDetachedWindowsTool")), 1);
     QCOMPARE(partitions.count(QStringLiteral("launchSystem32ToolOrWarn(")), 3);
-    QCOMPARE(partitions.count(QStringLiteral("launchWindowsToolOrWarn(")), 2);
     QVERIFY(partitions.contains(QStringLiteral("Open Windows BitLocker")));
     QVERIFY(partitions.contains(QStringLiteral("Open Windows Optimize Drives")));
-    QVERIFY(partitions.contains(QStringLiteral("Open File Location")));
+    // Open File Location: Explorer at the user's level, its failure shown with the reason.
+    QCOMPARE(partitions.count(QStringLiteral("startDetachedWindowsTool")), 0);
+    QCOMPARE(partitions.count(QStringLiteral("if (auto opened = sak::openInExplorer(")), 1);
+    QVERIFY(partitions.contains(
+        QStringLiteral("QObject::tr(\"The selected file's location could not be opened.\") +")));
+    QVERIFY(partitions.contains(QStringLiteral("QStringLiteral(\"\\n\\n\") + opened.error());")));
 }
 
 void ProcessRunnerTests::guiTerminalLaunch_hasNoUserWritableFallback() {
@@ -1006,10 +1616,10 @@ void ProcessRunnerTests::processFaultInjector_scopeRestoresRealLaunch() {
                 injected.exit_code = 99;
                 return injected;
             });
-        QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, 10'000).exit_code, 99);
+        QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, kFinishesWithinMs).exit_code, 99);
     }
     // Guard destroyed -> real launch restored.
-    const auto real = sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, 10'000);
+    const auto real = sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, kFinishesWithinMs);
     QCOMPARE(real.exit_code, 0);
     QVERIFY(real.succeeded());
 
@@ -1024,7 +1634,7 @@ void ProcessRunnerTests::processFaultInjector_scopeRestoresRealLaunch() {
                 injected.exit_code = 11;
                 return injected;
             });
-        QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, 10'000).exit_code, 11);
+        QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, kFinishesWithinMs).exit_code, 11);
         {
             sak::ScopedProcessFaultInjector inner(
                 [](const QString&, const QStringList&) -> std::optional<sak::ProcessResult> {
@@ -1032,19 +1642,20 @@ void ProcessRunnerTests::processFaultInjector_scopeRestoresRealLaunch() {
                     injected.exit_code = 22;
                     return injected;
                 });
-            QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, 10'000).exit_code, 22);
+            QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, kFinishesWithinMs).exit_code,
+                     22);
         }
         // inner gone -> outer is back, NOT "no injector" (which would give the real 0).
-        QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, 10'000).exit_code, 11);
+        QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, kFinishesWithinMs).exit_code, 11);
     }
-    QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, 10'000).exit_code, 0);
+    QCOMPARE(sak::runProcess("cmd.exe", {"/C", "exit /b 0"}, kFinishesWithinMs).exit_code, 0);
 
     // An armed injector that returns nullopt must let the real launch through.
     sak::ScopedProcessFaultInjector passthrough(
         [](const QString&, const QStringList&) -> std::optional<sak::ProcessResult> {
             return std::nullopt;
         });
-    const auto passed = sak::runProcess("cmd.exe", {"/C", "exit /b 5"}, 10'000);
+    const auto passed = sak::runProcess("cmd.exe", {"/C", "exit /b 5"}, kFinishesWithinMs);
     QCOMPARE(passed.exit_code, 5);
 }
 

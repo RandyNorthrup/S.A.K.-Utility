@@ -7,6 +7,8 @@
 #include "sak/file_management_file_system.h"
 #include "sak/partition_apfs_writer.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -18,6 +20,121 @@
 #include <limits>
 
 #include <windows.h>
+
+namespace {
+
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+
+/// root/picked planted as a junction to root/canary, a folder holding one canary file.
+bool plantJunctionedFolder(const QDir& root) {
+    return sak::test::createCanary(root.filePath(QStringLiteral("canary")),
+                                   kCanaryName,
+                                   kCanaryBytes) &&
+           sak::test::createJunction(root.filePath(QStringLiteral("picked")),
+                                     root.filePath(QStringLiteral("canary")));
+}
+
+/// True when @p folder holds no sub-folder at all (a folder made through a junction lands there).
+bool noFolderIn(const QString& folder) {
+    return QDir(folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty();
+}
+
+/// Write @p bytes as the whole of the new file @p path.
+bool writeBytes(const QString& path, const QByteArray& bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+/// The canary folder still holds exactly its one file, unchanged.
+bool canaryUntouched(const QDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    return sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes) &&
+           QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System).size() == 1;
+}
+
+// The per-folder entry count the directory copies used to stop at, skipping the rest with only a
+// warning. A folder one past it must now copy whole.
+constexpr int kOldPerFolderEntryCap = 10'000;
+constexpr int kPastOldCapFileCount = kOldPerFolderEntryCap + 1;
+// kDirectoryExportMaxDepth in file_management_file_system.cpp: a folder this many levels below
+// the copied folder is still copied; one level deeper stops the copy.
+constexpr int kCopyDepthGuard = 32;
+constexpr int kFilesInTooDeepFolder = 3;
+constexpr int kNumberedNameDigits = 5;
+constexpr int kNumberedNameRadix = 10;
+constexpr int kContentAlphabetSize = 26;
+
+QString numberedFileName(const int index) {
+    return QStringLiteral("f%1.txt").arg(
+        index, kNumberedNameDigits, kNumberedNameRadix, QChar(u'0'));
+}
+
+// One byte per file, varying with the index, so a copy that swapped or dropped files is caught.
+QByteArray numberedFileContent(const int index) {
+    return QByteArray(1, static_cast<char>('a' + (index % kContentAlphabetSize)));
+}
+
+// Writes f00000.txt .. into dir: plain buffered writes, no flush to disk, so 10,001 stay fast.
+bool writeNumberedFiles(const QString& dir, const int count) {
+    const QDir folder(dir);
+    for (int index = 0; index < count; ++index) {
+        QFile file(folder.filePath(numberedFileName(index)));
+        const QByteArray content = numberedFileContent(index);
+        if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Empty when dir holds exactly the numbered files writeNumberedFiles made, byte for byte;
+// otherwise the first difference.
+QString numberedFilesMismatch(const QString& dir, const int count) {
+    const QDir folder(dir);
+    const qsizetype present = folder.entryList(QDir::Files | QDir::NoDotAndDotDot).size();
+    if (present != count) {
+        return QStringLiteral("%1 holds %2 files, expected %3").arg(dir).arg(present).arg(count);
+    }
+    for (int index = 0; index < count; ++index) {
+        QFile file(folder.filePath(numberedFileName(index)));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return QStringLiteral("%1 is missing").arg(file.fileName());
+        }
+        if (file.readAll() != numberedFileContent(index)) {
+            return QStringLiteral("%1 has the wrong bytes").arg(file.fileName());
+        }
+    }
+    return {};
+}
+
+// A file in the copied folder that the walk reaches only AFTER the "a" folder chain: listings put
+// folders first (export) or sort by name (import), and "a" sorts before it either way. A copy
+// that stops inside the chain must not go on to copy it.
+QString afterStopFileName() {
+    return QStringLiteral("z-after-stop.txt");
+}
+
+bool writeAfterStopFile(const QString& root) {
+    QFile file(QDir(root).filePath(afterStopFileName()));
+    return file.open(QIODevice::WriteOnly) && file.write("after the stop") > 0;
+}
+
+// Creates root/a/a/.../a, `depth` folders deep (one-letter names keep the path short), and
+// returns the deepest folder's path, or an empty string when it could not be created.
+QString makeFolderChain(const QString& root, const int depth) {
+    QStringList parts;
+    for (int level = 0; level < depth; ++level) {
+        parts.append(QStringLiteral("a"));
+    }
+    const QString relative = parts.join(QLatin1Char('/'));
+    if (!QDir(root).mkpath(relative)) {
+        return {};
+    }
+    return QDir(root).filePath(relative);
+}
+
+}  // namespace
 
 class FileManagementFileSystemTests : public QObject {
     Q_OBJECT
@@ -249,8 +366,8 @@ private Q_SLOTS:
         QCOMPARE(canceled.bytes_written, static_cast<uint64_t>(0));
         QVERIFY(!QFile::exists(canceledPath));
 
-        // copyFileToHost honors the same observer; QSaveFile discards the
-        // canceled temporary so no destination appears.
+        // copyFileToHost honors the same observer; the canceled staged file is
+        // discarded so no destination appears.
         qint64 out_seen = 0;
         const sak::FileManagementTransferObserver out_counting{
             .on_bytes = [&out_seen](const qint64 delta) { out_seen += delta; },
@@ -737,18 +854,22 @@ private Q_SLOTS:
                                  .arg(src.filePath(QStringLiteral("top.txt")))});
     }
 
-    void importDropsEntriesPastDepthBoundWithSignal() {
-        // A tree deeper than the import depth bound copies with entries dropped
-        // as a warning while ok stays true; entries_skipped makes that drop an
-        // explicit signal the move path can gate on (so it never deletes the
-        // intact source of an incomplete move).
+    void importStopsAtTheDepthGuardInADeeperTree() {
+        // A tree deeper than the depth guard used to copy with the deep subtree dropped as a
+        // warning while ok stayed true. It now STOPS the copy with a blocker naming the first
+        // folder past the guard, so the import fails and a move never deletes the intact source.
         QTemporaryDir source;
         QTemporaryDir destination;
         QVERIFY(source.isValid());
         QVERIFY(destination.isValid());
+        constexpr int kTreeDepth = 40;
         QString deep = QStringLiteral("root");
-        for (int level = 0; level < 40; ++level) {
+        QString firstPastGuard;
+        for (int level = 0; level < kTreeDepth; ++level) {
             deep += QStringLiteral("/d");
+            if (level == kCopyDepthGuard) {
+                firstPastGuard = QDir(source.path()).filePath(deep);
+            }
         }
         QVERIFY(QDir(source.path()).mkpath(deep));
         {
@@ -762,18 +883,134 @@ private Q_SLOTS:
             dstTarget,
             QDir(source.path()).filePath(QStringLiteral("root")),
             QDir(destination.path()).filePath(QStringLiteral("moved-root")));
-        QVERIFY(imported.ok);
-        QCOMPARE(imported.entries_skipped, 1);  // the depth-33 subtree is dropped as one skip
-        // The bound stops the walk at a specific DEPTH, so the counters say exactly how far it
+        QVERIFY(!imported.ok);
+        QVERIFY(!imported.complete);
+        QCOMPARE(imported.blockers.size(), 1);
+        QVERIFY2(imported.blockers.first().contains(firstPastGuard + QLatin1Char(':')),
+                 qPrintable(imported.blockers.first()));
+        QVERIFY2(imported.blockers.first().contains(QStringLiteral("its contents (1 item)")),
+                 qPrintable(imported.blockers.first()));
+        QVERIFY(imported.warnings.isEmpty());
+        // The one folder directly inside the refused folder is counted as not copied.
+        QCOMPARE(imported.entries_skipped, 1);
+        // The guard stops the walk at a specific DEPTH, so the counters say exactly how far it
         // got: levels 0..32 each created one child, and the leaf (depth 40) never arrived.
-        QCOMPARE(imported.directories_created, 33);
+        QCOMPARE(imported.directories_created, kCopyDepthGuard + 1);
         QCOMPARE(imported.files_imported, 0);
         QCOMPARE(imported.bytes_written, static_cast<uint64_t>(0));
-        // ok alone overclaims: complete must report the dropped entries so a caller
-        // cannot mistake this partial import for a whole one (B8-19).
-        QVERIFY(!imported.complete);
         // The source tree was never touched by the copy.
         QVERIFY(QFileInfo(QDir(source.path()).filePath(QStringLiteral("root"))).isDir());
+    }
+
+    // Owner rule: never silently lose a customer's data. Both directory copies used to stop at
+    // 10,000 entries per folder and skip the rest with only a warning. A folder past that count
+    // must now copy whole.
+    void exportDirectoryToHostCopiesAFolderPastTheOldCap() {
+        QTemporaryDir source;
+        QTemporaryDir destination;
+        QVERIFY(source.isValid());
+        QVERIFY(destination.isValid());
+        const QString folder = QDir(source.path()).filePath(QStringLiteral("big"));
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(writeNumberedFiles(folder, kPastOldCapFileCount));
+
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(source.path());
+        const QString destRoot = QDir(destination.path()).filePath(QStringLiteral("exported"));
+        const auto result =
+            sak::FileManagementFileSystemBridge::exportDirectoryToHost(target, folder, destRoot, 0);
+        QVERIFY2(result.ok, qPrintable(result.blockers.join(QStringLiteral("; "))));
+        QVERIFY(result.complete);
+        QCOMPARE(result.files_exported, kPastOldCapFileCount);
+        QCOMPARE(result.entries_skipped, 0);
+        QVERIFY2(result.warnings.isEmpty(), qPrintable(result.warnings.join(QStringLiteral("; "))));
+        QCOMPARE(result.bytes_written, static_cast<uint64_t>(kPastOldCapFileCount));
+        const QString mismatch = numberedFilesMismatch(destRoot, kPastOldCapFileCount);
+        QVERIFY2(mismatch.isEmpty(), qPrintable(mismatch));
+    }
+
+    void importDirectoryFromHostCopiesAFolderPastTheOldCap() {
+        QTemporaryDir source;
+        QTemporaryDir destination;
+        QVERIFY(source.isValid());
+        QVERIFY(destination.isValid());
+        QVERIFY(writeNumberedFiles(source.path(), kPastOldCapFileCount));
+
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(destination.path());
+        const QString destRoot = QDir(destination.path()).filePath(QStringLiteral("imported"));
+        const auto result = sak::FileManagementFileSystemBridge::importDirectoryFromHost(
+            target, source.path(), destRoot);
+        QVERIFY2(result.ok, qPrintable(result.blockers.join(QStringLiteral("; "))));
+        QVERIFY(result.complete);
+        QCOMPARE(result.files_imported, kPastOldCapFileCount);
+        QCOMPARE(result.entries_skipped, 0);
+        QVERIFY2(result.warnings.isEmpty(), qPrintable(result.warnings.join(QStringLiteral("; "))));
+        QCOMPARE(result.bytes_written, static_cast<uint64_t>(kPastOldCapFileCount));
+        const QString mismatch = numberedFilesMismatch(destRoot, kPastOldCapFileCount);
+        QVERIFY2(mismatch.isEmpty(), qPrintable(mismatch));
+    }
+
+    // A folder past the depth guard used to be skipped with a warning while the copy still
+    // reported ok. It must now fail the copy with a blocker that names the folder and counts the
+    // items directly inside it -- never a success with warnings.
+    void exportDirectoryToHostFailsOnATooDeepFolder() {
+        QTemporaryDir source;
+        QTemporaryDir destination;
+        QVERIFY(source.isValid());
+        QVERIFY(destination.isValid());
+        // The folder kCopyDepthGuard + 1 levels below the copied folder is the first one refused.
+        const QString tooDeep = makeFolderChain(source.path(), kCopyDepthGuard + 1);
+        QVERIFY(!tooDeep.isEmpty());
+        QVERIFY(writeNumberedFiles(tooDeep, kFilesInTooDeepFolder));
+        QVERIFY(writeAfterStopFile(source.path()));
+
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(source.path());
+        const QString destRoot = QDir(destination.path()).filePath(QStringLiteral("exported"));
+        const auto result = sak::FileManagementFileSystemBridge::exportDirectoryToHost(
+            target, source.path(), destRoot, 0);
+        QVERIFY(!result.ok);
+        QVERIFY(!result.complete);
+        QCOMPARE(result.blockers.size(), 1);
+        QVERIFY2(result.blockers.first().contains(tooDeep + QLatin1Char(':')),
+                 qPrintable(result.blockers.first()));
+        QVERIFY2(result.blockers.first().contains(QStringLiteral("its contents (3 items)")),
+                 qPrintable(result.blockers.first()));
+        QVERIFY2(result.warnings.isEmpty(), qPrintable(result.warnings.join(QStringLiteral("; "))));
+        QCOMPARE(result.entries_skipped, kFilesInTooDeepFolder);
+        QCOMPARE(result.files_exported, 0);
+        // Stop means stop: nothing the walk would have reached after the refused folder
+        // was copied.
+        QVERIFY(!QFileInfo::exists(QDir(destRoot).filePath(afterStopFileName())));
+        QCOMPARE(result.directories_created, kCopyDepthGuard + 1);
+    }
+
+    void importDirectoryFromHostFailsOnATooDeepFolder() {
+        QTemporaryDir source;
+        QTemporaryDir destination;
+        QVERIFY(source.isValid());
+        QVERIFY(destination.isValid());
+        const QString tooDeep = makeFolderChain(source.path(), kCopyDepthGuard + 1);
+        QVERIFY(!tooDeep.isEmpty());
+        QVERIFY(writeNumberedFiles(tooDeep, kFilesInTooDeepFolder));
+        QVERIFY(writeAfterStopFile(source.path()));
+
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(destination.path());
+        const QString destRoot = QDir(destination.path()).filePath(QStringLiteral("imported"));
+        const auto result = sak::FileManagementFileSystemBridge::importDirectoryFromHost(
+            target, source.path(), destRoot);
+        QVERIFY(!result.ok);
+        QVERIFY(!result.complete);
+        QCOMPARE(result.blockers.size(), 1);
+        QVERIFY2(result.blockers.first().contains(tooDeep + QLatin1Char(':')),
+                 qPrintable(result.blockers.first()));
+        QVERIFY2(result.blockers.first().contains(QStringLiteral("its contents (3 items)")),
+                 qPrintable(result.blockers.first()));
+        QVERIFY2(result.warnings.isEmpty(), qPrintable(result.warnings.join(QStringLiteral("; "))));
+        QCOMPARE(result.entries_skipped, kFilesInTooDeepFolder);
+        QCOMPARE(result.files_imported, 0);
+        // Stop means stop: nothing the walk would have reached after the refused folder
+        // was copied.
+        QVERIFY(!QFileInfo::exists(QDir(destRoot).filePath(afterStopFileName())));
+        QCOMPARE(result.directories_created, kCopyDepthGuard + 1);
     }
 
     void listLocalDirectoryUnreadableDirectoryFailsClosed() {
@@ -1606,6 +1843,206 @@ private Q_SLOTS:
         // case above, and treating ok as sufficient is the defect this pins.
         dir.complete = false;
         QVERIFY(!sak::rawDirectoryExportIsWhole(dir));
+    }
+
+    // F-L4-3: a folder planted as a junction under a local target received the write (QSaveFile
+    // followed the link). The folder is now held without following a link and the file staged
+    // inside it, so the write is refused and the junction's target is untouched
+    // (FileManagementFileSystemBridge::writeFile, local branch).
+    void localWriteIsNeverWrittenThroughAJunctionedFolder() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.path());
+        QVERIFY(plantJunctionedFolder(root));
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(root.path());
+        const auto written = sak::FileManagementFileSystemBridge::writeFile(
+            target, root.filePath(QStringLiteral("picked/x.txt")), QByteArrayLiteral("data"));
+        QVERIFY(!written.ok);
+        QVERIFY(canaryUntouched(root));
+    }
+
+    // The same for a host file streamed onto a local target (copyLocalFileStreamed, through
+    // writeFileFromHostPath).
+    void localStreamedCopyIsNeverWrittenThroughAJunctionedFolder() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.path());
+        QVERIFY(plantJunctionedFolder(root));
+        const QString source = root.filePath(QStringLiteral("source.bin"));
+        {
+            const QByteArray payload = QByteArrayLiteral("payload");
+            QFile file(source);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(payload), payload.size());
+        }
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(root.path());
+        const auto copied = sak::FileManagementFileSystemBridge::writeFileFromHostPath(
+            target, root.filePath(QStringLiteral("picked/x.bin")), source, {});
+        QVERIFY(!copied.ok);
+        QVERIFY(canaryUntouched(root));
+    }
+
+    // The same for a file exported to a host folder (copyFileToHost).
+    void exportToHostIsNeverWrittenThroughAJunctionedFolder() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.path());
+        QVERIFY(plantJunctionedFolder(root));
+        const QString source = root.filePath(QStringLiteral("source.bin"));
+        {
+            const QByteArray payload = QByteArrayLiteral("payload");
+            QFile file(source);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(payload), payload.size());
+        }
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(root.path());
+        const auto exported = sak::FileManagementFileSystemBridge::copyFileToHost(
+            target, source, root.filePath(QStringLiteral("picked/out.bin")), 1024);
+        QVERIFY(!exported.ok);
+        QVERIFY(exported.sha256.isEmpty());
+        QVERIFY(canaryUntouched(root));
+    }
+
+    // F-L4-5: New Folder below a junctioned folder made the folders inside the junction's target
+    // (QDir::mkpath followed it). Each folder is now made inside its held parent, so it refuses.
+    void localCreateDirectoryIsNeverMadeThroughAJunctionedFolder() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.path());
+        QVERIFY(plantJunctionedFolder(root));
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(root.path());
+        const auto made = sak::FileManagementFileSystemBridge::createDirectory(
+            target, root.filePath(QStringLiteral("picked/new/deeper")));
+        QVERIFY(!made.ok);
+        QVERIFY(canaryUntouched(root));
+        QVERIFY(noFolderIn(root.filePath(QStringLiteral("canary"))));
+        // An ordinary nested folder is still made.
+        const QString plain = root.filePath(QStringLiteral("plain/nested"));
+        const auto ordinary = sak::FileManagementFileSystemBridge::createDirectory(target, plain);
+        QVERIFY2(ordinary.ok, qPrintable(ordinary.blockers.join(QStringLiteral("; "))));
+        QVERIFY(QFileInfo(plain).isDir());
+    }
+
+    // F-L4-5: Delete of a file below a junctioned folder deleted the junction target's file
+    // (QFile::remove followed the junction above the name).
+    void localDeleteFileNeverReachesThroughAJunctionedFolder() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.path());
+        QVERIFY(plantJunctionedFolder(root));
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(root.path());
+        const auto removed = sak::FileManagementFileSystemBridge::deleteFile(
+            target, root.filePath(QStringLiteral("picked/") + kCanaryName));
+        QVERIFY(!removed.ok);
+        QVERIFY(canaryUntouched(root));
+        // An ordinary file is still deleted, and a missing one is still an error.
+        const QString plain = root.filePath(QStringLiteral("plain.txt"));
+        QVERIFY(writeBytes(plain, QByteArrayLiteral("x")));
+        QVERIFY(sak::FileManagementFileSystemBridge::deleteFile(target, plain).ok);
+        QVERIFY(!QFileInfo::exists(plain));
+        QVERIFY(!sak::FileManagementFileSystemBridge::deleteFile(target, plain).ok);
+    }
+
+    // F-L4-5: Rename followed a junction above either name: a file behind one was moved out of
+    // the junction's target, and a file was moved into it.
+    void localRenameNeverMovesThroughAJunctionedFolder() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.path());
+        QVERIFY(plantJunctionedFolder(root));
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(root.path());
+        const auto out = sak::FileManagementFileSystemBridge::renameEntry(
+            target,
+            root.filePath(QStringLiteral("picked/") + kCanaryName),
+            root.filePath(QStringLiteral("moved.txt")));
+        QVERIFY(!out.ok);
+        QVERIFY(canaryUntouched(root));
+        QVERIFY(!QFileInfo::exists(root.filePath(QStringLiteral("moved.txt"))));
+
+        const QString source = root.filePath(QStringLiteral("source.txt"));
+        QVERIFY(writeBytes(source, QByteArrayLiteral("payload")));
+        const auto in = sak::FileManagementFileSystemBridge::renameEntry(
+            target, source, root.filePath(QStringLiteral("picked/in.txt")));
+        QVERIFY(!in.ok);
+        QVERIFY(canaryUntouched(root));
+        QVERIFY(QFileInfo::exists(source));
+
+        // An ordinary rename still works, and an existing destination still refuses.
+        const QString renamed = root.filePath(QStringLiteral("renamed.txt"));
+        const auto plain =
+            sak::FileManagementFileSystemBridge::renameEntry(target, source, renamed);
+        QVERIFY2(plain.ok, qPrintable(plain.blockers.join(QStringLiteral("; "))));
+        QVERIFY(QFileInfo::exists(renamed) && !QFileInfo::exists(source));
+        QVERIFY(writeBytes(source, QByteArrayLiteral("again")));
+        QVERIFY(!sak::FileManagementFileSystemBridge::renameEntry(target, source, renamed).ok);
+    }
+
+    // F-L4-5: a folder export made its destination below a junctioned folder inside the junction's
+    // target (QDir::mkpath), and a source sub-folder below a junction planted at a sub-folder's
+    // name in the destination.
+    void exportDirectoryToHostIsNeverMadeThroughAJunction() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.path());
+        QVERIFY(plantJunctionedFolder(root));
+        QVERIFY(root.mkpath(QStringLiteral("source/sub/deeper")));
+        QVERIFY(writeBytes(root.filePath(QStringLiteral("source/sub/deeper/leaf.txt")),
+                           QByteArrayLiteral("leaf")));
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(root.path());
+
+        const auto below = sak::FileManagementFileSystemBridge::exportDirectoryToHost(
+            target,
+            root.filePath(QStringLiteral("source")),
+            root.filePath(QStringLiteral("picked/new/out")),
+            1024);
+        QVERIFY(!below.ok);
+        QVERIFY(canaryUntouched(root));
+        QVERIFY(noFolderIn(root.filePath(QStringLiteral("canary"))));
+
+        QVERIFY(root.mkpath(QStringLiteral("dest")));
+        QVERIFY(sak::test::createJunction(root.filePath(QStringLiteral("dest/sub")),
+                                          root.filePath(QStringLiteral("canary"))));
+        const auto inside = sak::FileManagementFileSystemBridge::exportDirectoryToHost(
+            target,
+            root.filePath(QStringLiteral("source")),
+            root.filePath(QStringLiteral("dest")),
+            1024);
+        QVERIFY(!inside.ok);
+        QVERIFY(canaryUntouched(root));
+        QVERIFY(noFolderIn(root.filePath(QStringLiteral("canary"))));
+    }
+
+    // F-L4-5: Delete of a folder below a junctioned folder deleted the folder inside the
+    // junction's target. And R5-P9-2, which had no test: a junction inside the deleted tree goes
+    // as a link, the folder it points at stays.
+    void localFolderDeleteNeverReachesThroughAJunction() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.path());
+        QVERIFY(plantJunctionedFolder(root));
+        QVERIFY(root.mkpath(QStringLiteral("canary/sub")));
+        const auto target = sak::FileManagementFileSystemBridge::localTarget(root.path());
+        const auto below = sak::FileManagementFileSystemBridge::deleteDirectory(
+            target, root.filePath(QStringLiteral("picked/sub")));
+        QVERIFY(!below.ok);
+        QVERIFY(QFileInfo(root.filePath(QStringLiteral("canary/sub"))).isDir());
+        QVERIFY(canaryUntouched(root));
+
+        QVERIFY(root.mkpath(QStringLiteral("tree/real")));
+        QVERIFY(writeBytes(root.filePath(QStringLiteral("tree/real/leaf.txt")),
+                           QByteArrayLiteral("leaf")));
+        QVERIFY(sak::test::createJunction(root.filePath(QStringLiteral("tree/inner")),
+                                          root.filePath(QStringLiteral("canary"))));
+        const auto tree = sak::FileManagementFileSystemBridge::deleteDirectory(
+            target, root.filePath(QStringLiteral("tree")));
+        QVERIFY2(tree.ok, qPrintable(tree.blockers.join(QStringLiteral("; "))));
+        QVERIFY(!QFileInfo::exists(root.filePath(QStringLiteral("tree"))));
+        QVERIFY(QFileInfo(root.filePath(QStringLiteral("canary/sub"))).isDir());
+        QVERIFY(canaryUntouched(root));
+        // A missing folder is still an error.
+        QVERIFY(!sak::FileManagementFileSystemBridge::deleteDirectory(
+                     target, root.filePath(QStringLiteral("tree")))
+                     .ok);
     }
 };
 

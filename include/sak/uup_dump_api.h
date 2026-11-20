@@ -123,6 +123,10 @@ public:
      */
     void getFiles(const QString& updateId, const QString& lang, const QString& edition);
 
+    /// The build ("26300.10066") UUP dump said the last file set fetched is; empty when it did not
+    /// say. The finished ISO is checked against it.
+    [[nodiscard]] QString fetchedBuild() const { return m_fetched_build; }
+
     /**
      * @brief Cancel all pending API requests
      */
@@ -233,6 +237,7 @@ private Q_SLOTS:
     void onFilesReply();
 
 private:
+    QString m_fetched_build;
     QNetworkReply* sendApiRequest(const QString& endpoint, const QMap<QString, QString>& params);
     bool checkApiError(const QJsonObject& response, const QString& context);
     bool parseApiResponse(const QByteArray& data, const QString& context, QJsonObject& response);

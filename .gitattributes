@@ -15,10 +15,10 @@ tools/uup/** -text
 # Authenticode signatures over CRLF text, which an LF checkout would invalidate.
 tools/chocolatey/** -text
 
-# The signed browser-control extension is a CRX3 (ZIP + RSA signature over exact bytes).
-# core.autocrlf rewriting any byte breaks the signature and Chrome rejects the install,
-# so the CRX must be treated as binary on every checkout.
-browser/dist/*.crx binary
+# The vendored shared browser-control extension is pinned by SHA-256 in
+# browser/shared-extension.lock.json, and the build refuses a file that is not the locked bytes:
+# core.autocrlf must never rewrite its line endings.
+browser/shared-extension/** -text
 
 # The AI store loader must read a CRLF resource as it reads an LF one; these fixtures keep CRLF on
 # every checkout so the regression tests cannot pass on an LF working tree.
@@ -28,3 +28,28 @@ tests/fixtures/ai_store_crlf/** text eol=crlf
 # the index lists each report's. The verifier hashes the bytes as the run wrote them (CRLF from
 # PowerShell, LF from the step client), so checkout must keep the exact bytes.
 artifacts/partition-manager-certification/evidence/** -text
+
+# The download library's pinned signing keys, and the vendors' signed files its tests check: a
+# signature covers exact bytes, so core.autocrlf must never rewrite their line endings.
+resources/image_catalog/keys/** -text
+tests/fixtures/image_catalog/** -text
+
+# The vendored models.dev catalogue: VENDOR.json pins each file by SHA-256 and a test hashes the
+# bytes compiled into the executable, so checkout must keep the exact bytes (LF, as the sync
+# script writes them).
+vendor/models-dev/** -text
+
+# The chat protocol's JSON Schema, vendored byte for byte from the reference harness repo; the
+# schema test checks each file's SHA-256 against PROVENANCE.txt, so line endings stay as they came.
+tests/fixtures/ai_protocol_schema/** -text
+
+# The Workflows canvas page (qrc:/web/flows/) is pinned file by file by SHA-256 in its manifest.json,
+# and test_flows_canvas_bundle hashes the bytes compiled in: core.autocrlf must never rewrite them.
+resources/web/flows/** -text
+
+# The web host's fixture bundles: each manifest.json lists its files' SHA-256 and each entry's CSP pins its
+# scripts' SHA-256, so checkout must keep the exact bytes the manifests recorded.
+tests/fixtures/web_host/** -text
+
+# The program's own web bundles (scripts/web_bundle_manifest.py): the same, for the bundles compiled into S.A.K.
+resources/web/** -text

@@ -1,0 +1,218 @@
+{
+ "schema": 1,
+ "name": "Download Offline Installer",
+ "group": "Software",
+ "icon": "download",
+ "summary": "Download offline installers through SAK tooling first, capture source paths and checksums, and verify usable artifacts.",
+ "order": 52,
+ "inputs": [
+  {
+   "id": "app_name",
+   "label": "Application name",
+   "type": "text",
+   "required": true
+  },
+  {
+   "id": "package_ids",
+   "label": "Chocolatey package ids (comma-separated)",
+   "type": "list",
+   "required": true
+  }
+ ],
+ "requires": [
+  {
+   "id": "sak_offline_downloader",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  },
+  {
+   "id": "chocolatey_portable",
+   "kind": "bundled_tool",
+   "required": true,
+   "install": "already_bundled"
+  }
+ ],
+ "guidance": [
+  "instruction:offline_downloader_priority",
+  "instruction:software_install_policy",
+  "instruction:evidence_policy",
+  "instruction:reporting_standard",
+  "skill:package-selection",
+  "skill:artifact-verification",
+  "skill:cleanup-after-job",
+  "skill:customer-handoff-report"
+ ],
+ "origin": "Converted from the workflow \"download_offline_installer\". Changes: role and agents dropped; fallback_research: the web_read_only risk of a step that runs nothing was dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Download an offline installer for the requested application. Use SAK offline downloader first.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "clarify",
+   "kind": "check",
+   "title": "Clarify",
+   "body": "Confirm app name, edition, architecture, and offline use case if missing.",
+   "evidence": "Required inputs are known.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "package-search",
+   "kind": "step",
+   "title": "Package search",
+   "body": "Search the built-in SAK offline downloader/package catalog before any external source research.",
+   "action": {
+    "tool": "sak_offline_downloader",
+    "operation": "search",
+    "args": {
+     "query": "${app_name}"
+    }
+   },
+   "risk": "read_only",
+   "evidence": "Built-in package candidates are captured or ambiguity is reported.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "direct-download",
+   "kind": "step",
+   "title": "Direct download",
+   "body": "Download primary installer binaries using built-in offline downloader.",
+   "action": {
+    "tool": "sak_offline_downloader",
+    "operation": "direct_download",
+    "args": {
+     "packages": [
+      {
+       "package_id": "${package_ids}",
+       "version": ""
+      }
+     ]
+    }
+   },
+   "risk": "download_only",
+   "evidence": "Installer artifacts are saved with path, size, and a SHA-256 computed from the file on disk, or the download is reported as failed.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "fallback-research-gate",
+   "kind": "decision",
+   "title": "Did direct download fail?",
+   "decide": "result:direct-download",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "fallback-research",
+   "kind": "step",
+   "title": "Fallback research",
+   "body": "Find official vendor offline installer sources and checksum guidance. Report sources only; a researched URL is never an installer.",
+   "evidence": "Official vendor sources are identified, or the absence of an official source is stated; no artifact is claimed from research alone. Output: official_download_sources.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "verify-artifacts",
+   "kind": "check",
+   "title": "Verify artifacts",
+   "body": "Verify every claimed artifact exists on disk with the expected size, package/source identity, and a SHA-256 computed from the file. Treat anything unverified as a failure, not as a download.",
+   "evidence": "Every claimed artifact is verified on disk, or the run reports that no installer was obtained.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician-readable download report with evidence, user request, package/source selection, actions/tools used, file paths, sizes, hashes, verification status, artifacts, cleanup status, residual risk, and follow-up.",
+   "evidence": "User knows what was downloaded and where. Output: download_report.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Remove temp extraction folders, keep requested installer artifacts.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "SAK offline downloader was tried before external source research.",
+    "Every reported artifact lists path, size, and a SHA-256 computed from the file on disk; an artifact whose hash cannot be computed is reported as unverified, never as downloaded.",
+    "Any alternate source is the vendor's official distribution point; a source that is not official is reported and not downloaded.",
+    "If no installer was obtained, the final response says so explicitly, and researched URLs are never reported as artifacts.",
+    "Final response states exact artifact location."
+   ],
+   "x": 0,
+   "y": 900
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "clarify",
+   "type": "flow"
+  },
+  {
+   "from": "clarify",
+   "to": "package-search",
+   "type": "flow"
+  },
+  {
+   "from": "package-search",
+   "to": "direct-download",
+   "type": "flow"
+  },
+  {
+   "from": "direct-download",
+   "to": "fallback-research-gate",
+   "type": "flow"
+  },
+  {
+   "from": "fallback-research-gate",
+   "to": "fallback-research",
+   "type": "flow",
+   "label": "failed"
+  },
+  {
+   "from": "fallback-research",
+   "to": "verify-artifacts",
+   "type": "flow"
+  },
+  {
+   "from": "fallback-research-gate",
+   "to": "verify-artifacts",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "verify-artifacts",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

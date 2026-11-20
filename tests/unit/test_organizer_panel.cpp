@@ -2,20 +2,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /// @file test_organizer_panel.cpp
-/// @brief The File Organizer's two buttons do what they say, whatever was pressed before.
+/// @brief The File Organizer's two buttons do what they say, whatever was pressed before; its
+///        settings are footer options and its location is one sak::LocationPicker row.
 
+#include "sak/accessible_name_rule.h"
 #include "sak/file_management_explorer_panel.h"
+#include "sak/format_utils.h"
+#include "sak/info_button.h"
+#include "sak/location_picker.h"
 #include "sak/organizer_panel.h"
+#include "sak/panel_chrome.h"
 #include "sak/style_constants.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QHBoxLayout>
 #include <QHeaderView>
+#include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -25,6 +35,8 @@
 #include <QTextEdit>
 #include <QTimer>
 #include <QtTest/QtTest>
+
+#include <optional>
 
 #include <windows.h>
 
@@ -90,6 +102,27 @@ class OrganizerPanelTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    // L15: the duplicate finder's file count walks up to 20,000 entries; it runs off the GUI
+    // thread, and the summary says it is counting until the count arrives.
+    void dedupSummaryCountsOffTheGuiThread() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        for (int i = 0; i < 3; ++i) {
+            QFile file(QDir(dir.path()).filePath(QStringLiteral("f%1.bin").arg(i)));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QByteArray(100, 'd'));
+        }
+        sak::OrganizerPanel panel;
+        panel.m_dedup_directory_list->addItem(dir.path());
+        panel.updateDedupDirectorySummary();
+        const sak::PanelChrome* chrome = sak::PanelChrome::find(panel.m_dedup_page);
+        QVERIFY(chrome != nullptr);
+        QCOMPARE(chrome->primary(), QStringLiteral("1 folder | counting the files to scan..."));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            chrome->primary(),
+            QStringLiteral("1 folder | 3 files (%1) to scan").arg(sak::formatBytes(qint64{300})),
+            10'000);
+    }
     // UI review F42: the category table was the only one in the app with row numbers.
     void theCategoryTableHasNoRowNumbers() {
         sak::OrganizerPanel panel;
@@ -101,14 +134,15 @@ private Q_SLOTS:
         }
         QFAIL("no category table");
     }
-    // Review 2 (N19): the target the page starts on read "C:/Users/Username".
+    // Review 2 (N19): the target the page starts on read "C:/Users/Username". It is the location
+    // row's first target, as Windows writes it.
     void theStartingTargetReadsAsAWindowsPath() {
         sak::OrganizerPanel panel;
-        auto* target = findByAccessibleName<QLineEdit>(panel,
-                                                       QStringLiteral("Target Directory Path"));
-        QVERIFY(target != nullptr);
-        QVERIFY2(!target->text().isEmpty(), "the page starts with no target");
-        QVERIFY2(!target->text().contains(QLatin1Char('/')), qPrintable(target->text()));
+        const QString location = panel.m_organizer_location->location();
+        QVERIFY2(!location.isEmpty(), "the page starts with no target");
+        QVERIFY2(!location.contains(QLatin1Char('/')), qPrintable(location));
+        QCOMPARE(panel.m_organizer_location->currentTarget().id,
+                 panel.m_organizer_location->targets().constFirst().id);
     }
     void previewMovesNothingAndOrganizeMovesEverything();
     void aFileThatWillNotMoveIsListedWithWhatDidMove();
@@ -116,7 +150,106 @@ private Q_SLOTS:
     void theHiddenExplorerKeepsItsStatusToItself();
     void eachPageHasOnePrimaryButton();
     void aFailedOrCancelledRunLeavesNoProgressBar();
+    void eachSubTabsSummaryIsItsOwnStatus();
+    void aScansResultsKeepTheirColour();
+    void theSettingsAreFooterOptions();
+    void theCategoryEditsShareTheActionRow();
+    void eachPageHasOneLocationRow();
+    void aNewDuplicateFinderTargetEmptiesTheList();
 };
+
+namespace {
+
+/// The tone of the Duplicate Finder page's "results" secondary, if it has one.
+std::optional<sak::StatusTone> dedupResultsTone(const QWidget* dedup_page) {
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(dedup_page);
+    if (chrome == nullptr) {
+        return std::nullopt;
+    }
+    for (const sak::StatusSecondaryItem& item : chrome->secondaries()) {
+        if (item.key == QStringLiteral("results")) {
+            return item.tone;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+// The last scan's results were a badge in the caution colour when it found duplicates and in the
+// success colour when it found none; in the status bar they keep those colours (sak::StatusTone).
+void OrganizerPanelTests::aScansResultsKeepTheirColour() {
+    sak::OrganizerPanel panel;
+    auto* tabs = panel.findChild<QTabWidget*>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(tabs != nullptr);
+    const auto report = [&panel](int duplicates) {
+        DialogAnswerer answers(&panel);
+        return QMetaObject::invokeMethod(&panel,
+                                         "onDedupResultsReady",
+                                         Qt::DirectConnection,
+                                         Q_ARG(QString, QStringLiteral("scan summary")),
+                                         Q_ARG(int, duplicates),
+                                         Q_ARG(qint64, duplicates * qint64{4096}));
+    };
+    QVERIFY(report(3));
+    QVERIFY2(dedupResultsTone(tabs->widget(1)) == sak::StatusTone::Warning,
+             "duplicates found are not in the caution colour");
+    QVERIFY(report(0));
+    QVERIFY2(dedupResultsTone(tabs->widget(1)) == sak::StatusTone::Success,
+             "no duplicates found is not in the success colour");
+}
+
+// L13: "2 files (14 bytes) | 1 subdirectory" sat in a label under the File Organizer's path, and
+// the Duplicate Finder kept two labels, its folders' totals and the last scan's results. Each is
+// its sub-tab page's status in the main window's status bar, shown only while that page is.
+void OrganizerPanelTests::eachSubTabsSummaryIsItsOwnStatus() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(writeFile(dir.filePath(QStringLiteral("a.jpg"))));
+    QVERIFY(writeFile(dir.filePath(QStringLiteral("b.txt"))));
+    QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("inner")));
+
+    sak::OrganizerPanel panel;
+    auto* tabs = panel.findChild<QTabWidget*>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(tabs != nullptr);
+    sak::LocationPicker* target = panel.m_organizer_location;
+    QVERIFY(target != nullptr);
+    target->setLocation(dir.path());
+    const auto* organizer = sak::PanelChrome::find(tabs->widget(0));
+    QVERIFY(organizer != nullptr);
+    QVERIFY2(organizer->primary().startsWith(QStringLiteral("2 files (")) &&
+                 organizer->primary().endsWith(QStringLiteral("| 1 subdirectory")),
+             qPrintable(organizer->primary()));
+    // No target is nothing to report, not "No directory selected".
+    target->setLocation(QString());
+    QVERIFY(organizer->primary().isEmpty());
+
+    {
+        DialogAnswerer answers(this);
+        QVERIFY(QMetaObject::invokeMethod(&panel,
+                                          "onDedupResultsReady",
+                                          Qt::DirectConnection,
+                                          Q_ARG(QString, QStringLiteral("3 duplicates")),
+                                          Q_ARG(int, 3),
+                                          Q_ARG(qint64, 4096)));
+    }
+    const auto* dedup = sak::PanelChrome::find(tabs->widget(1));
+    QVERIFY(dedup != nullptr && dedup != organizer);
+    QVERIFY(dedup->primary().isEmpty());  // no folders listed yet
+    const QList<sak::StatusSecondaryItem> secondaries = dedup->secondaries();
+    QCOMPARE(secondaries.size(), 1);
+    QCOMPARE(secondaries.at(0).key, QStringLiteral("results"));
+    QVERIFY2(secondaries.at(0).text.startsWith(QStringLiteral("Found 3 duplicate files, ")),
+             qPrintable(secondaries.at(0).text));
+
+    for (const QLabel* label : panel.findChildren<QLabel*>()) {
+        const QString description = label->accessibleDescription();
+        QVERIFY2(description != QStringLiteral("Directory Summary") &&
+                     description != QStringLiteral("Scan Directories Summary") &&
+                     description != QStringLiteral("Last Scan Results Summary"),
+                 qPrintable(description));
+    }
+}
 
 // Fix batch 5 (F): a run that failed or was cancelled sent 0 of 100, and the status bar's bar
 // stayed at 0% beside "Ready" until the next run. Each such end, of an organize or a duplicate
@@ -202,12 +335,11 @@ void OrganizerPanelTests::previewMovesNothingAndOrganizeMovesEverything() {
     QVERIFY(writeFile(photo));
 
     sak::OrganizerPanel panel;
-    auto* target = findByAccessibleName<QLineEdit>(panel, QStringLiteral("Target Directory Path"));
     auto* preview = findByAccessibleName<QPushButton>(panel,
                                                       QStringLiteral("Preview Organization"));
     auto* organize = findByAccessibleName<QPushButton>(panel, QStringLiteral("Organize Files"));
-    QVERIFY(target != nullptr && preview != nullptr && organize != nullptr);
-    target->setText(dir.path());
+    QVERIFY(preview != nullptr && organize != nullptr);
+    panel.m_organizer_location->setLocation(dir.path());
 
     DialogAnswerer answers(this);
 
@@ -242,10 +374,9 @@ void OrganizerPanelTests::aFileThatWillNotMoveIsListedWithWhatDidMove() {
     QVERIFY(lock != INVALID_HANDLE_VALUE);
 
     sak::OrganizerPanel panel;
-    auto* target = findByAccessibleName<QLineEdit>(panel, QStringLiteral("Target Directory Path"));
     auto* organize = findByAccessibleName<QPushButton>(panel, QStringLiteral("Organize Files"));
-    QVERIFY(target != nullptr && organize != nullptr);
-    target->setText(dir.path());
+    QVERIFY(organize != nullptr);
+    panel.m_organizer_location->setLocation(dir.path());
 
     DialogAnswerer answers(this);
     organize->click();
@@ -268,6 +399,141 @@ void OrganizerPanelTests::thereIsNoPreviewModeLeftToForget() {
     for (const QCheckBox* box : panel.findChildren<QCheckBox*>()) {
         QVERIFY2(!box->text().contains(QStringLiteral("Preview")), qPrintable(box->text()));
     }
+}
+
+namespace {
+
+/// The direct child of the footer container that holds @p widget: the widget the footer row
+/// placed, which carries the role.
+const QWidget* footerItemHolding(const QWidget* container, const QWidget* widget) {
+    const QWidget* item = widget;
+    while (item != nullptr && item->parentWidget() != container) {
+        item = item->parentWidget();
+    }
+    return item;
+}
+
+}  // namespace
+
+// Owner (2026-11-20): the Settings button opened a dialog holding two settings. They are options
+// in the File Organizer page's Log footer row, each with its info button; the button and the
+// dialog are gone, and a run reads the options as they stand.
+void OrganizerPanelTests::theSettingsAreFooterOptions() {
+    sak::OrganizerPanel panel;
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(panel.m_organizer_page);
+    QVERIFY(chrome != nullptr && chrome->footerActions() != nullptr);
+    const QWidget* footer = chrome->footerActions();
+    for (const QWidget* option : {static_cast<const QWidget*>(panel.m_collision_strategy),
+                                  static_cast<const QWidget*>(panel.m_create_subdirs_checkbox)}) {
+        const QWidget* item = footerItemHolding(footer, option);
+        QVERIFY2(item != nullptr, "an option is not in the footer row");
+        QCOMPARE(item->property(sak::kFooterRoleProperty).toInt(),
+                 static_cast<int>(sak::FooterRole::Option));
+        QVERIFY2(item->findChild<sak::InfoButton*>() != nullptr, "an option has no info button");
+        QVERIFY(!option->isHidden());
+    }
+    const auto* label = footerItemHolding(footer, panel.m_collision_strategy)->findChild<QLabel*>();
+    QVERIFY(label != nullptr);
+    QCOMPARE(label->text(), QStringLiteral("If a name exists:"));
+    QCOMPARE(label->buddy(), panel.m_collision_strategy);
+    QCOMPARE(panel.m_create_subdirs_checkbox->text(), QStringLiteral("Create category subfolders"));
+    // Each is named by the words it shows (the accessibility audit's rule).
+    QVERIFY(sak::accessibleNameHoldsLabel(panel.m_create_subdirs_checkbox->accessibleName(),
+                                          panel.m_create_subdirs_checkbox->text()));
+    QVERIFY(
+        sak::accessibleNameHoldsLabel(panel.m_collision_strategy->accessibleName(), label->text()));
+
+    for (const QWidget* page : {static_cast<const QWidget*>(panel.m_organizer_page), footer}) {
+        for (const QPushButton* button : page->findChildren<QPushButton*>()) {
+            QVERIFY2(button->text() != QStringLiteral("Settings"), "a Settings button is left");
+        }
+    }
+    QCOMPARE(panel.metaObject()->indexOfMethod("onSettingsClicked()"), -1);
+
+    panel.m_collision_strategy->setCurrentIndex(
+        panel.m_collision_strategy->findText(QStringLiteral("Skip")));
+    panel.m_create_subdirs_checkbox->setChecked(false);
+    const OrganizerWorker::Config config = panel.buildOrganizerConfig();
+    QCOMPARE(config.collision_strategy, QStringLiteral("skip"));
+    QVERIFY(!config.create_subdirectories);
+}
+
+// Owner (2026-11-20): Add Category, Remove Selected and Reset to Defaults had a row of their own
+// under the table. They are at the left of the action row, Preview, Organize Files and Cancel at
+// its right, so the table has the height.
+void OrganizerPanelTests::theCategoryEditsShareTheActionRow() {
+    sak::OrganizerPanel panel;
+    QHBoxLayout* row = nullptr;
+    for (auto* candidate : panel.m_organizer_page->findChildren<QHBoxLayout*>()) {
+        if (candidate->indexOf(panel.m_preview_button) >= 0) {
+            row = candidate;
+        }
+    }
+    QVERIFY(row != nullptr);
+    const int add = row->indexOf(panel.m_add_category_button);
+    const int remove = row->indexOf(panel.m_remove_category_button);
+    const int reset = row->indexOf(panel.m_reset_categories_button);
+    const int preview = row->indexOf(panel.m_preview_button);
+    const int organize = row->indexOf(panel.m_execute_button);
+    const int cancel = row->indexOf(panel.m_cancel_button);
+    QVERIFY2(add >= 0 && add < remove && remove < reset && reset < preview && preview < organize &&
+                 organize < cancel,
+             qPrintable(QStringLiteral("%1 %2 %3 | %4 %5 %6")
+                            .arg(add)
+                            .arg(remove)
+                            .arg(reset)
+                            .arg(preview)
+                            .arg(organize)
+                            .arg(cancel)));
+    bool stretch_between = false;
+    for (int index = reset + 1; index < preview; ++index) {
+        stretch_between = stretch_between || row->itemAt(index)->spacerItem() != nullptr;
+    }
+    QVERIFY2(stretch_between, "the category edits are not at the row's left");
+
+    panel.resize(1100, 700);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    const QRect reset_box(panel.m_reset_categories_button->mapTo(&panel, QPoint(0, 0)),
+                          panel.m_reset_categories_button->size());
+    const QRect preview_box(panel.m_preview_button->mapTo(&panel, QPoint(0, 0)),
+                            panel.m_preview_button->size());
+    QCOMPARE(reset_box.center().y(), preview_box.center().y());
+    QVERIFY(reset_box.right() < preview_box.left());
+}
+
+// Owner (2026-11-20): each page had a target list with Refresh, Scan Disks and Add Raw/Image
+// beside it, and the File Organizer a second row of a path and Browse. One location row
+// (sak::LocationPicker) replaces both.
+void OrganizerPanelTests::eachPageHasOneLocationRow() {
+    sak::OrganizerPanel panel;
+    for (const QWidget* page : {panel.m_organizer_page, panel.m_dedup_page}) {
+        QCOMPARE(page->findChildren<sak::LocationPicker*>().size(), 1);
+        for (const QPushButton* button : page->findChildren<QPushButton*>()) {
+            const QString text = button->text();
+            QVERIFY2(text != QStringLiteral("Refresh") && text != QStringLiteral("Scan Disks") &&
+                         text != QStringLiteral("Add Raw/Image"),
+                     qPrintable(text));
+        }
+    }
+    QCOMPARE(panel.m_organizer_location->box()->accessibleName(),
+             QStringLiteral("Target Directory Path"));
+    // The two rows list the same targets, read once at startup.
+    QCOMPARE(panel.m_dedup_location->targets().size(),
+             panel.m_organizer_location->targets().size());
+}
+
+// The Duplicate Finder empties its folder list when its target changes: folders on one target
+// mean nothing on another (onDedupTargetChanged, as with the target list).
+void OrganizerPanelTests::aNewDuplicateFinderTargetEmptiesTheList() {
+    sak::OrganizerPanel panel;
+    const QString start = panel.m_dedup_location->location();
+    panel.m_dedup_directory_list->addItem(QStringLiteral("C:\\Somewhere"));
+    // Another folder on the same target keeps the list.
+    panel.m_dedup_location->setLocation(start + QStringLiteral("\\"));
+    QCOMPARE(panel.m_dedup_directory_list->count(), 1);
+    panel.m_dedup_location->setLocation(QString());
+    QCOMPARE(panel.m_dedup_directory_list->count(), 0);
 }
 
 QTEST_MAIN(OrganizerPanelTests)

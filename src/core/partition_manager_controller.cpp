@@ -934,6 +934,10 @@ void PartitionManagerController::startApplyExecution(const QVector<PartitionOper
                 &PartitionExecutor::windowsPhaseStarted,
                 this,
                 [this](const WindowsContinuedPhase& phase) { setWindowsPhase(phase); });
+        connect(executor.get(),
+                &PartitionExecutor::windowsPhaseProgressed,
+                this,
+                [this](const WindowsContinuedPhase& phase) { setWindowsPhase(phase); });
         connect(executor.get(), &PartitionExecutor::windowsPhaseEnded, this, [this]() {
             setWindowsPhase(std::nullopt);
         });

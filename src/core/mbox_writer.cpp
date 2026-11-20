@@ -95,7 +95,7 @@ QByteArray rfc2047Encode(const QString& value) {
     const QString clean = sanitizeHeaderValue(value);
     QByteArray out;
     QByteArray chunk;
-    const auto flush_chunk = [&out, &chunk]() {
+    const auto flush_chunk = [&out, &chunk] {
         if (chunk.isEmpty()) {
             return;
         }
@@ -663,7 +663,7 @@ QString MboxWriter::makeUniqueBoundary(const PstItemDetail& item) {
             return candidate;
         }
     }
-    return QString();
+    return {};
 }
 
 namespace {
@@ -774,15 +774,15 @@ std::expected<QByteArray, error_code> MboxWriter::buildMimeMessage(
     MimeBoundaries boundaries;
     // No collision-free boundary could be produced: fail closed rather than emit a multipart whose
     // delimiter might appear in the body and corrupt the structure.
-    const auto boundaryFor = [&item](bool needed, QString& boundary) {
+    const auto boundary_for = [&item](bool needed, QString& boundary) {
         if (needed) {
             boundary = makeUniqueBoundary(item);
         }
         return !needed || !boundary.isEmpty();
     };
-    if (!boundaryFor(layout.mixed, boundaries.mixed) ||
-        !boundaryFor(layout.related, boundaries.related) ||
-        !boundaryFor(layout.alternative, boundaries.alternative)) {
+    if (!boundary_for(layout.mixed, boundaries.mixed) ||
+        !boundary_for(layout.related, boundaries.related) ||
+        !boundary_for(layout.alternative, boundaries.alternative)) {
         return std::unexpected(error_code::internal_error);
     }
     appendMultipartBody(message, item, boundaries, attachments);

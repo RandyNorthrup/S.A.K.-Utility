@@ -1,0 +1,73 @@
+{
+  "_comment": "Re-pointed 2026-11-16 (v0.9.4 lane L11) from linux_distro_catalog.json, whose rolling-release checksum-record parser (LinuxDistroCatalog::checksumRecordFilename/filenameFromChecksums) the download library replaced: a vendor's checksum file is now read by checksum_file.cpp for every entry, and the library's own consistency by image_catalog.cpp. Same intent: a record that is not a digest, or a digest for another file or algorithm, must never be taken. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/image_checksum_records.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_image_catalog",
+  "ctest_regex": "^test_image_catalog$",
+  "mutants": [
+    {
+      "id": "gnu-record: name && digest -> ||",
+      "file": "src/core/checksum_file.cpp",
+      "find": "if (name == file_name && isHexDigestOfLength(parts.at(i), hex_length)) {",
+      "replace": "if (name == file_name || isHexDigestOfLength(parts.at(i), hex_length)) {",
+      "expect": "killed",
+      "why": "A prose line whose second word pair ends in the file name ('notes  x.iso') would hand back a word as the digest. checksumFilesOfEveryShapeAreRead asserts that line gives nothing."
+    },
+    {
+      "id": "gnu-record: binary marker kept",
+      "file": "src/core/checksum_file.cpp",
+      "find": "name = name.mid(1);  // the binary-mode marker",
+      "replace": "name = name;  // the binary-mode marker",
+      "expect": "killed",
+      "why": "'<hex> *y.iso' (Ubuntu, Mint, SystemRescue) would never match y.iso. The test's '*y.iso' record must be found."
+    },
+    {
+      "id": "digest shape: != -> ==",
+      "file": "src/core/checksum_file.cpp",
+      "find": "if (hex_length <= 0 || token.size() != hex_length) {",
+      "replace": "if (hex_length <= 0 || token.size() == hex_length) {",
+      "expect": "killed",
+      "why": "Every real digest is refused and every wrong-length token accepted; every lookup in the test changes."
+    },
+    {
+      "id": "section filter: && -> ||",
+      "file": "src/core/checksum_file.cpp",
+      "find": "if (!section.isEmpty() && section != normalizedAlgorithm(algorithm)) {",
+      "replace": "if (!section.isEmpty() || section != normalizedAlgorithm(algorithm)) {",
+      "expect": "killed",
+      "why": "A plain sums file (no heading) would skip every record, so Ubuntu-style files give nothing; the GNU case fails."
+    },
+    {
+      "id": "bsd record: algorithm compare inverted",
+      "file": "src/core/checksum_file.cpp",
+      "find": "if (normalizedAlgorithm(match.captured(kBsdAlgorithmGroup)) != normalizedAlgorithm(algorithm) ||",
+      "replace": "if (normalizedAlgorithm(match.captured(kBsdAlgorithmGroup)) == normalizedAlgorithm(algorithm) ||",
+      "expect": "killed",
+      "why": "A SHA256 BSD record would satisfy only a non-SHA256 check: the SHA256 lookup fails and the SHA-512 one succeeds, both asserted."
+    },
+    {
+      "id": "bsd record: file compare inverted",
+      "file": "src/core/checksum_file.cpp",
+      "find": "match.captured(kBsdFileNameGroup) != file_name) {",
+      "replace": "match.captured(kBsdFileNameGroup) == file_name) {",
+      "expect": "killed",
+      "why": "The BSD record for x.iso would be refused for x.iso (Fedora's and OPNsense's format)."
+    },
+    {
+      "id": "catalog: image-signature rule applied to every signature",
+      "file": "src/core/image_catalog.cpp",
+      "find": "const bool image_ready = !over_image ||",
+      "replace": "const bool image_ready = over_image ||",
+      "expect": "killed",
+      "why": "Every signature over a checksum file (no urls of its own) would be 'incomplete', so the built-in library refuses to load: theBuiltInLibraryLoads fails."
+    },
+    {
+      "id": "catalog: pinned fingerprint compare inverted",
+      "file": "src/core/image_catalog.cpp",
+      "find": "openpgp::hexOf(certificates->first().primary.packet.fingerprint) !=",
+      "replace": "openpgp::hexOf(certificates->first().primary.packet.fingerprint) ==",
+      "expect": "killed",
+      "why": "Every correctly pinned key would be refused and a wrong key file accepted: the library fails to load, and aKeyFileThatIsNotItsFingerprintIsRefused's swap is accepted."
+    }
+  ]
+}

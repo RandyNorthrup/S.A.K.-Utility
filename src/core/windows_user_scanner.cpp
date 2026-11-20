@@ -29,6 +29,42 @@ constexpr DWORD kNetUserInfoNamesLevel = 0;
 constexpr int kWindowsAccountBufferChars = 256;
 constexpr int kProfileSizeEstimateFileLimit = 1000;
 constexpr int kFolderSelectionFileLimit = 10'000;
+
+/// The size and number of the first @p file_limit files under a folder, in QDirIterator's order.
+struct FolderTally {
+    qint64 size_bytes{0};
+    int file_count{0};
+    bool cancelled{false};
+};
+
+FolderTally tallyFolder(const QString& folder_path,
+                        int file_limit,
+                        const std::function<bool()>& cancelled) {
+    FolderTally tally;
+    bool saturated = false;
+    QDirIterator it(folder_path, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext() && tally.file_count < file_limit) {
+        if (cancelled && cancelled()) {
+            tally.cancelled = true;
+            return tally;
+        }
+        it.next();
+        const qint64 sz = it.fileInfo().size();
+        // Saturate rather than overflow: file sizes are attacker-influenceable metadata
+        // (e.g. a crafted sparse file reporting a near-INT64_MAX logical size), and signed
+        // qint64 overflow is undefined behavior.
+        if (sz > 0 && !saturated) {
+            if (tally.size_bytes > std::numeric_limits<qint64>::max() - sz) {
+                tally.size_bytes = std::numeric_limits<qint64>::max();
+                saturated = true;
+            } else {
+                tally.size_bytes += sz;
+            }
+        }
+        ++tally.file_count;
+    }
+    return tally;
+}
 }  // namespace
 
 WindowsUserScanner::WindowsUserScanner(QObject* parent) : QObject(parent) {}
@@ -53,12 +89,50 @@ QVector<UserProfile> WindowsUserScanner::scanUsers(bool& queryOk) {
 
     // enumerateWindowsUsers returns false only on a hard NetUserEnum failure. A drained-but-empty
     // enumeration returns true: that is a genuine "no matching accounts", not a failed read.
-    queryOk = enumerateWindowsUsers(profiles);
+    queryOk = enumerateWindowsUsers(profiles, true);
 
     return profiles;
 }
 
-bool WindowsUserScanner::enumerateWindowsUsers(QVector<UserProfile>& profiles) {
+QVector<UserProfile> WindowsUserScanner::scanUserAccounts(bool& query_ok) {
+    QVector<UserProfile> profiles;
+    query_ok = enumerateWindowsUsers(profiles, false);
+    return profiles;
+}
+
+bool WindowsUserScanner::readAccount(const wchar_t* name,
+                                     const QString& current_user_lower,
+                                     UserProfile& profile) {
+    profile.username = QString::fromWCharArray(name);
+    profile.profile_path = getProfilePath(profile.username);
+    if (profile.profile_path.isEmpty() || !QDir(profile.profile_path).exists()) {
+        return false;
+    }
+    profile.sid = getUserSID(profile.username);
+    if (profile.sid.isEmpty()) {
+        // Surface, do not silently swallow: the SID drives later ownership/permission
+        // operations, so a profile recorded without one must be visibly flagged.
+        sak::logWarning("Could not resolve SID for user {}; profile recorded without a SID",
+                        profile.username.toStdString());
+    }
+    profile.is_current_user = (profile.username.toLower() == current_user_lower);
+    return true;
+}
+
+void WindowsUserScanner::setCancelCheck(std::function<bool()> cancelled) {
+    m_cancelled = std::move(cancelled);
+}
+
+bool WindowsUserScanner::cancelRequested() const {
+    return m_cancelled && m_cancelled();
+}
+
+void WindowsUserScanner::sizeProfile(UserProfile& profile) const {
+    profile.total_size_estimated = estimateProfileSize(profile.profile_path, m_cancelled);
+    profile.folder_selections = getDefaultFolderSelections(profile.profile_path, m_cancelled);
+}
+
+bool WindowsUserScanner::enumerateWindowsUsers(QVector<UserProfile>& profiles, bool with_sizes) {
     // scanUsers(bool&) is the only caller and declares profiles as a fresh local.
     Q_ASSERT(profiles.isEmpty());
     const QString currentUserLower = getCurrentUsername().toLower();
@@ -91,28 +165,31 @@ bool WindowsUserScanner::enumerateWindowsUsers(QVector<UserProfile>& profiles) {
             return false;
         }
         for (DWORD i = 0; i < entriesRead; ++i) {
+            if (cancelRequested()) {
+                // A stopped scan is not a list of users: hand back none, as a failed one does.
+                sak::logInfo("User scan stopped on request; no profiles returned");
+                NetApiBufferFree(userInfo);
+                profiles.clear();
+                return false;
+            }
             UserProfile profile;
-            profile.username = QString::fromWCharArray(userInfo[i].usri0_name);
-            profile.profile_path = getProfilePath(profile.username);
-            if (profile.profile_path.isEmpty() || !QDir(profile.profile_path).exists()) {
+            if (!readAccount(userInfo[i].usri0_name, currentUserLower, profile)) {
                 continue;
             }
-            profile.sid = getUserSID(profile.username);
-            if (profile.sid.isEmpty()) {
-                // Surface, do not silently swallow: the SID drives later ownership/permission
-                // operations, so a profile recorded without one must be visibly flagged.
-                sak::logWarning("Could not resolve SID for user {}; profile recorded without a SID",
-                                profile.username.toStdString());
+            if (with_sizes) {
+                sizeProfile(profile);
             }
-            profile.is_current_user = (profile.username.toLower() == currentUserLower);
-            profile.total_size_estimated = estimateProfileSize(profile.profile_path);
-            populateFolderSelections(profile);
             profiles.append(profile);
             Q_EMIT userFound(profile.username);
             Q_EMIT scanProgress(static_cast<int>(profiles.size()), static_cast<int>(totalEntries));
         }
         NetApiBufferFree(userInfo);
     } while (status == ERROR_MORE_DATA);
+    if (cancelRequested()) {
+        sak::logInfo("User scan stopped on request; no profiles returned");
+        profiles.clear();
+        return false;
+    }
     return true;
 }
 
@@ -285,34 +362,20 @@ QString WindowsUserScanner::getProfilePath(const QString& username) {
     return {};
 }
 
-qint64 WindowsUserScanner::sumFolderFileSizes(const QString& folderPath, int fileLimit) {
-    qint64 total = 0;
-    int count = 0;
-    QDirIterator it(folderPath, QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext() && count < fileLimit) {
-        it.next();
-        const qint64 sz = it.fileInfo().size();
-        // Saturate rather than overflow: file sizes are attacker-influenceable metadata
-        // (e.g. a crafted sparse file reporting a near-INT64_MAX logical size), and signed
-        // qint64 overflow is undefined behavior.
-        if (sz > 0) {
-            if (total > std::numeric_limits<qint64>::max() - sz) {
-                return std::numeric_limits<qint64>::max();
-            }
-            total += sz;
-        }
-        ++count;
-    }
-    return total;
+qint64 WindowsUserScanner::sumFolderFileSizes(const QString& folder_path,
+                                              int file_limit,
+                                              const std::function<bool()>& cancelled) {
+    return tallyFolder(folder_path, file_limit, cancelled).size_bytes;
 }
 
-qint64 WindowsUserScanner::estimateProfileSize(const QString& profilePath) {
-    // Public static, so profilePath arrives from another translation unit. An empty one
+qint64 WindowsUserScanner::estimateProfileSize(const QString& profile_path,
+                                               const std::function<bool()>& cancelled) {
+    // Public static, so profile_path arrives from another translation unit. An empty one
     // would build "/Documents", "/Desktop" and so on, which QDir resolves against the
     // current drive root -- the function would happily size an unrelated tree and report
     // it as a user's profile. 0 is already this function's answer for a profile with
     // nothing in it.
-    if (profilePath.isEmpty()) {
+    if (profile_path.isEmpty()) {
         return 0;
     }
 
@@ -323,14 +386,17 @@ qint64 WindowsUserScanner::estimateProfileSize(const QString& profilePath) {
         "Documents", "Desktop", "Pictures", "Videos", "Music", "Downloads"};
 
     for (const QString& folder : mainFolders) {
-        const QString folderPath = profilePath + "/" + folder;
-        if (!QDir(folderPath).exists()) {
+        const QString folder_path = profile_path + "/" + folder;
+        if (!QDir(folder_path).exists()) {
             continue;
         }
 
-        QDirIterator it(folderPath, QDir::Files, QDirIterator::Subdirectories);
+        QDirIterator it(folder_path, QDir::Files, QDirIterator::Subdirectories);
         int fileCount = 0;
         while (it.hasNext() && fileCount < kProfileSizeEstimateFileLimit) {
+            if (cancelled && cancelled()) {
+                return totalSize;  // The caller drops a stopped scan's numbers.
+            }
             it.next();
             const qint64 sz = it.fileInfo().size();
             // Saturate rather than overflow (see sumFolderFileSizes): signed qint64
@@ -348,12 +414,8 @@ qint64 WindowsUserScanner::estimateProfileSize(const QString& profilePath) {
     return totalSize;
 }
 
-void WindowsUserScanner::populateFolderSelections(UserProfile& profile) {
-    profile.folder_selections = getDefaultFolderSelections(profile.profile_path);
-}
-
 QVector<FolderSelection> WindowsUserScanner::getDefaultFolderSelections(
-    const QString& profilePath) {
+    const QString& profile_path, const std::function<bool()>& cancelled) {
     QVector<FolderSelection> selections;
 
     auto createSelection = [&](FolderType type,
@@ -371,20 +433,17 @@ QVector<FolderSelection> WindowsUserScanner::getDefaultFolderSelections(
         // Calculate size if folder exists
         sel.size_bytes = 0;
         sel.file_count = 0;
-        const QString fullPath = profilePath + "/" + relativePath;
-        if (QDir(fullPath).exists()) {
+        const QString full_path = profile_path + "/" + relativePath;
+        if (QDir(full_path).exists()) {
             // Size THIS folder directly. estimateProfileSize expects a profile
             // ROOT and scans its standard subfolders, so calling it on a single
             // folder (e.g. .../Documents) looked for .../Documents/Documents and
             // reported 0 for almost every selection.
-            sel.size_bytes = WindowsUserScanner::sumFolderFileSizes(fullPath,
-                                                                    kFolderSelectionFileLimit);
-            // Quick file count
-            QDirIterator it(fullPath, QDir::Files, QDirIterator::Subdirectories);
-            while (it.hasNext() && sel.file_count < kFolderSelectionFileLimit) {
-                it.next();
-                sel.file_count++;
-            }
+            // One walk gives both: the size and the count of the same first files. Two walks
+            // (one to size, one to count) read every file's entry twice.
+            const FolderTally tally = tallyFolder(full_path, kFolderSelectionFileLimit, cancelled);
+            sel.size_bytes = tally.size_bytes;
+            sel.file_count = tally.file_count;
         }
 
         selections.append(sel);

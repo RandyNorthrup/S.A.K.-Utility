@@ -20,7 +20,19 @@ constexpr std::array<int, 5> kDetailsRowHeights{28, 36, 40, 44, 48};
 constexpr std::array<int, 5> kListRowHeights{24, 32, 36, 40, 44};
 // GetGridViewItemWidth: kinds 1..12.
 constexpr std::array<int, 12> kGridItemWidths{
-    80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300};
+    80,
+    100,
+    120,
+    140,
+    160,
+    180,
+    200,
+    220,
+    240,
+    260,
+    280,
+    300,
+};
 // GetIconSize for Details/List/Columns: Compact and Small are
 // Constants.ShellIconSizes.Small (16), then 20, 24, and -- at ExtraLarge --
 // Constants.ShellIconSizes.LARGE, which upstream is 32, NOT ShellIconSizes
@@ -55,11 +67,13 @@ constexpr int kGridIconMediumMaxKind = 8;
 
 // Files LayoutCycler order (LayoutAction.cs): Details, List, Cards, Grid,
 // Columns, wrapping in both directions. Adaptive resolves as Grid.
-constexpr std::array<FileExplorerViewMode, 5> kLayoutRing{FileExplorerViewMode::Details,
-                                                          FileExplorerViewMode::List,
-                                                          FileExplorerViewMode::Cards,
-                                                          FileExplorerViewMode::Grid,
-                                                          FileExplorerViewMode::Columns};
+constexpr std::array<FileExplorerViewMode, 5> kLayoutRing{
+    FileExplorerViewMode::Details,
+    FileExplorerViewMode::List,
+    FileExplorerViewMode::Cards,
+    FileExplorerViewMode::Grid,
+    FileExplorerViewMode::Columns,
+};
 
 [[nodiscard]] FileExplorerViewMode effectiveMode(const FileExplorerViewMode mode) {
     return mode == FileExplorerViewMode::Adaptive ? FileExplorerViewMode::Grid : mode;
@@ -74,7 +88,7 @@ constexpr std::array<FileExplorerViewMode, 5> kLayoutRing{FileExplorerViewMode::
 
 }  // namespace
 
-int fileExplorerSizeKindMin(const FileExplorerViewMode) {
+int fileExplorerSizeKindMin(const FileExplorerViewMode /*unused*/) {
     return 1;
 }
 

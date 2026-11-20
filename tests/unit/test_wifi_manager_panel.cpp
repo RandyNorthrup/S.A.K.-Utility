@@ -4,22 +4,44 @@
 /// @file test_wifi_manager_panel.cpp
 /// @brief Unit tests for WifiManagerPanel::buildWindowsScript SSID injection safety
 
+#include "sak/button_label_layout.h"
+#include "sak/detachable_log_window.h"
+#include "sak/field_height_policy.h"
+#include "sak/panel_chrome.h"
+#include "sak/process_runner.h"
 #include "sak/style_constants.h"
+#include "sak/thread_custody.h"
 #include "sak/wifi_manager_panel.h"
+#include "sak/windows11_theme.h"
+
+#include "../support/junction_fixture.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QHeaderView>
+#include <QIcon>
+#include <QImage>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QStackedWidget>
 #include <QTableWidget>
+#include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QtTest/QtTest>
 
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
 #include <functional>
+#include <memory>
+#include <optional>
 
 using namespace sak;
 
@@ -67,6 +89,16 @@ QrButtonRow readQrButtonRow(QWidget* dialog, const QString& action) {
     return row;
 }
 
+/// The dialog's Location header option is a check box, as the formats beside it, and no slider
+/// switch is in the dialog: the Log switch is the only one (owner, 2026-11-19).
+bool locationHeaderIsACheckBox(const QDialog* dialog) {
+    bool box = false;
+    for (const QCheckBox* check : dialog->findChildren<QCheckBox*>()) {
+        box = box || check->text() == QStringLiteral("Location header");
+    }
+    return box && dialog->findChildren<sak::LogToggleSwitch*>().isEmpty();
+}
+
 /// Presses Generate QR Code and hands the dialog it opens to @p inspect, inside its own loop.
 void inspectQrDialog(const WifiManagerPanel& panel, const std::function<void(QDialog*)>& inspect) {
     bool seen = false;
@@ -86,6 +118,124 @@ void inspectQrDialog(const WifiManagerPanel& panel, const std::function<void(QDi
     QVERIFY(seen);
 }
 
+/// A channel sum this far between the button drawn with its icon and without it is the icon's ink.
+constexpr int kIconInkThreshold = 60;
+/// A pixel of an icon's own drawing at least half opaque is its ink.
+constexpr int kIconDrawingInkAlpha = 128;
+
+/// The tool button named @p name outside the saved-networks table (whose rows have eye buttons of
+/// their own).
+QToolButton* formToolButtonNamed(const QWidget& owner, const QString& name) {
+    for (auto* button : owner.findChildren<QToolButton*>()) {
+        bool in_table = false;
+        for (const QWidget* up = button->parentWidget(); up != nullptr; up = up->parentWidget()) {
+            in_table = in_table || qobject_cast<const QTableWidget*>(up) != nullptr;
+        }
+        if (!in_table && button->accessibleName() == name) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+/// @p widget drawn on its own, through the same style and button painter. Not the window's area at
+/// its place: for the previous and next buttons, at the right end of the search row inside the
+/// panel's scroll area, that area came back the same with and without the icon (the show-password
+/// button's did not), so it was not the button's drawing.
+QImage grabWidget(QWidget& widget) {
+    return widget.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+}
+
+/// Where @p with differs from @p without: the icon's ink, the frame and fill being the same.
+QRect differenceBounds(const QImage& with, const QImage& without) {
+    QRect bounds;
+    for (int y = 0; y < with.height(); ++y) {
+        for (int x = 0; x < with.width(); ++x) {
+            const QRgb shown = with.pixel(x, y);
+            const QRgb bare = without.pixel(x, y);
+            const int distance = std::abs(qRed(shown) - qRed(bare)) +
+                                 std::abs(qGreen(shown) - qGreen(bare)) +
+                                 std::abs(qBlue(shown) - qBlue(bare));
+            if (distance > kIconInkThreshold) {
+                bounds |= QRect(x, y, 1, 1);
+            }
+        }
+    }
+    return bounds;
+}
+
+/// The box of @p drawing's (an icon's own pixmap) ink pixels; null for none.
+QRect drawingInkBounds(const QImage& drawing) {
+    QRect bounds;
+    for (int y = 0; y < drawing.height(); ++y) {
+        for (int x = 0; x < drawing.width(); ++x) {
+            if (qAlpha(drawing.pixel(x, y)) >= kIconDrawingInkAlpha) {
+                bounds |= QRect(x, y, 1, 1);
+            }
+        }
+    }
+    return bounds;
+}
+
+/// What is wrong with an icon-only button on a field's row: it is exactly the kUiFieldHeight
+/// square, has a tooltip and an accessible name, and draws its icon whole (its ink no smaller than
+/// its drawing's, give or take the faint edge) and centred within 1 px both ways, measured against
+/// where the icon's own drawing has ink. The ink is what changes when the icon is taken away, so
+/// the toned fill's gradient and the border are not counted.
+QStringList fieldRowIconButtonProblems(QToolButton& button) {
+    QStringList wrong;
+    const QString name = button.accessibleName();
+    if (button.size() != QSize(ui::kUiFieldHeight, ui::kUiFieldHeight)) {
+        wrong << QStringLiteral("%1 is %2 x %3 px, not %4 square")
+                     .arg(name)
+                     .arg(button.width())
+                     .arg(button.height())
+                     .arg(ui::kUiFieldHeight);
+    }
+    if (name.trimmed().isEmpty() || button.toolTip().trimmed().isEmpty()) {
+        wrong << QStringLiteral("a field-row icon button has no accessible name or tooltip");
+    }
+    button.clearFocus();
+    const qreal dpr = button.devicePixelRatio();
+    const QIcon icon = button.icon();
+    const QImage with = grabWidget(button);
+    button.setIcon(QIcon());
+    const QImage without = grabWidget(button);
+    button.setIcon(icon);
+    const QRect drawn = differenceBounds(with, without);
+    const QImage drawing =
+        icon.pixmap(button.iconSize(), dpr).toImage().convertToFormat(QImage::Format_ARGB32);
+    const QRect glyph = drawingInkBounds(drawing);
+    if (drawn.isNull() || glyph.isNull()) {
+        return wrong << QStringLiteral("%1 draws no icon").arg(name);
+    }
+    const auto centre = [](int first, int last) {
+        return (first + last + 1) / 2.0;
+    };
+    const double off_x =
+        centre(drawn.left(), drawn.right()) -
+        (((with.width() - drawing.width()) / 2.0) + centre(glyph.left(), glyph.right()));
+    const double off_y =
+        centre(drawn.top(), drawn.bottom()) -
+        (((with.height() - drawing.height()) / 2.0) + centre(glyph.top(), glyph.bottom()));
+    if (std::abs(off_x) > dpr || std::abs(off_y) > dpr) {
+        wrong << QStringLiteral("%1: icon %2, %3 px off centre")
+                     .arg(name)
+                     .arg(off_x / dpr)
+                     .arg(off_y / dpr);
+    }
+    const int edge = static_cast<int>(std::ceil(dpr));
+    if (drawn.width() < glyph.width() - edge || drawn.height() < glyph.height() - edge) {
+        wrong << QStringLiteral("%1: icon ink %2 x %3, its drawing's %4 x %5: clipped or shrunk")
+                     .arg(name)
+                     .arg(drawn.width())
+                     .arg(drawn.height())
+                     .arg(glyph.width())
+                     .arg(glyph.height());
+    }
+    return wrong;
+}
+
 }  // namespace
 
 class WifiManagerPanelTests : public QObject {
@@ -100,15 +250,79 @@ private Q_SLOTS:
     void controlCharSsidIsRejected();
     void envVarSsidNotExpandedInConnect();
     void jsonWriteFailsClosedOnShortWrite();
+    void networkTableIsNeverWrittenThroughAJunction();
     void installRefusesIncompleteRows();
     void deleteSelectedNeedsASelectedRow();
     void thePasswordRowLinesUpWithTheOthers();
     void anEmptyTableSaysHowToFillIt();
     void qrDialogsPutCancelLastWithOnePrimaryButton();
+    void teardownLeavesAStuckProfileInstallToCustody();
+    void theActionsAreInTheFooterRow();
+    void fieldRowIconButtonsAreFieldHeightSquares();
 };
 
+// Owner (2026-11-21, lane L14b's icon-button report): an icon-only button on a single-line field's
+// row is the kUiFieldHeight square, with a tooltip and an accessible name. The previous and next
+// match buttons beside the search field and the show-password button beside the password field
+// took the field's height but kept the theme's padding, 49 x 32. With the application's button
+// and field policies under the real theme in both themes (and again at scale 1.5 as
+// test_wifi_manager_panel_icons_scaled): each is exactly 32 x 32, named, its icon whole and
+// centred (fieldRowIconButtonProblems).
+void WifiManagerPanelTests::fieldRowIconButtonsAreFieldHeightSquares() {
+    // As initializeAppTheme installs them for the application, without its saved preference.
+    static bool installed = false;
+    if (!installed) {
+        ui::installButtonLabelLayout(*qApp);
+        ui::installFieldHeightPolicy(*qApp);
+        installed = true;
+    }
+    const auto restore =
+        qScopeGuard([] { ui::applyWindows11Theme(*qApp, ui::AppThemeMode::Light); });
+    for (const auto mode : {ui::AppThemeMode::Light, ui::AppThemeMode::Dark}) {
+        ui::applyWindows11Theme(*qApp, mode);
+        const QString which = mode == ui::AppThemeMode::Dark ? QStringLiteral("dark theme: ")
+                                                             : QStringLiteral("light theme: ");
+        WifiManagerPanel panel;
+        panel.resize(1280, 800);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        QStringList wrong;
+        for (const QString& name : {QStringLiteral("Previous search match"),
+                                    QStringLiteral("Next search match"),
+                                    QStringLiteral("Toggle password visibility")}) {
+            QToolButton* button = formToolButtonNamed(panel, name);
+            QVERIFY2(button != nullptr && button->isVisible(), qPrintable(which + name));
+            wrong << fieldRowIconButtonProblems(*button);
+        }
+        QVERIFY2(wrong.isEmpty(), qPrintable(which + wrong.join(QStringLiteral("; "))));
+    }
+}
+
+// Generate QR Code, the two scripts and Scan Known Networks sat in a row of their own at the
+// panel's foot, over the Network Management page's Log footer row: a second footer row (owner,
+// 2026-11-19). They are in that row, the tools first and Generate QR Code its primary.
+void WifiManagerPanelTests::theActionsAreInTheFooterRow() {
+    WifiManagerPanel panel;
+    const PanelChrome* chrome = PanelChrome::find(&panel);
+    QVERIFY(chrome != nullptr);
+    QVERIFY(chrome->footerActions() != nullptr);
+    const auto expect = [&panel, chrome](const QString& name, FooterRole role) {
+        const QPushButton* button = buttonNamed(panel, name);
+        QVERIFY2(button != nullptr, qPrintable(name));
+        const QVariant placed = button->property(sak::kFooterRoleProperty);
+        QVERIFY2(placed.isValid(), qPrintable(name + QStringLiteral(" is not in the footer")));
+        QCOMPARE(placed.toInt(), static_cast<int>(role));
+        QVERIFY2(chrome->footerActions()->isAncestorOf(button), qPrintable(name));
+    };
+    expect(QStringLiteral("Generate Windows Script"), FooterRole::Action);
+    expect(QStringLiteral("Generate macOS Profile"), FooterRole::Action);
+    expect(QStringLiteral("Scan Known Networks"), FooterRole::Action);
+    expect(QStringLiteral("Generate QR Code"), FooterRole::Primary);
+}
+
 // Review 3 (X10): the QR dialogs put Cancel before Next, Generate and Batch Generate, where every
-// other dialog puts it last, and Browse was a second primary button beside Generate.
+// other dialog puts it last, and Browse was a second primary button beside Generate. Owner
+// (2026-11-19): plain "Back" and "Next", no "<" or ">", and Location header a check box.
 void WifiManagerPanelTests::qrDialogsPutCancelLastWithOnePrimaryButton() {
     WifiManagerPanel panel;
     QLineEdit* ssid = nullptr;
@@ -122,16 +336,19 @@ void WifiManagerPanelTests::qrDialogsPutCancelLastWithOnePrimaryButton() {
 
     QrButtonRow format_page;
     QrButtonRow output_page;
+    bool single_header_box = false;
     inspectQrDialog(panel, [&](QDialog* dialog) {
         auto* pages = dialog->findChild<QStackedWidget*>();
         QVERIFY(pages != nullptr);
-        format_page = readQrButtonRow(dialog, QStringLiteral("Next >"));
+        single_header_box = locationHeaderIsACheckBox(dialog);
+        format_page = readQrButtonRow(dialog, QStringLiteral("Next"));
         pages->setCurrentIndex(1);
         dialog->layout()->activate();
         output_page = readQrButtonRow(dialog, QStringLiteral("Generate"));
     });
     QVERIFY(format_page.cancel_last);
-    QCOMPARE(format_page.primary, QStringList{QStringLiteral("Next >")});
+    QVERIFY(single_header_box);
+    QCOMPARE(format_page.primary, QStringList{QStringLiteral("Next")});
     QVERIFY(output_page.cancel_last);
     QCOMPARE(output_page.primary, QStringList{QStringLiteral("Generate")});
     QCOMPARE(output_page.browse_style, QString(sak::ui::kSecondaryButtonStyle));
@@ -155,9 +372,12 @@ void WifiManagerPanelTests::qrDialogsPutCancelLastWithOnePrimaryButton() {
         table->item(row, 0)->setCheckState(Qt::Checked);
     }
     QrButtonRow batch;
+    bool batch_header_box = false;
     inspectQrDialog(panel, [&](QDialog* dialog) {
+        batch_header_box = locationHeaderIsACheckBox(dialog);
         batch = readQrButtonRow(dialog, QStringLiteral("Batch Generate"));
     });
+    QVERIFY(batch_header_box);
     QVERIFY(batch.cancel_last);
     QCOMPARE(batch.browse_style, QString(sak::ui::kSecondaryButtonStyle));
     // Batch Generate starts disabled, until a folder is chosen; it is still the one primary.
@@ -352,6 +572,84 @@ void WifiManagerPanelTests::savedNetworksShowNoRowNumbers() {
     }
     QVERIFY(table != nullptr);
     QVERIFY(table->verticalHeader()->isHidden());
+}
+
+// The panel's destructor waited on the GUI thread for an "add to Windows profiles" install that
+// was still in a netsh call. A call that does not return now leaves teardown at once: the task
+// stops before its next profile and stays, with the flag it reads, in custody until it returns.
+void WifiManagerPanelTests::teardownLeavesAStuckProfileInstallToCustody() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kEnterTimeoutMs = 60'000;
+    constexpr int kReapTimeoutMs = 60'000;
+    struct Facts {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> may_return{false};
+        std::atomic<bool> returned{false};
+        std::atomic<int> adds{0};
+    };
+    const auto facts = std::make_shared<Facts>();
+    // netsh wlan add profile that does not return until the test lets it.
+    const sak::ScopedProcessFaultInjector stuck_netsh(
+        [facts](const QString&, const QStringList& args) -> std::optional<sak::ProcessResult> {
+            if (!args.contains(QStringLiteral("wlan")) || !args.contains(QStringLiteral("add"))) {
+                return std::nullopt;
+            }
+            facts->adds.fetch_add(1);
+            facts->entered.store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!facts->may_return.load() && safety.elapsed() < kSafetyMs) {
+                QThread::msleep(5);
+            }
+            facts->returned.store(true);
+            return sak::ProcessResult{};
+        });
+    auto panel = std::make_unique<WifiManagerPanel>();
+    WifiManagerPanel::WifiConfig first;
+    first.ssid = QStringLiteral("L2-Lab-A");
+    first.password = QStringLiteral("not-a-real-key");
+    first.security = QStringLiteral("WPA/WPA2/WPA3");
+    WifiManagerPanel::WifiConfig second = first;
+    second.ssid = QStringLiteral("L2-Lab-B");
+    panel->startAddToWindowsProfiles({first, second});
+    QTRY_VERIFY_WITH_TIMEOUT(facts->entered.load(), kEnterTimeoutMs);
+
+    const int custody_before = sak::ThreadCustody::retainedCount();
+    panel.reset();
+    QVERIFY2(!facts->returned.load(), "teardown waited for the netsh call in flight");
+    QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before + 1);
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(sak::ThreadCustody::retainedCount(), custody_before, kReapTimeoutMs);
+    // The cancel set at teardown stopped the install before the second profile.
+    QCOMPARE(facts->adds.load(), 1);
+}
+
+// F-L4-3 (RELEASE_READINESS item 14): Save Table and Save Checked into a folder planted as a
+// junction land nothing where it points (the table, with its passwords, was written with
+// QSaveFile, which followed the junction).
+void WifiManagerPanelTests::networkTableIsNeverWrittenThroughAJunction() {
+    WifiManagerPanel panel;
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString canary = temp.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("the canary must survive");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString link = temp.filePath(QStringLiteral("tables"));
+    QVERIFY(sak::test::createJunction(link, canary));
+
+    QVERIFY(!panel.writeNetworksJson(link + QStringLiteral("/networks.json"), {}));
+    QVERIFY(sak::test::canaryIntact(canary, canary_name, canary_bytes));
+    QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System),
+             QStringList{canary_name});
+
+    // An ordinary folder still gets the table.
+    const QString plain = temp.filePath(QStringLiteral("networks.json"));
+    QVERIFY(panel.writeNetworksJson(plain, {}));
+    QFile written(plain);
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    QVERIFY(QJsonDocument::fromJson(written.readAll()).isArray());
 }
 
 QTEST_MAIN(WifiManagerPanelTests)

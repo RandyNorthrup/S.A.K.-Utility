@@ -85,7 +85,7 @@ public:
     [[nodiscard]] static bool wmiQueryIsReportableFailure(bool timedOut,
                                                           bool cancelled,
                                                           int exitCode,
-                                                          bool jsonParseFailed);
+                                                          bool json_parse_failed);
 
     /// @brief Convert a parsed WMI JSON document into per-instance property maps.
     /// @param doc A JSON array (multiple instances) or object (single instance).
@@ -132,7 +132,7 @@ private:
     ///        (timeout, non-zero exit, or malformed JSON) -- distinct from a
     ///        legitimately empty result. Reset at the start of every scan entry;
     ///        only touched from the scan thread.
-    bool m_wmiQueryFailed{false};
+    bool m_wmi_query_failed{false};
 
     /// @brief Emit the terminal signals for a scan: an errorOccurred (only when a
     ///        WMI query failed) followed by scanComplete with whatever was read.

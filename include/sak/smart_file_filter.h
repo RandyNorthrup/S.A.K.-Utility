@@ -46,7 +46,7 @@ public:
      * @param size File size in bytes
      * @return true if file is too large
      */
-    bool exceedsSizeLimit(qint64 size) const;
+    [[nodiscard]] bool exceedsSizeLimit(qint64 size) const;
 
     /**
      * @brief Get human-readable reason for exclusion
@@ -58,7 +58,7 @@ public:
     /**
      * @brief Get the filter rules
      */
-    const SmartFilter& getRules() const { return m_rules; }
+    [[nodiscard]] const SmartFilter& getRules() const { return m_rules; }
 
     /**
      * @brief Update filter rules
@@ -82,7 +82,7 @@ public:
      * active pattern set, so callers should surface these to the user rather
      * than silently letting the intended-to-exclude files through.
      */
-    const QStringList& invalidPatterns() const { return m_invalidPatterns; }
+    [[nodiscard]] const QStringList& invalidPatterns() const { return m_invalidPatterns; }
 
     /**
      * @brief Whether any configured exclude pattern was rejected.
@@ -93,7 +93,7 @@ public:
      * pattern honored) should check this and fail closed -- refusing to proceed
      * rather than backing up files an invalid rule was meant to exclude.
      */
-    bool hasInvalidPatterns() const { return !m_invalidPatterns.isEmpty(); }
+    [[nodiscard]] bool hasInvalidPatterns() const { return !m_invalidPatterns.isEmpty(); }
 
 private:
     void compileRegexPatterns();
@@ -101,10 +101,10 @@ private:
     bool isInExcludedFolder(const QString& relativePath) const;
 
     SmartFilter m_rules;
-    QVector<QRegularExpression> m_compiledPatterns;
+    QVector<QRegularExpression> m_compiled_patterns;
     QStringList m_invalidPatterns;
-    QSet<QString> m_dangerousFilesSet;
-    QSet<QString> m_excludeFoldersSet;
+    QSet<QString> m_dangerous_files_set;
+    QSet<QString> m_exclude_folders_set;
 };
 
 }  // namespace sak

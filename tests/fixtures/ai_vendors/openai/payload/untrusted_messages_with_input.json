@@ -1,0 +1,1 @@
+{"input":[{"content":[{"text":"first","type":"input_text"}],"role":"user"},{"content":[{"text":"second","type":"input_text"}],"role":"user"},{"content":[{"text":"Why is the PC slow? \"quoted\" and \\ backslash, cafe.","type":"input_text"}],"role":"user"}],"instructions":"You are the S.A.K. Utility assistant.\nBe brief.","model":"gpt-5.6-sol"}

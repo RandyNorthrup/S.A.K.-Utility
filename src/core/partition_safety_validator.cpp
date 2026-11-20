@@ -127,6 +127,7 @@ bool isDestructiveDiskOperation(PartitionOperationType type) {
         static_cast<int>(PartitionOperationType::MigrateOs),
         static_cast<int>(PartitionOperationType::WipeDisk),
         static_cast<int>(PartitionOperationType::ConvertDynamicDiskToBasic),
+        static_cast<int>(PartitionOperationType::SanitizeDisk),
     };
     return kTypes.contains(static_cast<int>(type));
 }
@@ -2569,6 +2570,86 @@ static void validateDiskCloneImageBlockers(const PartitionDiskInfo& disk,
                  QStringLiteral("Create Image destination cannot be on the source disk"));
 }
 
+namespace {
+
+// The volumes on @p disk the scan found mounted at a drive letter (Apply's script also reads the
+// folder paths Windows mounts them at).
+QStringList mountedPaths(const PartitionDiskInfo& disk) {
+    QStringList paths;
+    for (const PartitionInfoEx& partition : disk.partitions) {
+        if (partition.volume && partition.volume->hasDriveLetter()) {
+            paths.append(partition.volume->drive_letter.left(1).toUpper() + QStringLiteral(":"));
+        }
+    }
+    return paths;
+}
+
+// Why @p method cannot be asked of @p disk: the scan could not ask the drive what it offers, the
+// drive did not answer, Windows' request cannot send the method, or the drive does not offer it.
+QString sanitizeMethodRefusal(const PartitionDiskInfo& disk, const QString& method) {
+    const uint32_t number = disk.disk_number.value();
+    if (disk.nvme_sanitize_pending) {
+        return QStringLiteral(
+                   "The disk scan ran without administrator rights, so it did not ask "
+                   "Disk %1 which sanitize methods it offers: scan the disks again as "
+                   "administrator")
+            .arg(number);
+    }
+    if (!disk.nvme_sanitize_error.isEmpty()) {
+        return QStringLiteral("Disk %1 did not say which sanitize methods it offers: %2")
+            .arg(number)
+            .arg(disk.nvme_sanitize_error);
+    }
+    if (method != QStringLiteral("block-erase") && method != QStringLiteral("crypto-erase")) {
+        return QStringLiteral(
+            "Sanitize needs Block Erase or Crypto Erase; Windows' request has no other method");
+    }
+    if (disk.nvme_sanitize_methods.contains(method)) {
+        return {};
+    }
+    QStringList offered;
+    for (const QString& name : disk.nvme_sanitize_methods) {
+        offered.append(nvmeSanitizeMethodText(name));
+    }
+    return QStringLiteral("Disk %1 does not offer %2 (it offers: %3)")
+        .arg(number)
+        .arg(nvmeSanitizeMethodText(method))
+        .arg(offered.isEmpty() ? QStringLiteral("none") : offered.join(QStringLiteral(", ")));
+}
+
+}  // namespace
+
+QStringList PartitionSafetyValidator::sanitizeRefusals(const PartitionDiskInfo& disk,
+                                                       const PartitionOperation& operation) {
+    const uint32_t number = disk.disk_number.value();
+    const QString method =
+        operation.payload.value(QStringLiteral("sanitize_method")).toString().trimmed();
+    QStringList refusals;
+    if (disk.bus_type.compare(QStringLiteral("NVMe"), Qt::CaseInsensitive) != 0) {
+        refusals.append(
+            QStringLiteral("Disk %1 is not an NVMe drive (Windows says %2): Sanitize "
+                           "is an NVMe command")
+                .arg(number)
+                .arg(disk.bus_type.isEmpty() ? QStringLiteral("no bus type") : disk.bus_type));
+        return refusals;
+    }
+    const QStringList mounted = mountedPaths(disk);
+    if (!mounted.isEmpty()) {
+        refusals.append(QStringLiteral("Disk %1 has mounted volumes (%2): remove their drive "
+                                       "letters and folder paths before it is sanitized")
+                            .arg(number)
+                            .arg(mounted.join(QStringLiteral(", "))));
+    }
+    const QString method_refusal = sanitizeMethodRefusal(disk, method);
+    if (!method_refusal.isEmpty()) {
+        refusals.append(method_refusal);
+    }
+    if (!operation.payload.value(QStringLiteral("sanitize_confirmed")).toBool()) {
+        refusals.append(QStringLiteral("Sanitize needs its typed confirmation"));
+    }
+    return refusals;
+}
+
 static void validateDiskRecoveryBlockers(const PartitionDiskInfo& disk,
                                          const PartitionOperation& operation,
                                          PartitionValidationResult* result) {
@@ -2604,6 +2685,17 @@ void PartitionSafetyValidator::validateDiskOperation(const PartitionInventory& i
                                                      const PartitionDiskInfo& disk,
                                                      const PartitionOperation& operation,
                                                      PartitionValidationResult* result) {
+    if (operation.type == PartitionOperationType::SanitizeDisk) {
+        for (const QString& refusal : sanitizeRefusals(disk, operation)) {
+            result->blockers.append(refusal);
+        }
+        // What the review says of it, beside the other warnings.
+        result->warnings.append(
+            QStringLiteral("Sanitize Disk %1: the drive erases all of its data at the firmware "
+                           "level, and once it has started it cannot be cancelled, even by turning "
+                           "the PC off")
+                .arg(disk.disk_number.value()));
+    }
     validatePayloadRawWriteTarget(inventory, disk, operation, result);
     validateDiskStateBlockers(disk, operation, result);
     validateDynamicToBasicBlockers(disk, operation, result);

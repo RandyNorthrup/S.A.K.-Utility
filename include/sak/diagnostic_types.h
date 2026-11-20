@@ -183,7 +183,7 @@ enum class SmartHealthStatus {
     Healthy,
     Warning,
     Critical,
-    Unknown
+    Unknown,
 };
 
 /// @brief Per-drive SMART report
@@ -427,7 +427,7 @@ struct ThermalReading {
 enum class DiagnosticStatus {
     AllPassed,
     Warnings,
-    CriticalIssues
+    CriticalIssues,
 };
 
 /// @brief Aggregated data for report generation

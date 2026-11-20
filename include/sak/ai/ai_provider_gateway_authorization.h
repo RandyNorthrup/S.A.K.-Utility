@@ -20,8 +20,9 @@ namespace sak::ai {
 ///
 /// The gate, by design:
 ///  - requires_confirmation (browser/desktop input, clipboard writes, extension changes, or an
-///    unclassified tool): a HARD human confirm in EVERY non-chat mode, including Unattended; a
-///    missing confirm callback fails closed.
+///    unclassified tool): REFUSED in Unattended with no prompt (unattendedWin32Refusal, owner
+///    ruling 2026-11-19); a HARD human confirm in Assisted; a missing confirm callback fails
+///    closed.
 ///  - Assisted + not read_only: a human confirm (carrying the plan's high_risk flag); missing
 ///    callback fails closed.
 ///  - Unattended + high_risk: an offered restore point; a missing restore-point callback fails

@@ -38,41 +38,53 @@ constexpr qint64 kMaxWaitMs = 7'200'000;  // 2 hours
 // -- result + schema helpers (module-local, mirroring win32_mcp_tools) -------
 
 ToolResult jsonResult(const QJsonObject& object) {
-    return {.text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
-            .is_error = false,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
+        .is_error = false,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 ToolResult errorResult(const QString& message) {
-    return {.text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
-                        .toJson(QJsonDocument::Compact),
-            .is_error = true,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
+                    .toJson(QJsonDocument::Compact),
+        .is_error = true,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 QJsonObject stringProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject intProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("integer")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject toolSchema(const QJsonObject& properties, const QJsonArray& required) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"), required},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {QStringLiteral("required"), required},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject toolEntry(const QString& name, const QString& description, const QJsonObject& schema) {
-    return QJsonObject{{QStringLiteral("name"), name},
-                       {QStringLiteral("description"), description},
-                       {QStringLiteral("inputSchema"), schema}};
+    return QJsonObject{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("description"), description},
+        {QStringLiteral("inputSchema"), schema},
+    };
 }
 
 // -- fingerprints ------------------------------------------------------------
@@ -98,12 +110,14 @@ QString captureFingerprint(const QString& title, WindowBaseline& out) {
         return err;
     }
     CaptureBits bits;
-    const CaptureRequest req{.hwnd = wr.hwnd,
-                             .left = wr.left,
-                             .top = wr.top,
-                             .right = wr.right,
-                             .bottom = wr.bottom,
-                             .max_edge = kFpMaxEdge};
+    const CaptureRequest req{
+        .hwnd = wr.hwnd,
+        .left = wr.left,
+        .top = wr.top,
+        .right = wr.right,
+        .bottom = wr.bottom,
+        .max_edge = kFpMaxEdge,
+    };
     if (!captureBgra(req, bits, err)) {
         return err;
     }
@@ -184,12 +198,14 @@ ToolResult toolGetPixelColor(const QJsonObject& args) {
     const int r = GetRValue(color);
     const int g = GetGValue(color);
     const int b = GetBValue(color);
-    return jsonResult(QJsonObject{{QStringLiteral("x"), x},
-                                  {QStringLiteral("y"), y},
-                                  {QStringLiteral("r"), r},
-                                  {QStringLiteral("g"), g},
-                                  {QStringLiteral("b"), b},
-                                  {QStringLiteral("hex"), hexColor(r, g, b)}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("x"), x},
+        {QStringLiteral("y"), y},
+        {QStringLiteral("r"), r},
+        {QStringLiteral("g"), g},
+        {QStringLiteral("b"), b},
+        {QStringLiteral("hex"), hexColor(r, g, b)},
+    });
 }
 
 ToolResult toolGetWindowSnapshot(const QJsonObject& args) {
@@ -203,10 +219,12 @@ ToolResult toolGetWindowSnapshot(const QJsonObject& args) {
         return errorResult(err);
     }
     g_baselines.insert(title.toLower(), base);
-    return jsonResult(QJsonObject{{QStringLiteral("window"), title},
-                                  {QStringLiteral("width"), base.width},
-                                  {QStringLiteral("height"), base.height},
-                                  {QStringLiteral("baseline_stored"), true}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("window"), title},
+        {QStringLiteral("width"), base.width},
+        {QStringLiteral("height"), base.height},
+        {QStringLiteral("baseline_stored"), true},
+    });
 }
 
 ToolResult toolCompareScreenshots(const QJsonObject& args) {
@@ -232,11 +250,14 @@ ToolResult toolCompareScreenshots(const QJsonObject& args) {
     const bool window_replaced = current.hwnd != baseline.hwnd;
     const bool size_changed = current.width != baseline.width || current.height != baseline.height;
     const double ratio = fingerprintDiff(baseline.fp, current.fp);
-    QJsonObject out{{QStringLiteral("window"), title},
-                    {QStringLiteral("changed"),
-                     window_replaced || size_changed ||
-                         fingerprintChanged(baseline.fp, current.fp)},
-                    {QStringLiteral("diff_ratio"), ratio}};
+    QJsonObject out{
+        {QStringLiteral("window"), title},
+        {
+            QStringLiteral("changed"),
+            window_replaced || size_changed || fingerprintChanged(baseline.fp, current.fp),
+        },
+        {QStringLiteral("diff_ratio"), ratio},
+    };
     if (window_replaced) {
         out.insert(QStringLiteral("window_replaced"), true);
     }
@@ -270,11 +291,13 @@ ToolResult toolWaitForWindow(const QJsonObject& args) {
         if (!enum_ok) {
             return errorResult(QStringLiteral("Could not enumerate windows."));
         }
-        const qint64 waited = static_cast<qint64>(GetTickCount64() - start);
+        const auto waited = static_cast<qint64>(GetTickCount64() - start);
         if (exists == want_present || waited >= timeout_ms) {
-            return jsonResult(QJsonObject{{QStringLiteral("satisfied"), exists == want_present},
-                                          {QStringLiteral("present"), exists},
-                                          {QStringLiteral("waited_ms"), waited}});
+            return jsonResult(QJsonObject{
+                {QStringLiteral("satisfied"), exists == want_present},
+                {QStringLiteral("present"), exists},
+                {QStringLiteral("waited_ms"), waited},
+            });
         }
         Sleep(static_cast<DWORD>(poll_ms));
     }
@@ -303,11 +326,13 @@ ToolResult toolWaitForIdle(const QJsonObject& args) {
             previous = fp;
             stable_since = now;  // the view moved; restart the stability window
         }
-        const qint64 stable = static_cast<qint64>(now - stable_since);
-        const qint64 waited = static_cast<qint64>(now - start);
+        const auto stable = static_cast<qint64>(now - stable_since);
+        const auto waited = static_cast<qint64>(now - start);
         if (stable >= idle_ms || waited >= timeout_ms) {
-            return jsonResult(QJsonObject{{QStringLiteral("idle"), stable >= idle_ms},
-                                          {QStringLiteral("waited_ms"), waited}});
+            return jsonResult(QJsonObject{
+                {QStringLiteral("idle"), stable >= idle_ms},
+                {QStringLiteral("waited_ms"), waited},
+            });
         }
         Sleep(static_cast<DWORD>(poll_ms));
     }
@@ -316,19 +341,27 @@ ToolResult toolWaitForIdle(const QJsonObject& args) {
 // -- catalog + dispatch ------------------------------------------------------
 
 QJsonObject windowTitleSchema() {
-    return toolSchema(QJsonObject{{QStringLiteral("window_title"),
-                                   stringProperty(QStringLiteral("Title substring to match."))}},
-                      QJsonArray{QStringLiteral("window_title")});
+    return toolSchema(
+        QJsonObject{
+            {
+                QStringLiteral("window_title"),
+                stringProperty(QStringLiteral("Title substring to match.")),
+            },
+        },
+        QJsonArray{QStringLiteral("window_title")});
 }
 
 void appendPixelTools(QJsonArray& tools) {
-    tools.append(toolEntry(
-        QStringLiteral("get_pixel_color"),
-        QStringLiteral("Read the RGB color of one pixel at virtual-screen (x, y). Returns "
-                       "r/g/b and a #rrggbb hex string."),
-        toolSchema(QJsonObject{{QStringLiteral("x"), intProperty(QStringLiteral("Screen X."))},
-                               {QStringLiteral("y"), intProperty(QStringLiteral("Screen Y."))}},
-                   QJsonArray{QStringLiteral("x"), QStringLiteral("y")})));
+    tools.append(toolEntry(QStringLiteral("get_pixel_color"),
+                           QStringLiteral(
+                               "Read the RGB color of one pixel at virtual-screen (x, y). Returns "
+                               "r/g/b and a #rrggbb hex string."),
+                           toolSchema(
+                               QJsonObject{
+                                   {QStringLiteral("x"), intProperty(QStringLiteral("Screen X."))},
+                                   {QStringLiteral("y"), intProperty(QStringLiteral("Screen Y."))},
+                               },
+                               QJsonArray{QStringLiteral("x"), QStringLiteral("y")})));
     tools.append(toolEntry(
         QStringLiteral("get_window_snapshot"),
         QStringLiteral("Record a lightweight visual fingerprint of a window as the baseline for "
@@ -349,35 +382,57 @@ void appendWaitTools(QJsonArray& tools) {
         QStringLiteral("Poll until a visible window matching the title appears (default) or is "
                        "gone (state=absent), or the timeout elapses. Returns satisfied + present "
                        "+ waited_ms."),
-        toolSchema(QJsonObject{{QStringLiteral("window_title"),
-                                stringProperty(QStringLiteral("Title substring to match."))},
-                               {QStringLiteral("state"),
-                                stringProperty(QStringLiteral("'present' (default) or 'absent'."))},
-                               {QStringLiteral("timeout_ms"),
-                                intProperty(QStringLiteral(
-                                    "Max wait in ms (default 10000; up to 7200000 = 2h)."))},
-                               {QStringLiteral("poll_ms"),
-                                intProperty(QStringLiteral(
-                                    "Poll interval in ms (default 300, min 100, max 5000)."))}},
-                   QJsonArray{QStringLiteral("window_title")})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring to match.")),
+                },
+                {
+                    QStringLiteral("state"),
+                    stringProperty(QStringLiteral("'present' (default) or 'absent'.")),
+                },
+                {
+                    QStringLiteral("timeout_ms"),
+                    intProperty(
+                        QStringLiteral("Max wait in ms (default 10000; up to 7200000 = 2h).")),
+                },
+                {
+                    QStringLiteral("poll_ms"),
+                    intProperty(
+                        QStringLiteral("Poll interval in ms (default 300, min 100, max 5000).")),
+                },
+            },
+            QJsonArray{QStringLiteral("window_title")})));
     tools.append(toolEntry(
         QStringLiteral("wait_for_idle"),
         QStringLiteral("Poll a window's visual fingerprint until it stops changing for idle_ms "
                        "(the UI has settled) or the timeout elapses. Returns idle + waited_ms. For "
                        "a long operation (a scan) raise timeout_ms and idle_ms so a brief pause is "
                        "not mistaken for the end."),
-        toolSchema(QJsonObject{{QStringLiteral("window_title"),
-                                stringProperty(QStringLiteral("Title substring to match."))},
-                               {QStringLiteral("idle_ms"),
-                                intProperty(QStringLiteral(
-                                    "Quiet time required (default 600, min 150, max 30000)."))},
-                               {QStringLiteral("timeout_ms"),
-                                intProperty(QStringLiteral(
-                                    "Max wait in ms (default 10000; up to 7200000 = 2h)."))},
-                               {QStringLiteral("poll_ms"),
-                                intProperty(QStringLiteral(
-                                    "Poll interval in ms (default 200, min 100, max 2000)."))}},
-                   QJsonArray{QStringLiteral("window_title")})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring to match.")),
+                },
+                {
+                    QStringLiteral("idle_ms"),
+                    intProperty(
+                        QStringLiteral("Quiet time required (default 600, min 150, max 30000).")),
+                },
+                {
+                    QStringLiteral("timeout_ms"),
+                    intProperty(
+                        QStringLiteral("Max wait in ms (default 10000; up to 7200000 = 2h).")),
+                },
+                {
+                    QStringLiteral("poll_ms"),
+                    intProperty(
+                        QStringLiteral("Poll interval in ms (default 200, min 100, max 2000).")),
+                },
+            },
+            QJsonArray{QStringLiteral("window_title")})));
 }
 
 struct WatchHandler {

@@ -79,16 +79,16 @@
     {
       "id": "session-child-reparse-needs-parent-mismatch-too",
       "file": "src/ai/ai_store_file_loader.cpp",
-      "find": "    if (handleIsReparsePoint(child.get()) ||\n        !fileParentMatchesDirectory(child.get(), request.parent_handle)) {",
-      "replace": "    if (handleIsReparsePoint(child.get()) &&\n        !fileParentMatchesDirectory(child.get(), request.parent_handle)) {",
+      "find": "    if (handleIsLink(child.get()) ||\n        !fileParentMatchesDirectory(child.get(), request.parent_handle)) {",
+      "replace": "    if (handleIsLink(child.get()) &&\n        !fileParentMatchesDirectory(child.get(), request.parent_handle)) {",
       "expect": "killed",
       "why": "openSession_refusesSessionDirectoryJunction points a session-name junction at a sibling directory whose realized parent still matches, isolating the direct reparse check."
     },
     {
       "id": "manifest-file-parent-mismatch-needs-reparse-too",
       "file": "src/ai/ai_store_file_loader.cpp",
-      "find": "    if (handleIsReparsePoint(file.get()) ||\n        !fileParentMatchesDirectory(file.get(), directory_handle)) {",
-      "replace": "    if (handleIsReparsePoint(file.get()) &&\n        !fileParentMatchesDirectory(file.get(), directory_handle)) {",
+      "find": "    if (handleIsLink(file.get()) || !fileParentMatchesDirectory(file.get(), directory_handle)) {",
+      "replace": "    if (handleIsLink(file.get()) && !fileParentMatchesDirectory(file.get(), directory_handle)) {",
       "expect": "killed",
       "why": "openSession_refusesManifestParentSwap replaces the pinned session name with a junction immediately before file open; the opened manifest is regular but its parent identity differs."
     },
@@ -110,27 +110,27 @@
     },
     {
       "id": "artifact-directory-pin-allows-rename",
-      "file": "src/ai/ai_store_file_loader.cpp",
-      "find": "    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE |\n                        (request.prevent_rename ? 0U : FILE_SHARE_DELETE);",
-      "replace": "    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE |\n                        (request.prevent_rename ? FILE_SHARE_DELETE : 0U);",
+      "file": "src/core/no_follow_fs.cpp",
+      "find": "constexpr DWORD kHoldShare = FILE_SHARE_READ | FILE_SHARE_WRITE;",
+      "replace": "constexpr DWORD kHoldShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;",
       "expect": "killed",
-      "why": "artifactSubdirPinsBlockRenameUntilSessionClears requires retained artifact handles to deny rename while the session is active and proves the pin is released after clearCurrentSession."
+      "why": "artifactSubdirPinsBlockRenameUntilSessionClears requires the held artifact folders (sak::no_follow::HeldDirectory since F-L4-4) to deny rename while the session is active and proves the hold is released after clearCurrentSession."
     },
     {
       "id": "artifact-temp-file-reopens-planted-leaf",
-      "file": "src/ai/ai_store_file_loader.cpp",
-      "find": "                                  CREATE_NEW,",
-      "replace": "                                  OPEN_ALWAYS,",
+      "file": "src/core/no_follow_fs.cpp",
+      "find": "GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,\n                                  FILE_SHARE_READ,",
+      "replace": "GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,\n                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,",
       "expect": "killed",
-      "why": "writeArtifactFile_refusesPreexistingTemporaryLeaf plants the unpredictable temporary name through the race hook and requires exclusive creation rather than reopening attacker-controlled bytes."
+      "why": "writeArtifactFile_keepsOthersOutOfTheStagedLeaf tries to write, move and delete the real staging file through the race hook; the staged file must share reading only. (Before F-L4-4 the staging name was guessable, and this mutant made CREATE_NEW reopen a planted one; the random name now covers that.)"
     },
     {
       "id": "artifact-atomic-publish-replaces-existing-leaf",
       "file": "src/ai/ai_store_file_loader.cpp",
-      "find": "    rename_info->ReplaceIfExists = FALSE;",
-      "replace": "    rename_info->ReplaceIfExists = TRUE;",
+      "find": "    if (auto published = staged->publish(sak::no_follow::Publish::NoReplace); !published) {",
+      "replace": "    if (auto published = staged->publish(sak::no_follow::Publish::ReplaceName); !published) {",
       "expect": "killed",
-      "why": "writeArtifactFile_refusesLeafPlantedBeforePublish creates the final target after the trusted temp is flushed and requires handle-rename to refuse replacement while preserving attacker bytes."
+      "why": "writeArtifactFile_refusesLeafPlantedBeforePublish creates the final target after the staged file is written and requires the publish to refuse replacement while preserving the planted bytes."
     }
   ]
 }

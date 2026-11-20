@@ -7,13 +7,17 @@
 #pragma once
 
 #include "sak/advanced_uninstall_types.h"
+#include "sak/hive_lease.h"
+#include "sak/install_footprint.h"
 #include "sak/restore_point_manager.h"
 #include "sak/worker_base.h"
 
 #include <QSet>
+#include <QString>
 #include <QVector>
 
 #include <atomic>
+#include <memory>
 #include <type_traits>
 
 namespace sak {
@@ -131,6 +135,15 @@ private:
     /// Created, a reused restore point from the last 24 h, or why neither is available.
     [[nodiscard]] RestorePointManager::Outcome createRestorePoint();
     [[nodiscard]] bool captureRegistrySnapshot();
+    /// Start of every run: sweep leftover leases, refuse Standard mode for another account's
+    /// program, and lease its hive when Windows has not loaded it.
+    [[nodiscard]] std::expected<std::unique_ptr<HiveLease>, sak::error_code> beginAccountRun(
+        HiveLoader& loader, UninstallReport& report);
+    /// Another account's hive, leased for this run when Windows has not loaded it; empty when the
+    /// program is not another account's, or Windows has its hive loaded.
+    [[nodiscard]] std::unique_ptr<HiveLease> leaseAccountHive(HiveLoader& loader,
+                                                              const QString& account_sid,
+                                                              UninstallReport& report);
     [[nodiscard]] bool runNativeUninstaller(int& exitCode);
     /// @param reliabilityOut Records whether each Advanced (system-object/registry) leftover
     ///        phase actually completed, so a FAILED enumeration is not misread as "none found".
@@ -162,6 +175,8 @@ private:
 
     // Registry snapshot data
     QSet<QString> m_registrySnapshotBefore;
+    /// What the before-snapshot could not read (empty: it read everything within its bounds).
+    QString m_registry_snapshot_before_gap;
 
     /// @brief Stop flag passed to LeftoverScanner (bridges WorkerBase::stopRequested)
     std::atomic<bool> m_scanStopFlag{false};
@@ -171,6 +186,12 @@ private:
     /// Fill m_program's install location from Windows Installer when its Uninstall entry records
     /// none (LeftoverScanner::withWindowsInstallerLocation). Before the native uninstaller runs.
     void locateWindowsInstallerFiles();
+    /// Capture what the installer recorded (install_footprint.h) while the records still exist,
+    /// i.e. before the native uninstaller runs, and say in @p report what was read and refused.
+    void captureInstallFootprint(UninstallReport& report);
+
+    /// What the installer recorded, captured before the uninstall; empty until then.
+    InstallFootprint m_footprint;
     [[nodiscard]] QString buildMsiUninstallCommand() const;
     [[nodiscard]] QString extractGuidFromUninstallString() const;
 };

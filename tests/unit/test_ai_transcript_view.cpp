@@ -10,6 +10,9 @@
 #include <QLabel>
 #include <QPointer>
 #include <QPushButton>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextFragment>
 #include <QtTest/QtTest>
 
 #include <algorithm>
@@ -60,6 +63,9 @@ class AiTranscriptViewTests : public QObject {
 private Q_SLOTS:
     void appendMessageRendersRedactedText();
     void appendLoadedLineParsesRoleAndBody();
+    void userAndAssistantBubblesCarryNoRoleLabel();
+    void assistantRepliesRenderMarkdownSafely();
+    void promptsAndToolOutputStayPlainText();
     void longMessageCanExpand();
     void resultBubbleCopyCopiesOnlyThatMessage();
     void appendExpandAndActivityTouchOnlyTheirRow();
@@ -74,7 +80,6 @@ void AiTranscriptViewTests::appendMessageRendersRedactedText() {
     QVERIFY(view.appendMessage(QStringLiteral("You"), QStringLiteral("Run SECRET scan"), true));
 
     QCOMPARE(view.messageCount(), 1);
-    QVERIFY(hasLabelContaining(view, QStringLiteral("PROMPT:")));
     QVERIFY(hasLabelContaining(view, QStringLiteral("Run [REDACTED] scan")));
     QVERIFY(!hasLabelContaining(view, QStringLiteral("SECRET")));
 }
@@ -87,8 +92,94 @@ void AiTranscriptViewTests::appendLoadedLineParsesRoleAndBody() {
     view.renderMessages(false);
 
     QCOMPARE(view.messageCount(), 1);
-    QVERIFY(hasLabelContaining(view, QStringLiteral("ASSISTANT RESULT:")));
     QVERIFY(hasLabelContaining(view, QStringLiteral("Finished scan")));
+}
+
+// The owner (2026-11-19): "PROMPT:" over the user's bubble and "ASSISTANT RESULT:" over the reply
+// read as crude labels. The two are told apart by side and look; other roles keep a small label.
+void AiTranscriptViewTests::userAndAssistantBubblesCarryNoRoleLabel() {
+    sak::AiTranscriptView view;
+    view.resize(900, 700);
+    QVERIFY(view.appendMessage(QStringLiteral("You"), QStringLiteral("question")));
+    QVERIFY(view.appendMessage(QStringLiteral("Assistant"), QStringLiteral("answer")));
+    QVERIFY(view.appendMessage(QStringLiteral("Tool Result"), QStringLiteral("disk ok")));
+    flushDeferredDeletes();
+    for (const QString& crude : {QStringLiteral("PROMPT"),
+                                 QStringLiteral("ASSISTANT RESULT"),
+                                 QStringLiteral("TOOL RESULT:")}) {
+        QVERIFY2(!hasLabelContaining(view, crude), qPrintable(crude));
+    }
+    QVERIFY(hasLabelContaining(view, QStringLiteral("Tool result")));
+    QFrame* user = bubbleWithText(view, QStringLiteral("question"));
+    QFrame* reply = bubbleWithText(view, QStringLiteral("answer"));
+    QVERIFY(user != nullptr && reply != nullptr);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    // The user's bubble on the right, the reply on the left.
+    QVERIFY(user->mapTo(&view, QPoint(0, 0)).x() > reply->mapTo(&view, QPoint(0, 0)).x());
+}
+
+// An assistant reply is markdown and is drawn as such: the owner saw "**Chat and Research
+// mode**" with its asterisks. Bold becomes a bold run, a fenced block monospace code; raw HTML in
+// the reply stays text, and a picture it names is never loaded.
+void AiTranscriptViewTests::assistantRepliesRenderMarkdownSafely() {
+    const QString reply = QStringLiteral(
+        "**Chat and Research mode** reads files.\n\n```\nGet-NetAdapter\n```\n\n"
+        "<img src=x onerror=alert(1)> <script>alert(2)</script> ![logo](C:/secret.png)");
+    QTextDocument shown;
+    shown.setHtml(sak::AiTranscriptView::renderedMarkdown(reply));
+
+    bool bold = false;
+    bool monospace = false;
+    bool picture = false;
+    for (QTextBlock block = shown.begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            const QTextCharFormat format = fragment.charFormat();
+            bold = bold || (fragment.text().contains(QStringLiteral("Chat and Research mode")) &&
+                            format.fontWeight() >= QFont::Bold);
+            monospace = monospace ||
+                        (fragment.text().contains(QStringLiteral("Get-NetAdapter")) &&
+                         format.fontFamilies().toStringList().contains(QStringLiteral("Consolas")));
+            picture = picture || format.isImageFormat();
+        }
+    }
+    const QString text = shown.toPlainText();
+    QVERIFY2(bold, qPrintable(sak::AiTranscriptView::renderedMarkdown(reply)));
+    QVERIFY(monospace);
+    QVERIFY(!text.contains(QStringLiteral("**")));
+    QVERIFY(!picture);
+    QVERIFY(text.contains(QStringLiteral("<img src=x onerror=alert(1)>")));
+    QVERIFY(text.contains(QStringLiteral("<script>alert(2)</script>")));
+    QVERIFY(text.contains(QStringLiteral("[image]")));
+
+    // In the bubble, and copy gives the reply as written, with its markdown.
+    sak::AiTranscriptView view;
+    view.resize(900, 700);
+    QVERIFY(view.appendMessage(QStringLiteral("Assistant"), reply, true));
+    flushDeferredDeletes();
+    const auto labels = view.findChildren<QLabel*>(QStringLiteral("aiTranscriptBody"));
+    QCOMPARE(labels.size(), 1);
+    QCOMPARE(labels.first()->textFormat(), Qt::RichText);
+    QVERIFY(!labels.first()->openExternalLinks());
+    QPushButton* copy = view.findChild<QPushButton*>(QStringLiteral("aiTranscriptCopyButton"));
+    QVERIFY(copy != nullptr);
+    QVERIFY(!copy->toolTip().isEmpty());
+    copy->click();
+    QCOMPARE(QGuiApplication::clipboard()->text(), reply);
+}
+
+// The user's own words and tool output are never markup.
+void AiTranscriptViewTests::promptsAndToolOutputStayPlainText() {
+    sak::AiTranscriptView view;
+    view.resize(900, 700);
+    QVERIFY(view.appendMessage(QStringLiteral("You"), QStringLiteral("**not bold** <b>x</b>")));
+    QVERIFY(view.appendMessage(QStringLiteral("Tool Result"), QStringLiteral("<img src=y>")));
+    flushDeferredDeletes();
+    for (QLabel* label : view.findChildren<QLabel*>(QStringLiteral("aiTranscriptBody"))) {
+        QCOMPARE(label->textFormat(), Qt::PlainText);
+    }
+    QVERIFY(hasLabelContaining(view, QStringLiteral("**not bold** <b>x</b>")));
 }
 
 void AiTranscriptViewTests::longMessageCanExpand() {

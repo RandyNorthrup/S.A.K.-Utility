@@ -9,6 +9,7 @@
 #include "sak/logger.h"
 
 #include <QCoreApplication>
+#include <QFutureWatcher>
 #include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
@@ -29,7 +30,10 @@ constexpr unsigned long kFinishedThreadJoinMs = 1000;
 
 struct RetainedThread {
     quint64 id{0};
+    /// The retained thread, or nullptr for a retained pool task (retainFuture).
     QThread* thread{nullptr};
+    /// What reports a retained pool task's end; nullptr for a thread.
+    QFutureWatcher<void>* watcher{nullptr};
     std::shared_ptr<void> state;
     QString reason;
 };
@@ -65,11 +69,27 @@ void putBack(RetainedThread retained) {
     registry.threads.push_back(std::move(retained));
 }
 
+quint64 registerRetained(RetainedThread retained) {
+    Custody& registry = custody();
+    const QMutexLocker lock(&registry.mutex);
+    retained.id = registry.next_id++;
+    const quint64 id = retained.id;
+    registry.threads.push_back(std::move(retained));
+    return id;
+}
+
 // Runs on the application thread, queued after the retained thread's finished().
 void reap(quint64 id) {
     std::optional<RetainedThread> retained = takeRetained(id);
     if (!retained) {
         return;  // Already reaped: finished() and the post-connect isFinished() check both fired.
+    }
+    if (retained->watcher != nullptr) {
+        // A pool task: finished means its callable has returned, so nothing uses the state now.
+        retained->watcher->disconnect();
+        retained->watcher->deleteLater();
+        retained->state.reset();
+        return;
     }
     if (!retained->thread->wait(kFinishedThreadJoinMs)) {
         logError("Retained thread signalled finished but did not exit; keeping it in custody: {}",
@@ -93,14 +113,8 @@ void ThreadCustody::retain(QThread* thread, std::shared_ptr<void> state, const Q
         "Thread did not stop within its cooperative deadline; it and the state it uses are "
         "retained until it finishes: {}",
         reason.toStdString());
-    quint64 id = 0;
-    {
-        Custody& registry = custody();
-        const QMutexLocker lock(&registry.mutex);
-        id = registry.next_id++;
-        registry.threads.push_back(RetainedThread{
-            .id = id, .thread = thread, .state = std::move(state), .reason = reason});
-    }
+    const quint64 id = registerRetained(
+        RetainedThread{.thread = thread, .state = std::move(state), .reason = reason});
     QCoreApplication* const application = QCoreApplication::instance();
     if (application == nullptr) {
         return;  // No event loop will ever reap it; process exit ends the thread.
@@ -156,6 +170,44 @@ void ThreadCustody::joinOrFailInDestructor(QThread& thread, int stop_wait_ms) no
         "%s destroyed while its thread still runs; release it through ThreadCustody (or "
         "WorkerBase::release) so it is retained instead",
         thread.metaObject()->className());
+}
+
+void ThreadCustody::retainFuture(const QFuture<void>& future,
+                                 std::shared_ptr<void> state,
+                                 const QString& reason) {
+    Q_ASSERT(state);
+    if (!state) {
+        logError("Thread custody was handed no state for a pool task: {}", reason.toStdString());
+        return;
+    }
+    if (future.isFinished()) {
+        return;  // Nothing runs that could use it; the caller's reference is the last one.
+    }
+    logError(
+        "A background task was still running when its owner went away; the state it uses is "
+        "retained until it finishes: {}",
+        reason.toStdString());
+    QCoreApplication* const application = QCoreApplication::instance();
+    if (application == nullptr) {
+        // No event loop will ever reap it; process exit ends the task.
+        registerRetained(RetainedThread{.state = std::move(state), .reason = reason});
+        return;
+    }
+    Q_ASSERT(QThread::currentThread() == application->thread());
+    auto* const watcher = new QFutureWatcher<void>();
+    const quint64 id = registerRetained(
+        RetainedThread{.watcher = watcher, .state = std::move(state), .reason = reason});
+    QObject::connect(
+        watcher,
+        &QFutureWatcherBase::finished,
+        application,
+        [id] { reap(id); },
+        Qt::QueuedConnection);
+    watcher->setFuture(future);
+    // The task may have finished between the check above and setFuture().
+    if (future.isFinished()) {
+        QMetaObject::invokeMethod(application, [id] { reap(id); }, Qt::QueuedConnection);
+    }
 }
 
 int ThreadCustody::retainedCount() {

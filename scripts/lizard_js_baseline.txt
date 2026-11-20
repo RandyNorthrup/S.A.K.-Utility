@@ -27,3 +27,8 @@
 #
 # CLOSED 2026-08-30 (extension 0.3.22): zero rows remain. Keep this empty ratchet file wired so
 # any future JavaScript violation is rejected as new debt rather than silently re-baselined.
+#
+# RETIRED 2026-11-17: browser/extension went with S.A.K.'s own copy of the extension, in favour of
+# chrome-control-mcp's, which serves S.A.K. too (owner ruling). Its vendored copy,
+# browser/shared-extension, is excluded like third_party (scripts/run_lizard.py, VENDORED
+# JAVASCRIPT); this ratchet stays, empty, for any first-party JavaScript passed explicitly.

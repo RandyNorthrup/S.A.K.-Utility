@@ -118,6 +118,8 @@ Q_SIGNALS:
     /// if the script is killed, so a cancel cannot stop it. Emitted from the thread running the
     /// step, as the helper's output arrives.
     void windowsPhaseStarted(const sak::WindowsContinuedPhase& phase);
+    /// Windows' storage job for that phase reported how far it is: @p phase carries the report.
+    void windowsPhaseProgressed(const sak::WindowsContinuedPhase& phase);
     /// That phase is over: its cmdlet returned, or the step ended.
     void windowsPhaseEnded();
 
@@ -127,8 +129,10 @@ private:
     /// One elevated step's streamed output, as it arrives from the helper.
     struct StepOutputState {
         QString step_summary;
-        QString pending;                ///< A partial last line, until its newline arrives.
+        QString pending;  ///< A partial last line, until its newline arrives.
         std::optional<WindowsContinuedMarker> open_phase;
+        /// That phase as reported, with Windows' progress since it began.
+        std::optional<WindowsContinuedPhase> phase;
         StopLeftoverTracker leftovers;  ///< What the script made and has not removed yet.
     };
 

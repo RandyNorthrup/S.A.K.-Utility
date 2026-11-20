@@ -2,25 +2,35 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /// @file test_main_window_help.cpp
-/// @brief What the Help and About tabs send people to and tell them.
+/// @brief What the Help and About tabs send people to and tell them, and where Workflows opens
+/// (a sub-tab of the AI panel, not a main tab).
 
 #include "sak/advanced_search_panel.h"
 #include "sak/advanced_uninstall_panel.h"
 #include "sak/app_installation_panel.h"
+#include "sak/app_paths.h"
 #include "sak/bandwidth_tester.h"
 #include "sak/diagnostic_benchmark_panel.h"
+#include "sak/eliding_status_bar.h"
+#include "sak/flows_panel.h"
 #include "sak/image_flasher_panel.h"
 #include "sak/main_window.h"
 #include "sak/offline_deployment_worker.h"
 #include "sak/organizer_panel.h"
 #include "sak/ost_converter_widget.h"
 #include "sak/package_internalization_engine.h"
+#include "sak/panel_chrome.h"
 #include "sak/partition_manager_panel.h"
+#include "sak/process_runner.h"
+#include "sak/whole_tabs_tab_bar.h"
+#include "sak/widget_helpers.h"
 #include "sak/windows11_theme.h"
 
 #include <QApplication>
-#include <QDesktopServices>
+#include <QDir>
 #include <QFile>
+#include <QFontDatabase>
+#include <QImage>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -28,9 +38,11 @@
 #include <QScopeGuard>
 #include <QSizeGrip>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QTimer>
+#include <QToolButton>
 #include <QtTest/QtTest>
 #include <QUrl>
 
@@ -39,22 +51,48 @@
 
 #include <windows.h>
 
-/// Catches the URL a click would have opened in the browser.
-class UrlCatcher : public QObject {
-    Q_OBJECT
+namespace {
 
-public Q_SLOTS:
-    void open(const QUrl& url) { urls << url; }
-
+/// Catches what a click would have opened in the browser, and the working directory the browser
+/// would have had: sak::openWebUrlInShell consults the process fault injector before the shell, so
+/// no test opens a real browser. Make one only around the click: it stands in for every launch.
+class BrowserCatcher {
 public:
-    QList<QUrl> urls;
+    BrowserCatcher()
+        : m_guard([this](const QString& address,
+                         const QStringList& args) -> std::optional<sak::ProcessResult> {
+            addresses << address;
+            directories << args;
+            sak::ProcessResult accepted;
+            accepted.exit_code = 0;
+            return accepted;
+        }) {}
+
+    QStringList addresses;
+    QList<QStringList> directories;
+
+private:
+    sak::ScopedProcessFaultInjector m_guard;
 };
+
+QPushButton* buttonReading(const QWidget& root, const QString& text) {
+    const auto buttons = root.findChildren<QPushButton*>();
+    for (QPushButton* button : buttons) {
+        if (button->text() == text) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
 
 class MainWindowHelpTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
     void wikiButtonOpensTheSiteWiki();
+    void helpLinksOpenInTheChildWorkingDirectory();
     void aboutTextDescribesTheAppAsItIs_data();
     void aboutTextDescribesTheAppAsItIs();
     void ostConverterHeaderNamesItsOneFormat();
@@ -66,6 +104,12 @@ private Q_SLOTS:
     void progressBarGoesAsIdleWhenNothingRan();
     void everyPanelsResetReachesTheStatusBar();
     void offlineRefusalStatusFitsAt1024();
+    void longStatusKeepsItsEndAndSaysAllInItsTooltip();
+    void scrollingTabStripShowsNoPieceOfATab();
+    void mainWindowHasNoWorkflowsTab();
+#if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
+    void workflowsIsASubTabOfTheAiPanel();
+#endif
 };
 
 namespace {
@@ -122,10 +166,99 @@ int timedMessageRoom(const QStatusBar* bar) {
     return right - 6;
 }
 
+/// The main tab strip: the window's WholeTabsTabBar with the most tabs.
+sak::WholeTabsTabBar* mainTabBar(const QWidget& window) {
+    sak::WholeTabsTabBar* main = nullptr;
+    // WholeTabsTabBar has no Q_OBJECT of its own, so it is found as the QTabBar it is.
+    for (auto* bar : window.findChildren<QTabBar*>()) {
+        auto* candidate = dynamic_cast<sak::WholeTabsTabBar*>(bar);
+        if (candidate != nullptr && (main == nullptr || candidate->count() > main->count())) {
+            main = candidate;
+        }
+    }
+    return main;
+}
+
+/// The arrow that scrolls @p bar toward its last tab, when it shows.
+QToolButton* forwardArrow(const QTabBar& bar) {
+    for (auto* button : bar.findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) {
+        if (button->isVisible() && button->geometry().center().x() > bar.width() / 2) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+/// Where, in @p image of the window, a piece of a cut tab of @p bar shows: a pixel of it that is
+/// not the strip's own background, read at the same x on the strip's margin above the tabs. Empty
+/// when none does. @p cut_seen counts the cut tabs met.
+QString pieceOfACutTab(const QImage& image,
+                       const sak::WholeTabsTabBar& bar,
+                       QPoint origin,
+                       int& cut_seen) {
+    const auto [left, right] = bar.roomBetweenArrows();
+    for (int index = 0; index < bar.count(); ++index) {
+        if (!bar.isCut(index)) {
+            continue;
+        }
+        ++cut_seen;
+        const QRect tab = bar.tabRect(index).translated(origin);
+        const int from = std::max(tab.left(), origin.x() + left);
+        const int to = std::min(tab.right(), origin.x() + right - 1);
+        for (int x = from; x <= to; ++x) {
+            const QRgb strip = image.pixel(x, origin.y());
+            for (int y = tab.top(); y <= tab.bottom(); ++y) {
+                if (image.pixel(x, y) != strip) {
+                    return QStringLiteral("tab %1 (%2) at %3,%4")
+                        .arg(index)
+                        .arg(bar.tabText(index))
+                        .arg(x)
+                        .arg(y);
+                }
+            }
+        }
+    }
+    return {};
+}
+
+/// Makes the tab named @p name current, in whichever of @p window's tab widgets has it.
+void showTabNamed(const QWidget& window, const QString& name) {
+    for (auto* tabs : window.findChildren<QTabWidget*>()) {
+        for (int index = 0; index < tabs->count(); ++index) {
+            if (tabs->tabText(index) == name) {
+                tabs->setCurrentIndex(index);
+            }
+        }
+    }
+}
+
+/// The ElidingLabel in @p bar that holds @p text whole.
+sak::ElidingLabel* elidingLabelHolding(const QStatusBar* bar, const QString& text) {
+    // ElidingLabel has no Q_OBJECT of its own, so it is found as the QLabel it is.
+    for (auto* label : bar->findChildren<QLabel*>()) {
+        auto* candidate = dynamic_cast<sak::ElidingLabel*>(label);
+        if (candidate != nullptr && candidate->fullText() == text) {
+            return candidate;
+        }
+    }
+    return nullptr;
+}
+
+/// With SAK_THEME_SCREENSHOT_DIR set, saves @p picture there as @p name.
+void saveShot(const QPixmap& picture, const QString& name) {
+    const QString shots = qEnvironmentVariable("SAK_THEME_SCREENSHOT_DIR");
+    if (!shots.isEmpty()) {
+        picture.save(QDir(shots).filePath(name));
+    }
+}
+
 /// The AI status label in @p bar: the permanent label the AI Assistant tab fills.
+/// The AI Assistant's status label: the old chat's details start "AI:"; with the web host the
+/// Chat page's own state starts "Chat:" (AiAssistantPanel::chatStatusDetails, D-C11).
 QLabel* aiStatusLabel(const QStatusBar* bar) {
     for (auto* label : bar->findChildren<QLabel*>(Qt::FindDirectChildrenOnly)) {
-        if (label->text().startsWith(QStringLiteral("AI:"))) {
+        if (label->text().startsWith(QStringLiteral("AI:")) ||
+            label->text().startsWith(QStringLiteral("Chat:"))) {
             return label;
         }
     }
@@ -415,12 +548,61 @@ void MainWindowHelpTests::wikiButtonOpensTheSiteWiki() {
              qPrintable(wiki->accessibleName()));
     QVERIFY2(!wiki->toolTip().contains(QStringLiteral("GitHub")), qPrintable(wiki->toolTip()));
 
-    UrlCatcher catcher;
-    QDesktopServices::setUrlHandler(QStringLiteral("https"), &catcher, "open");
+    BrowserCatcher catcher;
     wiki->click();
-    QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
 
-    QCOMPARE(catcher.urls, QList<QUrl>{QUrl(QStringLiteral("https://sakutility.com/wiki"))});
+    QCOMPARE(catcher.addresses, QStringList{QStringLiteral("https://sakutility.com/wiki")});
+    QCOMPARE(catcher.directories,
+             QList<QStringList>{QStringList{sak::app_paths::childWorkingDirectory()}});
+}
+
+// Ruling 2026-11-22: the browser a help button or an About link starts gets the child working
+// directory, as every program S.A.K. starts does. Qt's own link handling
+// (QDesktopServices::openUrl) names none, so the browser would inherit ours: the program's folder
+// on a flash drive.
+void MainWindowHelpTests::helpLinksOpenInTheChildWorkingDirectory() {
+    sak::MainWindow window;
+    const QString feature =
+        QUrl(QStringLiteral("https://github.com/RandyNorthrup/S.A.K.-Utility/issues/new"
+                            "?template=feature_request.yml&title=%5BFeature+Request%5D%3A+"))
+            .toString(QUrl::FullyEncoded);
+    const QString bug =
+        QUrl(QStringLiteral("https://github.com/RandyNorthrup/S.A.K.-Utility/issues/new"
+                            "?template=bug_report.yml&title=%5BBug%5D%3A+"))
+            .toString(QUrl::FullyEncoded);
+    QStringList expected{feature, bug, QStringLiteral("https://discord.gg/pMh2n9kSK3")};
+    QList<QPushButton*> buttons;
+    for (const QString& text : {QStringLiteral("Request a Feature"),
+                                QStringLiteral("Report a Bug"),
+                                QStringLiteral("Join Discord")}) {
+        buttons << buttonReading(window, text);
+        QVERIFY2(buttons.last() != nullptr, qPrintable(text));
+    }
+
+    // The About tabs open no link themselves; each link they show goes to the helper.
+    QList<QTextBrowser*> about_tabs;
+    const auto browsers = window.findChildren<QTextBrowser*>();
+    for (QTextBrowser* browser : browsers) {
+        if (browser->property("sakThemedHtmlBrowser").toBool()) {
+            about_tabs << browser;
+        }
+    }
+    QCOMPARE(about_tabs.size(), 3);
+
+    BrowserCatcher catcher;
+    for (QPushButton* button : buttons) {
+        button->click();
+    }
+    for (QTextBrowser* browser : about_tabs) {
+        QVERIFY(!browser->openExternalLinks());
+        QVERIFY(!browser->openLinks());
+        Q_EMIT browser->anchorClicked(QUrl(QStringLiteral("https://www.qt.io/")));
+        expected << QStringLiteral("https://www.qt.io/");
+    }
+
+    QCOMPARE(catcher.addresses, expected);
+    const QStringList directory{sak::app_paths::childWorkingDirectory()};
+    QCOMPARE(catcher.directories, QList<QStringList>(expected.size(), directory));
 }
 
 void MainWindowHelpTests::aboutTextDescribesTheAppAsItIs_data() {
@@ -589,6 +771,194 @@ void MainWindowHelpTests::aboutTestingTextQuotesTheCertification() {
         }
     }
 }
+
+// net_reset_result (the 9aa97f95 capture): Reset Network's result ran past the status bar's room
+// and was cut at the folder it named, "saved to C:\SA". A message too long for the bar now keeps
+// its beginning and its end, the ellipsis between, and says the whole of it in the tooltip; the
+// message itself is unchanged. Drawn in Segoe UI, read from Windows' fonts folder, at 1280 and
+// 1024 px; with SAK_THEME_SCREENSHOT_DIR set the bar is saved as a picture at each width.
+void MainWindowHelpTests::longStatusKeepsItsEndAndSaysAllInItsTooltip() {
+    const QString segoe =
+        QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/segoeui.ttf"));
+    const int font_id = QFontDatabase::addApplicationFont(segoe);
+    QVERIFY2(font_id >= 0, qPrintable(segoe));
+    const QFont previous_font = QApplication::font();
+    const auto restore_font = qScopeGuard([&]() {
+        QApplication::setFont(previous_font);
+        QFontDatabase::removeApplicationFont(font_id);
+    });
+    constexpr int kWindowsUiPointSize = 9;
+    QApplication::setFont(QFont(QStringLiteral("Segoe UI"), kWindowsUiPointSize));
+    sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+
+    const QString end = QStringLiteral("network-settings-before-reset-20261116-091502.json");
+    const QString message =
+        QStringLiteral(
+            "Network settings reset successfully; settings typed in by hand were put "
+            "back - REBOOT REQUIRED for Winsock/TCP-IP changes - settings from before "
+            "the reset saved to C:\\SAK\\data\\backups\\") +
+        end;
+    for (const int width : {1280, kSmallScreenWidth}) {
+        sak::MainWindow window;
+        window.resize(width, kSmallScreenHeight);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QApplication::processEvents();
+        auto* bar = dynamic_cast<sak::ElidingStatusBar*>(window.statusBar());
+        QVERIFY2(bar != nullptr, "the main window's status bar shortens what does not fit");
+
+        QVERIFY(QMetaObject::invokeMethod(
+            &window, "updateStatus", Q_ARG(QString, message), Q_ARG(int, kHeldMessageMs)));
+        QApplication::processEvents();
+        QCOMPARE(bar->currentMessage(), message);
+        const QString shown = bar->displayedMessage();
+        qInfo().noquote() << width << "px:" << shown;
+        QVERIFY2(shown != message, "the message is longer than the bar at this width");
+        QVERIFY2(shown.startsWith(QStringLiteral("Network settings reset")), qPrintable(shown));
+        QVERIFY2(shown.endsWith(QStringLiteral(".json")), qPrintable(shown));
+        QVERIFY2(shown.contains(QChar(0x2026)), qPrintable(shown));
+        QVERIFY2(bar->fontMetrics().horizontalAdvance(shown) <= bar->messageRect().width(),
+                 qPrintable(shown));
+        QVERIFY2(bar->toolTip().contains(end), qPrintable(bar->toolTip()));
+        saveShot(bar->grab(), QStringLiteral("status_bar_long_message_%1.png").arg(width));
+
+        // A message that stays, as panels set the persistent label, is shortened the same way. On
+        // Network Management, where Reset Network says it: on the AI Assistant tab the AI status
+        // takes the bar's right part.
+        showTabNamed(window, QStringLiteral("Network Management"));
+        QApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(
+            &window, "updateStatus", Q_ARG(QString, message), Q_ARG(int, 0)));
+        bar->clearMessage();
+        QApplication::processEvents();
+        const sak::ElidingLabel* persistent = elidingLabelHolding(bar, message);
+        QVERIFY2(persistent != nullptr, "the persistent label holds it whole");
+        // It shares the bar with the permanent widgets beside it, so it may have less room than a
+        // timed message: its start and its end are what it keeps.
+        QVERIFY2(persistent->text() != message && persistent->text().contains(QChar(0x2026)) &&
+                     persistent->text().endsWith(QStringLiteral(".json")) &&
+                     persistent->text().startsWith(QStringLiteral("Network sett")),
+                 qPrintable(persistent->text()));
+        QVERIFY2(persistent->toolTip().contains(end), qPrintable(persistent->toolTip()));
+        saveShot(bar->grab(), QStringLiteral("status_bar_long_persistent_%1.png").arg(width));
+    }
+}
+
+// The 9aa97f95 capture's "ager": with the main tabs scrolling, QTabBar drew the tab it would scroll
+// to cut at the arrow, a piece of Partition Manager's pill and the end of its name. Such a tab is
+// left out now: at 1024 px, scrolled step by step to the end, wherever a tab would show only in
+// part between the arrows the strip shows its own background (read off the real window, against
+// the strip's margin above the tabs at the same place). With SAK_THEME_SCREENSHOT_DIR set each
+// step's strip is saved as a picture.
+void MainWindowHelpTests::scrollingTabStripShowsNoPieceOfATab() {
+    sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+    sak::MainWindow window;
+    window.resize(kSmallScreenWidth, kSmallScreenHeight);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QApplication::processEvents();
+    sak::WholeTabsTabBar* bar = mainTabBar(window);
+    QVERIFY2(bar != nullptr, "the main tabs scroll in a WholeTabsTabBar");
+    QToolButton* forward = forwardArrow(*bar);
+    QVERIFY2(forward != nullptr, "at 1024 px the main tabs scroll");
+
+    int cut_seen = 0;
+    for (int step = 0; step < bar->count(); ++step) {
+        QApplication::processEvents();
+        const QPoint origin = bar->mapTo(&window, QPoint(0, 0));
+        const QString piece = pieceOfACutTab(window.grab().toImage(), *bar, origin, cut_seen);
+        QVERIFY2(piece.isEmpty(),
+                 qPrintable(QStringLiteral("step %1: a piece of %2 shows").arg(step).arg(piece)));
+        saveShot(window.grab(QRect(origin, bar->size())),
+                 QStringLiteral("tab_strip_scrolled_%1.png").arg(step));
+        forward->click();
+    }
+    QVERIFY2(cut_seen > 0, "scrolling the strip met a tab that would show only in part");
+}
+
+// The owner (2026-11-20): Workflows is not a main-window tab; it is a sub-tab of the AI panel.
+void MainWindowHelpTests::mainWindowHasNoWorkflowsTab() {
+    sak::MainWindow window;
+    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
+    QVERIFY(tabs != nullptr);
+    QVERIFY(tabs->count() > 1);
+    for (int index = 0; index < tabs->count(); ++index) {
+        QVERIFY2(tabs->tabText(index) != QStringLiteral("Workflows"),
+                 "the main window has a Workflows tab");
+    }
+}
+
+#if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
+// The owner (2026-11-20): the AI panel has one sub-tab row, Chat (the assistant) and Workflows.
+// The Workflows panel is made the first time its sub-tab opens, not with the AI panel; while it
+// shows, its actions are in the AI page's Log footer row and its status is the status bar's, and
+// the panel header names the sub-tab, as every wrapper's does.
+void MainWindowHelpTests::workflowsIsASubTabOfTheAiPanel() {
+    sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+    sak::MainWindow window;
+    window.resize(kSmallScreenWidth, kSmallScreenHeight);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto ai_sub_tabs = [&window]() -> QTabWidget* {
+        for (auto* candidate : window.findChildren<QTabWidget*>()) {
+            if (candidate->accessibleName() == QStringLiteral("AI Assistant tabs")) {
+                return candidate;
+            }
+        }
+        return nullptr;
+    };
+    // The header's title, and its icon, which is named for the title.
+    const auto header_says = [&window](const QString& title) {
+        const QList<QLabel*> labels = window.findChildren<QLabel*>();
+        const auto shown = [&labels](const auto& match) {
+            return std::ranges::any_of(labels, [&match](const QLabel* label) {
+                return label->isVisible() && match(label);
+            });
+        };
+        return shown([&title](const QLabel* label) { return label->text() == title; }) &&
+               shown([&title](const QLabel* label) {
+                   return label->accessibleName() == title + QStringLiteral(" icon");
+               });
+    };
+    QTRY_VERIFY2(ai_sub_tabs() != nullptr, "the AI Assistant tab has no sub-tab row");
+    QTabWidget* sub = ai_sub_tabs();
+    QCOMPARE(sub->count(), 2);
+    QCOMPARE(sub->tabText(0), QStringLiteral("Chat"));
+    QCOMPARE(sub->tabText(1), QStringLiteral("Workflows"));
+    QCOMPARE(sub->currentIndex(), 0);
+    // The AI tab is built in place after the window shows, and its widgets show a turn later.
+    QTRY_VERIFY2(header_says(QStringLiteral("AI Assistant")),
+                 "the Chat header is not AI Assistant");
+    QVERIFY2(window.findChild<sak::FlowsPanel*>() == nullptr,
+             "the Workflows panel was made before its sub-tab opened");
+
+    sub->setCurrentIndex(1);
+    QApplication::processEvents();
+    QTRY_VERIFY2(header_says(QStringLiteral("Workflows")),
+                 "the header does not follow the sub-tab");
+    QVERIFY(!header_says(QStringLiteral("AI Assistant")));
+    auto* flows = window.findChild<sak::FlowsPanel*>();
+    QVERIFY2(flows != nullptr, "opening the Workflows sub-tab did not make the Workflows panel");
+    QVERIFY(sub->currentWidget()->isAncestorOf(flows));
+    QTRY_VERIFY(flows->isVisible());
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(flows);
+    QVERIFY(chrome != nullptr && chrome->footerActions() != nullptr);
+    QTRY_VERIFY2(chrome->footerActions()->isVisible(),
+                 "the Workflows actions are not in the AI page's Log footer row");
+    const auto* strip = window.statusBar()->findChild<sak::PanelStatusStrip*>();
+    QVERIFY(strip != nullptr);
+    QTRY_VERIFY2(strip->chrome() == chrome, "the status bar does not show the Workflows status");
+
+    // Back on Chat the panel stays made, out of sight, and is not made again.
+    sub->setCurrentIndex(0);
+    QApplication::processEvents();
+    QVERIFY(!flows->isVisible());
+    QVERIFY(header_says(QStringLiteral("AI Assistant")));
+    sub->setCurrentIndex(1);
+    QApplication::processEvents();
+    QCOMPARE(window.findChildren<sak::FlowsPanel*>().size(), qsizetype{1});
+}
+#endif
 
 QTEST_MAIN(MainWindowHelpTests)
 #include "test_main_window_help.moc"

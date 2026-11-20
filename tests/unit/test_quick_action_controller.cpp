@@ -31,6 +31,8 @@ using namespace quick_action_fakes;
 namespace {
 
 constexpr int kRunTimeoutMs = 10'000;
+// The lingering-action tests wait on threads a loaded test PC schedules slowly.
+constexpr int kLingerWaitMs = 60'000;
 
 // ============================================================================
 // Stub actions
@@ -86,6 +88,38 @@ public:
 
 private:
     std::shared_ptr<StubbornActionFacts> m_facts;
+};
+
+/// Facts an action that lingers after reporting tells about itself.
+struct LingeringActionFacts {
+    std::atomic<bool> may_return{false};
+    std::atomic<int> reported{0};
+    std::atomic<int> returned{0};
+};
+
+/// Reports its result, then stays inside execute() -- a cleanup that hangs after the result went
+/// out -- until the test lets it return, or a safety timeout well past every bound under test.
+class LingeringAction : public ControllerStubAction {
+public:
+    explicit LingeringAction(std::shared_ptr<LingeringActionFacts> facts)
+        : ControllerStubAction(QStringLiteral("Lingering")), m_facts(std::move(facts)) {}
+
+    void execute() override {
+        ControllerStubAction::execute();
+        m_facts->reported.fetch_add(1);
+        QElapsedTimer safety;
+        safety.start();
+        while (!m_facts->may_return.load() && safety.elapsed() < kLingerSafetyMs) {
+            QThread::msleep(kLingerPollMs);
+        }
+        m_facts->returned.fetch_add(1);
+    }
+
+    static constexpr qint64 kLingerSafetyMs = 60'000;
+    static constexpr unsigned long kLingerPollMs = 5;
+
+private:
+    std::shared_ptr<LingeringActionFacts> m_facts;
 };
 
 /// Every runFinished the controller emits, in order.
@@ -156,6 +190,9 @@ private Q_SLOTS:
 
     // -- Teardown --------------------------------------------
     void testDestroyDuringStuckRunRetainsActionInsteadOfBlocking();
+    void aRunThatLingersAfterReportingFinishesWithoutBlocking();
+    void aLingeringActionsNextRunWaitsForItToReturn();
+    void anActionThatDoesNotReturnIsRefusedInsteadOfAwaited();
     void completionLineCountsBytesOnlyWhenThereAreSome();
 
 private:
@@ -648,6 +685,82 @@ void TestQuickActionController::testDestroyDuringStuckRunRetainsActionInsteadOfB
     QTRY_VERIFY_WITH_TIMEOUT(facts->destroyed.load(std::memory_order_acquire), kReapTimeoutMs);
     QVERIFY(facts->completed.load(std::memory_order_acquire));
     QCOMPARE(ThreadCustody::retainedCount(), custody_before);
+}
+
+// A run's thread used to be joined on the GUI thread, without bound, the moment its result
+// arrived: an action that lingered after reporting froze the window until it returned. The run
+// now finishes at once and its thread is retired without a wait.
+void TestQuickActionController::aRunThatLingersAfterReportingFinishesWithoutBlocking() {
+    auto facts = std::make_shared<LingeringActionFacts>();
+    QVERIFY(!m_ctrl->registerAction(std::make_unique<LingeringAction>(facts)).isEmpty());
+    FinishedRuns finished;
+    finished.watch(*m_ctrl);
+    m_ctrl->requestRun({QStringLiteral("Lingering"), QStringLiteral("diagnostics"), {}});
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, kLingerWaitMs);
+    QVERIFY2(facts->returned.load() == 0,
+             "runFinished arrived only after the action returned: the GUI thread joined it");
+    QVERIFY(finished.results.constFirst().success);
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(facts->returned.load(), 1, kLingerWaitMs);
+}
+
+// The action cannot move to a new thread until its last run's thread has handed it back, so a
+// request for it waits -- queued, and said so -- and starts the moment that thread returns.
+void TestQuickActionController::aLingeringActionsNextRunWaitsForItToReturn() {
+    auto facts = std::make_shared<LingeringActionFacts>();
+    QVERIFY(!m_ctrl->registerAction(std::make_unique<LingeringAction>(facts)).isEmpty());
+    QVERIFY(!m_ctrl->registerAction(std::make_unique<ControllerStubAction>(QStringLiteral("Other")))
+                 .isEmpty());
+    FinishedRuns finished;
+    finished.watch(*m_ctrl);
+    QSignalSpy queued(m_ctrl.get(), &QuickActionController::runQueued);
+    m_ctrl->requestRun({QStringLiteral("Lingering"), QStringLiteral("first"), {}});
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, kLingerWaitMs);
+
+    m_ctrl->requestRun({QStringLiteral("Lingering"), QStringLiteral("second"), {}});
+    QTRY_COMPARE_WITH_TIMEOUT(queued.count(), 1, kLingerWaitMs);
+    // Another action is not held up behind it.
+    m_ctrl->requestRun({QStringLiteral("Other"), QStringLiteral("third"), {}});
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, kLingerWaitMs);
+    QCOMPARE(finished.runs.at(1).owner, QStringLiteral("third"));
+    QCOMPARE(facts->reported.load(), 1);
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, kLingerWaitMs);
+    QCOMPARE(finished.runs.at(2).owner, QStringLiteral("second"));
+    QVERIFY(finished.results.at(2).success);
+    QTRY_COMPARE_WITH_TIMEOUT(facts->returned.load(), 2, kLingerWaitMs);
+}
+
+// Past its bound, a thread that has not returned is reported, and its action's waiting and new
+// runs are refused with the reason -- nothing waits on it, and it is usable again once it returns.
+void TestQuickActionController::anActionThatDoesNotReturnIsRefusedInsteadOfAwaited() {
+    constexpr int kOverrunReportMs = 60'000;  // the controller's 10 s bound, with room for load
+    auto facts = std::make_shared<LingeringActionFacts>();
+    QVERIFY(!m_ctrl->registerAction(std::make_unique<LingeringAction>(facts)).isEmpty());
+    FinishedRuns finished;
+    finished.watch(*m_ctrl);
+    m_ctrl->requestRun({QStringLiteral("Lingering"), QStringLiteral("first"), {}});
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, kLingerWaitMs);
+    m_ctrl->requestRun({QStringLiteral("Lingering"), QStringLiteral("waiting"), {}});
+
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, kOverrunReportMs);
+    QCOMPARE(finished.runs.at(1).owner, QStringLiteral("waiting"));
+    QCOMPARE(finished.statuses.at(1), QuickAction::ActionStatus::Failed);
+    QVERIFY(finished.results.at(1).message.contains(QStringLiteral("has not returned")));
+    m_ctrl->requestRun({QStringLiteral("Lingering"), QStringLiteral("refused"), {}});
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, kLingerWaitMs);
+    QCOMPARE(finished.statuses.at(2), QuickAction::ActionStatus::Failed);
+    QCOMPARE(facts->reported.load(), 1);
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(facts->returned.load(), 1, kLingerWaitMs);
+    // Its thread came back: the action runs again.
+    QTest::qWait(100);
+    m_ctrl->requestRun({QStringLiteral("Lingering"), QStringLiteral("again"), {}});
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 4, kLingerWaitMs);
+    QVERIFY(finished.results.at(3).success);
+    QTRY_COMPARE_WITH_TIMEOUT(facts->returned.load(), 2, kLingerWaitMs);
 }
 
 // Review 3: Check Disk Errors and Optimize Power ended "(0 bytes in 169s)" / "(0 bytes in 5s)".

@@ -27,23 +27,53 @@ enum class WindowsContinuedWork {
     Retrim,           ///< Optimize-Volume -ReTrim (the same job type as a defrag).
     PartitionShrink,  ///< Resize-Partition to a smaller size (defragsvc moves the data).
     VolumeScan,       ///< Repair-Volume -Scan (storage job "Repair Volume").
+    /// NVMe Sanitize: once the drive has the command it erases on its own, through a power cycle
+    /// too, and nothing stops it (Sanitize Disk).
+    Sanitize,
 };
 
 /// One marker line: a script writes a Begin marker just before such a cmdlet and an End marker
-/// just after it.
+/// just after it, and while it runs, a Progress marker each time Windows' storage job for it
+/// reports how far it is.
 struct WindowsContinuedMarker {
     bool begin{false};
     WindowsContinuedWork work{WindowsContinuedWork::FullFormat};
     /// Bytes Windows works on (the volume or the partition); 0 when the script could not say.
     uint64_t size_bytes{0};
+    /// A Progress marker's share done, 0 to 100, as the storage job reports it; empty on Begin
+    /// and End.
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    std::optional<int> percent{};
 };
 
-/// A step in its Windows-continued phase, as the application saw that phase begin.
+/// A step in its Windows-continued phase, as the application saw that phase begin, and how far
+/// Windows has said it is since.
 struct WindowsContinuedPhase {
     QString step_summary;
     WindowsContinuedMarker marker;
     QDateTime started_at;
+    /// The storage job's last report, and when it came; empty until one does.
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    std::optional<int> percent{};
+    QDateTime progress_at{};
+    /// Where the time left is measured from: the share's first change (the first report can come
+    /// anywhere inside its whole percent), or the first change of a new pass when the share went
+    /// down (a defragmentation starts each pass at 0). Invalid until the share changes.
+    int baseline_percent{0};
+    QDateTime baseline_at{};
+    /// When the share last changed: the rate is read at changes only, so the whole-percent steps do
+    /// not swing it between them.
+    QDateTime changed_at{};
 };
+
+/// Seconds between two readings of the storage job while its phase runs.
+inline constexpr int kStorageJobPollSeconds = 5;
+
+/// Points the share grows, from its first change, before a time left is said. Whole-percent steps
+/// make the first few rates swing: on testpc1's full format of a 31 GB stick (2026-11-17, 61 min)
+/// an estimate from the first readings was off by up to 52 minutes, and from five points on by at
+/// most 3 minutes 25 seconds.
+inline constexpr int kWindowsContinuedMeasurePoints = 5;
 
 /// PowerShell, one line, that runs @p statement between the two markers. The markers go straight
 /// to stdout through [Console]::Out: written as pipeline output, an End marker waits behind any
@@ -51,9 +81,21 @@ struct WindowsContinuedPhase {
 /// marker is written from a finally block, so a cmdlet that fails still closes its phase, and only
 /// a killed process leaves one open. @p size_expression is PowerShell for the bytes Windows works
 /// on, such as "$p.Size" or a number.
+/// While @p statement runs, a work that Windows does as a storage job (a full format, a
+/// defragmentation or ReTrim, a scan) is also watched from a second runspace: every
+/// kStorageJobPollSeconds it reads Get-StorageJob and writes the running job's share done as a
+/// Progress marker. The watch is stopped before the End marker.
 [[nodiscard]] QString windowsContinuedStatement(WindowsContinuedWork work,
                                                 const QString& size_expression,
                                                 const QString& statement);
+
+/// windowsContinuedStatement, with @p job_query as the command that lists Windows' storage jobs:
+/// "Get-StorageJob" in every script the application builds. A test gives the path of a stand-in
+/// script, since no test may start a real format.
+[[nodiscard]] QString windowsContinuedStatementWatchingJobs(WindowsContinuedWork work,
+                                                            const QString& size_expression,
+                                                            const QString& statement,
+                                                            const QString& job_query);
 
 /// Seconds a script waits after an online file system scan before it goes on or reports done.
 /// volsnap.sys (Windows 11 26100) can leave a timer queued in a volume's device object after an
@@ -91,9 +133,18 @@ inline constexpr int kVolumeScanSettleSeconds = 15;
 /// the script could not say.
 [[nodiscard]] QString windowsContinuedWorkDescription(const WindowsContinuedMarker& marker);
 
+/// Takes in the storage job's report @p percent, read at @p at, for @p phase.
+void noteWindowsContinuedProgress(WindowsContinuedPhase& phase, int percent, const QDateTime& at);
+
+/// The seconds left of @p phase, at the rate its share grew from its first change to its last,
+/// once it has grown kWindowsContinuedMeasurePoints points: the points still to do at that rate,
+/// less the time since the last change (at most one point's). Empty while that cannot be said ("the
+/// time left is being worked out"), and for a work whose share starts again each pass.
+[[nodiscard]] std::optional<qint64> windowsContinuedSecondsLeft(const WindowsContinuedPhase& phase);
+
 /// The text shown while @p phase runs: what it is, that it cannot be stopped and that Windows
-/// continues it even if S.A.K. Utility is closed, when it started, and that no time estimate is
-/// available.
+/// continues it even if S.A.K. Utility is closed, when it started, and how far it is: the share
+/// done and the time left when Windows' progress allows one, else why there is none yet.
 [[nodiscard]] QString windowsContinuedPhaseNotice(const WindowsContinuedPhase& phase);
 
 /// The note the close prompt shows while @p phase runs: the same facts, and what exiting does

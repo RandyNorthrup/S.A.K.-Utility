@@ -7,8 +7,13 @@
 # Inherit sensible defaults, then override
 InheritParentConfig: false
 
-# Header filter: only analyze our own headers, not Qt/system
-HeaderFilterRegex: 'include/sak/.*\.h$'
+# Header filter: only analyze our own headers, not Qt/system. Either separator: on Windows clang
+# names a header by the include directory it found it in plus the spelling of the #include, so
+# include/sak/x.h arrives as "<root>\include\sak/x.h", which 'include/sak/.*' never matched, and
+# every finding in a first-party header was dropped (the 2026-09-04 header-filter probe in
+# docs/archive/CODEX_REVIEW_5_REMEDIATION.md; measured again 2026-11-16 in
+# docs/APFS_LIVE_RECERT_FOLLOWONS.md workstream 4).
+HeaderFilterRegex: 'include[\\/]sak[\\/].*\.h$'
 
 # Warnings are errors in CI -- enforce zero tolerance
 WarningsAsErrors: '*'
@@ -102,6 +107,11 @@ FormatStyle: file
 #   readability-identifier-length        flags idiomatic short names (i, x, id).
 #   readability-else-after-return        style only.
 #   readability-uppercase-literal-suffix style only (1u vs 1U).
+#   portability-avoid-pragma-once        #pragma once is the house convention: 394 of 405 first-party
+#                                        headers on 2026-11-17 (the other 11 carry include guards);
+#                                        MSVC and clang-cl, the only compilers that build this
+#                                        program, both honour it. Replacing it is churn with no
+#                                        behaviour change (coordinator decision, 2026-11-17).
 Checks: >
   -*,
   bugprone-*,
@@ -143,6 +153,7 @@ Checks: >
   -readability-else-after-return,
   -readability-uppercase-literal-suffix,
   -readability-convert-member-functions-to-static,
+  -portability-avoid-pragma-once,
 
 CheckOptions:
   # -- Naming conventions (match existing codebase style) -------------

@@ -168,28 +168,28 @@ DWORD applySecurityNoFollow(const QString& path,
 // setting lastError. FAIL CLOSED: a refused reparse point and access-denied both
 // surface as errors; only ERROR_SUCCESS returns a value.
 std::expected<void, sak::error_code> interpretSecurityResult(DWORD result,
-                                                             const char* opLabel,
-                                                             QString& lastError) {
+                                                             const char* op_label,
+                                                             QString& last_error) {
     if (result == ERROR_SUCCESS) {
         return {};
     }
     if (result == kReparseRefused) {
-        lastError = "Refused: target is a reparse point (junction/symlink)";
+        last_error = "Refused: target is a reparse point (junction/symlink)";
         return std::unexpected(sak::error_code::permission_update_failed);
     }
     if (result == kPathRedirected) {
-        lastError = "Refused: path resolves through a redirected junction/symlink ancestor";
+        last_error = "Refused: path resolves through a redirected junction/symlink ancestor";
         return std::unexpected(sak::error_code::permission_update_failed);
     }
     if (result == kHardLinkRefused) {
-        lastError = "Refused: target has multiple hard links (shared underlying file)";
+        last_error = "Refused: target has multiple hard links (shared underlying file)";
         return std::unexpected(sak::error_code::permission_update_failed);
     }
     if (result == ERROR_ACCESS_DENIED) {
-        lastError = "Access denied - administrator privileges required";
+        last_error = "Access denied - administrator privileges required";
         return std::unexpected(sak::error_code::elevation_required);
     }
-    lastError = QString("%1: %2").arg(opLabel).arg(result);
+    last_error = QString("%1: %2").arg(op_label).arg(result);
     return std::unexpected(sak::error_code::permission_update_failed);
 }
 
@@ -210,13 +210,15 @@ DWORD accessForSecurityInfo(SECURITY_INFORMATION si) {
 // within complexity limits. FAIL CLOSED: returns false on a genuine accessor error,
 // or on an explicit present-but-NULL DACL (which would grant EVERYONE full control) --
 // either must abort the apply rather than proceed with a guessed/absent DACL.
-bool collectParsedDacl(PSECURITY_DESCRIPTOR pSD, SECURITY_INFORMATION& si, SecurityChange& change) {
-    BOOL daclPresent = FALSE;
-    BOOL daclDefaulted = FALSE;
-    if (GetSecurityDescriptorDacl(pSD, &daclPresent, &change.dacl, &daclDefaulted) == 0) {
+bool collectParsedDacl(PSECURITY_DESCRIPTOR p_sd,
+                       SECURITY_INFORMATION& si,
+                       SecurityChange& change) {
+    BOOL dacl_present = FALSE;
+    BOOL dacl_defaulted = FALSE;
+    if (GetSecurityDescriptorDacl(p_sd, &dacl_present, &change.dacl, &dacl_defaulted) == 0) {
         return false;
     }
-    if (daclPresent == 0) {
+    if (dacl_present == 0) {
         // No DACL specified: leave the object's DACL untouched (do not set the bit).
         change.dacl = nullptr;
         return true;
@@ -228,7 +230,7 @@ bool collectParsedDacl(PSECURITY_DESCRIPTOR pSD, SECURITY_INFORMATION& si, Secur
     si |= DACL_SECURITY_INFORMATION;
     SECURITY_DESCRIPTOR_CONTROL control = 0;
     DWORD revision = 0;
-    if (GetSecurityDescriptorControl(pSD, &control, &revision) == 0) {
+    if (GetSecurityDescriptorControl(p_sd, &control, &revision) == 0) {
         return false;
     }
     si |= ((control & SE_DACL_PROTECTED) != 0) ? PROTECTED_DACL_SECURITY_INFORMATION
@@ -239,39 +241,39 @@ bool collectParsedDacl(PSECURITY_DESCRIPTOR pSD, SECURITY_INFORMATION& si, Secur
 // Collect ONLY fields a parsed descriptor explicitly carries. Production apply and the pure group
 // seam share this function, so dropping GROUP_SECURITY_INFORMATION is observable without requiring
 // WRITE_OWNER on the test host.
-DWORD collectParsedSecurityChange(PSECURITY_DESCRIPTOR pSD,
+DWORD collectParsedSecurityChange(PSECURITY_DESCRIPTOR p_sd,
                                   SECURITY_INFORMATION& si,
                                   SecurityChange& change) {
     // Refuse a descriptor that carries a SACL (audit / mandatory-integrity label):
     // this path applies only owner/group/DACL, so a SACL must be rejected rather than
     // silently dropped while the rest of the descriptor is applied. A FALSE control
     // query on a freshly-parsed descriptor is an accessor error -> fail closed.
-    SECURITY_DESCRIPTOR_CONTROL sdControl = 0;
-    DWORD sdRevision = 0;
-    if (GetSecurityDescriptorControl(pSD, &sdControl, &sdRevision) == 0) {
+    SECURITY_DESCRIPTOR_CONTROL sd_control = 0;
+    DWORD sd_revision = 0;
+    if (GetSecurityDescriptorControl(p_sd, &sd_control, &sd_revision) == 0) {
         return ERROR_INVALID_SECURITY_DESCR;
     }
-    if ((sdControl & SE_SACL_PRESENT) != 0) {
+    if ((sd_control & SE_SACL_PRESENT) != 0) {
         return kSaclUnsupported;
     }
 
-    BOOL ownerDefaulted = FALSE;
-    if (GetSecurityDescriptorOwner(pSD, &change.owner, &ownerDefaulted) == 0) {
+    BOOL owner_defaulted = FALSE;
+    if (GetSecurityDescriptorOwner(p_sd, &change.owner, &owner_defaulted) == 0) {
         return ERROR_INVALID_SECURITY_DESCR;  // accessor error -> fail closed
     }
     if (change.owner != nullptr) {
         si |= OWNER_SECURITY_INFORMATION;
     }
 
-    BOOL groupDefaulted = FALSE;
-    if (GetSecurityDescriptorGroup(pSD, &change.group, &groupDefaulted) == 0) {
+    BOOL group_defaulted = FALSE;
+    if (GetSecurityDescriptorGroup(p_sd, &change.group, &group_defaulted) == 0) {
         return ERROR_INVALID_SECURITY_DESCR;  // accessor error -> fail closed
     }
     if (change.group != nullptr) {
         si |= GROUP_SECURITY_INFORMATION;
     }
 
-    if (!collectParsedDacl(pSD, si, change)) {
+    if (!collectParsedDacl(p_sd, si, change)) {
         return ERROR_INVALID_SECURITY_DESCR;  // accessor error or present NULL DACL
     }
 
@@ -288,10 +290,10 @@ DWORD collectParsedSecurityChange(PSECURITY_DESCRIPTOR pSD,
 // save-then-restore round-trip. Returns the applySecurityNoFollow result,
 // kReparseRefused/kPathRedirected for a redirected target, or
 // ERROR_INVALID_SECURITY_DESCR when none of owner/group/DACL is specified.
-DWORD applyParsedSecurityDescriptor(const QString& path, PSECURITY_DESCRIPTOR pSD) {
+DWORD applyParsedSecurityDescriptor(const QString& path, PSECURITY_DESCRIPTOR p_sd) {
     SECURITY_INFORMATION si = 0;
     SecurityChange change{};
-    const DWORD collection_result = collectParsedSecurityChange(pSD, si, change);
+    const DWORD collection_result = collectParsedSecurityChange(p_sd, si, change);
     if (collection_result != ERROR_SUCCESS) {
         return collection_result;
     }
@@ -332,10 +334,10 @@ PermissionManager::PermissionManager() {
         // enable any of them rather than silently ignoring it. A missing privilege is
         // not fatal here -- the operation that needs it still fails closed with a real
         // Win32 error -- but a swallowed enablement failure hides why that happens.
-        const bool okBackup = enablePrivilege(SE_BACKUP_NAME);
-        const bool okRestore = enablePrivilege(SE_RESTORE_NAME);
-        const bool okTakeOwnership = enablePrivilege(SE_TAKE_OWNERSHIP_NAME);
-        if (!okBackup || !okRestore || !okTakeOwnership) {
+        const bool ok_backup = enablePrivilege(SE_BACKUP_NAME);
+        const bool ok_restore = enablePrivilege(SE_RESTORE_NAME);
+        const bool ok_take_ownership = enablePrivilege(SE_TAKE_OWNERSHIP_NAME);
+        if (!ok_backup || !ok_restore || !ok_take_ownership) {
             sak::logWarning(
                 "PermissionManager: could not enable all backup/restore/take-ownership "
                 "privileges; ACL operations that need them will fail closed with access denied");
@@ -352,12 +354,12 @@ bool PermissionManager::stripPermissions(const QString& path) {
     return tryStripPermissions(path).has_value();
 }
 
-bool PermissionManager::takeOwnership(const QString& path, const QString& userSID) {
-    return tryTakeOwnership(path, userSID).has_value();
+bool PermissionManager::takeOwnership(const QString& path, const QString& user_sid) {
+    return tryTakeOwnership(path, user_sid).has_value();
 }
 
-bool PermissionManager::setStandardUserPermissions(const QString& path, const QString& userSID) {
-    return trySetStandardUserPermissions(path, userSID).has_value();
+bool PermissionManager::setStandardUserPermissions(const QString& path, const QString& user_sid) {
+    return trySetStandardUserPermissions(path, user_sid).has_value();
 }
 
 // canModifyPermissions was removed here, together with its two tests. It was a public static
@@ -376,31 +378,31 @@ QString PermissionManager::getOwner(const QString& path) {
     if (hasEmbeddedNul(path)) {
         return QString();
     }
-    PSID pOwnerSid = nullptr;
-    PSECURITY_DESCRIPTOR pSD = nullptr;
+    PSID p_owner_sid = nullptr;
+    PSECURITY_DESCRIPTOR p_sd = nullptr;
 
     DWORD const result = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.toStdWString().c_str()),
                                                SE_FILE_OBJECT,
                                                OWNER_SECURITY_INFORMATION,
-                                               &pOwnerSid,
+                                               &p_owner_sid,
                                                nullptr,
                                                nullptr,
                                                nullptr,
-                                               &pSD);
+                                               &p_sd);
 
     if (result != ERROR_SUCCESS) {
         return QString();
     }
 
     LPWSTR sidString = nullptr;
-    QString ownerSid;
-    if (ConvertSidToStringSidW(pOwnerSid, &sidString) != 0) {
-        ownerSid = QString::fromWCharArray(sidString);
+    QString owner_sid;
+    if (ConvertSidToStringSidW(p_owner_sid, &sidString) != 0) {
+        owner_sid = QString::fromWCharArray(sidString);
         LocalFree(sidString);
     }
 
-    LocalFree(pSD);
-    return ownerSid;
+    LocalFree(p_sd);
+    return owner_sid;
 }
 
 QString PermissionManager::getSecurityDescriptorSddl(const QString& path) {
@@ -408,7 +410,7 @@ QString PermissionManager::getSecurityDescriptorSddl(const QString& path) {
         m_lastError = "Refused: path contains an embedded NUL";
         return QString();
     }
-    PSECURITY_DESCRIPTOR pSD = nullptr;
+    PSECURITY_DESCRIPTOR p_sd = nullptr;
     DWORD const result = GetNamedSecurityInfoW(
         const_cast<LPWSTR>(path.toStdWString().c_str()),
         SE_FILE_OBJECT,
@@ -417,28 +419,28 @@ QString PermissionManager::getSecurityDescriptorSddl(const QString& path) {
         nullptr,
         nullptr,
         nullptr,
-        &pSD);
+        &p_sd);
 
     if (result != ERROR_SUCCESS) {
         m_lastError = QString("Failed to get security descriptor: %1").arg(result);
         return QString();
     }
 
-    LPWSTR sddlString = nullptr;
+    LPWSTR sddl_string = nullptr;
     if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            pSD,
+            p_sd,
             SDDL_REVISION_1,
             OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-            &sddlString,
+            &sddl_string,
             nullptr) == 0) {
         m_lastError = QString("Failed to convert security descriptor: %1").arg(GetLastError());
-        LocalFree(pSD);
+        LocalFree(p_sd);
         return QString();
     }
 
-    QString sddl = QString::fromWCharArray(sddlString);
-    LocalFree(sddlString);
-    LocalFree(pSD);
+    QString sddl = QString::fromWCharArray(sddl_string);
+    LocalFree(sddl_string);
+    LocalFree(p_sd);
     return sddl;
 }
 
@@ -453,9 +455,9 @@ bool PermissionManager::setSecurityDescriptorSddl(const QString& path, const QSt
         return false;
     }
 
-    PSECURITY_DESCRIPTOR pSD = nullptr;
+    PSECURITY_DESCRIPTOR p_sd = nullptr;
     if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            const_cast<LPWSTR>(sddl.toStdWString().c_str()), SDDL_REVISION_1, &pSD, nullptr) == 0) {
+            sddl.toStdWString().c_str(), SDDL_REVISION_1, &p_sd, nullptr) == 0) {
         m_lastError = QString("Failed to parse SDDL: %1").arg(GetLastError());
         return false;
     }
@@ -463,8 +465,8 @@ bool PermissionManager::setSecurityDescriptorSddl(const QString& path, const QSt
     // Apply ONLY the fields the SDDL actually specifies (see
     // applyParsedSecurityDescriptor). Forcing OWNER | DACL | PROTECTED would null
     // the owner / set a NULL DACL when the SDDL omitted them.
-    const DWORD result = applyParsedSecurityDescriptor(path, pSD);
-    LocalFree(pSD);
+    const DWORD result = applyParsedSecurityDescriptor(path, p_sd);
+    LocalFree(p_sd);
 
     const QString failure = sddlApplyFailureMessage(result);
     if (!failure.isEmpty()) {
@@ -512,17 +514,18 @@ auto PermissionManager::tryStripPermissions(const QString& path)
     // parent; a nullptr pDacl would set a NULL DACL that grants everyone full
     // access. The change is applied to a verified no-follow handle so a reparse
     // swap cannot redirect it (see applySecurityNoFollow).
-    ACL emptyDacl;
-    if (InitializeAcl(&emptyDacl, sizeof(ACL), ACL_REVISION) == 0) {
+    ACL empty_dacl;
+    if (InitializeAcl(&empty_dacl, sizeof(ACL), ACL_REVISION) == 0) {
         m_lastError = QString("Failed to initialize empty DACL: %1").arg(GetLastError());
         return std::unexpected(sak::error_code::permission_update_failed);
     }
 
-    const SecurityChange change{.si = DACL_SECURITY_INFORMATION |
-                                      UNPROTECTED_DACL_SECURITY_INFORMATION,
-                                .owner = nullptr,
-                                .group = nullptr,
-                                .dacl = &emptyDacl};
+    const SecurityChange change{
+        .si = DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+        .owner = nullptr,
+        .group = nullptr,
+        .dacl = &empty_dacl,
+    };
     const DWORD result = applySecurityNoFollow(path, WRITE_DAC | READ_CONTROL, change);
     return interpretSecurityResult(result, "Failed to strip permissions", m_lastError);
 }
@@ -535,62 +538,67 @@ std::optional<sak::error_code> PermissionManager::takeOwnershipElevationRefusal(
     return std::nullopt;
 }
 
-auto PermissionManager::tryTakeOwnership(const QString& path, const QString& userSID)
+auto PermissionManager::tryTakeOwnership(const QString& path, const QString& user_sid)
     -> std::expected<void, sak::error_code> {
     if (const auto refusal = takeOwnershipElevationRefusal(ElevationManager::isElevated())) {
         m_lastError = "Administrator privileges required to take ownership";
         return std::unexpected(*refusal);
     }
 
-    if (hasEmbeddedNul(userSID)) {
+    if (hasEmbeddedNul(user_sid)) {
         m_lastError = "Invalid SID: embedded NUL";
         return std::unexpected(sak::error_code::invalid_argument);
     }
 
-    PSID pSid = nullptr;
-    if (ConvertStringSidToSidW(const_cast<LPWSTR>(userSID.toStdWString().c_str()), &pSid) == 0) {
+    PSID p_sid = nullptr;
+    if (ConvertStringSidToSidW(user_sid.toStdWString().c_str(), &p_sid) == 0) {
         m_lastError = QString("Invalid SID: %1").arg(GetLastError());
         return std::unexpected(sak::error_code::invalid_argument);
     }
 
     const SecurityChange change{
-        .si = OWNER_SECURITY_INFORMATION, .owner = pSid, .group = nullptr, .dacl = nullptr};
+        .si = OWNER_SECURITY_INFORMATION,
+        .owner = p_sid,
+        .group = nullptr,
+        .dacl = nullptr,
+    };
     const DWORD result = applySecurityNoFollow(path, WRITE_OWNER, change);
-    LocalFree(pSid);
+    LocalFree(p_sid);
     return interpretSecurityResult(result, "Failed to take ownership", m_lastError);
 }
 
-auto PermissionManager::trySetStandardUserPermissions(const QString& path, const QString& userSID)
+auto PermissionManager::trySetStandardUserPermissions(const QString& path, const QString& user_sid)
     -> std::expected<void, sak::error_code> {
-    if (hasEmbeddedNul(userSID)) {
+    if (hasEmbeddedNul(user_sid)) {
         m_lastError = "Invalid SID: embedded NUL";
         return std::unexpected(sak::error_code::invalid_argument);
     }
 
-    PSID pSid = nullptr;
-    if (ConvertStringSidToSidW(const_cast<LPWSTR>(userSID.toStdWString().c_str()), &pSid) == 0) {
+    PSID p_sid = nullptr;
+    if (ConvertStringSidToSidW(user_sid.toStdWString().c_str(), &p_sid) == 0) {
         m_lastError = QString("Invalid SID: %1").arg(GetLastError());
         return std::unexpected(sak::error_code::invalid_argument);
     }
 
     // Keep SYSTEM + Administrators alongside the user (see buildStandardUserDacl).
-    PACL pNewAcl = nullptr;
-    DWORD result = buildStandardUserDacl(pSid, &pNewAcl);
+    PACL p_new_acl = nullptr;
+    DWORD result = buildStandardUserDacl(p_sid, &p_new_acl);
 
     if (result != ERROR_SUCCESS) {
-        LocalFree(pSid);
+        LocalFree(p_sid);
         m_lastError = QString("Failed to create ACL: %1").arg(result);
         return std::unexpected(sak::error_code::permission_update_failed);
     }
 
-    const SecurityChange change{.si = DACL_SECURITY_INFORMATION |
-                                      PROTECTED_DACL_SECURITY_INFORMATION,
-                                .owner = nullptr,
-                                .group = nullptr,
-                                .dacl = pNewAcl};
+    const SecurityChange change{
+        .si = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        .owner = nullptr,
+        .group = nullptr,
+        .dacl = p_new_acl,
+    };
     result = applySecurityNoFollow(path, WRITE_DAC | READ_CONTROL, change);
-    LocalFree(pNewAcl);
-    LocalFree(pSid);
+    LocalFree(p_new_acl);
+    LocalFree(p_sid);
     return interpretSecurityResult(result, "Failed to set permissions", m_lastError);
 }
 
@@ -653,20 +661,20 @@ std::expected<void, QString> restrictFileToCurrentUser(const QString& path) {
     return std::unexpected(refusal);
 }
 
-bool PermissionManager::enablePrivilege(const wchar_t* privilegeName) {
+bool PermissionManager::enablePrivilege(const wchar_t* privilege_name) {
     // Private static; the constructor is the only caller and passes the
     // SE_BACKUP_NAME / SE_RESTORE_NAME / SE_TAKE_OWNERSHIP_NAME literals.
-    Q_ASSERT(privilegeName);
-    HANDLE hToken = nullptr;
+    Q_ASSERT(privilege_name);
+    HANDLE h_token = nullptr;
 
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hToken) ==
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &h_token) ==
         0) {
         return false;
     }
 
     LUID luid;
-    if (LookupPrivilegeValueW(nullptr, privilegeName, &luid) == 0) {
-        CloseHandle(hToken);
+    if (LookupPrivilegeValueW(nullptr, privilege_name, &luid) == 0) {
+        CloseHandle(h_token);
         return false;
     }
 
@@ -675,16 +683,16 @@ bool PermissionManager::enablePrivilege(const wchar_t* privilegeName) {
     tp.Privileges[0].Luid = luid;
     tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
 
-    const bool adjusted = AdjustTokenPrivileges(hToken, FALSE, &tp, sizeof(tp), nullptr, nullptr) !=
-                          0;
+    const bool adjusted =
+        AdjustTokenPrivileges(h_token, FALSE, &tp, sizeof(tp), nullptr, nullptr) != 0;
     // AdjustTokenPrivileges returns nonzero even when it could NOT enable the
     // privilege (the token does not hold it); GetLastError()==ERROR_NOT_ALL_ASSIGNED
     // is the only reliable signal. Capture it BEFORE CloseHandle, which overwrites
     // the thread's last-error. Report failure so a caller never treats an un-enabled
     // privilege as enabled.
-    const DWORD adjustError = GetLastError();
-    CloseHandle(hToken);
-    return adjusted && adjustError != ERROR_NOT_ALL_ASSIGNED;
+    const DWORD adjust_error = GetLastError();
+    CloseHandle(h_token);
+    return adjusted && adjust_error != ERROR_NOT_ALL_ASSIGNED;
 }
 
 }  // namespace sak

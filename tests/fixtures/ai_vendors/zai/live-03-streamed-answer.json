@@ -1,0 +1,549 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "zai",
+ "request": {
+  "body": {
+   "max_tokens": 1024,
+   "messages": [
+    {
+     "content": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+     "role": "system"
+    },
+    {
+     "content": "Reply with the single word SAKLIVE and nothing else.",
+     "role": "user"
+    }
+   ],
+   "model": "glm-5.3-flash",
+   "reasoning_effort": "low",
+   "stream": true,
+   "stream_options": {
+    "include_usage": true
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Authorization": "<redacted>",
+   "Content-Type": "application/json"
+  },
+  "method": "POST",
+  "url": "https://api.z.ai/api/paas/v4/chat/completions"
+ },
+ "response": {
+  "events": [
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": "The",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " user",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " asked",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " to",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " reply",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " with",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " the",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " single",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " word",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " S",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": "AK",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": "L",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": "IVE",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " and",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " nothing",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " else",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": ".",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " The",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " system",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " prompt",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " says",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " to",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " follow",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " the",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " request",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": " exactly",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "reasoning_content": ".",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "SAKLIVE",
+        "role": "assistant"
+       },
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "role": "assistant"
+       },
+       "finish_reason": "stop",
+       "index": 0
+      }
+     ],
+     "created": 1795103265,
+     "id": "20261119234745fc97316411ba42eb",
+     "model": "glm-5.3-flash",
+     "object": "chat.completion.chunk",
+     "usage": {
+      "completion_tokens": 32,
+      "completion_tokens_details": {
+       "reasoning_tokens": 27
+      },
+      "prompt_tokens": 46,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "total_tokens": 78
+     }
+    }
+   },
+   {
+    "data": "[DONE]"
+   }
+  ],
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-03-streamed-answer",
+ "run": "20261119-154734"
+}

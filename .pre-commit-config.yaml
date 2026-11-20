@@ -40,15 +40,17 @@ repos:
     rev: v6.0.0
     hooks:
       # Vendored tool bundles stay byte-identical to their upstream release (Chocolatey's
-      # helper scripts are Authenticode signed), certification evidence stays byte-identical to
+      # helper scripts are Authenticode signed), the web bundles under resources/web/ stay the
+      # bytes their manifest.json pins (a changed byte is a refused page), the vendored shared
+      # browser extension stays the bytes its lock pins, certification evidence stays byte-identical to
       # the hashes its reports record, and a unified diff's blank context line is a single
       # space; rewriting any of them corrupts it.
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
-        exclude: ^tools/(chocolatey|uup|iperf3|smartmontools)/|^artifacts/partition-manager-certification/evidence/|\.patch$
+        exclude: ^tools/(chocolatey|uup|iperf3|smartmontools)/|^browser/shared-extension/|^artifacts/partition-manager-certification/evidence/|\.patch$|^tests/fixtures/image_catalog/|^resources/image_catalog/keys/|^tests/fixtures/ai_protocol_schema/|^resources/web/
         stages: [pre-commit]
       - id: end-of-file-fixer
-        exclude: ^tools/(chocolatey|uup|iperf3|smartmontools)/|^artifacts/partition-manager-certification/evidence/|\.patch$
+        exclude: ^tools/(chocolatey|uup|iperf3|smartmontools)/|^browser/shared-extension/|^artifacts/partition-manager-certification/evidence/|\.patch$|^tests/fixtures/image_catalog/|^resources/image_catalog/keys/|^tests/fixtures/ai_protocol_schema/|^resources/web/
         stages: [pre-commit]
       - id: check-yaml
         stages: [pre-commit]
@@ -153,7 +155,11 @@ repos:
         language: system
         types_or: [c, c++, javascript]
         files: \.(c|cpp|h|hpp|cxx|cc|hxx|js)$
-        exclude: (third_party|3rdparty|external|_archived)/
+        # browser/shared-extension is chrome-control-mcp's extension, vendored and hash-locked:
+        # its gates are that repository's (scripts/run_lizard.py, VENDORED JAVASCRIPT), and so are
+        # the vendored chat UI bundle under resources/web/chat/ (the Workflows canvas beside it is
+        # S.A.K.'s own and is checked).
+        exclude: (third_party|3rdparty|external|_archived|browser/shared-extension|resources/web/chat)/
 
       # -------------------------------------------------------------------
       # cppcheck - deep static analysis of the CHANGED files.
@@ -206,7 +212,73 @@ repos:
         entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
           -File scripts/check_ascii_only.ps1
         language: system
-        exclude: (tools/chocolatey|tools/uup|tools/iperf3|tools/smartmontools|artifacts)/
+        exclude: (tools/chocolatey|tools/uup|tools/iperf3|tools/smartmontools|browser/shared-extension|resources/web/chat|artifacts)/
+
+      # -------------------------------------------------------------------
+      # No raw hardware identifier in a report: a script under scripts/ or tests/ that writes a
+      # drive's .SerialNumber or .UniqueId, or reads the BIOS serial, without hashing it fails
+      # (2026-11-17). Changed files here; the whole tree with no files (T2, manual stage).
+      # -------------------------------------------------------------------
+      - id: raw-hardware-identifiers
+        name: "No raw hardware identifier written (changed scripts)"
+        description: "Serials, UniqueIds and the BIOS serial reach reports only as SHA-256"
+        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          -File scripts/check_no_raw_hardware_identifiers.ps1
+        language: system
+        files: ^(scripts|tests)/.*\.ps1$
+      - id: raw-hardware-identifiers-tree
+        name: "No raw hardware identifier written (whole tree)"
+        description: "Serials, UniqueIds and the BIOS serial reach reports only as SHA-256"
+        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          -File scripts/check_no_raw_hardware_identifiers.ps1
+        language: system
+        pass_filenames: false
+        stages: [manual]
+
+      # -------------------------------------------------------------------
+      # Every program S.A.K. starts is given its working directory (W-D9, docs/WEB_HOST_PLAN.md):
+      # a launch in src/ or include/ that names none fails. It asserts since the post-merge sweep
+      # (2026-11-22) retired the baseline; that file coming back fails too.
+      # Changed files here; the whole tree with no files (T2, manual stage and ci.yml).
+      # -------------------------------------------------------------------
+      - id: child-working-directory
+        name: "Launches name the child's working directory (changed sources)"
+        description: "QProcess, CreateProcess and ShellExecute pass childWorkingDirectory(); no openUrl, no self-opening links"
+        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          -File scripts/check_child_working_directory.ps1
+        language: system
+        files: ^((src|include)/.*\.(cpp|h)|scripts/child_working_directory_baseline\.txt)$
+      - id: child-working-directory-tree
+        name: "Launches name the child's working directory (whole tree)"
+        description: "QProcess, CreateProcess and ShellExecute pass childWorkingDirectory(); no openUrl, no self-opening links"
+        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          -File scripts/check_child_working_directory.ps1
+        language: system
+        pass_filenames: false
+        stages: [manual]
+
+      # -------------------------------------------------------------------
+      # Form labels carry no trailing colon (owner rule 2026-11-19): a new label in src/ or
+      # include/ (C++ or .ui) that ends with ':' fails unless it is in
+      # scripts/label_colon_baseline.txt (report-only until the post-merge pass removes them;
+      # scripts/remove_label_colons.py decides what is a label). Changed files here (the whole
+      # tree when the baseline changes); the whole tree in the manual stage.
+      # -------------------------------------------------------------------
+      - id: label-colons
+        name: "Form labels carry no trailing colon (changed sources)"
+        description: "QLabel, addRow and .ui label text does not end with ':'"
+        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          -File scripts/check_label_colons.ps1
+        language: system
+        files: ^((src|include)/.*\.(cpp|h|hpp|ui)|scripts/label_colon_baseline\.txt|scripts/remove_label_colons\.py)$
+      - id: label-colons-tree
+        name: "Form labels carry no trailing colon (whole tree)"
+        description: "QLabel, addRow and .ui label text does not end with ':'"
+        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          -File scripts/check_label_colons.ps1
+        language: system
+        pass_filenames: false
+        stages: [manual]
 
       # -------------------------------------------------------------------
       # Partition filesystem tool manifest integrity. Runs when the bundled tool tree
@@ -391,6 +463,17 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # T1 on changed files (T2 twin: the static-gates and build-test steps in ci.yml, the whole
+      # tree and the built programs): S.A.K.'s files never name the owner's harness product or cite
+      # its repository's paths (owner rule 2026-11-19). Meta's Muse names are not affected.
+      - id: branding
+        name: "Branding (no harness product name, no repository path citations)"
+        description: "S.A.K.'s files never name the owner's harness product or cite its paths"
+        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+          -File scripts/check_branding.ps1
+        language: system
+        files: ^(src|include|resources|docs|scripts|tests)/
+
       # T2: every bundled third-party component must carry its license.
       - id: third-party-licenses
         name: "Third-party license check"
@@ -549,15 +632,47 @@ repos:
         require_serial: true
         stages: [manual]
 
-      # T4: clang-tidy naming health/regression gate. Non-core stays at zero. Core is analyzed
-      #     completely with zero processing/compiler errors; its measured debt is allowed only
-      #     outside the machine-readable clean-TU ratchet. Needs reconstructed compile
-      #     databases.
-      - id: clang-tidy-naming
-        name: "clang-tidy naming health + zero-debt ratchet"
-        description: "Non-core stays clean; core analysis stays healthy and cleaned TUs stay zero"
-        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
-          -File scripts/clang_tidy_naming_gate.ps1
+      # T2/T4: clang-tidy finding ratchet (scripts/clang_tidy_baseline.txt). CI runs it over the
+      #     translation units each push changes (T2, ci.yml tidy-changed) and over every one
+      #     nightly (T4, nightly.yml tidy-ratchet). This local twin analyzes the translation
+      #     units of the files given:
+      #       pre-commit run --hook-stage manual clang-tidy-ratchet --files <changed files>
+      #     It compiles every file it analyzes (a configured build/ tree, LLVM in Program Files),
+      #     so it is never a commit hook: run it on a PC that builds. A fixed finding is lowered
+      #     out of the baseline with python scripts/clang_tidy_ratchet.py ... --update-baseline.
+      - id: clang-tidy-ratchet
+        name: "clang-tidy ratchet (no new finding, fixed ones lowered)"
+        description: "Every clang-tidy finding is baselined by identity; none may be added"
+        entry: python scripts/clang_tidy_ratchet.py --mode changed --files
+        language: system
+        types_or: [c, c++]
+        files: ^(src|include)/.*\.(c|cpp|h)$
+        exclude: (third_party|3rdparty|external|_archived)/
+        require_serial: true
+        stages: [manual]
+
+      # T4: coverage ledger (scripts/coverage_baseline.json), after a clang-cl coverage build
+      #     (scripts/build_coverage_tree.ps1) and a run of scripts/run_branch_coverage.ps1
+      #     -SummaryJson build-cov/coverage/coverage-summary.json. No subsystem's line or branch
+      #     rate may fall; a new file meets its subsystem's floor.
+      - id: coverage-ledger
+        name: "Coverage ledger (per-subsystem line and branch ratchet)"
+        description: "No subsystem's coverage falls; new files meet their floor"
+        entry: python scripts/coverage_ledger.py check
+          --summary build-cov/coverage/coverage-summary.json
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+
+      # T4 (manual, hours): the generated mutation sweep over the high-risk subsystems
+      #     (scripts/mutation_sweep.json) against scripts/mutation_sweep_baseline.json. It
+      #     rebuilds a test target per mutant in build/ and edits sources while it runs (the
+      #     harness restores them byte for byte), so run it in a checkout nothing else uses.
+      - id: mutation-sweep
+        name: "Generated mutation sweep (survivor ratchet)"
+        description: "No new surviving mutant and no lower score in a high-risk subsystem"
+        entry: python scripts/mutation_sweep.py run --all --resume
         language: system
         pass_filenames: false
         always_run: true
@@ -575,16 +690,4 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
-        stages: [manual]
-
-      # T4: RelWithDebInfo line coverage over the curated test set after a coverage build.
-      - id: coverage-measurement
-        name: "RelWithDebInfo line coverage measurement"
-        description: "Run OpenCppCoverage over registered tests after coverage build"
-        entry: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
-          -File scripts/run_coverage.ps1
-          -TestRegex ^test_(pst_parser|fuzz_pst_parser|mbox_parser|fuzz_mbox_headers|fuzz_mbox_transfer_decoder|iso_analyzer|fuzz_iso_analyzer|ai_tool_policy|fuzz_command_classifier|fuzz_email_sanitizer|fuzz_mcp_framing|crash_reporter|encryption|input_validator|path_utils|email_types)$
-          -OutDir build/coverage
-        language: system
-        pass_filenames: false
         stages: [manual]

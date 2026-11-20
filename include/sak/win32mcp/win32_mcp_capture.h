@@ -21,10 +21,12 @@ struct CaptureRequest {
     // handle/coordinate. An all-zero request has an empty rect, which captureBgra rejects via
     // validateCaptureRect -- it fails closed rather than capturing from a garbage window/region.
     void* hwnd = nullptr;  // non-null: PrintWindow that window; null: BitBlt the screen rect
-    long left = 0;         // capture rect in virtual-screen coordinates
+    // NOLINTBEGIN(google-runtime-int) ; RECT's LONG fields; the header is windows.h-free
+    long left = 0;  // capture rect in virtual-screen coordinates
     long top = 0;
     long right = 0;
     long bottom = 0;
+    // NOLINTEND(google-runtime-int)
     int max_edge = 0;  // downscale so max(width,height) <= max_edge (engine/transport limit)
 };
 
@@ -41,10 +43,12 @@ struct CaptureBits {
 
 struct WindowRect {
     void* hwnd = nullptr;  // the matched top-level window (HWND)
-    long left = 0;         // window bounds in virtual-screen coordinates
+    // NOLINTBEGIN(google-runtime-int) ; RECT's LONG fields; the header is windows.h-free
+    long left = 0;  // window bounds in virtual-screen coordinates
     long top = 0;
     long right = 0;
     long bottom = 0;
+    // NOLINTEND(google-runtime-int)
 };
 
 // Find the first visible top-level window whose lower-cased title contains `needle_lower` and

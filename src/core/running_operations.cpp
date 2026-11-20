@@ -31,8 +31,8 @@ struct Registration {
 // Deliberately never destroyed: entries capture their owners, and a static destructor running
 // after those owners is not a moment to touch them.
 std::vector<Registration>& registrations() {
-    static auto* const instance = new std::vector<Registration>;
-    return *instance;
+    static auto* const kInstance = new std::vector<Registration>;
+    return *kInstance;
 }
 
 bool onGuiThread() {
@@ -54,8 +54,8 @@ std::vector<Registration> liveRegistrations() {
 }
 
 std::function<void(const QObject*)>& changeListener() {
-    static auto* const listener = new std::function<void(const QObject*)>;
-    return *listener;
+    static auto* const kListener = new std::function<void(const QObject*)>;
+    return *kListener;
 }
 
 }  // namespace
@@ -71,11 +71,13 @@ void RunningOperations::add(QObject* owner,
         return;
     }
     pruneDeadOwners();
-    registrations().push_back(Registration{.owner = owner,
-                                           .name = name,
-                                           .is_running = std::move(is_running),
-                                           .request_cancel = std::move(request_cancel),
-                                           .cannot_stop_note = std::move(cannot_stop_note)});
+    registrations().push_back(Registration{
+        .owner = owner,
+        .name = name,
+        .is_running = std::move(is_running),
+        .request_cancel = std::move(request_cancel),
+        .cannot_stop_note = std::move(cannot_stop_note),
+    });
 }
 
 QStringList RunningOperations::runningNames(const QObject* except) {

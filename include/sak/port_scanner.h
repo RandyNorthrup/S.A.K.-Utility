@@ -53,7 +53,7 @@ public:
     [[nodiscard]] static QString getServiceName(uint16_t port);
 
 Q_SIGNALS:
-    void scanStarted(QString target, int totalPorts);
+    void scanStarted(QString target, int total_ports);
     void portScanned(sak::PortScanResult result);
     void scanProgress(int scanned, int total);
     void scanComplete(QVector<sak::PortScanResult> results);

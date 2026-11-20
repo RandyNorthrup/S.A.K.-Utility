@@ -8,6 +8,7 @@
 
 #include "sak/advanced_search_worker.h"
 #include "sak/app_action_guards.h"
+#include "sak/busy_feedback.h"
 #include "sak/drive_unmounter.h"
 #include "sak/file_explorer_archive_service.h"
 #include "sak/file_explorer_archive_worker.h"
@@ -23,10 +24,13 @@
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/multi_select_menu.h"
+#include "sak/panel_chrome.h"
 #include "sak/portable_settings.h"
 #include "sak/process_runner.h"
 #include "sak/recycle_bin.h"
 #include "sak/rich_text_safety.h"
+#include "sak/section_separator.h"
 #include "sak/storage_inventory_worker.h"
 #include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
@@ -102,6 +106,10 @@
 namespace sak {
 
 namespace {
+
+// The keys of the explorer's secondary items in the main window's status bar.
+constexpr const char* kStatusItemsKey = "items";
+constexpr const char* kStatusSelectedKey = "selected";
 
 /// "1 item", "3 items": every item count this panel shows.
 QString itemsCount(qint64 count) {
@@ -479,10 +487,6 @@ bool isViewModeCommand(const FileExplorerCommandId command) {
     return std::ranges::find(kViewCommands, command) != kViewCommands.end();
 }
 
-bool isLocalFsTarget(const FileManagementTarget& target) {
-    return target.local_file_system;
-}
-
 bool isMountedVolumeTarget(const FileManagementTarget& target) {
     return target.local_file_system || target.kind == FileManagementTargetKind::LocalPath;
 }
@@ -495,6 +499,26 @@ QString shownTargetPath(const FileManagementTarget& target, const QString& path)
 
 bool isPartitionTarget(const FileManagementTarget& target) {
     return target.kind == FileManagementTargetKind::Partition;
+}
+
+// The Mounted Volumes section: the places Windows mounts, a drive or a folder such as Home. A
+// partition or an image that a native file system makes browsable is listed in its own section;
+// listed here as well, a drive scan showed it twice.
+bool isMountedVolumeSectionTarget(const FileManagementTarget& target) {
+    return target.kind == FileManagementTargetKind::LocalPath;
+}
+
+// The place a mounted target opens, whichever source offered it: a drive scan offers C: as
+// "Disk 0 Partition 3 - NTFS" beside the mounted volume "Local Disk (C:)", with the same root.
+// Windows paths, so letter case does not tell two places apart.
+QString volumeIdentity(const FileManagementTarget& target) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(target.root_path.trimmed())).toCaseFolded();
+}
+
+// The sidebar badges only the exception; a writable place shows nothing extra. The state is in
+// the row's tooltip and accessible description either way.
+bool isBadgedTargetState(const QString& badge) {
+    return badge == QStringLiteral("Read-only") || badge == QStringLiteral("Blocked");
 }
 
 bool isRawImageTarget(const FileManagementTarget& target) {
@@ -515,7 +539,7 @@ QString sidebarIconKeyForTarget(const FileManagementTarget& target) {
     if (isWritableMacDiskTarget(target)) {
         return QStringLiteral("shield");
     }
-    if (isLocalFsTarget(target) || isMountedVolumeTarget(target) || isPartitionTarget(target)) {
+    if (isMountedVolumeTarget(target) || isPartitionTarget(target)) {
         return QStringLiteral("drive");
     }
     return QStringLiteral("file");
@@ -572,12 +596,12 @@ FileManagementExplorerPanel::FileManagementExplorerPanel(
     RunningOperations::add(
         this,
         tr("File copy or move"),
-        [this]() {
+        [this] {
             return std::ranges::any_of(m_active_io_workers, [](const WorkerBase* worker) {
                 return worker != nullptr && worker->isRunning();
             });
         },
-        [this]() {
+        [this] {
             for (WorkerBase* worker : std::as_const(m_active_io_workers)) {
                 if (worker != nullptr) {
                     worker->requestStop();
@@ -662,7 +686,7 @@ void FileManagementExplorerPanel::setupUi() {
         m_sidebar->settingsButton(),
         &QPushButton::clicked,
         this,
-        [this]() { showExplorerSettings(); },
+        [this] { showExplorerSettings(); },
         Qt::QueuedConnection);
     // Files SidebarViewModel drag targets: items drop onto tag rows
     // (drag-to-tag) and target rows (copy/move to that location), and
@@ -681,9 +705,6 @@ void FileManagementExplorerPanel::setupUi() {
 
     buildCommandAndNavBars(center, center_layout);
     buildContentArea(center, center_layout);
-    // Files puts the status bar INSIDE the content column (MainPage.xaml
-    // InnerContent row 5), not across the sidebar.
-    buildStatusRow(center_layout);
 
     connectUiSignals();
     installCommandShortcuts();
@@ -701,7 +722,7 @@ void FileManagementExplorerPanel::buildCommandAndNavBars(QWidget* center,
 
     // Flyout menus rebuild on open so entries always carry the live command
     // context (enabled state + blockers), matching how the context menus work.
-    connect(m_command_bar->newMenu(), &QMenu::aboutToShow, this, [this]() {
+    connect(m_command_bar->newMenu(), &QMenu::aboutToShow, this, [this] {
         QMenu* menu = m_command_bar->newMenu();
         menu->clear();
         const FileExplorerCommandContext context = commandContext();
@@ -709,7 +730,7 @@ void FileManagementExplorerPanel::buildCommandAndNavBars(QWidget* center,
         addCommandMenuAction(menu, FileExplorerCommandId::CreateEmptyFile, context);
         addCommandMenuAction(menu, FileExplorerCommandId::WriteFile, context);
     });
-    connect(m_command_bar->selectionMenu(), &QMenu::aboutToShow, this, [this]() {
+    connect(m_command_bar->selectionMenu(), &QMenu::aboutToShow, this, [this] {
         QMenu* menu = m_command_bar->selectionMenu();
         menu->clear();
         const FileExplorerCommandContext context = commandContext();
@@ -717,19 +738,19 @@ void FileManagementExplorerPanel::buildCommandAndNavBars(QWidget* center,
         addCommandMenuAction(menu, FileExplorerCommandId::InvertSelection, context);
         addCommandMenuAction(menu, FileExplorerCommandId::ClearSelection, context);
     });
-    connect(m_command_bar->sortMenu(), &QMenu::aboutToShow, this, [this]() {
+    connect(m_command_bar->sortMenu(), &QMenu::aboutToShow, this, [this] {
         rebuildSortMenu(m_command_bar->sortMenu());
     });
-    connect(m_command_bar->cutButton(), &QPushButton::clicked, this, [this]() {
+    connect(m_command_bar->cutButton(), &QPushButton::clicked, this, [this] {
         executeCommand(FileExplorerCommandId::CutItems);
     });
-    connect(m_command_bar->copyButton(), &QPushButton::clicked, this, [this]() {
+    connect(m_command_bar->copyButton(), &QPushButton::clicked, this, [this] {
         executeCommand(FileExplorerCommandId::CopyItems);
     });
-    connect(m_command_bar->pasteButton(), &QPushButton::clicked, this, [this]() {
+    connect(m_command_bar->pasteButton(), &QPushButton::clicked, this, [this] {
         executeCommand(FileExplorerCommandId::Paste);
     });
-    connect(m_command_bar->propertiesButton(), &QPushButton::clicked, this, [this]() {
+    connect(m_command_bar->propertiesButton(), &QPushButton::clicked, this, [this] {
         executeCommand(FileExplorerCommandId::Properties);
     });
 }
@@ -746,7 +767,7 @@ void FileManagementExplorerPanel::rebuildSortMenu(QMenu* menu, const bool includ
     // Files sort flyout (Toolbar.xaml ArrangementOptions): checkable sort-by
     // entries, then Ascending/Descending. Sorting runs through the shared
     // proxy model, so it applies to every layout mode.
-    auto* proxy = (m_pane != nullptr) ? m_pane->sortFilterModel() : nullptr;
+    const auto* proxy = (m_pane != nullptr) ? m_pane->sortFilterModel() : nullptr;
     if (proxy == nullptr) {
         return;
     }
@@ -767,7 +788,7 @@ void FileManagementExplorerPanel::rebuildSortMenu(QMenu* menu, const bool includ
         action->setCheckable(true);
         action->setChecked(column == current_column);
         const int sort_column = column;
-        connect(action, &QAction::triggered, this, [this, sort_column]() {
+        connect(action, &QAction::triggered, this, [this, sort_column] {
             applySortOrder(sort_column, m_pane->sortFilterModel()->sortOrder());
         });
     }
@@ -775,13 +796,13 @@ void FileManagementExplorerPanel::rebuildSortMenu(QMenu* menu, const bool includ
     QAction* ascending = menu->addAction(tr("Ascending"));
     ascending->setCheckable(true);
     ascending->setChecked(current_order == Qt::AscendingOrder);
-    connect(ascending, &QAction::triggered, this, [this, current_column]() {
+    connect(ascending, &QAction::triggered, this, [this, current_column] {
         applySortOrder(current_column, Qt::AscendingOrder);
     });
     QAction* descending = menu->addAction(tr("Descending"));
     descending->setCheckable(true);
     descending->setChecked(current_order == Qt::DescendingOrder);
-    connect(descending, &QAction::triggered, this, [this, current_column]() {
+    connect(descending, &QAction::triggered, this, [this, current_column] {
         applySortOrder(current_column, Qt::DescendingOrder);
     });
     menu->addSeparator();
@@ -823,7 +844,7 @@ void FileManagementExplorerPanel::rebuildGroupMenu(QMenu* menu) {
         action->setChecked(option == current);
         option_group->addAction(action);
         const FileExplorerGroupOption value = option;
-        connect(action, &QAction::triggered, this, [this, value]() {
+        connect(action, &QAction::triggered, this, [this, value] {
             applyGrouping(value, m_pane_state.view.group_date_unit, m_pane_state.view.group_order);
         });
     }
@@ -841,7 +862,7 @@ void FileManagementExplorerPanel::addGroupDirectionActions(QMenu* menu) {
     ascending->setCheckable(true);
     ascending->setChecked(m_pane_state.view.group_order == Qt::AscendingOrder);
     ascending->setEnabled(grouped);
-    connect(ascending, &QAction::triggered, this, [this]() {
+    connect(ascending, &QAction::triggered, this, [this] {
         applyGrouping(m_pane_state.view.group_option,
                       m_pane_state.view.group_date_unit,
                       Qt::AscendingOrder);
@@ -850,7 +871,7 @@ void FileManagementExplorerPanel::addGroupDirectionActions(QMenu* menu) {
     descending->setCheckable(true);
     descending->setChecked(m_pane_state.view.group_order == Qt::DescendingOrder);
     descending->setEnabled(grouped);
-    connect(descending, &QAction::triggered, this, [this]() {
+    connect(descending, &QAction::triggered, this, [this] {
         applyGrouping(m_pane_state.view.group_option,
                       m_pane_state.view.group_date_unit,
                       Qt::DescendingOrder);
@@ -876,7 +897,7 @@ void FileManagementExplorerPanel::addGroupDateUnitActions(QMenu* menu) {
         action->setEnabled(date_grouping);
         unit_group->addAction(action);
         const FileExplorerGroupDateUnit value = unit;
-        connect(action, &QAction::triggered, this, [this, value]() {
+        connect(action, &QAction::triggered, this, [this, value] {
             applyGrouping(m_pane_state.view.group_option, value, m_pane_state.view.group_order);
         });
     }
@@ -901,7 +922,7 @@ void FileManagementExplorerPanel::applySortOrder(const int column, const Qt::Sor
         return;
     }
     m_pane->sortFilterModel()->sort(column, order);
-    if (auto* table = m_pane->tableView()) {
+    if (const auto* table = m_pane->tableView()) {
         table->horizontalHeader()->setSortIndicator(column, order);
     }
 }
@@ -920,7 +941,7 @@ void FileManagementExplorerPanel::addSortPlacementActions(QMenu* menu) {
         action->setCheckable(true);
         action->setChecked(m_pane_state.view.folder_placement == placement);
         const FileExplorerFolderSortPlacement value = placement;
-        connect(action, &QAction::triggered, this, [this, value]() {
+        connect(action, &QAction::triggered, this, [this, value] {
             applyFolderSortPlacement(value);
         });
     }
@@ -941,36 +962,6 @@ void FileManagementExplorerPanel::applyFolderSortPlacement(
     saveViewSettings();
 }
 
-void FileManagementExplorerPanel::buildStatusRow(QVBoxLayout* root_layout) {
-    auto* row = new QWidget(this);
-    row->setObjectName(QStringLiteral("fileExplorerStatusRow"));
-    auto* row_layout = new QHBoxLayout(row);
-    row_layout->setContentsMargins(
-        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
-    row_layout->setSpacing(ui::kSpacingSmall);
-
-    // Files StatusBar.xaml col0: item count | selected count | selection size.
-    m_items_count_label = new QLabel(row);
-    m_items_count_label->setObjectName(QStringLiteral("fileExplorerItemsCountLabel"));
-    m_items_count_label->setAccessibleDescription(tr("Folder item count"));
-    row_layout->addWidget(m_items_count_label, 0);
-
-    m_selection_count_label = new QLabel(row);
-    m_selection_count_label->setObjectName(QStringLiteral("fileExplorerSelectionCountLabel"));
-    m_selection_count_label->setAccessibleDescription(tr("Selected item count and size"));
-    m_selection_count_label->setVisible(false);
-    row_layout->addWidget(m_selection_count_label, 0);
-
-    m_summary_label = new QLabel(tr("No target selected"), row);
-    m_summary_label->setObjectName(QStringLiteral("fileExplorerSummaryLabel"));
-    m_summary_label->setWordWrap(false);
-    m_summary_label->setAccessibleDescription(tr("Explorer target summary"));
-    row_layout->addStretch(1);
-    row_layout->addWidget(m_summary_label, 0);
-
-    root_layout->addWidget(row, 0);
-}
-
 namespace {
 
 // Sums the byte sizes of the selected FILE rows (directories excluded),
@@ -988,29 +979,187 @@ uint64_t selectedFileBytes(const FileExplorerPane* pane, const QModelIndexList& 
 
 }  // namespace
 
+// The panel draws no status row (owner, 2026-11-19): the ACTIVE pane's status and counts go in
+// the main window's status bar, so they swap when the other pane is focused.
 void FileManagementExplorerPanel::updateStatusCounts() {
-    if ((m_items_count_label == nullptr) || (m_selection_count_label == nullptr)) {
+    PanelChrome* chrome = PanelChrome::of(this);
+    if (m_pane == nullptr) {
+        chrome->clearStatus();
         return;
     }
-    const int item_count = ((m_pane != nullptr) && (m_pane->sortFilterModel() != nullptr))
-                               ? m_pane->sortFilterModel()->rowCount()
-                               : 0;
-    m_items_count_label->setText(itemsCount(item_count));
+    chrome->setPrimary(m_pane->statusText());
+    const int item_count =
+        (m_pane->sortFilterModel() != nullptr) ? m_pane->sortFilterModel()->rowCount() : 0;
+    chrome->setSecondary(QString::fromLatin1(kStatusItemsKey), itemsCount(item_count));
 
-    QModelIndexList rows = ((m_pane != nullptr) && (m_pane->sharedSelectionModel() != nullptr))
+    QModelIndexList rows = (m_pane->sharedSelectionModel() != nullptr)
                                ? m_pane->sharedSelectionModel()->selectedRows()
                                : QModelIndexList{};
     rows.removeIf([this](const QModelIndex& index) { return !m_pane->hasViewEntry(index.row()); });
-    if (!rows.isEmpty()) {
-        QString text = tr("%1 selected").arg(itemsCount(rows.size()));
-        const uint64_t selected_bytes = selectedFileBytes(m_pane, rows);
-        if (selected_bytes > 0) {
-            text += QStringLiteral("   %1").arg(FileExplorerItemModel::sizeText(selected_bytes));
-        }
-        m_selection_count_label->setText(text);
+    QString selected = tr("%1 selected").arg(itemsCount(rows.size()));
+    const uint64_t selected_bytes = selectedFileBytes(m_pane, rows);
+    if (selected_bytes > 0) {
+        selected += QStringLiteral("   %1").arg(FileExplorerItemModel::sizeText(selected_bytes));
     }
-    m_selection_count_label->setVisible(!rows.isEmpty());
+    // Files hides its selection readout while nothing is selected; an empty text removes it.
+    chrome->setSecondary(QString::fromLatin1(kStatusSelectedKey),
+                         rows.isEmpty() ? QString() : selected);
 }
+
+namespace {
+
+/// Keeps the tab row's two buttons a tab's height: the new-tab button square, the tab-actions
+/// button as wide as its icon and chevron need. The tab bar is exactly a tab tall (it draws no
+/// base), and its height follows the font and the style, so it is read whenever it changes.
+class TabHeightFollower final : public QObject {
+public:
+    TabHeightFollower(QTabBar* tab_bar, QToolButton* tab_actions, QPushButton* new_tab)
+        : QObject(tab_bar), m_tab_bar(tab_bar), m_tab_actions(tab_actions), m_new_tab(new_tab) {
+        tab_bar->installEventFilter(this);
+        follow();
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == m_tab_bar &&
+            (event->type() == QEvent::Resize || event->type() == QEvent::StyleChange ||
+             event->type() == QEvent::FontChange || event->type() == QEvent::Polish)) {
+            follow();
+        }
+        return false;
+    }
+
+private:
+    void follow() {
+        const int height = m_tab_bar->count() > 0 ? m_tab_bar->tabRect(0).height()
+                                                  : m_tab_bar->sizeHint().height();
+        if (height <= 0) {
+            return;
+        }
+        m_new_tab->setFixedSize(height, height);
+        m_tab_actions->setFixedSize(ui::kExplorerTabActionsWidthPx, height);
+    }
+
+    QTabBar* m_tab_bar;
+    QToolButton* m_tab_actions;
+    QPushButton* m_new_tab;
+};
+
+void followTabHeight(QTabBar* tab_bar, QToolButton* tab_actions, QPushButton* new_tab) {
+    new TabHeightFollower(tab_bar, tab_actions, new_tab);
+}
+
+/// The explorer's tab bar: never wider than its tabs, so the "+" after it sits right after the
+/// last tab. A tab bar with scroll buttons asks for a minimum of two scroll buttons plus 75 px
+/// whatever its tabs need (QTabBar::minimumSizeHint), and under the app theme's scroll buttons
+/// that is wider than one short tab: the row gave the bar that minimum and the "+" sat about
+/// 70 px after the only tab in the main window. The minimum is now the tabs' own width at most;
+/// when the row is narrower than the tabs, the bar still shrinks to it and scrolls.
+class ExplorerTabBar final : public QTabBar {
+public:
+    using QTabBar::QTabBar;
+
+    [[nodiscard]] QSize minimumSizeHint() const override {
+        QSize hint = QTabBar::minimumSizeHint();
+        hint.setWidth(std::min(hint.width(), sizeHint().width()));
+        return hint;
+    }
+};
+
+/// Files TabBar.xaml TabStripHeader: the tab-actions button LEFT of the tabs (pane
+/// split/arrange/close menu); its icon and chevron are centred together.
+QToolButton* makeTabActionsButton(QWidget* row) {
+    auto* tab_actions = new QToolButton(row);
+    tab_actions->setObjectName(QStringLiteral("fileExplorerTabActionsButton"));
+    tab_actions->setIcon(FileExplorerIconRegistry::iconForKey(QStringLiteral("dual-pane")));
+    tab_actions->setIconSize(QSize(ui::kUiIconSmall, ui::kUiIconSmall));
+    tab_actions->setPopupMode(QToolButton::InstantPopup);
+    tab_actions->setAccessibleName(FileManagementExplorerPanel::tr("Tab actions menu"));
+    tab_actions->setToolTip(FileManagementExplorerPanel::tr("Split, arrange, or close panes"));
+    return tab_actions;
+}
+
+/// Files TabBar.xaml AddTabButton: a square of a tab's height right after the last tab.
+QPushButton* makeNewTabButton(QWidget* row) {
+    auto* new_tab = new QPushButton(row);
+    new_tab->setObjectName(QStringLiteral("fileExplorerNewTabButton"));
+    new_tab->setIcon(FileExplorerIconRegistry::iconForKey(QStringLiteral("plus")));
+    new_tab->setIconSize(QSize(ui::kUiIconSmall, ui::kUiIconSmall));
+    new_tab->setAccessibleName(FileManagementExplorerPanel::tr("Open a new explorer tab"));
+    new_tab->setToolTip(FileManagementExplorerPanel::tr("Open a new tab at the current location"));
+    return new_tab;
+}
+
+/// Gives File Explorer's shell its default proportions until the user drags a handle. The file
+/// list is the main area: each visible side pane starts at its minimum width (the sidebar's
+/// kFileExplorerSidebarMinW, or its compact rail; the details pane's kFileExplorerDetailsPaneMinW)
+/// and the centre takes the rest. Left to itself, QSplitter starts the side panes at their size
+/// hints; while the command bar's whole row was the centre's minimum that pushed them back down,
+/// but once the bar could shrink into More, the 1028 px main window left the file list about
+/// 160 px. Applied on every resize of the splitter (its first real width, then window resizes)
+/// and whenever a side pane is shown or hidden; once the user drags a handle, their sizes stay.
+/// Nothing saves the shell's sizes, so there is no saved state to defer to.
+class ShellDefaultSizer final : public QObject {
+public:
+    ShellDefaultSizer(QSplitter* splitter, QWidget* centre)
+        : QObject(splitter), m_splitter(splitter), m_centre(centre) {
+        splitter->installEventFilter(this);
+        for (int index = 0; index < splitter->count(); ++index) {
+            if (splitter->widget(index) != centre) {
+                splitter->widget(index)->installEventFilter(this);
+            }
+        }
+        connect(splitter, &QSplitter::splitterMoved, this, [this] { m_user_sized = true; });
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        const bool resized = watched == m_splitter && event->type() == QEvent::Resize;
+        const bool pane_toggled = watched != m_splitter && (event->type() == QEvent::ShowToParent ||
+                                                            event->type() == QEvent::HideToParent);
+        if (!m_user_sized && (resized || pane_toggled)) {
+            applyDefaultSizes();
+        }
+        return false;
+    }
+
+private:
+    void applyDefaultSizes() {
+        QList<int> sizes;
+        int centre_index = -1;
+        int room = m_splitter->contentsRect().width();
+        int shown_count = 0;
+        for (int index = 0; index < m_splitter->count(); ++index) {
+            const QWidget* pane = m_splitter->widget(index);
+            const bool shown = !pane->isHidden();
+            shown_count += shown ? 1 : 0;
+            if (pane == m_centre) {
+                centre_index = index;
+                sizes << 0;
+                continue;
+            }
+            // A hidden pane keeps this size for when it is shown again.
+            sizes << pane->minimumWidth();
+            room -= shown ? pane->minimumWidth() : 0;
+        }
+        if (centre_index < 0) {
+            return;
+        }
+        // The centre is the splitter's only stretching widget, so QSplitter gives it whatever the
+        // side panes leave; its figure only keeps the list's total honest (0 means its minimum).
+        room -= m_splitter->handleWidth() * std::max(shown_count - 1, 0);
+        sizes.replace(centre_index, std::max(room, 0));
+        m_splitter->setSizes(sizes);
+    }
+
+    QSplitter* m_splitter;
+    QWidget* m_centre;
+    bool m_user_sized{false};
+};
+
+void keepShellDefaultSizes(QSplitter* splitter, QWidget* centre) {
+    new ShellDefaultSizer(splitter, centre);
+}
+
+}  // namespace
 
 void FileManagementExplorerPanel::buildTabBar(QVBoxLayout* center_layout) {
     auto* row = new QWidget(this);
@@ -1018,44 +1167,37 @@ void FileManagementExplorerPanel::buildTabBar(QVBoxLayout* center_layout) {
     auto* row_layout = new QHBoxLayout(row);
     row_layout->setContentsMargins(
         ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
-    row_layout->setSpacing(ui::kSpacingTight);
+    // One strip: every item is a tab's height and the same gap from the next as two tabs. Each
+    // tab carries that gap after itself, so nothing is added after the tab bar.
+    row_layout->setSpacing(ui::kMarginNone);
 
-    // Files TabBar.xaml TabStripHeader: a 30x30 tab-actions button LEFT of
-    // the tabs (pane split/arrange/close menu), rebuilt on open.
-    auto* tab_actions = new QToolButton(row);
-    tab_actions->setObjectName(QStringLiteral("fileExplorerTabActionsButton"));
-    tab_actions->setIcon(FileExplorerIconRegistry::iconForKey(QStringLiteral("dual-pane")));
-    tab_actions->setPopupMode(QToolButton::InstantPopup);
-    tab_actions->setAccessibleName(tr("Tab actions menu"));
-    tab_actions->setToolTip(tr("Split, arrange, or close panes"));
-    tab_actions->setFixedSize(ui::kUiButtonHeightMini, ui::kUiButtonHeightMini);
+    QToolButton* tab_actions = makeTabActionsButton(row);
     auto* tab_actions_menu = new QMenu(tab_actions);
     tab_actions_menu->setObjectName(QStringLiteral("fileExplorerTabActionsMenu"));
     tab_actions->setMenu(tab_actions_menu);
-    connect(tab_actions_menu, &QMenu::aboutToShow, this, [this, tab_actions_menu]() {
+    connect(tab_actions_menu, &QMenu::aboutToShow, this, [this, tab_actions_menu] {
         rebuildTabActionsMenu(tab_actions_menu);
     });
-    row_layout->addWidget(tab_actions, 0);
+    row_layout->addWidget(tab_actions, 0, Qt::AlignBottom);
+    row_layout->addSpacing(ui::kExplorerTabGapPx);
 
-    m_tab_bar = new QTabBar(row);
+    m_tab_bar = new ExplorerTabBar(row);
     m_tab_bar->setObjectName(QStringLiteral("fileExplorerTabBar"));
     m_tab_bar->setAccessibleName(tr("Explorer tabs"));
-    m_tab_bar->setTabsClosable(true);
+    // The explorer gives each tab a close button of its own (installTabCloseButtons): Qt's drew
+    // a fixed-colour image, faint on a dark tab, flush against the tab's edge.
+    m_tab_bar->setTabsClosable(false);
     m_tab_bar->setMovable(true);
     m_tab_bar->setExpanding(false);
     m_tab_bar->setDrawBase(false);
     m_tab_bar->addTab(tr("New Tab"));
-    nameTabCloseButtons();
-    row_layout->addWidget(m_tab_bar, 0);
+    installTabCloseButtons();
+    row_layout->addWidget(m_tab_bar, 0, Qt::AlignBottom);
 
-    auto* new_tab = new QPushButton(row);
-    new_tab->setObjectName(QStringLiteral("fileExplorerNewTabButton"));
-    new_tab->setIcon(FileExplorerIconRegistry::iconForKey(QStringLiteral("plus")));
-    new_tab->setAccessibleName(tr("Open a new explorer tab"));
-    new_tab->setToolTip(tr("Open a new tab at the current location"));
-    new_tab->setFixedWidth(ui::kUiButtonHeightMini);
-    row_layout->addWidget(new_tab, 0);
+    QPushButton* new_tab = makeNewTabButton(row);
+    row_layout->addWidget(new_tab, 0, Qt::AlignBottom);
     row_layout->addStretch(1);
+    followTabHeight(m_tab_bar, tab_actions, new_tab);
 
     center_layout->addWidget(row);
 
@@ -1085,8 +1227,8 @@ void FileManagementExplorerPanel::rebuildTabActionsMenu(QMenu* menu) {
     }
     menu->clear();
     // Files tab-actions flyout: split pane V/H, arrange panes V/H, close pane.
-    menu->addAction(tr("Split pane vertically"), this, [this]() { splitPane(Qt::Horizontal); });
-    menu->addAction(tr("Split pane horizontally"), this, [this]() { splitPane(Qt::Vertical); });
+    menu->addAction(tr("Split pane vertically"), this, [this] { splitPane(Qt::Horizontal); });
+    menu->addAction(tr("Split pane horizontally"), this, [this] { splitPane(Qt::Vertical); });
     menu->addSeparator();
     const bool splitter_horizontal = (m_pane_splitter != nullptr) &&
                                      m_pane_splitter->orientation() == Qt::Horizontal;
@@ -1094,7 +1236,7 @@ void FileManagementExplorerPanel::rebuildTabActionsMenu(QMenu* menu) {
     arrange_vertical->setCheckable(true);
     arrange_vertical->setChecked(m_dual_pane_enabled && splitter_horizontal);
     arrange_vertical->setEnabled(m_dual_pane_enabled);
-    connect(arrange_vertical, &QAction::triggered, this, [this]() {
+    connect(arrange_vertical, &QAction::triggered, this, [this] {
         if (m_pane_splitter) {
             m_pane_splitter->setOrientation(Qt::Horizontal);
         }
@@ -1103,7 +1245,7 @@ void FileManagementExplorerPanel::rebuildTabActionsMenu(QMenu* menu) {
     arrange_horizontal->setCheckable(true);
     arrange_horizontal->setChecked(m_dual_pane_enabled && !splitter_horizontal);
     arrange_horizontal->setEnabled(m_dual_pane_enabled);
-    connect(arrange_horizontal, &QAction::triggered, this, [this]() {
+    connect(arrange_horizontal, &QAction::triggered, this, [this] {
         if (m_pane_splitter) {
             m_pane_splitter->setOrientation(Qt::Vertical);
         }
@@ -1111,7 +1253,7 @@ void FileManagementExplorerPanel::rebuildTabActionsMenu(QMenu* menu) {
     menu->addSeparator();
     QAction* close_pane = menu->addAction(tr("Close pane"));
     close_pane->setEnabled(m_dual_pane_enabled);
-    connect(close_pane, &QAction::triggered, this, [this]() {
+    connect(close_pane, &QAction::triggered, this, [this] {
         if (m_dual_pane_enabled) {
             toggleDualPane();
         }
@@ -1137,25 +1279,25 @@ void FileManagementExplorerPanel::showTabContextMenu(const QPoint& point) {
     // Files TabFlyout order (TabBar.xaml 21-58); "Move tab to new window" is
     // EXCLUDED (the explorer is a tab inside the S.A.K. shell).
     menu.addAction(tr("New tab"), this, &FileManagementExplorerPanel::openCurrentLocationInNewTab);
-    QAction* duplicate = menu.addAction(tr("Duplicate tab"), this, [this]() {
+    QAction* duplicate = menu.addAction(tr("Duplicate tab"), this, [this] {
         executeCommand(FileExplorerCommandId::DuplicateTab);
     });
     duplicate->setEnabled(index >= 0);
     menu.addSeparator();
-    QAction* close_left = menu.addAction(tr("Close tabs to the left"), this, [this, index]() {
+    QAction* close_left = menu.addAction(tr("Close tabs to the left"), this, [this, index] {
         closeTabsRelative(index, -1);
     });
     close_left->setEnabled(index > 0);
-    QAction* close_right = menu.addAction(tr("Close tabs to the right"), this, [this, index]() {
+    QAction* close_right = menu.addAction(tr("Close tabs to the right"), this, [this, index] {
         closeTabsRelative(index, 1);
     });
     close_right->setEnabled(index >= 0 && index < m_tab_bar->count() - 1);
-    QAction* close_others = menu.addAction(tr("Close other tabs"), this, [this, index]() {
+    QAction* close_others = menu.addAction(tr("Close other tabs"), this, [this, index] {
         closeTabsRelative(index, 0);
     });
     close_others->setEnabled(index >= 0 && m_tab_bar->count() > 1);
     menu.addSeparator();
-    QAction* reopen = menu.addAction(tr("Reopen tab"), this, [this]() {
+    QAction* reopen = menu.addAction(tr("Reopen tab"), this, [this] {
         executeCommand(FileExplorerCommandId::ReopenClosedTab);
     });
     reopen->setEnabled(!m_closed_tabs.isEmpty());
@@ -1176,20 +1318,42 @@ void FileManagementExplorerPanel::closeTabsRelative(const int index, const int d
     }
 }
 
-void FileManagementExplorerPanel::nameTabCloseButtons() {
+QToolButton* FileManagementExplorerPanel::makeTabCloseButton() {
+    auto* button = new QToolButton(m_tab_bar);
+    button->setObjectName(QStringLiteral("fileExplorerTabCloseButton"));
+    // The palette-tinted close icon: the theme's text colour, on a tab of either theme.
+    button->setIcon(FileExplorerIconRegistry::iconForKey(QStringLiteral("close")));
+    button->setIconSize(QSize(ui::kExplorerTabCloseBoxPx, ui::kExplorerTabCloseBoxPx));
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setToolTip(tr("Close tab"));
+    // The box, then the end margin the style sheet gives it (tabStyles); QTabBar reserves and
+    // places a tab button at the size it already has.
+    button->setFixedSize(ui::kExplorerTabCloseBoxPx + ui::kExplorerTabCloseMarginEndPx,
+                         ui::kExplorerTabCloseBoxPx);
+    connect(button, &QToolButton::clicked, this, [this, button] {
+        for (int index = 0; index < m_tab_bar->count(); ++index) {
+            if (m_tab_bar->tabButton(index, QTabBar::RightSide) == button) {
+                onTabCloseRequested(index);
+                return;
+            }
+        }
+    });
+    return button;
+}
+
+void FileManagementExplorerPanel::installTabCloseButtons() {
     if (m_tab_bar == nullptr) {
         return;
     }
-    // QTabBar creates its close buttons automatically once tabs are closable;
-    // give each an accessible name so screen readers and the audit can identify it.
     for (int i = 0; i < m_tab_bar->count(); ++i) {
-        for (const auto side : {QTabBar::RightSide, QTabBar::LeftSide}) {
-            if (QWidget* button = m_tab_bar->tabButton(i, side)) {
-                button->setAccessibleName(tr("Close tab"));
-                button->setAccessibleDescription(
-                    tr("Close explorer tab: %1").arg(m_tab_bar->tabText(i)));
-            }
+        QWidget* button = m_tab_bar->tabButton(i, QTabBar::RightSide);
+        if (button == nullptr) {
+            button = makeTabCloseButton();
+            m_tab_bar->setTabButton(i, QTabBar::RightSide, button);
         }
+        // Named for screen readers and the accessibility audit, with the tab it closes.
+        button->setAccessibleName(tr("Close tab"));
+        button->setAccessibleDescription(tr("Close explorer tab: %1").arg(m_tab_bar->tabText(i)));
     }
 }
 
@@ -1203,7 +1367,6 @@ void FileManagementExplorerPanel::buildContentArea(QWidget* center, QVBoxLayout*
     installTagProvider(m_item_model);
     installIconProvider(m_item_model);
     installIconProvider(m_pane->columnsPreviewModel());
-    m_status_label = m_pane->statusLabel();
     center_layout->addWidget(m_pane_splitter, 1);
 
     m_details_pane = new FileExplorerDetailsPane(m_shell_splitter);
@@ -1215,6 +1378,7 @@ void FileManagementExplorerPanel::buildContentArea(QWidget* center, QVBoxLayout*
     m_shell_splitter->setStretchFactor(0, 0);
     m_shell_splitter->setStretchFactor(1, 1);
     m_shell_splitter->setStretchFactor(kCenterPaneStretchIndex, 0);
+    keepShellDefaultSizes(m_shell_splitter, center);
 }
 
 void FileManagementExplorerPanel::connectUiSignals() {
@@ -1246,7 +1410,7 @@ void FileManagementExplorerPanel::connectToolbarSignals() {
             Qt::QueuedConnection);
     // Files ToggleSidebarAction switches Expanded <-> Compact (the 56px
     // icon rail); the narrow-width responsive collapse still hides it.
-    connect(m_sidebar_toggle_button, &QPushButton::clicked, this, [this]() {
+    connect(m_sidebar_toggle_button, &QPushButton::clicked, this, [this] {
         if (m_sidebar) {
             setSidebarCompact(!m_sidebar->isCompact());
         }
@@ -1258,12 +1422,12 @@ void FileManagementExplorerPanel::connectToolbarSignals() {
     // Files SearchAction surfaces: the button enters the omnibar search mode;
     // Enter in the persistent quick-search box submits straight into the
     // listing (Files SubmitSearch).
-    connect(m_search_button, &QPushButton::clicked, this, [this]() {
+    connect(m_search_button, &QPushButton::clicked, this, [this] {
         if (m_omnibar) {
             m_omnibar->setMode(FileExplorerOmnibarMode::Search);
         }
     });
-    connect(m_search_box, &QLineEdit::returnPressed, this, [this]() {
+    connect(m_search_box, &QLineEdit::returnPressed, this, [this] {
         submitExplorerSearch(m_search_box->text().trimmed());
     });
     connect(m_command_button,
@@ -1338,7 +1502,7 @@ void FileManagementExplorerPanel::connectOmnibarModeSignals() {
     m_search_suggest_timer = new QTimer(this);
     m_search_suggest_timer->setSingleShot(true);
     m_search_suggest_timer->setInterval(kSearchSuggestDebounceMs);
-    connect(m_search_suggest_timer, &QTimer::timeout, this, [this]() {
+    connect(m_search_suggest_timer, &QTimer::timeout, this, [this] {
         runSearchSuggestions(m_pending_search_suggest);
     });
     // Leaving search mode cancels the pending debounce and the live worker.
@@ -1402,7 +1566,7 @@ void FileManagementExplorerPanel::installSelectionCheckboxes(FileExplorerPane* p
     // Files ShowCheckboxesWhenSelectingItems: the checkbox mirrors the
     // selection, so the model reads a per-pane snapshot of selected paths and
     // checkbox clicks route back into the selection model.
-    auto checked_paths = std::make_shared<QSet<QString>>();
+    const auto checked_paths = std::make_shared<QSet<QString>>();
     pane->itemModel()->setCheckboxProviders(
         [checked_paths](const QString& path) { return checked_paths->contains(path); },
         [this, pane](const QString& path, const bool checked) {
@@ -1415,7 +1579,7 @@ void FileManagementExplorerPanel::installSelectionCheckboxes(FileExplorerPane* p
     connect(pane->sharedSelectionModel(),
             &QItemSelectionModel::selectionChanged,
             this,
-            [pane, checked_paths]() {
+            [pane, checked_paths] {
                 checked_paths->clear();
                 const QModelIndexList rows = pane->sharedSelectionModel()
                                                  ? pane->sharedSelectionModel()->selectedRows()
@@ -1456,11 +1620,17 @@ void FileManagementExplorerPanel::connectPaneViewSignals(const FileExplorerPane*
 
 void FileManagementExplorerPanel::connectPaneSignals(FileExplorerPane* pane, int pane_index) {
     installSelectionCheckboxes(pane);
+    // Only the active pane's status is shown; the other keeps its own until it is focused.
+    connect(pane, &FileExplorerPane::statusTextChanged, this, [this, pane](const QString& text) {
+        if (pane == m_pane) {
+            PanelChrome::of(this)->setPrimary(text);
+        }
+    });
     if (pane->sharedSelectionModel() != nullptr) {
         connect(pane->sharedSelectionModel(),
                 &QItemSelectionModel::selectionChanged,
                 this,
-                [this, pane, pane_index]() {
+                [this, pane, pane_index] {
                     // Only a real (non-empty) selection promotes a pane to active, so an empty
                     // selection signal (e.g. a model reset on the hidden second pane) never steals
                     // focus from the pane the user is working in.
@@ -1487,7 +1657,7 @@ void FileManagementExplorerPanel::connectPaneSignals(FileExplorerPane* pane, int
             [this, pane_index, model = pane->itemModel()](const int row, const QString& new_name) {
                 const QString source_path = model->hasEntry(row) ? model->entryAt(row).path
                                                                  : QString();
-                QTimer::singleShot(0, this, [this, pane_index, row, new_name, source_path]() {
+                QTimer::singleShot(0, this, [this, pane_index, row, new_name, source_path] {
                     activatePane(pane_index);
                     performInlineRename(row, new_name, source_path);
                 });
@@ -1915,7 +2085,7 @@ void FileManagementExplorerPanel::installCommandShortcuts() {
         }
         auto* shortcut = new QShortcut(QKeySequence(command.shortcut), this);
         shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(shortcut, &QShortcut::activated, this, [this, command_id]() {
+        connect(shortcut, &QShortcut::activated, this, [this, command_id] {
             executeCommand(command_id);
         });
     }
@@ -1928,7 +2098,7 @@ void FileManagementExplorerPanel::installAuxiliaryShortcuts() {
     // mode; the filter header moved to Ctrl+Shift+F (ToggleFilterHeaderAction).
     auto* search_shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+F")), this);
     search_shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(search_shortcut, &QShortcut::activated, this, [this]() {
+    connect(search_shortcut, &QShortcut::activated, this, [this] {
         if (m_omnibar) {
             m_omnibar->setMode(FileExplorerOmnibarMode::Search);
         }
@@ -1959,7 +2129,7 @@ void FileManagementExplorerPanel::installAuxiliaryShortcuts() {
     // Files ToggleSidebarAction: Ctrl+B shows/hides the sidebar pane.
     auto* sidebar_shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+B")), this);
     sidebar_shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(sidebar_shortcut, &QShortcut::activated, this, [this]() {
+    connect(sidebar_shortcut, &QShortcut::activated, this, [this] {
         if (m_sidebar_toggle_button) {
             m_sidebar_toggle_button->click();
         }
@@ -1983,24 +2153,24 @@ void FileManagementExplorerPanel::installFilesAliasShortcuts() {
     // Files secondary hotkeys: Backspace = NavigateBack, Ctrl+R =
     // RefreshItems, Ctrl+D = DeleteItem, F3 = Search. Line edits keep these
     // keys because QLineEdit claims them in ShortcutOverride.
-    connect(addPanelShortcut(QStringLiteral("Backspace")), &QShortcut::activated, this, [this]() {
+    connect(addPanelShortcut(QStringLiteral("Backspace")), &QShortcut::activated, this, [this] {
         executeCommand(FileExplorerCommandId::Back);
     });
-    connect(addPanelShortcut(QStringLiteral("Ctrl+R")), &QShortcut::activated, this, [this]() {
+    connect(addPanelShortcut(QStringLiteral("Ctrl+R")), &QShortcut::activated, this, [this] {
         executeCommand(FileExplorerCommandId::Refresh);
     });
-    connect(addPanelShortcut(QStringLiteral("Ctrl+D")), &QShortcut::activated, this, [this]() {
+    connect(addPanelShortcut(QStringLiteral("Ctrl+D")), &QShortcut::activated, this, [this] {
         executeCommand(FileExplorerCommandId::Delete);
     });
     // Files SearchAction second hotkey: F3 also enters the search mode.
-    connect(addPanelShortcut(QStringLiteral("F3")), &QShortcut::activated, this, [this]() {
+    connect(addPanelShortcut(QStringLiteral("F3")), &QShortcut::activated, this, [this] {
         if (m_omnibar) {
             m_omnibar->setMode(FileExplorerOmnibarMode::Search);
         }
     });
     // Files EditPathAction: Ctrl+L / Alt+D focus the omnibar path editor.
     for (const auto* key : {"Ctrl+L", "Alt+D"}) {
-        connect(addPanelShortcut(QString::fromLatin1(key)), &QShortcut::activated, this, [this]() {
+        connect(addPanelShortcut(QString::fromLatin1(key)), &QShortcut::activated, this, [this] {
             if (m_omnibar) {
                 m_omnibar->setAddressEditMode(true);
             }
@@ -2016,37 +2186,37 @@ void FileManagementExplorerPanel::installTabShortcuts() {
             this,
             &FileManagementExplorerPanel::openCurrentLocationInNewTab);
     for (const auto* key : {"Ctrl+W", "Ctrl+F4"}) {
-        connect(addPanelShortcut(QString::fromLatin1(key)), &QShortcut::activated, this, [this]() {
+        connect(addPanelShortcut(QString::fromLatin1(key)), &QShortcut::activated, this, [this] {
             if (m_tab_bar) {
                 onTabCloseRequested(m_tab_bar->currentIndex());
             }
         });
     }
-    connect(addPanelShortcut(QStringLiteral("Ctrl+Tab")), &QShortcut::activated, this, [this]() {
+    connect(addPanelShortcut(QStringLiteral("Ctrl+Tab")), &QShortcut::activated, this, [this] {
         cycleTab(1);
     });
     connect(addPanelShortcut(QStringLiteral("Ctrl+Shift+Tab")),
             &QShortcut::activated,
             this,
-            [this]() { cycleTab(-1); });
+            [this] { cycleTab(-1); });
     constexpr int kMaxTabShortcutDigit = 9;
     for (int digit = 1; digit <= kMaxTabShortcutDigit; ++digit) {
         connect(addPanelShortcut(QStringLiteral("Ctrl+%1").arg(digit)),
                 &QShortcut::activated,
                 this,
-                [this, digit]() { selectTabByNumber(digit); });
+                [this, digit] { selectTabByNumber(digit); });
     }
 }
 
 void FileManagementExplorerPanel::installPaneShortcuts() {
     // Files SplitPaneVertically / SplitPaneHorizontally / CloseActivePane.
-    connect(addPanelShortcut(QStringLiteral("Alt+Shift+V")), &QShortcut::activated, this, [this]() {
+    connect(addPanelShortcut(QStringLiteral("Alt+Shift+V")), &QShortcut::activated, this, [this] {
         splitPane(Qt::Horizontal);
     });
-    connect(addPanelShortcut(QStringLiteral("Alt+Shift+H")), &QShortcut::activated, this, [this]() {
+    connect(addPanelShortcut(QStringLiteral("Alt+Shift+H")), &QShortcut::activated, this, [this] {
         splitPane(Qt::Vertical);
     });
-    connect(addPanelShortcut(QStringLiteral("Ctrl+Alt+W")), &QShortcut::activated, this, [this]() {
+    connect(addPanelShortcut(QStringLiteral("Ctrl+Alt+W")), &QShortcut::activated, this, [this] {
         if (m_dual_pane_enabled) {
             toggleDualPane();
         }
@@ -2080,7 +2250,6 @@ void FileManagementExplorerPanel::setTargets(QVector<FileManagementTarget> targe
     rebuildTargetList(m_last_target_id);
     if (m_targets.isEmpty()) {
         m_item_model->clear();
-        m_summary_label->setText(tr("No target selected"));
         if (m_pane != nullptr) {
             m_pane->showEmptyState(tr("No File Explorer targets are available."));
         }
@@ -2101,14 +2270,10 @@ void FileManagementExplorerPanel::appendTarget(const FileManagementTarget& targe
 }
 
 void FileManagementExplorerPanel::appendSidebarHeader(const QString& text) {
-    auto* item = new QListWidgetItem(text, m_target_list);
+    // The shared section header: smaller, semibold and muted, indented less than the places, a
+    // separator line above it after the first section (section_separator.h).
+    QListWidgetItem* item = ui::addSectionHeader(m_target_list, text);
     item->setData(kSidebarKindRole, static_cast<int>(SidebarEntryKind::Header));
-    item->setFlags(Qt::NoItemFlags);
-    item->setToolTip(text);
-    QFont header_font = m_target_list->font();
-    header_font.setPointSize(ui::kFontSizeNote);
-    header_font.setWeight(QFont::DemiBold);
-    item->setFont(header_font);
 }
 
 void FileManagementExplorerPanel::appendSidebarTarget(const FileManagementTarget& target,
@@ -2120,16 +2285,23 @@ void FileManagementExplorerPanel::appendSidebarTarget(const FileManagementTarget
     // "\n" + targetSubtitle(), which the item view never draws: Qt's item text
     // rendering collapses the newline and elides, so every row read as
     // "Home (Randy)  [Writable]..." -- a badge that looked truncated and a subtitle
-    // the user could not see at any width. The subtitle moved into the tooltip.
-    const QString label = QStringLiteral("%1  [%2]").arg(target.label, targetBadge(target));
-    auto* item = new QListWidgetItem(icon, label, m_target_list);
+    // the user could not see at any width. The subtitle moved into the tooltip. A bracketed
+    // "[Writable]" said what nearly every place is; only a read-only or blocked place is badged
+    // now, in small muted type at the row's end.
+    const QString state = targetBadge(target);
+    auto* item = new QListWidgetItem(icon, target.label, m_target_list);
     item->setData(kSidebarKindRole, static_cast<int>(SidebarEntryKind::Target));
     item->setData(kTargetIndexRole, target_index);
+    if (isBadgedTargetState(state)) {
+        item->setData(ui::kSectionRowBadgeRole, state);
+    }
+    item->setData(Qt::AccessibleDescriptionRole, state);
     // root_path names a mounted medium (including MTP/phone device names), so the tooltip -- a
     // sink with no plain-text mode -- shows it literally.
     item->setToolTip(
-        ui::asLiteralRichText(QStringLiteral("%1\n%2\n%3")
+        ui::asLiteralRichText(QStringLiteral("%1\n%2\n%3\n%4")
                                   .arg(target.root_path,
+                                       state,
                                        FileManagementFileSystemBridge::capabilitySummary(target),
                                        targetSubtitle(target))));
     if (!target.blockers.isEmpty()) {
@@ -2138,18 +2310,47 @@ void FileManagementExplorerPanel::appendSidebarTarget(const FileManagementTarget
 }
 
 void FileManagementExplorerPanel::appendSidebarTargetsWhere(
-    const QString& title, bool (*predicate)(const FileManagementTarget&)) {
-    appendSidebarHeader(title);
+    const QString& title,
+    bool (*predicate)(const FileManagementTarget&),
+    const bool once_per_volume) {
+    QList<int> shown;
+    QSet<QString> volumes;
     for (int index = 0; index < m_targets.size(); ++index) {
-        if (predicate(m_targets.at(index))) {
-            appendSidebarTarget(m_targets.at(index), index);
+        const FileManagementTarget& target = m_targets.at(index);
+        if (!predicate(target)) {
+            continue;
         }
+        if (once_per_volume) {
+            const QString volume = volumeIdentity(target);
+            if (volumes.contains(volume)) {
+                continue;  // the first source to offer a place names it
+            }
+            volumes.insert(volume);
+        }
+        shown.append(index);
+    }
+    // One rule for every section: an empty one is left out. The actions that add places (Scan
+    // Disks, Add Raw/Image) are the sidebar footer's buttons and always show.
+    if (shown.isEmpty()) {
+        return;
+    }
+    appendSidebarHeader(title);
+    for (const int index : std::as_const(shown)) {
+        appendSidebarTarget(m_targets.at(index), index);
     }
 }
 
 void FileManagementExplorerPanel::appendSidebarTargetsById(const QString& title,
                                                            const QStringList& target_ids,
                                                            const bool warn_when_missing) {
+    // Empty, the section is left out; a pin whose target is offline still has its row.
+    const bool has_rows =
+        std::ranges::any_of(target_ids, [this, warn_when_missing](const QString& target_id) {
+            return warn_when_missing || targetIndexForId(target_id) >= 0;
+        });
+    if (!has_rows) {
+        return;
+    }
     appendSidebarHeader(title);
     for (int position = 0; position < target_ids.size(); ++position) {
         const QString& target_id = target_ids.at(position);
@@ -2210,10 +2411,11 @@ void FileManagementExplorerPanel::addSidebarSectionToggleMenu(QMenu* parent_menu
     // sidebar section, applied immediately.
     QMenu* sections = parent_menu->addMenu(tr("Show sections"));
     sections->setObjectName(QStringLiteral("fileExplorerSidebarSectionsMenu"));
+    // Several sections at once: check boxes that stay open while toggled (sak::MultiSelectMenu).
+    MultiSelectMenu::attach(sections);
     static constexpr std::array kSections = {
         std::pair{"home", QT_TR_NOOP("Home")},
         std::pair{"favorites", QT_TR_NOOP("Favorites")},
-        std::pair{"thispc", QT_TR_NOOP("This PC")},
         std::pair{"mounted", QT_TR_NOOP("Mounted Volumes")},
         std::pair{"partitions", QT_TR_NOOP("Disks and Partitions")},
         std::pair{"rawimages", QT_TR_NOOP("Raw Images")},
@@ -2238,11 +2440,13 @@ void FileManagementExplorerPanel::appendVisibleSidebarSections() {
                                  m_favorite_target_ids,
                                  /*warn_when_missing=*/true);
     }
-    if (sidebarSectionVisible(QStringLiteral("thispc"))) {
-        appendSidebarTargetsWhere(tr("This PC"), &isLocalFsTarget);
-    }
+    // "This PC" listed every local place a second time, under Mounted Volumes too; it is gone, and
+    // a "thispc" value saved by an older build is never read. Mounted Volumes lists each place
+    // once, however many sources offered it.
     if (sidebarSectionVisible(QStringLiteral("mounted"))) {
-        appendSidebarTargetsWhere(tr("Mounted Volumes"), &isMountedVolumeTarget);
+        appendSidebarTargetsWhere(tr("Mounted Volumes"),
+                                  &isMountedVolumeSectionTarget,
+                                  /*once_per_volume=*/true);
     }
     if (sidebarSectionVisible(QStringLiteral("partitions"))) {
         appendSidebarTargetsWhere(tr("Disks and Partitions"), &isPartitionTarget);
@@ -2329,27 +2533,48 @@ void FileManagementExplorerPanel::selectTargetById(const QString& target_id) {
     if ((m_target_list == nullptr) || target_id.trimmed().isEmpty()) {
         return;
     }
+    auto [row, index] = sidebarTargetRowWhere([this, &target_id](const int candidate) {
+        return FileExplorerTargetId::fromTarget(m_targets.at(candidate)).value == target_id;
+    });
+    const int wanted = targetIndexForId(target_id);
+    if (row < 0 && wanted >= 0 && isMountedVolumeSectionTarget(m_targets.at(wanted))) {
+        // Mounted Volumes lists a place once: a target another source also offered marks the row
+        // that names the place.
+        const QString volume = volumeIdentity(m_targets.at(wanted));
+        row = sidebarTargetRowWhere([this, &volume](const int candidate) {
+                  return isMountedVolumeSectionTarget(m_targets.at(candidate)) &&
+                         volumeIdentity(m_targets.at(candidate)) == volume;
+              }).first;
+        index = wanted;
+    }
+    if (row < 0) {
+        return;
+    }
+    if (index == m_current_target_index) {
+        // Re-selecting the already-active target (e.g. after a sidebar rebuild for a
+        // tag edit or favorite reorder) must only restore the visual selection; a
+        // live signal would reset navigation history and yank the pane to the root.
+        const QSignalBlocker blocker(m_target_list);
+        m_target_list->setCurrentRow(row);
+    } else {
+        m_target_list->setCurrentRow(row);
+    }
+}
+
+std::pair<int, int> FileManagementExplorerPanel::sidebarTargetRowWhere(
+    const std::function<bool(int)>& matches) const {
     for (int row = 0; row < m_target_list->count(); ++row) {
-        auto* item = m_target_list->item(row);
+        const auto* item = m_target_list->item(row);
         if ((item == nullptr) ||
             item->data(kSidebarKindRole).toInt() != static_cast<int>(SidebarEntryKind::Target)) {
             continue;
         }
         const int index = item->data(kTargetIndexRole).toInt();
-        if (index >= 0 && index < m_targets.size() &&
-            FileExplorerTargetId::fromTarget(m_targets.at(index)).value == target_id) {
-            if (index == m_current_target_index) {
-                // Re-selecting the already-active target (e.g. after a sidebar rebuild for a
-                // tag edit or favorite reorder) must only restore the visual selection; a
-                // live signal would reset navigation history and yank the pane to the root.
-                const QSignalBlocker blocker(m_target_list);
-                m_target_list->setCurrentRow(row);
-            } else {
-                m_target_list->setCurrentRow(row);
-            }
-            return;
+        if (index >= 0 && index < m_targets.size() && matches(index)) {
+            return {row, index};
         }
     }
+    return {-1, -1};
 }
 
 void FileManagementExplorerPanel::rememberRecentTarget(const QString& target_id) {
@@ -2511,7 +2736,7 @@ void FileManagementExplorerPanel::setExplorerViewMode(const FileExplorerViewMode
     saveViewSettings();
     Q_EMIT statusMessage(tr("Explorer view switched to %1").arg(viewModeName(mode)),
                          sak::kTimerStatusMessageMs);
-    QTimer::singleShot(0, this, [this]() { updateActionButtons(); });
+    QTimer::singleShot(0, this, [this] { updateActionButtons(); });
 }
 
 QAbstractItemView* FileManagementExplorerPanel::currentItemView() const {
@@ -2610,7 +2835,6 @@ void FileManagementExplorerPanel::resetListingForUnavailableTarget(const QString
     ++m_listing_revision[m_active_pane_index];
     ++m_columns_preview_revision;
     if (is_error) {
-        m_summary_label->setText(message);
         m_item_model->clear();
     }
     if (m_pane != nullptr) {
@@ -2671,7 +2895,7 @@ int localTargetIndexHolding(const QVector<FileManagementTarget>& targets, const 
         if (!target.local_file_system || !target.can_browse || target.root_path.isEmpty()) {
             continue;
         }
-        QString root = QDir::cleanPath(QDir::fromNativeSeparators(target.root_path));
+        const QString root = QDir::cleanPath(QDir::fromNativeSeparators(target.root_path));
         const bool inside =
             wanted.compare(root, Qt::CaseInsensitive) == 0 ||
             wanted.startsWith(root.endsWith(QLatin1Char('/')) ? root : root + QLatin1Char('/'),
@@ -2752,7 +2976,6 @@ void FileManagementExplorerPanel::loadDirectory(const QString& path, const bool 
         m_pane->clearColumnsPreview();
         m_pane->showLoadingState(tr("Loading %1...").arg(m_current_path));
     }
-    m_summary_label->setText(tr("Loading %1...").arg(m_current_path));
     updateActionButtons();
     updateActiveTabLabel();
 
@@ -2760,13 +2983,14 @@ void FileManagementExplorerPanel::loadDirectory(const QString& path, const bool 
     connect(watcher,
             &QFutureWatcher<FileManagementListResult>::finished,
             this,
-            [this, watcher, listing_revision, load_pane]() {
+            [this, watcher, listing_revision, load_pane] {
                 watcher->deleteLater();
                 deliverListingResult(watcher->result(), listing_revision, load_pane);
             });
-    watcher->setFuture(QtConcurrent::run([target, path = m_current_path]() {
+    watcher->setFuture(QtConcurrent::run([target, path = m_current_path] {
         return FileManagementFileSystemBridge::listDirectory(target, path, kExplorerListMaxEntries);
     }));
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) parented; deleteLater on finish
 }
 
 void FileManagementExplorerPanel::loadColumnsPreview(const QString& path) {
@@ -2786,7 +3010,7 @@ void FileManagementExplorerPanel::loadColumnsPreview(const QString& path) {
     connect(watcher,
             &QFutureWatcher<FileManagementListResult>::finished,
             this,
-            [this, watcher, preview_revision, requested_path, target_id]() {
+            [this, watcher, preview_revision, requested_path, target_id] {
                 watcher->deleteLater();
                 if (preview_revision != m_columns_preview_revision || !m_pane) {
                     return;
@@ -2802,7 +3026,7 @@ void FileManagementExplorerPanel::loadColumnsPreview(const QString& path) {
                 }
                 m_pane->setColumnsPreviewEntries(requested_path, result.entries);
             });
-    watcher->setFuture(QtConcurrent::run([target, requested_path]() {
+    watcher->setFuture(QtConcurrent::run([target, requested_path] {
         return FileManagementFileSystemBridge::listDirectory(target,
                                                              requested_path,
                                                              kExplorerListMaxEntries);
@@ -2812,7 +3036,6 @@ void FileManagementExplorerPanel::loadColumnsPreview(const QString& path) {
 void FileManagementExplorerPanel::populateTable(const FileManagementListResult& result) {
     m_item_model->clear();
     if (!result.ok) {
-        m_summary_label->setText(result.blockers.join(QStringLiteral("; ")));
         if (m_pane != nullptr) {
             m_pane->showErrorState(result.blockers.join(QStringLiteral("; ")));
         }
@@ -2834,15 +3057,13 @@ void FileManagementExplorerPanel::populateTable(const FileManagementListResult& 
         }
     }
 
-    const auto target = currentTarget();
-    QString summary = tr("%1 - %2").arg(itemsCount(result.entries.size()),
-                                        FileManagementFileSystemBridge::capabilitySummary(target));
+    // The count and the target's provider and access stay in the status bar (updateStatusCounts);
+    // the listing's warnings are news about this load, so they go with its message.
+    QString loaded = tr("Explorer loaded %1").arg(itemsCount(result.entries.size()));
     if (!result.warnings.isEmpty()) {
-        summary += tr(" - %1").arg(result.warnings.join(QStringLiteral("; ")));
+        loaded += tr(" - %1").arg(result.warnings.join(QStringLiteral("; ")));
     }
-    m_summary_label->setText(summary);
-    Q_EMIT statusMessage(tr("Explorer loaded %1").arg(itemsCount(result.entries.size())),
-                         sak::kTimerStatusDefaultMs);
+    Q_EMIT statusMessage(loaded, sak::kTimerStatusDefaultMs);
     selectPendingSearchResult();
     updateDetailsPane();
     updateActionButtons();
@@ -2934,7 +3155,7 @@ void FileManagementExplorerPanel::hashSelectedFile() {
         new QProgressDialog(tr("Hashing %1...").arg(entry.name), tr("Cancel"), 0, 0, this);
     progress->setWindowModality(Qt::WindowModal);
     progress->setMinimumDuration(kHashProgressMinDurationMs);
-    connect(progress, &QProgressDialog::canceled, this, [this]() {
+    connect(progress, &QProgressDialog::canceled, this, [this] {
         m_hashStopSource.request_stop();
     });
 
@@ -2943,7 +3164,7 @@ void FileManagementExplorerPanel::hashSelectedFile() {
     connect(watcher,
             &QFutureWatcher<FileManagementHashResult>::finished,
             this,
-            [this, watcher, progress, name = entry.name, hash_target_id]() {
+            [this, watcher, progress, name = entry.name, hash_target_id] {
                 progress->close();
                 progress->deleteLater();
                 watcher->deleteLater();
@@ -2969,7 +3190,7 @@ void FileManagementExplorerPanel::hashSelectedFile() {
                 Q_EMIT statusMessage(tr("SHA-256 of %1: %2").arg(name, result.sha256),
                                      sak::kTimerStatusMessageMs);
             });
-    watcher->setFuture(QtConcurrent::run([target, path, stop_token]() {
+    watcher->setFuture(QtConcurrent::run([target, path, stop_token] {
         return FileManagementFileSystemBridge::hashFile(
             target, path, kExplorerHashMaxBytes, stop_token);
     }));
@@ -3001,10 +3222,12 @@ void FileManagementExplorerPanel::copySelectedFileOut() {
     // CopyItem to a picked destination). Explicit capped semantics: an
     // oversized raw file copies capped and marked instead of failing.
     startExportWorker(currentTarget(),
-                      {.source_path = entry.path,
-                       .destination_path = destination,
-                       .size_bytes = entry.size_bytes,
-                       .directory = false},
+                      {
+                          .source_path = entry.path,
+                          .destination_path = destination,
+                          .size_bytes = entry.size_bytes,
+                          .directory = false,
+                      },
                       QFileInfo(destination).absolutePath());
 }
 
@@ -3250,7 +3473,7 @@ void FileManagementExplorerPanel::handleDropOnView(QAbstractItemView* view, QEve
     // sources were copied out above.
     QMetaObject::invokeMethod(
         this,
-        [this, sources, destination]() { performDrop(sources, destination); },
+        [this, sources, destination] { performDrop(sources, destination); },
         Qt::QueuedConnection);
 }
 
@@ -3273,7 +3496,7 @@ void FileManagementExplorerPanel::armSpringOpen(const QString& directory_path) {
         m_spring_open_timer = new QTimer(this);
         m_spring_open_timer->setSingleShot(true);
         m_spring_open_timer->setInterval(kSpringOpenMs);
-        connect(m_spring_open_timer, &QTimer::timeout, this, [this]() {
+        connect(m_spring_open_timer, &QTimer::timeout, this, [this] {
             if (!m_spring_open_path.isEmpty()) {
                 loadDirectory(m_spring_open_path);
             }
@@ -3318,10 +3541,11 @@ void FileManagementExplorerPanel::appendPayloadItems(const QJsonArray& items,
         if (source_is_local) {
             sources.host_files.append(path);
         } else {
-            sources.raw_items.append(
-                {.path = path,
-                 .size_bytes = item.value(QStringLiteral("size")).toString().toULongLong(),
-                 .directory = item.value(QStringLiteral("dir")).toBool()});
+            sources.raw_items.append({
+                .path = path,
+                .size_bytes = item.value(QStringLiteral("size")).toString().toULongLong(),
+                .directory = item.value(QStringLiteral("dir")).toBool(),
+            });
         }
     }
 }
@@ -3420,7 +3644,7 @@ FileManagementExplorerPanel::resolvePasteCollision(const QString& name,
     box.setTextFormat(Qt::PlainText);
     box.setText(tr("'%1' already exists in this folder.").arg(name));
     auto* generate = box.addButton(tr("Generate new name"), QMessageBox::AcceptRole);
-    auto* replace = box.addButton(tr("Replace"), QMessageBox::DestructiveRole);
+    const auto* replace = box.addButton(tr("Replace"), QMessageBox::DestructiveRole);
     box.addButton(tr("Skip"), QMessageBox::RejectRole);
     box.setDefaultButton(generate);
     QCheckBox* apply_all = nullptr;
@@ -3606,9 +3830,11 @@ QList<FileManagementExplorerPanel::PasteItem> FileManagementExplorerPanel::paste
     items.reserve(sources.host_files.size() + sources.raw_items.size());
     for (const QString& path : sources.host_files) {
         const QFileInfo info(path);
-        items.append({.path = path,
-                      .size_bytes = static_cast<quint64>(std::max<qint64>(info.size(), 0)),
-                      .directory = info.isDir()});
+        items.append({
+            .path = path,
+            .size_bytes = static_cast<quint64>(std::max<qint64>(info.size(), 0)),
+            .directory = info.isDir(),
+        });
     }
     items.append(sources.raw_items);
     return items;
@@ -3692,12 +3918,14 @@ void FileManagementExplorerPanel::executePasteTo(const FileManagementTarget& tar
     const bool same_namespace = (source_target.local_file_system && target.local_file_system) ||
                                 FileExplorerTargetId::fromTarget(source_target).value ==
                                     FileExplorerTargetId::fromTarget(target).value;
-    const PasteBatch batch{.source_target = source_target,
-                           .target = target,
-                           .destination_dir = destination_dir,
-                           .move = sources.move,
-                           .multiple = items.size() > 1,
-                           .same_namespace = same_namespace};
+    const PasteBatch batch{
+        .source_target = source_target,
+        .target = target,
+        .destination_dir = destination_dir,
+        .move = sources.move,
+        .multiple = items.size() > 1,
+        .same_namespace = same_namespace,
+    };
     QStringList blockers;
     PasteCollisionPolicy policy;
     const QList<FileExplorerTransferItem> resolved =
@@ -3748,7 +3976,8 @@ QList<FileExplorerTransferItem> FileManagementExplorerPanel::resolveTransferItem
         }
         PasteDestination destination{
             .path = childPathFor(batch.destination_dir, name, batch.target.local_file_system),
-            .replace = false};
+            .replace = false,
+        };
         if (batch.same_namespace && destination.path == item.path) {
             if (batch.move) {
                 // Files FilesystemOperations.MoveAsync: same path is a no-op success.
@@ -3769,11 +3998,13 @@ QList<FileExplorerTransferItem> FileManagementExplorerPanel::resolveTransferItem
                        batch.target, batch.multiple, policy, &destination, blockers)) {
             continue;
         }
-        resolved.append({.source_path = item.path,
-                         .destination_path = destination.path,
-                         .size_bytes = item.size_bytes,
-                         .directory = item.directory,
-                         .replace_destination = destination.replace});
+        resolved.append({
+            .source_path = item.path,
+            .destination_path = destination.path,
+            .size_bytes = item.size_bytes,
+            .directory = item.directory,
+            .replace_destination = destination.replace,
+        });
     }
     return resolved;
 }
@@ -3855,7 +4086,7 @@ void FileManagementExplorerPanel::startTransferWorker(const FileExplorerTransfer
             Qt::DirectConnection);
     // An internal abort raises no per-item blocker, so the failure signal is
     // captured here: without it a failed run would post a Success terminal card.
-    auto failure = std::make_shared<QString>();
+    const auto failure = std::make_shared<QString>();
     connect(worker,
             &FileExplorerTransferWorker::failed,
             this,
@@ -3944,9 +4175,11 @@ void FileManagementExplorerPanel::recordTransferHistory(const FileExplorerTransf
                                                         const TransferCompletion& completion) {
     QList<FileExplorerHistoryItem> journal;
     for (const FileExplorerTransferItem& item : worker->completedItems()) {
-        journal.append({.source_path = item.source_path,
-                        .destination_path = item.destination_path,
-                        .directory = item.directory});
+        journal.append({
+            .source_path = item.source_path,
+            .destination_path = item.destination_path,
+            .directory = item.directory,
+        });
     }
     recordHistory(completion.history_op,
                   completion.source_target,
@@ -4047,12 +4280,14 @@ bool FileManagementExplorerPanel::pasteSameTargetMove(const FileManagementTarget
     }
     PasteCollisionPolicy policy;
     QStringList blockers;
-    const PasteBatch batch{.source_target = target,
-                           .target = target,
-                           .destination_dir = destination_dir,
-                           .move = true,
-                           .multiple = items.size() > 1,
-                           .same_namespace = true};
+    const PasteBatch batch{
+        .source_target = target,
+        .target = target,
+        .destination_dir = destination_dir,
+        .move = true,
+        .multiple = items.size() > 1,
+        .same_namespace = true,
+    };
     const QList<FileExplorerTransferItem> resolved =
         resolveTransferItems(batch, items, &policy, &blockers);
     if (!blockers.isEmpty()) {
@@ -4145,7 +4380,8 @@ int FileManagementExplorerPanel::moveEntriesWithinTarget(const FileManagementTar
         const QString name = nameForPath(item.path, target.local_file_system);
         PasteDestination destination{
             .path = childPathFor(destination_dir, name, target.local_file_system),
-            .replace = false};
+            .replace = false,
+        };
         if (destination.path == item.path) {
             // Files FilesystemOperations.MoveAsync: same path is a no-op success.
             ++moved;
@@ -4179,9 +4415,11 @@ int FileManagementExplorerPanel::moveEntriesWithinTarget(const FileManagementTar
         }
         ++moved;
         m_last_mutation = result;
-        m_transfer_journal.append({.source_path = item.path,
-                                   .destination_path = destination.path,
-                                   .directory = item.directory});
+        m_transfer_journal.append({
+            .source_path = item.path,
+            .destination_path = destination.path,
+            .directory = item.directory,
+        });
     }
     return moved;
 }
@@ -4434,36 +4672,67 @@ bool FileManagementExplorerPanel::executeHistoryTransfer(const FileExplorerStora
         return false;
     }
     const bool move = history.operation != FileExplorerHistoryOperation::Copy;
-    QStringList blockers;
-    QStringList from_paths;
-    QString to_parent;
-    for (const FileExplorerHistoryItem& item : history.items) {
-        const QString from_path = undo ? item.destination_path : item.source_path;
-        const QString to_path = undo ? item.source_path : item.destination_path;
-        from_paths.append(from_path);
-        if (to_parent.isEmpty()) {
-            to_parent = historyParentPath(to_path);
-        }
-        applyHistoryTransferItem(HistoryTransferLeg{.from_target = from_target,
-                                                    .to_target = to_target,
-                                                    .move = move,
-                                                    .same_target = same_target},
-                                 item.directory,
-                                 from_path,
-                                 to_path,
-                                 &blockers);
+    const auto [from_paths, to_parent] = historyReplayPaths(history, undo);
+    // Replaying a move or copy transfers whole trees and deletes moved sources: seconds to minutes.
+    // It runs on a worker thread under the app's busy wait, to its end, since stopping a move half
+    // way leaves the files split between the two places (L15).
+    const QVector<FileExplorerHistoryItem> items = history.items;
+    const auto outcome = sak::runWithBusyDialogToEnd<HistoryReplayOutcome>(
+        this,
+        undo ? tr("Undo") : tr("Redo"),
+        move ? tr("Moving the files back...") : tr("Copying the files again..."),
+        [items, from_target, to_target, move, same_target, undo] {
+            return replayHistoryTransfer(items,
+                                         HistoryTransferLeg{
+                                             .from_target = from_target,
+                                             .to_target = to_target,
+                                             .move = move,
+                                             .same_target = same_target,
+                                         },
+                                         undo);
+        });
+    for (const QString& warning : outcome.warnings) {
+        logMessage(warning);
     }
     // Files: the replayed operation posts its own status-center card.
     postHistoryCard(move ? FileExplorerOperationType::Move : FileExplorerOperationType::Copy,
                     from_paths,
                     to_parent,
-                    blockers.isEmpty());
-    if (!blockers.isEmpty()) {
+                    outcome.blockers.isEmpty());
+    if (!outcome.blockers.isEmpty()) {
         sak::showWarningLogged(this,
                                undo ? tr("Undo") : tr("Redo"),
-                               blockers.join(QStringLiteral("\n")));
+                               outcome.blockers.join(QStringLiteral("\n")));
     }
     return true;
+}
+
+QPair<QStringList, QString> FileManagementExplorerPanel::historyReplayPaths(
+    const FileExplorerStorageHistory& history, const bool undo) {
+    QStringList from_paths;
+    QString to_parent;
+    for (const FileExplorerHistoryItem& item : history.items) {
+        from_paths.append(undo ? item.destination_path : item.source_path);
+        if (to_parent.isEmpty()) {
+            to_parent = historyParentPath(undo ? item.source_path : item.destination_path);
+        }
+    }
+    return {from_paths, to_parent};
+}
+
+FileManagementExplorerPanel::HistoryReplayOutcome
+FileManagementExplorerPanel::replayHistoryTransfer(const QVector<FileExplorerHistoryItem>& items,
+                                                   const HistoryTransferLeg& leg,
+                                                   const bool undo) {
+    HistoryReplayOutcome outcome;
+    for (const FileExplorerHistoryItem& item : items) {
+        applyHistoryTransferItem(leg,
+                                 item.directory,
+                                 undo ? item.destination_path : item.source_path,
+                                 undo ? item.source_path : item.destination_path,
+                                 &outcome);
+    }
+    return outcome;
 }
 
 QString FileManagementExplorerPanel::historyParentPath(const QString& path) {
@@ -4493,7 +4762,7 @@ void FileManagementExplorerPanel::applyHistoryTransferItem(const HistoryTransfer
                                                            const bool directory,
                                                            const QString& from_path,
                                                            const QString& to_path,
-                                                           QStringList* blockers) {
+                                                           HistoryReplayOutcome* outcome) {
     // The replay destination must be PROVEN vacant: the historical path may hold
     // data the user created after the original operation, and the transfer legs
     // overwrite whatever is in the way.
@@ -4501,20 +4770,22 @@ void FileManagementExplorerPanel::applyHistoryTransferItem(const HistoryTransfer
     const QString to_parent = parentPathForEntry(to_path, leg.to_target.local_file_system);
     const PasteEntryKind occupant = destinationEntryKind(leg.to_target, to_parent, to_name);
     if (occupant == PasteEntryKind::Unknown) {
-        blockers->append(
+        outcome->blockers.append(
             tr("Could not verify whether %1 is free; the item was not replayed.").arg(to_path));
         return;
     }
     if (occupant != PasteEntryKind::None) {
-        blockers->append(
+        outcome->blockers.append(
             tr("%1 is occupied by another entry; the item was not replayed.").arg(to_path));
         return;
     }
     FileExplorerTransferEngine engine(leg.from_target, leg.to_target, kExplorerHashMaxBytes);
-    const FileExplorerTransferItem item{.source_path = from_path,
-                                        .destination_path = to_path,
-                                        .size_bytes = 0,
-                                        .directory = directory};
+    const FileExplorerTransferItem item{
+        .source_path = from_path,
+        .destination_path = to_path,
+        .size_bytes = 0,
+        .directory = directory,
+    };
     if (leg.move && leg.same_target) {
         std::ignore = engine.renameWithinTarget(item);
     } else if (engine.transferEntry(item) && leg.move) {
@@ -4524,12 +4795,13 @@ void FileManagementExplorerPanel::applyHistoryTransferItem(const HistoryTransfer
         if (engine.lastTransferComplete() && engine.lastTransferLandedAsRequested()) {
             std::ignore = engine.deleteMovedSource(item);
         } else {
-            blockers->append(tr("%1 did not copy completely; the source was kept.").arg(from_path));
+            outcome->blockers.append(
+                tr("%1 did not copy completely; the source was kept.").arg(from_path));
         }
     }
-    blockers->append(engine.blockers());
+    outcome->blockers.append(engine.blockers());
     if (!engine.warnings().isEmpty()) {
-        logMessage(engine.warnings().join(QLatin1Char('\n')));
+        outcome->warnings.append(engine.warnings().join(QLatin1Char('\n')));
     }
 }
 
@@ -4734,10 +5006,12 @@ void FileManagementExplorerPanel::exportSelectedDirectoryOut(const FileManagemen
     // Folder export runs on the transfer worker with a status-center card;
     // the tree lands under <picked dir>/<folder name> as before.
     startExportWorker(currentTarget(),
-                      {.source_path = entry.path,
-                       .destination_path = QDir(destination_root).filePath(entry.name),
-                       .size_bytes = entry.size_bytes,
-                       .directory = true},
+                      {
+                          .source_path = entry.path,
+                          .destination_path = QDir(destination_root).filePath(entry.name),
+                          .size_bytes = entry.size_bytes,
+                          .directory = true,
+                      },
                       destination_root);
 }
 
@@ -4808,10 +5082,12 @@ bool FileManagementExplorerPanel::resolveCrossPaneCopyItem(const PasteBatch& bat
             tr("Skipped %1: an item with that name is already in the other pane.").arg(entry.name));
         return false;
     }
-    *item = {.source_path = entry.path,
-             .destination_path = destination_path,
-             .size_bytes = entry.size_bytes,
-             .directory = entry.directory};
+    *item = {
+        .source_path = entry.path,
+        .destination_path = destination_path,
+        .size_bytes = entry.size_bytes,
+        .directory = entry.directory,
+    };
     return true;
 }
 
@@ -4845,12 +5121,14 @@ void FileManagementExplorerPanel::crossPaneCopySelection() {
     const bool same_namespace = (source.local_file_system && destination.local_file_system) ||
                                 FileExplorerTargetId::fromTarget(source).value ==
                                     FileExplorerTargetId::fromTarget(destination).value;
-    const PasteBatch batch{.source_target = source,
-                           .target = destination,
-                           .destination_dir = destination_dir,
-                           .move = false,
-                           .multiple = false,
-                           .same_namespace = same_namespace};
+    const PasteBatch batch{
+        .source_target = source,
+        .target = destination,
+        .destination_dir = destination_dir,
+        .move = false,
+        .multiple = false,
+        .same_namespace = same_namespace,
+    };
     QStringList blockers;
     const QList<FileExplorerTransferItem> items = resolveCrossPaneCopyItems(batch, &blockers);
     if (!blockers.isEmpty()) {
@@ -4906,7 +5184,7 @@ QString comparePanesBlocker(const FileManagementListResult& listing_a,
     if (!listing_warnings.isEmpty()) {
         return listing_warnings.join(QLatin1Char('\n'));
     }
-    return QString();
+    return {};
 }
 
 }  // namespace
@@ -5072,7 +5350,7 @@ QAction* FileManagementExplorerPanel::addCommandMenuAction(
         action->setIcon(icon);
     }
     applyCommandMenuActionState(action, command, context);
-    connect(action, &QAction::triggered, this, [this, command]() { executeCommand(command); });
+    connect(action, &QAction::triggered, this, [this, command] { executeCommand(command); });
     return action;
 }
 
@@ -5150,12 +5428,14 @@ void FileManagementExplorerPanel::buildViewMenu(const FileExplorerCommandContext
 
     auto* view_group = new QActionGroup(menu);
     view_group->setExclusive(true);
-    for (const FileExplorerCommandId command : {FileExplorerCommandId::ViewDetails,
-                                                FileExplorerCommandId::ViewList,
-                                                FileExplorerCommandId::ViewGrid,
-                                                FileExplorerCommandId::ViewCards,
-                                                FileExplorerCommandId::ViewColumns,
-                                                FileExplorerCommandId::ViewAdaptive}) {
+    for (const FileExplorerCommandId command : {
+             FileExplorerCommandId::ViewDetails,
+             FileExplorerCommandId::ViewList,
+             FileExplorerCommandId::ViewGrid,
+             FileExplorerCommandId::ViewCards,
+             FileExplorerCommandId::ViewColumns,
+             FileExplorerCommandId::ViewAdaptive,
+         }) {
         view_group->addAction(addViewMenuCommand(menu, command, context, true));
     }
     menu->addSeparator();
@@ -5178,9 +5458,11 @@ void FileManagementExplorerPanel::buildViewMenu(const FileExplorerCommandContext
             &QAction::triggered,
             this,
             &FileManagementExplorerPanel::togglePaneOrientation);
-    for (const FileExplorerCommandId command : {FileExplorerCommandId::OpenInNewTab,
-                                                FileExplorerCommandId::DuplicateTab,
-                                                FileExplorerCommandId::ReopenClosedTab}) {
+    for (const FileExplorerCommandId command : {
+             FileExplorerCommandId::OpenInNewTab,
+             FileExplorerCommandId::DuplicateTab,
+             FileExplorerCommandId::ReopenClosedTab,
+         }) {
         addViewMenuCommand(menu, command, context, false);
     }
 }
@@ -5276,9 +5558,6 @@ void FileManagementExplorerPanel::executeCommand(const FileExplorerCommandId com
                                                                               commandContext());
     if (!state.enabled) {
         if (!state.blocker.isEmpty()) {
-            if (m_status_label != nullptr) {
-                m_status_label->setText(state.blocker);
-            }
             Q_EMIT statusMessage(state.blocker, sak::kTimerStatusMessageMs);
         }
         return;
@@ -5563,7 +5842,7 @@ void FileManagementExplorerPanel::showSelectedItemProperties() {
     auto* dialog = new FileExplorerPropertiesDialog(currentTarget(), selection.entries, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     connect(
-        dialog, &QDialog::accepted, this, [this, dialog, captured_target_id, captured_directory]() {
+        dialog, &QDialog::accepted, this, [this, dialog, captured_target_id, captured_directory] {
             commitPropertiesRename(captured_target_id,
                                    captured_directory,
                                    dialog->originalName(),
@@ -5630,9 +5909,13 @@ void FileManagementExplorerPanel::commitPropertiesRename(const QString& captured
         recordHistory(FileExplorerHistoryOperation::Rename,
                       target,
                       target,
-                      {FileExplorerHistoryItem{.source_path = source_path,
-                                               .destination_path = destination_path,
-                                               .directory = false}});
+                      {
+                          FileExplorerHistoryItem{
+                              .source_path = source_path,
+                              .destination_path = destination_path,
+                              .directory = false,
+                          },
+                      });
         loadDirectory(m_current_path);
     }
 }
@@ -5688,15 +5971,17 @@ void FileManagementExplorerPanel::installIconProvider(FileExplorerItemModel* mod
         if (entry.directory) {
             return kFolderIcon;
         }
-        static const QSet<QString> kImageSuffixes = {QStringLiteral("png"),
-                                                     QStringLiteral("jpg"),
-                                                     QStringLiteral("jpeg"),
-                                                     QStringLiteral("gif"),
-                                                     QStringLiteral("bmp"),
-                                                     QStringLiteral("webp"),
-                                                     QStringLiteral("svg"),
-                                                     QStringLiteral("ico"),
-                                                     QStringLiteral("heic")};
+        static const QSet<QString> kImageSuffixes = {
+            QStringLiteral("png"),
+            QStringLiteral("jpg"),
+            QStringLiteral("jpeg"),
+            QStringLiteral("gif"),
+            QStringLiteral("bmp"),
+            QStringLiteral("webp"),
+            QStringLiteral("svg"),
+            QStringLiteral("ico"),
+            QStringLiteral("heic"),
+        };
         const QString suffix = QFileInfo(entry.name).suffix().toLower();
         return kImageSuffixes.contains(suffix) ? kImageIcon : kFileIcon;
     });
@@ -5830,9 +6115,13 @@ void FileManagementExplorerPanel::createFolderAndMoveSelection(
     recordHistory(FileExplorerHistoryOperation::CreateNew,
                   target,
                   target,
-                  {FileExplorerHistoryItem{.source_path = QString(),
-                                           .destination_path = folder_path,
-                                           .directory = true}});
+                  {
+                      FileExplorerHistoryItem{
+                          .source_path = QString(),
+                          .destination_path = folder_path,
+                          .directory = true,
+                      },
+                  });
     QList<PasteItem> items;
     items.reserve(selection.entries.size());
     for (const FileManagementEntry& entry : selection.entries) {
@@ -6006,10 +6295,12 @@ void FileManagementExplorerPanel::compressSelectionToZip() {
     request.raw_read_cap = kExplorerHashMaxBytes;
     const FileExplorerSelection selection = currentSelection();
     for (const FileManagementEntry& entry : selection.entries) {
-        request.sources.append({.source_path = entry.path,
-                                .destination_path = QString(),
-                                .size_bytes = entry.size_bytes,
-                                .directory = entry.directory});
+        request.sources.append({
+            .source_path = entry.path,
+            .destination_path = QString(),
+            .size_bytes = entry.size_bytes,
+            .directory = entry.directory,
+        });
     }
     startArchiveWorker(request, tr("Compress"));
 }
@@ -6060,10 +6351,12 @@ QList<FileExplorerArchiveExtractItem> FileManagementExplorerPanel::extractArchiv
     QList<FileExplorerArchiveExtractItem> items;
     const FileExplorerSelection selection = currentSelection();
     for (const FileManagementEntry& entry : selection.entries) {
-        FileExplorerArchiveExtractItem item{.source_path = entry.path,
-                                            .name = entry.name,
-                                            .size_bytes = entry.size_bytes,
-                                            .dialog_destination = QString()};
+        FileExplorerArchiveExtractItem item{
+            .source_path = entry.path,
+            .name = entry.name,
+            .size_bytes = entry.size_bytes,
+            .dialog_destination = QString(),
+        };
         if (mode == ExtractMode::Dialog) {
             const QString start = target.local_file_system ? QFileInfo(entry.path).absolutePath()
                                                            : QDir::homePath();
@@ -6090,7 +6383,8 @@ FileExplorerStatusCardRequest FileManagementExplorerPanel::archiveCardRequest(
         }
         // Files AddCard_Compress points the destination at the archive itself.
         card.destination = {
-            childPathFor(request.directory, request.zip_name, request.target.local_file_system)};
+            childPathFor(request.directory, request.zip_name, request.target.local_file_system),
+        };
         card.items_count = static_cast<int>(request.sources.size());
     } else {
         for (const FileExplorerArchiveExtractItem& archive : request.archives) {
@@ -6107,7 +6401,7 @@ void FileManagementExplorerPanel::startArchiveWorker(const FileExplorerArchiveRe
     FileExplorerStatusCenterItem* card =
         m_status_center->addItem(archiveCardRequest(request, FileExplorerReturnResult::InProgress));
     auto* worker = new FileExplorerArchiveWorker(request, this);
-    connect(worker, &QThread::finished, this, [this, worker, card, failure_title]() {
+    connect(worker, &QThread::finished, this, [this, worker, card, failure_title] {
         m_active_io_workers.remove(worker);
         finishArchiveWorker(worker, card, failure_title);
         worker->deleteLater();
@@ -6163,7 +6457,7 @@ void FileManagementExplorerPanel::togglePreviewPane() {
 }
 
 void FileManagementExplorerPanel::invertCurrentSelection() {
-    auto* view = currentItemView();
+    const auto* view = currentItemView();
     if ((view == nullptr) || (view->selectionModel() == nullptr) || (view->model() == nullptr)) {
         return;
     }
@@ -6185,7 +6479,7 @@ void FileManagementExplorerPanel::invertCurrentSelection() {
 
 void FileManagementExplorerPanel::toggleCurrentItemSelection() {
     // Files ToggleSelectAction (Ctrl+Space): toggle the focused row only.
-    auto* view = currentItemView();
+    const auto* view = currentItemView();
     if ((view == nullptr) || (view->selectionModel() == nullptr)) {
         return;
     }
@@ -6232,7 +6526,7 @@ void FileManagementExplorerPanel::toggleHiddenItems() {
         }
     }
     saveViewSettings();
-    QTimer::singleShot(0, this, [this]() { updateActionButtons(); });
+    QTimer::singleShot(0, this, [this] { updateActionButtons(); });
     Q_EMIT statusMessage(m_pane_state.view.show_hidden ? tr("Hidden items shown")
                                                        : tr("Hidden items hidden"),
                          sak::kTimerStatusMessageMs);
@@ -6249,7 +6543,7 @@ void FileManagementExplorerPanel::toggleFileExtensions() {
         }
     }
     saveViewSettings();
-    QTimer::singleShot(0, this, [this]() { updateActionButtons(); });
+    QTimer::singleShot(0, this, [this] { updateActionButtons(); });
     Q_EMIT statusMessage(m_pane_state.view.show_extensions ? tr("File extensions shown")
                                                            : tr("File extensions hidden"),
                          sak::kTimerStatusMessageMs);
@@ -6331,9 +6625,16 @@ void FileManagementExplorerPanel::flattenSelectedFolder() {
     if (response != QMessageBox::Yes) {
         return;
     }
-    QStringList blockers;
+    // Every file of the tree is renamed, raw writes on an APFS or HFS target: seconds to minutes.
+    // It runs on a worker thread under the app's busy wait, to its end, since a flatten stopped
+    // half way leaves the tree half moved (L15).
     const QString root = selection.entries.first().path;
-    const int moved = flattenFolderTree(target, root, root, 0, &blockers);
+    const auto [moved, blockers] = sak::runWithBusyDialogToEnd<QPair<int, QStringList>>(
+        this, tr("Flatten folder"), tr("Moving the files up into the folder..."), [target, root] {
+            QStringList found;
+            const int count = flattenFolderTree(target, root, root, 0, &found);
+            return QPair<int, QStringList>(count, found);
+        });
     loadDirectory(m_current_path);
     if (!blockers.isEmpty()) {
         sak::showWarningLogged(this, tr("Flatten folder"), blockers.join(QStringLiteral("\n")));
@@ -6475,10 +6776,10 @@ void FileManagementExplorerPanel::buildFilterHeader(QVBoxLayout* layout) {
     m_filter_debounce = new QTimer(this);
     m_filter_debounce->setSingleShot(true);
     m_filter_debounce->setInterval(kFilterDebounceMs);
-    connect(m_filter_debounce, &QTimer::timeout, this, [this]() {
+    connect(m_filter_debounce, &QTimer::timeout, this, [this] {
         applyFilterHeaderText(m_filter_box ? m_filter_box->text() : QString());
     });
-    connect(m_filter_box, &QLineEdit::textChanged, this, [this]() { m_filter_debounce->start(); });
+    connect(m_filter_box, &QLineEdit::textChanged, this, [this] { m_filter_debounce->start(); });
 }
 
 bool FileManagementExplorerPanel::showFilterHeaderEnabled() const {
@@ -6515,9 +6816,6 @@ void FileManagementExplorerPanel::applyFilterHeaderText(const QString& text) {
     const QString message = text.trimmed().isEmpty()
                                 ? tr("Current folder filter cleared.")
                                 : tr("Filter active: %1 visible.").arg(itemsCount(visible_count));
-    if (m_status_label != nullptr) {
-        m_status_label->setText(message);
-    }
     Q_EMIT statusMessage(message, sak::kTimerStatusDefaultMs);
     updateActionButtons();
 }
@@ -6570,7 +6868,7 @@ void FileManagementExplorerPanel::stopExplorerSearch() {
     // winding down so repeated debounced input cannot accumulate threads without
     // bound (startSearchWorker refuses to add another past the cap).
     ++m_orphaned_searches;
-    connect(worker, &QThread::finished, this, [this]() { --m_orphaned_searches; });
+    connect(worker, &QThread::finished, this, [this] { --m_orphaned_searches; });
 }
 
 // Shared worker setup for the inline search surfaces: suggestions cap at 10
@@ -6616,7 +6914,7 @@ void FileManagementExplorerPanel::startSearchWorker(
             m_search_worker,
             &QThread::finished,
             this,
-            [this, worker = m_search_worker, search_target_id, handler = std::move(on_finished)]() {
+            [this, worker = m_search_worker, search_target_id, handler = std::move(on_finished)] {
                 if (FileExplorerTargetId::fromTarget(currentTarget()).value != search_target_id) {
                     return;
                 }
@@ -6743,7 +7041,7 @@ void FileManagementExplorerPanel::submitExplorerSearch(const QString& query) {
                 m_search_result_entries.append(entry);
             }
         },
-        [this, clean]() {
+        [this, clean] {
             if (m_item_model) {
                 m_item_model->setEntries(m_search_result_entries);
             }
@@ -6801,9 +7099,11 @@ bool paletteCommandMatches(const FileExplorerCommand& command, const QString& ne
     if (needle.isEmpty()) {
         return true;
     }
-    return QStringList{command.text,
-                       command.status_text,
-                       FileExplorerCommandRegistry::commandIdName(command.id)}
+    return QStringList{
+        command.text,
+        command.status_text,
+        FileExplorerCommandRegistry::commandIdName(command.id),
+    }
         .join(QLatin1Char(' '))
         .contains(needle, Qt::CaseInsensitive);
 }
@@ -7048,12 +7348,14 @@ QStringList FileManagementExplorerPanel::buildDetailsSafety(
 QStringList FileManagementExplorerPanel::commandAvailabilityLines() const {
     const auto context = commandContext();
     QStringList lines;
-    for (const FileExplorerCommandId command : {FileExplorerCommandId::NewFolder,
-                                                FileExplorerCommandId::WriteFile,
-                                                FileExplorerCommandId::Rename,
-                                                FileExplorerCommandId::Delete,
-                                                FileExplorerCommandId::OpenInNewTab,
-                                                FileExplorerCommandId::ToggleDualPane}) {
+    for (const FileExplorerCommandId command : {
+             FileExplorerCommandId::NewFolder,
+             FileExplorerCommandId::WriteFile,
+             FileExplorerCommandId::Rename,
+             FileExplorerCommandId::Delete,
+             FileExplorerCommandId::OpenInNewTab,
+             FileExplorerCommandId::ToggleDualPane,
+         }) {
         const FileExplorerCommandState state = FileExplorerCommandRegistry::state(command, context);
         lines.append(
             tr("%1: %2").arg(state.command.text, state.enabled ? tr("available") : state.blocker));
@@ -7181,26 +7483,22 @@ void FileManagementExplorerPanel::updateDetailsPane() {
         m_evidence_text->setDetailsText(buildDetailsEvidence(target).join(QStringLiteral("\n")));
     }
     updatePreviewPane(target, selection);
-    if (m_status_label != nullptr) {
-        m_status_label->setText(composeStatusText(target, selection));
+    if (m_pane != nullptr) {
+        m_pane->setStatusText(composeStatusText(target));
     }
 }
 
-QString FileManagementExplorerPanel::paneSummaryText(const FileManagementTarget& target,
-                                                     qsizetype selected) const {
+QString FileManagementExplorerPanel::paneSummaryText(const FileManagementTarget& target) const {
     if (target.root_path.isEmpty()) {
         return tr("No target selected");
     }
-    return tr("%1 | %2 | %3 selected | writes %4")
-        .arg(target.label,
-             target.file_system,
-             QString::number(selected),
-             target.can_write_files ? tr("enabled") : tr("blocked"));
+    // The selection count is the status bar's "selected" item, so it is not repeated here.
+    return tr("%1 | %2").arg(target.label,
+                             FileManagementFileSystemBridge::capabilitySummary(target));
 }
 
-QString FileManagementExplorerPanel::composeStatusText(
-    const FileManagementTarget& target, const FileExplorerSelection& selection) const {
-    QString text = paneSummaryText(target, selection.count());
+QString FileManagementExplorerPanel::composeStatusText(const FileManagementTarget& target) const {
+    QString text = paneSummaryText(target);
     if (m_dual_pane_enabled && !target.root_path.isEmpty()) {
         const QString active_side = m_active_pane_index == 0 ? tr("Left") : tr("Right");
         const QString other_side = m_active_pane_index == 0 ? tr("Right") : tr("Left");
@@ -7211,7 +7509,7 @@ QString FileManagementExplorerPanel::composeStatusText(
                                        ? tr("(empty)")
                                        : shownTargetPath(otherPaneTarget(),
                                                          m_secondary_state.location.path);
-        text += tr("\nActive pane: %1  |  %2: %3").arg(active_side, other_side, other_path);
+        text += tr("  |  Active pane: %1  |  %2: %3").arg(active_side, other_side, other_path);
     }
     return text;
 }
@@ -7238,7 +7536,7 @@ void FileManagementExplorerPanel::onPreviewReadFinished(
     // story; showing them with no notice would present a partial read as
     // the file's contents.
     if (!read.warnings.isEmpty()) {
-        if (auto* caption = m_details_pane->previewCaption()) {
+        if (const auto* caption = m_details_pane->previewCaption()) {
             m_details_pane->setPreviewCaption(
                 caption->text() + QLatin1Char('\n') +
                 tr("Preview warnings: %1").arg(read.warnings.join(QStringLiteral("; "))));
@@ -7278,10 +7576,10 @@ void FileManagementExplorerPanel::updatePreviewPane(const FileManagementTarget& 
     connect(watcher,
             &QFutureWatcher<FileManagementReadResult>::finished,
             this,
-            [this, watcher, preview_revision, entry, preview_target_id]() {
+            [this, watcher, preview_revision, entry, preview_target_id] {
                 onPreviewReadFinished(watcher, preview_revision, entry, preview_target_id);
             });
-    watcher->setFuture(QtConcurrent::run([target, path = entry.path]() {
+    watcher->setFuture(QtConcurrent::run([target, path = entry.path] {
         return FileManagementFileSystemBridge::readFile(target, path, kExplorerPreviewMaxBytes);
     }));
 }
@@ -7417,14 +7715,16 @@ void FileManagementExplorerPanel::onAddManualTarget() {
     layout->addRow(tr("Target path:"), path_row);
 
     auto* fs = new QComboBox(&dialog);
-    fs->addItems({QStringLiteral("ext2"),
-                  QStringLiteral("ext3"),
-                  QStringLiteral("ext4"),
-                  QStringLiteral("HFS+"),
-                  QStringLiteral("HFSX"),
-                  QStringLiteral("APFS"),
-                  QStringLiteral("XFS"),
-                  QStringLiteral("Btrfs")});
+    fs->addItems({
+        QStringLiteral("ext2"),
+        QStringLiteral("ext3"),
+        QStringLiteral("ext4"),
+        QStringLiteral("HFS+"),
+        QStringLiteral("HFSX"),
+        QStringLiteral("APFS"),
+        QStringLiteral("XFS"),
+        QStringLiteral("Btrfs"),
+    });
     fs->setAccessibleName(tr("Manual target file system"));
     layout->addRow(tr("File system:"), fs);
 
@@ -7435,7 +7735,7 @@ void FileManagementExplorerPanel::onAddManualTarget() {
         browse,
         &QPushButton::clicked,
         &dialog,
-        [this, path]() {
+        [this, path] {
             const QString file = QFileDialog::getOpenFileName(this,
                                                               tr("Select Raw or Image Target"));
             if (!file.isEmpty()) {
@@ -7645,7 +7945,7 @@ void FileManagementExplorerPanel::openPathInNewTab(const QString& path) {
     fresh.title = tr("New Tab");
     m_tabs.append(fresh);
     m_tab_bar->addTab(fresh.title);
-    nameTabCloseButtons();
+    installTabCloseButtons();
     m_tab_bar->setCurrentIndex(m_tab_bar->count() - 1);
 }
 
@@ -7676,7 +7976,7 @@ void FileManagementExplorerPanel::duplicateCurrentTab() {
     const int insert_at = m_active_tab + 1;
     m_tabs.insert(insert_at, copy);
     m_tab_bar->insertTab(insert_at, copy.title);
-    nameTabCloseButtons();
+    installTabCloseButtons();
     m_tab_bar->setCurrentIndex(insert_at);
 }
 
@@ -7708,7 +8008,7 @@ void FileManagementExplorerPanel::reopenClosedTab() {
     const FileExplorerTabState tab = m_closed_tabs.takeLast();
     m_tabs.append(tab);
     m_tab_bar->addTab(tab.title);
-    nameTabCloseButtons();
+    installTabCloseButtons();
     m_tab_bar->setCurrentIndex(m_tab_bar->count() - 1);
 }
 
@@ -7783,7 +8083,7 @@ void FileManagementExplorerPanel::restoreTabSession() {
         m_tabs.append(tab);
         m_tab_bar->addTab(tab.title.isEmpty() ? tr("New Tab") : tab.title);
     }
-    nameTabCloseButtons();
+    installTabCloseButtons();
     // Validated above, so no clamp: a session that could not name its own active
     // tab was already refused whole.
     m_active_tab = session.active_index;
@@ -7791,57 +8091,12 @@ void FileManagementExplorerPanel::restoreTabSession() {
     restoreTab(m_tabs.at(m_active_tab));
 }
 
-namespace {
-
-/// Keeps two side-by-side panes' footers at one height: each at least as tall as the taller one
-/// needs at its width, so both lists end at one line. The footers wrap, and the active pane's says
-/// more, so the panes ended 16 to 28 px apart (review 5, Z9).
-class PaneFooterHeightSync final : public QObject {
-public:
-    PaneFooterHeightSync(QLabel* first, QLabel* second, QObject* parent)
-        : QObject(parent), m_first(first), m_second(second) {
-        m_first->installEventFilter(this);
-        m_second->installEventFilter(this);
-    }
-
-protected:
-    bool eventFilter(QObject* watched, QEvent* event) override {
-        const QEvent::Type type = event->type();
-        if (type == QEvent::Resize || type == QEvent::Show || type == QEvent::Hide) {
-            sync();
-        }
-        return QObject::eventFilter(watched, event);
-    }
-
-private:
-    void sync() {
-        if (m_syncing || m_first.isNull() || m_second.isNull()) {
-            return;
-        }
-        m_syncing = true;
-        const bool both = m_first->isVisible() && m_second->isVisible();
-        const int tallest = std::max(m_first->heightForWidth(m_first->width()),
-                                     m_second->heightForWidth(m_second->width()));
-        const int minimum = both ? tallest : 0;
-        m_first->setMinimumHeight(minimum);
-        m_second->setMinimumHeight(minimum);
-        m_syncing = false;
-    }
-
-    QPointer<QLabel> m_first;
-    QPointer<QLabel> m_second;
-    bool m_syncing{false};
-};
-
-}  // namespace
-
 void FileManagementExplorerPanel::ensureSecondPane() {
     if (m_pane_b != nullptr) {
         return;
     }
     m_pane_b = new FileExplorerPane(m_pane_splitter);
     m_pane_splitter->addWidget(m_pane_b);
-    new PaneFooterHeightSync(m_pane_a->statusLabel(), m_pane_b->statusLabel(), m_pane_b);
     installTagProvider(m_pane_b->itemModel());
     installIconProvider(m_pane_b->itemModel());
     installIconProvider(m_pane_b->columnsPreviewModel());
@@ -7872,20 +8127,17 @@ void FileManagementExplorerPanel::activatePane(int index) {
     }
     std::swap(m_pane_state, m_secondary_state);
     m_active_pane_index = index;
+    FileExplorerPane* const left_pane = m_pane;
     m_pane = (index == 0) ? m_pane_a : m_pane_b;
     clearInactivePaneSelection(index);
-    // The pane being left says what it shows, without the active-pane line: both footers read
-    // "Active pane: ..." and the one left behind was stale (review 4, Y6).
-    // It keeps a second line, as the active pane's footer has, so the two panes end at one
-    // height: with one line the inactive pane ran 16 px longer (review 5, Z9).
-    if (m_status_label != nullptr) {
-        m_status_label->setText(paneSummaryText(otherPaneTarget(), 0) +
-                                tr("\nInactive pane - click a file here to work in it"));
+    // The pane being left keeps what it shows, without the active-pane part, which would be stale
+    // (review 4, Y6); the status bar shows the newly active pane's.
+    if (left_pane != nullptr) {
+        left_pane->setStatusText(paneSummaryText(otherPaneTarget()));
     }
     m_item_model = m_pane->itemModel();
     installTagProvider(m_item_model);
     installIconProvider(m_item_model);
-    m_status_label = m_pane->statusLabel();
     m_current_path = m_pane_state.location.path;
     // The pane state carries its own target. Without re-pointing the current
     // target index here, the newly active pane's paths would be resolved against
@@ -7988,7 +8240,7 @@ void FileManagementExplorerPanel::showHistoryMenu(const bool back, const QPoint&
         ++steps;
         const QString label = it->path.trimmed().isEmpty() ? QStringLiteral("/") : it->path;
         const int jump = steps;
-        menu.addAction(label, this, [this, jump, back]() { jumpHistory(jump, back); });
+        menu.addAction(label, this, [this, jump, back] { jumpHistory(jump, back); });
     }
     menu.exec(global_pos);
 }
@@ -8095,8 +8347,13 @@ void FileManagementExplorerPanel::onNewFolderClicked() {
         recordHistory(FileExplorerHistoryOperation::CreateNew,
                       target,
                       target,
-                      {FileExplorerHistoryItem{
-                          .source_path = QString(), .destination_path = path, .directory = true}});
+                      {
+                          FileExplorerHistoryItem{
+                              .source_path = QString(),
+                              .destination_path = path,
+                              .directory = true,
+                          },
+                      });
         loadDirectory(m_current_path);
     }
 }
@@ -8157,8 +8414,13 @@ void FileManagementExplorerPanel::onCreateFileClicked() {
         recordHistory(FileExplorerHistoryOperation::CreateNew,
                       target,
                       target,
-                      {FileExplorerHistoryItem{
-                          .source_path = QString(), .destination_path = path, .directory = false}});
+                      {
+                          FileExplorerHistoryItem{
+                              .source_path = QString(),
+                              .destination_path = path,
+                              .directory = false,
+                          },
+                      });
         loadDirectory(m_current_path);
     }
 }
@@ -8213,7 +8475,7 @@ QString writeSourceFileBlocker(const QString& source_path) {
     if (!QFileInfo(source_path).isFile()) {
         return FileManagementExplorerPanel::tr("Unable to read source file: %1").arg(source_path);
     }
-    return QString();
+    return {};
 }
 
 }  // namespace
@@ -8311,7 +8573,7 @@ QString renameNameBlocker(const QString& new_name, const FileManagementTarget& t
     if (target.local_file_system && isReservedWindowsName(new_name)) {
         return FileManagementExplorerPanel::tr("'%1' is a reserved name on Windows.").arg(new_name);
     }
-    return QString();
+    return {};
 }
 
 }  // namespace
@@ -8356,9 +8618,13 @@ void FileManagementExplorerPanel::performInlineRename(const int row,
         recordHistory(FileExplorerHistoryOperation::Rename,
                       target,
                       target,
-                      {FileExplorerHistoryItem{.source_path = source_path,
-                                               .destination_path = destination_path,
-                                               .directory = is_directory}});
+                      {
+                          FileExplorerHistoryItem{
+                              .source_path = source_path,
+                              .destination_path = destination_path,
+                              .directory = is_directory,
+                          },
+                      });
         loadDirectory(m_current_path);
     }
 }
@@ -8421,10 +8687,12 @@ void FileManagementExplorerPanel::deleteSelectionWithConfirmation(const bool per
     request.destination_target = target;
     request.kind = recycle ? FileExplorerTransferKind::Recycle : FileExplorerTransferKind::Delete;
     for (const FileManagementEntry& entry : selection.entries) {
-        request.items.append({.source_path = entry.path,
-                              .destination_path = QString(),
-                              .size_bytes = entry.size_bytes,
-                              .directory = entry.directory});
+        request.items.append({
+            .source_path = entry.path,
+            .destination_path = QString(),
+            .size_bytes = entry.size_bytes,
+            .directory = entry.directory,
+        });
     }
     TransferCompletion completion;
     completion.card_operation = recycle ? FileExplorerOperationType::Recycle
@@ -8509,12 +8777,14 @@ void FileManagementExplorerPanel::buildBackgroundContextMenu(
     layout_menu->setObjectName(QStringLiteral("fileExplorerContextLayoutMenu"));
     auto* layout_group = new QActionGroup(layout_menu);
     layout_group->setExclusive(true);
-    for (const FileExplorerCommandId command : {FileExplorerCommandId::ViewDetails,
-                                                FileExplorerCommandId::ViewList,
-                                                FileExplorerCommandId::ViewGrid,
-                                                FileExplorerCommandId::ViewCards,
-                                                FileExplorerCommandId::ViewColumns,
-                                                FileExplorerCommandId::ViewAdaptive}) {
+    for (const FileExplorerCommandId command : {
+             FileExplorerCommandId::ViewDetails,
+             FileExplorerCommandId::ViewList,
+             FileExplorerCommandId::ViewGrid,
+             FileExplorerCommandId::ViewCards,
+             FileExplorerCommandId::ViewColumns,
+             FileExplorerCommandId::ViewAdaptive,
+         }) {
         if (auto* action = addCommandMenuAction(layout_menu, command, context)) {
             action->setCheckable(true);
             action->setChecked(modeForCommand(command) == m_pane_state.view.mode);
@@ -8577,6 +8847,8 @@ void FileManagementExplorerPanel::addTagsSubmenu(QMenu* menu,
                                                  const FileExplorerCommandContext& context) {
     auto* tags_menu = menu->addMenu(tr("Tags"));
     tags_menu->setObjectName(QStringLiteral("fileExplorerTagsSubmenu"));
+    // Several tags at once: check boxes that stay open while toggled (sak::MultiSelectMenu).
+    MultiSelectMenu::attach(tags_menu);
     const FileExplorerSelection selection = context.pane.selection;
     const QString target_id = FileExplorerTargetId::fromTarget(currentTarget()).value;
     PortableSettings settings;
@@ -8663,7 +8935,7 @@ void FileManagementExplorerPanel::toggleTagOnSelection(const QString& tag, const
 
 int FileManagementExplorerPanel::resolveContextMenuTargetIndex(const QPoint& position) {
     if (const QModelIndex index = m_target_list->indexAt(position); index.isValid()) {
-        auto* item = m_target_list->item(index.row());
+        const auto* item = m_target_list->item(index.row());
         if (item != nullptr) {
             const auto kind = static_cast<SidebarEntryKind>(item->data(kSidebarKindRole).toInt());
             if (kind == SidebarEntryKind::Target) {
@@ -8906,7 +9178,7 @@ bool FileManagementExplorerPanel::handleSidebarTargetDrop(const int target_index
     // native drag loop, and the mime data dies with the drag.
     QMetaObject::invokeMethod(
         this,
-        [this, target, sources, destination]() { executePasteTo(target, sources, destination); },
+        [this, target, sources, destination] { executePasteTo(target, sources, destination); },
         Qt::QueuedConnection);
     return true;
 }
@@ -9036,7 +9308,7 @@ bool FileManagementExplorerPanel::showStaleFavoriteContextMenu(const QPoint& pos
     if (!index.isValid()) {
         return false;
     }
-    auto* item = m_target_list->item(index.row());
+    const auto* item = m_target_list->item(index.row());
     if ((item == nullptr) || static_cast<SidebarEntryKind>(item->data(kSidebarKindRole).toInt()) !=
                                  SidebarEntryKind::StaleFavorite) {
         return false;
@@ -9046,7 +9318,7 @@ bool FileManagementExplorerPanel::showStaleFavoriteContextMenu(const QPoint& pos
     stale_menu.setObjectName(QStringLiteral("fileExplorerStaleFavoriteContextMenu"));
     auto* remove = stale_menu.addAction(tr("Remove from Favorites"));
     remove->setObjectName(QStringLiteral("fileExplorerRemoveStaleFavorite"));
-    connect(remove, &QAction::triggered, this, [this, stale_id]() {
+    connect(remove, &QAction::triggered, this, [this, stale_id] {
         m_favorite_target_ids.removeAll(stale_id);
         saveSidebarState();
         rebuildTargetList();
@@ -9071,30 +9343,30 @@ void FileManagementExplorerPanel::onTargetContextMenuRequested(const QPoint& pos
     menu.setObjectName(QStringLiteral("fileExplorerTargetContextMenu"));
     auto* open = menu.addAction(tr("Open Target"));
     open->setEnabled(has_menu_target);
-    connect(open, &QAction::triggered, this, [this, menu_target_index]() {
+    connect(open, &QAction::triggered, this, [this, menu_target_index] {
         openTargetAtIndex(menu_target_index);
     });
     auto* copy_root = menu.addAction(tr("Copy Target Root"));
     copy_root->setEnabled(has_menu_target && !m_targets.at(menu_target_index).root_path.isEmpty());
-    connect(copy_root, &QAction::triggered, this, [this, menu_target_index]() {
+    connect(copy_root, &QAction::triggered, this, [this, menu_target_index] {
         copyTargetRootAtIndex(menu_target_index);
     });
     auto* favorite = menu.addAction(favoriteActionLabel(menu_target_index, has_menu_target));
     favorite->setEnabled(has_menu_target);
-    connect(favorite, &QAction::triggered, this, [this, menu_target_index]() {
+    connect(favorite, &QAction::triggered, this, [this, menu_target_index] {
         toggleFavoriteAtIndex(menu_target_index);
     });
     const bool is_favorite = has_menu_target && isFavoriteTargetIndex(menu_target_index);
     auto* move_up = menu.addAction(tr("Move Favorite Up"));
     move_up->setObjectName(QStringLiteral("fileExplorerMoveFavoriteUp"));
     move_up->setEnabled(is_favorite);
-    connect(move_up, &QAction::triggered, this, [this, menu_target_index]() {
+    connect(move_up, &QAction::triggered, this, [this, menu_target_index] {
         moveFavoriteAtIndex(menu_target_index, -1);
     });
     auto* move_down = menu.addAction(tr("Move Favorite Down"));
     move_down->setObjectName(QStringLiteral("fileExplorerMoveFavoriteDown"));
     move_down->setEnabled(is_favorite);
-    connect(move_down, &QAction::triggered, this, [this, menu_target_index]() {
+    connect(move_down, &QAction::triggered, this, [this, menu_target_index] {
         moveFavoriteAtIndex(menu_target_index, 1);
     });
     auto* properties = menu.addAction(tr("Target Properties"));
@@ -9103,7 +9375,7 @@ void FileManagementExplorerPanel::onTargetContextMenuRequested(const QPoint& pos
         properties,
         &QAction::triggered,
         this,
-        [this, menu_target_index]() { showTargetPropertiesAtIndex(menu_target_index); },
+        [this, menu_target_index] { showTargetPropertiesAtIndex(menu_target_index); },
         Qt::QueuedConnection);
     // Files SidebarViewModel ShowEjectDevice: drives only, never the system
     // drive.
@@ -9114,7 +9386,7 @@ void FileManagementExplorerPanel::onTargetContextMenuRequested(const QPoint& pos
         eject,
         &QAction::triggered,
         this,
-        [this, menu_target_index]() { ejectLocalTargetAtIndex(menu_target_index); },
+        [this, menu_target_index] { ejectLocalTargetAtIndex(menu_target_index); },
         Qt::QueuedConnection);
     menu.addSeparator();
     addSidebarGlobalMenuActions(&menu);
@@ -9124,12 +9396,12 @@ void FileManagementExplorerPanel::onTargetContextMenuRequested(const QPoint& pos
 // The target-independent tail of the sidebar context menu: discovery,
 // recents, the Files reorder dialog, and the section toggles.
 void FileManagementExplorerPanel::addSidebarGlobalMenuActions(QMenu* menu) {
-    auto* refresh = menu->addAction(tr("Refresh Mounted Targets"));
+    const auto* refresh = menu->addAction(tr("Refresh Mounted Targets"));
     connect(
         refresh, &QAction::triggered, this, &FileManagementExplorerPanel::onRefreshMountedTargets);
-    auto* scan = menu->addAction(tr("Scan Disks"));
+    const auto* scan = menu->addAction(tr("Scan Disks"));
     connect(scan, &QAction::triggered, this, &FileManagementExplorerPanel::onScanDiskTargets);
-    auto* add_manual = menu->addAction(tr("Add Raw/Image"));
+    const auto* add_manual = menu->addAction(tr("Add Raw/Image"));
     connect(add_manual,
             &QAction::triggered,
             this,

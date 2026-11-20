@@ -1,0 +1,57 @@
+{
+  "_comment": "v0.9.4 lane L11 (testpc2, 2026-11-17: DISM /Unmount-Image failed with 0xc1420117 while S.A.K. held the mount folder open, and DISM's unmount of a real image recreates the folder with an inherited, unprotected DACL; both measured): the run's mount folder is held only while it is empty and nothing is mounted there, let go of right before each /Mount-Image, checked right after it, and never used for a second mount: after each unmount a new folder is made and every later DISM call may name only that one. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/mount_folder_hold.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_image_servicer",
+  "ctest_regex": "^test_windows_image_servicer$",
+  "mutants": [
+    {
+      "id": "the hold kept for the mount",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    if (m_callbacks.before_mount) {",
+      "replace": "    if (m_callbacks.before_mount && m_mount.isNull()) {",
+      "expect": "killed",
+      "why": "The folder would still be held when DISM unmounts, which then fails: everyMountGetsAFreshFolder fails."
+    },
+    {
+      "id": "the folder used again after an unmount",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    if (done && m_callbacks.next_mount_folder) {",
+      "replace": "    if (done && m_callbacks.next_mount_folder && m_mount.isNull()) {",
+      "expect": "killed",
+      "why": "The folder DISM left after the unmount would be mounted on again: everyMountGetsAFreshFolder fails."
+    },
+    {
+      "id": "the next mount at the removed folder",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "        m_mount = *next;",
+      "replace": "        (void)next->isEmpty();",
+      "expect": "killed",
+      "why": "Servicing would go on naming the folder that was replaced: everyMountGetsAFreshFolder fails."
+    },
+    {
+      "id": "DISM may name the first mount folder",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    return dismArguments(args, m_job.work_folder, m_job.uup_folder, m_mount);",
+      "replace": "    return dismArguments(args, m_job.work_folder, m_job.uup_folder, m_job.mount_folder);",
+      "expect": "killed",
+      "why": "The DISM gate would allow the first, replaced folder and refuse the current one: everyMountGetsAFreshFolder fails."
+    },
+    {
+      "id": "the folder not checked after the mount",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    if (mounted && m_callbacks.after_mount) {",
+      "replace": "    if (mounted && m_callbacks.after_mount && m_mount.isNull()) {",
+      "expect": "killed",
+      "why": "An image mounted at a folder that changed during the mount would be serviced: aMountFolderChangedDuringTheMountIsDiscardedAndRefused fails."
+    },
+    {
+      "id": "letting go keeps the hold",
+      "file": "src/core/app_paths.cpp",
+      "find": "    mount->held.reset();",
+      "replace": "    (void)mount->held.has_value();",
+      "expect": "killed",
+      "why": "releaseRunMountFolder would leave the folder held, and DISM's unmount fails: everyMountGetsAFreshFolder fails."
+    }
+  ]
+}

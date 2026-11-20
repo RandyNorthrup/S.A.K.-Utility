@@ -7,9 +7,14 @@
 
 #include "sak/leftover_scanner.h"
 
+#include "sak/install_footprint.h"
+#include "sak/own_file_entry.h"
 #include "sak/process_runner.h"
 #include "sak/program_enumerator.h"
 #include "sak/registry_snapshot_engine.h"
+#include "sak/system_records.h"
+#include "sak/user_accounts.h"
+#include "sak/windows_integration_scan.h"
 #include "sak/windows_path_policy.h"
 
 #include <QDir>
@@ -76,6 +81,21 @@ const QSet<QString> kGenericDirNames = {
     "config",
 };
 
+/// What ties a program into this PC's Windows (windows_integration_scan.h).
+QVector<LeftoverItem> liveIntegrations(const ProgramOwnership& owned,
+                                       const std::atomic<bool>& stopRequested,
+                                       IntegrationReadGaps& gaps) {
+    const LiveSystemRecords records;
+    return scanWindowsIntegration(records, owned, stopRequested, &gaps);
+}
+
+/// The shared-item evidence of this PC (leftover_shared_item_guard.h).
+SharedItemEvidence liveSharedEvidence(const SharedEvidenceExclusions& exclusions,
+                                      const std::atomic<bool>& stopRequested) {
+    const LiveSystemRecords records;
+    return readSharedItemEvidence(records, exclusions, stopRequested);
+}
+
 template <typename ReportFn>
 void appendAndReportItems(QVector<LeftoverItem>& out,
                           const QVector<LeftoverItem>& items,
@@ -91,6 +111,42 @@ void appendEnvDir(QStringList& dirs, const char* env_var) {
     if (!value.isEmpty()) {
         dirs.append(value);
     }
+}
+
+/// AppData\Roaming and AppData\Local of each profile in @p profiles that are not listed yet.
+void appendAccountDataDirs(QStringList& dirs, const QStringList& profiles) {
+    for (const QString& profile : profiles) {
+        for (const QString& below :
+             {QStringLiteral("\\AppData\\Roaming"), QStringLiteral("\\AppData\\Local")}) {
+            const QString dir = QDir::toNativeSeparators(profile + below);
+            if (!dirs.contains(dir, Qt::CaseInsensitive) && QFileInfo(dir).isDir()) {
+                dirs.append(dir);
+            }
+        }
+    }
+}
+
+/// The profiles whose data may be the program's: the person signed in at the PC (explorer.exe's
+/// owner), and for a program of another signed-in account, that account.
+QStringList accountProfilesFor(const ProgramInfo& program) {
+    const LiveSystemRecords records;
+    QStringList profiles;
+    QString why_not;
+    const UserAccount signed_in = signedInUser(records, why_not);
+    // The same account as this process's: its folders are the environment's, read already.
+    const bool another_account = signed_in.sid.compare(records.currentUserSid(),
+                                                       Qt::CaseInsensitive) != 0;
+    if (another_account && !signed_in.profile_folder.isEmpty()) {
+        profiles.append(signed_in.profile_folder);
+    }
+    if (program.registryKeyPath.startsWith(QLatin1String("HKU\\"), Qt::CaseInsensitive)) {
+        const QString owner =
+            profileFolderOf(records, program.registryKeyPath.section(QLatin1Char('\\'), 1, 1));
+        if (!owner.isEmpty()) {
+            profiles.append(owner);
+        }
+    }
+    return profiles;
 }
 
 void appendStandardDir(QStringList& dirs, QStandardPaths::StandardLocation loc) {
@@ -227,7 +283,11 @@ const QStringList LeftoverScanner::kProtectedPaths = {
 LeftoverScanner::LeftoverScanner(const ProgramInfo& program,
                                  ScanLevel level,
                                  const QSet<QString>& registryBefore)
-    : m_program(program), m_level(level), m_registryBefore(registryBefore) {
+    : m_program(program)
+    , m_level(level)
+    , m_evidence_provider(liveSharedEvidence)
+    , m_integration_scanner(liveIntegrations)
+    , m_registryBefore(registryBefore) {
     // Screen the registry-supplied InstallLocation ONCE, before anything derives names or
     // deletion targets from it. Everything downstream reads the screened/trusted copies;
     // m_program.installLocation is never used as authority again.
@@ -689,21 +749,6 @@ bool folderNamesProgram(const QString& folder, const QString& displayName) {
            (!parent_leaf.isEmpty() && !program.isEmpty() && parent_leaf + leaf == program);
 }
 
-/// The Windows Installer product code an Uninstall entry names: the GUID in an MsiExec
-/// uninstall string, else the Uninstall key's own name when that is a GUID. Empty otherwise.
-QString windowsInstallerProductCode(const ProgramInfo& program) {
-    static const QRegularExpression kGuid(QStringLiteral(R"(\{[0-9A-Fa-f\-]{36}\})"));
-    if (program.uninstallString.contains(QStringLiteral("msiexec"), Qt::CaseInsensitive)) {
-        const QRegularExpressionMatch match = kGuid.match(program.uninstallString);
-        if (match.hasMatch()) {
-            return match.captured(0);
-        }
-    }
-    const QString key_name = program.registryKeyPath.section(QLatin1Char('\\'), -1);
-    const QRegularExpressionMatch match = kGuid.match(key_name);
-    return match.hasMatch() && match.capturedLength() == key_name.size() ? key_name : QString();
-}
-
 }  // namespace
 
 QString LeftoverScanner::installFolderFromComponentPaths(const QStringList& componentPaths,
@@ -743,7 +788,7 @@ ProgramInfo LeftoverScanner::withWindowsInstallerLocation(const ProgramInfo& pro
     if (!program.installLocation.trimmed().isEmpty()) {
         return program;
     }
-    const QString code = windowsInstallerProductCode(program);
+    const QString code = windowsInstallerProductCodeOf(program);
     if (code.isEmpty()) {
         return program;
     }
@@ -794,6 +839,9 @@ QVector<LeftoverItem> LeftoverScanner::scan(
         }
     };
 
+    // Phase 0: What the installer recorded before the uninstall and is still there
+    runPhase([&] { return scanInstallFootprint(); });
+
     // Phase 1: Known install location
     runPhase([&] { return scanInstallLocation(stopRequested); });
 
@@ -802,16 +850,14 @@ QVector<LeftoverItem> LeftoverScanner::scan(
 
     // Phase 3: Registry (snapshot diff + known paths)
     if (m_level == ScanLevel::Moderate || m_level == ScanLevel::Advanced) {
-        runPhase([&] { return scanRegistryDiff(stopRequested, rel.registry_ok); });
+        runPhase(
+            [&] { return scanRegistryDiff(stopRequested, rel.registry_ok, rel.registry_gap); });
         runPhase([&] { return scanKnownRegistryPaths(stopRequested); });
     }
 
     // Phase 4: System objects (Advanced only)
     if (m_level == ScanLevel::Advanced) {
-        runPhase([&] { return scanServices(stopRequested, rel.services_ok); });
-        runPhase([&] { return scanScheduledTasks(stopRequested, rel.scheduled_tasks_ok); });
-        runPhase([&] { return scanFirewallRules(stopRequested, rel.firewall_ok); });
-        runPhase([&] { return scanStartupEntries(stopRequested, rel.startup_ok); });
+        runPhase([&] { return scanSystemObjects(stopRequested, rel); });
     }
 
     // Surface per-phase reliability (a shell-out phase that failed returns empty, which without
@@ -819,23 +865,155 @@ QVector<LeftoverItem> LeftoverScanner::scan(
     // was already requested; leaving its flag true is correct -- the op reports cancellation
     // separately.
     if (reliability != nullptr) {
-        *reliability = rel;
+        *reliability = std::move(rel);
     }
 
+    return screened(std::move(all_items), stopRequested);
+}
+
+QStringList LeftoverScanReliability::failedPhases() const {
+    QStringList phases;
+    const std::array<std::pair<bool, const char*>, 5> named = {
+        {
+            {services_ok, "services"},
+            {scheduled_tasks_ok, "scheduled tasks"},
+            {firewall_ok, "firewall rules"},
+            {startup_ok, "Run keys"},
+            {registry_ok, "registry snapshot"},
+        },
+    };
+    for (const auto& [ok, name] : named) {
+        if (!ok) {
+            phases.append(QString::fromLatin1(name));
+        }
+    }
+    if (!registry_ok && !registry_gap.isEmpty()) {
+        phases.last() = QStringLiteral("registry snapshot (%1)").arg(registry_gap);
+    }
+    if (!integration_ok) {
+        phases.append(integration_gap.isEmpty()
+                          ? QStringLiteral("Windows integration")
+                          : QStringLiteral("Windows integration (%1)").arg(integration_gap));
+    }
+    return phases;
+}
+
+QVector<LeftoverItem> LeftoverScanner::scanSystemObjects(const std::atomic<bool>& stop_requested,
+                                                         LeftoverScanReliability& rel) {
+    // What ties the program into Windows is found by what each entry points at, inside the
+    // program's own folders. Only when nothing proves which folders are the program's do the old
+    // name matches run, and then they are report-only: a name says nothing of whose a service,
+    // task or rule is.
+    const ProgramOwnership owned = ownership();
+    if (!owned.isEmpty()) {
+        IntegrationReadGaps gaps;
+        QVector<LeftoverItem> items = m_integration_scanner(owned, stop_requested, gaps);
+        rel.integration_ok = gaps.complete;
+        rel.integration_gap = gaps.first_failure;
+        return items;
+    }
+    QVector<LeftoverItem> items = scanServices(stop_requested, rel.services_ok);
+    items.append(scanScheduledTasks(stop_requested, rel.scheduled_tasks_ok));
+    items.append(scanFirewallRules(stop_requested, rel.firewall_ok));
+    items.append(scanStartupEntries(stop_requested, rel.startup_ok));
+    return reportOnly(std::move(items));
+}
+
+QVector<LeftoverItem> LeftoverScanner::screened(QVector<LeftoverItem> all_items,
+                                                const std::atomic<bool>& stopRequested) const {
     // Deduplicate by path and pre-select safe items
     QSet<QString> seen;
     QVector<LeftoverItem> result;
     result.reserve(all_items.size());
     for (auto& item : all_items) {
-        if (seen.contains(item.path)) {
+        // Windows paths and keys ignore case: the installer's record and a name match of the same
+        // folder are one item.
+        const QString identity = item.path.toLower() + QLatin1Char('|') +
+                                 item.registryValueName.toLower();
+        if (seen.contains(identity)) {
             continue;
         }
-        seen.insert(item.path);
+        seen.insert(identity);
         item.selected = leftoverPreSelected(item);
         result.append(std::move(item));
     }
 
+    // Every item goes through the shared-item rules: what another installed program still uses,
+    // by its name or by what Windows recorded, is shown and kept, never offered for deletion.
+    if (!result.isEmpty() && !stopRequested.load()) {
+        SharedEvidenceExclusions exclusions = exclusionsFor(m_program);
+        exclusions.product_codes.append(m_footprint.product_codes);  // a bundle's own packages
+        applySharedItemRules(result, m_evidence_provider(exclusions, stopRequested));
+    }
+    tagAccounts(result);
     return result;
+}
+
+void LeftoverScanner::tagAccounts(QVector<LeftoverItem>& items) {
+    // Owner ruling 2026-11-17: show which account each leftover belongs to; deleting one of
+    // another account's needs that account confirmed (CleanupWorker).
+    if (items.isEmpty()) {
+        return;
+    }
+    const AccountPaths accounts = AccountPaths::read(LiveSystemRecords());
+    for (LeftoverItem& item : items) {
+        item.account_sid = accounts.ownerOf(item.path);
+        if (item.account_sid.isEmpty()) {
+            continue;
+        }
+        item.account_name = accountDisplayName(item.account_sid);
+        item.description += QStringLiteral(" (account %1)").arg(item.account_name);
+    }
+}
+
+ProgramOwnership LeftoverScanner::ownership() const {
+    QStringList folders = m_footprint.roots.folders;
+    if (!m_trustedInstallLocation.isEmpty()) {
+        folders.append(m_trustedInstallLocation);
+    }
+    return ProgramOwnership::of(folders, m_footprint.roots.loose_files);
+}
+
+QVector<LeftoverItem> LeftoverScanner::reportOnly(QVector<LeftoverItem> items) {
+    for (LeftoverItem& item : items) {
+        item.deletable = false;
+        item.selected = false;
+        item.risk = LeftoverItem::RiskLevel::Risky;
+        item.description += QStringLiteral(
+            " -- matched by name only, and nothing says which folders are the program's: shown, "
+            "not offered for deletion");
+    }
+    return items;
+}
+
+QVector<LeftoverItem> LeftoverScanner::scanInstallFootprint() const {
+    if (m_footprint.isEmpty()) {
+        return {};
+    }
+    const LiveSystemRecords records;
+    QVector<LeftoverItem> items = footprintLeftovers(m_footprint, records);
+    for (LeftoverItem& item : items) {
+        const bool on_disk = item.type == LeftoverItem::Type::Folder ||
+                             item.type == LeftoverItem::Type::File;
+        item.risk = on_disk ? classifyRisk(item.path, item.type) : classifyTypeRisk(item.type);
+        if (item.type == LeftoverItem::Type::Folder) {
+            const std::atomic<bool> no_stop{false};
+            item.sizeBytes = calculateSize(item.path, no_stop);
+        }
+    }
+    return items;
+}
+
+SharedEvidenceExclusions LeftoverScanner::exclusionsFor(const ProgramInfo& program) {
+    SharedEvidenceExclusions exclusions;
+    if (!program.registryKeyPath.isEmpty()) {
+        exclusions.uninstall_key_paths.append(program.registryKeyPath);
+    }
+    const QString code = windowsInstallerProductCodeOf(program);
+    if (!code.isEmpty()) {
+        exclusions.product_codes.append(code);
+    }
+    return exclusions;
 }
 
 // ======================================================================
@@ -906,6 +1084,10 @@ QVector<LeftoverItem> LeftoverScanner::scanKnownPaths(
     appendEnvDir(base_dirs, "APPDATA");
     appendEnvDir(base_dirs, "LOCALAPPDATA");
     appendEnvDir(base_dirs, "ProgramData");
+    // The account running this may be another administrator than the person at the PC (an
+    // elevation by another account's password): their AppData is the person's too, and a per-user
+    // program of another signed-in account keeps its data in that account's profile.
+    appendAccountDataDirs(base_dirs, accountProfilesFor(m_program));
 
     if (m_level == ScanLevel::Moderate || m_level == ScanLevel::Advanced) {
         appendEnvDir(base_dirs, "ProgramFiles");
@@ -980,12 +1162,12 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardDirs(
 LeftoverItem LeftoverScanner::folderLeftover(const QFileInfo& folder,
                                              const QString& description,
                                              NameMatch match,
-                                             const std::atomic<bool>& stopRequested) const {
+                                             const std::atomic<bool>& stop_requested) const {
     LeftoverItem item;
     item.type = LeftoverItem::Type::Folder;
     item.path = QDir::toNativeSeparators(folder.absoluteFilePath());
     item.description = description;
-    item.sizeBytes = calculateSize(folder.absoluteFilePath(), stopRequested);
+    item.sizeBytes = calculateSize(folder.absoluteFilePath(), stop_requested);
     item.risk = classifyRisk(item.path, item.type);
     markIfNameOnly(item, match);
     return item;
@@ -999,7 +1181,8 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardFiles(
         return items;
     }
 
-    const auto files = base.entryInfoList(QDir::Files);
+    // QDir::System lists .lnk shortcuts whose program is gone too (Qt leaves them out otherwise).
+    const auto files = base.entryInfoList(QDir::Files | QDir::System);
     for (const auto& file : files) {
         if (stopRequested.load()) {
             break;
@@ -1012,7 +1195,7 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardFiles(
         item.type = LeftoverItem::Type::File;
         item.path = QDir::toNativeSeparators(file.absoluteFilePath());
         item.description = QString("Leftover file in %1").arg(basePath);
-        item.sizeBytes = file.size();
+        item.sizeBytes = std::max<qint64>(0, ownFileSize(file.absoluteFilePath()));
         item.risk = classifyRisk(item.path, item.type);
         markIfNameOnly(item, match);
         items.append(item);
@@ -1025,23 +1208,26 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardFiles(
 // Phase 3: Registry
 // ======================================================================
 
-QVector<LeftoverItem> LeftoverScanner::scanRegistryDiff(const std::atomic<bool>& stopRequested,
-                                                        bool& ok) {
-    if (m_registryBefore.isEmpty() || stopRequested.load()) {
+QVector<LeftoverItem> LeftoverScanner::scanRegistryDiff(const std::atomic<bool>& stop_requested,
+                                                        bool& ok,
+                                                        QString& gap) {
+    if (m_registryBefore.isEmpty() || stop_requested.load()) {
         return {};
     }
 
     // A PARTIAL "after" snapshot silently drops keys, so a survived leftover would be
     // missed and read as an honest "clean" -- surface that as a reliability failure.
     bool snapshot_ok = true;
-    auto registry_after = RegistrySnapshotEngine::captureSnapshot(&snapshot_ok);
+    RegistrySnapshotGaps gaps;
+    const auto registry_after = RegistrySnapshotEngine::captureSnapshot(&snapshot_ok, &gaps);
     if (!snapshot_ok) {
         ok = false;
+        gap = gaps.summary();
     }
     QVector<LeftoverItem> items;
 
     for (const auto& key : registry_after) {
-        if (stopRequested.load()) {
+        if (stop_requested.load()) {
             break;
         }
         // Only report keys that existed before uninstall (survived)
@@ -1159,10 +1345,10 @@ QVector<LeftoverItem> LeftoverScanner::scanKnownRegistryPaths(
 
 QVector<LeftoverItem> buildServiceLeftoverItems(const QVector<QPair<QString, QString>>& services,
                                                 const std::function<bool(const QString&)>& matches,
-                                                const std::atomic<bool>& stopRequested) {
+                                                const std::atomic<bool>& stop_requested) {
     QVector<LeftoverItem> items;
     for (const auto& service : services) {
-        if (stopRequested.load()) {
+        if (stop_requested.load()) {
             break;
         }
         const QString& name = service.first;
@@ -1586,7 +1772,7 @@ bool LeftoverScanner::appendRunKeyValue(HKEY key,
 bool LeftoverScanner::scanRunKey(HKEY hive,
                                  const wchar_t* subkey,
                                  const QString& hive_name,
-                                 const std::atomic<bool>& stopRequested,
+                                 const std::atomic<bool>& stop_requested,
                                  QVector<LeftoverItem>& items) const {
     HKEY key = nullptr;
     const LONG rc = RegOpenKeyExW(hive, subkey, 0, KEY_READ, &key);
@@ -1618,7 +1804,7 @@ bool LeftoverScanner::scanRunKey(HKEY hive,
     // entry may have been dropped, so fail closed for the phase rather than report a partial list
     // as complete.
     bool all_reads_ok = true;
-    for (DWORD idx = 0; idx < value_count && !stopRequested.load(); ++idx) {
+    for (DWORD idx = 0; idx < value_count && !stop_requested.load(); ++idx) {
         if (!appendRunKeyValue(key, idx, hive_name, subkey, items)) {
             all_reads_ok = false;
         }
@@ -1663,7 +1849,8 @@ void LeftoverScanner::scanStartupFolder(const std::atomic<bool>& stopRequested,
         return;
     }
     const QDir dir(startup_folder);
-    const auto files = dir.entryInfoList(QDir::Files);
+    // QDir::System: a startup shortcut whose program the uninstaller removed is the leftover.
+    const auto files = dir.entryInfoList(QDir::Files | QDir::System);
     for (const auto& file : files) {
         if (stopRequested.load()) {
             break;
@@ -1675,7 +1862,7 @@ void LeftoverScanner::scanStartupFolder(const std::atomic<bool>& stopRequested,
         item.type = LeftoverItem::Type::StartupEntry;
         item.path = QDir::toNativeSeparators(file.absoluteFilePath());
         item.description = "Startup shortcut";
-        item.sizeBytes = file.size();
+        item.sizeBytes = std::max<qint64>(0, ownFileSize(file.absoluteFilePath()));
         item.risk = LeftoverItem::RiskLevel::Safe;
         items.append(item);
     }
@@ -1877,9 +2064,9 @@ bool LeftoverScanner::isPublisherDir(const QString& dirNameLower) const {
 // no deletion decision), and a qint64 total cannot realistically overflow from file sizes, so a
 // capped/cancelled partial is an acceptable display value rather than a correctness hazard.
 qint64 LeftoverScanner::calculateSize(const QString& path, const std::atomic<bool>& stopRequested) {
-    const QFileInfo info(path);
-    if (info.isFile()) {
-        return info.size();
+    // A file's own size: a .lnk shortcut's, not the program's it opens.
+    if (const qint64 own = ownFileSize(path); own >= 0) {
+        return own;
     }
 
     qint64 total = 0;

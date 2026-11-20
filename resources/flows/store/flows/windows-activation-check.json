@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "name": "Check Windows activation",
+  "group": "Diagnostics",
+  "icon": "key",
+  "summary": "Read the Windows edition, licence channel and activation state without ever showing a full product key, and make sure the state is understood before reporting.",
+  "order": 180,
+  "guidance": [
+    "instruction:evidence_policy",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin the activation check",
+      "sub": "Read only",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "licence-status",
+      "kind": "step",
+      "title": "Read the Windows licence status",
+      "body": "Read the edition, the licence channel (Retail, OEM or Volume), the activation state and the last five characters of the installed key. The output also says whether the firmware holds a product key, without showing it. Nothing is changed.",
+      "action": {
+        "tool": "run_powershell",
+        "operation": "diagnose",
+        "args": {
+          "command": "$ErrorActionPreference='Continue'; Write-Output '== Windows edition =='; Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OperatingSystemSKU; Write-Output '== Windows licence (last five characters of the key only) =='; try { Get-CimInstance -ClassName SoftwareLicensingProduct -Filter \"ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL\" -ErrorAction Stop | Select-Object Name,Description,ProductKeyChannel,PartialProductKey,LicenseStatus,@{n='LicenseState';e={switch ($_.LicenseStatus) { 0 {'Unlicensed'} 1 {'Licensed'} 2 {'Out-of-box grace'} 3 {'Out-of-tolerance grace'} 4 {'Non-genuine grace'} 5 {'Notification'} 6 {'Extended grace'} default {'Unknown'} }}},GracePeriodRemaining } catch { Write-Output ('[warning] Licence query failed: {0}' -f $_.Exception.Message) }; Write-Output '== Firmware product key (presence only, never the key) =='; try { Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction Stop | Select-Object @{n='FirmwareKeyPresent';e={[bool]$_.OA3xOriginalProductKey}},OA3xOriginalProductKeyDescription } catch { Write-Output ('[warning] Licensing service query failed: {0}' -f $_.Exception.Message) }",
+          "timeout_seconds": 90,
+          "requires_admin": false,
+          "max_output_bytes": 65536
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The edition, licence channel, activation state and five-character partial key from the step output.",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "state-understood",
+      "kind": "check",
+      "title": "Is the licence state understood?",
+      "body": "Explain the state before reporting it. Common causes of an unactivated PC: no key was ever entered, the key is for another edition (a Home key on Pro), the motherboard was replaced, or a volume licence can no longer reach its activation server.",
+      "checks": [
+        "The edition and the licence channel are known",
+        "If Windows is not activated, the likely reason is named",
+        "Only the five-character partial key is recorded"
+      ],
+      "evidence": "The activation state and, if not activated, the likely reason and the next step offered.",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "no-full-key",
+      "kind": "rule",
+      "title": "The report never carries a full product key.",
+      "body": "Record only the last five characters Windows shows, the channel and the activation state. A full key from firmware, a sticker or a box stays with the customer and out of notes, chat and the report.",
+      "x": 300,
+      "y": 300
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "licence-status",
+      "type": "flow"
+    },
+    {
+      "from": "licence-status",
+      "to": "state-understood",
+      "type": "flow"
+    },
+    {
+      "from": "state-understood",
+      "to": "report",
+      "type": "flow"
+    },
+    {
+      "from": "report",
+      "to": "no-full-key",
+      "type": "attach"
+    }
+  ]
+}

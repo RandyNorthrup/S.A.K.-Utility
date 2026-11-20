@@ -17,7 +17,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSysInfo>
 
 #include <algorithm>
@@ -424,7 +423,9 @@ QString networkBackupDirectory() {
 
 std::expected<QString, QString> saveNetworkCapture(const NetworkSettingsCapture& capture,
                                                    const QString& directory) {
-    if (directory.trimmed().isEmpty() || !QDir().mkpath(directory)) {
+    // The folder (in the data folder, which an elevated process writes) is created and held
+    // without following a link, and the backup is staged in it and published by name.
+    if (directory.trimmed().isEmpty() || !app_paths::holdFolder(directory, true)) {
         return std::unexpected(
             QStringLiteral("Cannot create the folder for the network settings backup: %1")
                 .arg(directory));
@@ -433,13 +434,13 @@ std::expected<QString, QString> saveNetworkCapture(const NetworkSettingsCapture&
         QStringLiteral("network-settings-before-reset-%1.json")
             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
     const QString path = QDir(directory).filePath(name);
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
+    auto file = app_paths::stageFile(path);
+    if (!file) {
         return std::unexpected(QStringLiteral("Cannot write the network settings backup %1: %2")
-                                   .arg(QDir::toNativeSeparators(path), file.errorString()));
+                                   .arg(QDir::toNativeSeparators(path), file.error()));
     }
     const QByteArray bytes = QJsonDocument(networkCaptureToJson(capture)).toJson();
-    if (!writeFully(file, bytes) || !file.commit()) {
+    if (!writeFully(file->device(), bytes) || !file->publish(no_follow::Publish::ReplaceName)) {
         return std::unexpected(QStringLiteral("Could not finish writing the network settings "
                                               "backup %1")
                                    .arg(QDir::toNativeSeparators(path)));

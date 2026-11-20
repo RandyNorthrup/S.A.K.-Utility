@@ -121,7 +121,17 @@ struct SearchPreferences {
 
 /// @brief Image file extensions supporting metadata extraction
 inline const QSet<QString> kImageExtensions = {
-    "jpg", "jpeg", "png", "tiff", "tif", "gif", "bmp", "webp", "heic", "heif"};
+    "jpg",
+    "jpeg",
+    "png",
+    "tiff",
+    "tif",
+    "gif",
+    "bmp",
+    "webp",
+    "heic",
+    "heif",
+};
 
 /// @brief File extensions routed through the file-metadata search path.
 ///

@@ -19,7 +19,7 @@ namespace sak::ui {
 /// @brief Supported app color themes.
 enum class AppThemeMode {
     Light,
-    Dark
+    Dark,
 };
 
 /// @brief The one saved theme setting (ConfigManager "ui/theme"). System follows the Windows app
@@ -27,7 +27,7 @@ enum class AppThemeMode {
 enum class ThemePreference {
     System,
     Light,
-    Dark
+    Dark,
 };
 
 /// @brief "system" / "light" / "dark" to a preference; anything else is System. Pure.

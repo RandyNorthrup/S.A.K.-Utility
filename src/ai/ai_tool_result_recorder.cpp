@@ -172,15 +172,19 @@ QString toolResultChatSummary(const QJsonObject& result, const ToolResultTextRed
     }
     appendToolTextSummary(&lines,
                           result,
-                          {.m_field = QStringLiteral("stdout"),
-                           .m_label = QStringLiteral("Output"),
-                           .m_max_chars = kToolStdoutSummaryMaxChars},
+                          {
+                              .m_field = QStringLiteral("stdout"),
+                              .m_label = QStringLiteral("Output"),
+                              .m_max_chars = kToolStdoutSummaryMaxChars,
+                          },
                           redactor);
     appendToolTextSummary(&lines,
                           result,
-                          {.m_field = QStringLiteral("stderr"),
-                           .m_label = QStringLiteral("Errors"),
-                           .m_max_chars = kToolStderrSummaryMaxChars},
+                          {
+                              .m_field = QStringLiteral("stderr"),
+                              .m_label = QStringLiteral("Errors"),
+                              .m_max_chars = kToolStderrSummaryMaxChars,
+                          },
                           redactor);
     return lines.join(QStringLiteral("\n"));
 }

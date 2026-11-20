@@ -4,6 +4,7 @@
 #include "sak/ai/ai_execution_broker.h"
 
 #include "sak/ai/ai_credential_store.h"
+#include "sak/app_paths.h"
 #include "sak/contained_process_quarantine.h"
 #include "sak/elevation_manager.h"
 #include "sak/logger.h"
@@ -524,14 +525,14 @@ constexpr qint64 kQuoteDelimiterChars = 2;
             continue;
         }
         if (ch == QLatin1Char('"')) {
-            encoded += backslashes * kQuotedCharExpansion + kQuotedCharExpansion;
+            encoded += (backslashes * kQuotedCharExpansion) + kQuotedCharExpansion;
             backslashes = 0;
             continue;
         }
         encoded += backslashes + 1;
         backslashes = 0;
     }
-    return encoded + backslashes * kQuotedCharExpansion;
+    return encoded + (backslashes * kQuotedCharExpansion);
 }
 
 [[nodiscard]] QString processCommandLineLengthError(AiCommandTarget target,
@@ -691,12 +692,14 @@ bool ExecutionBroker::startPowerShell(const AiCommandRequest& request, const QSt
     QStringList args;
     args << QStringLiteral("-NoProfile") << QStringLiteral("-ExecutionPolicy")
          << QStringLiteral("Bypass") << QStringLiteral("-Command") << request.command;
-    return launchProcess({.program = powershell,
-                          .arguments = args,
-                          .timeout_seconds = request.timeout_seconds,
-                          .max_output_bytes = request.max_output_bytes,
-                          .command_id = command_id,
-                          .already_running_check = false});
+    return launchProcess({
+        .program = powershell,
+        .arguments = args,
+        .timeout_seconds = request.timeout_seconds,
+        .max_output_bytes = request.max_output_bytes,
+        .command_id = command_id,
+        .already_running_check = false,
+    });
 }
 
 bool ExecutionBroker::startCmd(const AiCommandRequest& request, const QString& command_id) {
@@ -735,12 +738,14 @@ bool ExecutionBroker::startCmd(const AiCommandRequest& request, const QString& c
     }
     QStringList args;
     args << QStringLiteral("/c") << request.command;
-    return launchProcess({.program = shell,
-                          .arguments = args,
-                          .timeout_seconds = request.timeout_seconds,
-                          .max_output_bytes = request.max_output_bytes,
-                          .command_id = command_id,
-                          .already_running_check = false});
+    return launchProcess({
+        .program = shell,
+        .arguments = args,
+        .timeout_seconds = request.timeout_seconds,
+        .max_output_bytes = request.max_output_bytes,
+        .command_id = command_id,
+        .already_running_check = false,
+    });
 }
 
 bool ExecutionBroker::startProcess(const AiCommandRequest& request, const QString& command_id) {
@@ -801,12 +806,14 @@ bool ExecutionBroker::startProcess(const AiCommandRequest& request, const QStrin
         }
     }
 
-    return launchProcess({.program = program,
-                          .arguments = request.arguments,
-                          .timeout_seconds = request.timeout_seconds,
-                          .max_output_bytes = request.max_output_bytes,
-                          .command_id = command_id,
-                          .already_running_check = false});
+    return launchProcess({
+        .program = program,
+        .arguments = request.arguments,
+        .timeout_seconds = request.timeout_seconds,
+        .max_output_bytes = request.max_output_bytes,
+        .command_id = command_id,
+        .already_running_check = false,
+    });
 }
 
 namespace {
@@ -934,6 +941,9 @@ bool ExecutionBroker::prepareContainedProcess() {
     }
     m_job = std::move(*job);
     m_process = std::make_unique<QProcess>(this);
+    // W-D9: the command starts in the working directory captured at start, never this process's
+    // own of the moment (data\webwd while the web host makes a page's QtWebEngine objects).
+    m_process->setWorkingDirectory(sak::app_paths::childWorkingDirectory());
     connectProcessSignals();
     if (const auto installed = m_job->installOn(*m_process); !installed) {
         AiCommandResult fail;
@@ -1105,7 +1115,7 @@ void ExecutionBroker::completeWith(AiCommandResult result) {
 void ExecutionBroker::emitDeferredFinish(AiCommandResult result) {
     const QString id = m_command_id;
     const quint64 generation = m_request_generation;
-    QTimer::singleShot(0, this, [this, id, generation, result]() {
+    QTimer::singleShot(0, this, [this, id, generation, result] {
         if (generation != m_request_generation) {
             // A newer request owns the broker state. Report this failure, but do not clear
             // m_running / latch m_finished_emitted: that would strand the running process
@@ -1124,7 +1134,7 @@ void ExecutionBroker::emitDeferredFinish(AiCommandResult result) {
 
 void ExecutionBroker::emitDeferredStandaloneFinish(const QString& command_id,
                                                    AiCommandResult result) {
-    QTimer::singleShot(0, this, [this, command_id, result]() {
+    QTimer::singleShot(0, this, [this, command_id, result] {
         Q_EMIT this->finished(command_id, result);
     });
 }
@@ -1148,7 +1158,7 @@ AiCommandRequest ExecutionBroker::requestFromJson(const QJsonObject& args) {
     if (!parseRequiredString(args, QStringLiteral("command"), request.command, error) ||
         !parseOptionalTimeoutSeconds(args, request.timeout_seconds, error) ||
         !parseOptionalRequiresAdmin(args, request.requires_admin, error)) {
-        request.validation_error = error;
+        request.validation_error = std::move(error);
     }
     return request;
 }
@@ -1157,7 +1167,7 @@ AiCommandRequest ExecutionBroker::processRequestFromJson(const QJsonObject& args
     AiCommandRequest request;
     QString error;
     if (!parseRequiredString(args, QStringLiteral("program"), request.program, error)) {
-        request.validation_error = error;
+        request.validation_error = std::move(error);
         return request;
     }
     const QString arguments_error = parseOptionalArguments(args, request.arguments);
@@ -1167,7 +1177,7 @@ AiCommandRequest ExecutionBroker::processRequestFromJson(const QJsonObject& args
     }
     if (!parseOptionalTimeoutSeconds(args, request.timeout_seconds, error) ||
         !parseOptionalRequiresAdmin(args, request.requires_admin, error)) {
-        request.validation_error = error;
+        request.validation_error = std::move(error);
     }
     return request;
 }

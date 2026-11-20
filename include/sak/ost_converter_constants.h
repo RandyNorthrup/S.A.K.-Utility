@@ -50,7 +50,7 @@ enum QueueColumn {
     ColSize,
     ColStatus,
     ColProgress,
-    ColCount
+    ColCount,
 };
 
 constexpr int kQueueFileColumnWidth = 300;

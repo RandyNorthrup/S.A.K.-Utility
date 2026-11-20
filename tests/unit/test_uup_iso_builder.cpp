@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "sak/uup_iso_builder.h"
+#include "sak/windows_image_servicer.h"
 
 #include "../support/junction_fixture.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QStorageInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -43,6 +46,11 @@ private Q_SLOTS:
     void replaceFinalIso_movesOverExisting();
     void replaceFinalIso_leavesNoBackupArtifact();
     void replaceFinalIso_refusesNonRegularPathsAndLeavesPriorImage();
+    void conversionWorkPath_isInTheRunFolderNotBesideTheOutput();
+    void startBuild_withoutTheChosenBuildDownloadsNothing();
+    void roomForABuild_isCheckedBeforeAnythingIsDownloaded();
+    void aTooDeepProgramFolderIsRefusedBeforeAnythingIsDownloaded();
+    void aRunFolderNotOnNtfsIsRefusedBeforeAnythingIsDownloaded();
 
     // -- Metadata size accumulation (R3-14) ------------------
     void computeTotalDownloadBytes_sumsValidSizes();
@@ -52,6 +60,15 @@ private Q_SLOTS:
     // -- ISO 9660 structural signature (R3-05) ---------------
     void hasIso9660Signature_acceptsValidPvd();
     void hasIso9660Signature_rejectsNonIso();
+
+    // -- What aria2c and the converter say (SAK_CORE_TEST_HOOKS) ---
+    void aria2sSpeedIsReadInBytesOrInHumanUnits();
+    void theConvertersStagesMapOntoTheBuildsProgress();
+    void aConverterFailureIsExplainedByWhatItSaid_data();
+    void aConverterFailureIsExplainedByWhatItSaid();
+    void aConverterThatCrashedOrFailedEndsTheBuildOnce();
+    void aria2cThatCrashedOrFailedEndsTheBuild();
+    void aZeroExitIsNotTakenOnTrust();
 };
 
 // ============================================================================
@@ -177,121 +194,236 @@ void TestUupIsoBuilder::missingFiles_absentOrTruncated_reported() {
 }
 
 // ============================================================================
-// Convert-then-replace (B10-21)
+// Convert-then-replace (B10-21); the work file in the run folder (v0.9.4 L11)
 // ============================================================================
 
-void TestUupIsoBuilder::replaceFinalIso_movesOverExisting() {
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
+/// The names in @p dir, sorted: what a user browsing the chosen folder would see.
+static QStringList namesIn(const QString& dir) {
+    QStringList names =
+        QDir(dir).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    names.sort();
+    return names;
+}
 
-    const QString finalPath = QDir(dir.path()).filePath("win.iso");
-    const QString tempPath = QDir(dir.path()).filePath("win.iso.partial");
+static QByteArray contentsOf(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+void TestUupIsoBuilder::replaceFinalIso_movesOverExisting() {
+    // The converter's work file sits in its own folder (production: the run folder); the user's
+    // folder holds only the ISO, before and after.
+    QTemporaryDir work;
+    QTemporaryDir chosen;
+    QVERIFY(work.isValid() && chosen.isValid());
+
+    const QString finalPath = QDir(chosen.path()).filePath("win.iso");
+    const QString tempPath = QDir(work.path()).filePath("win.iso");
     writeFile(finalPath, QByteArrayLiteral("OLD-ISO"));         // a prior good ISO
     writeFile(tempPath, QByteArrayLiteral("FRESH-ISO-BYTES"));  // freshly converted
 
-    QVERIFY(UupIsoBuilder::replaceFinalIso(tempPath, finalPath));
-    QVERIFY(!QFile::exists(tempPath));  // temp consumed by the move
+    const auto replaced = UupIsoBuilder::replaceFinalIso(tempPath, finalPath);
+    QVERIFY2(replaced, qPrintable(replaced ? QString() : replaced.error()));
+    QVERIFY(!QFile::exists(tempPath));  // the work file was consumed by the move
+    QCOMPARE(contentsOf(finalPath), QByteArrayLiteral("FRESH-ISO-BYTES"));
+    QCOMPARE(namesIn(chosen.path()), QStringList({"win.iso"}));
 
-    QFile out(finalPath);
-    QVERIFY(out.open(QIODevice::ReadOnly));
-    QCOMPARE(out.readAll(), QByteArrayLiteral("FRESH-ISO-BYTES"));
-    out.close();
-
-    // FIRST-EVER build: the destination does not exist yet. finalizeSuccessfulConversion
-    // (uup_iso_builder.cpp:1545) promotes "<final>.partial" onto a user-chosen path whose
-    // DIRECTORY is all that prepareConversion creates (:933); :939-942 deliberately leave
-    // the final file untouched, so the no-prior-image fast path (:1302-1304) is THE
-    // production path for a first build. Deleting it drops control into the aside-rename
-    // block, where QFile::rename(finalPath, backupPath) at :1309 fails because finalPath
-    // does not exist, and the build reports "could not be moved into place" (:1547-1550)
-    // with the ISO never published. Every other fixture here pre-creates finalPath, so
-    // nothing else in this file would catch that.
-    const QString firstBuildPath = QDir(dir.path()).filePath("first.iso");
-    const QString firstTempPath = QDir(dir.path()).filePath("first.iso.partial");
+    // FIRST-EVER build: nothing at the chosen path yet, the common production case.
+    const QString firstBuildPath = QDir(chosen.path()).filePath("first.iso");
+    const QString firstTempPath = QDir(work.path()).filePath("first.iso");
     writeFile(firstTempPath, QByteArrayLiteral("FIRST-ISO-BYTES"));
-    QVERIFY(!QFile::exists(firstBuildPath));  // no prior image: the common production case
-
     QVERIFY(UupIsoBuilder::replaceFinalIso(firstTempPath, firstBuildPath));
-    QVERIFY(!QFile::exists(firstTempPath));             // temp consumed by the rename
-    QVERIFY(!QFile::exists(firstBuildPath + ".prev"));  // no backup dance when nothing to back up
-    QFile firstOut(firstBuildPath);
-    QVERIFY(firstOut.open(QIODevice::ReadOnly));
-    QCOMPARE(firstOut.readAll(), QByteArrayLiteral("FIRST-ISO-BYTES"));
-    firstOut.close();
+    QVERIFY(!QFile::exists(firstTempPath));
+    QCOMPARE(contentsOf(firstBuildPath), QByteArrayLiteral("FIRST-ISO-BYTES"));
+    QCOMPARE(namesIn(chosen.path()), QStringList({"first.iso", "win.iso"}));
 }
 
 void TestUupIsoBuilder::replaceFinalIso_leavesNoBackupArtifact() {
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-
-    const QString finalPath = QDir(dir.path()).filePath("win.iso");
-    const QString tempPath = QDir(dir.path()).filePath("win.iso.partial");
+    // 0.9.3 moved the prior ISO aside to "<final>.prev" and wrote "<final>.partial" beside the
+    // user's file. Neither name may appear in the chosen folder now, at any point a test can see.
+    QTemporaryDir work;
+    QTemporaryDir chosen;
+    QVERIFY(work.isValid() && chosen.isValid());
+    const QString finalPath = QDir(chosen.path()).filePath("win.iso");
+    const QString tempPath = QDir(work.path()).filePath("win.iso");
     writeFile(finalPath, QByteArrayLiteral("OLD-ISO"));
     writeFile(tempPath, QByteArrayLiteral("FRESH-ISO-BYTES"));
-    // Plant a stale backup from a crashed earlier run so the ".prev" name is REALLY in play:
-    // a successful swap must clear it (uup_iso_builder.cpp:1308 then :1316), which an
-    // implementation that never backs up at all would leave sitting on disk.
-    writeFile(finalPath + ".prev", QByteArrayLiteral("STALE-FROM-A-CRASHED-RUN"));
 
     QVERIFY(UupIsoBuilder::replaceFinalIso(tempPath, finalPath));
-    QVERIFY(!QFile::exists(finalPath + ".prev"));
-    QVERIFY(!QFile::exists(tempPath));
-
-    // The rename-aside is what makes the swap survivable: if the prior image cannot be moved
-    // aside, the replacement must abort BEFORE the good ISO is touched. Occupying the ".prev"
-    // name with a directory makes that aside-rename fail (uup_iso_builder.cpp:1309-1311).
-    // A destructive remove-then-rename reports success here with the only good ISO destroyed.
-    const QString keepPath = QDir(dir.path()).filePath("keep.iso");
-    const QString freshPath = QDir(dir.path()).filePath("keep.iso.partial");
-    writeFile(keepPath, QByteArrayLiteral("OLD-ISO"));
-    writeFile(freshPath, QByteArrayLiteral("FRESH-ISO-BYTES"));
-    QVERIFY(QDir(dir.path()).mkdir("keep.iso.prev"));
-
-    QVERIFY(!UupIsoBuilder::replaceFinalIso(freshPath, keepPath));
-    QFile kept(keepPath);
-    QVERIFY(kept.open(QIODevice::ReadOnly));
-    QCOMPARE(kept.readAll(), QByteArrayLiteral("OLD-ISO"));  // prior good image untouched
-    kept.close();
-    QVERIFY(QFile::exists(freshPath));  // converted output still there to retry with
+    QCOMPARE(namesIn(chosen.path()), QStringList({"win.iso"}));
+    QVERIFY(namesIn(work.path()).isEmpty());
 }
+
 void TestUupIsoBuilder::replaceFinalIso_refusesNonRegularPathsAndLeavesPriorImage() {
-    // Only a real regular file may be promoted, and only a real regular file may be
-    // replaced (uup_iso_builder.cpp:1293-1301). A non-regular path at either end must be
-    // refused BEFORE any rename, so the prior good image survives untouched and no
-    // ".prev" backup artifact is left behind.
+    // Only a real regular file may be promoted, and only a real regular file may be replaced. A
+    // non-regular path at either end is refused BEFORE anything moves, so the prior good image
+    // survives untouched and nothing is left beside it.
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QDir root(dir.path());
 
-    // -- Guard 1: tempPath is a directory, not a regular file -------------------
+    // -- Guard 1: the work file is a directory, not a regular file ---------------
     const QString finalPath = root.filePath("win.iso");
-    const QString tempDirPath = root.filePath("win.iso.partial");
+    QVERIFY(root.mkpath("work/win.iso"));
+    const QString tempDirPath = root.filePath("work/win.iso");
     writeFile(finalPath, QByteArrayLiteral("OLD-ISO"));  // the prior good ISO
-    QVERIFY(QDir(dir.path()).mkdir("win.iso.partial"));
 
-    QVERIFY(!UupIsoBuilder::replaceFinalIso(tempDirPath, finalPath));
-    QVERIFY(QDir(tempDirPath).exists());           // the directory was not consumed
-    QVERIFY(!QFile::exists(finalPath + ".prev"));  // nothing was moved aside
-    QFile kept(finalPath);
-    QVERIFY(kept.open(QIODevice::ReadOnly));
-    QCOMPARE(kept.readAll(), QByteArrayLiteral("OLD-ISO"));  // prior image untouched
-    kept.close();
+    const auto refused = UupIsoBuilder::replaceFinalIso(tempDirPath, finalPath);
+    QVERIFY(!refused);
+    QVERIFY(refused.error().contains("not a regular file"));
+    QVERIFY(QDir(tempDirPath).exists());  // the directory was not consumed
+    QCOMPARE(contentsOf(finalPath), QByteArrayLiteral("OLD-ISO"));
+    QCOMPARE(namesIn(root.path()), QStringList({"win.iso", "work"}));
 
-    // -- Guard 2: finalPath exists but is a directory ---------------------------
+    // -- Guard 2: the chosen path exists but is a directory ----------------------
     const QString finalDirPath = root.filePath("out.iso");
-    const QString tempPath = root.filePath("out.iso.partial");
-    QVERIFY(QDir(dir.path()).mkdir("out.iso"));
+    const QString tempPath = root.filePath("work/out.iso");
+    QVERIFY(root.mkdir("out.iso"));
     writeFile(tempPath, QByteArrayLiteral("FRESH-ISO-BYTES"));
 
     QVERIFY(!UupIsoBuilder::replaceFinalIso(tempPath, finalDirPath));
-    QVERIFY(QDir(finalDirPath).exists());             // still a directory, not overwritten
-    QVERIFY(!QFile::exists(finalDirPath + ".prev"));  // nothing was moved aside
-    QFile fresh(tempPath);
-    QVERIFY(fresh.open(QIODevice::ReadOnly));
-    QCOMPARE(fresh.readAll(), QByteArrayLiteral("FRESH-ISO-BYTES"));  // temp not consumed
-    fresh.close();
+    QVERIFY(QDir(finalDirPath).exists());  // still a directory, not overwritten
+    QCOMPARE(contentsOf(tempPath), QByteArrayLiteral("FRESH-ISO-BYTES"));  // not consumed
+    QCOMPARE(namesIn(root.path()), QStringList({"out.iso", "win.iso", "work"}));
 }
 
+void TestUupIsoBuilder::conversionWorkPath_isInTheRunFolderNotBesideTheOutput() {
+    // The converter writes in a new folder of the run folder (QDir::tempPath(), which the app
+    // points at data\temp\run-*), under the ISO's own name, and never beside the user's file.
+    QTemporaryDir chosen;
+    QVERIFY(chosen.isValid());
+    const QString finalIso = QDir(chosen.path()).filePath("Win11_26300.iso");
+
+    const QString first = UupIsoBuilder::conversionWorkPath(finalIso);
+    const QString second = UupIsoBuilder::conversionWorkPath(finalIso);
+    const QFileInfo work(first);
+    QCOMPARE(work.fileName(), QStringLiteral("Win11_26300.iso"));
+    QCOMPARE(QFileInfo(work.absolutePath()).absolutePath(),
+             QFileInfo(QDir::tempPath()).absoluteFilePath());
+    QVERIFY(work.absolutePath() != QFileInfo(finalIso).absolutePath());
+    QVERIFY(QFileInfo(work.absolutePath()).fileName().startsWith("uup-iso-"));
+    QVERIFY(QFileInfo(first).absolutePath() != QFileInfo(second).absolutePath());  // one per build
+    QVERIFY(!first.endsWith(".partial"));
+}
+
+
+// The finished ISO is checked against the build UUP dump says the set is. Without it there is
+// nothing to check against, so the build is refused before anything is downloaded.
+void TestUupIsoBuilder::startBuild_withoutTheChosenBuildDownloadsNothing() {
+    UupIsoBuilder builder;
+    QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+    UupDumpApi::FileInfo file;
+    file.fileName = QStringLiteral("professional_en-us.esd");
+    file.url = QStringLiteral("https://example.invalid/professional_en-us.esd");
+    file.size = 1;
+    for (const QString& build : {QString(), QStringLiteral("26300")}) {
+        builder.startBuild({{file},
+                            QDir::temp().filePath(QStringLiteral("never.iso")),
+                            QStringLiteral("PROFESSIONAL"),
+                            QStringLiteral("en-us"),
+                            QStringLiteral("0344497f"),
+                            build});
+    }
+    QCOMPARE(errors.count(), 2);
+    QVERIFY2(errors.first().first().toString().contains(QStringLiteral("which build")),
+             qPrintable(errors.first().first().toString()));
+    QCOMPARE(builder.currentPhase(), UupIsoBuilder::Phase::Idle);
+}
+
+// A set with updates is serviced in a mounted image below the run folder (TMP): from a folder too
+// deep for the update's paths it is refused at once, not after an hour of download and conversion.
+// A set with no update is never mounted, so it is not refused for that.
+// The run folder's drive is read before anything is downloaded: one whose file system is not NTFS
+// (here a path on no drive at all) is refused with what to do; this PC's NTFS is not.
+void TestUupIsoBuilder::aRunFolderNotOnNtfsIsRefusedBeforeAnythingIsDownloaded() {
+    UupDumpApi::FileInfo esd;
+    esd.fileName = QStringLiteral("professional_en-us.esd");
+    const UupIsoBuilder::BuildRequest request{{esd},
+                                              QStringLiteral("C:\\out.iso"),
+                                              QStringLiteral("PROFESSIONAL"),
+                                              QStringLiteral("en-us"),
+                                              QStringLiteral("0344497f"),
+                                              QStringLiteral("26300.10066")};
+    const QString refusal = UupIsoBuilder::refusalToStart(
+        request,
+        QStringLiteral("|:\\run-1-0123abcd"));  // no drive: its file system cannot be read
+    QVERIFY2(refusal.contains(QStringLiteral("needs S.A.K. on an NTFS drive")),
+             qPrintable(refusal));
+    QTemporaryDir ntfs;
+    QVERIFY(ntfs.isValid());
+    QCOMPARE(QString::fromLatin1(QStorageInfo(ntfs.path()).fileSystemType()),
+             QStringLiteral("NTFS"));
+    QVERIFY2(UupIsoBuilder::refusalToStart(request, ntfs.path()).isEmpty(),
+             qPrintable(UupIsoBuilder::refusalToStart(request, ntfs.path())));
+}
+
+void TestUupIsoBuilder::aTooDeepProgramFolderIsRefusedBeforeAnythingIsDownloaded() {
+    // A run folder in a data\temp padded so that the mount folder servicing makes there (m and 4
+    // hex digits, directly in data\temp) is exactly one character over
+    // windows_image::kMaxMountPathChars, then exactly at it.
+    QTemporaryDir base;
+    QVERIFY(base.isValid());
+    const auto paddedRunFolder = [&base](qsizetype mount_chars) {
+        const QString root = QDir::toNativeSeparators(base.path());
+        const qsizetype mount_name = sak::windows_image::longestMountFolder(root).size() -
+                                     root.size();
+        // root + "\p<pad>" (the padded data\temp) + "\mffff" is the length asked for.
+        const QString temp =
+            QDir(base.path())
+                .filePath(QStringLiteral("p") +
+                          QString(mount_chars - root.size() - mount_name - 2, u'x'));
+        const QString run = QDir(temp).filePath(QStringLiteral("run-1-0123abcd"));
+        return QDir().mkpath(run) ? QDir::toNativeSeparators(run) : QString();
+    };
+    const auto mountFolderFor = [](const QString& run) {
+        return sak::windows_image::longestMountFolder(QFileInfo(run).absolutePath());
+    };
+    const QString over = paddedRunFolder(sak::windows_image::kMaxMountPathChars + 1);
+    const QString at = paddedRunFolder(sak::windows_image::kMaxMountPathChars);
+    QVERIFY(!over.isEmpty() && !at.isEmpty());
+    QCOMPARE(mountFolderFor(over).size(), sak::windows_image::kMaxMountPathChars + 1);
+    QCOMPARE(mountFolderFor(at).size(), sak::windows_image::kMaxMountPathChars);
+    UupDumpApi::FileInfo esd;
+    esd.fileName = QStringLiteral("professional_en-us.esd");
+    UupDumpApi::FileInfo lcu;
+    lcu.fileName = QStringLiteral("Windows11.0-KB5132057-x64.msu");
+    UupIsoBuilder::BuildRequest request{{esd, lcu},
+                                        QStringLiteral("C:\\out.iso"),
+                                        QStringLiteral("PROFESSIONAL"),
+                                        QStringLiteral("en-us"),
+                                        QStringLiteral("0344497f"),
+                                        QStringLiteral("26300.10066")};
+    const QString refusal = UupIsoBuilder::refusalToStart(request, over);
+    QVERIFY2(refusal.contains(QStringLiteral("D:\\SAK")) &&
+                 refusal.contains(QStringLiteral("Nothing was downloaded")),
+             qPrintable(refusal));
+    QVERIFY2(UupIsoBuilder::refusalToStart(request, at).isEmpty(),
+             qPrintable(UupIsoBuilder::refusalToStart(request, at)));
+    // Without a run folder in the data folder nothing starts: never the PC's own TEMP.
+    QVERIFY(
+        UupIsoBuilder::refusalToStart(request, QString()).contains(QStringLiteral("run folder")));
+    // A set with no update is never mounted, so a deep folder does not refuse it.
+    request.files = {esd};
+    QVERIFY2(UupIsoBuilder::refusalToStart(request, over).isEmpty(),
+             qPrintable(UupIsoBuilder::refusalToStart(request, over)));
+}
+
+// The download, the conversion and the update servicing all happen in the program's folder,
+// which may be on a USB stick: a drive without room for all of it is refused up front with the
+// amount, never halfway.
+void TestUupIsoBuilder::roomForABuild_isCheckedBeforeAnythingIsDownloaded() {
+    constexpr qint64 kGiB = 1024LL * 1024 * 1024;
+    // 9 GB set, nothing downloaded yet: the set plus 30 GB of scratch.
+    QCOMPARE(UupIsoBuilder::requiredFreeBytes(9 * kGiB, 0), 39 * kGiB);
+    // A resumed build needs only what is still to come.
+    QCOMPARE(UupIsoBuilder::requiredFreeBytes(9 * kGiB, 9 * kGiB), 30 * kGiB);
+    QVERIFY(UupIsoBuilder::roomRefusal(39 * kGiB, 40 * kGiB, QStringLiteral("E:/")).isEmpty());
+    const QString refused = UupIsoBuilder::roomRefusal(39 * kGiB, 20 * kGiB, QStringLiteral("E:/"));
+    QVERIFY2(refused.contains(QStringLiteral("needs about 39.00 GB free on E:\\")) &&
+                 refused.contains(QStringLiteral("20.00 GB is free")) &&
+                 refused.contains(QStringLiteral("Nothing was downloaded")),
+             qPrintable(refused));
+}
 
 // ============================================================================
 // Metadata size accumulation (R3-14): reject negative and overflowing totals.
@@ -460,6 +592,269 @@ void TestUupIsoBuilder::foreignWorkspaceIsNotReused() {
     }
     (void)UupIsoBuilder::openUupWorkspace(*root, name);
     QVERIFY2(!QFileInfo::exists(planted), "a workspace S.A.K. did not make was reused");
+}
+
+// ============================================================================
+// What aria2c and the converter say. The suite is compiled with SAK_CORE_TEST_HOOKS, whose two
+// test-only members hand the builder output as its process readers would: no process is started.
+// ============================================================================
+
+namespace {
+
+/// Every progressUpdated a builder sends, as "<overall>|<detail>".
+QStringList progressOf(const QSignalSpy& spy) {
+    QStringList seen;
+    for (const QList<QVariant>& args : spy) {
+        seen.append(QStringLiteral("%1|%2").arg(args.at(0).toInt()).arg(args.at(1).toString()));
+    }
+    return seen;
+}
+
+/// The one buildError a builder sent, or why there was not exactly one.
+QString onlyError(const QSignalSpy& spy) {
+    if (spy.count() != 1) {
+        return QStringLiteral("<%1 buildError signals>").arg(spy.count());
+    }
+    return spy.first().first().toString();
+}
+
+/// A file of @p bytes zeroes with the ISO 9660 "CD001" identifier at sector 16; when @p catalog
+/// is not empty, an El Torito boot record in sector 17 points at sector 20, which holds it.
+QByteArray isoImage(qint64 bytes, const QByteArray& catalog) {
+    constexpr qint64 kSector = 2048;
+    QByteArray image(bytes, '\0');
+    image.replace(16 * kSector + 1, 5, "CD001");
+    if (!catalog.isEmpty()) {
+        const qint64 record = 17 * kSector;
+        image[record] = '\0';
+        image.replace(record + 1, 5, "CD001");
+        image.replace(record + 7, 23, "EL TORITO SPECIFICATION");
+        image[record + 0x47] = 20;  // the catalog's sector, little-endian
+        image.replace(20 * kSector, catalog.size(), catalog);
+    }
+    return image;
+}
+
+/// A boot catalog: the validation entry, then one entry whose first byte is @p indicator (0x88
+/// is bootable).
+QByteArray bootCatalog(char indicator) {
+    QByteArray catalog(64, '\0');
+    catalog[0] = 0x01;
+    catalog[30] = 0x55;
+    catalog[31] = static_cast<char>(0xAA);
+    catalog[32] = indicator;
+    return catalog;
+}
+
+}  // namespace
+
+// aria2c reports its speed in bytes ("[DL:52428800]") or, human readable, in KiB, MiB or GiB; each
+// is shown in MB/s. Lines that only report (a finished file, an error) change nothing shown.
+void TestUupIsoBuilder::aria2sSpeedIsReadInBytesOrInHumanUnits() {
+    UupIsoBuilder builder;
+    QSignalSpy speeds(&builder, &UupIsoBuilder::speedUpdated);
+    builder.readAria2OutputForTesting(
+        QStringLiteral("[DL:52428800]\r[#2089b0 600MiB/2.0GiB(29%) CN:8 DL:12.5MiB ETA:2m]\r"
+                       "[#2089b0 601MiB/2.0GiB(29%) CN:8 DL:512KiB]\r\n"
+                       "[#2089b0 1.9GiB/2.0GiB(95%) CN:8 DL:1.5GiB]\n"
+                       "Download complete: W:/UUPs/core.esd\n"
+                       "Exception caught: errorCode=1 Network problem has occurred. code=1\n"
+                       "[#2089b0 2.0GiB/2.0GiB(100%) CN:1]\n"));
+    QCOMPARE(speeds.count(), 4);
+    QCOMPARE(speeds.at(0).first().toDouble(), 50.0);
+    QCOMPARE(speeds.at(1).first().toDouble(), 12.5);
+    QCOMPARE(speeds.at(2).first().toDouble(), 0.5);
+    QCOMPARE(speeds.at(3).first().toDouble(), 1536.0);
+}
+
+// The converter's stage percentages and its other milestones map onto the conversion's share of
+// the bar (65 to 100), which never goes back and shows 99 until the ISO is checked. A line that is
+// none of them moves nothing.
+void TestUupIsoBuilder::theConvertersStagesMapOntoTheBuildsProgress() {
+    UupIsoBuilder builder;
+    QSignalSpy progress(&builder, &UupIsoBuilder::progressUpdated);
+    builder.readConverterOutputForTesting(QStringLiteral(
+                                              "[ReadingMetadata] Reading build metadata\r\n"
+                                              "Copying files\r\n"
+                                              "[CreatingWindowsInstaller][50%]\r\n"
+                                              "Exporting image 2 of 4\r\n"
+                                              "[PreparingFiles][50%]\r\n"
+                                              "[CreatingWindowsInstaller][10%]\r\n"
+                                              "[ApplyingImage] install.wim\r\n"
+                                              "Applying image\r\n"
+                                              "Exporting image 1 of 0\r\n"
+                                              "[CreatingISO][100%]\r\n"
+                                              "Done\r\n"),
+                                          QString());
+    QCOMPARE(progressOf(progress),
+             (QStringList{
+                 QStringLiteral("66|Analyzing Windows build metadata..."),
+                 QStringLiteral("74|Applying Windows image (50%)..."),
+                 QStringLiteral("77|Processing Windows image 2 of 4"),
+                 QStringLiteral("89|Integrating updates and components (50%)..."),
+                 QStringLiteral("89|Applying Windows image (10%)..."),
+                 QStringLiteral("89|Applying Windows installation image..."),
+                 QStringLiteral("89|Preparing Windows installation images..."),
+                 QStringLiteral("89|Processing Windows image 1 of 0"),
+                 QStringLiteral("99|Writing bootable ISO file (100%)..."),
+                 QStringLiteral("99|Finalizing ISO image..."),
+             }));
+}
+
+// A conversion that exits 0 without an ISO is explained by what the converter said: an edition,
+// DISM or disk-space problem gets its own advice; other errors are listed; with none, the end of
+// its output is shown. "errorlevel" and "if error" lines of its scripts are not errors.
+void TestUupIsoBuilder::aConverterFailureIsExplainedByWhatItSaid_data() {
+    QTest::addColumn<QString>("output");
+    QTest::addColumn<QString>("starts");
+    QTest::addColumn<QString>("ends");
+    QTest::newRow("edition") << QStringLiteral("Error: edition plan could not be built\r\n")
+                             << QStringLiteral(
+                                    "The converter could not process the selected "
+                                    "Windows edition.")
+                             << QStringLiteral(
+                                    "Detected errors:\nError: edition plan could not be built");
+    QTest::newRow("dism") << QStringLiteral("Error: DISM failed with 0x800f081f\r\n")
+                          << QStringLiteral(
+                                 "The converter encountered a DISM (Deployment Image "
+                                 "Servicing) error.")
+                          << QStringLiteral("Detected errors:\nError: DISM failed with 0x800f081f");
+    QTest::newRow("disk space") << QStringLiteral("ERROR: Not enough disk space\r\n")
+                                << QStringLiteral("The converter ran out of disk space.")
+                                << QStringLiteral("Detected errors:\nERROR: Not enough disk space");
+    QTest::newRow("other") << QStringLiteral("Error: the payload is damaged\r\nDone\r\n")
+                           << QStringLiteral(
+                                  "The converter exited without creating an ISO file. "
+                                  "Errors were detected during conversion:\n\n")
+                           << QStringLiteral("Error: the payload is damaged");
+    QTest::newRow("none") << QStringLiteral("if errorlevel 1 goto end\r\nCopying files\r\n")
+                          << QStringLiteral(
+                                 "The converter exited without creating an ISO file "
+                                 "and no specific error was detected.")
+                          << QStringLiteral(
+                                 "Last output:\nif errorlevel 1 goto end\r\nCopying files");
+}
+
+void TestUupIsoBuilder::aConverterFailureIsExplainedByWhatItSaid() {
+    QFETCH(QString, output);
+    QFETCH(QString, starts);
+    QFETCH(QString, ends);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    UupIsoBuilder builder;
+    QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+    builder.readConverterOutputForTesting(output,
+                                          dir.filePath(QStringLiteral("never-written.iso")));
+    builder.converterFinishedForTesting(0, QProcess::NormalExit);
+    const QString said = onlyError(errors);
+    QVERIFY2(said.startsWith(starts), qPrintable(said));
+    QVERIFY2(said.endsWith(ends), qPrintable(said));
+    QCOMPARE(builder.currentPhase(), UupIsoBuilder::Phase::Failed);
+}
+
+// A crash or a non-zero exit fails the build with the converter's own last words; a second report
+// of the same exit (the watchdog's and the process's) changes nothing.
+void TestUupIsoBuilder::aConverterThatCrashedOrFailedEndsTheBuildOnce() {
+    {
+        UupIsoBuilder builder;
+        QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+        builder.converterFinishedForTesting(0, QProcess::CrashExit);
+        builder.converterFinishedForTesting(0, QProcess::NormalExit);
+        QCOMPARE(onlyError(errors), QStringLiteral("Converter process crashed unexpectedly"));
+        QCOMPARE(builder.currentPhase(), UupIsoBuilder::Phase::Failed);
+    }
+    {
+        UupIsoBuilder builder;
+        QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+        builder.readConverterOutputForTesting(
+            QStringLiteral("Mounting the image\nCannot mount: access denied\n"), QString());
+        builder.converterFinishedForTesting(3, QProcess::NormalExit);
+        QCOMPARE(onlyError(errors),
+                 QStringLiteral("Converter failed with exit code 3. Mounting the image\nCannot "
+                                "mount: access denied"));
+    }
+    {
+        // Only the end of a long output is shown.
+        UupIsoBuilder builder;
+        QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+        builder.readConverterOutputForTesting(
+            QString(3000, QLatin1Char('x')) + QStringLiteral("\nthe last line"), QString());
+        builder.converterFinishedForTesting(1, QProcess::NormalExit);
+        const QString said = onlyError(errors);
+        QVERIFY2(said.endsWith(QStringLiteral("\nthe last line")), qPrintable(said.right(40)));
+        QCOMPARE(said.size(), QStringLiteral("Converter failed with exit code 1. ").size() + 2000);
+    }
+}
+
+void TestUupIsoBuilder::aria2cThatCrashedOrFailedEndsTheBuild() {
+    {
+        UupIsoBuilder builder;
+        QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+        builder.aria2FinishedForTesting(0, QProcess::CrashExit);
+        QCOMPARE(onlyError(errors), QStringLiteral("aria2c crashed unexpectedly during download"));
+        QCOMPARE(builder.currentPhase(), UupIsoBuilder::Phase::Failed);
+    }
+    {
+        UupIsoBuilder builder;
+        QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+        builder.aria2FinishedForTesting(9, QProcess::NormalExit);
+        QCOMPARE(onlyError(errors), QStringLiteral("Download failed (aria2c exit code 9). "));
+    }
+    {
+        // A cancelled build ignores the late exit of the aria2c it stopped.
+        UupIsoBuilder builder;
+        QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+        builder.cancel();
+        builder.aria2FinishedForTesting(9, QProcess::NormalExit);
+        QCOMPARE(errors.count(), 0);
+    }
+}
+
+// Exit code 0 is not proof of an ISO: the work file must be a real ISO 9660 image, the converter
+// must not have reported that the ISO could not be made, and the image must carry a bootable El
+// Torito catalog; anything else fails the build, saying which.
+void TestUupIsoBuilder::aZeroExitIsNotTakenOnTrust() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    constexpr qint64 kImageBytes = 64 * 1024;
+    const struct {
+        const char* name = nullptr;
+        QByteArray image;
+        QString output;
+        QString starts;
+    } cases[] = {
+        {"plain.iso",
+         QByteArray(kImageBytes, '\0'),
+         QString(),
+         QStringLiteral("The converter exited successfully but produced a file with no ISO 9660 "
+                        "volume descriptor signature (not a valid ISO): ")},
+        {"failed.iso",
+         isoImage(kImageBytes, bootCatalog(static_cast<char>(0x88))),
+         QStringLiteral("ERROR: ISO creation failed: not enough space\r\n"),
+         QStringLiteral("The converter ran out of disk space.")},
+        {"no-boot-record.iso",
+         isoImage(kImageBytes, {}),
+         QString(),
+         QStringLiteral("The converter exited successfully but produced an ISO with no valid El "
+                        "Torito boot catalog (it would not boot): ")},
+        {"not-bootable.iso",
+         isoImage(kImageBytes, bootCatalog('\0')),
+         QString(),
+         QStringLiteral("The converter exited successfully but produced an ISO with no valid El "
+                        "Torito boot catalog (it would not boot): ")},
+    };
+    for (const auto& one : cases) {
+        const QString work_iso = dir.filePath(QString::fromLatin1(one.name));
+        writeFile(work_iso, one.image);
+        UupIsoBuilder builder;
+        QSignalSpy errors(&builder, &UupIsoBuilder::buildError);
+        builder.readConverterOutputForTesting(one.output, work_iso);
+        builder.converterFinishedForTesting(0, QProcess::NormalExit);
+        const QString said = onlyError(errors);
+        QVERIFY2(said.startsWith(one.starts),
+                 qPrintable(QString::fromLatin1(one.name) + ": " + said));
+        QCOMPARE(builder.currentPhase(), UupIsoBuilder::Phase::Failed);
+    }
 }
 
 QTEST_MAIN(TestUupIsoBuilder)

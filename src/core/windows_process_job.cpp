@@ -7,7 +7,10 @@
 
 #include <QtGlobal>
 
+#include <algorithm>
 #include <cstring>
+#include <deque>
+#include <system_error>
 #include <utility>
 
 #include <private/qobject_p.h>
@@ -33,13 +36,77 @@ bool arePipeReadersFresh(const QWindowsPipeReader& stdout_reader,
            stdout_reader.maxReadBufferSize() == 0 && stderr_reader.maxReadBufferSize() == 0;
 }
 
+/// Kill-on-close always; MayLeave adds silent breakaway for the processes the members start.
+DWORD jobLimitFlags(JobChildren children) {
+    DWORD flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (children == JobChildren::MayLeave) {
+        flags |= JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+    }
+    return flags;
+}
+
 QString nativeFailure(const QString& operation, DWORD error) {
     return QStringLiteral("%1 failed (err=%2)").arg(operation).arg(error);
 }
 
+// Bounds on what limitProcesses() accepts. The spawn ceiling also bounds SpawnWindow's memory:
+// it never holds more than spawn_limit + 1 birth times, because the watch ends at the first breach.
+constexpr DWORD kMaxActiveProcessLimit = 1024;
+constexpr DWORD kMaxSpawnLimit = 65'536;
+constexpr std::chrono::milliseconds kMaxSpawnWindow = std::chrono::hours(1);
+// What limitProcesses() adds to the kill-on-close limit. DIE_ON_UNHANDLED_EXCEPTION ends a
+// crashing member at once instead of having Windows start WerFault inside the Job, which under a
+// cap of 1 would be refused and read as the server exceeding its process limit, hiding the crash.
+// Only capped (MCP) Jobs get it: every other Job keeps the crash behaviour it always had.
+constexpr DWORD kProcessLimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
+                                     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+// One thread, the watch, ever waits on a Job's port.
+constexpr DWORD kPortConcurrentThreads = 1;
+
+// The births of the last spawn window, oldest first.
+class SpawnWindow final {
+public:
+    SpawnWindow(DWORD limit, std::chrono::milliseconds window) : m_limit(limit), m_window(window) {}
+
+    // Records one birth at @p now; true when more than the limit now fall inside the window.
+    [[nodiscard]] bool recordBirth(std::chrono::steady_clock::time_point now) {
+        while (!m_births.empty() && now - m_births.front() >= m_window) {
+            m_births.pop_front();
+        }
+        m_births.push_back(now);
+        return m_births.size() > m_limit;
+    }
+
+private:
+    std::size_t m_limit;
+    std::chrono::milliseconds m_window;
+    std::deque<std::chrono::steady_clock::time_point> m_births;
+};
+
+std::optional<WindowsJobLimit> limitReachedBy(
+    DWORD message,
+    SpawnWindow& births,
+    const std::function<std::chrono::steady_clock::time_point()>& clock) {
+    if (message == DWORD{JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT}) {
+        return WindowsJobLimit::ActiveProcesses;
+    }
+    if (message == DWORD{JOB_OBJECT_MSG_NEW_PROCESS} && births.recordBirth(clock())) {
+        return WindowsJobLimit::SpawnRate;
+    }
+    return std::nullopt;
+}
+
+bool processLimitsAreValid(const WindowsJobProcessLimits& limits) {
+    return limits.active_processes >= 1 && limits.active_processes <= kMaxActiveProcessLimit &&
+           limits.spawn_limit >= 1 && limits.spawn_limit <= kMaxSpawnLimit &&
+           limits.spawn_window.count() > 0 && limits.spawn_window <= kMaxSpawnWindow &&
+           static_cast<bool>(limits.on_limit);
+}
+
 }  // namespace
 
-WindowsProcessJob::WindowsProcessJob(Api api) : m_api(std::move(api)) {}
+WindowsProcessJob::WindowsProcessJob(Api api, JobChildren children)
+    : m_api(std::move(api)), m_children(children) {}
 
 WindowsProcessJob::Api WindowsProcessJob::nativeApi() {
     Api api;
@@ -79,16 +146,32 @@ WindowsProcessJob::Api WindowsProcessJob::nativeApi() {
     api.last_error = [] {
         return ::GetLastError();
     };
+    api.create_port = [](HANDLE file, HANDLE existing, ULONG_PTR key, DWORD threads) {
+        return ::CreateIoCompletionPort(file, existing, key, threads);
+    };
+    api.get_queued =
+        [](HANDLE port, LPDWORD bytes, PULONG_PTR key, LPOVERLAPPED* overlapped, DWORD wait_ms) {
+            return ::GetQueuedCompletionStatus(port, bytes, key, overlapped, wait_ms);
+        };
+    api.post_queued = [](HANDLE port, DWORD bytes, ULONG_PTR key, LPOVERLAPPED overlapped) {
+        return ::PostQueuedCompletionStatus(port, bytes, key, overlapped);
+    };
     return api;
 }
 
 std::expected<std::unique_ptr<WindowsProcessJob>, QString> WindowsProcessJob::create() {
-    return createWithApi(nativeApi());
+    return createFor(JobChildren::Contained);
+}
+
+std::expected<std::unique_ptr<WindowsProcessJob>, QString> WindowsProcessJob::createFor(
+    JobChildren children) {
+    return createWithApi(nativeApi(), children);
 }
 
 std::expected<std::unique_ptr<WindowsProcessJob>, QString> WindowsProcessJob::createWithApi(
-    Api api) {
-    auto owner = std::unique_ptr<WindowsProcessJob>(new WindowsProcessJob(std::move(api)));
+    Api api, JobChildren children) {
+    auto owner =
+        std::unique_ptr<WindowsProcessJob>(new WindowsProcessJob(std::move(api), children));
     const auto prepared = owner->prepare();
     if (prepared) {
         return owner;
@@ -108,9 +191,21 @@ std::expected<std::unique_ptr<WindowsProcessJob>, QString> WindowsProcessJob::cr
 }
 
 bool WindowsProcessJob::apiComplete() const {
-    return m_api.create_job && m_api.set_information && m_api.initialize_attributes &&
-           m_api.update_attribute && m_api.delete_attributes && m_api.query_information &&
-           m_api.terminate_job && m_api.close_handle && m_api.last_error;
+    const std::array present{
+        static_cast<bool>(m_api.create_job),
+        static_cast<bool>(m_api.set_information),
+        static_cast<bool>(m_api.initialize_attributes),
+        static_cast<bool>(m_api.update_attribute),
+        static_cast<bool>(m_api.delete_attributes),
+        static_cast<bool>(m_api.query_information),
+        static_cast<bool>(m_api.terminate_job),
+        static_cast<bool>(m_api.close_handle),
+        static_cast<bool>(m_api.last_error),
+        static_cast<bool>(m_api.create_port),
+        static_cast<bool>(m_api.get_queued),
+        static_cast<bool>(m_api.post_queued),
+    };
+    return std::ranges::all_of(present, [](bool slot_present) { return slot_present; });
 }
 
 std::expected<void, QString> WindowsProcessJob::prepare() {
@@ -125,10 +220,10 @@ std::expected<void, QString> WindowsProcessJob::prepare() {
             nativeFailure(QStringLiteral("Create unnamed Windows process Job"), error));
     }
 
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (m_api.set_information(m_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ==
-        FALSE) {
+    m_limits = {};
+    m_limits.BasicLimitInformation.LimitFlags = jobLimitFlags(m_children);
+    if (m_api.set_information(
+            m_job, JobObjectExtendedLimitInformation, &m_limits, sizeof(m_limits)) == FALSE) {
         const DWORD error = m_api.last_error();
         return std::unexpected(
             nativeFailure(QStringLiteral("Set Windows process Job kill-on-close limit"), error));
@@ -220,6 +315,197 @@ std::expected<void, QString> WindowsProcessJob::installOn(
     process.setCreateProcessArgumentsModifier(
         [this](QProcess::CreateProcessArguments* arguments) { applyLaunchArguments(arguments); });
     return {};
+}
+
+std::expected<void, QString> WindowsProcessJob::processLimitsCanBeSet(
+    const WindowsJobProcessLimits& limits) const {
+    if (m_job == nullptr) {
+        return std::unexpected(QStringLiteral("Windows process Job is closed"));
+    }
+    if (m_port != nullptr || m_installed_process != nullptr || m_launch_completed) {
+        return std::unexpected(
+            QStringLiteral("Windows process Job process limits must be set once, before launch"));
+    }
+    if (!processLimitsAreValid(limits)) {
+        return std::unexpected(QStringLiteral("Windows process Job process limits are invalid"));
+    }
+    return {};
+}
+
+std::expected<void, QString> WindowsProcessJob::limitProcesses(WindowsJobProcessLimits limits) {
+    const auto allowed = processLimitsCanBeSet(limits);
+    if (!allowed) {
+        return std::unexpected(allowed.error());
+    }
+    const auto capped = applyActiveProcessLimit(limits.active_processes);
+    if (!capped) {
+        return std::unexpected(capped.error());
+    }
+    m_process_limits = std::move(limits);
+    // The port is associated before any process joins, so no Job message can be missed, and the
+    // kernel queues messages until the watch reads them.
+    auto watched = associatePort();
+    if (watched) {
+        watched = startProcessWatch();
+    }
+    if (!watched) {
+        closePort();
+        return std::unexpected(watched.error());
+    }
+    return {};
+}
+
+std::expected<void, QString> WindowsProcessJob::applyActiveProcessLimit(DWORD active_processes) {
+    // Add to the limits this Job already holds (kill-on-close): never a fresh structure.
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = m_limits;
+    limits.BasicLimitInformation.LimitFlags |= kProcessLimitFlags;
+    limits.BasicLimitInformation.ActiveProcessLimit = active_processes;
+    if (m_api.set_information(m_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ==
+        FALSE) {
+        const DWORD error = m_api.last_error();
+        return std::unexpected(
+            nativeFailure(QStringLiteral("Set Windows process Job active-process limit"), error));
+    }
+    m_limits = limits;
+    return {};
+}
+
+std::expected<void, QString> WindowsProcessJob::associatePort() {
+    m_port = m_api.create_port(INVALID_HANDLE_VALUE, nullptr, 0, kPortConcurrentThreads);
+    if (m_port == nullptr) {
+        const DWORD error = m_api.last_error();
+        return std::unexpected(
+            nativeFailure(QStringLiteral("Create Windows process Job completion port"), error));
+    }
+    JOBOBJECT_ASSOCIATE_COMPLETION_PORT association{};
+    // The Windows SDK types CompletionKey as PVOID for an opaque ULONG_PTR key the port hands back
+    // unchanged (compared with kJobMessageKey where the watch thread reads the queue).
+    // NOLINTNEXTLINE(performance-no-int-to-ptr) ; an opaque completion key, never dereferenced
+    association.CompletionKey = reinterpret_cast<PVOID>(kJobMessageKey);
+    association.CompletionPort = m_port;
+    if (m_api.set_information(m_job,
+                              JobObjectAssociateCompletionPortInformation,
+                              &association,
+                              sizeof(association)) == FALSE) {
+        const DWORD error = m_api.last_error();
+        return std::unexpected(
+            nativeFailure(QStringLiteral("Associate Windows process Job completion port"), error));
+    }
+    return {};
+}
+
+std::expected<void, QString> WindowsProcessJob::startProcessWatch() {
+    m_watch_stopping.store(false, std::memory_order_release);
+    try {
+        // The thread gets its own copy of the port: it never reads m_port, which teardown clears.
+        m_watcher = std::thread([this, port = m_port] { watchProcessEvents(port); });
+    } catch (const std::system_error& error) {
+        return std::unexpected(QStringLiteral("Start Windows process Job limit watch failed: %1")
+                                   .arg(QString::fromLocal8Bit(error.what())));
+    }
+    return {};
+}
+
+// The watch thread's body. Nothing may escape it into std::terminate: the loop allocates (a birth
+// time, the owner's message), so a failure there ends the Job as a lost watch.
+void WindowsProcessJob::watchProcessEvents(HANDLE port) noexcept {
+    bool limit_reported = false;
+    try {
+        watchUntilWoken(port, limit_reported);
+    } catch (...) {
+        // Any exception type (bad_alloc from a QString or the birth queue, or one thrown by the
+        // owner's handler): the limits can no longer be watched, so the family is ended.
+        endAfterWatchFailure(limit_reported);
+    }
+}
+
+// Blocks in GetQueuedCompletionStatus with no timeout -- no polling -- and returns only on the
+// wake packet stopProcessWatch() posts, or when the wait itself fails.
+void WindowsProcessJob::watchUntilWoken(HANDLE port, bool& limit_reported) {
+    SpawnWindow births(m_process_limits.spawn_limit, m_process_limits.spawn_window);
+    for (;;) {
+        DWORD message = 0;
+        ULONG_PTR key = 0;
+        LPOVERLAPPED overlapped = nullptr;
+        if (m_api.get_queued(port, &message, &key, &overlapped, INFINITE) == FALSE) {
+            const DWORD error = m_api.last_error();
+            if (!m_watch_stopping.load(std::memory_order_acquire) && !limit_reported) {
+                logError("Windows process Job limit watch failed (err={}); ending the Job", error);
+                limit_reported = true;
+                endForLimit(WindowsJobLimit::WatchLost);
+            }
+            return;
+        }
+        if (key == kWatchWakeKey) {
+            return;
+        }
+        if (key != kJobMessageKey || limit_reported) {
+            continue;  // After the first limit the family is already being ended.
+        }
+        const auto limit = limitReachedBy(message, births, m_clock);
+        if (limit) {
+            limit_reported = true;
+            endForLimit(*limit);
+        }
+    }
+}
+
+void WindowsProcessJob::endForLimit(WindowsJobLimit limit) {
+    // The owner records why first: a request that fails because the family died must find it.
+    m_process_limits.on_limit(limit);
+    const auto terminated = terminate();
+    if (!terminated) {
+        logError(
+            "Windows process Job exceeded a process limit and could not be ended ({}); its "
+            "owner's cleanup retries",
+            terminated.error().toStdString());
+    }
+}
+
+void WindowsProcessJob::endAfterWatchFailure(bool limit_reported) noexcept {
+    logError("Windows process Job limit watch failed with an exception; ending the Job");
+    if (!limit_reported) {
+        try {
+            m_process_limits.on_limit(WindowsJobLimit::WatchLost);
+        } catch (...) {
+            // Any exception type from the owner's handler: it could not record why, and the Job
+            // is still ended below, without allocating.
+            logError("Windows process Job limit watch could not report its failure");
+        }
+    }
+    if (m_api.terminate_job(m_job, kWindowsProcessJobFailureExitCode) == FALSE) {
+        logError("Windows process Job could not be ended after its limit watch failed");
+    }
+}
+
+// Bounded: the watch only ever blocks in the port wait, and the wake packet queues behind at most
+// the Job messages already posted, each handled without blocking. A port that refuses the wake
+// is closed instead, which Windows documents as ending an outstanding wait at once
+// (ERROR_ABANDONED_WAIT_0).
+void WindowsProcessJob::stopProcessWatch() noexcept {
+    if (m_watcher.joinable()) {
+        m_watch_stopping.store(true, std::memory_order_release);
+        if (m_api.post_queued(m_port, 0, kWatchWakeKey, nullptr) == FALSE) {
+            const DWORD error = m_api.last_error();
+            logError(
+                "Windows process Job limit watch could not be woken (err={}); closing its port",
+                error);
+            closePort();
+        }
+        m_watcher.join();
+    }
+    closePort();
+}
+
+void WindowsProcessJob::closePort() noexcept {
+    if (m_port == nullptr) {
+        return;
+    }
+    if (m_api.close_handle(m_port) == FALSE) {
+        const DWORD error = m_api.last_error();
+        logError("Windows process Job completion port could not be closed (err={})", error);
+    }
+    m_port = nullptr;
 }
 
 void WindowsProcessJob::applyPipeLimits() {
@@ -412,6 +698,8 @@ std::expected<void, QString> WindowsProcessJob::closeEmpty() {
                                    .arg(observed->active_processes));
     }
     destroyLaunchAttributes();
+    // The watch reads m_job, so it is joined before the handle can close.
+    stopProcessWatch();
     return checkedClose();
 }
 
@@ -445,6 +733,7 @@ WindowsProcessJob::~WindowsProcessJob() {
         failFast(QStringLiteral("Windows process Job destroyed with launch hook installed"));
     }
     destroyLaunchAttributes();
+    stopProcessWatch();
     if (m_job == nullptr) {
         return;
     }
@@ -476,6 +765,38 @@ WindowsProcessJob::~WindowsProcessJob() {
 
 [[noreturn]] void WindowsProcessJob::failFast(const QString& error) noexcept {
     qFatal("%s", qPrintable(error));
+}
+
+ContainedProcessJob::ContainedProcessJob(std::unique_ptr<WindowsProcessJob> job, QProcess& process)
+    : QObject(&process), m_job(std::move(job)) {
+    setObjectName(QString::fromLatin1(kContainedProcessJobName));
+}
+
+std::expected<void, QString> ContainedProcessJob::containBeforeStart(QProcess& process) {
+    auto created = WindowsProcessJob::create();
+    if (!created) {
+        return std::unexpected(created.error());
+    }
+    if (auto installed = (*created)->installOn(process); !installed) {
+        return installed;
+    }
+    new ContainedProcessJob(std::move(*created), process);
+    return {};
+}
+
+std::expected<void, QString> ContainedProcessJob::completeAfterStart(QProcess& process,
+                                                                     bool started) {
+    const auto* const holder = dynamic_cast<const ContainedProcessJob*>(process.findChild<QObject*>(
+        QString::fromLatin1(kContainedProcessJobName), Qt::FindDirectChildrenOnly));
+    if (holder == nullptr) {
+        process.kill();
+        return std::unexpected(QStringLiteral("the process was started without its Job"));
+    }
+    auto completed = holder->m_job->completeLaunch(process, started);
+    if (!completed) {
+        process.kill();
+    }
+    return completed;
 }
 
 }  // namespace sak

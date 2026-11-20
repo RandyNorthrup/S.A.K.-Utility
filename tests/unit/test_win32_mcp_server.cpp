@@ -103,6 +103,8 @@ private Q_SLOTS:
     void request_rejectsWrongJsonRpcVersion();
     void toolsCall_nonObjectArgumentsRejected();
     void validateArgsAgainstSchema_enforcesRequiredUnknownAndType();
+    void initialize_givesBrowserControlTheClientsName();
+    void toolCallResult_noticeIsABlockOfItsOwn();
 };
 
 void Win32McpServerTests::initialize_reportsNativeServerIdentityAndProtocol() {
@@ -308,7 +310,7 @@ void Win32McpServerTests::invokeTool_clipboardReadReturnsTextShape() {
 
 void Win32McpServerTests::invokeTool_browserExtensionStatusReturnsShape() {
     // status only READS the registry (never mutates policy), so it is safe here. It must
-    // return a well-formed {state, crx_present, extension_id} payload with the pinned id.
+    // return a well-formed {state, manual_folder_present, extension_id} payload with the pinned id.
     // (We deliberately do NOT invoke browser_extension_install/uninstall, which would write
     // the machine's real Chrome policy; their behavior is covered by the installer unit test
     // against a throwaway registry key.)
@@ -319,9 +321,17 @@ void Win32McpServerTests::invokeTool_browserExtensionStatusReturnsShape() {
     const QString state = payload.value(QStringLiteral("state")).toString();
     QVERIFY(state == QStringLiteral("installed") || state == QStringLiteral("not_installed") ||
             state == QStringLiteral("partial") || state == QStringLiteral("error"));
-    QVERIFY(payload.value(QStringLiteral("crx_present")).isBool());
+    QVERIFY(payload.value(QStringLiteral("manual_folder_present")).isBool());
+    QVERIFY(payload.value(QStringLiteral("copy_from_store")).isBool());
     QCOMPARE(payload.value(QStringLiteral("extension_id")).toString(),
              QString::fromLatin1(sak::win32mcp::kBrowserExtensionId));
+    // The plain-language status the assistant relays to the user, and what it rests on.
+    QVERIFY(payload.value(QStringLiteral("organization_controls_extensions")).isBool());
+    QVERIFY(payload.value(QStringLiteral("copy_loaded_by_hand")).isBool());
+    QVERIFY(!payload.contains(QStringLiteral("device_management")));  // the retired gate's field
+    QVERIFY(!payload.value(QStringLiteral("status")).toString().isEmpty());
+    QVERIFY(!payload.value(QStringLiteral("headline")).toString().isEmpty());
+    QVERIFY(payload.value(QStringLiteral("next_step")).isString());
 }
 
 void Win32McpServerTests::invokeTool_uiaInspectWindowRequiresTitle() {
@@ -965,6 +975,44 @@ void Win32McpServerTests::validateArgsAgainstSchema_enforcesRequiredUnknownAndTy
                                                             QStringLiteral("hi")},
                                                            {QStringLiteral("count"), 2.5}}),
              QStringLiteral("Argument 'count' must be of type integer"));
+}
+
+// The connecting client's name titles the tab group that marks the assistant's tabs
+// ("AI \u00b7 <client>"); it is untrusted text, kept to printable characters, and a later
+// initialize that names nobody clears it rather than keeping the last client's.
+void Win32McpServerTests::initialize_givesBrowserControlTheClientsName() {
+    sak::win32mcp::BrowserControl browser;  // not started: the name is recorded, not sent
+    const auto first = handleRequest(
+        request(QStringLiteral("initialize"),
+                1,
+                QJsonObject{{QStringLiteral("clientInfo"),
+                             QJsonObject{{QStringLiteral("name"),
+                                          QStringLiteral("SAK\u200e Assistant\n")}}}}),
+        &browser);
+    QVERIFY(first.has_value());
+    QCOMPARE(browser.clientName(), QStringLiteral("SAK Assistant"));
+    const auto second = handleRequest(request(QStringLiteral("initialize"), 2), &browser);
+    QVERIFY(second.has_value());
+    QVERIFY(browser.clientName().isEmpty());
+}
+
+// A browser connection's version note goes to the model once, as a text block of its own after
+// the tool's own content, never run into the tool's text.
+void Win32McpServerTests::toolCallResult_noticeIsABlockOfItsOwn() {
+    const QJsonObject out = toolCallResult(ToolResult{QStringLiteral("hello"), false, {}, {}},
+                                           QStringLiteral("Note: reload the extension"));
+    const QJsonArray content = out.value(QStringLiteral("content")).toArray();
+    QCOMPARE(content.size(), 2);
+    QCOMPARE(content.at(0).toObject().value(QStringLiteral("text")).toString(),
+             QStringLiteral("hello"));
+    QCOMPARE(content.at(1).toObject().value(QStringLiteral("text")).toString(),
+             QStringLiteral("Note: reload the extension"));
+    // No note, no block.
+    QCOMPARE(toolCallResult(ToolResult{QStringLiteral("hello"), false, {}, {}}, QString())
+                 .value(QStringLiteral("content"))
+                 .toArray()
+                 .size(),
+             1);
 }
 
 QTEST_MAIN(Win32McpServerTests)
