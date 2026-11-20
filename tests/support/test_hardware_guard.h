@@ -8,12 +8,12 @@
 /// sets SAK_TEST_ALLOW_REAL_HARDWARE=1, which only the CI workflows do, anything in the binary,
 /// product code or Qt alike, that tries to open a real drive or volume, or to start a process that
 /// would query a drive, scan or repair Windows, change the network or the firewall, or run the
-/// application, or to ask for elevation, is refused: the call fails with access denied and one SAK
-/// TEST HARDWARE GUARD line goes to stderr. A refused open's line ends with the access mask and
-/// share mode it asked for, so a run's logs show whether anything asked to write.
-/// To the code it looks like a PC where that is not allowed, which it has to handle anyway, so a
-/// panel that lists drives as it starts carries on with none. A developer's PC has drives on it
-/// that a test has no business touching.
+/// application, or to ask for elevation, or to load a registry hive, is refused: the call fails
+/// with access denied and one SAK TEST HARDWARE GUARD line goes to stderr. A refused open's line
+/// ends with the access mask and share mode it asked for, so a run's logs show whether anything
+/// asked to write. To the code it looks like a PC where that is not allowed, which it has to handle
+/// anyway, so a panel that lists drives as it starts carries on with none. A developer's PC has
+/// drives on it that a test has no business touching.
 
 #pragma once
 
@@ -45,6 +45,20 @@ void setImportSlot(std::uintptr_t* slot, std::uintptr_t replacement);
 
 /// What @p command_line would reach that the guard protects, or empty when it is harmless.
 [[nodiscard]] std::wstring blockedCommand(std::wstring_view command_line);
+
+/// True when @p command_line is DISM on image files and nothing more: it names one of
+/// /Mount-Image, /Unmount-Image, /Add-Package, /Cleanup-Image, /Export-Image, /Get-WimInfo or
+/// /Get-Packages (the live test reads a mounted image's packages), and no /Online, /Apply-Image,
+/// device or volume. The servicer's own dismArguments holds it to its run folder as well.
+[[nodiscard]] bool isImageFileDism(std::wstring_view command_line);
+
+/// The guard's one exception, for test_uup_iso_build_live alone: when the environment sets
+/// SAK_RUN_LIVE_UUP_BUILD=1, a command line that isImageFileDism is let through from then on.
+/// Without that variable this changes nothing and returns false: the whole guard stays on.
+[[nodiscard]] bool allowImageFileDismForLiveUupBuild();
+
+/// Whether allowImageFileDismForLiveUupBuild turned the exception on in this process.
+[[nodiscard]] bool imageFileDismAllowed();
 
 }  // namespace sak::test
 

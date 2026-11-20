@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "Chrome Control MCP",
+  "version": "1.16.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqEi/pTQyx68cm4LbaK6+MWQA79QLAZ/L5bSD7scw5oV3mN4oM88OGRsQNhGB53gjxRQHKVB9lUos/qbc8rGlX0kFGPo57QnzCO4wnUc5lWXQES65lrY956osTLMmlPZUQQfwwcd89DG4NB7G2ed0CcjqBD3Q2ze/i6GMLoJrnefPq9RAzaAHePHBbewa6CUrLhDh/JsOQkQM7/V/sqts5JmPQbo38lNt44hFj7ZdsvgLrAigi6XRzcAC4Ml69zL7W4x9OqkFlJ86L0CoTLC1mNlijyLOWYyg7uOY2sWkIEJZdX8Yo/LXbrI4knQ6XFzdQRMrsPL3XVYuuwE/wi10iwIDAQAB",
+  "description": "Lets AI agents in Chrome Control MCP, or S.A.K. Utility when enabled, drive your Chrome in their own tabs with a visible cursor.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "nativeMessaging",
+    "debugger",
+    "tabs",
+    "tabGroups",
+    "contentSettings",
+    "cookies",
+    "downloads",
+    "offscreen",
+    "alarms",
+    "storage",
+    "scripting",
+    "webNavigation",
+    "identity",
+    "identity.email"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Chrome Control MCP",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "storage": {
+    "managed_schema": "managed_schema.json"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  }
+}

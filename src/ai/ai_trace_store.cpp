@@ -5,6 +5,8 @@
 
 #include "sak/ai/ai_credential_store.h"
 #include "sak/ai/ai_secret_redaction.h"
+#include "sak/app_paths.h"
+#include "sak/no_follow_fs.h"
 #include "sak/reused_line_buffer.h"
 
 #include <QDir>
@@ -61,13 +63,7 @@ QDateTime parseDate(const QJsonObject& obj, const QString& key) {
 }
 
 QJsonObject tokenUsageToJson(const TokenUsage& usage) {
-    QJsonObject obj;
-    obj[QStringLiteral("input_tokens")] = static_cast<double>(usage.input_tokens);
-    obj[QStringLiteral("cached_input_tokens")] = static_cast<double>(usage.cached_input_tokens);
-    obj[QStringLiteral("output_tokens")] = static_cast<double>(usage.output_tokens);
-    obj[QStringLiteral("reasoning_tokens")] = static_cast<double>(usage.reasoning_tokens);
-    obj[QStringLiteral("total_tokens")] = static_cast<double>(usage.total_tokens);
-    return obj;
+    return TokenUsageTracker::toJson(usage);
 }
 
 QStringList stringListFromJson(const QJsonValue& value) {
@@ -187,27 +183,6 @@ QString appendPayloadError(const QByteArray& payload, const QString& label, qint
     return {};
 }
 
-bool writeAppendPayload(QFile& file,
-                        const QByteArray& payload,
-                        const QString& label,
-                        QString* error_message) {
-    const qint64 start_size = file.size();
-    if (file.write(payload) == payload.size() && file.flush()) {
-        return true;
-    }
-    // Roll the partial line back so the JSONL stays parseable and report failure.
-    const QString write_error = file.errorString();
-    const bool restored = file.resize(start_size);
-    if (error_message != nullptr) {
-        *error_message = QStringLiteral("Could not append %1: %2").arg(label, write_error);
-        if (!restored) {
-            error_message->append(QStringLiteral("; partial audit record could not be removed: %1")
-                                      .arg(file.errorString()));
-        }
-    }
-    return false;
-}
-
 QString rolledJsonlPath(const QString& path, int index) {
     return QStringLiteral("%1.%2").arg(path).arg(index);
 }
@@ -216,7 +191,13 @@ QString rolledJsonlPath(const QString& path, int index) {
 // drops the oldest rolled file, shifts path.(n-1) -> path.n down the ring, then
 // moves the live file to path.1. Returns false only if a filesystem op fails, in
 // which case the caller must NOT write (fail safe -- never clobber the trail).
-bool rotateJsonl(const QString& path, const QString& label, QString* error_message) {
+//
+// Every remove and rename is by a handle opened without following a link, in the folder held the
+// same way (owner ruling 2026-11-11, F-L4-1); it used to be QFile::remove and QFile::rename.
+bool rotateJsonl(const sak::no_follow::HeldDirectory& folder,
+                 const QString& path,
+                 const QString& label,
+                 QString* error_message) {
     const auto fail = [&](const QString& detail) {
         if (error_message) {
             *error_message =
@@ -225,17 +206,25 @@ bool rotateJsonl(const QString& path, const QString& label, QString* error_messa
         return false;
     };
     const QString oldest = rolledJsonlPath(path, kMaxRolledJsonlFiles);
-    if (QFile::exists(oldest) && !QFile::remove(oldest)) {
-        return fail(oldest);
+    if (const auto removed = sak::no_follow::removeFile(folder, QFileInfo(oldest).fileName());
+        !removed) {
+        return fail(removed.error());
     }
-    for (int i = kMaxRolledJsonlFiles - 1; i >= 1; --i) {
-        const QString from = rolledJsonlPath(path, i);
-        if (QFile::exists(from) && !QFile::rename(from, rolledJsonlPath(path, i + 1))) {
-            return fail(from);
+    // Shift path.(n-1) -> path.n down the ring, then the live file to path.1. NoReplace, as
+    // QFile::rename was: a name still taken refuses rather than clobbers the trail.
+    for (int i = kMaxRolledJsonlFiles - 1; i >= 0; --i) {
+        const QString from = i == 0 ? path : rolledJsonlPath(path, i);
+        if (sak::no_follow::entryKind(from) == sak::no_follow::EntryKind::Missing) {
+            continue;
         }
-    }
-    if (QFile::exists(path) && !QFile::rename(path, rolledJsonlPath(path, 1))) {
-        return fail(path);
+        const auto moved =
+            sak::no_follow::moveInto(from,
+                                     folder,
+                                     QFileInfo(rolledJsonlPath(path, i + 1)).fileName(),
+                                     sak::no_follow::Publish::NoReplace);
+        if (!moved) {
+            return fail(moved.error());
+        }
     }
     return true;
 }
@@ -249,10 +238,11 @@ bool appendJsonLine(const QString& path,
         error_message->clear();
     }
     const QFileInfo info(path);
-    if (!QDir().mkpath(info.absolutePath())) {
-        return failWithError(
-            error_message,
-            QStringLiteral("Could not create %1 directory: %2").arg(label, info.absolutePath()));
+    const auto folder = sak::app_paths::holdFolder(info.absolutePath(), true);
+    if (!folder) {
+        return failWithError(error_message,
+                             QStringLiteral("Could not create %1 directory: %2 (%3)")
+                                 .arg(label, info.absolutePath(), folder.error()));
     }
     const qint64 cap = cap_override > 0 ? cap_override : kMaxActivityJsonlBytes;
     const QByteArray payload = QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
@@ -262,19 +252,19 @@ bool appendJsonLine(const QString& path,
     }
     const qint64 current_size = info.exists() ? info.size() : 0;
     const bool would_exceed_cap = current_size > cap - payload.size();
-    if (current_size > 0 && would_exceed_cap && !rotateJsonl(path, label, error_message)) {
+    if (current_size > 0 && would_exceed_cap && !rotateJsonl(*folder, path, label, error_message)) {
         // Rotation failed: fail safe rather than risk clobbering the audit trail.
         return false;
     }
-    QFile file(path);
-    // Binary mode keeps on-disk bytes equal to the projected payload size. Text mode expands
-    // LF to CRLF on Windows after the cap check and can push a file past its declared bound.
-    if (!file.open(QIODevice::Append)) {
+    // Raw bytes keep the file equal to the projected payload size (text mode would expand LF to
+    // CRLF after the cap check), and appendToFile cuts a partial line back so the JSONL stays
+    // parseable; never through a link at the file's name (F-L4-1).
+    if (const auto appended = sak::no_follow::appendToFile(*folder, info.fileName(), payload);
+        !appended) {
         return failWithError(
-            error_message,
-            QStringLiteral("Could not append %1: %2").arg(label, file.errorString()));
+            error_message, QStringLiteral("Could not append %1: %2").arg(label, appended.error()));
     }
-    return writeAppendPayload(file, payload, label, error_message);
+    return true;
 }
 
 template <typename Event>

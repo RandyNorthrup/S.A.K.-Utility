@@ -5,10 +5,14 @@
 /// @brief Unit tests for NetworkAdapterInspector static helpers
 
 #include "sak/network_adapter_inspector.h"
+#include "sak/process_runner.h"
 
+#include <QSignalSpy>
 #include <QtTest/QtTest>
 
+#include <algorithm>
 #include <limits>
+#include <optional>
 
 using namespace sak;
 
@@ -35,6 +39,11 @@ private Q_SLOTS:
     void formatMacAddress_allZeros();
     void formatMacAddress_allOnes();
     void formatMacAddress_zeroLength();
+
+    // L5 (v0.9.3): a disabled adapter left the list, so the panel could not enable it again.
+    void disabledAdaptersAreReadFromTheAdapterList();
+    void aDisabledAdapterAlreadyListedIsNotListedTwice();
+    void aScanListsADisabledAdapterSoItCanBeEnabled();
 };
 
 // ===================================================================
@@ -145,6 +154,74 @@ void TestNetworkAdapterInspector::formatMacAddress_zeroLength() {
     const unsigned char mac[] = {0x00};
     const auto result = NetworkAdapterInspector::formatMacAddress(mac, 0);
     QVERIFY(result.isEmpty());
+}
+
+namespace {
+
+// What kDisabledAdaptersScript prints for one disabled Ethernet adapter (Get-NetAdapter, ifType 6).
+constexpr auto kOneDisabledAdapterJson =
+    R"([{"name":"Test Disabled Adapter","description":"Microsoft Hyper-V Network Adapter #2",)"
+    R"("ifIndex":17,"mac":"00-15-5D-01-02-03","ifType":6}])";
+
+}  // namespace
+
+void TestNetworkAdapterInspector::disabledAdaptersAreReadFromTheAdapterList() {
+    const auto adapters = sak::NetworkAdapterInspector::parseDisabledAdaptersJson(
+        QByteArray(kOneDisabledAdapterJson));
+    QCOMPARE(adapters.size(), 1);
+    const sak::NetworkAdapterInfo& adapter = adapters.first();
+    QCOMPARE(adapter.name, QStringLiteral("Test Disabled Adapter"));
+    QCOMPARE(adapter.adapterType, QStringLiteral("Ethernet"));
+    QCOMPARE(adapter.macAddress, QStringLiteral("00:15:5D:01:02:03"));
+    QCOMPARE(adapter.interfaceIndex, 17U);
+    QVERIFY(adapter.admin_disabled);
+    QVERIFY(!adapter.isConnected);
+    QCOMPARE(adapter.mediaState, QStringLiteral("Disabled"));
+    // PowerShell prints one adapter as a bare object; garbage lists none.
+    QCOMPARE(sak::NetworkAdapterInspector::parseDisabledAdaptersJson(
+                 R"({"name":"Wi-Fi","ifType":71})")
+                 .first()
+                 .adapterType,
+             QStringLiteral("WiFi"));
+    QVERIFY(sak::NetworkAdapterInspector::parseDisabledAdaptersJson("not json").isEmpty());
+}
+
+void TestNetworkAdapterInspector::aDisabledAdapterAlreadyListedIsNotListedTwice() {
+    sak::NetworkAdapterInfo active;
+    active.name = QStringLiteral("Test Disabled Adapter");
+    active.isConnected = false;
+    const auto merged = sak::NetworkAdapterInspector::withDisabledAdapters(
+        {active},
+        sak::NetworkAdapterInspector::parseDisabledAdaptersJson(
+            QByteArray(kOneDisabledAdapterJson)));
+    QCOMPARE(merged.size(), 1);
+    QVERIFY(!merged.first().admin_disabled);
+}
+
+// A scan lists the disabled adapter Windows' address list leaves out, marked so the panel offers
+// Enable. The adapter list is faked; the enabled adapters are this PC's own.
+void TestNetworkAdapterInspector::aScanListsADisabledAdapterSoItCanBeEnabled() {
+    const sak::ScopedProcessFaultInjector adapter_list(
+        [](const QString& program, const QStringList& args) -> std::optional<sak::ProcessResult> {
+            if (!program.endsWith(QStringLiteral("powershell.exe"), Qt::CaseInsensitive) ||
+                !args.join(QLatin1Char(' ')).contains(QStringLiteral("Get-NetAdapter"))) {
+                return std::nullopt;
+            }
+            sak::ProcessResult listed;
+            listed.exit_code = 0;
+            listed.std_out = QString::fromLatin1(kOneDisabledAdapterJson);
+            return listed;
+        });
+    sak::NetworkAdapterInspector inspector;
+    QSignalSpy complete(&inspector, &sak::NetworkAdapterInspector::scanComplete);
+    inspector.scan();
+    QCOMPARE(complete.count(), 1);
+    const auto adapters = complete.first().at(0).value<QVector<sak::NetworkAdapterInfo>>();
+    const auto disabled = std::find_if(adapters.cbegin(), adapters.cend(), [](const auto& a) {
+        return a.name == QStringLiteral("Test Disabled Adapter") && a.admin_disabled;
+    });
+    QVERIFY2(disabled != adapters.cend(), "the disabled adapter is not in the scan");
+    QCOMPARE(disabled->mediaState, QStringLiteral("Disabled"));
 }
 
 QTEST_MAIN(TestNetworkAdapterInspector)

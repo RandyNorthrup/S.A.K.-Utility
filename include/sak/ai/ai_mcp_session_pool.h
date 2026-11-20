@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QMutex>
 #include <QString>
+#include <QVariant>
 #include <QVector>
 
 #include <atomic>
@@ -35,6 +36,8 @@ inline constexpr std::chrono::minutes kAiMcpSessionIdleReap{5};
 
 class AiMcpSessionPool {
 public:
+    /// Reads the process-limit settings once, here (see processLimitSettingsFrom). Every pooled
+    /// server runs in a Job capped and watched by them.
     AiMcpSessionPool();
     ~AiMcpSessionPool();
 
@@ -85,6 +88,17 @@ public:
     /// diagnostics.
     [[nodiscard]] int pooledSlotCount() const;
 
+    /// The process limits for servers other than S.A.K.'s own win32 MCP server, read through
+    /// @p read_setting (a key -> stored value lookup; an invalid QVariant means "not set"). Keys,
+    /// in the app's settings store (data/config/Utility.ini, ConfigManager):
+    ///   ai/mcp_external_active_process_limit  default kAiMcpExternalActiveProcessLimit
+    ///   ai/mcp_spawn_rate_limit               default kAiMcpSpawnRateLimit
+    ///   ai/mcp_spawn_rate_window_ms           default kAiMcpSpawnRateWindow
+    /// A value that is set but not a whole number in range is an error, never replaced by the
+    /// default: the pool then refuses every MCP call and names the setting.
+    [[nodiscard]] static std::expected<AiMcpProcessLimits, QString> processLimitSettingsFrom(
+        const std::function<QVariant(const QString&)>& read_setting);
+
 #ifdef SAK_AI_TEST_HOOKS
     /// Test-only (compiled only into tests that define SAK_AI_TEST_HOOKS): the cache key derived
     /// for a request -- command + full launch-environment hash + effective timeout.
@@ -118,6 +132,19 @@ private:
     [[nodiscard]] std::expected<void, QString> ensureSessionOpen(
         Entry& entry, const AiMcpStdioCallRequest& request);
     void releaseIfClosed(Entry& entry);
+    // Closes an entry's session that is no longer open. A server stopped for a process limit
+    // reports that stop to this call; the next call opens a fresh server.
+    [[nodiscard]] std::expected<void, QString> dropClosedSession(Entry& entry);
+    // Refuses an admission to @p entry: a pool that is closing, unresolved cleanup, or process
+    // limit settings that could not be read.
+    [[nodiscard]] std::expected<void, QString> admits(const Entry& entry) const;
+    // The session configuration for @p request: S.A.K.'s own win32 MCP server (this executable,
+    // started in MCP mode) gets kAiMcpOwnServerActiveProcessLimit, any other server
+    // @p external_limits; both get the spawn-rate window of @p external_limits.
+    [[nodiscard]] static AiMcpSessionConfig sessionConfigFor(
+        const AiMcpStdioCallRequest& request, const AiMcpProcessLimits& external_limits);
+    [[nodiscard]] static std::expected<AiMcpProcessLimits, QString>
+    processLimitSettingsFromConfig();
     // Close one idle entry's session (entry.mutex and m_mutex held) so its slot can be dropped.
     static void reapEntry(Entry& entry, const QDeadlineTimer& deadline);
     [[nodiscard]] QString closeAfterFailure(Entry& entry, const QString& primary_error);
@@ -129,6 +156,8 @@ private:
     std::map<QString, std::shared_ptr<Entry>> m_sessions;
     std::atomic_bool m_cleanup_blocked{false};
     std::function<std::unique_ptr<AiMcpStdioSession>()> m_session_factory;
+    // Read once, on the constructing thread; an unreadable or invalid setting refuses admissions.
+    std::expected<AiMcpProcessLimits, QString> m_process_limits;
 };
 
 }  // namespace sak::ai

@@ -214,12 +214,15 @@ try {
     $named = [pscustomobject]@{ machine_uuid = $pc.uuid; confirmation = $words }
     $machineCases = @(
         @{ name = 'a VirtualBox guest needs no approval'; facts = $vbox; approval = $null; want = '' },
+        @{ name = 'a Hyper-V guest needs no approval'; facts = [pscustomobject]@{ manufacturer = 'Microsoft Corporation'; model = 'Virtual Machine'; uuid = '9C2F6A51-1B4E-4C55-9C0B-2E8B0F5D6A11' }; approval = $null; want = '' },
+        @{ name = 'a Microsoft PC that is no VM stops'; facts = [pscustomobject]@{ manufacturer = 'Microsoft Corporation'; model = 'Surface Laptop 5'; uuid = $pc.uuid }; approval = $null; want = 'runs only in a certification rig VM' },
+        @{ name = 'a machine that only calls itself a Virtual Machine stops'; facts = [pscustomobject]@{ manufacturer = 'Dell Inc.'; model = 'Virtual Machine'; uuid = $pc.uuid }; approval = $null; want = 'runs only in a certification rig VM' },
         @{ name = 'a PC named as disposable may run'; facts = $pc; approval = $named; want = '' },
         @{ name = 'a lower-case id in the approval names the same machine'; facts = $pc; approval = [pscustomobject]@{ machine_uuid = $pc.uuid.ToLowerInvariant(); confirmation = $words }; want = '' },
-        @{ name = 'any other machine, with no approval, stops'; facts = $pc; approval = $null; want = 'runs only in a VirtualBox' },
+        @{ name = 'any other machine, with no approval, stops'; facts = $pc; approval = $null; want = 'runs only in a certification rig VM' },
         @{ name = 'an approval for another machine stops'; facts = $pc; approval = [pscustomobject]@{ machine_uuid = $vbox.uuid; confirmation = $words }; want = 'names another one' },
         @{ name = 'words for another machine stop'; facts = $pc; approval = [pscustomobject]@{ machine_uuid = $pc.uuid; confirmation = "DISPOSABLE Dell Inc. OptiPlex 9020 $($pc.uuid)" }; want = 'do not name this machine' },
-        @{ name = 'a machine that only calls itself VirtualBox stops'; facts = [pscustomobject]@{ manufacturer = 'Dell Inc.'; model = 'VirtualBox'; uuid = $pc.uuid }; approval = $null; want = 'runs only in a VirtualBox' },
+        @{ name = 'a machine that only calls itself VirtualBox stops'; facts = [pscustomobject]@{ manufacturer = 'Dell Inc.'; model = 'VirtualBox'; uuid = $pc.uuid }; approval = $null; want = 'runs only in a certification rig VM' },
         @{ name = 'a board with a blank id cannot be named'; facts = [pscustomobject]@{ manufacturer = 'Dell Inc.'; model = 'OptiPlex 7040'; uuid = 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF' }; approval = [pscustomobject]@{ machine_uuid = 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF'; confirmation = 'DISPOSABLE Dell Inc. OptiPlex 7040 FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF' }; want = 'no id of its own' },
         @{ name = 'a board with a zero id cannot be named'; facts = [pscustomobject]@{ manufacturer = 'Dell Inc.'; model = 'OptiPlex 7040'; uuid = '00000000-0000-0000-0000-000000000000' }; approval = [pscustomobject]@{ machine_uuid = '00000000-0000-0000-0000-000000000000'; confirmation = 'DISPOSABLE Dell Inc. OptiPlex 7040 00000000-0000-0000-0000-000000000000' }; want = 'no id of its own' },
         @{ name = 'an id that is not one cannot be named'; facts = [pscustomobject]@{ manufacturer = 'Dell Inc.'; model = 'OptiPlex 7040'; uuid = 'TO BE FILLED BY O.E.M.' }; approval = [pscustomobject]@{ machine_uuid = 'TO BE FILLED BY O.E.M.'; confirmation = 'DISPOSABLE Dell Inc. OptiPlex 7040 TO BE FILLED BY O.E.M.' }; want = 'no id of its own' }
@@ -496,6 +499,24 @@ Assert-Limit (Get-PmWholeDiskPassSeconds -SizeBytes $Script:Terabyte) 65392 'one
 foreach ($certification in 'select_partition_manager_evidence.ps1', 'get_partition_manager_certification_status.ps1') {
     $text = Get-Content -LiteralPath (Join-Path $PSScriptRoot $certification) -Raw
     if ($text -match 'built from other code|is for other code|uncommitted changes|names no real commit|Get-OpsCertVerdict') { $Script:Failures.Add("$certification drops a release-binding reason") } else { $Script:Passes++ }
+}
+
+# The NVMe drive's own account of a sanitize (v0.9.4), read past the app: SSTAT bits 2:0 and SPROG.
+foreach ($case in @(
+        @{ sstat = 0x0001; sprog = 0xFFFF; want = 'completed' }, @{ sstat = 0x0002; sprog = 0x8000; want = 'in-progress' },
+        @{ sstat = 0x0003; sprog = 0; want = 'failed' }, @{ sstat = 0x0000; sprog = 0; want = 'never' },
+        @{ sstat = 0x0104; sprog = 0xFFFF; want = 'completed-no-deallocate' }, @{ sstat = 0x0109; sprog = 0; want = 'completed' })) {
+    $page = New-Object byte[] 512
+    [BitConverter]::GetBytes([uint16]$case.sprog).CopyTo($page, 0)
+    [BitConverter]::GetBytes([uint16]$case.sstat).CopyTo($page, 2)
+    $status = ConvertFrom-RbSanitizeStatus -Page $page
+    if ($status.last_result -ceq $case.want) { $Script:Passes++ } else { $Script:Failures.Add("SSTAT 0x$('{0:X4}' -f $case.sstat) reads as $($status.last_result), not $($case.want)") }
+}
+$half = ConvertFrom-RbSanitizeStatus -Page ([byte[]](0x00, 0x80, 0x02, 0x00))
+if ($half.progress_percent -eq 50) { $Script:Passes++ } else { $Script:Failures.Add("SPROG 0x8000 reads as $($half.progress_percent)%, not 50%") }
+foreach ($case in @(@{ cap = 2; want = 'block-erase' }, @{ cap = 3; want = 'crypto-erase,block-erase' }, @{ cap = 0; want = '' }, @{ cap = 6; want = 'block-erase,overwrite' })) {
+    $said = ConvertFrom-RbSanitizeCapabilities -Sanicap ([uint32]$case.cap)
+    if ($said -ceq $case.want) { $Script:Passes++ } else { $Script:Failures.Add("SANICAP $($case.cap) reads as '$said', not '$($case.want)'") }
 }
 
 if ($Script:Failures.Count -gt 0) {

@@ -12,6 +12,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <utility>
 
 #include <windows.h>
 // Undefine Windows macros that conflict with Qt
@@ -112,7 +113,7 @@ auto file_scanner::scanAndCollect(const std::filesystem::path& root_path,
         return true;
     };
 
-    auto result = scan(root_path, modified_options, stop_token);
+    auto result = scan(root_path, modified_options, std::move(stop_token));
 
     if (!result) {
         return std::unexpected(result.error());
@@ -325,7 +326,7 @@ auto file_scanner::recurseIntoDirectory(const std::filesystem::path& dir_path,
                                         std::stop_token stop_token)
     -> std::expected<void, error_code> {
     auto recurse_result =
-        scanDirectoryRecursive(dir_path, options, stats, current_depth + 1, stop_token);
+        scanDirectoryRecursive(dir_path, options, stats, current_depth + 1, std::move(stop_token));
 
     if (!recurse_result && recurse_result.error() == error_code::operation_cancelled) {
         return recurse_result;
@@ -410,7 +411,8 @@ auto file_scanner::processScannedEntry(const std::filesystem::directory_entry& e
 
     // Traversal is decided independently of the output type filter.
     if (is_dir && options.recursive && canDescendInto(entry, options, stats, current_depth)) {
-        return recurseIntoDirectory(entry.path(), options, stats, current_depth, stop_token);
+        return recurseIntoDirectory(
+            entry.path(), options, stats, current_depth, std::move(stop_token));
     }
 
     return {};
@@ -456,7 +458,7 @@ auto file_scanner::processEntryWithErrorHandling(const std::filesystem::director
             stats.skipped_by_filter++;
             return {};
         }
-        return processScannedEntry(entry, options, stats, current_depth, stop_token);
+        return processScannedEntry(entry, options, stats, current_depth, std::move(stop_token));
     } catch (const std::filesystem::filesystem_error& e) {
         logWarning("Error processing entry: {} - {}", pathAsUtf8(entry.path()), e.what());
         stats.errors_encountered++;

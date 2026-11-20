@@ -94,15 +94,15 @@ struct TransferDecodeResult {
         const auto decoded = QByteArray::fromBase64Encoding(
             compact, QByteArray::Base64Encoding | QByteArray::AbortOnBase64DecodingErrors);
         if (!decoded) {
-            return {{}, false};
+            return {.bytes = {}, .ok = false};
         }
-        return {decoded.decoded, true};
+        return {.bytes = decoded.decoded, .ok = true};
     }
     if (encoding.compare(QLatin1String("quoted-printable"), Qt::CaseInsensitive) == 0) {
-        return {decodeQuotedPrintable(data), true};
+        return {.bytes = decodeQuotedPrintable(data), .ok = true};
     }
     // 7bit, 8bit, binary, or unknown -- no decoding needed.
-    return {data, true};
+    return {.bytes = data, .ok = true};
 }
 
 }  // namespace sak::mbox

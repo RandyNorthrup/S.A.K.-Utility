@@ -49,7 +49,11 @@ namespace sak {
     }
     stem = stem.trimmed().toUpper();
     static const QStringList kSingletonNames = {
-        QStringLiteral("CON"), QStringLiteral("PRN"), QStringLiteral("AUX"), QStringLiteral("NUL")};
+        QStringLiteral("CON"),
+        QStringLiteral("PRN"),
+        QStringLiteral("AUX"),
+        QStringLiteral("NUL"),
+    };
     if (kSingletonNames.contains(stem)) {
         return true;
     }

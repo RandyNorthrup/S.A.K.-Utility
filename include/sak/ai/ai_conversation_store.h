@@ -17,6 +17,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 // Global-namespace unit-test class, befriended below so it can exercise the pure static
 // path-safety seams (safeArtifactDirectoryName / commandLogPath) directly.
@@ -108,6 +109,27 @@ public:
                                         const QString& text,
                                         const QJsonObject& metadata = {},
                                         QString* error_message = nullptr);
+    /// @brief Appends records to the open session's turns.jsonl (TurnHistoryStore's file), one
+    /// line each, through the same link-refusing append as the transcript. Written as given:
+    /// TurnHistoryStore redacts them first. Stops at the first record that cannot be written.
+    [[nodiscard]] bool appendTurnRecords(const QVector<QJsonObject>& records,
+                                         QString* error_message = nullptr) const;
+    /// @brief The turns.jsonl records of @p session_id in order (none when it has no file yet);
+    /// empty optional, with the reason, when the file cannot be read.
+    [[nodiscard]] std::optional<QVector<QJsonObject>> loadTurnRecords(
+        const QString& session_id, QString* error_message = nullptr) const;
+    /// @brief Appends records to the open session's items.jsonl (AiSessionItemLog's file), one
+    /// line each, through the same link-refusing append. Stops at the first that cannot be written.
+    [[nodiscard]] bool appendItemRecords(const QVector<QJsonObject>& records,
+                                         QString* error_message = nullptr) const;
+    /// @brief The items.jsonl records of @p session_id in order (none when it has no file yet);
+    /// empty optional, with the reason, when the file cannot be read.
+    [[nodiscard]] std::optional<QVector<QJsonObject>> loadItemRecords(
+        const QString& session_id, QString* error_message = nullptr) const;
+    /// @brief The transcript.jsonl records of @p session_id as stored, in order (an old chat
+    /// opened read-only); empty optional, with the reason, when the file cannot be read.
+    [[nodiscard]] std::optional<QVector<QJsonObject>> loadTranscriptRecords(
+        const QString& session_id, QString* error_message = nullptr) const;
     [[nodiscard]] bool appendCommand(const QString& command,
                                      const QJsonObject& result,
                                      QString* error_message = nullptr);
@@ -155,6 +177,14 @@ public:
                                      const QString& path,
                                      qint64 size_bytes,
                                      QString* error_message = nullptr);
+    /// @brief Appends @p record to the open session's context.jsonl as given (appendContext's
+    /// fields, and AiChatContextStore's own), through the same link-refusing append.
+    [[nodiscard]] bool appendContextRecord(const QJsonObject& record,
+                                           QString* error_message = nullptr);
+    /// @brief The context.jsonl records of @p session_id in order (none when it has no file yet);
+    /// empty optional, with the reason, when the file cannot be read.
+    [[nodiscard]] std::optional<QVector<QJsonObject>> loadContextRecords(
+        const QString& session_id, QString* error_message = nullptr) const;
     [[nodiscard]] bool writeUsage(const TokenUsage& turn,
                                   const TokenUsage& session_total,
                                   QString* error_message = nullptr);
@@ -171,6 +201,10 @@ public:
         std::function<void(const QString&)> hook);
     static void setBeforeArtifactLeafPublishHookForTesting(
         std::function<void(const QString&)> hook);
+    /// The root a store made without one uses instead of the program's own data folder; empty
+    /// restores that. A suite that builds the assistant panel gives each case an empty store of
+    /// its own, so no test reads or writes the program's session store.
+    static void setDefaultRootDirectoryForTesting(QString root_dir);
 #endif  // SAK_AI_TEST_HOOKS
 
 private:
@@ -185,6 +219,13 @@ private:
     /// Backfills has_prompt into a legacy manifest that lacks it.
     [[nodiscard]] bool backfillPromptFlag(const AiSessionInfo& session,
                                           QString* error_message) const;
+    /// Every record of @p filename in @p session_path, or the reason it cannot be read.
+    [[nodiscard]] static std::optional<QVector<QJsonObject>> loadSessionRecords(
+        const QString& session_path,
+        const QString& filename,
+        const QString& label,
+        qint64 file_cap,
+        QString* error_message);
     [[nodiscard]] bool appendJsonLine(const QString& filename,
                                       QJsonObject object,
                                       QString* error_message = nullptr) const;
@@ -201,7 +242,7 @@ private:
     enum class ArtifactRenameOutcome {
         NoChange,
         Renamed,
-        Failed
+        Failed,
     };
 
     [[nodiscard]] static ArtifactRenameOutcome renameArtifactDirectory(

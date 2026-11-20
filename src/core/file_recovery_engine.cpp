@@ -6,6 +6,7 @@
 
 #include "sak/file_recovery_engine.h"
 
+#include "sak/app_paths.h"
 #include "sak/io_write_utils.h"
 #include "sak/no_follow_fs.h"
 #include "sak/windows_reserved_names.h"
@@ -14,10 +15,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QSaveFile>
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 #include <windows.h>
 
@@ -292,19 +293,19 @@ QString windowsRawDeviceDriveRoot(const QString& path) {
 // handle: canonicalFilePath and canonicalPath, used here before, do not resolve a junction in Qt 6,
 // so a destination junctioned onto the source volume, or into the image's own folder, passed.
 bool destinationIsSeparate(const QFileInfo& imageInfo, const QDir& destination) {
-    const QString destinationPath = no_follow::resolvedPath(destination.absolutePath());
-    if (destinationPath.isEmpty()) {
+    const QString destination_path = no_follow::resolvedPath(destination.absolutePath());
+    if (destination_path.isEmpty()) {
         return false;
     }
 
     const QString sourceRoot = windowsRawDeviceDriveRoot(imageInfo.filePath());
     if (!sourceRoot.isEmpty()) {
-        return !QDir::toNativeSeparators(destinationPath)
+        return !QDir::toNativeSeparators(destination_path)
                     .startsWith(sourceRoot, Qt::CaseInsensitive);
     }
 
-    const QString imageDir = no_follow::resolvedPath(imageInfo.absolutePath());
-    return !imageDir.isEmpty() && !no_follow::samePath(imageDir, destinationPath);
+    const QString image_dir = no_follow::resolvedPath(imageInfo.absolutePath());
+    return !image_dir.isEmpty() && !no_follow::samePath(image_dir, destination_path);
 }
 
 // A raw device reads only in whole sectors, and fails any other length with "the parameter is
@@ -463,31 +464,43 @@ bool candidateBytesMatch(const QByteArray& bytes,
     return true;
 }
 
+/// @p bytes written into a file staged under a random name in the held folder of @p output_path
+/// (a link there is refused, never followed), ready to publish; std::nullopt with a warning when
+/// it could not be staged or fully written (the staged file is then discarded, so no truncated
+/// output is ever reported as restored).
+std::optional<sak::no_follow::StagedFile> stageRecoveredFile(const QString& output_path,
+                                                             const QByteArray& bytes,
+                                                             QStringList* warnings) {
+    auto staged = sak::app_paths::stageFile(output_path);
+    if (!staged) {
+        warnings->append(QStringLiteral("Could not write recovered file: %1: %2")
+                             .arg(output_path, staged.error()));
+        return std::nullopt;
+    }
+    if (!sak::writeFully(staged->device(), bytes)) {
+        warnings->append(
+            QStringLiteral("Short write recovering file (disk full?): %1").arg(output_path));
+        return std::nullopt;
+    }
+    return std::move(*staged);
+}
+
 bool writeRecoveredExclusive(const QString& outputPath,
                              const QByteArray& bytes,
                              QStringList* warnings) {
-    // overwrite_existing=false: create the FINAL path with exclusive semantics (NewOnly) so a
-    // file raced into the restore directory AFTER the existence pre-check fails closed instead of
-    // being clobbered (R5-P9-23). A short write or flush failure removes the partial file, so no
-    // truncated output is ever reported as restored.
-    QFile output(outputPath);
-    if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-        warnings->append(
-            QStringLiteral("Restore target already exists (raced in?): %1").arg(outputPath));
+    // overwrite_existing=false: the staged file is published without replacing a name, so a file
+    // raced into the restore directory AFTER the existence pre-check fails closed instead of
+    // being clobbered (R5-P9-23). A short write or flush failure discards the staged file.
+    auto staged = stageRecoveredFile(outputPath, bytes, warnings);
+    if (!staged) {
         return false;
     }
-    if (!sak::writeFully(output, bytes)) {
-        output.close();
-        output.remove();
+    if (!staged->publish(sak::no_follow::Publish::NoReplace)) {
         warnings->append(
-            QStringLiteral("Short write recovering file (disk full?): %1").arg(outputPath));
-        return false;
-    }
-    if (!output.flush()) {
-        output.close();
-        output.remove();
-        warnings->append(
-            QStringLiteral("Could not finalize recovered file (disk full?): %1").arg(outputPath));
+            sak::no_follow::entryKind(outputPath) != sak::no_follow::EntryKind::Missing
+                ? QStringLiteral("Restore target already exists (raced in?): %1").arg(outputPath)
+                : QStringLiteral("Could not finalize recovered file (disk full?): %1")
+                      .arg(outputPath));
         return false;
     }
     return true;
@@ -500,22 +513,15 @@ bool writeRecoveredFile(const QString& outputPath,
     if (!overwriteExisting) {
         return writeRecoveredExclusive(outputPath, bytes, warnings);
     }
-    // overwrite_existing=true: QSaveFile stages to a temporary and only renames into place on
-    // commit(), so a short write (disk full) or a flush failure never leaves a truncated
-    // recovered file reported as a success. writeFully loops over partial writes; commit()
-    // flushes+closes and fails closed on any I/O error (B8-13).
-    QSaveFile output(outputPath);
-    if (!output.open(QIODevice::WriteOnly)) {
-        warnings->append(QStringLiteral("Could not write recovered file: %1").arg(outputPath));
+    // overwrite_existing=true: the staged file only replaces the name once whole, so a short
+    // write (disk full) or a flush failure never leaves a truncated recovered file reported as a
+    // success. writeFully loops over partial writes; publish() flushes and fails closed on any
+    // I/O error (B8-13).
+    auto staged = stageRecoveredFile(outputPath, bytes, warnings);
+    if (!staged) {
         return false;
     }
-    if (!sak::writeFully(output, bytes)) {
-        output.cancelWriting();
-        warnings->append(
-            QStringLiteral("Short write recovering file (disk full?): %1").arg(outputPath));
-        return false;
-    }
-    if (!output.commit()) {
+    if (!staged->publish(sak::no_follow::Publish::ReplaceName)) {
         warnings->append(
             QStringLiteral("Could not finalize recovered file (disk full?): %1").arg(outputPath));
         return false;

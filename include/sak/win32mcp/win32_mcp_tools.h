@@ -38,6 +38,11 @@ struct ToolResult {
 /// (never a crash) so a mistaken model call degrades cleanly.
 [[nodiscard]] ToolResult invokeTool(const QString& name, const QJsonObject& arguments);
 
+/// browser_extension_status: the installer's state, plus -- when browser control is live --
+/// @p running, what each connected Chrome profile's extension and relay said about themselves
+/// (BrowserControl::connectionVersions). Empty @p running leaves that out.
+[[nodiscard]] ToolResult browserExtensionStatus(const QJsonObject& running);
+
 /// Server identity for `initialize.serverInfo`.
 [[nodiscard]] QString serverName();
 [[nodiscard]] QString serverVersion();

@@ -9,6 +9,7 @@
 #include "sak/email_attachment_saver.h"
 #include "sak/email_inspector_controller.h"
 #include "sak/email_types.h"
+#include "sak/panel_chrome.h"
 #include "sak/widget_helpers.h"
 
 #include <QHash>
@@ -22,6 +23,7 @@
 
 class EmailInspectorPanelTests;
 class EmailToolsViewsTests;  // unit-test friend (global namespace)
+class EmailPreviewPagesTests;
 class QCheckBox;
 class QComboBox;
 class QDateEdit;
@@ -31,8 +33,6 @@ class QHeaderView;
 class QLabel;
 class QLineEdit;
 class QMenu;
-class QNetworkAccessManager;
-class QProgressBar;
 class QPushButton;
 class QSplitter;
 class QTabWidget;
@@ -44,13 +44,17 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QVBoxLayout;
 
+namespace sak::email_remote {
+class RemoteImageFetcher;
+}
+
 namespace sak::ui {
 class ViewEmptyState;
 }
 
 namespace sak {
 
-class LogToggleSwitch;
+class EmailPreviewPane;
 
 /// @brief Email Tools panel providing offline email forensics
 ///        and data extraction.
@@ -63,6 +67,7 @@ class EmailInspectorPanel : public QWidget {
 
     friend class ::EmailInspectorPanelTests;
     friend class ::EmailToolsViewsTests;
+    friend class ::EmailPreviewPagesTests;
 
 public:
     explicit EmailInspectorPanel(QWidget* parent = nullptr);
@@ -79,6 +84,8 @@ public:
 Q_SIGNALS:
     void statusMessage(const QString& message, int timeout_ms);
     void progressUpdate(int current, int maximum);
+    /// An operation ended without finishing (or its bar should go): the status bar's bar hides.
+    void progressReset();
     void logOutput(const QString& message);
 
 private Q_SLOTS:
@@ -176,6 +183,17 @@ private:
         const QVector<sak::PstFolder>& folders);
     [[nodiscard]] static int folderSortOrder(const QString& name, const QString& container_class);
     [[nodiscard]] static QIcon folderIcon(const QString& name);
+    /// The folder tree's name for @p folder: its own name, or, when the mail file gives none, the
+    /// store's display name (else its file name) for a top-level folder, which stands for the
+    /// store (@p store; nullptr for a subfolder), and kNamelessFolderLabel for a subfolder. A blank
+    /// name never shows.
+    [[nodiscard]] static QString folderLabel(const sak::PstFolder& folder,
+                                             const sak::PstFileInfo* store);
+    /// Sets @p item's text and accessible text to folderLabel and @p folder's count, in italics
+    /// when the folder has no name of its own.
+    static void setFolderItemText(QTreeWidgetItem* item,
+                                  const sak::PstFolder& folder,
+                                  const sak::PstFileInfo* store);
     [[nodiscard]] static bool isHiddenFolder(const QString& name, const QString& container_class);
     /// Whether a folder appears in the tree: anything not hidden, and a hidden system folder that
     /// real emails were found in or under. Empty system folders stay out of the way.
@@ -209,25 +227,22 @@ private:
                                 const sak::PstFolder* folder,
                                 std::optional<uint64_t> folder_id);
     void displayItemDetail(const sak::PstItemDetail& detail);
-    void displayTaskDetail(const sak::PstItemDetail& detail);
     void displayNoteDetail(const sak::PstItemDetail& detail);
-    void displayJournalDetail(const sak::PstItemDetail& detail);
-    [[nodiscard]] QString buildPreviewHtml(const QString& body_html) const;
-    // Resolve image bytes for a `src` value (cid: lookup or cached remote).
-    [[nodiscard]] QByteArray resolveInlineImageData(const QString& src,
-                                                    const QString& lower_src) const;
-    // Emit the rewritten `src=` attribute (data URI on success, empty on miss).
-    static void appendInlineImageAttr(QString& out,
-                                      const QRegularExpressionMatch& m,
-                                      const QByteArray& image_data);
     /// Collect absolute http(s) image URLs referenced by the current body
     /// HTML and kick off asynchronous downloads for any not already cached.
     /// Re-renders the preview as each download completes.
     void fetchRemoteImages(const QString& body_html);
+    /// Stops the Images switch's fetches for the message being left.
+    void cancelRemoteFetches();
     void displayProperties(const QVector<sak::MapiProperty>& props);
     void displayAttachments(const QVector<sak::PstAttachmentInfo>& attachments);
     void updateFileInfoBar(const sak::PstFileInfo& info);
-    void updateStatusBar(const QString& message);
+    /// @p tone keeps a warning or an error in its colour in the status bar.
+    void updateStatusBar(const QString& message, StatusTone tone = StatusTone::Normal);
+    /// Opens @p path through the controller, saying so in the status at once.
+    void openMailFile(const QString& path);
+    /// The item list's count, a secondary in the panel's status section (empty removes it).
+    void showItemCount(const QString& text);
     void logMessage(const QString& message);
     [[nodiscard]] static QIcon itemTypeQIcon(sak::EmailItemType type);
     [[nodiscard]] static QString itemTypeLabel(sak::EmailItemType type);
@@ -251,7 +266,7 @@ private:
     [[nodiscard]] bool searchFiltersActive() const;
     void updateFilterButton();
     void clearSearchFilters();
-    void addPreviewControlRow(QVBoxLayout* root_layout);
+    void addFooterControls();
     [[nodiscard]] int currentPageSize() const;
     [[nodiscard]] static QString formatBytes(qint64 bytes);
 
@@ -306,7 +321,6 @@ private:
     /// Empty/loading overlay for the item list. Shows a loading message while a folder
     /// page is being fetched, and an actionable empty message otherwise.
     ui::ViewEmptyState* m_item_empty_state{nullptr};
-    QLabel* m_item_count_label{nullptr};
     QComboBox* m_page_size_combo{nullptr};
     QToolButton* m_prev_page_button{nullptr};
     QToolButton* m_next_page_button{nullptr};
@@ -314,10 +328,10 @@ private:
 
     // Detail Panel
     QTabWidget* m_detail_tabs{nullptr};
-    QTextBrowser* m_content_browser{nullptr};
-    LogToggleSwitch* m_html_toggle_switch{nullptr};
+    EmailPreviewPane* m_preview{nullptr};
+    QCheckBox* m_html_check{nullptr};
     bool m_show_html{true};
-    LogToggleSwitch* m_images_toggle_switch{nullptr};
+    QCheckBox* m_images_check{nullptr};
     bool m_show_images{false};
     QTextBrowser* m_headers_browser{nullptr};
     QTableWidget* m_properties_table{nullptr};
@@ -329,12 +343,12 @@ private:
     QSplitter* m_main_splitter{nullptr};
     QSplitter* m_content_splitter{nullptr};
 
-    // Status
-    QLabel* m_status_label{nullptr};
-    QProgressBar* m_progress_bar{nullptr};
-    /// Stop control for the running long operation (open/load/export). Shown and enabled
-    /// only while an operation is in flight (see setOperationRunning): its click asks the
-    /// controller to cooperatively cancel every parser/worker, so a technician is never
+    // Status: the panel's status section and the main window's progress bar (PanelChrome)
+    /// The key of the item count in the panel's status section.
+    static constexpr const char* kItemCountStatusKey = "items";
+    /// Stop control for the running long operation (open/load/export), in the footer row. Shown
+    /// and enabled only while an operation is in flight (see setOperationRunning): its click asks
+    /// the controller to cooperatively cancel every parser/worker, so a technician is never
     /// stranded watching an indeterminate progress bar with no way out.
     QPushButton* m_cancel_operation_button{nullptr};
 
@@ -382,7 +396,7 @@ private:
     // same way as `m_inline_images` -- inlined as `data:` URIs so that
     // `QTextBrowser` (which has no network stack) can render them.
     QHash<QString, QByteArray> m_remote_images;
-    class QNetworkAccessManager* m_remote_image_nam{nullptr};
+    email_remote::RemoteImageFetcher* m_remote_fetch{nullptr};
 
     // Debounce timer that coalesces multiple asynchronous image-arrival
     // events (inline CID attachments + remote HTTP downloads) into a
@@ -397,6 +411,8 @@ private:
     QVector<uint64_t> m_contact_folder_ids;
     QVector<uint64_t> m_calendar_folder_ids;
     sak::PstFolderTree m_cached_folder_tree;
+    /// The open store, for the folder tree's top-level names (folderLabel).
+    sak::PstFileInfo m_store_info;
 
     // -- Item List Columns -----------------------------------------------
     enum ItemColumn {
@@ -406,7 +422,7 @@ private:
         ColDate,
         ColSize,
         ColType,
-        ColCount
+        ColCount,
     };
 };
 

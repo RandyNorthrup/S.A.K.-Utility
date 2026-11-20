@@ -145,7 +145,7 @@ void SmartDiskAnalyzer::analyzeDrive(uint32_t disk_number) {
         // Keep the drive in the results. Left out, an unreadable drive looks like no drive at all,
         // and with none readable the table is simply empty.
         SmartReport unreadable;
-        unreadable.device_path = QString("\\\\.\\PhysicalDrive%1").arg(disk_number);
+        unreadable.device_path = QString(R"(\\.\PhysicalDrive%1)").arg(disk_number);
         unreadable.model = QString("PhysicalDrive%1").arg(disk_number);
         applyDriveIdentity(unreadable, disk_number);
         unreadable.overall_health = SmartHealthStatus::Unknown;
@@ -241,7 +241,7 @@ bool SmartDiskAnalyzer::isSmartctlAvailable() const {
     }
 
     const auto result =
-        sak::runProcess(path, {QStringLiteral("--version")}, sak::kTimeoutSmartQueryMs, [this]() {
+        sak::runProcess(path, {QStringLiteral("--version")}, sak::kTimeoutSmartQueryMs, [this] {
             return m_cancelled.load(std::memory_order_relaxed);
         });
     return result.succeeded();
@@ -304,11 +304,13 @@ QByteArray SmartDiskAnalyzer::runSmartctl(uint32_t disk_number) {
 
     const auto result =
         sak::runProcess(smartctl_path,
-                        {QStringLiteral("-a"),        // All SMART info
-                         QStringLiteral("--json=c"),  // Compact JSON output
-                         device_path},
+                        {
+                            QStringLiteral("-a"),        // All SMART info
+                            QStringLiteral("--json=c"),  // Compact JSON output
+                            device_path,
+                        },
                         kSmartctlTimeoutMs,
-                        [this]() { return m_cancelled.load(std::memory_order_relaxed); });
+                        [this] { return m_cancelled.load(std::memory_order_relaxed); });
 
     if (result.timed_out) {
         logError("smartctl timed out for drive {}", disk_number);
@@ -401,7 +403,7 @@ void SmartDiskAnalyzer::parseSmartctlHealthFields(const QJsonObject& root, Smart
 SmartReport SmartDiskAnalyzer::parseSmartctlOutput(const QByteArray& json_data,
                                                    uint32_t disk_number) {
     SmartReport report;
-    report.device_path = QString("\\\\.\\PhysicalDrive%1").arg(disk_number);
+    report.device_path = QString(R"(\\.\PhysicalDrive%1)").arg(disk_number);
 
     QJsonParseError parse_error{};
     const QJsonDocument doc = QJsonDocument::fromJson(json_data, &parse_error);
@@ -775,7 +777,7 @@ namespace {
 // any other open failure (in use, access denied) means the device IS present, so
 // enumeration neither drops a real drive nor stops the scan run prematurely.
 bool physicalDriveExists(uint32_t index) {
-    const QString dev_path = QString("\\\\.\\PhysicalDrive%1").arg(index);
+    const QString dev_path = QString(R"(\\.\PhysicalDrive%1)").arg(index);
     HANDLE h = CreateFileW(reinterpret_cast<LPCWSTR>(dev_path.utf16()),
                            0,  // No read/write access needed -- just checking existence
                            FILE_SHARE_READ | FILE_SHARE_WRITE,

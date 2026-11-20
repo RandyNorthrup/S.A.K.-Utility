@@ -2,19 +2,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "sak/win32mcp/browser_bridge_security.h"
+#include "sak/win32mcp/native_ipc.h"
 
+#include "../support/junction_fixture.h"
+
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 #include <sddl.h>
 
+using sak::win32mcp::browserBridgeDirectory;
 using sak::win32mcp::browserBridgePipeName;
+using sak::win32mcp::browserBridgeRendezvousPath;
+using sak::win32mcp::browserBridgeRendezvousRecordsIn;
 using sak::win32mcp::buildBridgePipeSecurity;
+using sak::win32mcp::currentProcessId;
 using sak::win32mcp::currentUserSidString;
+using sak::win32mcp::ExtensionSighting;
 using sak::win32mcp::generateBridgeToken;
+using sak::win32mcp::readExtensionSighting;
 using sak::win32mcp::readRendezvousRecord;
+using sak::win32mcp::removeRendezvousRecord;
 using sak::win32mcp::RendezvousRecord;
+using sak::win32mcp::writeExtensionSighting;
 using sak::win32mcp::writeRendezvousRecord;
 
 namespace {
@@ -97,6 +111,14 @@ private Q_SLOTS:
     void rendezvous_malformedJsonFailsClosed();  // R5-G10-9
     void security_daclIsCurrentUserOnlyWithMediumLabel();
     void security_userTrusteeMatchesSddlAliases();
+    void rendezvous_livesInTheProgramsOwnDataFolder();
+    void rendezvous_writeThroughAJunctionIsRefusedAndTheCanaryKept();
+    void rendezvous_removeTakesTheLinkNotItsTarget();
+    void rendezvous_recordIsNamedForItsPublisher();
+    void rendezvous_recordsListsEveryPublisher();
+    void sighting_roundTripsAndSharesTheBridgeFolder();
+    void sighting_notOneThisProgramWroteReadsAsNone();
+    void sighting_writeThroughAJunctionIsRefusedAndTheCanaryKept();
 };
 
 // The DACL assertion above once searched the SDDL for the user's S-1-... string, which fails for
@@ -293,6 +315,157 @@ void BrowserBridgeSecurityTests::security_daclIsCurrentUserOnlyWithMediumLabel()
                             .arg(GetLastError())));
     CloseHandle(pipe);
     LocalFree(descriptor);
+}
+
+// Nothing of S.A.K.'s lives outside its folder: the record goes in
+// data\browser_bridge beside the running program, which the server and the
+// relay Chrome starts (the same executable) both find.
+void BrowserBridgeSecurityTests::rendezvous_livesInTheProgramsOwnDataFolder() {
+    QString error;
+    const QString record = browserBridgeRendezvousPath(&error);
+    QVERIFY2(!record.isEmpty(), qPrintable(error));
+    const QDir expected(QDir(QCoreApplication::applicationDirPath())
+                            .filePath(QStringLiteral("data/browser_bridge")));
+    QVERIFY2(QFileInfo(record).absoluteDir() == expected, qPrintable(record));
+    QVERIFY(expected.exists());
+}
+
+// The folder may be one other accounts can write: a junction planted where the
+// record's folder should be is refused, and what it points at is untouched.
+void BrowserBridgeSecurityTests::rendezvous_writeThroughAJunctionIsRefusedAndTheCanaryKept() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString canary = dir.filePath(QStringLiteral("canary"));
+    const QByteArray bytes("canary");
+    QVERIFY(sak::test::createCanary(canary, QStringLiteral("kept.txt"), bytes));
+    const QString link = dir.filePath(QStringLiteral("bridge"));
+    QVERIFY(sak::test::createJunction(link, canary));
+    const RendezvousRecord record{QStringLiteral("endpoint"), QStringLiteral("token"), 2, 4242};
+    QString error;
+    QVERIFY(!writeRendezvousRecord(
+        QDir(link).filePath(QStringLiteral("browser_bridge-4242.json")), record, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(sak::test::canaryIntact(canary, QStringLiteral("kept.txt"), bytes));
+    QVERIFY(!QFileInfo::exists(QDir(canary).filePath(QStringLiteral("browser_bridge-4242.json"))));
+}
+
+// Removing a record that is really a link removes the link, never its target.
+void BrowserBridgeSecurityTests::rendezvous_removeTakesTheLinkNotItsTarget() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString canary = dir.filePath(QStringLiteral("canary"));
+    const QByteArray bytes("canary");
+    QVERIFY(sak::test::createCanary(canary, QStringLiteral("kept.txt"), bytes));
+    const QString link = dir.filePath(QStringLiteral("browser_bridge-4242.json"));
+    QVERIFY(sak::test::createJunction(link, canary));
+    QVERIFY(removeRendezvousRecord(link));
+    QVERIFY(!QFileInfo::exists(link));
+    QVERIFY(sak::test::canaryIntact(canary, QStringLiteral("kept.txt"), bytes));
+}
+
+// One file per server, named for the process that published it. A shared name
+// meant a second server could only advertise by overwriting the first.
+void BrowserBridgeSecurityTests::rendezvous_recordIsNamedForItsPublisher() {
+    const QString record = browserBridgeRendezvousPath();
+    const QString name = QFileInfo(record).fileName();
+    QCOMPARE(name, QStringLiteral("browser_bridge-%1.json").arg(currentProcessId()));
+}
+
+void BrowserBridgeSecurityTests::rendezvous_recordsListsEveryPublisher() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString root = QDir::cleanPath(dir.path());
+
+    // Nothing published yet is not a failure; it is an empty answer.
+    QString error;
+    QVERIFY(browserBridgeRendezvousRecordsIn(root).isEmpty());
+    QVERIFY(error.isEmpty());
+
+    const RendezvousRecord first{QStringLiteral("endpoint-a"), QStringLiteral("token-a"), 1, 4242};
+    const RendezvousRecord second{QStringLiteral("endpoint-b"), QStringLiteral("token-b"), 1, 4243};
+    const QString path_a = QDir(root).filePath(QStringLiteral("browser_bridge-4242.json"));
+    const QString path_b = QDir(root).filePath(QStringLiteral("browser_bridge-4243.json"));
+    QVERIFY2(writeRendezvousRecord(path_a, first, &error), qPrintable(error));
+    QVERIFY2(writeRendezvousRecord(path_b, second, &error), qPrintable(error));
+
+    // Files that are not records must not be offered to a relay to try.
+    QFile stray(QDir(root).filePath(QStringLiteral("browser_bridge.json")));
+    QVERIFY(stray.open(QIODevice::WriteOnly));
+    stray.write("{}");
+    stray.close();
+    QVERIFY(QDir().mkpath(QDir(root).filePath(QStringLiteral("notes"))));
+
+    const QStringList found = browserBridgeRendezvousRecordsIn(root);
+    QCOMPARE(found.size(), 2);
+    QVERIFY(found.contains(QDir::cleanPath(path_a)));
+    QVERIFY(found.contains(QDir::cleanPath(path_b)));
+}
+
+// The relay's record of the extension answering: written and read back whole, and kept in the
+// same data\browser_bridge folder as the rendezvous records, where the app looks for it.
+void BrowserBridgeSecurityTests::sighting_roundTripsAndSharesTheBridgeFolder() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("bridge/extension_seen.json"));
+    QString error;
+    QVERIFY2(writeExtensionSighting(path,
+                                    {.extension_version = QStringLiteral("0.4.0"),
+                                     .seen_at_ms = 1'800'000'000'000},
+                                    &error),
+             qPrintable(error));
+    const std::optional<ExtensionSighting> read = readExtensionSighting(path);
+    QVERIFY(read.has_value());
+    QCOMPARE(read->extension_version, QStringLiteral("0.4.0"));
+    QCOMPARE(read->seen_at_ms, qint64{1'800'000'000'000});
+
+    const QString folder = browserBridgeDirectory(&error);
+    QVERIFY2(!folder.isEmpty(), qPrintable(error));
+    QCOMPARE(QDir::cleanPath(folder),
+             QDir::cleanPath(QFileInfo(browserBridgeRendezvousPath()).absolutePath()));
+    // The sighting is never mistaken for a server's record.
+    QVERIFY(!browserBridgeRendezvousRecordsIn(QFileInfo(path).absolutePath()).contains(path));
+}
+
+void BrowserBridgeSecurityTests::sighting_notOneThisProgramWroteReadsAsNone() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(!readExtensionSighting(dir.filePath(QStringLiteral("missing.json"))).has_value());
+    const auto readBytes = [&dir](const QByteArray& bytes) {
+        const QString path = dir.filePath(QStringLiteral("sighting.json"));
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return std::optional<ExtensionSighting>{ExtensionSighting{}};
+        }
+        file.write(bytes);
+        file.close();
+        return readExtensionSighting(path);
+    };
+    QVERIFY(!readBytes("not json").has_value());
+    QVERIFY(!readBytes(R"({"seen_at_ms": 5})").has_value());
+    QVERIFY(!readBytes(R"({"extension_version": "0.4.0"})").has_value());
+    QVERIFY(!readBytes(R"({"extension_version": "0.4.0", "seen_at_ms": -3})").has_value());
+    QVERIFY(!readBytes(R"({"extension_version": "0.4.0", "seen_at_ms": 2.5})").has_value());
+    QVERIFY(!readBytes(QByteArray(70 * 1024, ' ')).has_value());
+    QVERIFY(readBytes(R"({"extension_version": "0.4.0", "seen_at_ms": 5})").has_value());
+}
+
+// The relay may run from a folder other accounts can write: a junction where the sighting's
+// folder should be is refused, and what it points at is untouched.
+void BrowserBridgeSecurityTests::sighting_writeThroughAJunctionIsRefusedAndTheCanaryKept() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString canary = dir.filePath(QStringLiteral("canary"));
+    const QByteArray bytes("canary");
+    QVERIFY(sak::test::createCanary(canary, QStringLiteral("kept.txt"), bytes));
+    const QString link = dir.filePath(QStringLiteral("bridge"));
+    QVERIFY(sak::test::createJunction(link, canary));
+    QString error;
+    QVERIFY(!writeExtensionSighting(QDir(link).filePath(QStringLiteral("extension_seen.json")),
+                                    {.extension_version = QStringLiteral("0.4.0"), .seen_at_ms = 5},
+                                    &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(sak::test::canaryIntact(canary, QStringLiteral("kept.txt"), bytes));
+    QVERIFY(!QFileInfo::exists(QDir(canary).filePath(QStringLiteral("extension_seen.json"))));
 }
 
 QTEST_MAIN(BrowserBridgeSecurityTests)

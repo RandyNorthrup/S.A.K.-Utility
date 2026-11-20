@@ -6,6 +6,7 @@
 
 #include "sak/ai_assistant_panel.h"
 
+#include "sak/ai/agent/ai_chat_run_routes.h"
 #include "sak/ai/ai_async_tool_runner.h"
 #include "sak/ai/ai_chat_title.h"
 #include "sak/ai/ai_command_guard.h"
@@ -15,16 +16,20 @@
 #include "sak/ai/ai_execution_broker.h"
 #include "sak/ai/ai_human_gate_store.h"
 #include "sak/ai/ai_lease_manager.h"
-#include "sak/ai/ai_model_catalog.h"
+#include "sak/ai/ai_mcp_idle_reaper.h"
+#include "sak/ai/ai_model_capability.h"
+#include "sak/ai/ai_model_endpoint.h"
+#include "sak/ai/ai_model_selection.h"
+#include "sak/ai/ai_multi_vendor_model_client.h"
 #include "sak/ai/ai_offline_downloader_tool_runner.h"
-#include "sak/ai/ai_openai_model_client.h"
 #include "sak/ai/ai_orchestrator.h"
 #include "sak/ai/ai_package_selection.h"
 #include "sak/ai/ai_package_tool_planner.h"
 #include "sak/ai/ai_prompt_assembler.h"
-#include "sak/ai/ai_provider_gateway.h"
 #include "sak/ai/ai_provider_gateway_tool_runner.h"
+#include "sak/ai/ai_report_render.h"
 #include "sak/ai/ai_run_state_store.h"
+#include "sak/ai/ai_secret_redaction.h"
 #include "sak/ai/ai_skill_store.h"
 #include "sak/ai/ai_subagent_runner.h"
 #include "sak/ai/ai_subagent_tool_executor.h"
@@ -35,11 +40,29 @@
 #include "sak/ai/ai_tool_policy.h"
 #include "sak/ai/ai_tool_result_recorder.h"
 #include "sak/ai/ai_trace_store.h"
-#include "sak/ai/ai_workflow_clarifier.h"
+#include "sak/ai/ai_unattended_session.h"
 #include "sak/ai/ai_workflow_placeholders.h"
 #include "sak/ai/ai_workflow_powershell_tool_runner.h"
 #include "sak/ai/ai_workflow_store.h"
-#include "sak/ai/openai_responses_client.h"
+#include "sak/ai/approval/ai_restore_point_service.h"
+#include "sak/ai/tools/ai_app_action_tool_handler.h"
+#include "sak/ai/tools/ai_download_tool_handler.h"
+#include "sak/ai/tools/ai_gateway_tool_handler.h"
+#include "sak/ai/tools/ai_offline_tool_handler.h"
+#include "sak/ai/tools/ai_package_tool_handler.h"
+#include "sak/ai/tools/ai_product_tool_runner.h"
+#include "sak/ai/tools/ai_screenshot_tool_handler.h"
+#include "sak/ai/tools/ai_session_search_tool_handler.h"
+#include "sak/ai/tools/ai_skill_tool_handler.h"
+#include "sak/ai/tools/ai_subagent_tool_handler.h"
+#include "sak/ai/tools/ai_tool_json.h"
+#include "sak/ai/tools/ai_web_fetch_tool_handler.h"
+#include "sak/ai_accounts_dialog.h"
+#include "sak/ai_chat/ai_chat_gpu_setting.h"
+#include "sak/ai_chat/ai_chat_session_host.h"
+#include "sak/ai_chat/ai_chat_settings_dialog.h"
+#include "sak/ai_chat/ai_flow_chat_runs_forwarder.h"
+#include "sak/ai_screen_grab.h"
 #include "sak/ai_transcript_view.h"
 #include "sak/app_action_guards.h"
 #include "sak/app_action_service.h"
@@ -49,14 +72,21 @@
 #include "sak/chocolatey_manager.h"
 #include "sak/detachable_log_window.h"
 #include "sak/elevation_broker.h"
+#include "sak/elevation_gate.h"
+#include "sak/elevation_manager.h"
 #include "sak/error_codes.h"
+#include "sak/flows_panel.h"
 #include "sak/format_utils.h"
+#include "sak/hosted_job_thread.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/no_follow_fs.h"
 #include "sak/offline_deployment_constants.h"
 #include "sak/offline_deployment_worker.h"
 #include "sak/package_list_manager.h"
+#include "sak/panel_chrome.h"
+#include "sak/panel_sub_tabs.h"
 #include "sak/process_runner.h"
 #include "sak/report_style_constants.h"
 #include "sak/rich_text_safety.h"
@@ -68,15 +98,18 @@
 #include "sak/window_fitted_combo_box.h"
 #include "sak/windows_path_policy.h"
 
+#if SAK_WEB_HOST_ENABLED
+#include "sak/ai_chat/ai_chat_web_view_factory.h"
+#endif
+
 #include <QAbstractItemView>
 #include <QApplication>
-#include <QBuffer>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDeadlineTimer>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -92,7 +125,6 @@
 #include <QGroupBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QHostAddress>
 #include <QIcon>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -105,22 +137,17 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QLockFile>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMetaType>
 #include <QMimeDatabase>
 #include <QMimeType>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
-#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QScopeGuard>
-#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSemaphore>
@@ -131,7 +158,6 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QtConcurrent/QtConcurrentRun>
-#include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextCharFormat>
@@ -145,6 +171,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -173,6 +200,18 @@ ai::AiModelClientFactory& aiDelegateSubagentModelFactoryTestHook() {
 #endif  // SAK_AI_TEST_HOOKS
 
 namespace {
+
+// The tool families' shared helpers (src/ai/tools), used by the panel's remaining tool code.
+using ai::jsonStringList;
+using ai::stringListToJsonArray;
+
+/// Opens @p path with its default action, at the user's level; why not, naming it, when it did
+/// not open.
+void openLocalPathOrSay(QWidget* parent, const QString& path) {
+    if (auto opened = sak::openLocalPathInShell(path); !opened) {
+        sak::showOpenFailureLogged(parent, opened.error());
+    }
+}
 
 constexpr int kDefaultOutputCapKb = 256;
 constexpr qint64 kContextMaxFileBytes = 50LL * sak::kBytesPerMB;
@@ -218,40 +257,6 @@ constexpr int kRunDetailsDialogWidth = 880;
 constexpr int kRunDetailsDialogHeight = 700;
 constexpr int kFontWeightBold = 700;
 constexpr int kFontWeightExtraBold = 800;
-constexpr int kDefaultCleanReportMaxChars = 700;
-constexpr int kReportNormalizedKeyMaxChars = 160;
-constexpr int kReportFindingSeverityMaxChars = 80;
-constexpr int kReportFindingDetailMaxChars = 500;
-constexpr int kReportChatNameMaxChars = 240;
-constexpr int kReportPathMaxChars = 500;
-constexpr int kReportSummaryMaxChars = 420;
-constexpr int kReportWarningMaxChars = 500;
-constexpr int kReportTranscriptExcerptLimit = 25;
-constexpr int kReportTranscriptExcerptMaxChars = 900;
-constexpr int kReportHtmlSessionMaxChars = 80;
-constexpr int kReportHtmlSeverityMaxChars = 80;
-constexpr int kReportHtmlFindingTitleMaxChars = 300;
-constexpr int kReportHtmlFindingDetailMaxChars = 700;
-constexpr int kReportHtmlArtifactLabelMaxChars = 260;
-constexpr int kReportHtmlPhaseIdMaxChars = 120;
-constexpr int kReportHtmlStatusMaxChars = 80;
-constexpr int kReportHtmlDurationMaxChars = 40;
-constexpr int kReportHtmlPhaseSummaryMaxChars = 500;
-constexpr int kReportHtmlTimestampMaxChars = 80;
-constexpr int kReportHtmlActivityKindMaxChars = 80;
-constexpr int kReportHtmlActivitySummaryMaxChars = 600;
-constexpr int kReportHtmlPathMaxChars = 700;
-constexpr int kReportHtmlSummaryItemLimit = 3;
-constexpr int kReportHtmlEvidenceItemLimit = 18;
-constexpr int kReportHtmlNextStepItemLimit = 10;
-constexpr int kReportHtmlRiskItemLimit = 10;
-constexpr int kReportHtmlActionItemLimit = 10;
-constexpr int kReportHtmlEvidenceNoteItemLimit = 8;
-constexpr int kReportHtmlWarningItemLimit = 3;
-constexpr int kReportHtmlFindingLimit = 12;
-constexpr int kReportHtmlTimelineActivityLimit = 18;
-constexpr int kReadableDurationMillisecondsPerSecond = 1000;
-constexpr double kReadableDurationMillisecondsPerSecondF = 1000.0;
 constexpr int kReadableComboDefaultContentsLength = 24;
 constexpr int kReadableComboMaxVisibleItems = 18;
 constexpr int kSessionComboContentsLength = 26;
@@ -266,21 +271,21 @@ constexpr int kCommandIdWidth = 3;
 constexpr int kCommandIdBase = 10;
 constexpr qsizetype kSafetyIdentifierDigestChars = 32;
 constexpr int kFieldLabelFontWeight = 400;
+// How often the Browser Control status is read again while it waits on Chrome.
+constexpr int kBrowserControlRefreshMs = 5000;
 constexpr qint64 kTokenCompactMillion = 1'000'000;
 constexpr qint64 kTokenCompactThousand = 1000;
 constexpr double kContextUsageErrorRatio = 0.95;
 constexpr double kContextUsageWarningRatio = 0.80;
 // Highest context-pressure band (error). The warning band is level 1, no pressure is level 0.
 constexpr int kContextPressureErrorLevel = 2;
-// In a cleaned absolute path the drive-root separator sits at index 2 ("C:/"); a last-slash at
-// or before it means the walk has reached the drive root and must stop.
-constexpr qsizetype kDriveRootSlashIndex = 2;
-// Code points below this are C0 control characters, disallowed in a download file name.
-constexpr char16_t kUnsafeNameControlCharUpper = 0x20;
 constexpr int kArtifactCountDisplayLimit = 999;
 constexpr int kContextChipColumns = 2;
 constexpr int kContextItemTooltipMaxChars = 400;
 constexpr int kWorkflowWorkerCancelPollMs = 150;
+// Past a workflow PowerShell command's own timeout, how long its job may still take to report
+// before it is asked to stop.
+constexpr int kWorkflowCommandOverrunGraceMs = 30'000;
 constexpr int kWorkflowRunnerMaxRetries = 1;
 constexpr int kWorkflowWallClockTimeoutMs = 300'000;
 constexpr int kWorkflowMaxParallelSubagents = 3;
@@ -309,15 +314,8 @@ void wipeWorkflowResumePlaintext(QByteArray* plaintext) {
     }
 #endif  // SAK_AI_TEST_HOOKS
 }
+// The window the panel assumes for a model whose window is not known (shown as undocumented).
 constexpr qint64 kDefaultContextWindowTokens = 128'000;
-constexpr qint64 kGptFiveFrontierContextWindowTokens = 1'050'000;
-constexpr qint64 kGptFourOneContextWindowTokens = 1'047'576;
-constexpr qint64 kGptFiveContextWindowTokens = 400'000;
-constexpr qint64 kReasoningContextWindowTokens = 200'000;
-constexpr qint64 kLegacyGptFourContextWindowTokens = 8192;
-constexpr int kRestorePointTimeoutSec = 180;
-constexpr int kRestorePointMaxOutputBytes = 32 * sak::kBytesPerKB;
-constexpr int kRestorePointSuccessExitCode = 0;
 constexpr int kRestorePointErrorPreviewChars = 1000;
 constexpr int kNoisyLogLineMaxChars = 6000;
 constexpr ushort kUnicodeReplacementCharacter = 0xfffd;
@@ -329,11 +327,6 @@ constexpr int kDefaultPreviewMaxChars = 500;
 constexpr int kActivitySummaryMaxChars = 500;
 constexpr int kWorkflowCatalogReserveBase = 4;
 constexpr int kWorkflowCatalogReservePerWorkflow = 3;
-constexpr int kReportRiskLineLimit = 12;
-constexpr int kReportActionLineLimit = 14;
-constexpr int kReportEvidenceSnapshotLineLimit = 24;
-constexpr int kReportArtifactMarkdownLabelMaxChars = 220;
-constexpr int kReportDefaultHtmlListItemLimit = 12;
 constexpr int kInlineToolListLimit = 5;
 constexpr int kSessionMemoryMaxChars = 12'000;
 constexpr int kTraceTokenIdChars = 12;
@@ -346,26 +339,11 @@ constexpr int kAsyncToolDrainSliceMs = 20;
 // the bound only stops a pathological non-terminating worker from hanging teardown
 // forever. Generous enough that a cancelled network op always finishes in time.
 constexpr int kAsyncDrainDeadlineMs = 30'000;
-// Slice for the cancellation-aware wait on a blocking offline operation: poll the
-// shared run token this often so a Stop (or panel teardown) aborts the in-flight
-// offline worker instead of blocking on an unbounded semaphore acquire.
-constexpr int kOfflineWaitSliceMs = 50;
-constexpr int kPackageResultOutputMaxChars = 8000;
-constexpr int kPackageFileResultLimit = 200;
-constexpr int kPackageArtifactDisplayLimit = 20;
-constexpr int kPackageLogLineResultLimit = 80;
 constexpr int kWorkflowPhaseStatusMessageMs = 2500;
 constexpr int kRunStateMessageMaxChars = 200;
 constexpr int kHumanApprovalInfoMaxChars = 600;
 constexpr int kCommandResultPreviewMaxChars = 1200;
 constexpr int kOpenAiResponsePreviewMaxChars = 3000;
-// A human can meaningfully review only so many destructive items in one catastrophic-confirm modal.
-// A batch action whose 'items' array exceeds this is refused (the model must split it) so every
-// item the human confirms is actually shown per-item, never hidden behind a truncated JSON blob.
-constexpr int kMaxReviewableCatastrophicItems = 100;
-// Large enough that a real filesystem path (<4096) or registry key is never truncated; only absurd
-// strings are clipped, and then with an explicit marker so the reviewer knows something was hidden.
-constexpr int kConfirmItemFieldMaxChars = 2048;
 constexpr int kSubagentTranscriptFindingLimit = 4;
 constexpr int kSubagentTranscriptActionLimit = 4;
 constexpr int kSubagentTranscriptNextStepLimit = 3;
@@ -402,77 +380,15 @@ struct ModelContextWindow {
     bool documented{false};
 };
 
-struct ModelContextRule {
-    QStringList starts_with;
-    QStringList contains_all;
-    QStringList starts_with_excluded;
-    qint64 tokens{kDefaultContextWindowTokens};
-};
-
-bool modelStartsWithAny(const QString& model, const QStringList& prefixes) {
-    return std::ranges::any_of(prefixes,
-                               [&](const QString& prefix) { return model.startsWith(prefix); });
-}
-
-bool modelContainsAll(const QString& model, const QStringList& needles) {
-    return std::ranges::all_of(needles,
-                               [&](const QString& needle) { return model.contains(needle); });
-}
-
-bool modelMatchesRule(const QString& model, const ModelContextRule& rule) {
-    const bool starts_ok = rule.starts_with.isEmpty() ||
-                           modelStartsWithAny(model, rule.starts_with);
-    return starts_ok && modelContainsAll(model, rule.contains_all) &&
-           !modelStartsWithAny(model, rule.starts_with_excluded);
-}
-
+// The window comes from the model's capability record: OpenAI's documented windows are catalogue
+// data (resources/ai/model_vendors.json, "model_facts"), as this panel's own prefix table was.
 ModelContextWindow modelContextWindowInfo(const QString& model_id) {
-    const QString model = model_id.trimmed().toLower();
-    if (model.isEmpty()) {
+    const auto record = sak::ai::ModelCapabilityRecord::forModel(QStringLiteral("openai"),
+                                                                 model_id);
+    if (!record.context_window.value.has_value()) {
         return {};
     }
-    const QVector<ModelContextRule> rules{
-        {.starts_with = {QStringLiteral("gpt-5.6"),
-                         QStringLiteral("gpt-5.5"),
-                         QStringLiteral("gpt-5.4")},
-         .contains_all = {},
-         .starts_with_excluded = {QStringLiteral("gpt-5.4-mini"), QStringLiteral("gpt-5.4-nano")},
-         .tokens = kGptFiveFrontierContextWindowTokens},
-        {.starts_with = {},
-         .contains_all = {QStringLiteral("gpt-5"), QStringLiteral("chat")},
-         .starts_with_excluded = {},
-         .tokens = kGptFiveContextWindowTokens},
-        {.starts_with = {QStringLiteral("gpt-5")},
-         .contains_all = {},
-         .starts_with_excluded = {},
-         .tokens = kGptFiveContextWindowTokens},
-        {.starts_with = {QStringLiteral("gpt-4.1")},
-         .contains_all = {},
-         .starts_with_excluded = {},
-         .tokens = kGptFourOneContextWindowTokens},
-        {.starts_with = {QStringLiteral("o3"), QStringLiteral("o4")},
-         .contains_all = {},
-         .starts_with_excluded = {},
-         .tokens = kReasoningContextWindowTokens},
-        {.starts_with = {},
-         .contains_all = {QStringLiteral("deep-research")},
-         .starts_with_excluded = {},
-         .tokens = kReasoningContextWindowTokens},
-        {.starts_with = {QStringLiteral("gpt-4o"), QStringLiteral("gpt-4-turbo")},
-         .contains_all = {},
-         .starts_with_excluded = {},
-         .tokens = kDefaultContextWindowTokens},
-        {.starts_with = {QStringLiteral("gpt-4")},
-         .contains_all = {},
-         .starts_with_excluded = {},
-         .tokens = kLegacyGptFourContextWindowTokens},
-    };
-    for (const auto& rule : rules) {
-        if (modelMatchesRule(model, rule)) {
-            return {.tokens = rule.tokens, .documented = true};
-        }
-    }
-    return {};
+    return {.tokens = *record.context_window.value, .documented = true};
 }
 
 qint64 modelContextWindowTokens(const QString& model_id) {
@@ -872,35 +788,6 @@ void emitPrefixedLogLines(const std::function<void(const QString&)>& emit_line,
         }
         emit_line(QStringLiteral("%1 %2").arg(prefix, trimmedLogLine(line)));
     }
-}
-
-QStringList jsonStringList(const QJsonValue& value) {
-    QStringList values;
-    if (value.isArray()) {
-        const auto array = value.toArray();
-        for (const auto& entry : array) {
-            const QString text = entry.toString().trimmed();
-            if (!text.isEmpty()) {
-                values << text;
-            }
-        }
-    } else {
-        const QString text = value.toString().trimmed();
-        if (!text.isEmpty()) {
-            values << text;
-        }
-    }
-    return values;
-}
-
-QJsonArray stringListToJsonArray(const QStringList& values) {
-    QJsonArray array;
-    for (const auto& value : values) {
-        if (!value.trimmed().isEmpty()) {
-            array.append(value);
-        }
-    }
-    return array;
 }
 
 QStringList findingSummaries(const QJsonValue& value, int max_items) {
@@ -1374,13 +1261,8 @@ bool workflowResumeStateIsValid(const ai::WorkflowTemplate& workflow,
 }
 
 QSet<QString> subagentAllowedToolNames() {
-    return {
-        QStringLiteral("sak_session_search"),
-        QStringLiteral("sak_skill"),
-        QStringLiteral("sak_package_manager"),
-        QStringLiteral("sak_offline_downloader"),
-        QStringLiteral("sak_provider_gateway"),
-    };
+    // One list, the family's, so workflow delegate phases and delegate_subagent never drift.
+    return ai::aiSubagentChildToolNames();
 }
 
 
@@ -1409,23 +1291,6 @@ QVector<ai::AiPhaseExecution> phaseHistoryFromJson(const QJsonArray& array) {
     return phases;
 }
 
-// Fail-closed package-id validator. Returns the trimmed/lowercased token ONLY when
-// every character is already in the safe [a-z0-9_.+-] set; a token carrying any
-// other character (e.g. the '/' in 'fire/fox') is REJECTED (returns empty) rather
-// than silently stripped into a DIFFERENT valid package, which could redirect an
-// install to the wrong product. Callers treat an empty return as an error.
-QString safePackageToken(const QString& value) {
-    // No real package id is anywhere near this long; an unbounded one is malformed
-    // input, so it is rejected rather than carried into a command line.
-    constexpr int kMaxPackageIdChars = 128;
-    const QString out = value.trimmed().toLower();
-    static const QRegularExpression kValid(QStringLiteral(R"(^[a-z0-9_.+-]+$)"));
-    if (out.isEmpty() || out.size() > kMaxPackageIdChars || !kValid.match(out).hasMatch()) {
-        return {};
-    }
-    return out;
-}
-
 QString workflowSearchText(const QString& user_message) {
     QString text = user_message.trimmed();
     text.replace(QRegularExpression(QStringLiteral(R"([,;])")), QStringLiteral(" "));
@@ -1437,10 +1302,11 @@ QString workflowSearchText(const QString& user_message) {
     return text.isEmpty() ? user_message.trimmed() : text;
 }
 
-// Workflow placeholder substitution (${key} tokens) lives in the shared
-// sak::ai unit so the orchestrator can substitute delegate prompts with the
-// exact same semantics. Bring the names into this anonymous namespace so the
-// existing panel call sites remain unqualified.
+// Workflow placeholder substitution (${key} tokens) is the Workflows engine's
+// (sak/flow/flow_placeholders.h), reached through sak/ai/ai_workflow_placeholders.h
+// so the orchestrator substitutes delegate prompts with the exact same semantics.
+// Bring the names into this anonymous namespace so the existing panel call sites
+// remain unqualified.
 using ai::substituteWorkflowPlaceholders;
 using ai::substituteWorkflowPlaceholdersInObject;
 using ai::substituteWorkflowPlaceholdersInValue;
@@ -1451,7 +1317,7 @@ using ai::WorkflowPlaceholderMode;
 // downstream. ai::workflowInputValue renders strings and arrays of non-empty strings and
 // falls back to nothing for every other JSON type, so accepting a number, bool, object,
 // or an array of those here would pass preflight and then substitute a BLANK target into
-// a phase. Fail closed instead: the caller prompts for the value or refuses the run.
+// a phase. Fail closed instead: the caller refuses the run.
 bool workflowInputHasValue(const QJsonValue& value) {
     if (value.isString()) {
         return !value.toString().trimmed().isEmpty();
@@ -1466,133 +1332,6 @@ bool workflowInputHasValue(const QJsonValue& value) {
         return false;
     }
     return false;
-}
-
-QJsonValue workflowInputValueFromAnswer(const QString& type, const QString& answer) {
-    if (type.compare(QStringLiteral("list"), Qt::CaseInsensitive) == 0) {
-        QJsonArray array;
-        const auto parts = answer.split(
-            QRegularExpression(QStringLiteral(R"(\s*(?:,|\band\b)\s*)")), Qt::SkipEmptyParts);
-        for (const auto& part : parts) {
-            const QString item = part.trimmed();
-            if (!item.isEmpty()) {
-                array.append(item);
-            }
-        }
-        if (array.isEmpty() && !answer.trimmed().isEmpty()) {
-            array.append(answer.trimmed());
-        }
-        return array;
-    }
-    return answer.trimmed();
-}
-
-QString workflowInputSummary(const QJsonValue& value) {
-    if (value.isArray()) {
-        QStringList parts;
-        const auto array = value.toArray();
-        for (const auto& item : array) {
-            const QString text = item.toString().trimmed();
-            if (!text.isEmpty()) {
-                parts << text;
-            }
-        }
-        return parts.join(QStringLiteral(", "));
-    }
-    return value.toString().trimmed();
-}
-
-std::optional<QJsonValue> promptWorkflowInputValue(QWidget* parent,
-                                                   const ai::WorkflowRequiredInput& input,
-                                                   const QString& workflow_title,
-                                                   const QString& question) {
-    const QString id = input.id.trimmed();
-    const QString label = input.label.trimmed().isEmpty() ? id : input.label.trimmed();
-    if (input.type.compare(QStringLiteral("path"), Qt::CaseInsensitive) == 0) {
-        const QString dir = QFileDialog::getExistingDirectory(parent,
-                                                              QObject::tr("Choose %1").arg(label));
-        const QString trimmed = dir.trimmed();
-        if (trimmed.isEmpty()) {
-            return std::nullopt;
-        }
-        return QJsonValue(trimmed);
-    }
-
-    bool ok = false;
-    const QString prompt =
-        question.trimmed().isEmpty()
-            ? QObject::tr("Missing required workflow input for %1:\n%2").arg(workflow_title, label)
-            : question;
-    const QString answer =
-        QInputDialog::getText(
-            parent, QObject::tr("Workflow Input"), prompt, QLineEdit::Normal, QString(), &ok)
-            .trimmed();
-    if (!ok || answer.isEmpty()) {
-        return std::nullopt;
-    }
-    return workflowInputValueFromAnswer(input.type, answer);
-}
-
-QJsonObject mergeWorkflowInputValues(const QJsonObject& base, const QJsonObject& overlay) {
-    QJsonObject merged = base;
-    for (auto it = overlay.begin(); it != overlay.end(); ++it) {
-        if (workflowInputHasValue(it.value())) {
-            merged.insert(it.key(), it.value());
-        }
-    }
-    return merged;
-}
-
-QJsonArray workflowInputListValue(const QString& guessed) {
-    QJsonArray array;
-    const auto parts = guessed.split(QRegularExpression(QStringLiteral(R"(\s*(?:,|\band\b)\s*)")),
-                                     Qt::SkipEmptyParts);
-    for (const auto& part : parts) {
-        const QString item = part.trimmed();
-        if (!item.isEmpty()) {
-            array.append(item);
-        }
-    }
-    if (array.isEmpty() && !guessed.isEmpty()) {
-        array.append(guessed);
-    }
-    return array;
-}
-
-QJsonValue workflowInputGuessValue(const QString& input_id,
-                                   const QString& guessed,
-                                   const QString& user_message) {
-    const QString lower = input_id.toLower();
-    if (lower.contains(QStringLiteral("list"))) {
-        return workflowInputListValue(guessed);
-    }
-    if (containsAny(lower, {"app", "package", "product", "name", "query"})) {
-        return guessed;
-    }
-    if (containsAny(lower, {"output", "dir", "path"})) {
-        const QRegularExpression quoted_path(QStringLiteral(R"(["']([A-Za-z]:\\[^"']+)["'])"));
-        const auto match = quoted_path.match(user_message);
-        return match.hasMatch() ? QJsonValue(match.captured(1)) : QJsonValue();
-    }
-    return {};
-}
-
-QJsonObject workflowInputValues(const ai::WorkflowTemplate& workflow, const QString& user_message) {
-    QJsonObject values;
-    const QString guessed = workflowSearchText(user_message);
-    values[QStringLiteral("user_request")] = user_message;
-    values[QStringLiteral("query")] = guessed;
-    for (const auto& input : workflow.required_inputs) {
-        const QString id = input.id.trimmed();
-        if (id.isEmpty()) {
-            continue;
-        }
-        const QJsonValue value = workflowInputGuessValue(id, guessed, user_message);
-        if (workflowInputHasValue(value)) {
-            values[id] = value;
-        }
-    }
-    return values;
 }
 
 QString workflowPackageQuery(const ai::AiWorkflowPhaseContext& context) {
@@ -1675,7 +1414,8 @@ QJsonArray packagesFromToolSearch(const QJsonObject& search_result,
     }
 
     QJsonArray resolved;
-    const QString package_id = safePackageToken(selection.selected.package_id);
+    const QString package_id =
+        ai::AiPackageToolHandler::safePackageToken(selection.selected.package_id);
     if (package_id.isEmpty()) {
         if (error_message != nullptr) {
             *error_message =
@@ -1692,244 +1432,6 @@ QJsonArray packagesFromToolSearch(const QJsonObject& search_result,
     item[QStringLiteral("resolved_from")] = selection.selected.toJson();
     resolved.append(item);
     return resolved;
-}
-
-// Bound on the package list one tool call may carry. An unbounded array is an unbounded
-// allocation here and, on the direct-download path, unbounded network work, so an
-// oversized list is refused instead of dispatched.
-constexpr int kMaxToolPackageItems = 128;
-constexpr int kMaxPackageVersionChars = 64;
-
-// One entry of a model-supplied package list, sanitized or refused. Returns a non-empty
-// message naming the reason; on success writes the vetted id/version pair.
-QString packageItemError(const QJsonValue& value, QPair<QString, QString>* package) {
-    if (!value.isObject()) {
-        return QStringLiteral("Package list contains a non-object item");
-    }
-    const QJsonObject object = value.toObject();
-    const QString raw_id = object.value(QStringLiteral("package_id")).toString().trimmed();
-    const QString package_id = safePackageToken(raw_id);
-    if (package_id.isEmpty()) {
-        // Fail closed: distinguish an absent id from one carrying illegal
-        // characters (rejected, not repaired) so the caller is not misled.
-        return raw_id.isEmpty()
-                   ? QStringLiteral("Package item missing package_id")
-                   : QStringLiteral("Package item has an invalid package_id: %1").arg(raw_id);
-    }
-    // A present-but-wrong-typed version must not coerce to empty: downstream an empty
-    // version means "latest", so the operation would silently fetch a DIFFERENT
-    // version than the malformed argument asked for.
-    const QJsonValue version_value = object.value(QStringLiteral("version"));
-    if (!version_value.isUndefined() && !version_value.isNull() && !version_value.isString()) {
-        return QStringLiteral("Package item '%1' has a non-string version").arg(package_id);
-    }
-    const QString version = version_value.toString().trimmed();
-    if (version.size() > kMaxPackageVersionChars) {
-        return QStringLiteral("Package item '%1' has an over-long version").arg(package_id);
-    }
-    *package = {package_id, version};
-    return {};
-}
-
-QVector<QPair<QString, QString>> packagesFromJson(const QJsonArray& array, QString* error_message) {
-    QVector<QPair<QString, QString>> packages;
-    if (array.size() > kMaxToolPackageItems) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Package list has %1 items (limit %2)")
-                                 .arg(array.size())
-                                 .arg(kMaxToolPackageItems);
-        }
-        return {};
-    }
-    packages.reserve(array.size());
-    for (const auto& value : array) {
-        QPair<QString, QString> package;
-        const QString item_error = packageItemError(value, &package);
-        if (!item_error.isEmpty()) {
-            if (error_message != nullptr) {
-                *error_message = item_error;
-            }
-            return {};
-        }
-        packages.append(package);
-    }
-    return packages;
-}
-
-// Strict parse of the install_bundle 'packed_only' air-gap flag. Absent -> false
-// (the flag is opt-in). A genuine JSON bool is honored; a canonical string form
-// ("true"/"false", case-insensitive) is honored so a caller that stringifies the
-// flag still takes effect. Any other present-but-wrong-typed value is REJECTED via
-// the returned bool (fail closed) rather than silently coerced to false by
-// QJsonValue::toBool(), which would disable the intended air-gap and let the
-// install fetch from the network.
-bool parsePackedOnlyArg(const QJsonValue& value, bool* out, QString* error) {
-    if (value.isUndefined() || value.isNull()) {
-        *out = false;
-        return true;
-    }
-    if (value.isBool()) {
-        *out = value.toBool();
-        return true;
-    }
-    if (value.isString()) {
-        const QString text = value.toString().trimmed().toLower();
-        if (text == QLatin1String("true") || text == QLatin1String("false")) {
-            *out = (text == QLatin1String("true"));
-            return true;
-        }
-    }
-    if (error != nullptr) {
-        *error = QStringLiteral(
-            "install_bundle 'packed_only' must be a boolean (or the string \"true\"/\"false\")");
-    }
-    return false;
-}
-
-QJsonArray packageInfoToJson(const std::vector<ChocolateyManager::PackageInfo>& packages) {
-    QJsonArray array;
-    for (const auto& package : packages) {
-        QJsonObject item;
-        item[QStringLiteral("package_id")] = package.package_id;
-        item[QStringLiteral("version")] = package.version;
-        item[QStringLiteral("title")] = package.title;
-        item[QStringLiteral("description")] = package.description.left(kDefaultPreviewMaxChars);
-        item[QStringLiteral("approved")] = package.is_approved;
-        item[QStringLiteral("download_count")] = package.download_count;
-        array.append(item);
-    }
-    return array;
-}
-
-QJsonArray presetToJson(const PackageList& preset) {
-    QJsonArray packages;
-    for (const auto& entry : preset.entries) {
-        QJsonObject item;
-        item[QStringLiteral("package_id")] = entry.package_id;
-        item[QStringLiteral("version")] = entry.version;
-        item[QStringLiteral("notes")] = entry.notes;
-        item[QStringLiteral("pinned")] = entry.pinned;
-        packages.append(item);
-    }
-    return packages;
-}
-
-// Bound on how many files one artifact enumeration walks. The directory can be chosen
-// by the model, so an unbounded recursive walk (and the sort that follows it) could
-// exhaust memory inside a tool call; the walk stops at the cap and reports truncation
-// so the caller never presents a partial listing as a complete one.
-constexpr int kMaxEnumeratedArtifactFiles = 5000;
-
-QStringList filesUnderDirectory(const QString& dir_path, bool* truncated = nullptr) {
-    QStringList files;
-    if (truncated != nullptr) {
-        *truncated = false;
-    }
-    QDirIterator iter(dir_path, QDir::Files, QDirIterator::Subdirectories);
-    while (iter.hasNext()) {
-        if (files.size() >= kMaxEnumeratedArtifactFiles) {
-            if (truncated != nullptr) {
-                *truncated = true;
-            }
-            break;
-        }
-        files.append(QDir::toNativeSeparators(iter.next()));
-    }
-    files.sort(Qt::CaseInsensitive);
-    return files;
-}
-
-// True when @p path is @p root or lives under it (Windows path comparison is
-// case-insensitive; both sides are cleaned to '/' separators first).
-bool pathIsWithinRoot(const QString& path, const QString& root) {
-    if (root.trimmed().isEmpty()) {
-        return false;
-    }
-    const QString clean_root = QDir::cleanPath(root);
-    if (clean_root.isEmpty()) {
-        return false;
-    }
-    return path.compare(clean_root, Qt::CaseInsensitive) == 0 ||
-           path.startsWith(clean_root + QLatin1Char('/'), Qt::CaseInsensitive);
-}
-
-// Locations a download from an elevated process must never reach: the Windows and Program
-// Files trees, the app's own install directory, and the Start Menu trees -- the last because
-// they carry Startup, so a dropped installer there would run on the next logon. Built per
-// call because the environment is read live; an unset variable contributes nothing.
-QStringList offlineProtectedOutputRoots() {
-    const QString app_data = qEnvironmentVariable("APPDATA");
-    const QString program_data = qEnvironmentVariable("ProgramData");
-    QStringList roots{qEnvironmentVariable("SystemRoot"),
-                      qEnvironmentVariable("ProgramFiles"),
-                      qEnvironmentVariable("ProgramFiles(x86)"),
-                      QApplication::applicationDirPath()};
-    if (!app_data.isEmpty()) {
-        roots << app_data + QStringLiteral("/Microsoft/Windows/Start Menu");
-    }
-    if (!program_data.isEmpty()) {
-        roots << program_data + QStringLiteral("/Microsoft/Windows/Start Menu");
-    }
-    return roots;
-}
-
-// The first existing component of @p cleaned that is a link/junction, or an empty string when
-// the whole chain is real. Every ancestor is walked, not just the leaf: a junction anywhere
-// along the path redirects the write, so a root-only check would land the download elsewhere
-// while every root test above still passed.
-QString offlineOutputLinkComponent(const QString& cleaned) {
-    for (QString probe = cleaned; !probe.isEmpty();) {
-        const QFileInfo info(probe);
-        if (info.exists() && info.isSymLink()) {
-            return probe;
-        }
-        const qsizetype slash = probe.lastIndexOf(QLatin1Char('/'));
-        if (slash <= kDriveRootSlashIndex) {
-            break;
-        }
-        probe.truncate(slash);
-    }
-    return {};
-}
-
-// Fail-closed validation of a model-supplied offline-downloader output directory. The
-// model can name any path and this process runs elevated, so a downloaded installer
-// must never land in a system/startup location, and must never be written THROUGH a
-// junction or symlink that redirects it somewhere else. Relative paths are refused
-// outright rather than being resolved against whatever the current directory happens
-// to be.
-bool offlineOutputDirectoryIsAllowed(const QString& output_dir, QString* error) {
-    const QString cleaned = QDir::cleanPath(output_dir);
-    if (cleaned.isEmpty() || !QDir::isAbsolutePath(cleaned)) {
-        if (error != nullptr) {
-            *error = QStringLiteral("offline downloader 'output_dir' must be an absolute path: %1")
-                         .arg(output_dir);
-        }
-        return false;
-    }
-    const QStringList protected_roots = offlineProtectedOutputRoots();
-    for (const auto& root : protected_roots) {
-        if (pathIsWithinRoot(cleaned, root)) {
-            if (error != nullptr) {
-                *error = QStringLiteral(
-                             "offline downloader 'output_dir' is inside a protected system "
-                             "location and was refused: %1")
-                             .arg(output_dir);
-            }
-            return false;
-        }
-    }
-    const QString link_component = offlineOutputLinkComponent(cleaned);
-    if (!link_component.isEmpty()) {
-        if (error != nullptr) {
-            *error = QStringLiteral(
-                         "offline downloader 'output_dir' resolves through a "
-                         "link/junction and was refused: %1")
-                         .arg(link_component);
-        }
-        return false;
-    }
-    return true;
 }
 
 bool isImageMime(const QString& mime_type) {
@@ -1968,250 +1470,6 @@ QString dataUrlForBytes(const QString& mime_type, const QByteArray& bytes) {
         .arg(mime_type, QString::fromLatin1(bytes.toBase64()));
 }
 
-// Windows resolves a reserved device name in every directory and with any extension,
-// ':' opens an alternate data stream instead of a file, and a trailing dot or space is
-// silently stripped into a different name. A download target that is any of those is
-// refused outright rather than repaired into something that writes somewhere else.
-bool isUnsafeWindowsFileName(const QString& name) {
-    if (name.isEmpty() || name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' '))) {
-        return true;
-    }
-    for (const QChar character : name) {
-        if (character.unicode() < kUnsafeNameControlCharUpper ||
-            QStringLiteral("<>:\"/\\|?*").contains(character)) {
-            return true;
-        }
-    }
-    const QString stem = name.section(QLatin1Char('.'), 0, 0).trimmed().toUpper();
-    return QStringList{QStringLiteral("CON"),  QStringLiteral("PRN"),  QStringLiteral("AUX"),
-                       QStringLiteral("NUL"),  QStringLiteral("COM1"), QStringLiteral("COM2"),
-                       QStringLiteral("COM3"), QStringLiteral("COM4"), QStringLiteral("COM5"),
-                       QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
-                       QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
-                       QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
-                       QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
-                       QStringLiteral("LPT9")}
-        .contains(stem);
-}
-
-// Empty means "refuse this download": the caller surfaces it as a failed tool call.
-QString safeDownloadFileName(const QUrl& url, const QString& filename) {
-    // Reduce to a bare filename: a download must never create or escape into other
-    // directories, so strip any path components the model supplied (defense in depth;
-    // ConversationStore::artifactPath also confines the result to the downloads dir).
-    QString safe_name = QFileInfo(filename.trimmed()).fileName();
-    if (safe_name.isEmpty()) {
-        safe_name = QFileInfo(url.path()).fileName();
-    }
-    if (safe_name == QStringLiteral("..") || safe_name == QStringLiteral(".")) {
-        safe_name.clear();
-    }
-    if (safe_name.isEmpty()) {
-        safe_name = QStringLiteral("download_%1.bin")
-                        .arg(QDateTime::currentDateTimeUtc().toString(
-                            QStringLiteral("yyyyMMdd_HHmmsszzz")));
-    }
-    if (isUnsafeWindowsFileName(safe_name)) {
-        return {};
-    }
-    return safe_name;
-}
-
-// Reject a download target that points back at this machine or at a private/link-local
-// network: the model picks the URL, so an https GET must not become a probe of services
-// that are only reachable from this host. URL credentials are refused outright.
-bool isBlockedDownloadHost(const QUrl& url) {
-    if (!url.userInfo().isEmpty()) {
-        return true;
-    }
-    const QString host = url.host().trimmed();
-    if (host.isEmpty() || host.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0) {
-        return true;
-    }
-    QHostAddress address;
-    if (!address.setAddress(host)) {
-        // A name, not a literal: DNS is resolved inside the network stack, so this
-        // guard covers only what is decidable here.
-        return false;
-    }
-    return !address.isGlobal();
-}
-
-// Hard ceiling on a single AI-tool download so a server that streams a multi-gigabyte
-// (or unbounded chunked) body cannot buffer the whole response into RAM and OOM the app.
-constexpr qint64 kMaxDownloadBytes = 512LL * 1024 * 1024;  // 512 MiB
-// Flow-control ceiling for one readyRead delivery, so the running-total abort can never
-// be overshot by more than this much before the guard fires.
-constexpr qint64 kDownloadReadBufferBytes = 1LL * 1024 * 1024;  // 1 MiB
-constexpr int kDownloadCancelPollMs = 200;
-
-struct DownloadState {
-    QByteArray payload;
-    QString error;
-    bool ok{false};
-    bool timed_out{false};
-};
-
-// Plumbing shared between downloadUrlBytes and its worker: where to store the
-// outcome and how to signal the caller that the network thread is finished.
-struct DownloadWorkerContext {
-    DownloadState* state{nullptr};
-    QSemaphore* done{nullptr};
-    QThread* network_thread{nullptr};
-};
-
-using DownloadFinish = std::function<void(bool timed_out, const QString& cap_error)>;
-
-void applyDownloadOutcome(DownloadState* state,
-                          QNetworkReply* reply,
-                          bool timed_out,
-                          const QString& cap_error) {
-    state->timed_out = timed_out;
-    if (timed_out) {
-        state->error = QStringLiteral("Download timed out");
-    } else if (!cap_error.isEmpty()) {
-        state->error = cap_error;
-    } else if (reply->error() != QNetworkReply::NoError) {
-        state->error = QStringLiteral("Download failed: %1").arg(reply->errorString());
-    } else {
-        state->payload.append(reply->readAll());
-        if (state->payload.size() > kMaxDownloadBytes) {
-            // The tail read can carry the body past the ceiling the readyRead guard
-            // enforces; drop it instead of handing the caller an over-cap buffer.
-            state->payload.clear();
-            state->error = QStringLiteral("Download exceeded %1 byte limit").arg(kMaxDownloadBytes);
-            return;
-        }
-        state->ok = true;
-    }
-}
-
-// Wire the two size-guard signals: a Content-Length early reject and a running-total abort,
-// so neither an advertised-too-large body nor a lying/omitted length can OOM the app.
-void connectDownloadCaps(QNetworkReply* reply,
-                         QObject* worker,
-                         DownloadState* state,
-                         const DownloadFinish& finish) {
-    QObject::connect(reply, &QNetworkReply::metaDataChanged, worker, [reply, finish]() {
-        const QVariant length = reply->header(QNetworkRequest::ContentLengthHeader);
-        if (length.isValid() && length.toLongLong() > kMaxDownloadBytes) {
-            reply->abort();
-            finish(false,
-                   QStringLiteral("Download size %1 exceeds %2 byte limit")
-                       .arg(length.toLongLong())
-                       .arg(kMaxDownloadBytes));
-        }
-    });
-    QObject::connect(reply, &QNetworkReply::readyRead, worker, [reply, state, finish]() {
-        state->payload.append(reply->readAll());
-        if (state->payload.size() > kMaxDownloadBytes) {
-            reply->abort();
-            finish(false, QStringLiteral("Download exceeded %1 byte limit").arg(kMaxDownloadBytes));
-        }
-    });
-}
-
-// Abort the reply promptly when the caller signals cancellation. Polled locally
-// on the worker thread (the predicate is a lock-free atomic read), so it works
-// during app shutdown when the GUI event loop is no longer running.
-void connectDownloadCancelPolling(QObject* worker,
-                                  QNetworkReply* reply,
-                                  const DownloadFinish& finish,
-                                  const std::function<bool()>& cancel_requested) {
-    if (!cancel_requested) {
-        return;
-    }
-    auto* poll = new QTimer(worker);
-    poll->setInterval(kDownloadCancelPollMs);
-    QObject::connect(poll, &QTimer::timeout, worker, [reply, finish, cancel_requested]() {
-        if (cancel_requested()) {
-            reply->abort();
-            finish(false, QStringLiteral("Download cancelled"));
-        }
-    });
-    poll->start();
-}
-
-void startDownloadOnWorker(QObject* worker,
-                           const QUrl& url,
-                           const DownloadWorkerContext& ctx,
-                           const std::function<bool()>& cancel_requested) {
-    auto* nam = new QNetworkAccessManager(worker);
-    nam->setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
-    QNetworkRequest request(url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
-    auto* reply = nam->get(request);
-    // Without a read buffer the reply keeps everything the server sends between
-    // deliveries, so one readyRead could blow past the size cap before it is checked.
-    reply->setReadBufferSize(kDownloadReadBufferBytes);
-    auto* timeout_timer = new QTimer(worker);
-    timeout_timer->setSingleShot(true);
-    const auto completed = std::make_shared<std::atomic_bool>(false);
-    const DownloadFinish finish = [ctx, reply, timeout_timer, completed](bool timed_out,
-                                                                         const QString& cap_error) {
-        bool expected = false;
-        if (!completed->compare_exchange_strong(expected, true)) {
-            return;
-        }
-        if (timeout_timer->isActive()) {
-            timeout_timer->stop();
-        }
-        applyDownloadOutcome(ctx.state, reply, timed_out, cap_error);
-        reply->deleteLater();
-        ctx.done->release();
-        ctx.network_thread->quit();
-    };
-    connectDownloadCaps(reply, worker, ctx.state, finish);
-    connectDownloadCancelPolling(worker, reply, finish, cancel_requested);
-    QObject::connect(reply, &QNetworkReply::finished, worker, [finish]() {
-        finish(false, QString());
-    });
-    QObject::connect(timeout_timer, &QTimer::timeout, worker, [reply, finish]() {
-        reply->abort();
-        finish(true, QString());
-    });
-    constexpr int kDownloadTimeoutMs = 5 * 60 * 1000;
-    timeout_timer->start(kDownloadTimeoutMs);
-}
-
-bool downloadUrlBytes(const QUrl& url,
-                      QByteArray* bytes,
-                      QString* error_message,
-                      const std::function<bool()>& cancel_requested = {}) {
-    DownloadState state;
-    QSemaphore done;
-    QThread network_thread;
-    QObject* worker = new QObject;
-    worker->moveToThread(&network_thread);
-    QObject::connect(&network_thread, &QThread::finished, worker, &QObject::deleteLater);
-    QObject::connect(&network_thread, &QThread::started, worker, [&, worker]() {
-        const DownloadWorkerContext ctx{.state = &state,
-                                        .done = &done,
-                                        .network_thread = &network_thread};
-        startDownloadOnWorker(worker, url, ctx, cancel_requested);
-    });
-    network_thread.start();
-    done.acquire();
-    network_thread.quit();
-    // SAK-ALLOW-BLOCKING: `network_thread` is a stack local destroyed on return, and
-    // ~QThread on a live thread aborts the process. The download worker has already
-    // released `done`, and quit() precedes this, so nothing is left to run.
-    network_thread.wait();
-
-    if (!state.ok) {
-        if (error_message != nullptr) {
-            *error_message = state.error.isEmpty() ? QStringLiteral("Download failed")
-                                                   : state.error;
-        }
-        return false;
-    }
-    if (bytes != nullptr) {
-        *bytes = state.payload;
-    }
-    return true;
-}
-
 // Hard ceiling on the retained stdout/stderr of one command tool call. The buffers are
 // fed by attacker-influenced process output with no natural end, so past the cap the
 // tail is dropped with an explicit marker instead of growing without bound.
@@ -2229,887 +1487,6 @@ void appendCappedCommandOutput(QString* buffer, const QString& chunk) {
     }
 }
 
-enum class PanelReportFormat {
-    Html,
-    Markdown,
-    PlainText,
-};
-
-struct PanelReportArtifact {
-    QString label;
-    QString target;
-    QString type;
-};
-
-struct PanelReportFinding {
-    QString severity;
-    QString title;
-    QString detail;
-};
-
-struct PanelReportData {
-    ai::AiSessionInfo session;
-    QVector<PanelReportArtifact> artifacts;
-    QVector<PanelReportArtifact> sources;
-    QVector<ai::AiActivityEvent> activities;
-    QVector<ai::AiHumanGate> gates;
-    QVector<ai::AiPhaseExecution> phases;
-    QStringList transcript;
-    QStringList summaries;
-    QStringList actions;
-    QStringList next_steps;
-    QStringList evidence_notes;
-    QStringList evidence_snapshot;
-    QStringList risks;
-    QVector<PanelReportFinding> findings;
-    QString memory_warning;
-    QString activity_warning;
-    QString gate_warning;
-    int tool_calls{0};
-    ai::TokenUsage tokens;
-};
-
-struct PanelReportInputs {
-    const ai::ConversationStore* conversation{nullptr};
-    const ai::TraceStore* trace{nullptr};
-    const ai::AiHumanGateStore* gates{nullptr};
-    const ai::TokenUsageTracker* tokens{nullptr};
-    QVector<ai::AiPhaseExecution> phases;
-    QVector<ai::OpenAIUrlCitation> citations;
-    int tool_calls{0};
-};
-
-PanelReportFormat panelReportFormat(bool markdown, bool plain_text) {
-    if (markdown) {
-        return PanelReportFormat::Markdown;
-    }
-    if (plain_text) {
-        return PanelReportFormat::PlainText;
-    }
-    return PanelReportFormat::Html;
-}
-
-QString reportSuffix(PanelReportFormat format) {
-    switch (format) {
-    case PanelReportFormat::Markdown:
-        return QStringLiteral("md");
-    case PanelReportFormat::PlainText:
-        return QStringLiteral("txt");
-    case PanelReportFormat::Html:
-    default:
-        return QStringLiteral("html");
-    }
-}
-
-QString cleanReportText(const QString& value, int max_chars = kDefaultCleanReportMaxChars) {
-    QString text = ai::CredentialStore::redactSecrets(value).simplified();
-    if (max_chars > 0 && text.size() > max_chars) {
-        text = text.left(max_chars - 3) + QStringLiteral("...");
-    }
-    return text;
-}
-
-QString normalizedReportKey(QString value) {
-    value = cleanReportText(value, 0).toLower();
-    value.remove(QRegularExpression(QStringLiteral(
-        R"(\b(low|medium|high|critical|info|informational|unknown|review|risk|issue)\s*:)")));
-    value.replace(QRegularExpression(QStringLiteral(R"([^a-z0-9]+)")), QStringLiteral(" "));
-    return value.simplified().left(kReportNormalizedKeyMaxChars);
-}
-
-void appendUniqueReportLine(QStringList* lines, const QString& value, int max_items) {
-    if (lines == nullptr) {
-        return;
-    }
-    const QString text = cleanReportText(value);
-    if (text.isEmpty() || lines->contains(text) || lines->size() >= max_items) {
-        return;
-    }
-    lines->append(text);
-}
-
-bool reportLineLooksOperationalNoise(const QString& value) {
-    const QString text = value.trimmed().toLower();
-    return text.contains(QStringLiteral("subagent exceeded advisory token budget")) ||
-           text.contains(QStringLiteral("did not run local commands")) ||
-           text.contains(QStringLiteral("reviewed the available workflow context only")) ||
-           text.contains(QStringLiteral("checked whether each stated diagnostic conclusion"));
-}
-
-void appendReportFinding(QVector<PanelReportFinding>* findings,
-                         const QString& severity,
-                         const QString& title,
-                         const QString& detail) {
-    if (findings == nullptr) {
-        return;
-    }
-    const QString clean_title = cleanReportText(title, 260);
-    if (clean_title.isEmpty() || reportLineLooksOperationalNoise(clean_title)) {
-        return;
-    }
-    const QString key = normalizedReportKey(clean_title);
-    for (const auto& existing : *findings) {
-        if (normalizedReportKey(existing.title) == key) {
-            return;
-        }
-    }
-    findings->append({.severity = cleanReportText(severity, kReportFindingSeverityMaxChars),
-                      .title = clean_title,
-                      .detail = cleanReportText(detail, kReportFindingDetailMaxChars)});
-}
-
-void appendReportRisk(PanelReportData* data, const QString& risk) {
-    if ((data == nullptr) || reportLineLooksOperationalNoise(risk)) {
-        return;
-    }
-    appendUniqueReportLine(&data->risks, risk, kReportRiskLineLimit);
-}
-
-QVector<PanelReportArtifact> collectReportArtifacts(const QString& artifact_root_path,
-                                                    const QString& report_path) {
-    QVector<PanelReportArtifact> artifacts;
-    if (artifact_root_path.isEmpty()) {
-        return artifacts;
-    }
-    const QDir artifact_root(artifact_root_path);
-    QDirIterator iter(artifact_root.absolutePath(), QDir::Files, QDirIterator::Subdirectories);
-    while (iter.hasNext()) {
-        const QString path = iter.next();
-        const QString normalized = QFileInfo(path).absoluteFilePath();
-        QString normalized_slash = normalized;
-        normalized_slash.replace(QLatin1Char('\\'), QLatin1Char('/'));
-        if (normalized == QFileInfo(report_path).absoluteFilePath() ||
-            normalized_slash.contains(QStringLiteral("/reports/"))) {
-            continue;
-        }
-        const QString folder = artifact_root.relativeFilePath(path).section(QLatin1Char('/'), 0, 0);
-        artifacts.append(
-            {.label = QStringLiteral("[%1] %2").arg(folder, QFileInfo(path).fileName()),
-             .target = path,
-             .type = QStringLiteral("file")});
-    }
-    return artifacts;
-}
-
-QVector<PanelReportArtifact> collectReportSources(const QVector<ai::OpenAIUrlCitation>& citations) {
-    QVector<PanelReportArtifact> sources;
-    QSet<QString> seen;
-    for (const auto& citation : citations) {
-        if (citation.url.trimmed().isEmpty() || seen.contains(citation.url)) {
-            continue;
-        }
-        seen.insert(citation.url);
-        const QString label = citation.title.isEmpty()
-                                  ? citation.url
-                                  : QStringLiteral("%1 - %2").arg(citation.title, citation.url);
-        sources.append({.label = label, .target = citation.url, .type = QStringLiteral("url")});
-    }
-    return sources;
-}
-
-QStringList cleanTranscriptLines(const QStringList& raw_lines) {
-    QStringList transcript;
-    for (const auto& line : raw_lines) {
-        const QString text = cleanReportText(line, 2400);
-        if (!text.isEmpty()) {
-            transcript << text;
-        }
-    }
-    return transcript;
-}
-
-void appendStructuredFinding(const QJsonObject& finding, PanelReportData* data) {
-    if ((data == nullptr) || finding.isEmpty()) {
-        return;
-    }
-    QString severity = finding.value(QStringLiteral("severity")).toString().trimmed();
-    QString title = finding.value(QStringLiteral("title")).toString().trimmed();
-    const QString recommendation =
-        finding.value(QStringLiteral("recommendation")).toString().trimmed();
-    const QStringList evidence_refs =
-        jsonStringList(finding.value(QStringLiteral("evidence_refs")));
-
-    if (severity.isEmpty()) {
-        severity = QStringLiteral("Review");
-    }
-    if (title.isEmpty()) {
-        title = recommendation;
-    }
-
-    QStringList detail_parts;
-    if (!recommendation.isEmpty() && recommendation.compare(title, Qt::CaseInsensitive) != 0) {
-        detail_parts << QStringLiteral("Recommendation: %1").arg(recommendation);
-    }
-    if (!evidence_refs.isEmpty()) {
-        detail_parts
-            << QStringLiteral("Evidence: %1").arg(evidence_refs.join(QStringLiteral(", ")));
-    }
-    appendReportFinding(&data->findings, severity, title, detail_parts.join(QStringLiteral(" ")));
-}
-
-void appendSubagentReportData(const QJsonObject& result, PanelReportData* data) {
-    if ((data == nullptr) || result.isEmpty()) {
-        return;
-    }
-    appendUniqueReportLine(&data->summaries,
-                           result.value(QStringLiteral("summary")).toString(),
-                           kReportHtmlSummaryItemLimit);
-    const auto findings = result.value(QStringLiteral("findings")).toArray();
-    for (const auto& entry : findings) {
-        if (entry.isObject()) {
-            appendStructuredFinding(entry.toObject(), data);
-        }
-    }
-    for (const auto& action : jsonStringList(result.value(QStringLiteral("actions_taken")))) {
-        if (!reportLineLooksOperationalNoise(action)) {
-            appendUniqueReportLine(&data->actions, action, kReportActionLineLimit);
-        }
-    }
-    for (const auto& step :
-         jsonStringList(result.value(QStringLiteral("recommended_next_steps")))) {
-        appendUniqueReportLine(&data->next_steps, step, kReportRiskLineLimit);
-    }
-    for (const auto& risk : jsonStringList(result.value(QStringLiteral("risks")))) {
-        appendReportRisk(data, risk);
-    }
-}
-
-bool isUsefulEvidenceLine(const QString& line) {
-    const QString text = line.trimmed();
-    if (text.isEmpty() || text.startsWith(QStringLiteral("=="))) {
-        return false;
-    }
-    static const QStringList kLabels{
-        QStringLiteral("OsName"),
-        QStringLiteral("OsBuildNumber"),
-        QStringLiteral("WindowsVersion"),
-        QStringLiteral("CsManufacturer"),
-        QStringLiteral("CsModel"),
-        QStringLiteral("CsTotalPhysicalMemory"),
-        QStringLiteral("LastBootUpTime"),
-        QStringLiteral("LocalDateTime"),
-        QStringLiteral("DriveLetter"),
-        QStringLiteral("FileSystemLabel"),
-        QStringLiteral("HealthStatus"),
-        QStringLiteral("OperationalStatus"),
-        QStringLiteral("SizeRemaining"),
-        QStringLiteral("FriendlyName"),
-        QStringLiteral("Model"),
-        QStringLiteral("Status"),
-        QStringLiteral("InterfaceType"),
-        QStringLiteral("AMServiceEnabled"),
-        QStringLiteral("AntivirusEnabled"),
-        QStringLiteral("RealTimeProtectionEnabled"),
-        QStringLiteral("AntivirusSignatureLastUpdated"),
-    };
-    for (const auto& label : kLabels) {
-        if (text.startsWith(label + QStringLiteral(" "))) {
-            return true;
-        }
-    }
-    return text.startsWith(QStringLiteral("[warning]")) ||
-           text.contains(QStringLiteral("Microsoft-Windows-TPM-WMI")) ||
-           text.contains(QStringLiteral("Service Control Manager")) ||
-           text.contains(QStringLiteral("WindowsUpdateClient")) ||
-           text.contains(QStringLiteral("DistributedCOM"));
-}
-
-void appendToolEvidenceSnapshot(const QJsonObject& tool_result, PanelReportData* data) {
-    if ((data == nullptr) || tool_result.isEmpty()) {
-        return;
-    }
-    const QString stdout_text = tool_result.value(QStringLiteral("stdout")).toString();
-    const auto lines = stdout_text.split(QRegularExpression(QStringLiteral(R"(\r?\n)")));
-    for (const auto& line : lines) {
-        if (data->evidence_snapshot.size() >= kReportEvidenceSnapshotLineLimit) {
-            break;
-        }
-        if (isUsefulEvidenceLine(line)) {
-            appendUniqueReportLine(&data->evidence_snapshot,
-                                   line,
-                                   kReportEvidenceSnapshotLineLimit);
-        }
-    }
-    const QString stderr_text = tool_result.value(QStringLiteral("stderr")).toString().trimmed();
-    if (!stderr_text.isEmpty()) {
-        appendUniqueReportLine(&data->evidence_notes,
-                               QStringLiteral("Command stderr: %1").arg(stderr_text),
-                               kReportHtmlEvidenceItemLimit);
-    }
-}
-
-void appendPhaseReportData(const ai::AiPhaseExecution& phase, PanelReportData* data) {
-    if (data == nullptr) {
-        return;
-    }
-    if (!phase.error_message.trimmed().isEmpty()) {
-        appendReportFinding(
-            &data->findings, QStringLiteral("Issue"), phase.phase_id, phase.error_message);
-    }
-    if (!phase.skip_reason.trimmed().isEmpty()) {
-        appendUniqueReportLine(&data->evidence_notes,
-                               phase.skip_reason,
-                               kReportHtmlEvidenceItemLimit);
-    }
-    appendSubagentReportData(phase.metadata.value(QStringLiteral("result")).toObject(), data);
-    appendSubagentReportData(phase.metadata.value(QStringLiteral("subagent_result")).toObject(),
-                             data);
-    appendToolEvidenceSnapshot(phase.tool_result, data);
-}
-
-void appendActivityReportData(const ai::AiActivityEvent& activity, PanelReportData* data) {
-    if (data == nullptr) {
-        return;
-    }
-    if (!activity.error.trimmed().isEmpty()) {
-        appendReportFinding(
-            &data->findings, QStringLiteral("Issue"), activity.kind, activity.error);
-    }
-    if (!activity.question_for_human.trimmed().isEmpty()) {
-        appendUniqueReportLine(&data->evidence_notes,
-                               activity.question_for_human,
-                               kReportHtmlEvidenceItemLimit);
-    }
-    const QJsonObject tool_result =
-        activity.metadata.value(QStringLiteral("tool_result")).toObject();
-    if (tool_result.value(QStringLiteral("success")).toBool(true)) {
-        return;
-    }
-    const QString detail = tool_result.value(QStringLiteral("error_message")).toString();
-    appendReportFinding(&data->findings,
-                        QStringLiteral("Issue"),
-                        activity.phase_id.isEmpty() ? activity.kind : activity.phase_id,
-                        detail);
-}
-
-QString overallReportStatus(const PanelReportData& data) {
-    for (const auto& finding : data.findings) {
-        if (finding.severity.compare(QStringLiteral("Issue"), Qt::CaseInsensitive) == 0 ||
-            finding.severity.compare(QStringLiteral("Risk"), Qt::CaseInsensitive) == 0 ||
-            finding.severity.compare(QStringLiteral("High"), Qt::CaseInsensitive) == 0 ||
-            finding.severity.compare(QStringLiteral("Critical"), Qt::CaseInsensitive) == 0 ||
-            finding.severity.compare(QStringLiteral("Medium"), Qt::CaseInsensitive) == 0) {
-            return QStringLiteral("Attention recommended");
-        }
-    }
-    if (!data.risks.isEmpty()) {
-        return QStringLiteral("Evidence incomplete");
-    }
-    return data.activities.isEmpty() && data.phases.isEmpty()
-               ? QStringLiteral("No completed work recorded")
-               : QStringLiteral("No blocking issues recorded");
-}
-
-void appendListSection(QStringList* lines,
-                       const QString& heading,
-                       const QStringList& items,
-                       const QString& empty_text) {
-    lines->append(QStringLiteral("## %1").arg(heading));
-    lines->append(QString());
-    if (items.isEmpty()) {
-        lines->append(QStringLiteral("- %1").arg(empty_text));
-    } else {
-        for (const auto& item : items) {
-            lines->append(
-                QStringLiteral("- %1").arg(cleanReportText(item, kDefaultCleanReportMaxChars)));
-        }
-    }
-    lines->append(QString());
-}
-
-void appendFindingSection(QStringList* lines, const QVector<PanelReportFinding>& findings) {
-    lines->append(QStringLiteral("## Key Findings"));
-    lines->append(QString());
-    if (findings.isEmpty()) {
-        lines->append(QStringLiteral("- No issues were identified in the recorded evidence."));
-    } else {
-        int emitted = 0;
-        for (const auto& finding : findings) {
-            if (emitted >= kReportHtmlFindingLimit) {
-                lines->append(QStringLiteral(
-                    "- Additional lower-priority findings are retained in the session trace."));
-                break;
-            }
-            lines->append(
-                QStringLiteral("- **%1:** %2")
-                    .arg(finding.severity.isEmpty() ? QStringLiteral("Review") : finding.severity,
-                         finding.title));
-            if (!finding.detail.isEmpty()) {
-                lines->append(QStringLiteral("  - %1").arg(finding.detail));
-            }
-            ++emitted;
-        }
-    }
-    lines->append(QString());
-}
-
-void appendArtifactSection(QStringList* lines,
-                           const QString& heading,
-                           const QVector<PanelReportArtifact>& artifacts) {
-    lines->append(QStringLiteral("## %1").arg(heading));
-    lines->append(QString());
-    if (artifacts.isEmpty()) {
-        lines->append(QStringLiteral("- None recorded."));
-    } else {
-        for (const auto& artifact : artifacts) {
-            const QString target = artifact.type == QLatin1String("url")
-                                       ? ai::CredentialStore::redactSecrets(artifact.target)
-                                       : QUrl::fromLocalFile(artifact.target).toString();
-            lines->append(
-                QStringLiteral("- [%1](%2)")
-                    .arg(cleanReportText(artifact.label, kReportArtifactMarkdownLabelMaxChars),
-                         target));
-        }
-    }
-    lines->append(QString());
-}
-
-void appendActivitySection(QStringList* lines, const QVector<ai::AiActivityEvent>& activities) {
-    lines->append(QStringLiteral("## Workflow Timeline"));
-    lines->append(QString());
-    if (activities.isEmpty()) {
-        lines->append(QStringLiteral("- No activity events were recorded."));
-    } else {
-        const int start = std::max(0, static_cast<int>(activities.size()) - 18);
-        for (int i = start; i < activities.size(); ++i) {
-            const auto& activity = activities.at(i);
-            const QString when = activity.timestamp_utc.isValid()
-                                     ? activity.timestamp_utc.toString(Qt::ISODateWithMs)
-                                     : QStringLiteral("unknown-time");
-            lines->append(QStringLiteral("- %1 `%2` %3: %4")
-                              .arg(when,
-                                   activity.state,
-                                   activity.kind,
-                                   cleanReportText(activity.summary, kDefaultCleanReportMaxChars)));
-        }
-    }
-    lines->append(QString());
-}
-
-QString reportGeneratedAtUtc() {
-    return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-}
-
-QString phaseStatusLabel(const ai::AiPhaseExecution& phase) {
-    if (phase.skipped) {
-        return QStringLiteral("Skipped");
-    }
-    return phase.success ? QStringLiteral("Completed") : QStringLiteral("Needs attention");
-}
-
-QString phaseSummary(const ai::AiPhaseExecution& phase) {
-    const QJsonObject result = phase.metadata.value(QStringLiteral("result")).toObject();
-    QString summary = result.value(QStringLiteral("summary")).toString().trimmed();
-    if (summary.isEmpty()) {
-        summary = phase.metadata.value(QStringLiteral("summary")).toString().trimmed();
-    }
-    if (summary.isEmpty() && !phase.error_message.trimmed().isEmpty()) {
-        summary = phase.error_message.trimmed();
-    }
-    if (summary.isEmpty() && !phase.skip_reason.trimmed().isEmpty()) {
-        summary = phase.skip_reason.trimmed();
-    }
-    return cleanReportText(summary.isEmpty() ? phase.phase_id : summary, kReportSummaryMaxChars);
-}
-
-QString durationText(qint64 duration_ms) {
-    if (duration_ms <= 0) {
-        return QStringLiteral("<1 sec");
-    }
-    if (duration_ms < kReadableDurationMillisecondsPerSecond) {
-        return QStringLiteral("%1 ms").arg(duration_ms);
-    }
-    return QStringLiteral("%1 sec").arg(QString::number(
-        static_cast<double>(duration_ms) / kReadableDurationMillisecondsPerSecondF, 'f', 1));
-}
-
-// Any chat can be exported, about anything, so the report is named for what it holds.
-constexpr auto kAiReportTitle = "AI Session Report";
-
-void appendReportMetadataMarkdown(QStringList* lines,
-                                  const PanelReportData& data,
-                                  const QString& report_path) {
-    const QString session_url = QUrl::fromLocalFile(data.session.path).toString();
-    const QString report_dir = QFileInfo(report_path).absolutePath();
-    *lines << QStringLiteral("# %1").arg(QLatin1String(kAiReportTitle)) << QString();
-    *lines << QStringLiteral("- Status: **%1**").arg(overallReportStatus(data));
-    *lines << QStringLiteral("- Generated: %1 UTC").arg(reportGeneratedAtUtc());
-    *lines << QStringLiteral("- Session: `%1`").arg(data.session.id);
-    *lines << QStringLiteral("- Chat name: %1")
-                  .arg(cleanReportText(data.session.title, kReportChatNameMaxChars));
-    *lines << QStringLiteral("- Report directory: [%1](%2)")
-                  .arg(cleanReportText(QDir::toNativeSeparators(report_dir), kReportPathMaxChars),
-                       QUrl::fromLocalFile(report_dir).toString());
-    *lines << QStringLiteral("- Session directory: [%1](%2)")
-                  .arg(cleanReportText(QDir::toNativeSeparators(data.session.path),
-                                       kReportPathMaxChars),
-                       session_url);
-    *lines << QStringLiteral("- Tool calls: %1").arg(data.tool_calls);
-    *lines << QStringLiteral("- Total tokens: %1").arg(data.tokens.total_tokens);
-    *lines << QString();
-}
-
-void appendReportBodyMarkdown(QStringList* lines, const PanelReportData& data) {
-    appendListSection(lines,
-                      QStringLiteral("Executive Summary"),
-                      data.summaries,
-                      QStringLiteral(
-                          "The workflow completed, but no narrative summary was recorded."));
-    appendFindingSection(lines, data.findings);
-    appendListSection(lines,
-                      QStringLiteral("Evidence Snapshot"),
-                      data.evidence_snapshot,
-                      QStringLiteral("No structured evidence snapshot was available."));
-    appendListSection(lines,
-                      QStringLiteral("Recommended Next Steps"),
-                      data.next_steps,
-                      data.findings.isEmpty()
-                          ? QStringLiteral("Continue normal monitoring.")
-                          : QStringLiteral(
-                                "Review the findings and rerun incomplete checks as needed."));
-    appendListSection(lines,
-                      QStringLiteral("Evidence Limits and Risks"),
-                      data.risks,
-                      QStringLiteral("No evidence limitations were recorded."));
-    appendListSection(lines,
-                      QStringLiteral("Work Performed"),
-                      data.actions,
-                      QStringLiteral("No change actions were recorded."));
-    appendListSection(lines,
-                      QStringLiteral("Evidence Notes"),
-                      data.evidence_notes,
-                      QStringLiteral("No extra evidence notes were recorded."));
-    appendActivitySection(lines, data.activities);
-    appendArtifactSection(lines, QStringLiteral("Evidence Artifacts"), data.artifacts);
-    appendArtifactSection(lines, QStringLiteral("Sources"), data.sources);
-}
-
-void appendReportTranscriptMarkdown(QStringList* lines, const PanelReportData& data) {
-    *lines << QStringLiteral("## Appendix: Raw Transcript Excerpts") << QString();
-    if (data.transcript.isEmpty()) {
-        *lines << QStringLiteral("- No transcript entries were recorded.");
-    } else {
-        *lines << QStringLiteral(
-            "These excerpts are for audit/debugging. The sections above are the technician "
-            "report.");
-        *lines << QString();
-        for (const auto& entry : data.transcript.mid(0, kReportTranscriptExcerptLimit)) {
-            *lines << QStringLiteral("- %1").arg(
-                cleanReportText(entry, kReportTranscriptExcerptMaxChars));
-        }
-    }
-    *lines << QString();
-    if (!data.activity_warning.isEmpty()) {
-        *lines << QStringLiteral("- Activity warning: %1")
-                      .arg(cleanReportText(data.activity_warning, kReportWarningMaxChars));
-    }
-    if (!data.gate_warning.isEmpty()) {
-        *lines << QStringLiteral("- Human-gate warning: %1")
-                      .arg(cleanReportText(data.gate_warning, kReportWarningMaxChars));
-    }
-    if (!data.memory_warning.isEmpty()) {
-        *lines << QStringLiteral("- Memory warning: %1")
-                      .arg(cleanReportText(data.memory_warning, kReportWarningMaxChars));
-    }
-}
-
-QString renderReportMarkdown(const PanelReportData& data, const QString& report_path) {
-    QStringList lines;
-    appendReportMetadataMarkdown(&lines, data, report_path);
-    appendReportBodyMarkdown(&lines, data);
-    appendReportTranscriptMarkdown(&lines, data);
-    return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
-}
-
-QString markdownReportToPlainText(const QString& markdown) {
-    QStringList plain_lines;
-    for (QString line : markdown.split(QLatin1Char('\n'))) {
-        line.replace(QRegularExpression(QStringLiteral(R"(^#{1,6}\s*)")), QString());
-        line.replace(QRegularExpression(QStringLiteral(R"(\[([^\]]+)\]\(([^)]+)\))")),
-                     QStringLiteral("\\1 (\\2)"));
-        line.replace(QStringLiteral("**"), QString());
-        line.replace(QLatin1Char('`'), QString());
-        plain_lines << line;
-    }
-    return plain_lines.join(QLatin1Char('\n'));
-}
-
-QString htmlText(const QString& value, int max_chars = 0) {
-    return cleanReportText(value, max_chars).toHtmlEscaped();
-}
-
-QString htmlList(const QStringList& items,
-                 const QString& empty_text,
-                 int max_items = kReportDefaultHtmlListItemLimit) {
-    QStringList lines;
-    if (items.isEmpty()) {
-        return QStringLiteral("<p class=\"empty\">%1</p>").arg(htmlText(empty_text));
-    }
-    const int limit = std::min(max_items, static_cast<int>(items.size()));
-    lines << QStringLiteral("<ul>");
-    for (int i = 0; i < limit; ++i) {
-        lines << QStringLiteral("<li>%1</li>")
-                     .arg(htmlText(items.at(i), kReportTranscriptExcerptMaxChars));
-    }
-    if (items.size() > limit) {
-        lines << QStringLiteral("<li>%1 retained in the session trace.</li>")
-                     .arg(countOf(items.size() - limit,
-                                  QStringLiteral("more item"),
-                                  QStringLiteral("more items")));
-    }
-    lines << QStringLiteral("</ul>");
-    return lines.join(QString());
-}
-
-QString htmlSeverityClass(const QString& severity) {
-    const QString value = severity.trimmed().toLower();
-    if (value.contains(QStringLiteral("critical")) || value.contains(QStringLiteral("high")) ||
-        value.contains(QStringLiteral("issue"))) {
-        return QStringLiteral("sev-high");
-    }
-    if (value.contains(QStringLiteral("medium")) || value.contains(QStringLiteral("risk"))) {
-        return QStringLiteral("sev-med");
-    }
-    if (value.contains(QStringLiteral("low")) || value.contains(QStringLiteral("info"))) {
-        return QStringLiteral("sev-low");
-    }
-    return QStringLiteral("sev-review");
-}
-
-QString htmlFindingCards(const QVector<PanelReportFinding>& findings) {
-    if (findings.isEmpty()) {
-        return QStringLiteral(
-            "<p class=\"empty\">No issues were identified in the recorded evidence.</p>");
-    }
-    QStringList cards;
-    cards << QStringLiteral("<div class=\"finding-grid\">");
-    const int limit = std::min(kReportHtmlFindingLimit, static_cast<int>(findings.size()));
-    for (int i = 0; i < limit; ++i) {
-        const auto& finding = findings.at(i);
-        const QString severity = finding.severity.isEmpty() ? QStringLiteral("Review")
-                                                            : finding.severity;
-        cards << QStringLiteral(
-                     "<article class=\"finding %1\"><div class=\"severity\">%2</div>"
-                     "<h3>%3</h3>")
-                     .arg(htmlSeverityClass(severity),
-                          htmlText(severity, kReportHtmlSeverityMaxChars),
-                          htmlText(finding.title, kReportHtmlFindingTitleMaxChars));
-        if (!finding.detail.isEmpty()) {
-            cards << QStringLiteral("<p>%1</p>")
-                         .arg(htmlText(finding.detail, kReportHtmlFindingDetailMaxChars));
-        }
-        cards << QStringLiteral("</article>");
-    }
-    if (findings.size() > limit) {
-        cards << QStringLiteral("<p class=\"note\">The session trace retains %1.</p>")
-                     .arg(countOf(findings.size() - limit,
-                                  QStringLiteral("additional lower-priority finding"),
-                                  QStringLiteral("additional lower-priority findings")));
-    }
-    cards << QStringLiteral("</div>");
-    return cards.join(QString());
-}
-
-QString htmlArtifactList(const QVector<PanelReportArtifact>& artifacts) {
-    if (artifacts.isEmpty()) {
-        return QStringLiteral("<p class=\"empty\">None recorded.</p>");
-    }
-    QStringList lines;
-    lines << QStringLiteral("<ul>");
-    for (const auto& artifact : artifacts) {
-        const QString target = artifact.type == QLatin1String("url")
-                                   ? ai::CredentialStore::redactSecrets(artifact.target)
-                                   : QUrl::fromLocalFile(artifact.target).toString();
-        lines << QStringLiteral("<li><a href=\"%1\">%2</a></li>")
-                     .arg(target.toHtmlEscaped(),
-                          htmlText(artifact.label, kReportHtmlArtifactLabelMaxChars));
-    }
-    lines << QStringLiteral("</ul>");
-    return lines.join(QString());
-}
-
-QString htmlWorkflowTimeline(const QVector<ai::AiPhaseExecution>& phases,
-                             const QVector<ai::AiActivityEvent>& activities) {
-    QStringList rows;
-    if (!phases.isEmpty()) {
-        rows << QStringLiteral(
-            "<table><thead><tr><th>Phase</th><th>Status</th><th>Duration</th><th>Summary</th></"
-            "tr></thead><tbody>");
-        for (const auto& phase : phases) {
-            rows << QStringLiteral("<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td></tr>")
-                        .arg(htmlText(phase.phase_id, kReportHtmlPhaseIdMaxChars),
-                             htmlText(phaseStatusLabel(phase), kReportHtmlStatusMaxChars),
-                             htmlText(durationText(phase.duration_ms), kReportHtmlDurationMaxChars),
-                             htmlText(phaseSummary(phase), kReportHtmlPhaseSummaryMaxChars));
-        }
-        rows << QStringLiteral("</tbody></table>");
-        return rows.join(QString());
-    }
-    if (activities.isEmpty()) {
-        return QStringLiteral("<p class=\"empty\">No workflow timeline was recorded.</p>");
-    }
-    rows << QStringLiteral("<ul>");
-    const int start =
-        std::max(0, static_cast<int>(activities.size()) - kReportHtmlTimelineActivityLimit);
-    for (int i = start; i < activities.size(); ++i) {
-        const auto& activity = activities.at(i);
-        const QString when = activity.timestamp_utc.isValid()
-                                 ? activity.timestamp_utc.toString(Qt::ISODateWithMs)
-                                 : QStringLiteral("unknown-time");
-        rows << QStringLiteral("<li><span class=\"mono\">%1</span> %2: %3</li>")
-                    .arg(htmlText(when, kReportHtmlTimestampMaxChars),
-                         htmlText(activity.kind, kReportHtmlActivityKindMaxChars),
-                         htmlText(activity.summary, kReportHtmlActivitySummaryMaxChars));
-    }
-    rows << QStringLiteral("</ul>");
-    return rows.join(QString());
-}
-
-QString htmlTranscriptAppendix(const QStringList& transcript) {
-    if (transcript.isEmpty()) {
-        return QStringLiteral("<p class=\"empty\">No transcript entries were recorded.</p>");
-    }
-    QStringList lines;
-    lines << QStringLiteral(
-        "<details><summary>Raw transcript excerpts for audit/debugging</summary>");
-    lines << QStringLiteral(
-        "<p class=\"note\">The sections above are the technician report. "
-        "This appendix is intentionally abridged.</p><ol>");
-    for (const auto& entry : transcript.mid(0, kReportTranscriptExcerptLimit)) {
-        lines
-            << QStringLiteral("<li>%1</li>").arg(htmlText(entry, kReportTranscriptExcerptMaxChars));
-    }
-    lines << QStringLiteral("</ol></details>");
-    return lines.join(QString());
-}
-
-int completedReportPhaseCount(const PanelReportData& data) {
-    return static_cast<int>(
-        std::count_if(data.phases.cbegin(), data.phases.cend(), [](const auto& phase) {
-            return phase.ran && phase.success && !phase.skipped;
-        }));
-}
-
-void appendReportHtmlDocumentStart(QStringList* html, const PanelReportData& data) {
-    *html << QStringLiteral(
-                 "<!doctype html><html><head><meta charset=\"utf-8\">"
-                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-                 "<title>AI Session Report</title>") +
-                 QString::fromLatin1(sak::ui::kHtmlStyleTagOpen) +
-                 report::aiHealthReportStyleSheet() +
-                 QString::fromLatin1(sak::ui::kHtmlStyleHeadMainCloseOpen);
-    *html << QStringLiteral(
-                 "<div class=\"hero\"><span class=\"badge\">%1</span><h1>AI Session Report</h1>"
-                 "<p>Generated %2 UTC from this S.A.K. Utility AI session.</p></div>")
-                 .arg(htmlText(overallReportStatus(data)), htmlText(reportGeneratedAtUtc()));
-}
-
-void appendReportHtmlMetricGrid(QStringList* html, const PanelReportData& data) {
-    *html << QStringLiteral("<div class=\"grid\">");
-    *html << QStringLiteral(
-                 "<div class=\"card\"><div class=\"label\">Session</div><div class=\"value "
-                 "mono\">%1</div></div>")
-                 .arg(htmlText(data.session.id, kReportHtmlSessionMaxChars));
-    *html << QStringLiteral(
-                 "<div class=\"card\"><div class=\"label\">Workflow Phases</div><div "
-                 "class=\"value\">%1/%2 completed</div></div>")
-                 .arg(completedReportPhaseCount(data))
-                 .arg(data.phases.size());
-    *html << QStringLiteral(
-                 "<div class=\"card\"><div class=\"label\">Findings</div><div "
-                 "class=\"value\">%1</div></div>")
-                 .arg(data.findings.size());
-    *html << QStringLiteral(
-                 "<div class=\"card\"><div class=\"label\">Artifacts</div><div "
-                 "class=\"value\">%1</div></div>")
-                 .arg(data.artifacts.size());
-    *html << QStringLiteral("</div>");
-}
-
-void appendReportHtmlNarrativeSections(QStringList* html, const PanelReportData& data) {
-    *html << QStringLiteral("<section><h2>Executive Summary</h2>%1</section>")
-                 .arg(
-                     htmlList(data.summaries,
-                              QStringLiteral(
-                                  "The workflow completed, but no narrative summary was recorded."),
-                              kReportHtmlSummaryItemLimit));
-    *html << QStringLiteral("<section><h2>Key Findings</h2>%1</section>")
-                 .arg(htmlFindingCards(data.findings));
-    *html << QStringLiteral("<section><h2>Evidence Snapshot</h2>%1</section>")
-                 .arg(htmlList(data.evidence_snapshot,
-                               QStringLiteral("No structured evidence snapshot was available."),
-                               kReportHtmlEvidenceItemLimit));
-    *html << QStringLiteral("<section><h2>Recommended Next Steps</h2>%1</section>")
-                 .arg(htmlList(data.next_steps,
-                               data.findings.isEmpty()
-                                   ? QStringLiteral("Continue normal monitoring.")
-                                   : QStringLiteral(
-                                         "Review findings and rerun incomplete checks as needed."),
-                               kReportHtmlNextStepItemLimit));
-}
-
-void appendReportHtmlEvidenceSections(QStringList* html, const PanelReportData& data) {
-    *html << QStringLiteral("<section><h2>Evidence Limits and Risks</h2>%1</section>")
-                 .arg(htmlList(data.risks,
-                               QStringLiteral("No evidence limitations were recorded."),
-                               kReportHtmlRiskItemLimit));
-    *html << QStringLiteral("<section><h2>Work Performed</h2>%1</section>")
-                 .arg(htmlList(data.actions,
-                               QStringLiteral("No change actions were recorded."),
-                               kReportHtmlActionItemLimit));
-    *html << QStringLiteral("<section><h2>Evidence Notes</h2>%1</section>")
-                 .arg(htmlList(data.evidence_notes,
-                               QStringLiteral("No extra evidence notes were recorded."),
-                               kReportHtmlEvidenceNoteItemLimit));
-    *html << QStringLiteral("<section><h2>Workflow Timeline</h2>%1</section>")
-                 .arg(htmlWorkflowTimeline(data.phases, data.activities));
-    *html << QStringLiteral("<section><h2>Evidence Artifacts</h2>%1</section>")
-                 .arg(htmlArtifactList(data.artifacts));
-    *html << QStringLiteral("<section><h2>Sources</h2>%1</section>")
-                 .arg(htmlArtifactList(data.sources));
-}
-
-void appendReportHtmlAppendix(QStringList* html,
-                              const PanelReportData& data,
-                              const QString& report_path) {
-    const QString report_dir = QFileInfo(report_path).absolutePath();
-    *html << QStringLiteral(
-                 "<section><h2>Report Paths</h2><ul>"
-                 "<li>Report directory: <span class=\"mono\">%1</span></li>"
-                 "<li>Session directory: <span class=\"mono\">%2</span></li></ul></section>")
-                 .arg(htmlText(QDir::toNativeSeparators(report_dir), kReportHtmlPathMaxChars),
-                      htmlText(QDir::toNativeSeparators(data.session.path),
-                               kReportHtmlPathMaxChars));
-    *html << QStringLiteral("<section><h2>Appendix</h2>%1</section>")
-                 .arg(htmlTranscriptAppendix(data.transcript));
-}
-
-void appendReportHtmlWarnings(QStringList* html, const PanelReportData& data) {
-    if (!data.activity_warning.isEmpty() || !data.gate_warning.isEmpty() ||
-        !data.memory_warning.isEmpty()) {
-        QStringList warnings;
-        appendUniqueReportLine(&warnings, data.activity_warning, kReportHtmlWarningItemLimit);
-        appendUniqueReportLine(&warnings, data.gate_warning, kReportHtmlWarningItemLimit);
-        appendUniqueReportLine(&warnings, data.memory_warning, kReportHtmlWarningItemLimit);
-        *html << QStringLiteral("<section><h2>Report Generation Warnings</h2>%1</section>")
-                     .arg(htmlList(warnings,
-                                   QStringLiteral("No report generation warnings."),
-                                   kReportHtmlWarningItemLimit));
-    }
-}
-
-QString renderReportHtml(const PanelReportData& data, const QString& report_path) {
-    QStringList html;
-    appendReportHtmlDocumentStart(&html, data);
-    appendReportHtmlMetricGrid(&html, data);
-    appendReportHtmlNarrativeSections(&html, data);
-    appendReportHtmlEvidenceSections(&html, data);
-    appendReportHtmlAppendix(&html, data, report_path);
-    appendReportHtmlWarnings(&html, data);
-    html << QStringLiteral("</main></body></html>");
-    return html.join(QString());
-}
-
 // Markdown feature set for every QTextDocument this panel renders into a QTextBrowser or a saved
 // report. QTextDocument::MarkdownDialectGitHub -- the setMarkdown() DEFAULT -- is
 // (0x0004|0x0008|0x0400|0x0100|0x0200|0x0800|0x4000|0x100000) and does NOT contain
@@ -3122,240 +1499,6 @@ constexpr QTextDocument::MarkdownFeatures kMarkdownNoRawHtml =
     QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) |
     QTextDocument::MarkdownFeatures(QTextDocument::MarkdownNoHTML);
 
-bool writeReportText(const QString& path, const QString& text, QString* error_message) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        if (error_message != nullptr) {
-            *error_message = file.errorString();
-        }
-        return false;
-    }
-    const QByteArray bytes = text.toUtf8();
-    if (file.write(bytes) != bytes.size() || !file.commit()) {
-        if (error_message != nullptr) {
-            *error_message = file.errorString().isEmpty() ? QStringLiteral("Could not write report")
-                                                          : file.errorString();
-        }
-        return false;
-    }
-    return true;
-}
-
-bool isPackageReadOperation(const QString& operation) {
-    return operation == QLatin1String("is_installed") ||
-           operation == QLatin1String("installed_version");
-}
-
-bool isPackageChangeOperation(const QString& operation) {
-    return operation == QLatin1String("install") || operation == QLatin1String("uninstall") ||
-           operation == QLatin1String("upgrade");
-}
-
-bool offlineNeedsPackages(const QString& operation) {
-    return operation == QLatin1String("direct_download") ||
-           operation == QLatin1String("build_bundle");
-}
-
-bool offlineCreatesDefaultOutput(const QString& operation) {
-    return offlineNeedsPackages(operation);
-}
-
-QString packedOnlyArgumentError(const QString& operation, const QJsonObject& args) {
-    if (operation != QLatin1String("install_bundle")) {
-        return {};
-    }
-    bool packed_only = false;
-    QString error;
-    return parsePackedOnlyArg(args.value(QStringLiteral("packed_only")), &packed_only, &error)
-               ? QString()
-               : error;
-}
-
-QString offlinePackageRequestError(const QString& operation,
-                                   const QVector<QPair<QString, QString>>& packages,
-                                   const QString& parse_error) {
-    if (!offlineNeedsPackages(operation) || !packages.isEmpty()) {
-        return {};
-    }
-    return parse_error.isEmpty() ? QStringLiteral("%1 requires at least one package").arg(operation)
-                                 : parse_error;
-}
-
-constexpr int kManagedArtifactImportMaxFiles = 4096;
-
-bool removeStagingDirectoryContents(const QString& directory, QString* error_message);
-
-bool removeStagingEntry(const QFileInfo& info, QString* error_message) {
-    const QString path = info.absoluteFilePath();
-    bool removed = false;
-    const bool redirected = info.isSymLink() || sak::pathReparseUnsafe(path);
-    if (redirected) {
-        removed = info.isDir() ? QDir().rmdir(path) : QFile::remove(path);
-    } else if (info.isDir()) {
-        removed = removeStagingDirectoryContents(path, error_message) && QDir().rmdir(path);
-    } else {
-        removed = QFile::remove(path);
-    }
-    if (!removed && QFileInfo::exists(path) && error_message != nullptr) {
-        *error_message = QStringLiteral("Could not safely remove staging entry: %1").arg(path);
-    }
-    return removed || !QFileInfo::exists(path);
-}
-
-bool removeStagingDirectoryContents(const QString& directory, QString* error_message) {
-    const QFileInfoList entries =
-        QDir(directory).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
-    return std::ranges::all_of(entries, [error_message](const QFileInfo& info) {
-        return removeStagingEntry(info, error_message);
-    });
-}
-
-bool removeStagingTreeWithoutFollowingReparse(const QString& root, QString* error_message) {
-    if (!removeStagingDirectoryContents(root, error_message)) {
-        return false;
-    }
-    if (!QDir().rmdir(root) && QDir(root).exists()) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Could not safely remove staging root: %1").arg(root);
-        }
-        return false;
-    }
-    return true;
-}
-
-std::optional<QStringList> stagedArtifactSources(const QString& staging_root,
-                                                 QString* error_message) {
-    QStringList sources;
-    QDirIterator iterator(staging_root,
-                          QDir::AllEntries | QDir::NoDotAndDotDot,
-                          QDirIterator::Subdirectories);
-    while (iterator.hasNext()) {
-        const QString path = iterator.next();
-        const QFileInfo info = iterator.fileInfo();
-        if (info.isSymLink() || sak::pathReparseUnsafe(path)) {
-            if (error_message != nullptr) {
-                *error_message =
-                    QStringLiteral("Refusing redirected staged artifact: %1").arg(path);
-            }
-            return std::nullopt;
-        }
-        if (!info.isFile()) {
-            continue;
-        }
-        if (sources.size() >= kManagedArtifactImportMaxFiles) {
-            if (error_message != nullptr) {
-                *error_message = QStringLiteral("Managed artifact import exceeds %1 files")
-                                     .arg(kManagedArtifactImportMaxFiles);
-            }
-            return std::nullopt;
-        }
-        sources.append(info.absoluteFilePath());
-    }
-    std::ranges::sort(sources);
-    return sources;
-}
-
-std::optional<QHash<QString, QString>> publishStagedSources(const ai::ConversationStore* store,
-                                                            const QString& staging_root,
-                                                            const QString& artifact_subdir,
-                                                            const QStringList& sources,
-                                                            QString* error_message) {
-    QHash<QString, QString> published;
-    const QDir staging(staging_root);
-    for (const QString& source : sources) {
-        const QString relative = QDir::cleanPath(staging.relativeFilePath(source));
-        const QFileInfo relative_info(relative);
-        const QString parent = relative_info.path() == QLatin1String(".")
-                                   ? artifact_subdir
-                                   : artifact_subdir + QLatin1Char('/') + relative_info.path();
-        const QString target =
-            store->copyArtifactFile(parent, relative_info.fileName(), source, error_message);
-        if (target.isEmpty()) {
-            return std::nullopt;
-        }
-        published.insert(QDir::cleanPath(source), target);
-    }
-    return published;
-}
-
-std::optional<QHash<QString, QString>> importManagedArtifactTree(const ai::ConversationStore* store,
-                                                                 const QString& staging_root,
-                                                                 const QString& artifact_subdir,
-                                                                 QString* error_message) {
-    if (store == nullptr || staging_root.isEmpty() || artifact_subdir.isEmpty()) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Managed artifact import is not configured");
-        }
-        return std::nullopt;
-    }
-    const auto sources = stagedArtifactSources(staging_root, error_message);
-    return sources
-               ? publishStagedSources(store, staging_root, artifact_subdir, *sources, error_message)
-               : std::nullopt;
-}
-
-QString managedActionSubdir(const QString& action_id) {
-    QString safe = action_id;
-    safe.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]")), QStringLiteral("_"));
-    const QString unique = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    return QStringLiteral("app_actions/%1_%2").arg(safe, unique);
-}
-
-struct ManagedActionOutputRequest {
-    const ai::ConversationStore* store;
-    QString staging_root;
-    QString subdir;
-    // cppcheck-suppress uninitMemberVarNoCtor ; reference member, always bound
-    const QHash<QString, QString>& published;
-    QString original;
-    QString* error_message{};
-};
-
-QString managedActionOutputPath(const ManagedActionOutputRequest& request) {
-    if (!request.original.isEmpty() && QFileInfo(request.original).isFile()) {
-        return request.published.value(request.original);
-    }
-    if (!request.original.isEmpty() && QDir(request.original).exists()) {
-        const QString relative = QDir(request.staging_root).relativeFilePath(request.original);
-        return request.store->artifactSubdir(relative == QLatin1String(".")
-                                                 ? request.subdir
-                                                 : request.subdir + QLatin1Char('/') + relative,
-                                             request.error_message);
-    }
-    return request.published.isEmpty()
-               ? QString()
-               : request.store->artifactSubdir(request.subdir, request.error_message);
-}
-
-bool publishStagedAppActionArtifacts(const ai::ConversationStore* store,
-                                     const QString& staging_root,
-                                     const QString& action_id,
-                                     AppActionResult* run,
-                                     QString* error_message) {
-    if (run == nullptr || !run->success) {
-        return true;
-    }
-    const QString subdir = managedActionSubdir(action_id);
-    const auto published = importManagedArtifactTree(store, staging_root, subdir, error_message);
-    if (!published) {
-        return false;
-    }
-    const QString original =
-        QDir::cleanPath(run->data.value(QStringLiteral("output_path")).toString());
-    const QString managed_output = managedActionOutputPath({.store = store,
-                                                            .staging_root = staging_root,
-                                                            .subdir = subdir,
-                                                            .published = *published,
-                                                            .original = original,
-                                                            .error_message = error_message});
-    if (!managed_output.isEmpty()) {
-        run->data.insert(QStringLiteral("output_path"), managed_output);
-    }
-    run->data.insert(QStringLiteral("artifact_files"),
-                     QJsonArray::fromStringList(published->values()));
-    return true;
-}
-
 QString phaseTraceStatus(const ai::AiPhaseExecution& execution, const QJsonObject& metadata) {
     if (execution.skipped) {
         return QStringLiteral("skipped");
@@ -3367,103 +1510,6 @@ QString phaseTraceStatus(const ai::AiPhaseExecution& execution, const QJsonObjec
                    QLatin1String("ask_human")
                ? QStringLiteral("waiting_for_human")
                : QStringLiteral("failed");
-}
-
-QString resolvePanelReportPath(const ai::ConversationStore* conversation,
-                               const QString& output_path,
-                               PanelReportFormat format,
-                               QString* error_message) {
-    if (conversation == nullptr) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("No conversation store");
-        }
-        return {};
-    }
-    const QString stamp =
-        QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd_HHmmss"));
-    QString error;
-    QString path = output_path.trimmed();
-    if (path.isEmpty()) {
-        path = conversation->artifactPath(
-            QStringLiteral("reports"),
-            QStringLiteral("report_%1.%2").arg(stamp, reportSuffix(format)),
-            &error);
-    } else if (QFileInfo(path).suffix().isEmpty()) {
-        path += QStringLiteral(".%1").arg(reportSuffix(format));
-    }
-    if (path.isEmpty() && (error_message != nullptr)) {
-        *error_message = error;
-    }
-    return path;
-}
-
-bool ensureReportParentDirectory(const QString& report_path, QString* error_message) {
-    const QString parent_dir = QFileInfo(report_path).absolutePath();
-    if (QDir().mkpath(parent_dir)) {
-        return true;
-    }
-    if (error_message != nullptr) {
-        *error_message = QStringLiteral("Could not create report directory: %1").arg(parent_dir);
-    }
-    return false;
-}
-
-PanelReportData collectPanelReportData(const PanelReportInputs& inputs,
-                                       const QString& report_path,
-                                       QString* error_message) {
-    PanelReportData data;
-    data.session = inputs.conversation->currentSessionInfo();
-    data.phases = inputs.phases;
-    data.sources = collectReportSources(inputs.citations);
-    data.tool_calls = inputs.tool_calls;
-    if (inputs.tokens != nullptr) {
-        data.tokens = inputs.tokens->sessionTotal();
-    }
-    data.transcript = cleanTranscriptLines(
-        inputs.conversation->loadTranscriptLines(data.session.id, error_message));
-    QString artifact_error;
-    data.artifacts = collectReportArtifacts(
-        inputs.conversation->artifactRootDirectory(&artifact_error), report_path);
-    appendUniqueReportLine(&data.evidence_notes, artifact_error, kReportHtmlEvidenceItemLimit);
-    return data;
-}
-
-void appendTraceAndGateData(const PanelReportInputs& inputs, PanelReportData* data) {
-    if ((inputs.trace != nullptr) && !inputs.trace->sessionDirectory().isEmpty()) {
-        data->activities = inputs.trace->loadActivityEvents(&data->activity_warning);
-    }
-    if ((inputs.gates != nullptr) && !inputs.gates->sessionDirectory().isEmpty()) {
-        data->gates = inputs.gates->loadGates(data->gate_warning);
-    }
-}
-
-void evaluatePanelReportData(PanelReportData* data) {
-    for (const auto& phase : data->phases) {
-        appendPhaseReportData(phase, data);
-    }
-    for (const auto& activity : data->activities) {
-        appendActivityReportData(activity, data);
-    }
-    for (const auto& gate : data->gates) {
-        if (gate.isPending()) {
-            appendUniqueReportLine(&data->evidence_notes,
-                                   gate.question,
-                                   kReportHtmlEvidenceItemLimit);
-        }
-    }
-}
-
-QString renderPanelReport(const PanelReportData& data,
-                          const QString& report_path,
-                          PanelReportFormat format) {
-    const QString markdown = renderReportMarkdown(data, report_path);
-    if (format == PanelReportFormat::PlainText) {
-        return markdownReportToPlainText(markdown);
-    }
-    if (format == PanelReportFormat::Html) {
-        return renderReportHtml(data, report_path);
-    }
-    return markdown;
 }
 
 void appendWorkflowTextSection(QStringList* lines,
@@ -3632,14 +1678,24 @@ void logAiStartupPhase(QElapsedTimer* timer, const char* phase) {
     logger::instance().flush();
 }
 
+/// The chat runner's way to the Workflows tab's runs, not joined yet.
+std::unique_ptr<ai::AiFlowChatRunsForwarder> makeChatFlowRunsForwarder() {
+    return std::make_unique<ai::AiFlowChatRunsForwarder>(QCoreApplication::translate(
+        "AiAssistantPanel",
+        "The chat is not joined to the Workflows tab yet, so it cannot run workflows."));
+}
+
 }  // namespace
 
 AiAssistantPanel::AiAssistantPanel(QWidget* parent,
                                    std::shared_ptr<QuickActionController> quick_actions)
     : QWidget(parent)
-    , m_client(std::make_unique<ai::OpenAIResponsesClient>(this))
-    , m_credentialStore(std::make_unique<ai::CredentialStore>())
+    , m_model_credentials(std::make_shared<ai::ModelCredentialSource>())
+    , m_model_prices(std::make_shared<ai::ModelPriceBook>())
+    , m_model_credential_store(std::make_unique<ai::ModelCredentialStore>(m_model_credentials))
+    , m_client(std::make_unique<ai::ModelClient>(m_model_credentials, nullptr, this))
     , m_conversationStore(std::make_unique<ai::ConversationStore>())
+    , m_turn_history(std::make_unique<ai::TurnHistoryStore>(m_conversationStore))
     , m_elevationBroker(std::make_unique<ElevationBroker>(this))
     , m_executionBroker(std::make_unique<ai::ExecutionBroker>(this))
     , m_humanGateStore(std::make_unique<ai::AiHumanGateStore>())
@@ -3655,7 +1711,8 @@ AiAssistantPanel::AiAssistantPanel(QWidget* parent,
     , m_skillStore(std::make_unique<ai::SkillStore>())
     , m_quickActions(std::move(quick_actions))
     , m_chocoManager(std::make_unique<ChocolateyManager>(this))
-    , m_packageListManager(std::make_unique<PackageListManager>()) {
+    , m_packageListManager(std::make_unique<PackageListManager>())
+    , m_flow_chat_runs(makeChatFlowRunsForwarder()) {
     QElapsedTimer phase_timer;
     phase_timer.start();
     logAiStartupPhase(&phase_timer, "member initialization complete");
@@ -3677,7 +1734,7 @@ AiAssistantPanel::AiAssistantPanel(QWidget* parent,
         [this]() {
             return hasLiveBackgroundWork() ||
                    (m_executionBroker && m_executionBroker->isRunning()) ||
-                   m_offline_operation_running.load();
+                   m_offline_operation_running->load();
         },
         [this]() { onStopClicked(); });
     logAiStartupPhase(&phase_timer, "broker and signal wiring");
@@ -3746,8 +1803,13 @@ void AiAssistantPanel::initializeStandardPanel(bool workflows_loaded,
     logAiStartupPhase(&phase_timer, "setup UI");
     connectAiClient();
     logAiStartupPhase(&phase_timer, "connect AI client");
+    loadModelEndpointSettings();
+    loadModelUserFacts();
+    loadChatSpendSettings();
     loadRememberedApiKey();
     logAiStartupPhase(&phase_timer, "remembered API key");
+    loadCachedModelList();
+    logAiStartupPhase(&phase_timer, "cached model list");
     updateCredentialControls();
     logAiStartupPhase(&phase_timer, "credential controls");
     updateTokenLabels();
@@ -3787,7 +1849,7 @@ void AiAssistantPanel::cancelRunningWorkOnDestroy() {
     if (m_runToken.isValid()) {
         m_runToken.cancel(QStringLiteral("panel_destroyed"));
     }
-    // A live offline operation polls this token (executeOfflineOperation) and cancels its own
+    // A live offline operation polls this token (AiOfflineToolHandler) and cancels its own
     // worker when it fires. It is usually the same token as m_runToken, but a late tool turn may
     // hold only this one -- the same reason cancelLocalAiWork cancels it.
     if (m_activeToolRunToken.isValid()) {
@@ -3822,8 +1884,10 @@ static bool pumpEventsUntilStopped(const std::function<bool()>& running, int dea
 }
 
 bool AiAssistantPanel::hasLiveBackgroundWork() const {
+    // The chat session host's runner (a build with the web host) is this panel's work too.
     return (m_asyncToolRunner && m_asyncToolRunner->isRunning()) ||
-           (m_workflowRunWatcher != nullptr && m_workflowRunWatcher->isRunning());
+           (m_workflowRunWatcher != nullptr && m_workflowRunWatcher->isRunning()) ||
+           (m_chat_host && m_chat_host->hasToolCallsInFlight());
 }
 
 void AiAssistantPanel::stopBackgroundWorkForTeardown() {
@@ -3841,6 +1905,10 @@ void AiAssistantPanel::stopBackgroundWorkForTeardown() {
     // token was cancelled above, so the orchestrator unwinds promptly.
     if (m_workflowRunWatcher != nullptr) {
         m_workflowRunWatcher->disconnect(this);
+    }
+    // The chat's turn and its tool calls: each call settles once its work has stopped.
+    if (m_chat_host) {
+        m_chat_host->stopForTeardown();
     }
 }
 
@@ -3861,6 +1929,9 @@ void AiAssistantPanel::deleteOnceBackgroundWorkStops() {
     }
     if (m_workflowRunWatcher != nullptr) {
         connect(m_workflowRunWatcher, &QFutureWatcherBase::finished, this, delete_if_idle);
+    }
+    if (m_chat_host && m_chat_host->toolRunner() != nullptr) {
+        connect(m_chat_host->toolRunner(), &ai::IAiToolRunner::idle, this, delete_if_idle);
     }
     // The work may have stopped between the drain's last look and these connections.
     QTimer::singleShot(0, this, delete_if_idle);
@@ -3919,9 +1990,16 @@ AiAssistantPanel::~AiAssistantPanel() {
 }
 
 QString AiAssistantPanel::statusDetails() const {
+    // On the Workflows sub-tab the status bar shows the workflows' status (sak::PanelChrome).
+    if (m_sub_tabs != nullptr && m_sub_tabs->currentWidget() != m_chat_page) {
+        return {};
+    }
+    // The chat on the web host (only its builds make the mount) says its own state.
+    if (m_chat_mount != nullptr) {
+        return chatStatusDetails();
+    }
     const QString task = m_taskStatus.isEmpty() ? tr("Idle") : m_taskStatus;
-    const QString key = ai::OpenAIResponsesClient::hasUsableApiKey(apiKey()) ? tr("Loaded")
-                                                                             : tr("No key");
+    const QString key = hasModelCredential() ? tr("Loaded") : tr("No key");
     // The access box's own words: "Access: Research" beside a box reading "Chat and Research"
     // (review 5, Z16).
     const QString access = currentAccessModeLabel();
@@ -3933,7 +2011,6 @@ QString AiAssistantPanel::statusDetails() const {
     const QString session =
         any_turn ? ai::TokenUsageTracker::formatSession(m_tokenTracker->sessionTotal())
                  : tr("none");
-    const QString phase = m_runState.phase_id.isEmpty() ? tr("none") : m_runState.phase_id;
     const QString context = contextWindowStatusText();
     // The last turn's and the session's counts each say which they are: "Tokens: 0 in / 0 cached /
     // 0 out / 0 reasoning / 0 total / 0 total (0 in, 0 out)" ran them together (review 4, Y15).
@@ -3942,7 +2019,7 @@ QString AiAssistantPanel::statusDetails() const {
     QString line =
         tr("AI: %1 | Key: %2 | Access: %3 | Context: %4").arg(task, key, access, context);
     if (!m_runState.phase_id.isEmpty()) {
-        line += tr(" | Phase: %1").arg(phase);
+        line += tr(" | Phase: %1").arg(m_runState.phase_id);
     }
     return line + tr(" | Last turn: %1 | Session: %2 | Tools: %3 (%4 active) | Agents: %5/%6")
                       .arg(turn, session)
@@ -3950,6 +2027,37 @@ QString AiAssistantPanel::statusDetails() const {
                       .arg(m_runState.active_tools)
                       .arg(m_runState.active_subagents)
                       .arg(m_runState.completed_subagents);
+}
+
+QString AiAssistantPanel::chatStateText() const {
+    if (!m_chat_mount_error.isEmpty()) {
+        return tr("Cannot start: %1").arg(m_chat_mount_error);
+    }
+    if (m_chat_host && m_chat_host->chatOpen()) {
+        return tr("Open");
+    }
+    if (m_chat_host && !m_chat_host->sessionError().isEmpty()) {
+        return tr("Cannot start: %1").arg(m_chat_host->sessionError());
+    }
+    return tr("Starting");
+}
+
+QString AiAssistantPanel::chatStatusDetails() const {
+    const QString chat = chatStateText();
+    QString model = tr("None chosen");
+    if (m_chat_selection && !m_chat_selection->pending().model_id.isEmpty()) {
+        const ai::ModelSelectionValue& chosen = m_chat_selection->pending();
+        model = tr("%1 / %2").arg(chosen.vendor_id, chosen.model_id);
+    }
+    // The chat's own mode (the page's picker), once its host exists.
+    const QString access = m_chat_host ? accessModeText(m_chat_host->accessMode())
+                                       : currentAccessModeLabel();
+    QString details = tr("Chat: %1 | Model: %2 | Access: %3").arg(chat, model, access);
+    if (m_browser_extension_status_label != nullptr &&
+        !m_browser_extension_status_label->text().isEmpty()) {
+        details += tr(" | Browser: %1").arg(m_browser_extension_status_label->text());
+    }
+    return details;
 }
 
 bool AiAssistantPanel::filterMessageEditKeyPress(QEvent* event) {
@@ -4020,10 +2128,251 @@ void AiAssistantPanel::setupUi() {
     auto* workspace = createChatWorkspace();
     logAiStartupPhase(&phase_timer, "chat workspace");
     setAccessible(workspace, tr("AI Assistant workspace"), tr("AI assistant chat workspace"));
-    root_layout->addWidget(workspace, 1);
+    root_layout->addWidget(createSubTabs(workspace), 1);
 
     createStatusStrip(root_layout);
     logAiStartupPhase(&phase_timer, "status strip");
+}
+
+QWidget* AiAssistantPanel::createSubTabs(QWidget* workspace) {
+    // One sub-tab row (owner, 2026-11-20): Chat is the assistant as it was, Workflows the
+    // technician's workflows, made when first opened. They are checked against S.A.K.'s actions,
+    // so without the quick-action controller (null offers none) there is no Workflows sub-tab.
+    m_sub_tabs = new PanelSubTabs(tr("AI Assistant tabs"),
+                                  tr("Switch between the chat and your workflows"),
+                                  this);
+#if SAK_WEB_HOST_ENABLED
+    // Chat mount ruling 1: the chat view on the session host's chat is the Chat page. The legacy
+    // workspace is still built, because start-up reads its widgets, but it is never shown.
+    workspace->hide();
+    m_chat_page = createChatMount();
+#else
+    m_chat_page = workspace;
+#endif
+    m_sub_tabs->addPage(tr("Chat"), m_chat_page);
+    if (m_quickActions) {
+        m_workflows_tab_index =
+            m_sub_tabs->addPage(tr("Workflows"), [this](QWidget* page) -> QWidget* {
+                m_flows_panel = createAppFlowsPanel(*m_quickActions, page);
+                // The ONE tool runner and the chat's runs are handed over when the chat first shows
+                // (buildWorkflowsForChat), which builds this page then if it was never opened.
+                connect(
+                    m_flows_panel.get(), &FlowsPanel::logOutput, this, [this](const QString& line) {
+                        Q_EMIT logOutput(ai::CredentialStore::redactSecrets(line));
+                    });
+                return m_flows_panel.get();
+            });
+    }
+    connect(m_sub_tabs, &QTabWidget::currentChanged, this, &AiAssistantPanel::onSubTabChanged);
+    return m_sub_tabs;
+}
+
+#if SAK_WEB_HOST_ENABLED
+// ======================================================================
+// The chat on the web host (chat mount rulings 1, 2 and 4)
+// ======================================================================
+
+namespace {
+
+/// A new chat's store, its session started.
+std::expected<std::shared_ptr<ai::ConversationStore>, QString> openChatStore() {
+    auto store = std::make_shared<ai::ConversationStore>();
+    QString error;
+    if (!store->startSession(QObject::tr("AI Session"), &error)) {
+        return std::unexpected(error);
+    }
+    return store;
+}
+
+}  // namespace
+
+QWidget* AiAssistantPanel::createChatMount() {
+    m_chat_mount = new ai::AiChatDeferredPage([this](QWidget* page) { return mountChatView(page); },
+                                              this);
+    m_chat_mount->setObjectName(QStringLiteral("aiChatMount"));
+    setAccessible(m_chat_mount, tr("AI chat"), tr("The AI Assistant's chat"));
+    // The chat's turns run on m_client too; the old chat's turn loop must not see them.
+    detachLegacyChatFromClient();
+    return m_chat_mount;
+}
+
+QWidget* AiAssistantPanel::mountChatView(QWidget* page) {
+    const auto& vendors = ai::ModelVendorRegistry::builtin();
+    if (!vendors) {
+        logError("AI chat: the model vendor catalogue could not be read: {}",
+                 vendors.error().toStdString());
+        auto* error = new QLabel(tr("The AI chat cannot start: the model vendor catalogue could "
+                                    "not be read (%1).")
+                                     .arg(vendors.error()),
+                                 page);
+        error->setTextFormat(Qt::PlainText);
+        error->setWordWrap(true);
+        // The status bar says it too, never "Starting" for a page that cannot start.
+        m_chat_mount_error =
+            tr("the model vendor catalogue could not be read (%1)").arg(vendors.error());
+        Q_EMIT statusDetailsChanged(statusDetails());
+        return error;
+    }
+    ensureChatSessionHost(*vendors);
+    // The Workflows tab's runs, joined to the chat's one runner (built now if the tab never was).
+    buildWorkflowsForChat(m_chat_host->toolRunner(), m_chat_host->approvals());
+    // The view holds the host's forwarding session for its whole life: a new chat switches the
+    // session under it without reloading the page. With no chat open every send fails plainly.
+    // Its write_report is the open chat's (the page's /report, H6 Report export).
+    ai::AiChatControllerOptions options = m_chat_host->chatViewOptions(ai::aiChatDefaultOptions());
+    // The page's attachments go through S.A.K.'s native dialog and the open chat's context store.
+    options.attachments = m_chat_host->attachmentHost(page);
+    std::unique_ptr<ai::AiChatWebView> view =
+        ai::createAiChatWebView(m_chat_host->chatSession(), std::move(options), page);
+    m_chat_host->bindChatView(*view);
+    // On the view's own chrome: the deepest chrome shown under the page owns the footer row.
+    addLegacyChatFooterActions(view.get());
+    // The page's /report: Open report, Open folder and Save a copy... in the same footer row.
+    m_chat_host->addReportBar(*view);
+    // Resume of the calls a chat has waiting (H6), in the same footer row, shown only while some
+    // wait.
+    m_chat_host->addResumeAction(*view);
+    // D-C24, host-native for now: the workflow picker and the next message's chip, beside them.
+    m_chat_host->addWorkflowChip(*view);
+    Q_EMIT statusDetailsChanged(statusDetails());
+    return view.release();  // Owned by its Qt parent, the page.
+}
+
+void AiAssistantPanel::ensureChatSessionHost(const ai::ModelVendorRegistry& vendors) {
+    if (m_chat_host) {
+        return;
+    }
+    m_chat_selection =
+        std::make_unique<ai::ModelSelection>(vendors, *m_model_credential_store, *m_model_prices);
+    if (!m_chat_selection->restoreError().isEmpty()) {
+        logWarning("AI chat: the saved model choice was not read back: {}",
+                   m_chat_selection->restoreError().toStdString());
+    }
+    m_chat_host = std::make_unique<ai::AiChatSessionHost>(chatSessionHostDeps(vendors));
+    m_chat_host->setHostElevated(ElevationManager::isElevated());
+    // A new chat keeps the view; the status bar says whether it opened, and follows the page's
+    // mode and model picks.
+    const auto refresh_status = [this] {
+        Q_EMIT statusDetailsChanged(statusDetails());
+    };
+    connect(m_chat_host.get(), &ai::AiChatSessionHost::sessionChanged, this, refresh_status);
+    connect(m_chat_host.get(), &ai::AiChatSessionHost::accessModeChanged, this, refresh_status);
+    connect(m_chat_host.get(), &ai::AiChatSessionHost::selectionChanged, this, refresh_status);
+}
+
+ai::AiChatSessionHostDeps AiAssistantPanel::chatSessionHostDeps(
+    const ai::ModelVendorRegistry& vendors) {
+    return ai::AiChatSessionHostDeps{
+        .client = m_client.get(),
+        .credentials = m_model_credential_store.get(),
+        .selection = m_chat_selection.get(),
+        .vendors = &vendors,
+        .endpoints = m_model_credentials.get(),
+        // Read once, from the access box's saved value; the page's mode picker sets it after.
+        .initial_access_mode = currentAccessMode(),
+        .initial_unattended_confirmed = currentAccessMode() ==
+                                            ai::AiAccessMode::UnattendedFullAccess &&
+                                        !m_accessModeConfirmPending,
+        .policy_for = [](ai::AiAccessMode mode) { return accessToolPolicy(mode); },
+        // H3: the chat's one runner, makeProductToolRunner over its own AiToolServiceHost (whose
+        // lease manager every mutating call takes its lease from), and its setHostElevated.
+        .make_runner = [this] { return makeChatToolRunner(); },
+        .lease_manager_available = [this] { return chatToolLeaseManagerAvailable(); },
+        .set_host_elevated = &AiAssistantPanel::setChatToolRunnerElevated,
+        // FLOWS2: IFlowChatRuns::catalog() through the forwarder, field for field (never
+        // AiWorkflowStore's, whose ids run_workflow refuses): the model's catalog and the chip's.
+        .workflow_catalog = [this] { return chatWorkflowCatalog(); },
+        .skill_catalog = [this] { return skillCatalogInstructions(m_skillStore.get()); },
+        .open_chat_store = [] { return openChatStore(); },
+        .window = this,
+        .presenters =
+            {
+                .open_accounts = [this](ai::AiChatAccountsFocus focus) { openChatAccounts(focus); },
+                .open_chat_settings = [this] { openChatSettings(); },
+                .confirm_unattended = [this] { return confirmChatUnattendedAccess(); },
+                // The page's exact string to the shell (H6's exact-string opener); a failure is
+                // a logged warning with the reason, whose log line names no address.
+                .open_web_url =
+                    [this](const QString& href) {
+                        std::expected<void, QString> result = sak::openWebUrlInShell(href);
+                        if (!result) {
+                            sak::showOpenFailureLogged(
+                                this,
+                                result.error(),
+                                QStringLiteral("AI chat: a web link could not be opened"));
+                        }
+                        return result;
+                    },
+                .open_workflow_add = [this] { openWorkflowsForAdd(); },
+            },
+        .run_routes = chatRunRoutes(),
+        .flow_listed = [this](const QString& flow_id) { return chatFlowListed(flow_id); },
+    };
+}
+
+void AiAssistantPanel::openChatAccounts(ai::AiChatAccountsFocus focus) {
+    const auto& vendors = ai::ModelVendorRegistry::builtin();
+    if (!vendors) {
+        logError("AI chat: the Accounts dialog needs the model vendor catalogue: {}",
+                 vendors.error().toStdString());
+        return;
+    }
+    AiAccountsDialogServices services;
+    services.vendors = &*vendors;
+    services.store = m_model_credential_store.get();
+    services.source = m_model_credentials.get();
+    services.book = m_model_prices.get();
+    auto* dialog = new AiAccountsDialog(std::move(services), AiAccountsDialogPaths(), this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->open();
+    if (focus != ai::AiChatAccountsFocus::SpendCap) {
+        return;
+    }
+    // The dialog has no API to focus a group: its cap box is found by its object name.
+    if (auto* cap = dialog->findChild<QWidget*>(QStringLiteral("aiAccountsCap"))) {
+        cap->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    logWarning("AI chat: the Accounts dialog has no spending cap box to focus");
+}
+
+void AiAssistantPanel::openChatSettings() {
+    auto* dialog = new ai::AiChatSettingsDialog(ai::AiChatGpuSetting::configStore(),
+                                                ai::AiChatSettingsDialog::configDeferStore(),
+                                                this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->open();
+}
+#endif  // SAK_WEB_HOST_ENABLED
+
+// The header follows the sub-tab, as every wrapper's does; the chat's details stand in the
+// status bar only while Chat is shown (statusDetails).
+void AiAssistantPanel::onSubTabChanged(int index) {
+    struct TabMeta {
+        const char* icon;
+        const char* title;
+        const char* subtitle;
+    };
+    static constexpr auto kTabs = std::to_array<TabMeta>({
+        {
+            .icon = ":/icons/icons/panel_ai.svg",
+            .title = "AI Assistant",
+            .subtitle = "OpenAI-powered technician assistant with controlled local execution",
+        },
+        {
+            .icon = ":/icons/icons/panel_workflows.svg",
+            .title = "Workflows",
+            .subtitle = "Step-by-step technician workflows: the built-in ones and your own",
+        },
+    });
+    if (index >= 0 && std::cmp_less(index, std::size(kTabs))) {
+        const auto& meta = kTabs.at(static_cast<std::size_t>(index));
+        sak::updatePanelHeader(
+            m_headerWidgets, QString::fromUtf8(meta.icon), tr(meta.title), tr(meta.subtitle));
+    }
+    Q_EMIT statusDetailsChanged(statusDetails());
 }
 
 QWidget* AiAssistantPanel::createChatWorkspace() {
@@ -4102,106 +2451,468 @@ void AiAssistantPanel::createContextPane(QSplitter* splitter) {
     layout->addStretch();
 }
 
-void AiAssistantPanel::setupContextPaneBrowserExtensionSection(QVBoxLayout* layout, QWidget* pane) {
-    layout->addSpacing(sak::ui::kSpacingMedium);
+void AiAssistantPanel::setupContextPaneBrowserExtensionSection(QVBoxLayout* rail,
+                                                               QWidget* rail_pane) {
+    rail->addSpacing(sak::ui::kSpacingMedium);
+    // One widget, so the chat page's Browser Control action can show this same section in a
+    // dialog and give it back (openBrowserControlDialog).
+    m_browser_control_section = new QWidget(rail_pane);
+    // The rail's own fill, so the section and its labels read as part of the rail (a bare widget
+    // here drew the window color, which the theme test caught on the rail's gray pane).
+    m_browser_control_section->setObjectName(QStringLiteral("aiBrowserControlSection"));
+    m_browser_control_section->setAttribute(Qt::WA_StyledBackground, true);
+    m_browser_control_section->setStyleSheet(
+        sak::ui::backgroundStyle("QWidget#aiBrowserControlSection", sak::ui::kColorBgSurface));
+    QWidget* pane = m_browser_control_section;
+    auto* layout = new QVBoxLayout(pane);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
+    m_browser_control_home_layout = rail;
+    m_browser_control_home_index = rail->count();
+    rail->addWidget(pane);
     auto* title_row = new QHBoxLayout();
     title_row->setSpacing(sak::ui::kSpacingSmall);
     title_row->addWidget(makeRailTitle(pane, tr("Browser Control")));
     title_row->addStretch();
-    m_browserExtensionButton = new QPushButton(tr("Install extension"), pane);
-    configureCompactButton(m_browserExtensionButton);
-    // An optional setup step, and an uninstall once set up: Load Key is the rail's one filled
+    m_browser_extension_button = new QPushButton(tr("Turn on"), pane);
+    configureCompactButton(m_browser_extension_button);
+    // An optional setup step, and a turn-off once set up: Load Key is the rail's one filled
     // button (review 5, Z6).
-    m_browserExtensionButton->setStyleSheet(sak::ui::kSecondaryButtonStyle);
-    m_browserExtensionButton->setToolTip(
-        tr("Set up (or remove) the Chrome extension the assistant uses to drive the browser. "
-           "This changes only your own Chrome policy and needs no administrator rights."));
-    setAccessible(m_browserExtensionButton,
-                  tr("Install extension"),
-                  tr("Install or remove browser-control extension"));
-    connect(m_browserExtensionButton,
+    m_browser_extension_button->setStyleSheet(sak::ui::kSecondaryButtonStyle);
+    m_browser_extension_button->setToolTip(
+        tr("Turn browser control on or off. S.A.K. sets Chrome up for you: it changes only your "
+           "own Chrome settings and needs no administrator rights."));
+    setAccessible(m_browser_extension_button, tr("Turn on"), tr("Turn browser control on or off"));
+    connect(m_browser_extension_button,
             &QPushButton::clicked,
             this,
             &AiAssistantPanel::onBrowserExtensionButtonClicked);
-    title_row->addWidget(m_browserExtensionButton);
+    title_row->addWidget(m_browser_extension_button);
     layout->addLayout(title_row);
 
-    m_browserExtensionStatusLabel = new QLabel(pane);
-    m_browserExtensionStatusLabel->setWordWrap(true);
-    m_browserExtensionStatusLabel->setToolTip(tr("Browser-control extension setup status"));
-    m_browserExtensionStatusLabel->setAccessibleDescription(tr("Browser-control extension status"));
-    layout->addWidget(m_browserExtensionStatusLabel);
+    m_browser_extension_status_label = new QLabel(pane);
+    m_browser_extension_status_label->setWordWrap(true);
+    m_browser_extension_status_label->setToolTip(tr("Browser control status"));
+    m_browser_extension_status_label->setAccessibleDescription(tr("Browser control status"));
+    layout->addWidget(m_browser_extension_status_label);
 
+    m_browser_extension_next_step_label = makeFieldLabel(pane, QString());
+    m_browser_extension_next_step_label->setWordWrap(true);
+    m_browser_extension_next_step_label->setSizePolicy(QSizePolicy::Preferred,
+                                                       QSizePolicy::Preferred);
+    m_browser_extension_next_step_label->setAccessibleDescription(tr("What to do next"));
+    layout->addWidget(m_browser_extension_next_step_label);
+
+    setupBrowserControlExtras(layout, pane);
     refreshBrowserExtensionStatus();
+}
+
+void AiAssistantPanel::setupBrowserControlExtras(QVBoxLayout* layout, QWidget* pane) {
+    m_browser_extension_secondary_button = new QPushButton(pane);
+    configureCompactButton(m_browser_extension_secondary_button);
+    m_browser_extension_secondary_button->setStyleSheet(sak::ui::kSecondaryButtonStyle);
+    m_browser_extension_secondary_button->setToolTip(
+        tr("Load the extension into Chrome yourself, from the browser-extension folder beside "
+           "S.A.K. Utility, when Chrome cannot get it from the Chrome Web Store."));
+    setAccessible(m_browser_extension_secondary_button,
+                  tr("Install manually"),
+                  tr("Another browser control action"));
+    connect(m_browser_extension_secondary_button,
+            &QPushButton::clicked,
+            this,
+            &AiAssistantPanel::onBrowserExtensionSecondaryClicked);
+    layout->addWidget(m_browser_extension_secondary_button, 0, Qt::AlignLeft);
+
+    // Microsoft Edge: its force-install policy refuses a Chrome Web Store id on a PC no
+    // organization manages (testpc2, Edge 157), so it gets the manual install, offered here.
+    m_browser_edge_label = makeFieldLabel(pane, QString());
+    m_browser_edge_label->setWordWrap(true);
+    m_browser_edge_label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    layout->addWidget(m_browser_edge_label);
+    m_browser_edge_button = new QPushButton(tr("Install manually in Edge"), pane);
+    configureCompactButton(m_browser_edge_button);
+    m_browser_edge_button->setStyleSheet(sak::ui::kSecondaryButtonStyle);
+    setAccessible(m_browser_edge_button,
+                  tr("Install manually in Edge"),
+                  tr("Load the browser extension into Microsoft Edge by hand"));
+    connect(m_browser_edge_button,
+            &QPushButton::clicked,
+            this,
+            &AiAssistantPanel::onBrowserEdgeManualClicked);
+    layout->addWidget(m_browser_edge_button, 0, Qt::AlignLeft);
+
+    installBrowserControlSeams();
+    // While the status waits on Chrome (a restart, the store, a manual load), it is read again
+    // every few seconds, so Connected appears without a click. Reading is a few registry values
+    // and small files; nothing is written.
+    m_browser_control_refresh_timer = new QTimer(this);
+    m_browser_control_refresh_timer->setInterval(kBrowserControlRefreshMs);
+    connect(m_browser_control_refresh_timer,
+            &QTimer::timeout,
+            this,
+            &AiAssistantPanel::refreshBrowserExtensionStatus);
+}
+
+// What browser control does outside the app, each a seam a test replaces: whether Edge is here,
+// whether S.A.K. may change Chrome's policy now, and opening the manual folder and the browsers'
+// Extensions pages.
+void AiAssistantPanel::installBrowserControlSeams() {
+    m_edge_installed = [] {
+        return !sak::win32mcp::edgeExecutablePath().isEmpty();
+    };
+    // Turning browser control on or off writes Chrome's (and Edge's) policy for the extension,
+    // which only an administrator can: the same question every elevated feature asks.
+    m_browser_control_elevated = [this] {
+        return sak::showElevationGate(
+                   this,
+                   tr("Browser control"),
+                   tr("Turning it on or off changes Chrome's policy for the extension, which only "
+                      "an administrator can.")) == sak::ElevationGateResult::AlreadyElevated;
+    };
+    m_open_manual_folder = [this](const QString& folder) {
+        auto opened = sak::openLocalPathInShell(folder);
+        if (!opened) {
+            sak::showOpenFailureLogged(this, opened.error());
+        }
+        return opened.has_value();
+    };
+    // chrome://extensions and edge://extensions have no URL handler: only the browser itself opens
+    // them, as a new tab of the one already running, or a new window. Launched by its registered
+    // full path, at the user's level (openProgramForTheUser): browser control asks for
+    // administrator rights, and a browser S.A.K. started then would carry them.
+    m_open_chrome_extensions = [this] {
+        return openBrowserExtensionsPage(sak::win32mcp::chromeExecutablePath(),
+                                         QStringLiteral("chrome://extensions"));
+    };
+    m_open_edge_extensions = [this] {
+        return openBrowserExtensionsPage(sak::win32mcp::edgeExecutablePath(),
+                                         QStringLiteral("edge://extensions"));
+    };
+}
+
+void AiAssistantPanel::addLegacyChatFooterActions(QWidget* owner) {
+    PanelChrome* chrome = PanelChrome::of(owner);
+    m_browser_control_button = new QPushButton(tr("Browser Control"), owner);
+    setAccessible(m_browser_control_button,
+                  tr("Browser Control"),
+                  tr("Turn browser control on or off and see its status"));
+    // Queued: the dialog opens after the press has returned (the dialog-buttons rule).
+    connect(m_browser_control_button,
+            &QPushButton::clicked,
+            this,
+            &AiAssistantPanel::openBrowserControlDialog,
+            Qt::QueuedConnection);
+    chrome->addFooterWidget(m_browser_control_button, FooterRole::Action);
+
+    m_old_chat_tools_button = new QPushButton(tr("Old chat tools"), owner);
+    setAccessible(m_old_chat_tools_button,
+                  tr("Old chat tools"),
+                  tr("The old chat's artifacts, report and waiting run"));
+    m_old_chat_tools_menu = new QMenu(m_old_chat_tools_button);
+    addOldChatTool(tr("Artifacts"), m_artifactsButton, &AiAssistantPanel::onArtifactsClicked);
+    addOldChatTool(tr("Report"),
+                   m_generateReportButton,
+                   &AiAssistantPanel::onGenerateReportClicked);
+    addOldChatTool(tr("Resume Waiting Run"),
+                   m_resumeGateButton,
+                   &AiAssistantPanel::onResumeGateClicked);
+    connect(m_old_chat_tools_menu, &QMenu::aboutToShow, this, &AiAssistantPanel::syncOldChatTools);
+    m_old_chat_tools_button->setMenu(m_old_chat_tools_menu);
+    chrome->addFooterWidget(m_old_chat_tools_button, FooterRole::Action);
+}
+
+void AiAssistantPanel::addOldChatTool(const QString& text,
+                                      QPushButton* source,
+                                      void (AiAssistantPanel::*slot)()) {
+    QAction* action = m_old_chat_tools_menu->addAction(text);
+    // Queued: a tool may open a dialog or a folder after the menu has closed.
+    connect(action, &QAction::triggered, this, slot, Qt::QueuedConnection);
+    m_old_chat_tools.append({action, QPointer<QPushButton>(source)});
+}
+
+void AiAssistantPanel::syncOldChatTools() {
+    for (const auto& [action, source] : std::as_const(m_old_chat_tools)) {
+        action->setEnabled(!source.isNull() && source->isEnabled());
+    }
+}
+
+void AiAssistantPanel::openBrowserControlDialog() {
+    if (!m_browser_control_dialog.isNull()) {
+        m_browser_control_dialog->raise();
+        return;
+    }
+    auto* dialog = new QDialog(this);
+    dialog->setWindowTitle(tr("Browser Control"));
+    dialog->setAccessibleName(dialog->windowTitle());
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    auto* layout = new QVBoxLayout(dialog);
+    layout->setContentsMargins(
+        sak::ui::kMarginLarge, sak::ui::kMarginLarge, sak::ui::kMarginLarge, sak::ui::kMarginLarge);
+    layout->addWidget(m_browser_control_section);
+    m_browser_control_section->show();
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    // Back to the rail before the dialog (its parent until then) is deleted.
+    connect(dialog, &QDialog::finished, this, &AiAssistantPanel::returnBrowserControlSection);
+    m_browser_control_dialog = dialog;
+    refreshBrowserExtensionStatus();
+    dialog->open();
+}
+
+void AiAssistantPanel::returnBrowserControlSection() {
+    if (m_browser_control_home_layout.isNull() || m_browser_control_section == nullptr) {
+        logError("AI chat: the browser control section has no place in the rail to go back to");
+        return;
+    }
+    m_browser_control_home_layout->insertWidget(m_browser_control_home_index,
+                                                m_browser_control_section);
+    m_browser_control_section->show();
 }
 
 void AiAssistantPanel::refreshBrowserExtensionStatus() {
-    if (m_browserExtensionButton == nullptr || m_browserExtensionStatusLabel == nullptr) {
+    if (m_browser_extension_secondary_button == nullptr) {
+        return;  // built last: the section is not set up yet
+    }
+    const sak::win32mcp::BrowserExtensionInstaller installer(m_browser_extension_config);
+    const sak::win32mcp::BrowserControlFacts facts =
+        sak::win32mcp::gatherBrowserControlFacts(installer, m_browser_manual_requested);
+    const sak::win32mcp::BrowserControlStatus status = sak::win32mcp::describeBrowserControl(facts);
+    if (status.kind == sak::win32mcp::BrowserControlKind::Connected ||
+        facts.setup == sak::win32mcp::ExtensionInstallState::NotInstalled) {
+        m_browser_manual_requested = false;  // done, or turned off: the steps are no longer wanted
+    }
+    // Remember exactly what this was rendered from: the click handler refuses to act when the
+    // setup or the actions on offer have moved since, so a "Turn on" button can never turn into
+    // a turn-off.
+    m_browser_extension_rendered_state = facts.setup;
+    m_browser_extension_rendered_action = status.action;
+    m_browser_extension_rendered_secondary = status.secondary;
+    m_browser_extension_status_label->setText(status.headline);
+    m_browser_extension_next_step_label->setText(status.next_step);
+    showBrowserControlAction(m_browser_extension_button, status.action);
+    showBrowserControlAction(m_browser_extension_secondary_button, status.secondary);
+    showBrowserControlEdge(facts);
+    if (m_browser_control_refresh_timer == nullptr) {
         return;
     }
-    const sak::win32mcp::BrowserExtensionInstaller installer(m_browserExtensionConfig);
-    // Remember exactly what this label was rendered from: the click handler refuses to
-    // act when the setup state has moved since, so an "Install extension" button can
-    // never turn into an uninstall.
-    m_browserExtensionRenderedState = installer.state();
-    QString status_text;
-    QString button_text;
-    switch (m_browserExtensionRenderedState) {
-    case sak::win32mcp::ExtensionInstallState::Installed:
-        status_text = tr("Installed. Restart Chrome if it is open.");
-        button_text = tr("Uninstall extension");
-        break;
-    case sak::win32mcp::ExtensionInstallState::Partial:
-        status_text = tr("Partly set up. Click to finish.");
-        button_text = tr("Finish setup");
-        break;
-    case sak::win32mcp::ExtensionInstallState::Error:
-        status_text = tr("Setup status could not be read.");
-        button_text = tr("Install extension");
-        break;
-    case sak::win32mcp::ExtensionInstallState::NotInstalled:
-        status_text = installer.crxPresent()
-                          ? tr("Not installed.")
-                          : tr("Not installed (extension package is missing from this build).");
-        button_text = tr("Install extension");
-        break;
+    if (!sak::win32mcp::browserControlWaitsOnChrome(status.kind)) {
+        m_browser_control_refresh_timer->stop();
+    } else if (!m_browser_control_refresh_timer->isActive()) {
+        m_browser_control_refresh_timer->start();
     }
-    m_browserExtensionStatusLabel->setText(status_text);
-    m_browserExtensionButton->setText(button_text);
-    m_browserExtensionButton->setAccessibleName(button_text);
+}
+
+void AiAssistantPanel::showBrowserControlEdge(const sak::win32mcp::BrowserControlFacts& facts) {
+    const bool edge_installed = m_edge_installed ? m_edge_installed() : false;
+    if (!edge_installed || !facts.manual_folder) {
+        m_browser_edge_label->setText(tr("Microsoft Edge is not set up from here."));
+        m_browser_edge_label->setVisible(edge_installed);
+        m_browser_edge_button->setVisible(false);
+        return;
+    }
+    m_browser_edge_label->setVisible(true);
+    m_browser_edge_label->setText(
+        facts.copies.in_edge
+            ? tr("Microsoft Edge has the extension too (loaded by hand).")
+            : tr("Microsoft Edge can't install the extension from the Chrome Web Store on this PC. "
+                 "Load it into Edge by hand instead:"));
+    m_browser_edge_button->setVisible(!facts.copies.in_edge);
+    m_browser_edge_button->setEnabled(!facts.copies.in_edge);
+}
+
+void AiAssistantPanel::onBrowserEdgeManualClicked() {
+    if (!browserControlMayChange(sak::win32mcp::BrowserControlAction::InstallManually)) {
+        return;
+    }
+    sak::win32mcp::BrowserExtensionInstaller installer(m_browser_extension_config);
+    installBrowserControlManually(installer, true);
+    refreshBrowserExtensionStatus();
+}
+
+void AiAssistantPanel::showBrowserControlAction(QPushButton* button,
+                                                sak::win32mcp::BrowserControlAction action) {
+    const QString text = sak::win32mcp::browserControlActionLabel(action);
+    button->setVisible(!text.isEmpty());
+    button->setEnabled(!text.isEmpty());
+    button->setText(text);
+    // A hidden button keeps the name it was given: an empty one is a control with no name to
+    // a screen reader and to the accessibility audit, which walks hidden controls too.
+    if (!text.isEmpty()) {
+        button->setAccessibleName(text);
+    }
 }
 
 void AiAssistantPanel::onBrowserExtensionButtonClicked() {
-    sak::win32mcp::BrowserExtensionInstaller installer(m_browserExtensionConfig);
-    const sak::win32mcp::ExtensionInstallState state = installer.state();
-    if (state != m_browserExtensionRenderedState) {
-        // The setup state changed under the button: acting now would run the opposite
-        // of what the label offered. Re-render and make the user click again.
-        refreshBrowserExtensionStatus();
-        appendLocalEvent(
-            tr("Browser extension state changed; review the new status and click again"));
-        Q_EMIT statusMessage(tr("Browser extension state changed; click again"),
-                             sak::kTimerStatusDefaultMs);
-        return;
-    }
-    if (state == sak::win32mcp::ExtensionInstallState::Error) {
-        // An unreadable setup state must not be coerced into an install.
-        appendLocalEvent(tr("Browser extension setup status could not be read; no change made"));
-        Q_EMIT statusMessage(tr("Browser extension status could not be read"),
-                             sak::kTimerStatusDefaultMs);
-        return;
-    }
-    const bool installed = state == sak::win32mcp::ExtensionInstallState::Installed;
-    const sak::win32mcp::ExtensionInstallResult result = installed ? installer.uninstall()
-                                                                   : installer.install();
+    clickBrowserControl(false);
+}
 
+void AiAssistantPanel::onBrowserExtensionSecondaryClicked() {
+    clickBrowserControl(true);
+}
+
+void AiAssistantPanel::clickBrowserControl(bool secondary) {
+    sak::win32mcp::BrowserExtensionInstaller installer(m_browser_extension_config);
+    const sak::win32mcp::BrowserControlFacts facts =
+        sak::win32mcp::gatherBrowserControlFacts(installer, m_browser_manual_requested);
+    const sak::win32mcp::BrowserControlStatus status = sak::win32mcp::describeBrowserControl(facts);
+    if (facts.setup != m_browser_extension_rendered_state ||
+        status.action != m_browser_extension_rendered_action ||
+        status.secondary != m_browser_extension_rendered_secondary) {
+        // The state changed under the button: acting now could run the opposite of what the
+        // label offered. Re-render and make the user click again.
+        refreshBrowserExtensionStatus();
+        appendLocalEvent(tr("Browser control changed; review the new status and click again"));
+        Q_EMIT statusMessage(tr("Browser control changed; click again"),
+                             sak::kTimerStatusDefaultMs);
+        return;
+    }
+    const sak::win32mcp::BrowserControlAction action = secondary ? status.secondary : status.action;
+    if (!browserControlMayChange(action)) {
+        return;
+    }
+    runBrowserControlAction(action, installer);
+    refreshBrowserExtensionStatus();
+}
+
+// Every action that turns browser control on or off, or registers it for the manual install,
+// writes or removes the extension's policy under Software\Policies, which only an administrator
+// can change. Not running as one, S.A.K. offers the restart as administrator and does nothing
+// now -- rather than set up half of it. Update and None change nothing.
+bool AiAssistantPanel::browserControlMayChange(sak::win32mcp::BrowserControlAction action) {
+    if (action == sak::win32mcp::BrowserControlAction::Update ||
+        action == sak::win32mcp::BrowserControlAction::None) {
+        return true;
+    }
+    if (m_browser_control_elevated && m_browser_control_elevated()) {
+        return true;
+    }
+    appendLocalEvent(
+        tr("Browser control was not changed: S.A.K. Utility needs to run as "
+           "administrator to change Chrome's policy for the extension."));
+    return false;
+}
+
+void AiAssistantPanel::runBrowserControlAction(
+    sak::win32mcp::BrowserControlAction action,
+    sak::win32mcp::BrowserExtensionInstaller& installer) {
+    switch (action) {
+    case sak::win32mcp::BrowserControlAction::TurnOn:
+    case sak::win32mcp::BrowserControlAction::FinishSetup:
+        turnBrowserControlOn(installer);
+        break;
+    case sak::win32mcp::BrowserControlAction::Update:
+        openChromeExtensionsPage();
+        appendLocalEvent(
+            tr("On Chrome's Extensions page, turn on Developer mode and press "
+               "Update."));
+        break;
+    case sak::win32mcp::BrowserControlAction::TurnOff:
+        turnBrowserControlOff(installer);
+        break;
+    case sak::win32mcp::BrowserControlAction::InstallManually:
+        installBrowserControlManually(installer, false);
+        break;
+    case sak::win32mcp::BrowserControlAction::None:
+        // Nothing is offered (unreadable setup, two copies to sort out by hand): nothing is done.
+        break;
+    }
+}
+
+void AiAssistantPanel::showBrowserControlBusy(const QString& text) {
+    m_browser_extension_button->setEnabled(false);
+    m_browser_extension_secondary_button->setEnabled(false);
+    m_browser_extension_status_label->setText(text);
+    m_browser_extension_next_step_label->clear();
+    // Painted now: the work that follows is short and runs on this thread, so the event loop
+    // would only get to the label after it, and a nested event loop is not an option here.
+    m_browser_extension_status_label->repaint();
+    m_browser_extension_next_step_label->repaint();
+}
+
+void AiAssistantPanel::turnBrowserControlOn(sak::win32mcp::BrowserExtensionInstaller& installer) {
+    showBrowserControlBusy(tr("Turning browser control on..."));
+    const sak::win32mcp::ExtensionInstallResult result = installer.install();
+    if (result.ok) {
+        appendLocalEvent(tr("Browser control is on. %1").arg(result.next_step));
+        Q_EMIT statusMessage(tr("Browser control is on"), sak::kTimerStatusDefaultMs);
+        return;
+    }
     const QString detail = result.detail.trimmed().isEmpty()
                                ? result.summary
                                : tr("%1 (%2)").arg(result.summary, result.detail.trimmed());
-    appendLocalEvent(result.ok ? tr("Browser extension: %1").arg(detail)
-                               : tr("Browser extension setup failed: %1").arg(detail));
+    appendLocalEvent(
+        tr("Browser control could not be turned on: %1. %2").arg(detail, result.next_step));
     Q_EMIT statusMessage(result.summary, sak::kTimerStatusDefaultMs);
-    refreshBrowserExtensionStatus();
+}
+
+bool AiAssistantPanel::openBrowserExtensionsPage(const QString& browser, const QString& page) {
+    if (browser.isEmpty()) {
+        return false;
+    }
+    auto opened = sak::openProgramForTheUser(browser, {page});
+    if (!opened) {
+        appendLocalEvent(opened.error());
+    }
+    return opened.has_value();
+}
+
+void AiAssistantPanel::openChromeExtensionsPage() {
+    if (!m_open_chrome_extensions || !m_open_chrome_extensions()) {
+        appendLocalEvent(tr("Open chrome://extensions in Chrome (type it in the address bar)."));
+    }
+}
+
+void AiAssistantPanel::installBrowserControlManually(
+    sak::win32mcp::BrowserExtensionInstaller& installer, bool in_edge) {
+    showBrowserControlBusy(tr("Preparing the manual install..."));
+    const sak::win32mcp::ExtensionInstallResult result = installer.registerHostOnly();
+    if (!result.ok) {
+        appendLocalEvent(tr("The manual install could not be prepared: %1. %2")
+                             .arg(result.summary, result.next_step));
+        Q_EMIT statusMessage(result.summary, sak::kTimerStatusDefaultMs);
+        return;
+    }
+    const QString folder = QDir::toNativeSeparators(installer.config().unpacked_dir);
+    QGuiApplication::clipboard()->setText(folder);
+    if (!m_open_manual_folder || !m_open_manual_folder(installer.config().unpacked_dir)) {
+        appendLocalEvent(tr("Open this folder yourself: %1").arg(folder));
+    }
+    if (!in_edge) {
+        openChromeExtensionsPage();
+    } else if (!m_open_edge_extensions || !m_open_edge_extensions()) {
+        appendLocalEvent(tr("Open edge://extensions in Edge (type it in the address bar)."));
+    }
+    m_browser_manual_requested = true;
+    appendLocalEvent(tr("Manual install: %1").arg(sak::win32mcp::manualInstallSteps()));
+    Q_EMIT statusMessage(tr("The browser-extension folder's path is on the clipboard"),
+                         sak::kTimerStatusDefaultMs);
+}
+
+void AiAssistantPanel::turnBrowserControlOff(
+    const sak::win32mcp::BrowserExtensionInstaller& installer) {
+    showBrowserControlBusy(tr("Turning browser control off..."));
+    const sak::win32mcp::ExtensionInstallResult result = installer.uninstall();
+    m_browser_manual_requested = false;
+    // Confirmed from what is left on the PC, not from the result alone.
+    const QString sighting = installer.config().sighting_path;
+    const bool clear = result.ok &&
+                       installer.state() == sak::win32mcp::ExtensionInstallState::NotInstalled &&
+                       (sighting.isEmpty() || !QFileInfo::exists(sighting));
+    if (clear) {
+        appendLocalEvent(tr("Browser control is off. S.A.K. removed its Chrome policy entry, its "
+                            "helper registration and its files. %1")
+                             .arg(result.next_step));
+        Q_EMIT statusMessage(tr("Browser control is off"), sak::kTimerStatusDefaultMs);
+        return;
+    }
+    appendLocalEvent(tr("Browser control is not fully off: %1. %2")
+                         .arg(result.summary,
+                              result.next_step.isEmpty()
+                                  ? tr("Close Chrome and turn browser control off again.")
+                                  : result.next_step));
+    Q_EMIT statusMessage(result.summary, sak::kTimerStatusDefaultMs);
 }
 
 void AiAssistantPanel::setupContextPaneSessionSection(QVBoxLayout* layout, QWidget* pane) {
@@ -4268,11 +2979,10 @@ void AiAssistantPanel::setupContextPaneAgentSection(QVBoxLayout* layout, QWidget
     layout->addWidget(makeFieldLabel(pane, tr("Model")));
     m_modelCombo = new WindowFittedComboBox(pane);
     configureReadableCombo(m_modelCombo);
-    // Restricted to the supported GPT-5.6 line (sol/terra/luna); non-editable so
-    // no other model can be typed. The API-fetched list is filtered to match in
-    // onModelsReady().
+    // D1: the vendor's own models that call tools, from its last fetched list
+    // (loadCachedModelList) or the list fetched when a key is loaded (onModelsReady);
+    // non-editable, so no other model can be typed.
     m_modelCombo->setEditable(false);
-    m_modelCombo->addItems(sak::supportedOpenAiModels());
     m_modelCombo->setToolTip(tr("Choose the OpenAI model for this session"));
     setAccessible(m_modelCombo, tr("AI model"), tr("OpenAI model for the active session"));
     connect(m_modelCombo, &QComboBox::currentTextChanged, this, [this]() {
@@ -4774,25 +3484,40 @@ void AiAssistantPanel::connectOpenAiClientSignals() {
     qRegisterMetaType<sak::ai::AiCommandResult>("sak::ai::AiCommandResult");
     Q_ASSERT(m_client);
     connect(m_client.get(),
-            &ai::OpenAIResponsesClient::requestStarted,
+            &ai::ModelClient::requestStarted,
             this,
             &AiAssistantPanel::onRequestStarted);
     connect(m_client.get(),
-            &ai::OpenAIResponsesClient::requestFinished,
+            &ai::ModelClient::requestFinished,
             this,
             &AiAssistantPanel::onRequestFinished);
+    connect(
+        m_client.get(), &ai::ModelClient::responseReady, this, &AiAssistantPanel::onResponseReady);
+    m_client->setPriceBook(m_model_prices);
+    connect(m_client.get(), &ai::ModelClient::modelsReady, this, &AiAssistantPanel::onModelsReady);
     connect(m_client.get(),
-            &ai::OpenAIResponsesClient::responseReady,
+            &ai::ModelClient::modelEntriesReady,
             this,
-            &AiAssistantPanel::onResponseReady);
-    connect(m_client.get(),
-            &ai::OpenAIResponsesClient::modelsReady,
-            this,
-            &AiAssistantPanel::onModelsReady);
-    connect(m_client.get(),
-            &ai::OpenAIResponsesClient::requestFailed,
-            this,
-            &AiAssistantPanel::onRequestFailed);
+            &AiAssistantPanel::onModelEntriesReady);
+    connect(
+        m_client.get(), &ai::ModelClient::modelRefused, this, &AiAssistantPanel::onModelRefused);
+    connect(
+        m_client.get(), &ai::ModelClient::requestFailed, this, &AiAssistantPanel::onRequestFailed);
+}
+
+void AiAssistantPanel::detachLegacyChatFromClient() {
+    disconnect(m_client.get(),
+               &ai::ModelClient::requestStarted,
+               this,
+               &AiAssistantPanel::onRequestStarted);
+    disconnect(m_client.get(),
+               &ai::ModelClient::requestFinished,
+               this,
+               &AiAssistantPanel::onRequestFinished);
+    disconnect(
+        m_client.get(), &ai::ModelClient::responseReady, this, &AiAssistantPanel::onResponseReady);
+    disconnect(
+        m_client.get(), &ai::ModelClient::requestFailed, this, &AiAssistantPanel::onRequestFailed);
 }
 
 void AiAssistantPanel::connectExecutionBrokerSignals() {
@@ -4866,23 +3591,67 @@ void AiAssistantPanel::ensureActivityTimer() {
     }
 }
 
+void AiAssistantPanel::loadModelEndpointSettings() {
+    // Where local, custom and Azure vendors are reached, and the plain-HTTP opt-ins (plan 4.3,
+    // 4.6a). Unreadable settings are reported and none are used: those vendors then refuse.
+    const auto settings = ai::loadModelEndpointSettings(ai::modelEndpointSettingsPath());
+    if (!settings) {
+        appendLocalEvent(settings.error());
+        return;
+    }
+    m_model_credentials->setEndpointSettings(*settings);
+}
+
+
+void AiAssistantPanel::loadChatSpendSettings() {
+    // The per-chat dollar cap (D8): $1.00 unless the technician set another, or none. An
+    // unreadable setting is reported and the default kept.
+    m_client->setSpendLedger(m_chat_spend);
+    const auto settings = ai::loadChatSpendSettings(ai::chatSpendSettingsPath());
+    if (!settings) {
+        appendLocalEvent(settings.error());
+        return;
+    }
+    m_chat_spend->setCap(settings->cap);
+}
+
+void AiAssistantPanel::loadModelUserFacts() {
+    // The technician's own facts (data/config): prices entered for unpriced models, local models'
+    // tool calling and context (plan 4.5). Unreadable facts are reported and none are used.
+    const auto facts = ai::loadModelUserFacts(ai::modelUserFactsPath());
+    if (!facts) {
+        appendLocalEvent(facts.error());
+        return;
+    }
+    m_model_prices->setUserFacts(*facts);
+}
+
 void AiAssistantPanel::loadRememberedApiKey() {
-    Q_ASSERT(m_credentialStore);
-    QString error;
-    const QString remembered_key = m_credentialStore->loadApiKey(&error);
-    if (!remembered_key.isEmpty()) {
-        m_apiKey = remembered_key;
-        setApiKeyStatus(tr("Remembered key loaded"),
-                        sak::ui::kStatusColorSuccess,
-                        QString(QChar(kStatusMarkerSuccess)),
-                        sak::ui::kStatusColorSuccess);
-        appendLocalEvent(tr("Remembered OpenAI key loaded from encrypted app credential file"));
-    } else if (!error.isEmpty()) {
+    // Owner ruling D15: the app folder's key vault is the only place a key is kept. S.A.K.
+    // 0.9.3's OpenAI key file is moved into it once; then a vault with no passphrase opens and
+    // its keys load (a protected one waits for its passphrase, the first time AI needs it).
+    Q_ASSERT(m_model_credential_store);
+    if (const ai::ModelVendorPreset* openai = m_client->vendorFor(QStringLiteral("openai"))) {
+        const auto moved = m_model_credential_store->migrateLegacyOpenAiKey(*openai);
+        if (!moved || !moved->isEmpty()) {
+            appendLocalEvent(moved ? *moved : moved.error());
+        }
+    }
+    const auto opened = m_model_credential_store->openVault();
+    if (!opened) {
         setApiKeyStatus(tr("Credential load failed"),
                         sak::ui::kStatusColorError,
                         QString(QChar(kStatusMarkerError)),
                         sak::ui::kStatusColorError);
-        appendLocalEvent(tr("Credential load failed: %1").arg(error));
+        appendLocalEvent(tr("Credential load failed: %1").arg(opened.error()));
+        return;
+    }
+    if (m_model_credentials->hasApiKey(modelVendorId())) {
+        setApiKeyStatus(tr("Remembered key loaded"),
+                        sak::ui::kStatusColorSuccess,
+                        QString(QChar(kStatusMarkerSuccess)),
+                        sak::ui::kStatusColorSuccess);
+        appendLocalEvent(tr("Remembered OpenAI key loaded from the app folder's key vault"));
     }
 }
 
@@ -4930,11 +3699,6 @@ void AiAssistantPanel::updateReportButton(bool busy) {
                         "a report"));
 }
 
-static bool canResumeWorkflowInputGate(const ai::AiHumanGate& gate) {
-    return gate.kind == QLatin1String("workflow_input") &&
-           gate.name == QLatin1String("required_input");
-}
-
 static bool canResumeApprovalGate(const ai::AiHumanGate& gate) {
     return gate.kind == QLatin1String("approval") &&
            (gate.name == QLatin1String("command_approval") ||
@@ -4948,8 +3712,7 @@ static bool canResumeRecoveryGate(const ai::AiHumanGate& gate) {
 }
 
 static bool canResumeHumanGate(const ai::AiHumanGate& gate) {
-    return gate.isPending() && (canResumeWorkflowInputGate(gate) || canResumeApprovalGate(gate) ||
-                                canResumeRecoveryGate(gate));
+    return gate.isPending() && (canResumeApprovalGate(gate) || canResumeRecoveryGate(gate));
 }
 
 void AiAssistantPanel::updateResumeGateButton(bool has_key, bool busy) {
@@ -4967,7 +3730,7 @@ void AiAssistantPanel::updateResumeGateButton(bool has_key, bool busy) {
 }
 
 void AiAssistantPanel::updateCredentialControls() {
-    const bool has_key = ai::OpenAIResponsesClient::hasUsableApiKey(apiKey());
+    const bool has_key = hasModelCredential();
     const bool busy = isAiBusy();
     updateLoadKeyButton(has_key, busy);
     if (m_newSessionButton != nullptr) {
@@ -5007,7 +3770,7 @@ void AiAssistantPanel::updatePrimaryActionButton() {
         return;
     }
 
-    const bool has_key = ai::OpenAIResponsesClient::hasUsableApiKey(apiKey());
+    const bool has_key = hasModelCredential();
     m_sendButton->setText(tr("Send"));
     m_sendButton->setIcon(sak::buttonIcon(QStringLiteral(":/icons/icons/button-send.svg")));
     m_sendButton->setIconSize(QSize(sak::ui::kUiIconSmall, sak::ui::kUiIconSmall));
@@ -5139,7 +3902,7 @@ ai::AiPanelActivity AiAssistantPanel::currentAiActivity() const {
     activity.tool_turn_active = m_toolTurn.active();
     activity.workflow_run_active = m_workflowRunActive;
     activity.execution_broker_running = m_executionBroker && m_executionBroker->isRunning();
-    activity.offline_worker_running = m_offline_operation_running.load();
+    activity.offline_worker_running = m_offline_operation_running->load();
     // The runner is the ONE authority on the async built-in tool: it stays running after
     // Stop detaches the job (detach only drops the result), so a blocking install/recipe
     // that is still mutating the machine keeps the panel busy until it actually drains.
@@ -5386,8 +4149,74 @@ void AiAssistantPanel::dispatchQueuedPromptIfIdle() {
     });
 }
 
-QString AiAssistantPanel::apiKey() const {
-    return m_apiKey.trimmed();
+bool AiAssistantPanel::hasModelCredential() const {
+    return m_model_credentials && m_model_credentials->hasApiKey(modelVendorId());
+}
+
+QString AiAssistantPanel::modelVendorId() {
+    return QString::fromLatin1(ai::kDefaultModelVendorId);
+}
+
+void AiAssistantPanel::recordTurnItems(const QVector<ai::TurnItem>& items) {
+    if (!m_turn_history || !m_conversationStore || items.isEmpty() ||
+        m_conversationStore->currentSessionId().isEmpty()) {
+        return;
+    }
+    QString error;
+    if (!m_turn_history->append(items, &error)) {
+        appendLocalEvent(tr("Turn history log failed: %1").arg(error));
+    }
+}
+
+bool AiAssistantPanel::modelVendorHasHostedWebSearch() const {
+    // Asked for only where the vendor has it: every vendor without hosted search refuses the tool
+    // (P2a), and the request would be refused before it is sent.
+    const ai::ModelVendorPreset* vendor = m_client ? m_client->vendorFor(modelVendorId()) : nullptr;
+    const QString model = m_modelCombo != nullptr ? m_modelCombo->currentText() : QString();
+    return vendor != nullptr && ai::vendorHasHostedWebSearch(*vendor, model);
+}
+
+bool AiAssistantPanel::modelVendorKeepsConversation() const {
+    const ai::ModelVendorPreset* vendor = m_client ? m_client->vendorFor(modelVendorId()) : nullptr;
+    // An unknown vendor is refused by ModelClient when the request is sent; which way the chat
+    // would have continued does not matter then.
+    return vendor == nullptr || vendor->server_side_state;
+}
+
+void AiAssistantPanel::applyReplayedHistory(ai::OpenAIResponseRequest& request,
+                                            const QVector<ai::TurnItem>& pending) const {
+    QVector<ai::TurnItem> items;
+    const QString session_id = m_conversationStore ? m_conversationStore->currentSessionId()
+                                                   : QString();
+    if (m_turn_history && !session_id.isEmpty()) {
+        QString error;
+        std::optional<QVector<ai::TurnItem>> loaded = m_turn_history->load(session_id, &error);
+        if (!loaded.has_value()) {
+            if (request.validation_error.isEmpty()) {
+                request.validation_error =
+                    QStringLiteral("This chat's history could not be read, so it was not sent: %1")
+                        .arg(error);
+            }
+            return;
+        }
+        items = std::move(*loaded);
+    }
+    items += pending;
+    request.history = ai::TurnHistoryStore::replay(items, request.vendor_id, request.model);
+}
+
+QVector<ai::TurnItem> AiAssistantPanel::contextAttachmentReferences() const {
+    QVector<ai::TurnItem> references;
+    references.reserve(m_contextItems.size());
+    for (const auto& item : m_contextItems) {
+        ai::TurnItem reference;
+        reference.kind = ai::TurnItemKind::Attachment;
+        reference.attachment_kind = contextItemKindLabel(item.type);
+        reference.label = contextItemLabel(item);
+        reference.path = item.path;
+        references.append(reference);
+    }
+    return references;
 }
 
 void AiAssistantPanel::emitStatusDetails() {
@@ -5875,7 +4704,8 @@ bool AiAssistantPanel::isAsyncBuiltInKind(ai::AiToolCallKind kind) {
            kind == ai::AiToolCallKind::OfflineDownloader ||
            kind == ai::AiToolCallKind::ProviderGateway ||
            kind == ai::AiToolCallKind::DelegateSubagent ||
-           kind == ai::AiToolCallKind::RunWorkflow || kind == ai::AiToolCallKind::AppAction;
+           kind == ai::AiToolCallKind::RunWorkflow || kind == ai::AiToolCallKind::AppAction ||
+           kind == ai::AiToolCallKind::WebFetch;
 }
 
 QString AiAssistantPanel::builtInToolStatus(const ai::AiToolDispatcher::DispatchOutcome& outcome) {
@@ -6076,6 +4906,14 @@ ai::AiToolCallContext AiAssistantPanel::captureToolCallContext() const {
     context.session_policy = accessToolPolicy(context.access_mode);
     context.cancel_token = m_runToken;
     context.user_message = m_activeUserMessage;
+    // What a sub-agent the call spawns talks to and spends against (delegate_subagent), read
+    // here with the rest so the family never reads a widget.
+    context.model_vendor_id = modelVendorId();
+    context.model = m_modelCombo != nullptr ? m_modelCombo->currentText().trimmed() : QString();
+    context.hosted_web_search = modelVendorHasHostedWebSearch();
+    context.chat_spend = m_chat_spend;
+    // Unattended cannot be selected without its danger confirmation (confirmUnattendedAccess).
+    context.unattended_confirmed = context.access_mode == ai::AiAccessMode::UnattendedFullAccess;
     return context;
 }
 
@@ -6892,20 +5730,20 @@ bool AiAssistantPanel::createRestorePoint() {
         return handleRestorePointBrokerUnavailable();
     }
 
-    const QString description = restorePointDescription();
-    const QJsonObject payload = restorePointPayload(restorePointScript(description));
+    const QString description = ai::AiRestorePointService::newDescription();
     appendLocalEvent(tr("Requesting Windows restore point (requires admin)"));
     Q_EMIT statusMessage(tr("Creating Windows restore point..."), sak::kTimerStatusDefaultMs);
     QJsonObject trace_metadata;
     traceRestorePointStart(&trace_metadata, description);
-    const auto result = m_elevationBroker->executeTask(QStringLiteral("RunPowerShell"),
-                                                       tr("Create AI session restore point"),
-                                                       payload);
-    if (!result) {
-        return handleRestorePointExecutionError(fromStringView(to_string(result.error())),
-                                                trace_metadata);
+    // The script, the payload and the reply rules are AiRestorePointService's one implementation.
+    // This still runs on the GUI thread, as it always has, until phase F moves the panel's
+    // restore point to the service's start().
+    const ai::AiRestorePointResult result = ai::AiRestorePointService::createBlocking(
+        m_elevationBroker.get(), tr("Create AI session restore point"), description);
+    if (result.request_failed) {
+        return handleRestorePointExecutionError(result.error_message, trace_metadata);
     }
-    return handleRestorePointResponse(result->data, trace_metadata);
+    return handleRestorePointResponse(result, trace_metadata);
 }
 
 bool AiAssistantPanel::handleRestorePointBrokerUnavailable() {
@@ -6918,32 +5756,6 @@ bool AiAssistantPanel::handleRestorePointBrokerUnavailable() {
                  QStringLiteral("failed"),
                  metadata);
     return false;
-}
-
-QString AiAssistantPanel::restorePointDescription() const {
-    return QStringLiteral("SAK AI session %1")
-        .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
-}
-
-QString AiAssistantPanel::restorePointScript(const QString& description) const {
-    // $ErrorActionPreference + -ErrorAction Stop are load-bearing: without them a
-    // NON-terminating Checkpoint-Computer error never reaches catch, and the success
-    // marker would be printed with exit 0 for a restore point that was never created.
-    return QStringLiteral(
-               "$ErrorActionPreference = 'Stop'; "
-               "try { Checkpoint-Computer -Description '%1' -RestorePointType MODIFY_SETTINGS "
-               "-ErrorAction Stop; "
-               "Write-Output 'restore-point-created' } "
-               "catch { Write-Error $_; exit 1 }")
-        .arg(description);
-}
-
-QJsonObject AiAssistantPanel::restorePointPayload(const QString& script) const {
-    QJsonObject payload;
-    payload[QStringLiteral("command")] = script;
-    payload[QStringLiteral("timeout_seconds")] = kRestorePointTimeoutSec;
-    payload[QStringLiteral("max_output_bytes")] = kRestorePointMaxOutputBytes;
-    return payload;
 }
 
 void AiAssistantPanel::traceRestorePointStart(QJsonObject* trace_metadata,
@@ -6969,38 +5781,27 @@ bool AiAssistantPanel::handleRestorePointExecutionError(const QString& error_mes
     return false;
 }
 
-bool AiAssistantPanel::handleRestorePointResponse(const QJsonObject& response_data,
+bool AiAssistantPanel::handleRestorePointResponse(const ai::AiRestorePointResult& result,
                                                   QJsonObject trace_metadata) {
-    const QString stdout_text = response_data.value(QStringLiteral("stdout")).toString();
-    const int exit_code = response_data.value(QStringLiteral("exit_code")).toInt(-1);
-    // A cancelled or timed-out helper run can still carry a zero exit code and a partial
-    // stdout; neither may be read as a created restore point.
-    const bool aborted = response_data.value(QStringLiteral("timed_out")).toBool(false) ||
-                         response_data.value(QStringLiteral("cancelled")).toBool(false);
-    if (!aborted && exit_code == kRestorePointSuccessExitCode &&
-        stdout_text.contains(QStringLiteral("restore-point-created"))) {
+    if (result.created) {
         appendLocalEvent(tr("Windows restore point created"));
         Q_EMIT statusMessage(tr("Restore point created"), sak::kTimerStatusDefaultMs);
-        trace_metadata[QStringLiteral("summary")] = tr("Windows restore point created");
-        trace_metadata[QStringLiteral("exit_code")] = exit_code;
+        trace_metadata.insert(QStringLiteral("summary"), tr("Windows restore point created"));
+        trace_metadata.insert(QStringLiteral("exit_code"), result.exit_code);
         traceAiEvent(QStringLiteral("restore_point"),
                      QStringLiteral("windows_restore_point"),
                      QStringLiteral("completed"),
                      trace_metadata);
         return true;
     }
-    const QString stderr_text = response_data.value(QStringLiteral("stderr")).toString();
-    appendLocalEvent(
-        tr("Restore point creation reported exit %1: %2")
-            .arg(exit_code)
-            .arg(stderr_text.trimmed().isEmpty() ? stdout_text.trimmed() : stderr_text.trimmed()));
+    appendLocalEvent(tr("Restore point creation reported exit %1: %2")
+                         .arg(result.exit_code)
+                         .arg(result.output_detail));
     Q_EMIT statusMessage(tr("Restore point not created (see log)"), sak::kTimerStatusDefaultMs);
-    trace_metadata[QStringLiteral("summary")] = tr("Restore point creation failed");
-    trace_metadata[QStringLiteral("exit_code")] = exit_code;
-    trace_metadata[QStringLiteral("error_message")] =
-        stderr_text.trimmed().isEmpty()
-            ? stdout_text.trimmed().left(kRestorePointErrorPreviewChars)
-            : stderr_text.trimmed().left(kRestorePointErrorPreviewChars);
+    trace_metadata.insert(QStringLiteral("summary"), tr("Restore point creation failed"));
+    trace_metadata.insert(QStringLiteral("exit_code"), result.exit_code);
+    trace_metadata.insert(QStringLiteral("error_message"),
+                          result.output_detail.left(kRestorePointErrorPreviewChars));
     traceAiEvent(QStringLiteral("restore_point"),
                  QStringLiteral("windows_restore_point"),
                  QStringLiteral("failed"),
@@ -7010,129 +5811,189 @@ bool AiAssistantPanel::handleRestorePointResponse(const QJsonObject& response_da
 
 QJsonObject AiAssistantPanel::runScreenshotTool(const ai::AiToolCallContext& context,
                                                 const QString& reason) {
-    // QScreen/QPixmap are GUI-affine. A workflow phase or async tool handler dispatches
-    // this on a worker thread, so marshal the whole capture onto the GUI thread rather
-    // than grabbing and saving the screen off-thread (undefined behavior / crash).
-    if (!isOnGuiThread()) {
-        return runOnGuiThread(
-            [this, &context, &reason]() { return runScreenshotTool(context, reason); });
-    }
-    QJsonObject result;
-    result[QStringLiteral("success")] = false;
-    if (!context.session_store) {
-        result[QStringLiteral("error_message")] =
-            QStringLiteral("No active AI session for screenshot");
-        return result;
-    }
-    QScreen* screen = QGuiApplication::primaryScreen();
-    if (screen == nullptr) {
-        result[QStringLiteral("error_message")] = QStringLiteral("No primary screen available");
-        return result;
-    }
-    const QPixmap pixmap = screen->grabWindow(0);
-    if (pixmap.isNull()) {
-        result[QStringLiteral("error_message")] =
-            QStringLiteral("Screen capture returned empty image");
-        return result;
-    }
-    const QString filename =
-        QStringLiteral("screenshot_%1.png")
-            .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd_HHmmsszzz")));
-    QByteArray png_bytes;
-    QBuffer png_buffer(&png_bytes);
-    if (!png_buffer.open(QIODevice::WriteOnly) || !pixmap.save(&png_buffer, "PNG")) {
-        result[QStringLiteral("error_message")] =
-            QStringLiteral("Failed to encode screenshot as PNG");
-        return result;
-    }
-    QString error;
-    const QString path = context.session_store->writeArtifactFile(
-        QStringLiteral("screenshots"), filename, png_bytes, &error);
-    if (path.isEmpty()) {
-        result[QStringLiteral("error_message")] = error;
-        return result;
-    }
-    result[QStringLiteral("success")] = true;
-    result[QStringLiteral("path")] = path;
-    result[QStringLiteral("width")] = pixmap.width();
-    result[QStringLiteral("height")] = pixmap.height();
-    result[QStringLiteral("reason")] = reason;
-    refreshArtifactsAfterWrite(path);
-    return result;
+    return m_screenshot_tool->capture(reportingToolContext(context), reason);
 }
 
-QString AiAssistantPanel::resolveDownloadFileName(const ai::AiToolCallContext& context,
-                                                  const QUrl& url,
-                                                  const QString& url_string,
-                                                  const QString& filename,
-                                                  QString* error_message) {
-    if (!context.session_store) {
-        *error_message = QStringLiteral("No active AI session for download");
-        return {};
+ai::AiScreenshotToolHandler::ScreenGrab AiAssistantPanel::guiThreadScreenGrab() const {
+    // QScreen/QPixmap are GUI-affine. A workflow phase or async tool handler runs the screenshot
+    // family on a worker thread, so the capture itself is marshalled onto the GUI thread rather
+    // than grabbed and encoded off-thread (undefined behavior / crash).
+    return [this] {
+        return runOnGuiThread([] { return grabPrimaryScreenPng(); });
+    };
+}
+
+ai::AiChatRunRoutes* AiAssistantPanel::chatRunRoutes() {
+    if (!m_chat_run_routes) {
+        // A run's card is answered by the Workflows tab's chat runs (IFlowChatRuns::
+        // answerQuestion), through the same forwarder the runner's flow family uses.
+        m_chat_run_routes = std::make_unique<ai::AiChatRunRoutes>(
+            [this](const QString& chat_id, const ai::AiQuestionSettledEvent& settled) {
+                return answerChatRunQuestion(chat_id, settled);
+            });
     }
-    if (!url.isValid() || url.scheme().toLower() != QLatin1String("https")) {
-        *error_message = QStringLiteral("Only https URLs are accepted; got '%1'").arg(url_string);
-        return {};
+    return m_chat_run_routes.get();
+}
+
+std::expected<void, QString> AiAssistantPanel::answerChatRunQuestion(
+    const QString& chat_id, const ai::AiQuestionSettledEvent& settled) {
+    const auto answered = m_flow_chat_runs->answerQuestion(chat_id, settled);
+    if (!answered) {
+        return std::unexpected(answered.error().message);
     }
-    if (isBlockedDownloadHost(url)) {
-        *error_message = QStringLiteral(
-                             "Download host is not allowed (URL credentials, loopback, or a "
-                             "private/link-local address): '%1'")
-                             .arg(url_string);
-        return {};
+    return {};
+}
+
+void AiAssistantPanel::connectWorkflowsToChat(ai::IAiToolRunner* runner,
+                                              ai::AiApprovalService& approvals) {
+    if (!m_flows_panel || runner == nullptr) {
+        return;
     }
-    const QString safe_name = safeDownloadFileName(url, filename);
-    if (safe_name.isEmpty()) {
-        *error_message = QStringLiteral("Download filename '%1' is not a usable Windows file name")
-                             .arg(filename);
-        return {};
+    // The ONE tool runner: the Workflows tab's runs go through the chat's runner, and so do the
+    // runs the chat starts there.
+    const QPointer<AiAssistantPanel> self(this);
+    m_flows_panel->connectToolRunner(FlowToolRunnerSource{
+        .runner = [self] -> ai::IAiToolRunner* {
+            return self.isNull() || !self->m_chat_host ? nullptr : self->m_chat_host->toolRunner();
+        },
+        .lease_manager_available =
+            [self] { return !self.isNull() && self->chatToolLeaseManagerAvailable(); },
+    });
+    const auto joined = m_flow_chat_runs->bindTo(*m_flows_panel, runner, approvals);
+    if (!joined) {
+        logWarning("AI chat: the chat cannot run workflows: {}", joined.error().toStdString());
     }
-    return safe_name;
+}
+
+void AiAssistantPanel::buildWorkflowsForChat(ai::IAiToolRunner* runner,
+                                             ai::AiApprovalService& approvals) {
+    // At the chat's first show, not the Workflows tab's: the chat lists the library's workflows
+    // whether or not that tab was ever opened. Its own page factory builds it (one FlowsPanel).
+    if (!m_flows_panel && m_sub_tabs != nullptr && m_workflows_tab_index >= 0) {
+        QElapsedTimer timer;
+        timer.start();
+        m_sub_tabs->buildPage(m_workflows_tab_index);
+        logInfo("AI chat: the Workflows tab was built for the chat's first show in {} ms",
+                timer.elapsed());
+    }
+    connectWorkflowsToChat(runner, approvals);
+}
+
+bool AiAssistantPanel::chatFlowListed(const QString& flow_id) const {
+    const QList<flow::FlowChatCatalogEntry> listed = m_flow_chat_runs->catalog();
+    return std::ranges::any_of(listed, [&flow_id](const flow::FlowChatCatalogEntry& entry) {
+        return entry.flow_id == flow_id;
+    });
+}
+
+QList<ai::AiChatWorkflowEntry> AiAssistantPanel::chatWorkflowCatalog() const {
+    // FLOWS2's catalog through the forwarder, field for field: what the model reads and what the
+    // chat's workflow picker lists. Empty until the Workflows tab's runs are joined.
+    QList<ai::AiChatWorkflowEntry> entries;
+    for (const flow::FlowChatCatalogEntry& entry : m_flow_chat_runs->catalog()) {
+        entries.append(ai::AiChatWorkflowEntry{
+            .flow_id = entry.flow_id,
+            .name = entry.name,
+            .summary = entry.summary,
+            .built_in = entry.built_in,
+            .inputs = entry.inputs,
+        });
+    }
+    return entries;
+}
+
+void AiAssistantPanel::openWorkflowsForAdd() {
+    // The chat's "+ Add workflow...": the Workflows tab, where New and Import are. Nothing is
+    // attached, not even a workflow made or imported there next.
+    if (m_sub_tabs == nullptr || m_workflows_tab_index < 0) {
+        logWarning("AI chat: the Workflows tab is not there to add a workflow in");
+        return;
+    }
+    m_sub_tabs->setCurrentIndex(m_workflows_tab_index);
+}
+
+ai::AiToolServices AiAssistantPanel::chatToolServices() {
+    // The chat's own services, made the first time a runner is (its session host, after the Chat
+    // page's first paint); this panel's old chat keeps its own until it goes (phase F).
+    if (!m_chat_tool_services) {
+        m_chat_tool_services = std::make_unique<ai::AiToolServiceHost>(m_quickActions,
+                                                                       guiThreadScreenGrab());
+    }
+    ai::AiToolServices services = m_chat_tool_services->services();
+    // delegate_subagent: each sub-agent's model client on this panel's credentials and prices.
+    services.subagent_client = ai::aiSubagentModelClientMaker(m_model_credentials, m_model_prices);
+    // run_workflow and flow_step post a run's events to the chat that started it (H5).
+    services.chat_runs = chatRunRoutes();
+    // ...and reach the Workflows tab's chat runs through the forwarder, joined once the runner and
+    // the tab both exist (connectWorkflowsToChat).
+    services.flow_runs = m_flow_chat_runs.get();
+    // A pooled MCP server of the chat closes once unused for kAiMcpSessionIdleReap, as the old
+    // chat's do (the same AiMcpIdleReaper): each gateway call arms the reap when it returns.
+    if (m_chat_mcp_idle_reaper == nullptr) {
+        m_chat_mcp_idle_reaper =
+            new ai::AiMcpIdleReaper(services.mcp_pool, ai::kAiMcpSessionIdleReap, this);
+    }
+    services.mcp_call_finished = ai::AiMcpIdleReaper::armer(m_chat_mcp_idle_reaper);
+    // The command record the old chat writes (recordToolCallCommand): called on the worker that
+    // ran the command, so the session host writes it on the GUI thread, into the open chat only.
+    const QPointer<AiAssistantPanel> self(this);
+    services.record_command = [self](const ai::AiToolCallContext& context,
+                                     const QString& preview,
+                                     const QJsonObject& result_json) {
+        const bool queued = QMetaObject::invokeMethod(
+            qApp,
+            [self, context, preview, result_json] {
+                if (!self.isNull() && self->m_chat_host) {
+                    self->m_chat_host->recordCommand(context, preview, result_json);
+                }
+            },
+            Qt::QueuedConnection);
+        if (!queued) {
+            logWarning("AI chat: a command record could not be handed to the chat");
+        }
+    };
+    return services;
+}
+
+std::unique_ptr<ai::IAiToolRunner> AiAssistantPanel::makeChatToolRunner() {
+    const ai::AiToolServices services = chatToolServices();
+    std::unique_ptr<ai::AiFamilyToolRunner> runner = ai::makeProductToolRunner(services);
+    if (!runner) {
+        logError("AI chat: the product tool runner could not be made");
+    }
+    return runner;
+}
+
+bool AiAssistantPanel::chatToolLeaseManagerAvailable() const {
+    return m_chat_tool_services != nullptr && m_chat_tool_services->services().leases != nullptr;
+}
+
+void AiAssistantPanel::setChatToolRunnerElevated(ai::IAiToolRunner& runner, bool elevated) {
+    if (auto* family = qobject_cast<ai::AiFamilyToolRunner*>(&runner)) {
+        family->setHostElevated(elevated);
+    }
 }
 
 QJsonObject AiAssistantPanel::runDownloadTool(const ai::AiToolCallContext& context,
                                               const QString& url_string,
                                               const QString& filename) {
-    QJsonObject result;
-    result[QStringLiteral("success")] = false;
-    const QUrl url(url_string);
-    QString error;
-    const QString safe_name = resolveDownloadFileName(context, url, url_string, filename, &error);
-    if (safe_name.isEmpty()) {
-        result[QStringLiteral("error_message")] = error;
-        return result;
-    }
+    return ai::AiDownloadToolHandler::download(reportingToolContext(context), url_string, filename);
+}
 
-    QByteArray bytes;
-    const std::function<bool()> cancel_requested = context.cancelCheck();
-    if (!downloadUrlBytes(url, &bytes, &error, cancel_requested)) {
-        result[QStringLiteral("error_message")] = error;
-        return result;
-    }
-    // Stop between the transfer and the write must neither leave a file behind nor be
-    // reported as a completed download.
-    if (cancel_requested()) {
-        result[QStringLiteral("error_message")] = QStringLiteral("Download cancelled");
-        return result;
-    }
-    // The chat the call was dispatched in, whatever is open now.
-    const QString destination = context.session_store->writeArtifactFile(
-        QStringLiteral("downloads"), safe_name, bytes, &error);
-    if (destination.isEmpty()) {
-        result[QStringLiteral("error_message")] = error;
-        return result;
-    }
-
-    const QString sha256 =
-        QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
-
-    result[QStringLiteral("success")] = true;
-    result[QStringLiteral("path")] = destination;
-    result[QStringLiteral("size_bytes")] = static_cast<double>(bytes.size());
-    result[QStringLiteral("sha256")] = sha256;
-    result[QStringLiteral("source_url")] = url_string;
-    refreshArtifactsAfterWrite(destination);
-    return result;
+ai::AiToolCallContext AiAssistantPanel::reportingToolContext(const ai::AiToolCallContext& context) {
+    // The families report through the call's context; this panel shows notes in its event log,
+    // streams output to the Log window, and refreshes the artifact list for written files.
+    ai::AiToolCallContext reporting = context;
+    reporting.report.note = [this](const QString& text) {
+        appendLocalEvent(text);
+    };
+    reporting.report.output = [this](const QString& text) {
+        Q_EMIT logOutput(text);
+    };
+    reporting.report.artifact_written = [this](const QString& path) {
+        refreshArtifactsAfterWrite(path);
+    };
+    return reporting;
 }
 
 QJsonObject AiAssistantPanel::runWorkflowPowerShellTool(const ai::AiToolCallContext& context,
@@ -7260,88 +6121,85 @@ ai::AiCommandResult AiAssistantPanel::executeStandardWorkflowPowerShellRequest(
     const ai::AiToolCallContext& context,
     const ai::AiCommandRequest& request,
     const QString& command_id) {
-    ai::AiCommandResult command_result;
-    bool finished = false;
-    QSemaphore done;
-    QThread command_thread;
-    QObject* worker = new QObject;
-    worker->moveToThread(&command_thread);
-    QObject::connect(&command_thread, &QThread::finished, worker, &QObject::deleteLater);
-    QObject::connect(&command_thread,
-                     &QThread::started,
-                     worker,
-                     [this,
-                      worker,
-                      request,
-                      command_id,
-                      should_cancel = context.cancelCheck(),
-                      &command_result,
-                      &finished,
-                      &done,
-                      &command_thread]() {
-                         auto* broker = new ai::ExecutionBroker(worker);
-                         auto* cancel_timer = new QTimer(worker);
-                         connectWorkflowPowerShellLogging(broker, worker);
-                         QObject::connect(broker,
-                                          &ai::ExecutionBroker::finished,
-                                          worker,
-                                          [&](const QString&, const ai::AiCommandResult& result) {
-                                              command_result = result;
-                                              finished = true;
-                                              done.release();
-                                              command_thread.quit();
-                                          });
-                         connectWorkflowPowerShellCancelPolling(
-                             cancel_timer, broker, worker, should_cancel);
-                         (void)broker->startPowerShell(request, command_id);
-                     });
-    command_thread.start();
-    done.acquire();
-    command_thread.quit();
-    // SAK-ALLOW-BLOCKING: `command_thread` is a stack local destroyed on return, and
-    // ~QThread on a live thread aborts the process. The broker's finished handler has
-    // already released `done` and quit the thread, so nothing is left to run.
-    command_thread.wait();
-    if (!finished) {
-        command_result.error_message =
+    // What the command's job writes for this caller, shared with the job.
+    struct CommandRun {
+        ai::AiCommandResult result;
+        bool finished{false};
+    };
+    const auto run = std::make_shared<CommandRun>();
+    // The job posts its output lines to this panel; the gate stops that the moment this caller
+    // stops waiting, so a job still winding down never reaches a panel that may be gone.
+    const auto gate = std::make_shared<HostedJobGate>();
+    const std::function<bool()> should_cancel = context.cancelCheck();
+    // The broker ends the command at its own timeout and the job polls the call's token, so the
+    // job normally reports long before its budget; past it, it is asked to stop and contained.
+    const HostedJobEnd end = runHostedJob(
+        [this, run, gate, request, command_id, should_cancel](QObject* worker,
+                                                              const HostedJobDone& done) {
+            auto* broker = new ai::ExecutionBroker(worker);
+            auto* cancel_timer = new QTimer(worker);
+            connectWorkflowPowerShellLogging(broker, worker, gate);
+            QObject::connect(broker,
+                             &ai::ExecutionBroker::finished,
+                             worker,
+                             [run, done](const QString&, const ai::AiCommandResult& result) {
+                                 run->result = result;
+                                 run->finished = true;
+                                 done();
+                             });
+            connectWorkflowPowerShellCancelPolling(cancel_timer, broker, worker, should_cancel);
+            (void)broker->startPowerShell(request, command_id);
+        },
+        run,
+        {
+            .budget_ms = hostedJobBudget(
+                static_cast<int>(std::min<qint64>(static_cast<qint64>(request.timeout_seconds) *
+                                                      kMillisecondsPerSecond,
+                                                  std::numeric_limits<int>::max())),
+                kWorkflowCommandOverrunGraceMs),
+            .should_cancel = should_cancel,
+            .request_stop = nullptr,
+            .what = QStringLiteral("Workflow PowerShell command %1").arg(command_id),
+            .gate = gate,
+        });
+    if (end != HostedJobEnd::Finished) {
+        ai::AiCommandResult abandoned;
+        abandoned.error_message =
+            should_cancel()
+                ? QStringLiteral("Workflow PowerShell command was cancelled and did not stop")
+                : QStringLiteral("Workflow PowerShell command did not finish within its timeout");
+        return abandoned;
+    }
+    if (!run->finished) {
+        run->result.error_message =
             QStringLiteral("Workflow PowerShell command did not report completion");
     }
-    return command_result;
+    return run->result;
 }
 
-void AiAssistantPanel::connectWorkflowPowerShellLogging(ai::ExecutionBroker* broker,
-                                                        QObject* worker) {
+void AiAssistantPanel::connectWorkflowPowerShellLogging(
+    ai::ExecutionBroker* broker, QObject* worker, const std::shared_ptr<HostedJobGate>& gate) {
+    // Each line reaches this panel only through the gate: closed once the waiting caller gave
+    // up on the job, so a job winding down never posts to a panel that may be gone.
+    const auto post_line = [this, gate](const QString& line) {
+        gate->run([this, &line] {
+            QMetaObject::invokeMethod(
+                this,
+                [this, line] { Q_EMIT logOutput(ai::CredentialStore::redactSecrets(line)); },
+                Qt::QueuedConnection);
+        });
+    };
     QObject::connect(broker,
                      &ai::ExecutionBroker::stdoutChunk,
                      worker,
-                     [this](const QString& id, const QString& chunk) {
-                         emitPrefixedLogLines(
-                             [this](const QString& line) {
-                                 QMetaObject::invokeMethod(
-                                     this,
-                                     [this, line]() {
-                                         Q_EMIT logOutput(ai::CredentialStore::redactSecrets(line));
-                                     },
-                                     Qt::QueuedConnection);
-                             },
-                             QStringLiteral("[%1]").arg(id),
-                             chunk);
+                     [post_line](const QString& id, const QString& chunk) {
+                         emitPrefixedLogLines(post_line, QStringLiteral("[%1]").arg(id), chunk);
                      });
     QObject::connect(broker,
                      &ai::ExecutionBroker::stderrChunk,
                      worker,
-                     [this](const QString& id, const QString& chunk) {
-                         emitPrefixedLogLines(
-                             [this](const QString& line) {
-                                 QMetaObject::invokeMethod(
-                                     this,
-                                     [this, line]() {
-                                         Q_EMIT logOutput(ai::CredentialStore::redactSecrets(line));
-                                     },
-                                     Qt::QueuedConnection);
-                             },
-                             QStringLiteral("[%1 err]").arg(id),
-                             chunk);
+                     [post_line](const QString& id, const QString& chunk) {
+                         emitPrefixedLogLines(post_line, QStringLiteral("[%1 err]").arg(id), chunk);
                      });
 }
 
@@ -7362,86 +6220,32 @@ void AiAssistantPanel::connectWorkflowPowerShellCancelPolling(
 
 QJsonObject AiAssistantPanel::runPackageManagerTool(const ai::AiToolCallContext& context,
                                                     const QJsonObject& args) {
-    if (!ai::aiAccessModeAllowsLocalExecution(context.access_mode)) {
-        return toolError(QStringLiteral("Local package management is disabled in Chat mode"));
-    }
-    if (!m_chocoManager || !m_chocoManager->isInitialized()) {
-        return toolError(QStringLiteral("SAK bundled Chocolatey package manager is not available"));
-    }
-
-    const ai::AiPackageToolPlan plan = ai::AiPackageToolPlanner::buildPlan(args);
-    if (!plan.ok()) {
-        return toolError(plan.error_message);
-    }
-
-    const QJsonObject query_result = packageManagerQueryOperation(args, plan.operation, plan.query);
-    if (!query_result.isEmpty()) {
-        return query_result;
-    }
-    return packageManagerPackageOperation(
-        context, plan.operation, plan.package_id, plan.version, plan.timeout_seconds);
+    return m_package_tool->run(reportingToolContext(context),
+                               args,
+                               [this](const ai::AiToolCallContext& call, const QString& preview) {
+                                   return authorizePackageManagerChange(call, preview);
+                               });
 }
 
 QJsonObject AiAssistantPanel::runProviderGatewayTool(const ai::AiToolCallContext& context,
                                                      const QJsonObject& args) {
-    ai::AiProviderGateway gateway;
-    // Reuse persistent MCP server processes across win32 MCP tool calls instead of
-    // respawning one per call. The pool is thread-safe, so the provider-gateway worker thread
-    // may use it, and this call holds its own reference so the pool outlives the call even if
-    // the panel is torn down meanwhile.
-    const std::shared_ptr<ai::AiMcpSessionPool> mcp_pool = m_mcpSessionPool;
-    gateway.setMcpSessionPool(mcp_pool.get());
-    // Stop and teardown cancel the run token; an in-flight MCP call then kills its server and
-    // returns at once instead of holding the run in Cancelling for its whole timeout.
-    gateway.setCancelCheck(context.cancelCheck());
-    const ai::AiAccessMode mode = context.access_mode;
-    if (!ai::aiAccessModeIsValid(mode)) {
-        return toolError(QStringLiteral("Provider gateway is disabled: invalid access mode"));
-    }
-    ai::AiProviderGatewayToolAccess access = ai::AiProviderGatewayToolAccess::ChatAndResearch;
-    if (mode == ai::AiAccessMode::AssistedFullAccess) {
-        access = ai::AiProviderGatewayToolAccess::AssistedFullAccess;
-    } else if (mode == ai::AiAccessMode::UnattendedFullAccess) {
-        access = ai::AiProviderGatewayToolAccess::UnattendedFullAccess;
-    }
-    QJsonObject result = ai::AiProviderGatewayToolRunner::run(
-        args, &gateway, access, providerGatewayCallbacks(context));
+    // A copy: the call keeps the gateway family, and through it the MCP session pool, alive even
+    // if the panel is torn down meanwhile. The panel's in-call questions are the family's gate.
+    const std::shared_ptr<const ai::AiGatewayToolHandler> tool = m_gateway_tool;
+    QJsonObject result = tool->run(context, args, [this](const ai::AiToolCallContext& call) {
+        return providerGatewayCallbacks(call);
+    });
     // This may run on the tool worker thread; the timer lives on the GUI thread.
     QMetaObject::invokeMethod(this, &AiAssistantPanel::armMcpIdleReap, Qt::QueuedConnection);
     return result;
 }
 
 void AiAssistantPanel::armMcpIdleReap() {
-    if (m_mcpIdleReapTimer == nullptr) {
-        m_mcpIdleReapTimer = new QTimer(this);
-        m_mcpIdleReapTimer->setObjectName(QStringLiteral("mcpIdleReapTimer"));
-        m_mcpIdleReapTimer->setSingleShot(true);
-        // Precise: a coarse timer may fire up to 5% early, before the sessions it is for have
-        // been idle the full period, and the reap would then skip them for another period.
-        m_mcpIdleReapTimer->setTimerType(Qt::PreciseTimer);
-        connect(m_mcpIdleReapTimer, &QTimer::timeout, this, &AiAssistantPanel::reapIdleMcpSessions);
+    if (m_mcp_idle_reaper == nullptr) {
+        m_mcp_idle_reaper =
+            new ai::AiMcpIdleReaper(m_mcpSessionPool, ai::kAiMcpSessionIdleReap, this);
     }
-    m_mcpIdleReapTimer->start(
-        std::chrono::duration_cast<std::chrono::milliseconds>(ai::kAiMcpSessionIdleReap));
-}
-
-void AiAssistantPanel::reapIdleMcpSessions() {
-    if (!m_mcpSessionPool ||
-        (m_mcpIdleReapWatcher != nullptr && m_mcpIdleReapWatcher->isRunning())) {
-        return;  // A reap already in flight re-arms when it finishes.
-    }
-    if (m_mcpIdleReapWatcher == nullptr) {
-        m_mcpIdleReapWatcher = new QFutureWatcher<int>(this);
-        connect(m_mcpIdleReapWatcher, &QFutureWatcher<int>::finished, this, [this]() {
-            if (m_mcpIdleReapWatcher->result() > 0) {
-                armMcpIdleReap();
-            }
-        });
-    }
-    // The task holds the pool by shared ownership and never touches the panel, so a panel torn
-    // down meanwhile leaves it finishing safely on its own.
-    m_mcpIdleReapWatcher->setFuture(QtConcurrent::run(
-        [pool = m_mcpSessionPool]() { return pool->reapIdleSessions(ai::kAiMcpSessionIdleReap); }));
+    m_mcp_idle_reaper->arm();
 }
 
 ai::AiProviderGatewayToolCallbacks AiAssistantPanel::providerGatewayCallbacks(
@@ -7458,168 +6262,35 @@ ai::AiProviderGatewayToolCallbacks AiAssistantPanel::providerGatewayCallbacks(
 
 QJsonObject AiAssistantPanel::runSessionSearchTool(const ai::AiToolCallContext& context,
                                                    const QJsonObject& args) {
-    if (!context.session_store) {
-        QJsonObject result = toolError(QStringLiteral("AI session store is not available"));
-        result[QStringLiteral("failure_class")] = QStringLiteral("session_store_unavailable");
-        return result;
-    }
-    const QString query = args.value(QStringLiteral("query")).toString().trimmed();
-    const int max_results = std::clamp(args.value(QStringLiteral("max_results")).toInt(25), 1, 100);
-    QString error;
-    const auto hits = context.session_store->searchSessions(query, max_results, &error);
-    if (!error.isEmpty()) {
-        QJsonObject result = toolError(error);
-        result[QStringLiteral("failure_class")] = QStringLiteral("session_search_failed");
-        return result;
-    }
-
-    QJsonArray results;
-    for (const auto& hit : hits) {
-        QJsonObject item;
-        item[QStringLiteral("session_id")] = hit.session.id;
-        item[QStringLiteral("session_title")] = hit.session.title;
-        item[QStringLiteral("session_path")] = hit.session.path;
-        item[QStringLiteral("source")] = hit.source;
-        item[QStringLiteral("score")] = hit.score;
-        item[QStringLiteral("snippet")] = hit.snippet;
-        item[QStringLiteral("timestamp_utc")] =
-            hit.timestamp_utc.isValid() ? hit.timestamp_utc.toUTC().toString(Qt::ISODateWithMs)
-                                        : QString();
-        results.append(item);
-    }
-
-    QJsonObject result;
-    result[QStringLiteral("success")] = true;
-    result[QStringLiteral("operation")] = QStringLiteral("search");
-    result[QStringLiteral("query")] = query;
-    result[QStringLiteral("result_count")] = hits.size();
-    result[QStringLiteral("results")] = results;
-    return result;
+    return ai::AiSessionSearchToolHandler::search(context, args);
 }
 
 QJsonObject AiAssistantPanel::runSkillTool(const QJsonObject& args) const {
-    if (!m_skillStore) {
-        return toolError(tr("Skill store is not available"));
-    }
-    const QString operation =
-        args.value(QStringLiteral("operation")).toString().trimmed().toLower();
-
-    if (operation.isEmpty() || operation == QLatin1String("list")) {
-        QJsonArray catalog;
-        for (const auto& skill : m_skillStore->skills()) {
-            catalog.append(skill.toCatalogJson());
-        }
-        QJsonObject result;
-        result[QStringLiteral("success")] = true;
-        result[QStringLiteral("operation")] = QStringLiteral("list");
-        result[QStringLiteral("skill_count")] = catalog.size();
-        result[QStringLiteral("skills")] = catalog;
-        return result;
-    }
-
-    if (operation == QLatin1String("load")) {
-        const QString id = args.value(QStringLiteral("skill_id")).toString().trimmed();
-        const ai::Skill* skill = m_skillStore->skillById(id);
-        if (skill == nullptr) {
-            QJsonObject result = toolError(tr("Unknown skill id: %1").arg(id));
-            result[QStringLiteral("failure_class")] = QStringLiteral("skill_not_found");
-            return result;
-        }
-        QJsonObject result;
-        result[QStringLiteral("success")] = true;
-        result[QStringLiteral("operation")] = QStringLiteral("load");
-        result[QStringLiteral("id")] = skill->id;
-        result[QStringLiteral("title")] = skill->title;
-        result[QStringLiteral("description")] = skill->description;
-        result[QStringLiteral("body")] = skill->body;
-        return result;
-    }
-
-    QJsonObject result = toolError(tr("Unknown sak_skill operation: %1").arg(operation));
-    result[QStringLiteral("failure_class")] = QStringLiteral("invalid_operation");
-    return result;
+    return m_skill_tool->run(args);
 }
-
-namespace {
-// Parse the sak_app_action 'arguments' payload fail-closed. A JSON object is taken as
-// given and a JSON object string is parsed; absent means "no arguments". Anything else
-// is REJECTED rather than coerced: QJsonValue::toString() would turn a wrong-typed
-// argument payload into the empty string and run a mutating action with NO arguments,
-// leaving the handler's own defaults to pick the destructive target.
-bool parseAppActionArguments(const QJsonValue& raw, QJsonObject* out, QString* error) {
-    if (raw.isUndefined() || raw.isNull()) {
-        return true;
-    }
-    if (raw.isObject()) {
-        *out = raw.toObject();
-        return true;
-    }
-    if (raw.isString()) {
-        const QString args_text = raw.toString().trimmed();
-        if (args_text.isEmpty() || args_text == QLatin1String("{}")) {
-            return true;
-        }
-        QJsonParseError parse_error;
-        const QJsonDocument doc = QJsonDocument::fromJson(args_text.toUtf8(), &parse_error);
-        if (parse_error.error == QJsonParseError::NoError && doc.isObject()) {
-            *out = doc.object();
-            return true;
-        }
-    }
-    if (error != nullptr) {
-        *error = QStringLiteral(
-            "sak_app_action arguments must be a JSON object, or a JSON object string, e.g. \"{}\"");
-    }
-    return false;
-}
-}  // namespace
 
 QJsonObject AiAssistantPanel::runAppActionTool(const ai::AiToolCallContext& context,
                                                const QJsonObject& args) {
-    if (!m_appActionService) {
-        return toolError(tr("App action service is not available"));
-    }
-    const QString operation =
-        args.value(QStringLiteral("operation")).toString().trimmed().toLower();
-
-    if (operation.isEmpty() || operation == QLatin1String("list")) {
-        const QJsonArray catalog = m_appActionRegistry.toJsonCatalog();
-        QJsonObject result;
-        result[QStringLiteral("success")] = true;
-        result[QStringLiteral("operation")] = QStringLiteral("list");
-        result[QStringLiteral("action_count")] = catalog.size();
-        result[QStringLiteral("actions")] = catalog;
-        return result;
-    }
-
-    if (operation == QLatin1String("run")) {
-        const QString action_id = args.value(QStringLiteral("action_id")).toString().trimmed();
-        QJsonObject action_args;
-        QString args_error;
-        if (!parseAppActionArguments(
-                args.value(QStringLiteral("arguments")), &action_args, &args_error)) {
-            QJsonObject result = toolError(args_error);
-            result[QStringLiteral("failure_class")] = QStringLiteral("invalid_request");
-            return result;
-        }
-        return runAppActionRun(context, action_id, action_args);
-    }
-
-    QJsonObject result = toolError(tr("Unknown sak_app_action operation: %1").arg(operation));
-    result[QStringLiteral("failure_class")] = QStringLiteral("invalid_operation");
-    return result;
+    // A copy: the family is replaced once, when the service is built, and a call keeps the one
+    // it started with.
+    const std::shared_ptr<const ai::AiAppActionToolHandler> tool = m_app_action_tool;
+    return tool->run(reportingToolContext(context), args, appActionGate());
 }
 
-namespace {
-// An action runs straight through the gate only if it is explicitly read-only AND
-// carries no risk flag. Requiring read_only==true (not merely the absence of risk
-// flags) is fail-closed: a future action left all-false but NOT marked read_only
-// still hits the gate instead of silently skipping it.
-bool isUngatedReadOnlyAction(const AppActionDescriptor& descriptor) {
-    return descriptor.read_only && !descriptor.mutating && !descriptor.destructive &&
-           !descriptor.requires_admin && !descriptor.catastrophic;
+QJsonObject AiAssistantPanel::runAppActionRun(const ai::AiToolCallContext& context,
+                                              const QString& action_id,
+                                              const QJsonObject& action_args) {
+    const std::shared_ptr<const ai::AiAppActionToolHandler> tool = m_app_action_tool;
+    return tool->runAction(reportingToolContext(context), action_id, action_args, appActionGate());
 }
-}  // namespace
+
+ai::AiAppActionToolHandler::RunGate AiAssistantPanel::appActionGate() {
+    return [this](const ai::AiToolCallContext& call,
+                  const AppActionDescriptor& descriptor,
+                  const QString& detail) {
+        return appActionRunGate(call, descriptor, detail);
+    };
+}
 
 std::optional<QJsonObject> AiAssistantPanel::appActionRunGate(const ai::AiToolCallContext& context,
                                                               const AppActionDescriptor& descriptor,
@@ -7630,14 +6301,10 @@ std::optional<QJsonObject> AiAssistantPanel::appActionRunGate(const ai::AiToolCa
         result[QStringLiteral("failure_class")] = QStringLiteral("policy_blocked");
         return result;
     }
-    if (isUngatedReadOnlyAction(descriptor)) {
+    if (ai::AiAppActionToolHandler::isUngatedReadOnly(descriptor)) {
         return std::nullopt;
     }
-    const QString admin_suffix = descriptor.requires_admin ? tr(" (requires administrator)")
-                                                           : QString();
-    const QString detail_suffix = detail.isEmpty() ? QString() : QStringLiteral(" - ") + detail;
-    const QString preview =
-        tr("Run app action '%1'%2%3").arg(descriptor.title, admin_suffix, detail_suffix);
+    const QString preview = ai::AiAppActionToolHandler::runPreview(descriptor, detail);
     // Mirror the command path's access-mode behavior: a read-only session refuses any
     // change; Assisted confirms every action; Unattended offers a restore point for a
     // destructive action -- EXCEPT a catastrophic action (disk wipe, partition apply,
@@ -7670,382 +6337,6 @@ std::optional<QJsonObject> AiAssistantPanel::appActionRunGate(const ai::AiToolCa
     return std::nullopt;
 }
 
-// Code-point boundaries of characters that cannot be shown literally in a confirm dialog: C0/C1
-// controls (invisible) and bidi/format controls that silently reorder surrounding text.
-constexpr uint kC0ControlUpperExclusive = 0x20u;  // code < this => C0 control
-constexpr uint kC1ControlStart = 0x7fu;           // DEL and the C1 control block start
-constexpr uint kC1ControlEnd = 0x9fu;
-constexpr uint kZeroWidthFormatStart = 0x200bu;   // ZERO WIDTH SPACE .. RIGHT-TO-LEFT MARK
-constexpr uint kZeroWidthFormatEnd = 0x200fu;
-constexpr uint kBidiEmbeddingStart = 0x202au;  // LEFT-TO-RIGHT EMBEDDING .. RIGHT-TO-LEFT OVERRIDE
-constexpr uint kBidiEmbeddingEnd = 0x202eu;
-constexpr uint kBidiIsolateStart = 0x2066u;    // LEFT-TO-RIGHT ISOLATE .. POP DIRECTIONAL ISOLATE
-constexpr uint kBidiIsolateEnd = 0x2069u;
-constexpr uint kByteOrderMark = 0xfeffu;       // ZERO WIDTH NO-BREAK SPACE / BOM
-// Render a code point as a fixed-width four-hex-digit token, <U+XXXX>.
-constexpr int kCodePointHexWidth = 4;
-constexpr int kCodePointHexBase = 16;
-
-// True when a code point cannot be shown literally in a confirm dialog: an invisible C0/C1
-// control, or a bidi/format control that silently reorders the surrounding text.
-static bool requiresVisibleToken(uint code) {
-    const bool control = code < kC0ControlUpperExclusive ||
-                         (code >= kC1ControlStart && code <= kC1ControlEnd);
-    const bool bidi_or_format = (code >= kZeroWidthFormatStart && code <= kZeroWidthFormatEnd) ||
-                                (code >= kBidiEmbeddingStart && code <= kBidiEmbeddingEnd) ||
-                                (code >= kBidiIsolateStart && code <= kBidiIsolateEnd) ||
-                                code == kByteOrderMark;
-    return control || bidi_or_format;
-}
-
-// Render a model-supplied item batch (e.g. software.clean_leftovers) as a human-reviewable,
-// one-line-per-item preview for the catastrophic-confirm dialog, instead of a truncated JSON blob a
-// human cannot vet. Each line shows the item's type + path (+ registry value name), clamped per
-// field so a hostile long value cannot push the rest off-screen but the whole batch stays visible.
-// Make one confirm field human-verifiable: control chars / newlines become VISIBLE tokens (never
-// collapse whitespace -- a registry value name's spaces are significant, and two distinct
-// destructive targets must not render identically), and truncation is marked explicitly.
-// Every character a human cannot see (C0/C1 control) or that silently reorders what
-// they see (Unicode bidi/format control) becomes a VISIBLE <U+XXXX> token, so two
-// distinct destructive targets can never render identically in the confirm dialog.
-static QString visibleControlTokens(const QString& raw) {
-    QString out;
-    out.reserve(raw.size());
-    for (const QChar character : raw) {
-        const uint code = character.unicode();
-        if (requiresVisibleToken(code)) {
-            out += QStringLiteral("<U+%1>")
-                       .arg(code, kCodePointHexWidth, kCodePointHexBase, QLatin1Char('0'))
-                       .toUpper();
-        } else {
-            out += character;
-        }
-    }
-    return out;
-}
-
-static QString confirmFieldText(const QString& raw) {
-    QString out = raw;
-    out.replace(QLatin1Char('\r'), QStringLiteral("<CR>"));
-    out.replace(QLatin1Char('\n'), QStringLiteral("<LF>"));
-    out.replace(QLatin1Char('\t'), QStringLiteral("<TAB>"));
-    // The three above get friendly names; EVERY other control / bidi character still
-    // has to be made visible before the clamp, or a target can be spoofed.
-    out = visibleControlTokens(out);
-    if (out.size() > kConfirmItemFieldMaxChars) {
-        out = out.left(kConfirmItemFieldMaxChars) +
-              QObject::tr("...[+%1 chars TRUNCATED]").arg(out.size() - kConfirmItemFieldMaxChars);
-    }
-    return out;
-}
-
-// Render a single JSON argument value for the human confirm dialog: strings pass
-// through confirmFieldText (visible whitespace + per-field clamp); scalars render
-// literally; arrays/objects render as compact JSON, likewise clamped. Never a global
-// truncation that could hide a destructive target inside a larger blob.
-static QString confirmValueText(const QJsonValue& value) {
-    if (value.isString()) {
-        return confirmFieldText(value.toString());
-    }
-    if (value.isBool()) {
-        return value.toBool() ? QStringLiteral("true") : QStringLiteral("false");
-    }
-    if (value.isDouble()) {
-        return QString::number(value.toDouble());
-    }
-    if (value.isNull() || value.isUndefined()) {
-        return QStringLiteral("null");
-    }
-    const QJsonDocument doc = value.isArray() ? QJsonDocument(value.toArray())
-                                              : QJsonDocument(value.toObject());
-    return confirmFieldText(QString::fromUtf8(doc.toJson(QJsonDocument::Compact)));
-}
-
-// Render a non-batch app action's arguments one field per line, each field FULLY (up
-// to the per-field clamp) with visible whitespace -- so a destructive target (path,
-// disk, key) is never hidden behind a global truncation of a compact JSON blob.
-static QString renderArgsConfirmPreview(const QJsonObject& args) {
-    const QStringList keys = args.keys();  // sorted; deterministic ordering
-    QStringList lines;
-    lines.reserve(keys.size());
-    for (const QString& key : keys) {
-        lines << QStringLiteral("%1 = \"%2\"")
-                     .arg(confirmFieldText(key), confirmValueText(args.value(key)));
-    }
-    return lines.join(QLatin1Char('\n'));
-}
-
-static QString renderItemsConfirmPreview(const QJsonArray& items) {
-    QStringList lines;
-    lines.reserve(items.size() + 1);
-    lines << QObject::tr("%1 to delete:")
-                 .arg(countOf(items.size(), QObject::tr("item"), QObject::tr("items")));
-    for (int i = 0; i < items.size(); ++i) {
-        const QJsonObject obj = items.at(i).toObject();
-        const QString type = obj.value(QStringLiteral("type")).toString();
-        // Quote the field so leading/trailing whitespace is visible at the boundaries.
-        QString line = QStringLiteral("%1. [%2] \"%3\"")
-                           .arg(i + 1)
-                           .arg(type,
-                                confirmFieldText(obj.value(QStringLiteral("path")).toString()));
-        const QString value = obj.value(QStringLiteral("registry_value_name")).toString();
-        if (!value.isEmpty()) {
-            line += QStringLiteral("  value=\"%1\"").arg(confirmFieldText(value));
-        }
-        lines << line;
-    }
-    return lines.join(QLatin1Char('\n'));
-}
-
-// Count items whose type has NO Recycle Bin and is therefore always deleted PERMANENTLY, regardless
-// of use_recycle_bin (registry keys/values, services, scheduled tasks, firewall rules, shell
-// extensions, and registry-backed startup entries).
-static int countInherentlyPermanentItems(const QJsonArray& items) {
-    static const QSet<QString> kPermanentTypes = {QStringLiteral("registry_key"),
-                                                  QStringLiteral("registry_value"),
-                                                  QStringLiteral("service"),
-                                                  QStringLiteral("scheduled_task"),
-                                                  QStringLiteral("firewall_rule"),
-                                                  QStringLiteral("shell_extension")};
-    int count = 0;
-    for (const QJsonValue& value : items) {
-        const QJsonObject obj = value.toObject();
-        // Match how validateCleanupItem accepts the type: trimmed + case-insensitive, so " Service
-        // " or "Registry_Key" still trigger the permanent-delete warning they would execute under.
-        const QString type = obj.value(QStringLiteral("type")).toString().trimmed().toLower();
-        const bool registry_startup =
-            type == QStringLiteral("startup_entry") &&
-            !obj.value(QStringLiteral("registry_value_name")).toString().isEmpty();
-        if (kPermanentTypes.contains(type) || registry_startup) {
-            ++count;
-        }
-    }
-    return count;
-}
-
-// Warning lines that must be surfaced to the human ABOVE the item list: a permanent
-// (non-recoverable) deletion and any inherently-permanent (no-Recycle-Bin) item types -- both
-// otherwise invisible in a per-item path list a confused/injected model could set.
-static QStringList confirmBatchWarnings(const QJsonObject& action_args, const QJsonArray& items) {
-    QStringList warnings;
-    if (!action_args.value(QStringLiteral("use_recycle_bin")).toBool(true)) {
-        warnings << QObject::tr(
-            "WARNING: PERMANENT deletion - files/folders are NOT sent to the Recycle Bin and "
-            "cannot be recovered.");
-    }
-    const int permanent = countInherentlyPermanentItems(items);
-    if (permanent > 0) {
-        warnings << (permanent == 1
-                         ? QObject::tr("WARNING: 1 item (registry/service/task/firewall) has no "
-                                       "Recycle Bin and is deleted PERMANENTLY even in "
-                                       "Recycle-Bin mode.")
-                         : QObject::tr("WARNING: %1 items (registry/service/task/firewall) have "
-                                       "no Recycle Bin and are deleted PERMANENTLY even in "
-                                       "Recycle-Bin mode.")
-                               .arg(permanent));
-    }
-    return warnings;
-}
-
-// Build the confirm-dialog detail for an app action's arguments. A batch action carrying an 'items'
-// array is rendered per-item (fully reviewable) with any override/permanent-delete warnings on top;
-// everything else falls back to a compact JSON summary. Sets @p tooLargeToReview when a
-// CATASTROPHIC item batch exceeds what a human can vet in one modal -- the caller then refuses so
-// the batch is never confirmed behind a truncated preview.
-static QString buildActionConfirmDetail(const AppActionDescriptor& descriptor,
-                                        const QJsonObject& action_args,
-                                        bool& too_large_to_review) {
-    too_large_to_review = false;
-    if (action_args.isEmpty()) {
-        return {};
-    }
-    if (action_args.value(QStringLiteral("items")).isArray()) {
-        const QJsonArray items = action_args.value(QStringLiteral("items")).toArray();
-        if (descriptor.catastrophic && items.size() > kMaxReviewableCatastrophicItems) {
-            too_large_to_review = true;
-            return {};
-        }
-        QStringList blocks = confirmBatchWarnings(action_args, items);
-        // Every OTHER argument still reaches the handler and can change what the batch
-        // does (output path, recycle-bin flag, override switches). Show them too instead
-        // of letting an 'items' array suppress the rest of what is being authorized.
-        QJsonObject other_args = action_args;
-        other_args.remove(QStringLiteral("items"));
-        if (!other_args.isEmpty()) {
-            blocks << renderArgsConfirmPreview(other_args);
-        }
-        blocks << renderItemsConfirmPreview(items);
-        return blocks.join(QLatin1Char('\n'));
-    }
-    // A non-batch action: render EVERY field fully (per-field clamp only), never a
-    // global 200-char cut of the compact JSON that could hide the destructive target
-    // (path/disk/key) off the end. Mirrors the batch path's per-field rendering.
-    return renderArgsConfirmPreview(action_args);
-}
-
-QJsonObject AiAssistantPanel::runAppActionRun(const ai::AiToolCallContext& context,
-                                              const QString& action_id,
-                                              const QJsonObject& action_args) {
-    const std::optional<AppActionDescriptor> descriptor = m_appActionRegistry.descriptor(action_id);
-    if (!descriptor.has_value()) {
-        QJsonObject result = toolError(tr("Unknown app action: %1").arg(action_id));
-        result[QStringLiteral("failure_class")] = QStringLiteral("app_action_not_found");
-        return result;
-    }
-
-    // Give the human gate a per-item (or compact) argument summary so a confirm/restore prompt for
-    // a mutating (esp. catastrophic) action shows EXACTLY WHAT it will run. A catastrophic batch
-    // too large to review item-by-item is refused outright rather than confirmed behind a
-    // truncation.
-    bool too_large_to_review = false;
-    const QString detail = buildActionConfirmDetail(*descriptor, action_args, too_large_to_review);
-    if (too_large_to_review) {
-        QJsonObject result = toolError(
-            tr("App action '%1' was given %2 items, more than the %3 a human can review in one "
-               "confirmation. Split it into batches of at most %3 items so every item can be "
-               "verified before deletion.")
-                .arg(descriptor->title)
-                .arg(action_args.value(QStringLiteral("items")).toArray().size())
-                .arg(kMaxReviewableCatastrophicItems));
-        result[QStringLiteral("failure_class")] = QStringLiteral("batch_too_large_to_review");
-        return result;
-    }
-    if (const std::optional<QJsonObject> blocked = appActionRunGate(context, *descriptor, detail)) {
-        return *blocked;
-    }
-
-    appendLocalEvent(tr("Running app action: %1").arg(descriptor->title));
-    QString error;
-    const AppActionResult run = invokeAppActionWithStaging(context, action_id, action_args, &error);
-    QJsonObject result;
-    result[QStringLiteral("success")] = run.success;
-    result[QStringLiteral("operation")] = QStringLiteral("run");
-    result[QStringLiteral("action_id")] = action_id;
-    result[QStringLiteral("message")] = run.message;
-    result[QStringLiteral("data")] = run.data;
-    if (!run.success && !error.isEmpty()) {
-        result[QStringLiteral("error")] = error;
-    }
-    return result;
-}
-
-AppActionResult AiAssistantPanel::invokeAppActionWithStaging(const ai::AiToolCallContext& context,
-                                                             const QString& action_id,
-                                                             const QJsonObject& action_args,
-                                                             QString* error_message) {
-    // A local, never a panel member: nothing on the GUI thread can replace the folder this
-    // call's action is writing into, or the store its files are published to.
-    std::optional<QTemporaryDir> staging;
-    if (m_appActionService && context.session_store && !context.session_id.isEmpty()) {
-        staging.emplace();
-        if (!staging->isValid()) {
-            return {false, QStringLiteral("Could not create secure app-action staging"), {}};
-        }
-        staging->setAutoRemove(false);
-    }
-    AppActionResult run;
-    {
-        std::optional<AppActionService::OutputDirectoryScope> output_directory;
-        if (staging) {
-            output_directory.emplace(*m_appActionService, staging->path());
-        }
-        // Stop reaches the action: a cancellable action (every async one, and the quick actions,
-        // whose cancel reaches the elevated helper) polls this and stops part-way.
-        run = m_appActionRegistry.invoke(
-            action_id, action_args, error_message, context.cancelCheck());
-    }
-    if (!staging) {
-        return run;
-    }
-    if (!publishStagedAppActionArtifacts(
-            context.session_store.get(), staging->path(), action_id, &run, error_message)) {
-        run.success = false;
-        run.message = QStringLiteral("App-action artifact publication failed: %1")
-                          .arg(error_message == nullptr ? QString() : *error_message);
-    }
-    cleanupAppActionStaging(staging->path(), &run, error_message);
-    return run;
-}
-
-void AiAssistantPanel::cleanupAppActionStaging(const QString& staging_root,
-                                               AppActionResult* run,
-                                               QString* error_message) {
-    QString cleanup_error;
-    const bool cleaned = removeStagingTreeWithoutFollowingReparse(staging_root, &cleanup_error);
-    if (cleaned || run == nullptr) {
-        return;
-    }
-    run->success = false;
-    run->message = QStringLiteral("App-action staging cleanup failed: %1").arg(cleanup_error);
-    if (error_message != nullptr) {
-        *error_message = cleanup_error;
-    }
-}
-
-QJsonObject AiAssistantPanel::packageManagerQueryOperation(const QJsonObject& args,
-                                                           const QString& operation,
-                                                           const QString& query) {
-    if (operation == QLatin1String("version")) {
-        return packageManagerVersionResult();
-    }
-    if (operation == QLatin1String("search")) {
-        return packageManagerSearchResult(args, query);
-    }
-    if (operation == QLatin1String("outdated")) {
-        appendLocalEvent(tr("SAK package outdated check"));
-        QJsonObject result;
-        const QStringList outdated = m_chocoManager->getOutdatedPackages();
-        result[QStringLiteral("success")] = true;
-        result[QStringLiteral("operation")] = operation;
-        result[QStringLiteral("packages")] = QJsonArray::fromStringList(outdated);
-        result[QStringLiteral("package_count")] = outdated.size();
-        return result;
-    }
-    return {};
-}
-
-QJsonObject AiAssistantPanel::packageManagerPackageOperation(const ai::AiToolCallContext& context,
-                                                             const QString& operation,
-                                                             const QString& package_id,
-                                                             const QString& version,
-                                                             int timeout_seconds) {
-    const QJsonObject preflight = packageManagerPackagePreflight(operation, package_id, version);
-    if (!preflight.isEmpty()) {
-        return preflight;
-    }
-    const QString preview = packageManagerChangePreview(operation, package_id, version);
-    const QJsonObject authorization_error = authorizePackageManagerChange(context, preview);
-    if (!authorization_error.isEmpty()) {
-        return authorization_error;
-    }
-    return executePackageManagerPackageChange(
-        operation, package_id, version, timeout_seconds, preview);
-}
-
-QJsonObject AiAssistantPanel::packageManagerPackagePreflight(const QString& operation,
-                                                             const QString& package_id,
-                                                             const QString& version) {
-    if (package_id.isEmpty()) {
-        return toolError(QStringLiteral("%1 requires package_id").arg(operation));
-    }
-    if (isPackageReadOperation(operation)) {
-        return packageManagerReadResult(operation, package_id);
-    }
-    if (!isPackageChangeOperation(operation)) {
-        return toolError(
-            QStringLiteral("Unsupported package manager operation: %1").arg(operation));
-    }
-    if (operation == QLatin1String("install")) {
-        const QString installed_version = m_chocoManager->getInstalledVersion(package_id);
-        const bool installed = !installed_version.isEmpty() ||
-                               m_chocoManager->isPackageInstalled(package_id);
-        if (installed) {
-            return packageAlreadyInstalledResult(operation, package_id, version, installed_version);
-        }
-    }
-    return {};
-}
-
 QJsonObject AiAssistantPanel::authorizePackageManagerChange(const ai::AiToolCallContext& context,
                                                             const QString& preview) {
     // ONE immutable snapshot decides the whole authorization: the mode the call was dispatched
@@ -8068,376 +6359,24 @@ QJsonObject AiAssistantPanel::authorizePackageManagerChange(const ai::AiToolCall
     return {};
 }
 
-QJsonObject AiAssistantPanel::executePackageManagerPackageChange(const QString& operation,
-                                                                 const QString& package_id,
-                                                                 const QString& version,
-                                                                 int timeout_seconds,
-                                                                 const QString& preview) {
-    m_chocoManager->setDefaultTimeout(timeout_seconds);
-    appendLocalEvent(preview);
-    Q_EMIT logOutput(QStringLiteral("[SAK Package Manager] %1").arg(preview));
-    QJsonObject result = runPackageManagerChange(operation, package_id, version, timeout_seconds);
-    if (operation == QLatin1String("install")) {
-        result[QStringLiteral("preflight_checked")] = true;
-        result[QStringLiteral("preflight_installed")] = false;
-    }
-    return result;
-}
-
-QJsonObject AiAssistantPanel::packageAlreadyInstalledResult(const QString& operation,
-                                                            const QString& package_id,
-                                                            const QString& version,
-                                                            const QString& installed_version) {
-    QJsonObject result;
-    result[QStringLiteral("success")] = true;
-    result[QStringLiteral("operation")] = operation;
-    result[QStringLiteral("package_id")] = package_id;
-    result[QStringLiteral("version")] = version;
-    result[QStringLiteral("installed")] = true;
-    result[QStringLiteral("installed_version")] = installed_version;
-    result[QStringLiteral("preflight_checked")] = true;
-    result[QStringLiteral("preflight_installed")] = true;
-    result[QStringLiteral("skipped")] = true;
-    result[QStringLiteral("skip_reason")] =
-        QStringLiteral("Package already installed; install not run");
-    result[QStringLiteral("tool_path")] = m_chocoManager->getChocoPath();
-    appendLocalEvent(tr("SAK package install skipped: %1 already installed").arg(package_id));
-    return result;
-}
-
-QJsonObject AiAssistantPanel::packageManagerVersionResult() const {
-    QJsonObject result;
-    result[QStringLiteral("success")] = true;
-    result[QStringLiteral("operation")] = QStringLiteral("version");
-    result[QStringLiteral("chocolatey_version")] = m_chocoManager->getChocoVersion();
-    result[QStringLiteral("tool_path")] = m_chocoManager->getChocoPath();
-    return result;
-}
-
-QJsonObject AiAssistantPanel::packageManagerSearchResult(const QJsonObject& args,
-                                                         const QString& query) {
-    QStringList queries = jsonStringList(args.value(QStringLiteral("queries")));
-    if (queries.isEmpty() && !query.isEmpty()) {
-        queries << query;
-    }
-    queries.removeDuplicates();
-    if (queries.isEmpty()) {
-        return toolError(QStringLiteral("search requires query"));
-    }
-
-    QJsonArray all_packages;
-    QJsonArray search_results;
-    bool all_success = true;
-    QStringList errors;
-    for (const auto& package_query : queries) {
-        appendLocalEvent(tr("SAK package search: %1").arg(package_query));
-        const auto search = m_chocoManager->searchPackage(package_query,
-                                                          offline::kSearchResultsDefault);
-        all_success = all_success && search.success;
-        if (!search.success) {
-            errors << (search.error_message.isEmpty() ? search.output.left(kMetadataPreviewMaxChars)
-                                                      : search.error_message);
-        }
-        const auto packages = m_chocoManager->parseSearchResults(search.output);
-        const QJsonArray package_json = packageInfoToJson(packages);
-        for (auto item : package_json) {
-            QJsonObject package = item.toObject();
-            package[QStringLiteral("source_query")] = package_query;
-            all_packages.append(package);
-        }
-        QJsonObject search_json;
-        search_json[QStringLiteral("query")] = package_query;
-        search_json[QStringLiteral("success")] = search.success;
-        search_json[QStringLiteral("exit_code")] = search.exit_code;
-        search_json[QStringLiteral("error_message")] = search.error_message;
-        search_json[QStringLiteral("package_count")] = static_cast<int>(packages.size());
-        search_json[QStringLiteral("packages")] = package_json;
-        search_results.append(search_json);
-    }
-
-    QJsonObject result;
-    result[QStringLiteral("success")] = all_success && !queries.isEmpty();
-    result[QStringLiteral("operation")] = QStringLiteral("search");
-    result[QStringLiteral("query")] = query;
-    result[QStringLiteral("queries")] = stringListToJsonArray(queries);
-    result[QStringLiteral("search_results")] = search_results;
-    result[QStringLiteral("packages")] = all_packages;
-    result[QStringLiteral("package_count")] = static_cast<int>(all_packages.size());
-    result[QStringLiteral("error_message")] = errors.join(QStringLiteral("; "));
-    return result;
-}
-
-QJsonObject AiAssistantPanel::packageManagerReadResult(const QString& operation,
-                                                       const QString& package_id) const {
-    QJsonObject result;
-    result[QStringLiteral("success")] = true;
-    result[QStringLiteral("operation")] = operation;
-    result[QStringLiteral("package_id")] = package_id;
-    if (operation == QLatin1String("is_installed")) {
-        result[QStringLiteral("installed")] = m_chocoManager->isPackageInstalled(package_id);
-        return result;
-    }
-    const QString installed_version = m_chocoManager->getInstalledVersion(package_id);
-    result[QStringLiteral("installed")] = !installed_version.isEmpty();
-    result[QStringLiteral("installed_version")] = installed_version;
-    return result;
-}
-
-QString AiAssistantPanel::packageManagerChangePreview(const QString& operation,
-                                                      const QString& package_id,
-                                                      const QString& version) const {
-    if (operation == QLatin1String("install")) {
-        return tr("Install Chocolatey package '%1'%2 using SAK package manager")
-            .arg(package_id, version.isEmpty() ? QString() : tr(" version %1").arg(version));
-    }
-    if (operation == QLatin1String("uninstall")) {
-        return tr("Uninstall Chocolatey package '%1' using SAK package manager").arg(package_id);
-    }
-    return tr("Upgrade Chocolatey package '%1' using SAK package manager").arg(package_id);
-}
-
-QJsonObject AiAssistantPanel::runPackageManagerChange(const QString& operation,
-                                                      const QString& package_id,
-                                                      const QString& version,
-                                                      int timeout_seconds) {
-    ChocolateyManager::Result package_result;
-    if (operation == QLatin1String("install")) {
-        ChocolateyManager::InstallConfig config;
-        config.package_name = package_id;
-        config.version = version;
-        config.version_locked = !version.isEmpty();
-        config.auto_confirm = true;
-        config.timeout_seconds = timeout_seconds;
-        package_result = m_chocoManager->installPackage(config);
-    } else if (operation == QLatin1String("uninstall")) {
-        package_result = m_chocoManager->uninstallPackage(package_id, true);
-    } else {
-        package_result = m_chocoManager->upgradePackage(package_id, true);
-    }
-
-    QJsonObject result;
-    result[QStringLiteral("operation")] = operation;
-    result[QStringLiteral("package_id")] = package_id;
-    result[QStringLiteral("version")] = version;
-    result[QStringLiteral("success")] = package_result.success;
-    result[QStringLiteral("exit_code")] = package_result.exit_code;
-    result[QStringLiteral("output")] = package_result.output.left(kPackageResultOutputMaxChars);
-    result[QStringLiteral("error_message")] = package_result.error_message;
-    result[QStringLiteral("tool_path")] = m_chocoManager->getChocoPath();
-    return result;
-}
 QJsonObject AiAssistantPanel::runOfflineDownloaderTool(const ai::AiToolCallContext& context,
                                                        const QJsonObject& args) {
-    if (!ai::aiAccessModeAllowsLocalExecution(context.access_mode)) {
-        return toolError(QStringLiteral("Local offline downloader is disabled in Chat mode"));
-    }
-    if (!m_packageListManager) {
-        return toolError(QStringLiteral("SAK offline downloader is not available"));
-    }
-
-    ai::AiOfflineDownloaderToolCallbacks callbacks;
-    callbacks.is_running = [this]() {
-        return m_offline_operation_running.load();
-    };
-    callbacks.presets_result = [this]() {
-        return offlinePresetsResult();
-    };
-    callbacks.search_result = [this](const QJsonObject& search_args, const QString& query) {
-        return offlineSearchResult(search_args, query);
-    };
-    callbacks.run_operation = [this, &context](const QJsonObject& run_args,
-                                               const QString& operation) {
-        return offlineRunOperation(context, run_args, operation);
-    };
-    return ai::AiOfflineDownloaderToolRunner::run(args, callbacks);
+    return m_offline_tool->run(reportingToolContext(context), args, offlineOperationGate());
 }
 
 QJsonObject AiAssistantPanel::offlineRunOperation(const ai::AiToolCallContext& context,
                                                   const QJsonObject& args,
                                                   const QString& operation) {
-    QString package_error;
-    const QVector<QPair<QString, QString>> packages =
-        packagesFromJson(args.value(QStringLiteral("packages")).toArray(), &package_error);
-    const QString package_request_error =
-        offlinePackageRequestError(operation, packages, package_error);
-    if (!package_request_error.isEmpty()) {
-        return toolError(package_request_error);
-    }
-    QString output_error;
-    const QString output_dir = offlineOutputDirectory(context, operation, args, &output_error);
-    if (!output_error.isEmpty()) {
-        return toolError(output_error);
-    }
-    const bool managed_output =
-        args.value(QStringLiteral("output_dir")).toString().trimmed().isEmpty() &&
-        offlineCreatesDefaultOutput(operation);
-    QTemporaryDir staging;
-    if (managed_output && !staging.isValid()) {
-        return toolError(QStringLiteral("Could not create managed offline-output staging"));
-    }
-    if (managed_output) {
-        staging.setAutoRemove(false);
-    }
-    const QString worker_output_dir = managed_output ? staging.path() : output_dir;
-    const QString packed_error = packedOnlyArgumentError(operation, args);
-    if (!packed_error.isEmpty()) {
-        return toolError(packed_error);
-    }
-    if (!authorizeOfflineOperation(context, operation, args)) {
-        return toolError(QStringLiteral("User declined or cancelled offline downloader operation"));
-    }
-
-    OfflineToolRunResult run_result =
-        executeOfflineOperation(context, operation, packages, worker_output_dir, args);
-    publishManagedOfflineArtifacts(
-        context, managed_output, worker_output_dir, output_dir, &run_result);
-    cleanupManagedOfflineStaging(managed_output, worker_output_dir, &run_result);
-    QJsonObject result = offlineOperationResultJson(operation, output_dir, run_result);
-    appendOfflineArtifacts(output_dir, run_result.manifest_written, &result);
-    return result;
+    return m_offline_tool->runOperation(
+        reportingToolContext(context), args, operation, offlineOperationGate());
 }
 
-void AiAssistantPanel::publishManagedOfflineArtifacts(const ai::AiToolCallContext& context,
-                                                      bool managed_output,
-                                                      const QString& worker_output_dir,
-                                                      const QString& output_dir,
-                                                      OfflineToolRunResult* run_result) {
-    if (!managed_output || run_result == nullptr || !run_result->completed ||
-        !run_result->operation_error.isEmpty()) {
-        return;
-    }
-    QString error;
-    const QString artifact_root = context.session_store->artifactRootDirectory(&error);
-    const QString managed_subdir =
-        QDir::cleanPath(QDir(artifact_root).relativeFilePath(output_dir));
-    const auto published = importManagedArtifactTree(
-        context.session_store.get(), worker_output_dir, managed_subdir, &error);
-    if (!published) {
-        run_result->completed = false;
-        run_result->operation_error = error;
-        return;
-    }
-    if (!run_result->manifest_written.isEmpty()) {
-        run_result->manifest_written =
-            published->value(QDir::cleanPath(run_result->manifest_written));
-    }
-}
-
-void AiAssistantPanel::cleanupManagedOfflineStaging(bool managed_output,
-                                                    const QString& worker_output_dir,
-                                                    OfflineToolRunResult* run_result) {
-    if (!managed_output || run_result == nullptr) {
-        return;
-    }
-    QString error;
-    if (!removeStagingTreeWithoutFollowingReparse(worker_output_dir, &error)) {
-        run_result->completed = false;
-        run_result->operation_error = error;
-    }
-}
-
-void AiAssistantPanel::appendOfflineArtifacts(const QString& output_dir,
-                                              const QString& manifest_path,
-                                              QJsonObject* result) {
-    if (!output_dir.isEmpty() && QDir(output_dir).exists()) {
-        bool files_truncated = false;
-        const QStringList files = filesUnderDirectory(output_dir, &files_truncated);
-        if (result != nullptr) {
-            (*result)[QStringLiteral("files")] =
-                QJsonArray::fromStringList(files.mid(0, kPackageFileResultLimit));
-            (*result)[QStringLiteral("file_count")] = files.size();
-            if (files_truncated) {
-                // Never present a capped walk as a complete inventory.
-                (*result)[QStringLiteral("file_count_truncated")] = true;
-            }
-        }
-        for (const auto& file : files.mid(0, kPackageArtifactDisplayLimit)) {
-            refreshArtifactsAfterWrite(file);
-        }
-    }
-    if (!manifest_path.isEmpty()) {
-        refreshArtifactsAfterWrite(manifest_path);
-    }
-}
-
-QJsonObject AiAssistantPanel::offlinePresetsResult() const {
-    QJsonArray presets;
-    for (const auto& name : m_packageListManager->presetNames()) {
-        const PackageList preset = m_packageListManager->preset(name);
-        QJsonObject item;
-        item[QStringLiteral("name")] = preset.name;
-        item[QStringLiteral("description")] = preset.description;
-        item[QStringLiteral("packages")] = presetToJson(preset);
-        presets.append(item);
-    }
-    QJsonObject result;
-    result[QStringLiteral("success")] = true;
-    result[QStringLiteral("operation")] = QStringLiteral("presets");
-    result[QStringLiteral("presets")] = presets;
-    result[QStringLiteral("preset_count")] = presets.size();
-    return result;
-}
-
-QJsonObject AiAssistantPanel::offlineSearchResult(const QJsonObject& args, const QString& query) {
-    if (!m_chocoManager || !m_chocoManager->isInitialized()) {
-        return toolError(QStringLiteral("SAK bundled Chocolatey package manager is not available"));
-    }
-    return packageManagerSearchResult(args, query);
-}
-
-namespace {
-// Whether the caller-supplied 'output_dir' argument may be used, writing the refusal to
-// @p error when it may not. A wrong-typed value is rejected rather than coerced:
-// QJsonValue::toString() would turn it into the empty string that means "use the session's
-// own artifact directory", quietly writing somewhere other than where the caller asked. On
-// success writes the vetted directory, empty meaning the caller named none.
-bool offlineRequestedOutputDirIsUsable(const QJsonObject& args,
-                                       QString* output_dir,
-                                       QString* error) {
-    const QJsonValue raw_output = args.value(QStringLiteral("output_dir"));
-    if (!raw_output.isUndefined() && !raw_output.isNull() && !raw_output.isString()) {
-        *error = QStringLiteral("offline downloader 'output_dir' must be a string");
-        return false;
-    }
-    const QString requested = raw_output.toString().trimmed();
-    if (!requested.isEmpty() && !offlineOutputDirectoryIsAllowed(requested, error)) {
-        return false;
-    }
-    *output_dir = requested;
-    return true;
-}
-}  // namespace
-
-QString AiAssistantPanel::offlineOutputDirectory(const ai::AiToolCallContext& context,
-                                                 const QString& operation,
-                                                 const QJsonObject& args,
-                                                 QString* error_message) {
-    QString output_dir;
-    QString request_error;
-    if (!offlineRequestedOutputDirIsUsable(args, &output_dir, &request_error)) {
-        if (error_message != nullptr) {
-            *error_message = request_error;
-        }
-        return {};
-    }
-    if (!output_dir.isEmpty()) {
-        return output_dir;
-    }
-    if (!offlineCreatesDefaultOutput(operation)) {
-        return output_dir;
-    }
-    if (!context.session_store) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("No active AI session for artifact output");
-        }
-        return {};
-    }
-    const QString stamp =
-        QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd_HHmmsszzz"));
-    const QString subdir = operation == QLatin1String("direct_download")
-                               ? QStringLiteral("downloads/offline_installers_%1").arg(stamp)
-                               : QStringLiteral("downloads/offline_bundle_%1").arg(stamp);
-    return context.session_store->artifactSubdir(subdir, error_message);
+ai::AiOfflineToolHandler::OperationGate AiAssistantPanel::offlineOperationGate() {
+    return [this](const ai::AiToolCallContext& call,
+                  const QString& operation,
+                  const QJsonObject& operation_args) {
+        return authorizeOfflineOperation(call, operation, operation_args);
+    };
 }
 
 bool AiAssistantPanel::authorizeOfflineOperation(const ai::AiToolCallContext& context,
@@ -8476,227 +6415,6 @@ bool AiAssistantPanel::authorizeOfflineOperation(const ai::AiToolCallContext& co
     return false;
 }
 
-// Wait for a blocking offline worker to finish. The worker releases @p done on its
-// terminal signal (completed/error, wired in connectOfflineWorkerSignals), so the
-// wait is bounded by that guaranteed release; polling @p cancelled in short slices
-// lets a Stop / panel teardown abort the in-flight worker (worker->cancel() sets an
-// atomic the worker's loops honor) instead of blocking on an unbounded acquire.
-static void waitForOfflineWorker(QSemaphore* done,
-                                 OfflineDeploymentWorker* worker,
-                                 const std::function<bool()>& cancelled) {
-    bool cancel_sent = false;
-    while (!done->tryAcquire(1, kOfflineWaitSliceMs)) {
-        if (!cancel_sent && cancelled()) {
-            cancel_sent = true;
-            worker->cancel();
-        }
-    }
-}
-
-AiAssistantPanel::OfflineToolRunResult AiAssistantPanel::executeOfflineOperation(
-    const ai::AiToolCallContext& context,
-    const QString& operation,
-    const QVector<QPair<QString, QString>>& packages,
-    const QString& output_dir,
-    const QJsonObject& args) {
-    OfflineToolRunResult run;
-    if (!validateOfflineOperation(operation, &run)) {
-        return run;
-    }
-    // Live for exactly as long as this operation, so busy checks, the tool_busy check and the
-    // shutdown prompt see it. The runner's process-wide claim keeps operations one at a time.
-    m_offline_operation_running.store(true);
-    const auto clear_running = qScopeGuard([this]() { m_offline_operation_running.store(false); });
-
-    appendOfflineOperationStartedEvent(operation, output_dir, args);
-    QSemaphore done;
-    QThread offline_thread;
-    auto* worker = new OfflineDeploymentWorker;
-    auto* thread_context = new QObject;
-    worker->moveToThread(&offline_thread);
-    thread_context->moveToThread(&offline_thread);
-    // `worker` is deliberately NOT torn down via finished->deleteLater. The cancellation
-    // poll below calls worker->cancel() cross-thread, and finished fires the instant the
-    // worker completes -- deleting it during the poll would be a use-after-free. It is
-    // deleted after offline_thread.wait() instead, once the thread has fully stopped and
-    // the poll has returned.
-    QObject::connect(&offline_thread, &QThread::finished, thread_context, &QObject::deleteLater);
-    connectOfflineWorkerSignals(worker, thread_context, &offline_thread, &done, &run);
-    QObject::connect(&offline_thread,
-                     &QThread::started,
-                     thread_context,
-                     [this, worker, operation, packages, output_dir, args]() {
-                         startOfflineWorkerOperation(worker, operation, packages, output_dir, args);
-                     });
-    offline_thread.start();
-    // Bounded, cancellation-aware wait: a Stop cancels the shared run token, which
-    // this poll observes and turns into worker->cancel() so the offline op aborts
-    // rather than blocking teardown on an unbounded semaphore acquire.
-    waitForOfflineWorker(&done, worker, context.cancelCheck());
-    offline_thread.quit();
-    // SAK-ALLOW-BLOCKING: `offline_thread` is a stack local destroyed on return, and
-    // ~QThread on a live thread aborts the process. waitForOfflineWorker above already
-    // returned, which means the worker reached a terminal signal or honored the cancel.
-    offline_thread.wait();
-    // Safe now: the thread has stopped and the cancellation poll has returned, so the
-    // worker outlived every cross-thread worker->cancel() call.
-    delete worker;
-    return run;
-}
-
-bool AiAssistantPanel::validateOfflineOperation(const QString& operation,
-                                                OfflineToolRunResult* run) const {
-    const bool supported = operation == QLatin1String("direct_download") ||
-                           operation == QLatin1String("build_bundle") ||
-                           operation == QLatin1String("install_bundle");
-    if (!supported && (run != nullptr)) {
-        run->operation_error =
-            QStringLiteral("Unsupported offline downloader operation: %1").arg(operation);
-    }
-    return supported;
-}
-
-void AiAssistantPanel::appendOfflineOperationStartedEvent(const QString& operation,
-                                                          const QString& output_dir,
-                                                          const QJsonObject& args) {
-    if (operation == QLatin1String("direct_download")) {
-        appendLocalEvent(tr("SAK offline direct download to %1").arg(output_dir));
-        return;
-    }
-    if (operation == QLatin1String("build_bundle")) {
-        appendLocalEvent(tr("SAK offline bundle build to %1").arg(output_dir));
-        return;
-    }
-    appendLocalEvent(tr("SAK offline bundle install: %1")
-                         .arg(args.value(QStringLiteral("manifest_path")).toString().trimmed()));
-}
-
-void AiAssistantPanel::connectOfflineWorkerSignals(OfflineDeploymentWorker* worker,
-                                                   QObject* context,
-                                                   QThread* offline_thread,
-                                                   QSemaphore* done,
-                                                   OfflineToolRunResult* run) {
-    QObject::connect(worker,
-                     &OfflineDeploymentWorker::operationCompleted,
-                     context,
-                     [offline_thread, done, run](const BatchStats& stats) {
-                         run->final_stats = stats;
-                         run->completed = true;
-                         done->release();
-                         offline_thread->quit();
-                     });
-    QObject::connect(worker,
-                     &OfflineDeploymentWorker::operationError,
-                     context,
-                     [offline_thread, done, run](const QString& error) {
-                         run->operation_error = error;
-                         done->release();
-                         offline_thread->quit();
-                     });
-    QObject::connect(worker,
-                     &OfflineDeploymentWorker::manifestWritten,
-                     context,
-                     [run](const QString& manifest_path) {
-                         run->manifest_written = manifest_path;
-                     });
-    QObject::connect(
-        worker, &OfflineDeploymentWorker::logMessage, context, [this, run](const QString& message) {
-            // Bound retained log storage: a hostile package's install output can stream
-            // without limit, and only the first kPackageLogLineResultLimit lines are ever
-            // reported. Keep streaming every line to the live log, but stop growing the
-            // stored vector past the reported cap.
-            if (run->log_lines.size() < kPackageLogLineResultLimit) {
-                run->log_lines.append(message);
-            }
-            QMetaObject::invokeMethod(
-                this,
-                [this, message]() {
-                    Q_EMIT logOutput(QStringLiteral("[SAK Offline] %1").arg(message));
-                },
-                Qt::QueuedConnection);
-        });
-    QObject::connect(worker,
-                     &OfflineDeploymentWorker::packageProgress,
-                     context,
-                     [run](const QString& package_id, bool success, const QString& message) {
-                         QJsonObject event;
-                         event[QStringLiteral("package_id")] = package_id;
-                         event[QStringLiteral("success")] = success;
-                         event[QStringLiteral("message")] =
-                             message.left(kRestorePointErrorPreviewChars);
-                         run->package_events.append(event);
-                     });
-}
-
-void AiAssistantPanel::startOfflineWorkerOperation(OfflineDeploymentWorker* worker,
-                                                   const QString& operation,
-                                                   const QVector<QPair<QString, QString>>& packages,
-                                                   const QString& output_dir,
-                                                   const QJsonObject& args) {
-    if (operation == QLatin1String("direct_download")) {
-        worker->directDownload(packages, output_dir);
-        return;
-    }
-    if (operation == QLatin1String("build_bundle")) {
-        // payload_mode: "thin"/"list" = metadata-only Thin Bundle (target downloads
-        // at install); anything else (default) = self-contained Full Bundle.
-        const QString mode_arg =
-            args.value(QStringLiteral("payload_mode")).toString().trimmed().toLower();
-        const bool as_list = mode_arg == QLatin1String("thin") || mode_arg == QLatin1String("list");
-        worker->buildDeploymentBundle(packages,
-                                      output_dir,
-                                      QStringLiteral("S.A.K. Utility AI deployment payload"),
-                                      as_list ? sak::PayloadMode::List : sak::PayloadMode::Bundle);
-        return;
-    }
-    const QString manifest_path = args.value(QStringLiteral("manifest_path")).toString().trimmed();
-    const QString packages_dir =
-        QFileInfo(manifest_path).dir().filePath(QStringLiteral("packages"));
-    // packed_only: air-gap install of a self-contained bundle (skip will-fetch).
-    // Wrong-typed values are rejected upstream in offlineRunOperation; if one somehow
-    // reaches here, parsePackedOnlyArg fails and packed_only stays true (air-gap ON),
-    // the safe side that blocks a network fetch, rather than silently falling open.
-    bool packed_only = true;
-    QString packed_error;
-    parsePackedOnlyArg(args.value(QStringLiteral("packed_only")), &packed_only, &packed_error);
-    worker->installFromBundle(manifest_path, packages_dir, packed_only);
-}
-
-QJsonObject AiAssistantPanel::offlineOperationResultJson(const QString& operation,
-                                                         const QString& output_dir,
-                                                         const OfflineToolRunResult& run_result) {
-    QJsonObject result;
-    // Complete-work semantics: a batch that finished but left packages failed or
-    // cancelled is a partial result, not a success -- the stats block below surfaces the
-    // counts and success must not contradict them. Skipped packages (require-network in
-    // packed_only / air-gap mode) are an expected outcome, so they do not force failure.
-    result[QStringLiteral("success")] = run_result.completed &&
-                                        run_result.operation_error.isEmpty() &&
-                                        run_result.final_stats.failed == 0 &&
-                                        run_result.final_stats.cancelled == 0;
-    result[QStringLiteral("operation")] = operation;
-    result[QStringLiteral("error_message")] = run_result.operation_error;
-    result[QStringLiteral("output_dir")] = QDir::toNativeSeparators(output_dir);
-    result[QStringLiteral("manifest_path")] = QDir::toNativeSeparators(run_result.manifest_written);
-    result[QStringLiteral("logs")] =
-        QJsonArray::fromStringList(run_result.log_lines.mid(0, kPackageLogLineResultLimit));
-    result[QStringLiteral("package_events")] = run_result.package_events;
-
-    QJsonObject stats;
-    stats[QStringLiteral("total")] = run_result.final_stats.total;
-    stats[QStringLiteral("completed")] = run_result.final_stats.completed;
-    stats[QStringLiteral("failed")] = run_result.final_stats.failed;
-    stats[QStringLiteral("cancelled")] = run_result.final_stats.cancelled;
-    stats[QStringLiteral("pending")] = run_result.final_stats.pending;
-    // Offline-coverage + skip accounting, so the AI never reads a partial install
-    // (packages skipped because they require internet) as a full success.
-    stats[QStringLiteral("skipped")] = run_result.final_stats.skipped;
-    stats[QStringLiteral("offline_capable")] = run_result.final_stats.offline_capable;
-    stats[QStringLiteral("requires_network")] = run_result.final_stats.requires_network;
-    stats[QStringLiteral("total_bytes")] = static_cast<double>(run_result.final_stats.total_bytes);
-    result[QStringLiteral("stats")] = stats;
-    return result;
-}
 void AiAssistantPanel::refreshArtifactsAfterWrite(const QString& path) {
     // Refreshes widgets; marshal when an async tool handler reports an artifact
     // from a worker thread.
@@ -8761,7 +6479,9 @@ void AiAssistantPanel::onArtifactsClicked() {
         refreshArtifactList();
         return;
     }
-    QDesktopServices::openUrl(QUrl::fromLocalFile(artifact_root_path));
+    if (auto opened = sak::openLocalPathInShell(artifact_root_path); !opened) {
+        sak::showOpenFailureLogged(this, opened.error());
+    }
 }
 
 bool AiAssistantPanel::hasReportableResults() const {
@@ -8877,23 +6597,23 @@ void AiAssistantPanel::onGenerateReportClicked() {
     refreshArtifactsAfterWrite(path);
     appendLocalEvent(tr("Report written: %1").arg(path));
     Q_EMIT statusMessage(tr("Report written"), sak::kTimerStatusDefaultMs);
-    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    openLocalPathOrSay(this, path);
 }
 
 QString AiAssistantPanel::generateReport(QString* error_message,
                                          const QString& output_path,
                                          ReportFormat format) const {
     const bool managed_artifact = output_path.trimmed().isEmpty();
-    const PanelReportFormat output_format = panelReportFormat(format == ReportFormat::Markdown,
-                                                              format == ReportFormat::PlainText);
-    const QString report_path = resolvePanelReportPath(
+    const ai::AiReportFormat output_format = ai::aiReportFormat(format == ReportFormat::Markdown,
+                                                                format == ReportFormat::PlainText);
+    const QString report_path = ai::aiResolveReportPath(
         m_conversationStore.get(), output_path, output_format, error_message);
     if (report_path.isEmpty() ||
-        (!managed_artifact && !ensureReportParentDirectory(report_path, error_message))) {
+        (!managed_artifact && !ai::aiEnsureReportParentDirectory(report_path, error_message))) {
         return {};
     }
 
-    PanelReportInputs inputs;
+    ai::AiReportInputs inputs;
     inputs.conversation = m_conversationStore.get();
     inputs.trace = m_traceStore.get();
     inputs.gates = m_humanGateStore.get();
@@ -8905,22 +6625,22 @@ QString AiAssistantPanel::generateReport(QString* error_message,
     if (error_message != nullptr) {
         error_message->clear();
     }
-    PanelReportData report_data = collectPanelReportData(inputs, report_path, error_message);
+    ai::AiReportData report_data = ai::aiCollectReportData(inputs, report_path, error_message);
     if ((error_message != nullptr) && !error_message->isEmpty()) {
         // The transcript exists but could not be read (locked/ACL denies read); fail rather
         // than emit a report that silently presents an empty conversation as complete.
         return {};
     }
-    appendTraceAndGateData(inputs, &report_data);
-    evaluatePanelReportData(&report_data);
-    const QString output_text = renderPanelReport(report_data, report_path, output_format);
+    ai::aiAppendTraceAndGateData(inputs, &report_data);
+    ai::aiEvaluateReportData(&report_data);
+    const QString output_text = ai::aiRenderReport(report_data, report_path, output_format);
     if (managed_artifact) {
         return m_conversationStore->writeArtifactFile(QStringLiteral("reports"),
                                                       QFileInfo(report_path).fileName(),
                                                       output_text.toUtf8(),
                                                       error_message);
     }
-    return writeReportText(report_path, output_text, error_message) ? report_path : QString();
+    return ai::aiWriteReportText(report_path, output_text, error_message) ? report_path : QString();
 }
 void AiAssistantPanel::appendCitationsToList(const QVector<ai::OpenAIUrlCitation>& citations) {
     if (citations.isEmpty()) {
@@ -9121,14 +6841,17 @@ ai::AiCommandResult AiAssistantPanel::runElevatedPowerShell(const ai::AiCommandR
 
 void AiAssistantPanel::continueAfterToolCalls(const ai::OpenAIResponseResult& result,
                                               QVector<ai::OpenAIFunctionOutput> outputs) {
+    const QVector<ai::TurnItem> output_items = ai::TurnHistoryStore::functionOutputs(outputs);
     ai::OpenAIResponseRequest request = buildToolContinuationRequest(result, std::move(outputs));
     QJsonObject metadata;
-    metadata[QStringLiteral("outputs")] = request.function_outputs.size();
+    metadata.insert(QStringLiteral("outputs"), output_items.size());
     traceAiEvent(QStringLiteral("tool_queue"),
                  QStringLiteral("local_tools"),
                  QStringLiteral("completed"),
                  metadata);
+    recordTurnItems(output_items);
     appendLocalEvent(tr("Returning tool output to OpenAI"));
+    m_request_model = request.model;
     m_client->createResponse(request);
 }
 
@@ -9136,18 +6859,23 @@ ai::OpenAIResponseRequest AiAssistantPanel::buildToolContinuationRequest(
     const ai::OpenAIResponseResult& result, QVector<ai::OpenAIFunctionOutput> outputs) const {
     const ai::AiAccessMode mode = currentAccessMode();
     ai::OpenAIResponseRequest request;
-    request.api_key = apiKey();
+    request.vendor_id = modelVendorId();
     request.model = m_modelCombo->currentText().trimmed();
     applyPromptAssembly(request, mode);
-    request.function_outputs = std::move(outputs);
     request.reasoning_effort = m_reasoningEffortCombo->currentText().trimmed().toLower();
-    request.previous_response_id = result.id;
+    if (modelVendorKeepsConversation()) {
+        request.function_outputs = std::move(outputs);
+        request.previous_response_id = result.id;
+    } else {
+        // The vendor keeps nothing: the chat so far, its calls answered by these outputs.
+        applyReplayedHistory(request, ai::TurnHistoryStore::functionOutputs(outputs));
+    }
     if (m_conversationStore) {
         request.safety_identifier =
             safetyIdentifierFromSeed(m_conversationStore->currentSessionId());
     }
     applyContextWindowPolicy(request);
-    request.enable_web_search = true;
+    request.enable_web_search = modelVendorHasHostedWebSearch();
     request.enable_local_tools = ai::aiAccessModeAllowsLocalExecution(mode);
     return request;
 }
@@ -9186,7 +6914,11 @@ ai::AiAccessMode AiAssistantPanel::currentAccessMode() const {
 }
 
 QString AiAssistantPanel::currentAccessModeLabel() const {
-    switch (currentAccessMode()) {
+    return accessModeText(currentAccessMode());
+}
+
+QString AiAssistantPanel::accessModeText(ai::AiAccessMode mode) {
+    switch (mode) {
     case ai::AiAccessMode::ChatAndResearch:
         return tr("Chat and Research");
     case ai::AiAccessMode::AssistedFullAccess:
@@ -9798,13 +7530,8 @@ void AiAssistantPanel::markStaleRunCancelled(ai::AiRunState* loaded) {
 
 void AiAssistantPanel::applyLoadedRunState(const ai::AiRunState& loaded) {
     m_runState = loaded;
-    m_pendingWorkflowRunId.clear();
     if (m_runState.has_pending_human_gate) {
         m_taskStatus = tr("Waiting for human input");
-        m_pendingWorkflowRunId = m_runState.pending_human_gate.kind ==
-                                         QLatin1String("workflow_input")
-                                     ? m_runState.pending_human_gate.run_id
-                                     : QString();
         appendLocalEvent(
             tr("AI session has pending human gate: %1").arg(m_runState.pending_human_gate.name));
     } else if (m_runState.status == ai::AiRunStatus::Idle) {
@@ -9956,6 +7683,7 @@ void AiAssistantPanel::registerToolDispatcherHandlers() {
     m_toolDispatcher->setLeaseManager(m_leaseManager.get());
     m_toolDispatcher->setHealthLedger(m_toolHealthLedger.get());
     ensureAppActionService();
+    ensureSubagentTool();
     registerToolAvailabilityCheckers();
     registerToolHandlers();
 }
@@ -9965,6 +7693,12 @@ void AiAssistantPanel::ensureAppActionService() {
         return;
     }
     m_appActionService = std::make_unique<AppActionService>(m_quickActions);
+    // Built here, before any tool handler is registered, so no call sees the family change.
+    m_app_action_tool =
+        std::make_shared<ai::AiAppActionToolHandler>(ai::AiAppActionToolHandler::Services{
+            .service = m_appActionService.get(),
+            .registry = &m_appActionRegistry,
+        });
     const int seeded = m_appActionService->registerInto(m_appActionRegistry);
     const int read_only = registerReadOnlyAppActionsInto(m_appActionRegistry);
     const int mutating = registerMutatingAppActionsInto(m_appActionRegistry);
@@ -10023,6 +7757,18 @@ void AiAssistantPanel::registerAppActionAvailabilityChecker() {
         });
 }
 
+void AiAssistantPanel::registerWebFetchHandler() {
+    // web_fetch runs the guarded fetch family as it is (it never asks); its blocking work stays on
+    // the async tool worker like the other network tools.
+    m_toolDispatcher->registerHandler(
+        QStringLiteral("web_fetch"),
+        [fetch = m_web_fetch_tool](const ai::AiToolCallContext& context,
+                                   const QJsonObject& args,
+                                   const ai::AiToolPolicyDecision& decision) {
+            return fetch->execute(QStringLiteral("web_fetch"), context, args, decision);
+        });
+}
+
 void AiAssistantPanel::registerDownloadFileAvailabilityChecker() {
     m_toolDispatcher->registerAvailabilityChecker(
         QStringLiteral("download_file"),
@@ -10064,7 +7810,7 @@ void AiAssistantPanel::registerOfflineDownloaderAvailabilityChecker() {
                     QStringLiteral("offline_downloader_unavailable");
                 return result;
             }
-            if (m_offline_operation_running.load()) {
+            if (m_offline_operation_running->load()) {
                 QJsonObject result =
                     toolError(QStringLiteral("SAK offline downloader is already running"));
                 result[QStringLiteral("failure_class")] = QStringLiteral("tool_busy");
@@ -10075,18 +7821,13 @@ void AiAssistantPanel::registerOfflineDownloaderAvailabilityChecker() {
 }
 
 void AiAssistantPanel::registerProviderGatewayAvailabilityChecker() {
-    m_toolDispatcher->registerAvailabilityChecker(
-        QStringLiteral("sak_provider_gateway"),
-        [](const QJsonObject& args, const ai::AiToolPolicyDecision&) {
-            const ai::AiProviderGateway gateway;
-            QString error;
-            QJsonObject result = gateway.checkAvailability(args, &error);
-            if (!error.isEmpty() &&
-                result.value(QStringLiteral("error_message")).toString().isEmpty()) {
-                result[QStringLiteral("error_message")] = error;
-            }
-            return result;
-        });
+    // The gateway family's own check, the one its prepare() refuses on.
+    const std::shared_ptr<const ai::AiGatewayToolHandler> tool = m_gateway_tool;
+    m_toolDispatcher->registerAvailabilityChecker(QStringLiteral("sak_provider_gateway"),
+                                                  [tool](const QJsonObject& args,
+                                                         const ai::AiToolPolicyDecision&) {
+                                                      return tool->availability(args);
+                                                  });
 }
 
 void AiAssistantPanel::registerSessionSearchAvailabilityChecker() {
@@ -10099,8 +7840,9 @@ void AiAssistantPanel::registerSessionSearchAvailabilityChecker() {
                     QStringLiteral("session_store_unavailable");
                 return result;
             }
-            if (args.value(QStringLiteral("query")).toString().trimmed().isEmpty()) {
-                QJsonObject result = toolError(QStringLiteral("sak_session_search requires query"));
+            if (const QString request_error = ai::AiSessionSearchToolHandler::requestError(args);
+                !request_error.isEmpty()) {
+                QJsonObject result = toolError(request_error);
                 result[QStringLiteral("failure_class")] = QStringLiteral("invalid_request");
                 return result;
             }
@@ -10118,6 +7860,7 @@ void AiAssistantPanel::registerToolHandlers() {
         [this](const Context& context, const QJsonObject& args, const Decision&) {
             return runScreenshotTool(context, args.value(QStringLiteral("reason")).toString());
         });
+    registerWebFetchHandler();
     m_toolDispatcher->registerHandler(
         QStringLiteral("download_file"),
         [this](const Context& context, const QJsonObject& args, const Decision&) {
@@ -10173,116 +7916,6 @@ void AiAssistantPanel::registerToolHandlers() {
         });
 }
 
-const ai::WorkflowTemplate* AiAssistantPanel::attachedWorkflow() const {
-    if (!m_workflowStore) {
-        return nullptr;
-    }
-    for (const auto& item : m_contextItems) {
-        if (item.type != ContextItem::Type::Workflow) {
-            continue;
-        }
-        if (item.path.startsWith(QStringLiteral("workflow:"))) {
-            const QString id = item.path.mid(9);
-            return m_workflowStore->workflowById(id);
-        }
-    }
-    return nullptr;
-}
-
-bool AiAssistantPanel::ensureWorkflowInputs(const ai::WorkflowTemplate& workflow,
-                                            const QString& user_message,
-                                            QJsonObject* input_values,
-                                            const QJsonObject& initial_values,
-                                            bool preserve_run_id) {
-    if (input_values == nullptr) {
-        return false;
-    }
-    *input_values = mergeWorkflowInputValues(workflowInputValues(workflow, user_message),
-                                             initial_values);
-    if (!preserve_run_id) {
-        m_pendingWorkflowRunId.clear();
-    }
-    return collectRequiredWorkflowInputs(workflow, input_values) &&
-           collectClarifyingWorkflowInputs(workflow, user_message, input_values);
-}
-
-bool AiAssistantPanel::collectRequiredWorkflowInputs(const ai::WorkflowTemplate& workflow,
-                                                     QJsonObject* input_values) {
-    for (const auto& input : workflow.required_inputs) {
-        const QString id = input.id.trimmed();
-        if (!input.required || id.isEmpty() || workflowInputHasValue(input_values->value(id))) {
-            continue;
-        }
-        const QString label = input.label.trimmed().isEmpty() ? id : input.label.trimmed();
-        const QString prompt =
-            tr("Missing required workflow input for %1:\n%2").arg(workflow.title, label);
-        const auto provided_value = promptWorkflowInputValue(this, input, workflow.title, prompt);
-        if (!provided_value.has_value()) {
-            appendLocalEvent(tr("Workflow input cancelled: %1").arg(label));
-            m_taskStatus = tr("Waiting for human input");
-            emitStatusDetails();
-            updateCredentialControls();
-            return false;
-        }
-        (*input_values)[id] = *provided_value;
-        QJsonObject metadata;
-        metadata[QStringLiteral("workflow_id")] = workflow.id;
-        metadata[QStringLiteral("input_id")] = id;
-        metadata[QStringLiteral("input_value_summary")] = workflowInputSummary(*provided_value);
-        traceAiEvent(QStringLiteral("workflow_input"),
-                     QStringLiteral("required_input"),
-                     QStringLiteral("completed"),
-                     metadata);
-    }
-    return true;
-}
-
-bool AiAssistantPanel::collectClarifyingWorkflowInputs(const ai::WorkflowTemplate& workflow,
-                                                       const QString& user_message,
-                                                       QJsonObject* input_values) {
-    const auto clarification =
-        ai::AiWorkflowClarifier::analyze(workflow, user_message, *input_values);
-    for (const auto& question : clarification.questions) {
-        const auto input_it =
-            std::ranges::find_if(workflow.required_inputs,
-
-                                 [&question](const ai::WorkflowRequiredInput& input) {
-                                     return input.id.trimmed() == question.input_id;
-                                 });
-        if (input_it == workflow.required_inputs.end()) {
-            continue;
-        }
-        const QString label = question.label.trimmed().isEmpty() ? question.input_id
-                                                                 : question.label.trimmed();
-        const QString prompt = tr("Overseer needs clarification before running %1:\n%2")
-                                   .arg(workflow.title, question.question);
-        const auto provided_value =
-            promptWorkflowInputValue(this, *input_it, workflow.title, prompt);
-        if (!provided_value.has_value()) {
-            appendLocalEvent(tr("Workflow clarification cancelled: %1").arg(label));
-            updateCredentialControls();
-            return false;
-        }
-        (*input_values)[question.input_id] = *provided_value;
-        QJsonObject metadata;
-        metadata[QStringLiteral("workflow_id")] = workflow.id;
-        metadata[QStringLiteral("input_id")] = question.input_id;
-        metadata[QStringLiteral("input_value_summary")] = workflowInputSummary(*provided_value);
-        traceAiEvent(QStringLiteral("workflow_input"),
-                     QStringLiteral("overseer_clarification"),
-                     QStringLiteral("completed"),
-                     metadata);
-    }
-    return true;
-}
-void AiAssistantPanel::resumeWorkflowInputGate(const ai::AiHumanGate&) {
-    sak::showInformationLogged(
-        this,
-        tr("Workflow Input"),
-        tr("This workflow input gate is not active in the current chat. Start "
-           "the workflow again to provide fresh inputs."));
-    updateCredentialControls();
-}
 void AiAssistantPanel::resumeApprovalGate(const ai::AiHumanGate&) {
     sak::showInformationLogged(
         this,
@@ -10571,75 +8204,79 @@ ai::AiSubagentToolExecutor::RawDispatch AiAssistantPanel::makeSubagentToolDispat
 }
 
 namespace {
-ai::AiModelClientFactory delegateSubagentModelFactory() {
+// A sub-agent's model client: the product's maker on the panel's credentials and prices, or
+// the test seam's client when a test set one (read as each sub-agent starts).
+ai::AiSubagentClientMaker delegateSubagentClientMaker(
+    std::shared_ptr<const ai::ModelCredentialSource> credentials,
+    std::shared_ptr<ai::ModelPriceBook> prices) {
+    ai::AiSubagentClientMaker product = ai::aiSubagentModelClientMaker(std::move(credentials),
+                                                                       std::move(prices));
 #ifdef SAK_AI_TEST_HOOKS
-    if (const ai::AiModelClientFactory& hook = aiDelegateSubagentModelFactoryTestHook(); hook) {
-        return hook;
-    }
-#endif  // SAK_AI_TEST_HOOKS
-    return []() -> std::unique_ptr<ai::IAiModelClient> {
-        auto client = std::make_unique<ai::OpenAIResponsesModelClient>();
-        client->setEnableWebSearch(true);
-        return client;
+    return [product = std::move(product)](
+               const ai::AiSubagentClientRoute& route) -> std::unique_ptr<ai::IAiModelClient> {
+        if (const ai::AiModelClientFactory& hook = aiDelegateSubagentModelFactoryTestHook(); hook) {
+            return hook();
+        }
+        return product(route);
     };
+#else
+    return product;
+#endif  // SAK_AI_TEST_HOOKS
 }
 }  // namespace
 
 QJsonObject AiAssistantPanel::runDelegateSubagentTool(const ai::AiToolCallContext& context,
                                                       const QJsonObject& args) {
-    const QString objective = args.value(QStringLiteral("objective")).toString().trimmed();
-    if (objective.isEmpty()) {
-        return toolError(QStringLiteral("delegate_subagent requires a non-empty 'objective'"));
+    // The headless family runs the sub-agent. Its model route and the chat's spend ledger came
+    // with the call's context (captureToolCallContext), its own tool calls go through
+    // m_subagent_tool_runner on the GUI thread, and it returns only once each of them settled.
+    // A copy: the family is built once, before any handler is registered.
+    const std::shared_ptr<const ai::AiSubagentToolHandler> tool = m_subagent_tool;
+    if (!tool) {
+        return toolError(QStringLiteral("The panel's sub-agent tool is not built"));
     }
+    return tool->execute(
+        QStringLiteral("delegate_subagent"), context, args, ai::AiToolPolicyDecision{});
+}
 
-    // The key and model are panel settings, read on the GUI thread (this handler runs on the
-    // async worker). Everything session-scoped -- the user's request, the policy ceiling, the
-    // cancel route -- is the call's own, from its context.
-    QString api_key;
-    QString model;
-    invokeOnGuiThreadBlocking([&]() {
-        api_key = apiKey();
-        model = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
-    });
-
-    const ai::AiToolPolicy requested =
-        ai::toolPolicyFromString(args.value(QStringLiteral("tool_policy")).toString());
-    const ai::AiToolPolicy effective = ai::clampToolPolicy(requested, context.session_policy);
-
-    ai::AiSubagentTask task;
-    task.task_id =
-        QStringLiteral("delegate_%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    task.run_id = task.task_id;
-    task.agent_id = QStringLiteral("delegate");
-    task.objective = objective;
-    task.user_message = context.user_message;
-    task.tool_policy = effective;
-    task.expected_output_schema = args.value(QStringLiteral("expected_output")).toString();
-    task.model = model;
-    task.api_key = api_key;
-    task.system_instructions = QStringLiteral(
-        "You are a focused S.A.K. Utility sub-agent spawned by the overseer to complete ONE scoped "
-        "objective. You do NOT see the chat history; rely only on the objective and whatever tools "
-        "you are permitted to use. Return only the requested structured JSON result.");
-
-    ai::AiSubagentRunner runner(nullptr);
-    runner.setModelClientFactory(delegateSubagentModelFactory());
-    ai::AiSubagentRunnerOptions opts;
-    opts.wall_clock_timeout_ms = kWorkflowWallClockTimeoutMs;
-    runner.setOptions(opts);
-
-    ai::AiSubagentToolExecutor tool_executor(
-        makeSubagentToolDispatch(QPointer<AiAssistantPanel>(this), context));
-    tool_executor.setAllowedTools(subagentAllowedToolNames());
-    runner.setToolExecutor(&tool_executor);
-
-    const ai::AiSubagentResult result = runner.run(task, context.cancel_token);
-    QJsonObject out = result.toJson();
-    out[QStringLiteral("success")] = (result.status == ai::AiSubagentStatus::Complete ||
-                                      result.status == ai::AiSubagentStatus::Degraded);
-    out[QStringLiteral("delegated_objective")] = objective;
-    out[QStringLiteral("effective_tool_policy")] = ai::toolPolicyToString(effective);
-    return out;
+void AiAssistantPanel::ensureSubagentTool() {
+    if (m_subagent_tool) {
+        return;
+    }
+    // A sub-agent's own tool calls go through this runner (H3), on the very families the
+    // panel's tool code runs, and only those a sub-agent may call
+    // (ai::aiSubagentChildToolNames(); the provider gateway joins when its family does).
+    // Built on the GUI thread, which settles every call; the family judges each call first.
+    m_subagent_tool_runner = std::make_unique<ai::AiFamilyToolRunner>();
+    m_subagent_tool_runner->setLeaseManager(m_leaseManager.get());
+    m_subagent_tool_runner->setHealthLedger(m_toolHealthLedger.get());
+    m_subagent_tool_runner->setHostElevated(ElevationManager::isElevated());
+    const bool families_added =
+        m_subagent_tool_runner->addHandler(m_package_tool) &&
+        m_subagent_tool_runner->addHandler(m_offline_tool) &&
+        m_subagent_tool_runner->addHandler(m_skill_tool) &&
+        m_subagent_tool_runner->addHandler(std::make_shared<ai::AiSessionSearchToolHandler>());
+    if (!families_added) {
+        sak::logError("The sub-agent tool runner refused one of the panel's tool families");
+    }
+    connect(m_subagent_tool_runner.get(),
+            &ai::IAiToolRunner::noteReported,
+            this,
+            [this](const QString& /*call_id*/, const QString& text) { appendLocalEvent(text); });
+    connect(m_subagent_tool_runner.get(),
+            &ai::AiFamilyToolRunner::artifactWritten,
+            this,
+            [this](const QString& /*call_id*/, const QString& path) {
+                refreshArtifactsAfterWrite(path);
+            });
+    m_subagent_tool =
+        std::make_shared<const ai::AiSubagentToolHandler>(ai::AiSubagentToolHandler::Services{
+            .child_runner = m_subagent_tool_runner.get(),
+            .make_client = delegateSubagentClientMaker(m_model_credentials, m_model_prices),
+            .lease_manager_available = m_leaseManager != nullptr,
+            .wall_clock_timeout_ms = kWorkflowWallClockTimeoutMs,
+            .child_stop_grace_ms = ai::kAiSubagentChildStopGraceMs,
+        });
 }
 
 AiAssistantPanel::WorkflowToolDispatchPlan AiAssistantPanel::workflowToolDispatchPlan(
@@ -10786,7 +8423,8 @@ bool AiAssistantPanel::prepareWorkflowPackageTool(const ai::AiToolCallContext& t
                                                  queries.join(QStringLiteral(", ")));
         return true;
     }
-    if (!isPackageReadOperation(operation) && !isPackageChangeOperation(operation)) {
+    if (!ai::AiPackageToolHandler::isReadOperation(operation) &&
+        !ai::AiPackageToolHandler::isChangeOperation(operation)) {
         return true;
     }
     QJsonObject search_args;
@@ -10841,7 +8479,7 @@ bool AiAssistantPanel::prepareWorkflowOfflineTool(const ai::AiToolCallContext& t
                                                  queries.join(QStringLiteral(", ")));
         return true;
     }
-    if (!offlineNeedsPackages(operation)) {
+    if (!ai::AiOfflineToolHandler::needsPackages(operation)) {
         return true;
     }
     QJsonArray resolved_packages;
@@ -11204,7 +8842,7 @@ void AiAssistantPanel::appendSubagentTranscriptDetails(const QJsonObject& subage
         (*metadata)[QStringLiteral("summary")] = summary.left(kDefaultPreviewMaxChars);
         *transcript_details << tr("  summary: %1")
                                    .arg(ai::CredentialStore::redactSecrets(
-                                       summary.left(kDefaultCleanReportMaxChars)));
+                                       summary.left(ai::kAiReportLineMaxChars)));
     }
     for (const auto& finding : findingSummaries(subagent_result.value(QStringLiteral("findings")),
                                                 kSubagentTranscriptFindingLimit)) {
@@ -11217,7 +8855,7 @@ void AiAssistantPanel::appendSubagentTranscriptDetails(const QJsonObject& subage
         *transcript_details
             << tr("  actions: %1")
                    .arg(ai::CredentialStore::redactSecrets(
-                       actions.join(QStringLiteral("; ")).left(kDefaultCleanReportMaxChars)));
+                       actions.join(QStringLiteral("; ")).left(ai::kAiReportLineMaxChars)));
     }
     const QStringList next_steps =
         jsonStringList(subagent_result.value(QStringLiteral("recommended_next_steps")))
@@ -11226,7 +8864,7 @@ void AiAssistantPanel::appendSubagentTranscriptDetails(const QJsonObject& subage
         *transcript_details
             << tr("  next: %1")
                    .arg(ai::CredentialStore::redactSecrets(
-                       next_steps.join(QStringLiteral("; ")).left(kDefaultCleanReportMaxChars)));
+                       next_steps.join(QStringLiteral("; ")).left(ai::kAiReportLineMaxChars)));
     }
 }
 
@@ -11285,18 +8923,18 @@ QString AiAssistantPanel::workflowResultText(const ai::AiOrchestratorResult& res
     findings.removeDuplicates();
     actions.removeDuplicates();
     next_steps.removeDuplicates();
-    appendListSection(&lines,
-                      tr("Findings"),
-                      findings.mid(0, kSubagentSummarySectionLimit),
-                      tr("No structured findings recorded."));
-    appendListSection(&lines,
-                      tr("Actions completed"),
-                      actions.mid(0, kSubagentSummarySectionLimit),
-                      tr("No actions recorded."));
-    appendListSection(&lines,
-                      tr("Next steps"),
-                      next_steps.mid(0, kSubagentSummarySectionLimit),
-                      tr("No next steps recorded."));
+    ai::aiReportAppendListSection(&lines,
+                                  tr("Findings"),
+                                  findings.mid(0, kSubagentSummarySectionLimit),
+                                  tr("No structured findings recorded."));
+    ai::aiReportAppendListSection(&lines,
+                                  tr("Actions completed"),
+                                  actions.mid(0, kSubagentSummarySectionLimit),
+                                  tr("No actions recorded."));
+    ai::aiReportAppendListSection(&lines,
+                                  tr("Next steps"),
+                                  next_steps.mid(0, kSubagentSummarySectionLimit),
+                                  tr("No next steps recorded."));
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -11421,7 +9059,6 @@ void AiAssistantPanel::startWorkflowRunFuture(const ai::WorkflowTemplate& workfl
                                               const QString& user_message,
                                               const QJsonObject& input_values,
                                               const QJsonObject& resume_state) {
-    const QString api_key = apiKey();
     const QString model = m_modelCombo->currentText().trimmed();
     const QString reasoning = m_reasoningEffortCombo->currentText().trimmed().toLower();
     const QString run_id = m_currentRunId;
@@ -11439,7 +9076,11 @@ void AiAssistantPanel::startWorkflowRunFuture(const ai::WorkflowTemplate& workfl
                                    .workflow = workflow_copy,
                                    .run_id = run_id,
                                    .token = token,
-                                   .api_key = api_key,
+                                   .vendor_id = modelVendorId(),
+                                   .credentials = m_model_credentials,
+                                   .prices = m_model_prices,
+                                   .spend = m_chat_spend,
+                                   .web_search = modelVendorHasHostedWebSearch(),
                                    .model = model,
                                    .reasoning = reasoning,
                                    .input_values = input_values_copy,
@@ -11509,9 +9150,14 @@ ai::AiOrchestratorResult AiAssistantPanel::executeWorkflowRun(const WorkflowRunL
             QStringLiteral("Workflow resume refused: %1").arg(resume_error));
     }
     ai::AiSubagentRunner runner(nullptr);
-    runner.setModelClientFactory([]() {
-        auto client = std::make_unique<ai::OpenAIResponsesModelClient>();
-        client->setEnableWebSearch(true);
+    runner.setModelClientFactory([credentials = launch.credentials,
+                                  prices = launch.prices,
+                                  spend = launch.spend,
+                                  web_search = launch.web_search] {
+        auto client = std::make_unique<ai::MultiVendorModelClient>(credentials);
+        client->setEnableWebSearch(web_search);
+        client->setPriceBook(prices);
+        client->setSpendLedger(spend);
         return client;
     });
     configureWorkflowRunner(&runner);
@@ -11566,7 +9212,7 @@ AiAssistantPanel::WorkflowRunToolContext AiAssistantPanel::resolveWorkflowRunCon
     ctx.token = context.cancel_token;
     ctx.user_message = context.user_message;
     invokeOnGuiThreadBlocking([&]() {
-        ctx.api_key = apiKey();
+        ctx.vendor_id = modelVendorId();
         ctx.model = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
         ctx.reasoning = m_reasoningEffortCombo
                             ? m_reasoningEffortCombo->currentText().trimmed().toLower()
@@ -11628,7 +9274,11 @@ QJsonObject AiAssistantPanel::runRunWorkflowTool(const ai::AiToolCallContext& co
     launch.run_id =
         QStringLiteral("toolwf_%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
     launch.token = ctx.token;
-    launch.api_key = ctx.api_key;
+    launch.vendor_id = ctx.vendor_id;
+    launch.credentials = m_model_credentials;
+    launch.prices = m_model_prices;
+    launch.spend = m_chat_spend;
+    launch.web_search = modelVendorHasHostedWebSearch();
     launch.model = ctx.model;
     launch.reasoning = ctx.reasoning;
     launch.input_values = input_values;
@@ -11663,7 +9313,7 @@ void AiAssistantPanel::configureWorkflowRunner(ai::AiSubagentRunner* runner) {
 ai::AiOrchestrationOptions AiAssistantPanel::workflowOrchestrationOptions(
     const WorkflowRunLaunch& launch) {
     ai::AiOrchestrationOptions opts;
-    opts.api_key = launch.api_key;
+    opts.default_vendor_id = launch.vendor_id;
     opts.default_model = launch.model;
     opts.max_parallel_subagents = kWorkflowMaxParallelSubagents;
     opts.user_message = launch.user_message;
@@ -11713,7 +9363,7 @@ QJsonObject AiAssistantPanel::runWorkflowOverseerPhase(const ai::AiSubagentRunne
     task.expected_output_schema = phase.expected_output;
     task.model = launch.model;
     task.reasoning_effort = launch.reasoning;
-    task.api_key = launch.api_key;
+    task.vendor_id = launch.vendor_id;
     const ai::AiSubagentResult outcome = runner->run(task, token);
     const QJsonObject structured_result = outcome.toJson();
     QJsonObject result = structured_result;
@@ -11821,10 +9471,11 @@ bool setResumeConsumeError(QString* error_message, const QString& error) {
 }
 
 std::expected<void, QString> saveResumeGeneration(const QString& path, qint64 generation) {
-    QSaveFile state(path);
-    const QByteArray bytes = QByteArray::number(generation);
-    if (!state.open(QIODevice::WriteOnly) || state.write(bytes) != bytes.size() ||
-        !state.commit()) {
+    // Staged and published in its folder held without following a link (F-L4-1).
+    const QFileInfo info(path);
+    const auto folder = sak::app_paths::holdFolder(info.absolutePath(), false);
+    if (!folder ||
+        !sak::no_follow::replaceFile(*folder, info.fileName(), QByteArray::number(generation))) {
         return std::unexpected(QStringLiteral("Recovery generation state could not be committed"));
     }
     if (!QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner)) {
@@ -12205,30 +9856,57 @@ void AiAssistantPanel::finishAiRunTrace(const QString& status, const QJsonObject
 }
 
 bool AiAssistantPanel::confirmUnattendedAccess() {
-#ifdef SAK_AI_TEST_HOOKS
-    // Tests set the combo directly all over the place; only one that installs a hook gets asked.
-    if (!aiApprovalPromptTestHook()) {
-        return true;
-    }
-#endif  // SAK_AI_TEST_HOOKS
-    const ApprovalPromptSpec spec{
-        .parent = this,
+    return askUnattendedAccess(legacyUnattendedPrompt());
+}
+
+bool AiAssistantPanel::confirmChatUnattendedAccess() {
+    return askUnattendedAccess(chatUnattendedPrompt());
+}
+
+ai::UnattendedPrompt AiAssistantPanel::legacyUnattendedPrompt() {
+    // True of the old chat only: its catastrophic commands still ask (confirmCommandWithUser).
+    return ai::UnattendedPrompt{
+        .kind = ai::UnattendedPromptKind::Danger,
         .window_title = tr("Turn On Unattended Full Access"),
         .heading = tr("The assistant will run commands and change this PC without asking first."),
         .body = tr("Actions that cannot be undone, such as erasing a drive, still ask. Everything "
                    "else runs on what the assistant decides, so turn this on only for work you "
                    "have reviewed."),
         .command_text = tr("Local tool access: Unattended Full Access"),
-        .buttons = QVector<ApprovalPromptButton>{
-            {.text = tr("Turn On"),
-             .choice = ApprovalPromptChoice::Accept,
-             .style = ApprovalPromptButtonStyle::Danger,
-             .default_button = false},
-            {.text = tr("Cancel"),
-             .choice = ApprovalPromptChoice::Cancel,
-             .style = ApprovalPromptButtonStyle::Secondary,
-             .default_button = true},
-        }};
+        .accept_text = tr("Turn On"),
+        .secondary_text = {},
+        .cancel_text = tr("Cancel"),
+    };
+}
+
+ai::UnattendedPrompt AiAssistantPanel::chatUnattendedPrompt() {
+    // D-C6: the chat on the web host refuses irreversible steps, uninspectable commands and
+    // desktop input in Unattended (AiPermissionEngine), so it says so in L4c's own words.
+    return ai::UnattendedSession::dangerPrompt();
+}
+
+bool AiAssistantPanel::askUnattendedAccess(const ai::UnattendedPrompt& prompt) {
+#ifdef SAK_AI_TEST_HOOKS
+    // Tests set the combo directly all over the place; only one that installs a hook gets asked.
+    if (!aiApprovalPromptTestHook()) {
+        return true;
+    }
+#endif  // SAK_AI_TEST_HOOKS
+    const ApprovalPromptSpec spec{.parent = this,
+                                  .window_title = prompt.window_title,
+                                  .heading = prompt.heading,
+                                  .body = prompt.body,
+                                  .command_text = prompt.command_text,
+                                  .buttons = QVector<ApprovalPromptButton>{
+                                      {.text = prompt.accept_text,
+                                       .choice = ApprovalPromptChoice::Accept,
+                                       .style = ApprovalPromptButtonStyle::Danger,
+                                       .default_button = false},
+                                      {.text = prompt.cancel_text,
+                                       .choice = ApprovalPromptChoice::Cancel,
+                                       .style = ApprovalPromptButtonStyle::Secondary,
+                                       .default_button = true},
+                                  }};
     return showApprovalPrompt(spec) == ApprovalPromptChoice::Accept;
 }
 
@@ -12310,16 +9988,12 @@ void AiAssistantPanel::onResumeGateClicked() {
                              sak::kTimerStatusDefaultMs);
         return;
     }
-    if (!ai::OpenAIResponsesClient::hasUsableApiKey(apiKey())) {
+    if (!hasModelCredential()) {
         Q_EMIT statusMessage(tr("Load OpenAI API key before resuming workflow"),
                              sak::kTimerStatusDefaultMs);
         return;
     }
     const ai::AiHumanGate gate = m_runState.pending_human_gate;
-    if (gate.kind == QLatin1String("workflow_input")) {
-        resumeWorkflowInputGate(gate);
-        return;
-    }
     if (gate.kind == QLatin1String("approval")) {
         resumeApprovalGate(gate);
         return;
@@ -12893,7 +10567,6 @@ void AiAssistantPanel::onSessionSelected(int index) {
     // session attached to the session now open (they would mislabel traces and present
     // stale safety context as this session's).
     m_currentRunId.clear();
-    m_pendingWorkflowRunId.clear();
     m_runState = {};
     m_activeUserMessage.clear();
     m_activeWorkflowUserMessage.clear();
@@ -12904,6 +10577,7 @@ void AiAssistantPanel::onSessionSelected(int index) {
     resetToolHealthForSession();
     m_previousResponseId.clear();
     m_contextPressureLevel = 0;
+    m_chat_spend->startChat();
     if (m_tokenTracker) {
         m_tokenTracker->reset();
         updateTokenLabels();
@@ -12963,7 +10637,6 @@ void AiAssistantPanel::onNewSessionClicked() {
     m_previousResponseId.clear();
     m_contextPressureLevel = 0;
     m_currentRunId.clear();
-    m_pendingWorkflowRunId.clear();
     m_activeUserMessage.clear();
     m_activeWorkflowUserMessage.clear();
     m_activeWorkflowInputValues = {};
@@ -12988,9 +10661,8 @@ void AiAssistantPanel::onNewSessionClicked() {
     m_runToken = {};
     m_runState = {};
     m_taskStatus = tr("Idle");
-    resetContextTokenCount(ai::OpenAIResponsesClient::hasUsableApiKey(apiKey())
-                               ? tr("after next response")
-                               : tr("key needed"));
+    resetContextTokenCount(hasModelCredential() ? tr("after next response") : tr("key needed"));
+    m_chat_spend->startChat();
     if (m_tokenTracker) {
         m_tokenTracker->reset();
         updateTokenLabels();
@@ -13019,39 +10691,59 @@ void AiAssistantPanel::onNewSessionClicked() {
     Q_EMIT statusMessage(tr("AI chat workspace ready"), sak::kTimerStatusDefaultMs);
 }
 
-void AiAssistantPanel::onLoadApiKeyClicked() {
-    if (ai::OpenAIResponsesClient::hasUsableApiKey(apiKey())) {
-        const auto choice =
-            sak::showQuestionLogged(this,
-                                    tr("Clear OpenAI API Key"),
-                                    tr("Clear the loaded OpenAI API key from this session and the "
-                                       "encrypted app credential file?"),
-                                    QMessageBox::Yes | QMessageBox::No,
-                                    QMessageBox::No);
-        if (choice != QMessageBox::Yes) {
-            return;
-        }
+void AiAssistantPanel::refuseShortApiKey() {
+    resetContextTokenCount(tr("key needed"));
+    setApiKeyStatus(tr("Key too short"),
+                    sak::ui::kStatusColorError,
+                    QString(QChar(kStatusMarkerError)),
+                    sak::ui::kStatusColorError);
+    appendLocalEvent(tr("OpenAI API key refused: a key has at least %1 characters")
+                         .arg(ai::kModelApiKeyMinimumLength));
+    updateCredentialControls();
+}
 
-        QString error;
-        const bool deleted = !m_credentialStore || m_credentialStore->deleteApiKey(&error);
-        m_apiKey.clear();
-        if (deleted) {
-            resetContextTokenCount(tr("key needed"));
-            setApiKeyStatus(tr("Not loaded"),
-                            sak::ui::kStatusColorError,
-                            QString(QChar(kStatusMarkerError)),
-                            sak::ui::kStatusColorError);
-            appendLocalEvent(tr("OpenAI API key cleared"));
-            Q_EMIT statusMessage(tr("OpenAI API key cleared"), sak::kTimerStatusDefaultMs);
-        } else {
-            setApiKeyStatus(tr("Credential clear failed"),
-                            sak::ui::kStatusColorError,
-                            QString(QChar(kStatusMarkerError)),
-                            sak::ui::kStatusColorError);
-            appendLocalEvent(tr("Credential clear failed: %1").arg(error));
-            Q_EMIT statusMessage(tr("OpenAI credential clear failed"), sak::kTimerStatusDefaultMs);
-        }
-        updateCredentialControls();
+void AiAssistantPanel::clearLoadedApiKey() {
+    const auto choice =
+        sak::showQuestionLogged(this,
+                                tr("Clear OpenAI API Key"),
+                                tr("Clear the loaded OpenAI API key from this session and the "
+                                   "app folder's key vault?"),
+                                QMessageBox::Yes | QMessageBox::No,
+                                QMessageBox::No);
+    if (choice != QMessageBox::Yes) {
+        return;
+    }
+
+    QString error;
+    const auto forgotten = m_model_credential_store->forgetApiKey(modelVendorId());
+    const bool deleted = forgotten.has_value();
+    if (!forgotten) {
+        error = forgotten.error();
+    }
+    m_model_credentials->clear(modelVendorId());
+    m_api_key_pending_save.clear();
+    if (deleted) {
+        resetContextTokenCount(tr("key needed"));
+        setApiKeyStatus(tr("Not loaded"),
+                        sak::ui::kStatusColorError,
+                        QString(QChar(kStatusMarkerError)),
+                        sak::ui::kStatusColorError);
+        appendLocalEvent(tr("OpenAI API key cleared"));
+        Q_EMIT statusMessage(tr("OpenAI API key cleared"), sak::kTimerStatusDefaultMs);
+    } else {
+        setApiKeyStatus(tr("Credential clear failed"),
+                        sak::ui::kStatusColorError,
+                        QString(QChar(kStatusMarkerError)),
+                        sak::ui::kStatusColorError);
+        appendLocalEvent(tr("Credential clear failed: %1").arg(error));
+        Q_EMIT statusMessage(tr("OpenAI credential clear failed"), sak::kTimerStatusDefaultMs);
+    }
+    updateCredentialControls();
+}
+
+void AiAssistantPanel::onLoadApiKeyClicked() {
+    if (hasModelCredential()) {
+        clearLoadedApiKey();
         return;
     }
 
@@ -13067,7 +10759,7 @@ void AiAssistantPanel::onLoadApiKeyClicked() {
         return;
     }
     if (key.isEmpty()) {
-        m_apiKey.clear();
+        m_api_key_pending_save.clear();
         resetContextTokenCount(tr("key needed"));
         setApiKeyStatus(tr("Not loaded"),
                         sak::ui::kStatusColorError,
@@ -13077,7 +10769,12 @@ void AiAssistantPanel::onLoadApiKeyClicked() {
         return;
     }
 
-    m_apiKey = key;
+    // The source registers the key for exact-value redaction (F-L4-2) as it takes it.
+    if (!m_model_credentials->setApiKey(modelVendorId(), key)) {
+        refuseShortApiKey();
+        return;
+    }
+    m_api_key_pending_save = key;
     resetContextTokenCount(tr("after next response"));
     setApiKeyStatus(tr("Key loaded; testing"),
                     sak::ui::kStatusColorWarning,
@@ -13085,7 +10782,7 @@ void AiAssistantPanel::onLoadApiKeyClicked() {
                     sak::ui::kStatusColorWarning);
     updateCredentialControls();
     appendLocalEvent(tr("OpenAI API key loaded into memory"));
-    m_client->listModels(apiKey());
+    m_client->listModels(modelVendorId());
 }
 
 void AiAssistantPanel::onAddContextFilesClicked() {
@@ -13141,9 +10838,6 @@ void AiAssistantPanel::onSendClicked() {
     m_toolFailureClassesThisMessage.clear();
     m_toolLoopDetector.reset();
 
-    if (startAttachedWorkflowFromPrompt(message) == WorkflowSendResult::Handled) {
-        return;
-    }
     appendUserTurn(message);
     m_messageEdit->clear();
     startChatRequest(message);
@@ -13173,59 +10867,6 @@ bool AiAssistantPanel::handleBusySendPrompt(const QString& message) {
         break;
     }
     return true;
-}
-
-QString AiAssistantPanel::blockedWorkflowStepsNotice(const ai::WorkflowTemplate& workflow,
-                                                     ai::AiAccessMode mode) {
-    if (ai::aiAccessModeAllowsLocalExecution(mode)) {
-        return {};
-    }
-    QStringList steps;
-    for (const ai::WorkflowPhase& phase : workflow.phases) {
-        if (!phase.tool.trimmed().isEmpty()) {
-            steps << phase.id;
-        }
-    }
-    if (steps.isEmpty()) {
-        return {};
-    }
-    if (steps.size() == 1) {
-        return tr("This workflow has 1 step that needs local tools: %1. This access mode turns "
-                  "those off, so it will be refused and the workflow cannot finish it. Choose "
-                  "Assisted Full Access to run it.")
-            .arg(steps.first());
-    }
-    return tr("This workflow has %1 steps that need local tools: %2. This access mode turns "
-              "those off, so they will be refused and the workflow cannot finish them. Choose "
-              "Assisted Full Access to run them.")
-        .arg(steps.size())
-        .arg(steps.join(QStringLiteral(", ")));
-}
-
-AiAssistantPanel::WorkflowSendResult AiAssistantPanel::startAttachedWorkflowFromPrompt(
-    const QString& message) {
-    const ai::WorkflowTemplate* workflow = attachedWorkflow();
-    if (workflow == nullptr) {
-        return WorkflowSendResult::NoWorkflow;
-    }
-    QJsonObject workflow_inputs;
-    if (!ensureWorkflowInputs(*workflow, message, &workflow_inputs)) {
-        Q_EMIT statusMessage(tr("Workflow needs required input before start"),
-                             sak::kTimerStatusDefaultMs);
-        updateCredentialControls();
-        return WorkflowSendResult::Handled;
-    }
-    const QString workflow_run_id = m_pendingWorkflowRunId;
-    appendUserTurn(message, workflow->id, workflow_inputs);
-    appendSessionMemory(QStringLiteral("User"), QStringLiteral("Workflow request"), message);
-    m_messageEdit->clear();
-    const QString blocked = blockedWorkflowStepsNotice(*workflow, currentAccessMode());
-    if (!blocked.isEmpty()) {
-        appendTranscriptMessage(QStringLiteral("System"), blocked, true);
-        appendLocalEvent(blocked);
-    }
-    runWorkflowAsync(*workflow, message, workflow_inputs, workflow_run_id);
-    return WorkflowSendResult::Handled;
 }
 
 void AiAssistantPanel::appendUserTurn(const QString& message,
@@ -13268,19 +10909,23 @@ void AiAssistantPanel::appendUserTurn(const QString& message,
 ai::OpenAIResponseRequest AiAssistantPanel::buildChatRequest(const QString& message) const {
     const ai::AiAccessMode mode = currentAccessMode();
     ai::OpenAIResponseRequest request;
-    request.api_key = apiKey();
+    request.vendor_id = modelVendorId();
     request.model = m_modelCombo->currentText().trimmed();
     applyPromptAssembly(request, mode);
     request.input = message;
     request.attachments = buildContextAttachments();
     request.reasoning_effort = m_reasoningEffortCombo->currentText().trimmed().toLower();
-    request.previous_response_id = m_previousResponseId;
+    if (modelVendorKeepsConversation()) {
+        request.previous_response_id = m_previousResponseId;
+    } else {
+        applyReplayedHistory(request, {});
+    }
     if (m_conversationStore) {
         request.safety_identifier =
             safetyIdentifierFromSeed(m_conversationStore->currentSessionId());
     }
     applyContextWindowPolicy(request);
-    request.enable_web_search = true;
+    request.enable_web_search = modelVendorHasHostedWebSearch();
     request.enable_local_tools = ai::aiAccessModeAllowsLocalExecution(mode);
     return request;
 }
@@ -13313,8 +10958,10 @@ void AiAssistantPanel::startChatRequest(const QString& message) {
     appendSessionMemory(QStringLiteral("User"), QStringLiteral("Chat request"), message);
     m_activeUserMessage = message;
     const ai::OpenAIResponseRequest request = buildChatRequest(message);
+    recordTurnItems(ai::TurnHistoryStore::userTurn(message, contextAttachmentReferences()));
     startAiRunTrace(message, request.model);
     appendLocalEvent(tr("OpenAI response requested with model %1").arg(request.model));
+    m_request_model = request.model;
     m_client->createResponse(request);
 }
 
@@ -13337,7 +10984,7 @@ void AiAssistantPanel::cancelActiveRunToken() {
 void AiAssistantPanel::cancelLocalAiWork() {
     // Cancel the active tool run token so every token-polling in-flight built-in
     // (package/MCP/app-action/win32/offline dispatch on the async runner, and the
-    // executeOfflineOperation wait) observes the Stop and aborts. This is the copy
+    // offline family's operation wait) observes the Stop and aborts. This is the copy
     // the async tool worker holds; cancelling it does not need m_runToken to be
     // valid (a late tool turn may have only this token live).
     if (m_activeToolRunToken.isValid()) {
@@ -13582,6 +11229,9 @@ void AiAssistantPanel::onRequestFinished() {
 
 void AiAssistantPanel::onResponseReady(const ai::OpenAIResponseResult& result) {
     m_previousResponseId = result.id;
+    // The OpenAI API keeps the chat by previous_response_id; S.A.K. keeps its own copy as well,
+    // so the chat can continue on a vendor that keeps none (plan 4.2).
+    recordTurnItems(ai::TurnHistoryStore::responseTurn(result, modelVendorId(), m_request_model));
     m_tokenTracker->addTurn(result.usage);
     updateTokenLabels();
     QJsonObject response_metadata;
@@ -13731,22 +11381,126 @@ void AiAssistantPanel::persistAssistantResponse(const ai::OpenAIResponseResult& 
     }
 }
 
-void AiAssistantPanel::onModelsReady(const QStringList& model_ids) {
-    const QString current = m_modelCombo->currentText();
-    // The API returns the full catalog; offer ONLY the supported GPT-5.6 models.
-    for (const auto& model_id : model_ids) {
-        if (sak::isSupportedOpenAiModel(model_id) && m_modelCombo->findText(model_id) < 0) {
-            m_modelCombo->addItem(model_id);
+void AiAssistantPanel::loadCachedModelList() {
+    const auto cached = ai::loadModelListCache(ai::modelListCachePath(modelVendorId()),
+                                               modelVendorId());
+    if (!cached) {
+        appendLocalEvent(cached.error());
+        return;
+    }
+    if (!cached->has_value()) {
+        // A remembered key loaded at start is a credential set (plan 4.5): with no list kept
+        // from before, ask the vendor for it this once. Never on a timer, never while typing.
+        if (hasModelCredential() && !m_client->isBusy()) {
+            appendLocalEvent(tr("No OpenAI model list kept yet; fetching it"));
+            m_client->listModels(modelVendorId());
+        }
+        return;
+    }
+    // The kept list's prices, facts and the vendor's refusals, as they were when it was fetched.
+    if (const ai::ModelVendorPreset* vendor = m_client->vendorFor(modelVendorId())) {
+        m_model_prices->setListPrices(*vendor, (*cached)->entries, (*cached)->fetched_at);
+        for (auto it = (*cached)->refused.constBegin(); it != (*cached)->refused.constEnd(); ++it) {
+            m_model_prices->recordRefusal(modelVendorId(), it.key(), it.value());
         }
     }
-    const int current_index = m_modelCombo->findText(current);
-    if (current_index >= 0) {
-        m_modelCombo->setCurrentIndex(current_index);
+    const QString fetched = QLocale().toString((*cached)->fetched_at.toLocalTime(),
+                                               QLocale::ShortFormat);
+    const ai::ModelListSelection selection = offerModels((*cached)->models);
+    m_modelCombo->setToolTip(
+        tr("Choose the OpenAI model for this session (list of %1)").arg(fetched));
+    appendLocalEvent(tr("OpenAI model list of %1: %2").arg(fetched, selection.summary()));
+}
+
+ai::ModelListSelection AiAssistantPanel::offerModels(const QStringList& model_ids) {
+    const auto& registry = ai::ModelVendorRegistry::builtin();
+    const ai::ModelVendorPreset* vendor = registry ? registry->vendor(modelVendorId()) : nullptr;
+    if (vendor == nullptr) {
+        appendLocalEvent(tr("The model vendor catalogue has no %1 row; no model is offered")
+                             .arg(modelVendorId()));
+        return {};
+    }
+    const ai::ModelListSelection selection = ai::selectToolCallingModels(*vendor, model_ids);
+    const QString current = m_modelCombo->currentText();
+    m_modelCombo->clear();
+    m_modelCombo->addItems(selection.offered);
+    for (const QString& choice :
+         {current, vendor->row.value(QStringLiteral("default_model")).toString()}) {
+        const int index = choice.isEmpty() ? -1 : m_modelCombo->findText(choice);
+        if (index >= 0) {
+            m_modelCombo->setCurrentIndex(index);
+            break;
+        }
     }
     updateRunTelemetryLabels();
+    return selection;
+}
+
+void AiAssistantPanel::onModelEntriesReady(const QString& vendor_id,
+                                           const QVector<QJsonObject>& entries) {
+    // ModelClient has laid the list's prices and facts into the price book; this keeps them, cut
+    // to what S.A.K. reads, for the cache onModelsReady writes next.
+    m_model_list_entries.clear();
+    const ai::ModelVendorPreset* vendor = m_client->vendorFor(vendor_id);
+    if (vendor == nullptr) {
+        return;
+    }
+    for (const QJsonObject& entry : entries) {
+        m_model_list_entries.append(ai::modelsListEntryFacts(*vendor, entry));
+    }
+}
+
+void AiAssistantPanel::onModelRefused(const QString& vendor_id,
+                                      const QString& model_id,
+                                      const QString& message) {
+    // The vendor's own words, kept with its list so the picker shows them on the next start too.
+    appendLocalEvent(tr("%1 refused %2: %3").arg(vendor_id, model_id, message));
+    const QString path = ai::modelListCachePath(vendor_id);
+    auto cached = ai::loadModelListCache(path, vendor_id);
+    if (!cached || !cached->has_value()) {
+        return;
+    }
+    (*cached)->refused.insert(model_id, message);
+    if (const auto saved = ai::saveModelListCache(path, **cached); !saved) {
+        appendLocalEvent(tr("The model's refusal was not kept: %1").arg(saved.error()));
+    }
+}
+
+void AiAssistantPanel::onModelsReady(const QStringList& model_ids) {
+    const ai::ModelListSelection selection = offerModels(model_ids);
+    QHash<QString, QString> refused;
+    const QHash<QString, QString> known = m_model_prices->refusals(modelVendorId());
+    for (const QString& id : model_ids) {
+        if (known.contains(id.toLower())) {
+            refused.insert(id, known.value(id.toLower()));
+        }
+    }
+    const auto cached =
+        ai::saveModelListCache(ai::modelListCachePath(modelVendorId()),
+                               {
+                                   .vendor_id = modelVendorId(),
+                                   .fetched_at = QDateTime::currentDateTimeUtc(),
+                                   .models = model_ids,
+                                   .entries = std::exchange(m_model_list_entries, {}),
+                                   .refused = refused,
+                               });
+    if (!cached) {
+        appendLocalEvent(
+            tr("The model list was not kept for the next start: %1").arg(cached.error()));
+    }
 
     QString save_error;
-    const bool saved = m_credentialStore && m_credentialStore->saveApiKey(apiKey(), &save_error);
+    // Saved once the vendor accepted it, and only a key typed into the box this run.
+    const QString key_to_save = std::exchange(m_api_key_pending_save, QString());
+    bool saved = false;
+    if (const ai::ModelVendorPreset* vendor = m_client->vendorFor(modelVendorId());
+        vendor != nullptr && !key_to_save.isEmpty()) {
+        const auto kept = m_model_credential_store->saveApiKey(*vendor,
+                                                               key_to_save,
+                                                               ai::ModelCredentialPlace::Vault);
+        saved = kept.has_value();
+        save_error = kept ? QString() : kept.error();
+    }
     setApiKeyStatus(saved ? tr("Key valid and saved") : tr("Key valid"),
                     sak::ui::kStatusColorSuccess,
                     QString(QChar(kStatusMarkerSuccess)),
@@ -13754,8 +11508,7 @@ void AiAssistantPanel::onModelsReady(const QStringList& model_ids) {
     if (!saved && !save_error.isEmpty()) {
         appendLocalEvent(tr("OpenAI key valid but credential save failed: %1").arg(save_error));
     }
-    appendLocalEvent(tr("OpenAI key valid; offering %1 supported models (GPT-5.6)")
-                         .arg(sak::supportedOpenAiModels().size()));
+    appendLocalEvent(tr("OpenAI key valid; %1").arg(selection.summary()));
     Q_EMIT statusMessage(tr("OpenAI key valid; models loaded"), sak::kTimerStatusDefaultMs);
 }
 
@@ -13795,6 +11548,7 @@ void AiAssistantPanel::notifyContextPressureIfCrossed() {
 }
 
 void AiAssistantPanel::onRequestFailed(const QString& error_message) {
+    m_api_key_pending_save.clear();  // a key the vendor did not accept is not saved
     const QString redacted = ai::CredentialStore::redactSecrets(error_message);
     if (m_transcriptView != nullptr) {
         appendTranscriptMessage(QStringLiteral("Error"), redacted, true);

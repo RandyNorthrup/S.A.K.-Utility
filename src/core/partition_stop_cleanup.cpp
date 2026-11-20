@@ -49,9 +49,11 @@ QString kindToken(StopLeftoverKind kind) {
 }
 
 std::optional<StopLeftoverKind> kindForToken(const QString& token) {
-    for (const StopLeftoverKind kind : {StopLeftoverKind::ShadowCopy,
-                                        StopLeftoverKind::ShadowLink,
-                                        StopLeftoverKind::CipherFolder}) {
+    for (const StopLeftoverKind kind : {
+             StopLeftoverKind::ShadowCopy,
+             StopLeftoverKind::ShadowLink,
+             StopLeftoverKind::CipherFolder,
+         }) {
         if (kindToken(kind) == token) {
             return kind;
         }
@@ -167,8 +169,10 @@ QHash<QString, CleanupResult> cleanupResults(const QString& output) {
         }
         const QString key = fields.at(kKindField) + QLatin1Char('|') + fields.at(kValueField);
         results.insert(key,
-                       {.state = fields.at(kStateField),
-                        .why = fields.mid(kWhyField).join(QLatin1Char(' ')).trimmed()});
+                       {
+                           .state = fields.at(kStateField),
+                           .why = fields.mid(kWhyField).join(QLatin1Char(' ')).trimmed(),
+                       });
     }
     return results;
 }

@@ -15,6 +15,7 @@
 /// and list a technician clicks), because the defect lived in the wiring between
 /// selection state and button state, not in any single function.
 
+#include "sak/app_paths.h"
 #include "sak/color_constants.h"
 #include "sak/detachable_log_window.h"
 #include "sak/drive_scanner.h"
@@ -25,6 +26,8 @@
 #include "sak/linux_iso_download_dialog.h"
 #include "sak/linux_iso_downloader.h"
 #include "sak/network_transfer_runner.h"
+#include "sak/panel_chrome.h"
+#include "sak/process_runner.h"
 #include "sak/style_constants.h"
 #include "sak/windows11_theme.h"
 #include "sak/windows_iso_download_dialog.h"
@@ -40,6 +43,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -56,8 +60,10 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest/QtTest>
+#include <QUrl>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 
@@ -98,9 +104,6 @@ double contrastRatio(const QColor& a, const QColor& b) {
     return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
 }
 
-/// The Step 1 -> Step 2 navigation button. Every assertion in this file watched the Flash
-/// button only, so the Next gate -- which decides whether a user can reach drive selection at
-/// all -- had no coverage in either direction.
 /// Answers any message box that opens while it is alive, and keeps what the box said. Goes away
 /// with the test, so nothing is left running to answer a later test's dialog.
 class ModalAnswerer {
@@ -174,10 +177,63 @@ QPushButton* buttonReading(const QWidget& dialog, const QString& text) {
     return nullptr;
 }
 
-QPushButton* findNextButton(QWidget* panel) {
+/// The Step 1 -> Step 2 button, Flash to Disk. Every assertion in this file watched the Flash
+/// button only, so the gate that decides whether a user can reach drive selection at all had no
+/// coverage in either direction.
+QPushButton* findFlashToDiskButton(QWidget* panel) {
     const auto buttons = panel->findChildren<QPushButton*>();
     for (QPushButton* button : buttons) {
-        if (button->accessibleName() == QLatin1String("Next Step")) {
+        if (button->accessibleName() == QLatin1String("Flash to Disk")) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+/// True when the panel offers @p button on the page shown. A footer button sits in its panel's
+/// footer container, which only a shown footer row shows, so isVisibleTo() reads false for each
+/// of them on a panel the test never shows; the button's own hidden flag is what the panel sets.
+bool offered(const QWidget* button) {
+    return button != nullptr && !button->isHidden();
+}
+
+/// The FooterRole a footer widget was added under, or -1 when it was never added.
+int footerRole(const QWidget* widget) {
+    const QVariant role = widget->property(sak::kFooterRoleProperty);
+    return role.isValid() ? role.toInt() : -1;
+}
+
+int roleValue(sak::FooterRole role) {
+    return static_cast<int>(role);
+}
+
+/// True for an arrow a step button must not show: an ASCII angle bracket ("<", ">", so "->" and
+/// "<-" too), a guillemet, or a character of the Unicode arrow, triangle and supplemental-arrow
+/// blocks.
+bool isArrowCharacter(QChar c) {
+    struct Range {
+        char16_t first;
+        char16_t last;
+    };
+    static constexpr std::array<Range, 10> kArrows{{{u'<', u'<'},
+                                                    {u'>', u'>'},
+                                                    {0x00AB, 0x00AB},
+                                                    {0x00BB, 0x00BB},
+                                                    {0x2039, 0x203A},
+                                                    {0x2190, 0x21FF},
+                                                    {0x25B2, 0x25C5},
+                                                    {0x27F0, 0x27FF},
+                                                    {0x2900, 0x297F},
+                                                    {0x2B00, 0x2BFF}}};
+    return std::ranges::any_of(kArrows, [u = c.unicode()](const Range& range) {
+        return u >= range.first && u <= range.last;
+    });
+}
+
+/// The first offered button in @p panel that reads @p text, or nullptr.
+const QAbstractButton* offeredButtonReading(const QWidget& panel, const QString& text) {
+    for (const QAbstractButton* button : panel.findChildren<QAbstractButton*>()) {
+        if (button->text() == text && offered(button)) {
             return button;
         }
     }
@@ -230,16 +286,17 @@ private Q_SLOTS:
         result.successfulDrives = {QStringLiteral("\\\\.\\PhysicalDrive5")};
         result.reonlineFailedDrives = result.successfulDrives;
         panel.onFlashCompleted(result);
-        const QString text = panel.m_completionDetailsLabel->text();
+        const QString text = panel.m_completion_details_label->text();
         QVERIFY2(text.contains(QStringLiteral("Still offline (1)")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("online disk")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("PhysicalDrive5")), qPrintable(text));
     }
     // Dark re-check DN3, both themes: "Flash Another" sat at the foot of a page as tall as the
-    // tallest page, and the fixed footer cut it to a 9 px strip.
-    void flashAnotherIsWholeAboveTheFooter() {
-        // Shorter than the pages' content, as the capture's window was: the page then scrolls,
-        // and a button at the foot of the tallest page's height is below the fold.
+    // tallest page, and the fixed footer cut it to a 9 px strip. It is the completion page's
+    // primary now, in the Log footer row, whole at any height; it is the only way on from there,
+    // so no Back beside it, and it goes when it has started over.
+    void flashAnotherIsTheCompletionPagesFooterPrimary() {
+        // Shorter than the pages' content, as the capture's window was: the page then scrolls.
         // The fixture's panel: init() makes one for every test, and a second panel beside it is a
         // second DriveScanner, which the scanner's one-instance assertion stops in Debug.
         sak::ImageFlasherPanel& panel = *m_panel;
@@ -250,43 +307,72 @@ private Q_SLOTS:
         result.success = true;
         result.successfulDrives = {QStringLiteral("\\\\.\\PhysicalDrive5")};
         panel.onFlashCompleted(result);
-        QCoreApplication::processEvents();
-        QPushButton* button = panel.m_flashAnotherButton;
-        QVERIFY(button->isVisible());
-        const int bottom = button->mapTo(&panel, QPoint(0, button->height())).y();
-        const int footer_top = panel.m_settingsButton->mapTo(&panel, QPoint(0, 0)).y();
-        QVERIFY2(bottom <= footer_top,
-                 qPrintable(QStringLiteral("button ends at %1, footer starts at %2")
-                                .arg(bottom)
-                                .arg(footer_top)));
+        QPushButton* button = panel.m_flash_another_button;
+        QCOMPARE(footerRole(button), roleValue(sak::FooterRole::Primary));
+        QTRY_VERIFY(button->isVisible());
         QCOMPARE(button->visibleRegion().boundingRect().height(), button->height());
+        const int toggle_top = panel.m_log_toggle->mapTo(&panel, QPoint(0, 0)).y();
+        const int toggle_bottom = toggle_top + panel.m_log_toggle->height();
+        const int button_top = button->mapTo(&panel, QPoint(0, 0)).y();
+        QVERIFY2(button_top < toggle_bottom && button_top + button->height() > toggle_top,
+                 qPrintable(QStringLiteral("Flash Another at y=%1, the Log switch's row at %2-%3")
+                                .arg(button_top)
+                                .arg(toggle_top)
+                                .arg(toggle_bottom)));
+        QVERIFY2(!offered(panel.m_back_button), "Back beside Flash Another on the completion page");
+        button->click();
+        QCOMPARE(panel.m_stacked_widget->currentIndex(), 0);
+        QVERIFY2(!offered(button), "Flash Another stays on the image page");
     }
     // Review 4 (Y13): Settings, Back and Flash! sat in the Log switch's row, and the target list
-    // ran on under them with no bottom edge, its page as tall as the tallest page. The steps have
-    // a row of their own, and the list ends inside the window.
-    void theTargetListEndsAboveItsOwnActionRow() {
+    // ran on under them with no bottom edge, its page as tall as the tallest page. The owner's
+    // footer (2026-11-19) puts them back in that one row, in role order after the Log switch, with
+    // no action row of their own above it; the list ends above the row, inside the window.
+    void theTargetListEndsAboveTheFooterRow() {
         sak::ImageFlasherPanel& panel = *m_panel;
         panel.resize(1240, 760);
         panel.show();
         QVERIFY(QTest::qWaitForWindowExposed(&panel));
-        panel.m_stackedWidget->setCurrentIndex(1);  // Step 2: Select Target Drives
+        const QString image = writeImage("footer.img", QByteArray(4096, '\x5A'));
+        QVERIFY(panel.loadImageFile(image));
+        panel.m_flash_to_disk_button->click();  // Step 2: Select Target Drives
+        QCOMPARE(panel.m_stacked_widget->currentWidget(), panel.m_drive_selection_page);
+        QTRY_VERIFY(panel.m_flash_button->isVisible());
         QCoreApplication::processEvents();
-        QCoreApplication::processEvents();
-        QWidget* list = panel.m_driveListWidget;
+        QWidget* list = panel.m_drive_list_widget;
         QVERIFY(list != nullptr && list->isVisible());
         QCOMPARE(list->visibleRegion().boundingRect().height(), list->height());
-        const int toggle_top = panel.m_logToggle->mapTo(&panel, QPoint(0, 0)).y();
-        const int flash_bottom =
-            panel.m_flashButton->mapTo(&panel, QPoint(0, panel.m_flashButton->height())).y();
-        QVERIFY2(flash_bottom <= toggle_top,
-                 qPrintable(QStringLiteral("Flash! ends at y=%1, the Log switch starts at y=%2")
-                                .arg(flash_bottom)
+        const int toggle_top = panel.m_log_toggle->mapTo(&panel, QPoint(0, 0)).y();
+        const int toggle_bottom = toggle_top + panel.m_log_toggle->height();
+        const int list_bottom = list->mapTo(&panel, QPoint(0, list->height())).y();
+        QVERIFY2(list_bottom <= toggle_top,
+                 qPrintable(QStringLiteral("the list ends at y=%1, the Log switch starts at y=%2")
+                                .arg(list_bottom)
                                 .arg(toggle_top)));
-        QCOMPARE(panel.m_backButton->styleSheet(), sak::ui::kSecondaryButtonStyle);
-        QCOMPARE(panel.m_settingsButton->styleSheet(), sak::ui::kSecondaryButtonStyle);
+        const int left_of_toggle = panel.m_log_toggle->mapTo(&panel, QPoint(0, 0)).x() +
+                                   panel.m_log_toggle->width();
+        int last_left = left_of_toggle;
+        for (const QPushButton* button :
+             {panel.m_settings_button, panel.m_back_button, panel.m_flash_button}) {
+            QVERIFY2(button->isVisible(), qPrintable(button->text()));
+            const QPoint at = button->mapTo(&panel, QPoint(0, 0));
+            QVERIFY2(at.y() < toggle_bottom && at.y() + button->height() > toggle_top,
+                     qPrintable(QStringLiteral("%1 at y=%2, the Log switch's row at %3-%4")
+                                    .arg(button->text())
+                                    .arg(at.y())
+                                    .arg(toggle_top)
+                                    .arg(toggle_bottom)));
+            QVERIFY2(at.x() > last_left, qPrintable(button->text()));
+            last_left = at.x();
+        }
+        QCOMPARE(footerRole(panel.m_settings_button), roleValue(sak::FooterRole::Action));
+        QCOMPARE(footerRole(panel.m_back_button), roleValue(sak::FooterRole::Back));
+        QCOMPARE(footerRole(panel.m_flash_button), roleValue(sak::FooterRole::Primary));
+        QCOMPARE(panel.m_back_button->styleSheet(), sak::ui::kSecondaryButtonStyle);
+        QCOMPARE(panel.m_settings_button->styleSheet(), sak::ui::kSecondaryButtonStyle);
         // The stack asks for the room of the page it shows, not of its tallest page: as tall as
         // the tallest, the target list's page ran on below the window.
-        QStackedWidget* stack = panel.m_stackedWidget;
+        QStackedWidget* stack = panel.m_stacked_widget;
         const int shown = stack->currentIndex();
         const auto back = qScopeGuard([stack, shown]() { stack->setCurrentIndex(shown); });
         for (int index = 0; index < stack->count(); ++index) {
@@ -314,6 +400,23 @@ private Q_SLOTS:
         panel.onFlashCompleted(result);
         QVERIFY(!progress.isEmpty());
         QCOMPARE(progress.last().at(0).toInt(), progress.last().at(1).toInt());
+    }
+    // L15: the dialog sized the download caches before it opened. It opens at once, says it is
+    // measuring, and the count arrives from a worker thread.
+    void flasherSettingsMeasureTheCachesInTheBackground() {
+        ::ImageFlasherSettingsDialog dialog;
+        QLabel* cache = nullptr;
+        for (auto* candidate : dialog.findChildren<QLabel*>()) {
+            if (candidate->text() == QStringLiteral("Measuring the download caches...")) {
+                cache = candidate;
+            }
+        }
+        QVERIFY(cache != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            cache->text() != QStringLiteral("Measuring the download caches..."), 10'000);
+        QVERIFY2(cache->text() == QStringLiteral("No cached downloads found.") ||
+                     cache->text().contains(QStringLiteral(" using ")),
+                 qPrintable(cache->text()));
     }
     // Review 3 (X10): Restore Defaults was a second primary button beside OK.
     void flasherSettingsHaveOnePrimaryButton() {
@@ -579,7 +682,7 @@ private Q_SLOTS:
         sak::FlashResult result;
         result.success = true;
         panel.onFlashCompleted(result);
-        const QString text = panel.m_completionMessageLabel->text();
+        const QString text = panel.m_completion_message_label->text();
         QVERIFY2(text.startsWith(QString::fromUtf8(sak::ui::kStatusPrefixSuccess)),
                  qPrintable(text));
         QVERIFY2(!text.contains(QLatin1Char('[')), qPrintable(text));
@@ -591,12 +694,12 @@ private Q_SLOTS:
         // second DriveScanner, which the scanner's one-instance assertion stops in Debug.
         sak::ImageFlasherPanel& panel = *m_panel;
         panel.resize(1280, 800);
-        panel.m_isoInfoGroup->setVisible(true);
-        panel.m_isoInfoGroup->resize(1200, 300);
-        panel.m_isoInfoGrid->activate();
-        panel.m_isoInfoGrid->setGeometry(QRect(0, 0, 1200, 300));
-        const QRect labels = panel.m_isoInfoGrid->cellRect(0, 0);
-        const QRect values = panel.m_isoInfoGrid->cellRect(0, 1);
+        panel.m_iso_info_group->setVisible(true);
+        panel.m_iso_info_group->resize(1200, 300);
+        panel.m_iso_info_grid->activate();
+        panel.m_iso_info_grid->setGeometry(QRect(0, 0, 1200, 300));
+        const QRect labels = panel.m_iso_info_grid->cellRect(0, 0);
+        const QRect values = panel.m_iso_info_grid->cellRect(0, 1);
         QVERIFY2(values.left() - labels.left() < 400,
                  qPrintable(QStringLiteral("labels at %1, values at %2")
                                 .arg(labels.left())
@@ -606,6 +709,7 @@ private Q_SLOTS:
     void init();
     void cleanup();
     void windowsIsoEditionStartsOnAnEdition();
+    void windowsIsoCanCarrySeveralEditions();
 
     void smokeAndAuditModesRunTheStartupScanUsersGet();
     void flashIsDisabledWithNothingSelected();
@@ -628,6 +732,12 @@ private Q_SLOTS:
     void aFailedWindowsBuildPutsItsBarsBack();
     void aWindowsUsbStepReachesTheStatusBar();
     void aBuiltIsoIsNotAnnouncedTwice();
+    void aFinishedDownloadGetsOneBox();
+    void aVentoyOnlyImageGoesToAVentoyDrive();
+    void erasingForVentoyTakesTheTypedWord();
+    void theDownloadDialogDoesNotOfferSaksOwnTools();
+    void theMicrosoftPageOpensInTheChildWorkingDirectory();
+    void aDistributionHomepageOpensInTheChildWorkingDirectory();
     void shredOsStillGetsASaveLocation();
     void aWicImageIsNotCalledWindowsImaging();
     void anImageThatCannotBeLookedInsideStopsTheFlash();
@@ -636,6 +746,11 @@ private Q_SLOTS:
     void aWriteOffersCancelAndNoBack();
     void cancelWaitsForTheWriterAndSaysWhatTheDriveHolds();
     void aCancelledRawRunSaysWhetherItHadWritten();
+    void theImagePageOffersNoBackOrNext();
+    void flashToDiskAppearsOnceAnImageIsSelected();
+    void noButtonShowsAnArrow();
+    void theDriveCountIsInTheStatusBar();
+    void noElevationBannerAboveTheSteps();
 
 private:
     QPushButton* flashButton() const;
@@ -689,18 +804,18 @@ void ImageFlasherPanelTests::aCancelledWriteLeavesNoFullBar() {
 // speed, and a run refused before its first block showed them under its error box. A run's page
 // starts empty.
 void ImageFlasherPanelTests::aRunThatStartsShowsNothingOfTheLastRun() {
-    m_panel->m_flashDetailsLabel->setText(QStringLiteral("Written: 3.2 GB / 3.2 GB"));
-    m_panel->m_flashSpeedLabel->setText(QStringLiteral("Speed: 41.0 MB/s"));
+    m_panel->m_flash_details_label->setText(QStringLiteral("Written: 3.2 GB / 3.2 GB"));
+    m_panel->m_flash_speed_label->setText(QStringLiteral("Speed: 41.0 MB/s"));
     QString details_under_the_box = QStringLiteral("no box");
     QTimer::singleShot(0, this, [this, &details_under_the_box]() {
         if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
-            details_under_the_box = m_panel->m_flashDetailsLabel->text() +
-                                    m_panel->m_flashSpeedLabel->text();
+            details_under_the_box = m_panel->m_flash_details_label->text() +
+                                    m_panel->m_flash_speed_label->text();
             box->accept();
         }
     });
     // A Windows image with no drive chosen is refused before anything starts.
-    m_panel->beginConfirmedFlash(true);
+    m_panel->beginConfirmedFlash(ImageFlasherPanel::ImageWriter::WindowsUsb);
     QVERIFY2(details_under_the_box.isEmpty(), qPrintable(details_under_the_box));
 }
 
@@ -709,7 +824,7 @@ void ImageFlasherPanelTests::aRunThatStartsShowsNothingOfTheLastRun() {
 void ImageFlasherPanelTests::aWindowsRunWithNoDriveLeavesNoBar() {
     QSignalSpy reset(m_panel.get(), &ImageFlasherPanel::progressReset);
     const ModalAnswerer told;
-    m_panel->beginConfirmedFlash(true);
+    m_panel->beginConfirmedFlash(ImageFlasherPanel::ImageWriter::WindowsUsb);
     QVERIFY2(told.seen.contains(QStringLiteral("No target drives selected")),
              qPrintable(told.seen));
     QCOMPARE(reset.count(), 1);
@@ -782,6 +897,186 @@ void ImageFlasherPanelTests::aBuiltIsoIsNotAnnouncedTwice() {
     QVERIFY2(announced.seen.isEmpty(), qPrintable(announced.seen));
 }
 
+// L5, v0.9.3: closing "ISO Build Complete" left a second "ISO Downloaded" box open, and a boot
+// image got "Download Complete" then "Image Downloaded". The dialogs now close without a box of
+// their own; the panel announces the finished image once, with where it is, its size, and the
+// offer to flash it.
+void ImageFlasherPanelTests::aFinishedDownloadGetsOneBox() {
+    const QString image = writeImage("Win11_26300.img", QByteArray(4096, '\x5A'));
+    WindowsISODownloader windows_downloader;
+    WindowsISODownloadDialog windows_dialog(&windows_downloader);
+    QSignalSpy windows_done(&windows_dialog, &WindowsISODownloadDialog::downloadCompleted);
+    LinuxISODownloader linux_downloader;
+    LinuxISODownloadDialog linux_dialog(&linux_downloader);
+    QSignalSpy linux_done(&linux_dialog, &LinuxISODownloadDialog::downloadCompleted);
+    {
+        ModalAnswerer dialogs;  // answers a box if one opens, so this fails, not hangs
+        Q_EMIT windows_downloader.downloadComplete(image, 4096);
+        Q_EMIT linux_downloader.downloadComplete(image, 4096);
+        QTest::qWait(2 * kModalPollIntervalMs);
+        QVERIFY2(dialogs.titles.isEmpty(), qPrintable(dialogs.titles.join(QStringLiteral(", "))));
+    }
+    QCOMPARE(windows_done.count(), 1);
+    QCOMPARE(linux_done.count(), 1);
+
+    ModalAnswerer panel(QMessageBox::No);
+    m_panel->offerToFlashDownloadedImage(image,
+                                         QStringLiteral("ISO Build Complete"),
+                                         QStringLiteral("The Windows ISO was built and checked."));
+    QCOMPARE(panel.titles, QStringList({QStringLiteral("ISO Build Complete")}));
+    QVERIFY2(panel.seen.contains(QDir::toNativeSeparators(image)), qPrintable(panel.seen));
+    QVERIFY2(panel.seen.contains(QStringLiteral("Size: ")), qPrintable(panel.seen));
+    QVERIFY2(panel.seen.contains(QStringLiteral("flash this image")), qPrintable(panel.seen));
+}
+
+/// An ISO 9660 image whose primary volume descriptor carries @p label.
+static QByteArray isoWithVolumeLabel(const QByteArray& label) {
+    constexpr int kSector = 2048;
+    constexpr int kPvdSector = 16;
+    constexpr int kLabelOffset = 40;
+    constexpr int kLabelLength = 32;
+    QByteArray iso(kSector * (kPvdSector + 2), '\0');
+    QByteArray pvd(kSector, '\0');
+    pvd[0] = 1;
+    pvd.replace(1, 5, "CD001");
+    pvd[6] = 1;
+    pvd.replace(kLabelOffset, kLabelLength, label.leftJustified(kLabelLength, ' '));
+    iso.replace(kSector * kPvdSector, kSector, pvd);
+    iso[kSector * (kPvdSector + 1)] = static_cast<char>(0xFF);
+    iso.replace(kSector * (kPvdSector + 1) + 1, 5, "CD001");
+    return iso;
+}
+
+// Hiren's BootCD PE goes on a Ventoy drive, never raw (owner's ruling, v0.9.4). The decision is
+// made from the library before anything looks inside the image, and the confirmation says what
+// will happen to the drive.
+void ImageFlasherPanelTests::aVentoyOnlyImageGoesToAVentoyDrive() {
+    const QString image = writeImage("HBCD_PE_x64-v1.0.8.iso", isoWithVolumeLabel("HBCD_PE_x64"));
+    ModalAnswerer answered(QMessageBox::Yes);
+    QVERIFY(m_panel->loadImageFile(image));
+    WindowsUSBCreator::setInstallImageCheckForTesting(WindowsUSBCreator::InstallImageCheck::Failed);
+    const auto reset = qScopeGuard([]() { WindowsUSBCreator::setInstallImageCheckForTesting({}); });
+    QCOMPARE(m_panel->decideImageWriter(), std::optional(ImageFlasherPanel::ImageWriter::Ventoy));
+    const QString message = m_panel->buildFlashConfirmationMessage(
+        {QStringLiteral("USB DISK 3.0 (28.9 GB)")}, ImageFlasherPanel::ImageWriter::Ventoy);
+    QVERIFY2(message.contains(QStringLiteral("Ventoy2Disk")) &&
+                 message.contains(QStringLiteral("PERMANENTLY ERASED")),
+             qPrintable(message));
+
+    const QString other = writeImage("other.iso", isoWithVolumeLabel("Ubuntu 26.04.1 amd64"));
+    QVERIFY(m_panel->loadImageFile(other));
+    WindowsUSBCreator::setInstallImageCheckForTesting(
+        WindowsUSBCreator::InstallImageCheck::NotFound);
+    QCOMPARE(m_panel->decideImageWriter(), std::optional(ImageFlasherPanel::ImageWriter::Raw));
+}
+
+// Making a stick a Ventoy drive erases it, so after the Yes/No the technician types ERASE. Any
+// other answer, or Cancel, stops there.
+void ImageFlasherPanelTests::erasingForVentoyTakesTheTypedWord() {
+    const auto typed = [this](const QString& word, bool accept) {
+        QTimer::singleShot(kModalPollIntervalMs, [word, accept]() {
+            auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+            if (dialog == nullptr) {
+                return;
+            }
+            dialog->setTextValue(word);
+            accept ? dialog->accept() : dialog->reject();
+        });
+        return m_panel->typedEraseConfirmed(QStringLiteral("USB DISK 3.0 (28.9 GB)"));
+    };
+    QVERIFY(!typed(QStringLiteral("yes"), true));
+    QVERIFY(!typed(QStringLiteral("erase"), true));
+    QVERIFY(!typed(QStringLiteral("ERASE"), false));
+    QVERIFY(typed(QStringLiteral("ERASE"), true));
+}
+
+// Ventoy for Windows is in the library because S.A.K. runs it; it is not an image to flash.
+void ImageFlasherPanelTests::theDownloadDialogDoesNotOfferSaksOwnTools() {
+    LinuxISODownloader downloader;
+    LinuxISODownloadDialog dialog(&downloader);
+    auto* list = dialog.findChild<QListWidget*>();
+    QVERIFY(list != nullptr);
+    bool hirens = false;
+    for (int row = 0; row < list->count(); ++row) {
+        const QString text = list->item(row)->text();
+        QVERIFY2(!text.startsWith(QStringLiteral("Ventoy for Windows")), qPrintable(text));
+        hirens = hirens || text.startsWith(QStringLiteral("Hiren's BootCD PE"));
+    }
+    QVERIFY(hirens);
+}
+
+namespace {
+
+/// What the shell would have opened, and the working directory the browser would have had:
+/// sak::openWebUrlInShell consults the process fault injector first, so no browser opens.
+struct OpenedPages {
+    QStringList addresses;
+    QList<QStringList> directories;
+};
+
+sak::ProcessFaultInjector recordOpenedPages(OpenedPages& pages) {
+    return [&pages](const QString& address,
+                    const QStringList& args) -> std::optional<sak::ProcessResult> {
+        pages.addresses << address;
+        pages.directories << args;
+        sak::ProcessResult accepted;
+        accepted.exit_code = 0;
+        return accepted;
+    };
+}
+
+/// The first distribution's homepage link the dialog shows (selecting each row in turn), and its
+/// address in @p href; null when none shows one.
+QLabel* firstHomepageLink(QListWidget& list, const QList<QLabel*>& labels, QString* href) {
+    static const QRegularExpression link(QStringLiteral("<a href=\"([^\"]+)\">"));
+    for (int row = 0; row < list.count(); ++row) {
+        list.setCurrentRow(row);
+        for (QLabel* label : labels) {
+            const auto match = link.match(label->text());
+            if (match.hasMatch()) {
+                *href = match.captured(1);
+                return label;
+            }
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+// Ruling 2026-11-22: the browser the shell starts for the Microsoft page gets the child working
+// directory; QDesktopServices::openUrl named none, so it inherited ours (the program's folder).
+void ImageFlasherPanelTests::theMicrosoftPageOpensInTheChildWorkingDirectory() {
+    OpenedPages pages;
+    const sak::ScopedProcessFaultInjector guard(recordOpenedPages(pages));
+    m_panel->onOpenMicrosoftWindowsDownloadClicked();
+    QCOMPARE(pages.addresses,
+             QStringList{QStringLiteral("https://www.microsoft.com/software-download/windows11")});
+    QCOMPARE(pages.directories,
+             QList<QStringList>{QStringList{sak::app_paths::childWorkingDirectory()}});
+}
+
+// The homepage link of a distribution: the label opens no link itself, it hands it to the helper.
+void ImageFlasherPanelTests::aDistributionHomepageOpensInTheChildWorkingDirectory() {
+    LinuxISODownloader downloader;
+    LinuxISODownloadDialog dialog(&downloader);
+    const auto labels = dialog.findChildren<QLabel*>();
+    for (const QLabel* label : labels) {
+        QVERIFY2(!label->openExternalLinks(), qPrintable(label->text()));
+    }
+    auto* list = dialog.findChild<QListWidget*>();
+    QVERIFY(list != nullptr);
+    QString href;
+    QLabel* homepage = firstHomepageLink(*list, labels, &href);
+    QVERIFY2(homepage != nullptr, "no distribution showed a homepage link");
+    OpenedPages pages;
+    const sak::ScopedProcessFaultInjector guard(recordOpenedPages(pages));
+    Q_EMIT homepage->linkActivated(href);
+    QCOMPARE(pages.addresses, QStringList{QUrl(href).toString(QUrl::FullyEncoded)});
+    QCOMPARE(pages.directories,
+             QList<QStringList>{QStringList{sak::app_paths::childWorkingDirectory()}});
+}
+
 // If the bundled 7-Zip cannot run, nothing is known about the image, and guessing the wrong writer
 // erases the drive and then fails. Nothing further may be asked or started.
 void ImageFlasherPanelTests::anImageThatCannotBeLookedInsideStopsTheFlash() {
@@ -791,8 +1086,7 @@ void ImageFlasherPanelTests::anImageThatCannotBeLookedInsideStopsTheFlash() {
     const auto reset = qScopeGuard([]() { WindowsUSBCreator::setInstallImageCheckForTesting({}); });
     ModalAnswerer told;
 
-    bool is_windows_iso = true;
-    QVERIFY(!m_panel->decideImageWriter(&is_windows_iso));
+    QVERIFY(!m_panel->decideImageWriter().has_value());
 
     QVERIFY2(told.seen.contains(QStringLiteral("Could not look inside")), qPrintable(told.seen));
     QVERIFY2(told.seen.contains(QStringLiteral("nothing was changed")), qPrintable(told.seen));
@@ -818,7 +1112,7 @@ void ImageFlasherPanelTests::categoryListShowsOneAmpersand() {
     LinuxISODownloadDialog dialog(&downloader);
     auto* categories = dialog.findChild<QComboBox*>();
     QVERIFY(categories != nullptr);
-    QVERIFY(categories->findText(QStringLiteral("Security & Pen-Testing")) >= 0);
+    QVERIFY(categories->findText(QStringLiteral("Security & Privacy")) >= 0);
     for (int row = 0; row < categories->count(); ++row) {
         QVERIFY2(!categories->itemText(row).contains(QStringLiteral("&&")),
                  qPrintable(categories->itemText(row)));
@@ -862,11 +1156,13 @@ void ImageFlasherPanelTests::shredOsStillGetsASaveLocation() {
 
     QString save_path;
     for (const auto* edit : dialog.findChildren<QLineEdit*>()) {
-        if (edit->placeholderText().startsWith(QStringLiteral("Select a distribution"))) {
+        if (edit->placeholderText().startsWith(QStringLiteral("Select an image"))) {
             save_path = edit->text();
         }
     }
-    QVERIFY2(save_path.endsWith(QStringLiteral("shredos.iso")), qPrintable(save_path));
+    // Under the release's own name (L5, v0.9.3: it was saved as plain "shredos.iso").
+    QVERIFY2(save_path.endsWith(QStringLiteral("shredos-2025.11_32_x86-64_v0.43.1_20261010.img")),
+             qPrintable(save_path));
 }
 
 // The first stage of a compressed image reads the file; nothing has gone to any drive yet.
@@ -899,14 +1195,14 @@ void ImageFlasherPanelTests::aWriteOffersCancelAndNoBack() {
     QVERIFY(m_panel->loadImageFile(image));
     // Two rows naming one disk: the coordinator says it is validating, then refuses them as one
     // disk named twice, before it opens anything.
-    m_panel->m_selectedDrives = {QString::fromLatin1(kFakeDevicePath),
-                                 QString::fromLatin1(kFakeDevicePath)};
+    m_panel->m_selected_drives = {QString::fromLatin1(kFakeDevicePath),
+                                  QString::fromLatin1(kFakeDevicePath)};
     bool seen = false;
     bool on_progress_page = false;
     bool cancel_shown = false;
     bool cancel_enabled = false;
     bool back_shown = true;
-    connect(m_panel->m_flashCoordinator.get(),
+    connect(m_panel->m_flash_coordinator.get(),
             &FlashCoordinator::stateChanged,
             this,
             [&](FlashState /*state*/, const QString& /*message*/) {
@@ -914,11 +1210,11 @@ void ImageFlasherPanelTests::aWriteOffersCancelAndNoBack() {
                     return;
                 }
                 seen = true;
-                on_progress_page = m_panel->m_stackedWidget->currentWidget() ==
-                                   m_panel->m_flashProgressPage;
-                cancel_shown = m_panel->m_cancelButton->isVisibleTo(m_panel.get());
-                cancel_enabled = m_panel->m_cancelButton->isEnabled();
-                back_shown = m_panel->m_backButton->isVisibleTo(m_panel.get());
+                on_progress_page = m_panel->m_stacked_widget->currentWidget() ==
+                                   m_panel->m_flash_progress_page;
+                cancel_shown = offered(m_panel->m_cancel_button);
+                cancel_enabled = m_panel->m_cancel_button->isEnabled();
+                back_shown = offered(m_panel->m_back_button);
             });
     QStringList order;
     connect(m_panel.get(), &ImageFlasherPanel::progressUpdate, this, [&order](int value, int max) {
@@ -930,13 +1226,17 @@ void ImageFlasherPanelTests::aWriteOffersCancelAndNoBack() {
             [&order](const QString& message, int /*timeout*/) { order.append(message); });
     ModalAnswerer refusal;
 
-    m_panel->beginConfirmedFlash(false);
+    m_panel->beginConfirmedFlash(ImageFlasherPanel::ImageWriter::Raw);
+    // The page is up before the start runs (L15): the coordinator starts from the event loop.
+    QVERIFY(m_panel->m_stacked_widget->currentWidget() == m_panel->m_flash_progress_page);
 
-    QVERIFY2(seen, "the coordinator never reported a state");
+    QTRY_VERIFY2_WITH_TIMEOUT(seen, "the coordinator never reported a state", 10'000);
     QVERIFY(on_progress_page);
     QVERIFY2(cancel_shown, "no Cancel on the progress page while the write starts");
     QVERIFY(cancel_enabled);
     QVERIFY2(!back_shown, "Back is shown on the progress page while the write starts");
+    // The write's Cancel is the footer row's last button, after any primary.
+    QCOMPARE(footerRole(m_panel->m_cancel_button), roleValue(FooterRole::Cancel));
     QVERIFY2(!order.isEmpty() && order.first() == QStringLiteral("bar 0/100"),
              qPrintable(order.join(QStringLiteral(" | "))));
 }
@@ -950,8 +1250,7 @@ void ImageFlasherPanelTests::cancelWaitsForTheWriterAndSaysWhatTheDriveHolds() {
     selectOneDrive();
     auto* creator = new WindowsUSBCreator();
     auto* thread = new QThread();
-    m_panel->m_windowsUsbCreator = creator;
-    m_panel->m_windowsUsbThread = thread;
+    m_panel->adoptDriveTool(creator, [creator]() { creator->cancel(); }, thread);
     m_panel->connectWindowsUSBCreatorSignals(creator, thread);
     // An idle thread stands in for a creator still inside a step that has not reached a cancel
     // point.
@@ -961,46 +1260,50 @@ void ImageFlasherPanelTests::cancelWaitsForTheWriterAndSaysWhatTheDriveHolds() {
         thread->wait();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     });
-    m_panel->m_isFlashing = true;
-    m_panel->m_stackedWidget->setCurrentWidget(m_panel->m_flashProgressPage);
+    m_panel->m_is_flashing = true;
+    m_panel->m_stacked_widget->setCurrentWidget(m_panel->m_flash_progress_page);
     m_panel->updateNavigationButtons();
-    QVERIFY(m_panel->m_cancelButton->isEnabled());
+    QVERIFY(m_panel->m_cancel_button->isEnabled());
+    QVERIFY(offered(m_panel->m_cancel_button));
+    QVERIFY2(!offered(m_panel->m_back_button), "Back is offered while the write runs");
     ModalAnswerer yes(QMessageBox::Yes);
 
     m_panel->onCancelClicked();
 
     QCOMPARE(yes.titles, QStringList{QStringLiteral("Cancel Flash")});
-    QVERIFY2(m_panel->m_stackedWidget->currentWidget() == m_panel->m_flashProgressPage,
+    QVERIFY2(m_panel->m_stacked_widget->currentWidget() == m_panel->m_flash_progress_page,
              "the page left the write before the writer stopped");
-    QCOMPARE(m_panel->m_flashStateLabel->text(), QStringLiteral("Stopping the write..."));
-    QVERIFY2(!m_panel->m_cancelButton->isEnabled(), "Cancel can be asked twice");
-    QVERIFY(m_panel->m_isFlashing);
+    QCOMPARE(m_panel->m_flash_state_label->text(), QStringLiteral("Stopping the write..."));
+    QVERIFY2(!m_panel->m_cancel_button->isEnabled(), "Cancel can be asked twice");
+    QVERIFY2(!offered(m_panel->m_back_button), "Back is offered while the write stops");
+    QVERIFY(m_panel->m_is_flashing);
 
     Q_EMIT creator->failed(QStringLiteral("Operation cancelled"));
 
     QCOMPARE(yes.titles, QStringList{QStringLiteral("Cancel Flash")});
-    QVERIFY(m_panel->m_stackedWidget->currentWidget() == m_panel->m_completionPage);
-    QCOMPARE(m_panel->m_completionGroup->title(), QStringLiteral("Flash Cancelled"));
-    QVERIFY2(m_panel->m_completionMessageLabel->text().endsWith(QStringLiteral("Flash cancelled")),
-             qPrintable(m_panel->m_completionMessageLabel->text()));
-    QCOMPARE(m_panel->m_completionDetailsLabel->text(),
+    QVERIFY(m_panel->m_stacked_widget->currentWidget() == m_panel->m_completion_page);
+    QCOMPARE(m_panel->m_completion_group->title(), QStringLiteral("Flash Cancelled"));
+    QVERIFY2(m_panel->m_completion_message_label->text().endsWith(
+                 QStringLiteral("Flash cancelled")),
+             qPrintable(m_panel->m_completion_message_label->text()));
+    QCOMPARE(m_panel->m_completion_details_label->text(),
              QStringLiteral("Nothing was written: the target drive is as it was."));
-    QVERIFY(!m_panel->m_isFlashing);
+    QVERIFY(!m_panel->m_is_flashing);
 }
 
 // Z1: a raw run stopped mid-write reports the bytes its writer wrote, and the page says the drive
 // is not usable as it is; one stopped before its first block says the drive is as it was.
 void ImageFlasherPanelTests::aCancelledRawRunSaysWhetherItHadWritten() {
     for (const qint64 written : {qint64{0}, qint64{64} * 1024 * 1024}) {
-        m_panel->m_isFlashing = true;
-        m_panel->m_cancelRequested = true;
+        m_panel->m_is_flashing = true;
+        m_panel->m_cancel_requested = true;
         FlashResult result;
         result.success = false;
         result.bytesWritten = written;
         result.failedDrives = {QString::fromLatin1(kFakeDevicePath)};
         m_panel->onFlashCompleted(result);
-        QCOMPARE(m_panel->m_completionGroup->title(), QStringLiteral("Flash Cancelled"));
-        const QString details = m_panel->m_completionDetailsLabel->text();
+        QCOMPARE(m_panel->m_completion_group->title(), QStringLiteral("Flash Cancelled"));
+        const QString details = m_panel->m_completion_details_label->text();
         const QString expected = written > 0 ? QStringLiteral("Writing had started")
                                              : QStringLiteral("Nothing was written");
         QVERIFY2(details.startsWith(expected), qPrintable(details));
@@ -1123,11 +1426,9 @@ void ImageFlasherPanelTests::flashIsDisabledWithNothingSelected() {
     QVERIFY(flash);
     QVERIFY2(!flash->isEnabled(), "nothing selected must leave Flash disabled");
     // The one Step 1 fact only updateNavigationButtons establishes: the destructive button
-    // is not on the image-selection page at all (image_flasher_panel.cpp:1037). The button is
-    // constructed disabled (:285), so isEnabled() alone survives deleting the gate call at :229.
-    // isVisibleTo() reads the explicit hide flag without show()-ing the panel.
-    QVERIFY2(!flash->isVisibleTo(m_panel.get()),
-             "Flash must not be shown on the image-selection page");
+    // is not on the image-selection page at all. The button is constructed disabled, so
+    // isEnabled() alone survives deleting the gate call at the end of setupUi.
+    QVERIFY2(!offered(flash), "Flash must not be shown on the image-selection page");
 }
 
 // THE REGRESSION. The gate used to read the drive list alone, so this passed with
@@ -1149,12 +1450,12 @@ void ImageFlasherPanelTests::flashEnablesOnlyWithBothAnImageAndADrive() {
     QVERIFY(flash);
     QVERIFY(!flash->isEnabled());
 
-    // ...but it must still open the road to drive selection. Next is gated on the selected
-    // image path alone, and nothing in this suite touched it -- so hard-wiring that gate to
-    // disabled, which kills Step 1 -> Step 2 for every user, would ship green.
-    QPushButton* next = findNextButton(m_panel.get());
+    // ...but it must still open the road to drive selection. Flash to Disk is gated on the
+    // selected image path alone, and nothing in this suite touched it -- so hard-wiring that gate
+    // to disabled, which kills Step 1 -> Step 2 for every user, would ship green.
+    QPushButton* next = findFlashToDiskButton(m_panel.get());
     QVERIFY(next);
-    QVERIFY2(next->isEnabled(), "a selected image must enable Next into drive selection");
+    QVERIFY2(next->isEnabled(), "a selected image must enable Flash to Disk into drive selection");
 
     // Image + drive is.
     selectOneDrive();
@@ -1162,7 +1463,7 @@ void ImageFlasherPanelTests::flashEnablesOnlyWithBothAnImageAndADrive() {
 
     // The gate reads the SELECTION, not the presence of a row. Deselecting the only target
     // must shut Flash again: nothing else in this file changes a selection twice, so gating on
-    // m_driveListWidget->count() -- the original defect -- or dropping the m_selectedDrives
+    // m_drive_list_widget->count() -- the original defect -- or dropping the m_selected_drives
     // clear in onDriveSelectionChanged would leave a deselected drive a live write target.
     QListWidget* list = driveList();
     QVERIFY(list);
@@ -1172,11 +1473,11 @@ void ImageFlasherPanelTests::flashEnablesOnlyWithBothAnImageAndADrive() {
 
     // Reachability is the other half of the same gate, and no assertion here ever looked at it:
     // Flash is deliberately hidden on Step 1 and must actually appear on drive selection.
-    QVERIFY2(!flash->isVisibleTo(m_panel.get()), "Flash must not be offered on the image step");
+    QVERIFY2(!offered(flash), "Flash must not be offered on the image step");
     list->item(0)->setSelected(true);
     next->click();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
-    QVERIFY2(flash->isVisibleTo(m_panel.get()), "Flash must be reachable on drive selection");
+    QVERIFY2(offered(flash), "Flash must be reachable on drive selection");
     QVERIFY(flash->isEnabled());
 }
 
@@ -1222,7 +1523,7 @@ void ImageFlasherPanelTests::loadImageFileRefusesAMissingFile() {
              "a missing path must be refused out loud, not silently");
     QVERIFY2(seenText.contains(missing), "the refusal must name the path it refused");
     QVERIFY(!flashButton()->isEnabled());
-    QPushButton* next = findNextButton(m_panel.get());
+    QPushButton* next = findFlashToDiskButton(m_panel.get());
     QVERIFY(next);
     QVERIFY2(!next->isEnabled(), "a refused image must not open drive selection");
 
@@ -1319,7 +1620,7 @@ void ImageFlasherPanelTests::aRejectedImageLeavesFlashDisabled() {
     QVERIFY2(!flashButton()->isEnabled(), "a rejected image is not a selected image");
     // The other half of the same fail-closed contract, and the half the download-flow bug this
     // test is named for actually broke: navigation must stay shut too.
-    QPushButton* next = findNextButton(m_panel.get());
+    QPushButton* next = findFlashToDiskButton(m_panel.get());
     QVERIFY(next);
     QVERIFY2(!next->isEnabled(), "a rejected image must not open drive selection");
 }
@@ -1369,11 +1670,102 @@ void ImageFlasherPanelTests::loadImageFileRefusesAnUnknownFormatWhenDeclined() {
     selectOneDrive();
     QVERIFY2(!flashButton()->isEnabled(),
              "a declined unknown-format image is not a selected image");
-    QPushButton* next = findNextButton(m_panel.get());
+    QPushButton* next = findFlashToDiskButton(m_panel.get());
     QVERIFY(next);
     QVERIFY2(!next->isEnabled(), "a declined unknown-format image must not open drive selection");
 }
 
+// ============================================================================
+// The step flow (owner, 2026-11-19)
+// ============================================================================
+
+// The image page is the first step: nothing to go back to, and no Next. Flash to Disk is its one
+// way on, and only once an image is selected.
+void ImageFlasherPanelTests::theImagePageOffersNoBackOrNext() {
+    QCOMPARE(m_panel->m_stacked_widget->currentWidget(), m_panel->m_image_selection_page);
+    QVERIFY2(!offered(m_panel->m_back_button), "Back is offered on the first step");
+    QVERIFY2(offeredButtonReading(*m_panel, QStringLiteral("Back")) == nullptr,
+             "a Back button is offered on the image page");
+    QVERIFY2(offeredButtonReading(*m_panel, QStringLiteral("Next")) == nullptr,
+             "a Next button is offered on the image page");
+    const QString image = writeImage("first_step.img", QByteArray(4096, '\x5A'));
+    QVERIFY(m_panel->loadImageFile(image));
+    QVERIFY2(!offered(m_panel->m_back_button), "Back is offered on the first step with an image");
+    QVERIFY(offeredButtonReading(*m_panel, QStringLiteral("Next")) == nullptr);
+}
+
+// Flash to Disk is hidden until an image is selected, then it is the footer's primary; it opens
+// drive selection, which offers Back to the image and Flash, and Back returns to the image page.
+void ImageFlasherPanelTests::flashToDiskAppearsOnceAnImageIsSelected() {
+    QPushButton* to_disk = findFlashToDiskButton(m_panel.get());
+    QVERIFY(to_disk != nullptr);
+    QCOMPARE(to_disk->text(), QStringLiteral("Flash to Disk"));
+    QVERIFY2(!offered(to_disk), "Flash to Disk is offered with no image selected");
+    QCOMPARE(footerRole(to_disk), roleValue(FooterRole::Primary));
+    QCOMPARE(to_disk->styleSheet(), sak::ui::kPrimaryButtonStyle);
+
+    const QString image = writeImage("to_disk.img", QByteArray(4096, '\x5A'));
+    QVERIFY(m_panel->loadImageFile(image));
+    QVERIFY2(offered(to_disk), "Flash to Disk is not offered once an image is selected");
+    QVERIFY(to_disk->isEnabled());
+
+    to_disk->click();
+    QCOMPARE(m_panel->m_stacked_widget->currentWidget(), m_panel->m_drive_selection_page);
+    QVERIFY2(!offered(to_disk), "Flash to Disk stays on drive selection");
+    QVERIFY2(offered(m_panel->m_back_button), "drive selection offers no Back to the image");
+    QVERIFY(m_panel->m_back_button->isEnabled());
+    QVERIFY2(offered(flashButton()), "drive selection offers no Flash");
+    QCOMPARE(flashButton()->text(), QStringLiteral("Flash"));
+
+    m_panel->m_back_button->click();
+    QCOMPARE(m_panel->m_stacked_widget->currentWidget(), m_panel->m_image_selection_page);
+    QVERIFY(!offered(m_panel->m_back_button));
+    QVERIFY(offered(to_disk));
+}
+
+// Step buttons read plain "Back", "Next" and "Skip": no ASCII arrow ("<", ">", "->", "<-") and no
+// Unicode arrow, guillemet or triangle in any button's text, on any page.
+void ImageFlasherPanelTests::noButtonShowsAnArrow() {
+    const QString image = writeImage("arrows.img", QByteArray(4096, '\x5A'));
+    QVERIFY(m_panel->loadImageFile(image));
+    int seen = 0;
+    for (const QAbstractButton* button : m_panel->findChildren<QAbstractButton*>()) {
+        const QString text = button->text();
+        ++seen;
+        QVERIFY2(std::ranges::none_of(text, isArrowCharacter), qPrintable(text));
+    }
+    QVERIFY2(seen >= 6, "the scan found too few buttons to mean anything");
+    QCOMPARE(m_panel->m_back_button->text(), QStringLiteral("Back"));
+}
+
+// "N drives available" was a label on the drive page. A count is status (owner, 2026-11-19): it
+// is the panel's status-bar primary while the drive page is shown, and gone on the other pages.
+void ImageFlasherPanelTests::theDriveCountIsInTheStatusBar() {
+    const PanelChrome* chrome = PanelChrome::find(m_panel.get());
+    QVERIFY(chrome != nullptr);
+    QVERIFY2(chrome->primary().isEmpty(), qPrintable(chrome->primary()));
+    selectOneDrive();
+    const QString image = writeImage("count.img", QByteArray(4096, '\x5A'));
+    QVERIFY(m_panel->loadImageFile(image));
+    m_panel->m_flash_to_disk_button->click();
+    QCOMPARE(m_panel->m_stacked_widget->currentWidget(), m_panel->m_drive_selection_page);
+    QCOMPARE(chrome->primary(), QStringLiteral("1 drive available"));
+    for (const QLabel* label : m_panel->findChildren<QLabel*>()) {
+        QVERIFY2(!label->text().endsWith(QStringLiteral(" available")), qPrintable(label->text()));
+    }
+    m_panel->m_back_button->click();
+    QVERIFY2(chrome->primary().isEmpty(), qPrintable(chrome->primary()));
+}
+
+// The "Some operations on this tab require administrator privileges" banner is gone (owner,
+// 2026-11-19): the status bar's elevation indicator and the write's own elevation gate say it.
+void ImageFlasherPanelTests::noElevationBannerAboveTheSteps() {
+    QVERIFY(m_panel->findChild<QWidget*>(QStringLiteral("elevationBanner")) == nullptr);
+    for (const QLabel* label : m_panel->findChildren<QLabel*>()) {
+        QVERIFY2(!label->text().contains(QStringLiteral("require administrator")),
+                 qPrintable(label->text()));
+    }
+}
 
 // Review 3 (X18): with the first build picked, Edition started on "Microsoft Store Inbox Apps",
 // which is not an edition. The list starts on Pro, else Home, else on nothing.
@@ -1386,6 +1778,33 @@ void ImageFlasherPanelTests::windowsIsoEditionStartsOnAnEdition() {
              1);
     QCOMPARE(WindowsISODownloadDialog::defaultEditionIndex({QStringLiteral("APP")}), -1);
     QCOMPARE(WindowsISODownloadDialog::defaultEditionIndex({}), -1);
+}
+
+// L5: one ISO with Home and Pro is a normal technician's ISO. The chosen edition and every further
+// one ticked go to UUP dump and the converter together; the finished ISO must hold each of them.
+void ImageFlasherPanelTests::windowsIsoCanCarrySeveralEditions() {
+    WindowsISODownloader downloader;
+    WindowsISODownloadDialog dialog(&downloader);
+    Q_EMIT downloader.editionsFetched(
+        {QStringLiteral("APP"), QStringLiteral("CORE"), QStringLiteral("PROFESSIONAL")},
+        {{QStringLiteral("CORE"), QStringLiteral("Windows Home")},
+         {QStringLiteral("PROFESSIONAL"), QStringLiteral("Windows Pro")}});
+    QCOMPARE(dialog.selectedEditions(), QStringList({QStringLiteral("PROFESSIONAL")}));
+    auto* extra = namedChild<QListWidget>(dialog, QStringLiteral("Also include these editions"));
+    QVERIFY(extra != nullptr);
+    QCOMPARE(extra->count(), 2);  // every edition but the chosen one
+    QListWidgetItem* home = nullptr;
+    for (int row = 0; row < extra->count(); ++row) {
+        if (extra->item(row)->text() == QStringLiteral("Windows Home")) {
+            home = extra->item(row);
+        }
+    }
+    QVERIFY(home != nullptr);
+    if (home != nullptr) {  // QVERIFY has returned already when it is not; cppcheck cannot see that
+        home->setCheckState(Qt::Checked);
+    }
+    QCOMPARE(dialog.selectedEditions(),
+             QStringList({QStringLiteral("PROFESSIONAL"), QStringLiteral("CORE")}));
 }
 
 QTEST_MAIN(ImageFlasherPanelTests)

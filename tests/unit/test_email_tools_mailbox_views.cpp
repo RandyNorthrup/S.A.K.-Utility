@@ -4,6 +4,7 @@
 /// @file test_email_tools_mailbox_views.cpp
 /// @brief The Email Inspector's views, driven by a real controller over whole generated stores.
 
+#include "sak/busy_feedback.h"
 #include "sak/color_constants.h"
 #include "sak/email_attachments_browser_dialog.h"
 #include "sak/email_calendar_dialog.h"
@@ -14,10 +15,14 @@
 #include "sak/email_folder_selection.h"
 #include "sak/email_inspector_controller.h"
 #include "sak/email_inspector_panel.h"
+#include "sak/email_preview_pane.h"
+#include "sak/email_safe_text_browser.h"
+#include "sak/panel_chrome.h"
 #include "sak/pst_named_properties.h"
 #include "sak/pst_parser.h"
 #include "sak/windows11_theme.h"
 
+#include "../support/junction_fixture.h"
 #include "../support/pst_store_builder.h"
 #include "../support/recurrence_blob.h"
 
@@ -28,10 +33,12 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSemaphore>
@@ -39,6 +46,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextBrowser>
+#include <QTextDocument>
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolButton>
@@ -241,6 +249,25 @@ double sharpestHeaderContrast(const QImage& image, QRgb fill) {
 }
 }  // namespace
 
+namespace {
+
+/// Mail-file text that would render as bold text and fetch an image if read as markup.
+const QString kHostileText = QStringLiteral("<b>x</b><img src=http://192.0.2.1/t.png>");
+
+/// What Qt shows for @p text in a widget whose text format is @p format: AutoText reads text that
+/// looks like markup as rich text, as QLabel, QMessageBox and QToolTip all do.
+QString shownAs(const QString& text, Qt::TextFormat format) {
+    QTextDocument document;
+    if (format == Qt::RichText || (format == Qt::AutoText && Qt::mightBeRichText(text))) {
+        document.setHtml(text);
+    } else {
+        document.setPlainText(text);
+    }
+    return document.toPlainText();
+}
+
+}  // namespace
+
 class EmailToolsViewsTests : public QObject {
     Q_OBJECT
 private:
@@ -422,12 +449,14 @@ private:
             named(sak::pst::kLidTimeZoneStruct, sak::email::kPropTypeBinary, pacificZoneStruct()),
         };
         BuilderRecipient organizer{QStringLiteral("Dana Whitlock"),
-                                   QStringLiteral("dana@harborlane.example")};
+                                   QStringLiteral("dana@harborlane.example"),
+                                   QString()};
         organizer.organizer = true;
         BuilderRecipient required{QStringLiteral("Marisol Quint"),
-                                  QStringLiteral("marisol@harborlane.example")};
+                                  QStringLiteral("marisol@harborlane.example"),
+                                  QString()};
         required.track_status = 3;
-        BuilderRecipient optional{QStringLiteral("Owen Lark")};
+        BuilderRecipient optional{QStringLiteral("Owen Lark"), QString(), QString()};
         optional.recipient_type = 2;
         optional.track_status = 4;
         series.recipients = {organizer, required, optional};
@@ -534,8 +563,9 @@ private Q_SLOTS:
         openAndWait(panel, writeFile(QStringLiteral(".nst"), builder.build({inbox})));
         QVERIFY(panel.m_controller->isFileOpen());
         QCOMPARE(errors.count(), 0);
-        QVERIFY2(panel.m_status_label->text().contains(QStringLiteral("holds no messages")),
-                 qPrintable(panel.m_status_label->text()));
+        QVERIFY2(sak::PanelChrome::find(&panel)->primary().contains(
+                     QStringLiteral("holds no messages")),
+                 qPrintable(sak::PanelChrome::find(&panel)->primary()));
         QVERIFY(panelTreeTexts(panel).contains(QStringLiteral("Inbox (0)")));
 
         // And a click on its folder keeps saying so, rather than asking for a folder again.
@@ -546,12 +576,46 @@ private Q_SLOTS:
         QCOMPARE(panel.m_item_list->rowCount(), 0);
     }
 
+    // L15: a store's structure is read on a worker thread. The panel says what it is opening and
+    // offers Stop from the click; the folders arrive when the read ends.
+    void aStoreOpensWithoutHoldingTheWindow() {
+        const QString path = writeFile(QStringLiteral(".pst"), storeWithInlinePicture());
+        sak::EmailInspectorPanel panel;
+        panel.openMailFile(path);
+        QCOMPARE(panel.m_controller->currentState(), EmailInspectorController::State::Opening);
+        QVERIFY(panel.m_cancel_operation_button->isEnabled());
+        QCOMPARE(sak::PanelChrome::find(&panel)->primary(),
+                 QStringLiteral("Opening %1...").arg(QFileInfo(path).fileName()));
+        QTRY_COMPARE_WITH_TIMEOUT(panel.m_controller->currentState(),
+                                  EmailInspectorController::State::Idle,
+                                  kWaitMs);
+        QVERIFY(panel.m_controller->isFileOpen());
+        QVERIFY(panel.m_folder_tree->topLevelItemCount() > 0);
+    }
+
+    // L15: Stop while a store is being opened leaves nothing open and nothing listed, as a
+    // stopped mailbox open does.
+    void stoppingAStoreOpenLeavesNothingOpen() {
+        const QString path = writeFile(QStringLiteral(".pst"), storeWithInlinePicture());
+        sak::EmailInspectorPanel panel;
+        panel.openMailFile(path);
+        QCOMPARE(panel.m_controller->currentState(), EmailInspectorController::State::Opening);
+        // The read has ended on its worker and its results wait in the queue: Stop drops them.
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(kWaitMs));
+        panel.m_cancel_operation_button->click();
+        QTRY_VERIFY_WITH_TIMEOUT(panel.m_controller->isQuiescent(), kWaitMs);
+        QCoreApplication::sendPostedEvents();  // the queued results arrive, and are dropped
+        QVERIFY(!panel.m_controller->isFileOpen());
+        QCOMPARE(panel.m_folder_tree->topLevelItemCount(), 0);
+        QVERIFY(!panel.m_search_edit->isEnabled());
+    }
+
     void aFileThatIsNoStoreStillSaysSo() {
         const QString path = writeFile(QStringLiteral(".nst"), "anything");
         sak::EmailInspectorPanel panel;
         QSignalSpy errors(panel.m_controller.get(), &EmailInspectorController::errorOccurred);
         panel.m_controller->openFile(path);
-        QVERIFY(errors.count() >= 1);
+        QTRY_VERIFY_WITH_TIMEOUT(errors.count() >= 1, kWaitMs);
         QVERIFY(!panel.m_controller->isFileOpen());
     }
 
@@ -631,7 +695,7 @@ private Q_SLOTS:
         QSignalSpy opened(panel.m_controller.get(), &EmailInspectorController::itemDetailLoaded);
         panel.onItemListCellClicked(0, sak::EmailInspectorPanel::ColSubject);
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, kWaitMs);
-        const QString shown = panel.m_content_browser->toPlainText();
+        const QString shown = panel.m_preview->shownText();
         QVERIFY2(shown.contains(QStringLiteral("Phone call")), qPrintable(shown));
         QVERIFY(shown.contains(QStringLiteral("15 minutes")));
         QVERIFY(shown.contains(QStringLiteral("Thermostat part on order.")));
@@ -746,7 +810,9 @@ private Q_SLOTS:
         QVERIFY(!text.contains(QStringLiteral("Filed contact")));
     }
 
-    // Counting a mailbox reads all of it. Stop has to leave nothing half-open behind.
+    // Counting a mailbox reads all of it. Stop has to leave nothing half-open behind. Stop does
+    // not wait for the count (item 7, v0.9.4): the controller refuses new work until its last
+    // task has returned, then settles at Idle.
     void stoppingWhileAMailboxIsCountedAbandonsIt() {
         const QString path = writeFile(QStringLiteral(".mbox"), sixMessageMailbox());
         sak::EmailInspectorPanel panel;
@@ -756,7 +822,9 @@ private Q_SLOTS:
         QVERIFY(panel.m_cancel_operation_button->isEnabled());
 
         panel.m_cancel_operation_button->click();
-        QCOMPARE(panel.m_controller->currentState(), EmailInspectorController::State::Idle);
+        QTRY_COMPARE_WITH_TIMEOUT(panel.m_controller->currentState(),
+                                  EmailInspectorController::State::Idle,
+                                  kWaitMs);
         QVERIFY(!panel.m_controller->isFileOpen());
         QVERIFY(!panel.m_cancel_operation_button->isEnabled());
 
@@ -818,7 +886,10 @@ private Q_SLOTS:
         pool->waitForDone();
 
         QCOMPARE(opened.count(), 0);
-        QCOMPARE(panel.m_controller->currentState(), EmailInspectorController::State::Idle);
+        // Settled once the abandoned count has returned (Stop does not wait for it).
+        QTRY_COMPARE_WITH_TIMEOUT(panel.m_controller->currentState(),
+                                  EmailInspectorController::State::Idle,
+                                  kWaitMs);
         QVERIFY(!panel.m_controller->isFileOpen());
         QCoreApplication::processEvents();
         QCOMPARE(opened.count(), 0);
@@ -969,9 +1040,8 @@ private Q_SLOTS:
         panel.onFolderTreeItemClicked(panel.m_folder_tree->topLevelItem(0), 0);
         QTRY_COMPARE_WITH_TIMEOUT(panel.m_item_list->rowCount(), 1, kWaitMs);
         panel.onItemListCellClicked(0, sak::EmailInspectorPanel::ColSubject);
-        QTRY_VERIFY_WITH_TIMEOUT(panel.m_content_browser->toPlainText().contains(
-                                     QStringLiteral("In Progress (50%)")),
-                                 kWaitMs);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            panel.m_preview->shownText().contains(QStringLiteral("In Progress (50%)")), kWaitMs);
     }
 
     void aFoldersRightClickExportMatchesWhatItHolds() {
@@ -1175,7 +1245,7 @@ private Q_SLOTS:
                          &controller,
                          [&tree](const sak::PstFolderTree& loaded) { tree = loaded; });
         controller.openFile(path);
-        QVERIFY(controller.isFileOpen());
+        QTRY_VERIFY_WITH_TIMEOUT(controller.isFileOpen() && controller.isQuiescent(), kWaitMs);
 
         const std::function<uint64_t(const sak::PstFolderTree&)> find =
             [&find](const sak::PstFolderTree& folders) -> uint64_t {
@@ -1190,7 +1260,12 @@ private Q_SLOTS:
             return 0;
         };
         sak::EmailContactsDialog dialog(&controller, {find(tree)});
-        QCOMPARE(dialog.m_contact_table->rowCount(), 2);
+        // L15: the dialog opens before the contacts are read, saying so; they arrive from a
+        // worker thread.
+        QVERIFY(dialog.m_read_strip->isBusy());
+        QCOMPARE(dialog.m_contact_table->rowCount(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(dialog.m_contact_table->rowCount(), 2, kWaitMs);
+        QVERIFY(!dialog.m_read_strip->isBusy());
 
         QHash<QString, int> row_of;
         for (int row = 0; row < 2; ++row) {
@@ -1345,6 +1420,37 @@ private Q_SLOTS:
         }
         // A day cell is about 120 x 100 px; today's circle is a few hundred pixels.
         QVERIFY2(blue < 2000, qPrintable(QStringLiteral("%1 px of the month are blue").arg(blue)));
+    }
+
+    // F-L4-3 (RELEASE_READINESS item 14): Export Event as ICS into a folder planted as a junction
+    // lands nothing where it points (it was written with QSaveFile, which followed the junction).
+    void singleEventIcsIsNeverWrittenThroughAJunction() {
+        sak::CalendarEvent event;
+        event.subject = QStringLiteral("Oven repair visit");
+        event.start_time = QDateTime(QDate(2026, 11, 4), QTime(8, 0), QTimeZone::UTC);
+        event.end_time = QDateTime(QDate(2026, 11, 4), QTime(9, 0), QTimeZone::UTC);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString canary = temp.filePath(QStringLiteral("canary"));
+        const QString canary_name = QStringLiteral("canary.txt");
+        const QByteArray canary_bytes = QByteArrayLiteral("the canary must survive");
+        QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+        const QString link = temp.filePath(QStringLiteral("exports"));
+        QVERIFY(sak::test::createJunction(link, canary));
+
+        QVERIFY(
+            !sak::EmailCalendarDialog::writeEventIcs(event, link + QStringLiteral("/visit.ics")));
+        QVERIFY(sak::test::canaryIntact(canary, canary_name, canary_bytes));
+        QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System),
+                 QStringList{canary_name});
+
+        // An ordinary folder still gets the event.
+        const QString plain = temp.filePath(QStringLiteral("visit.ics"));
+        const auto written = sak::EmailCalendarDialog::writeEventIcs(event, plain);
+        QVERIFY2(written.has_value(), qPrintable(written.error_or(QString())));
+        QFile ics(plain);
+        QVERIFY(ics.open(QIODevice::ReadOnly));
+        QVERIFY(ics.readAll().contains("BEGIN:VEVENT"));
     }
 
     // UI re-check N16: the month view's ~75 px chips showed "8:00 AM Ov..." and the week view's
@@ -1587,7 +1693,7 @@ private Q_SLOTS:
                          &controller,
                          [&tree](const sak::PstFolderTree& loaded) { tree = loaded; });
         controller.openFile(path);
-        QVERIFY(controller.isFileOpen());
+        QTRY_VERIFY_WITH_TIMEOUT(controller.isFileOpen() && controller.isQuiescent(), kWaitMs);
         const std::function<uint64_t(const sak::PstFolderTree&)> find =
             [&find](const sak::PstFolderTree& folders) -> uint64_t {
             for (const auto& folder : folders) {
@@ -1602,7 +1708,16 @@ private Q_SLOTS:
         };
 
         sak::EmailCalendarDialog dialog(&controller, {find(tree)});
+        // L15: the dialog opens before the calendar is read, saying so, and the controller holds
+        // navigation until the read ends.
+        QVERIFY(dialog.m_read_strip->isBusy());
+        QVERIFY(dialog.m_all_events.isEmpty());
+        QCOMPARE(controller.currentState(), EmailInspectorController::State::ReadingFolders);
         QTRY_COMPARE_WITH_TIMEOUT(dialog.m_all_events.size(), 1, kWaitMs);
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog.m_read_strip->isBusy(), kWaitMs);
+        QCOMPARE(controller.currentState(), EmailInspectorController::State::Idle);
+        // Each finished task's watcher goes once its signal is handled: none piles up.
+        QTRY_VERIFY_WITH_TIMEOUT(controller.m_task_watchers.empty(), kWaitMs);
         const auto& event = dialog.m_all_events.first();
         QCOMPARE(event.start_time, start);
         QCOMPARE(event.end_time, start.addSecs(3600));
@@ -1645,7 +1760,7 @@ private Q_SLOTS:
                          &controller,
                          [&tree](const sak::PstFolderTree& loaded) { tree = loaded; });
         controller.openFile(path);
-        QVERIFY(controller.isFileOpen());
+        QTRY_VERIFY_WITH_TIMEOUT(controller.isFileOpen() && controller.isQuiescent(), kWaitMs);
         const sak::PstFolder* folder = findByClass(tree, QStringLiteral("IPF.Appointment"));
         QVERIFY(folder != nullptr);
 
@@ -1657,7 +1772,7 @@ private Q_SLOTS:
         QCOMPARE(dialog.m_date_index.size(), 1);
 
         dialog.displayEventSummary(dialog.m_all_events[0]);
-        const QString shown = dialog.m_detail_browser->toPlainText();
+        const QString shown = dialog.m_detail_pane->shownText();
         const QString on_screen = date.toString(QStringLiteral("ddd, MMM d yyyy"));
         QVERIFY2(shown.contains(on_screen), qPrintable(shown));
         QVERIFY2(shown.contains(QStringLiteral("All Day Event")), qPrintable(shown));
@@ -1679,7 +1794,7 @@ private Q_SLOTS:
                          &controller,
                          [&tree](const sak::PstFolderTree& loaded) { tree = loaded; });
         controller.openFile(path);
-        QVERIFY(controller.isFileOpen());
+        QTRY_VERIFY_WITH_TIMEOUT(controller.isFileOpen() && controller.isQuiescent(), kWaitMs);
         const sak::PstFolder* calendar = findByClass(tree, QStringLiteral("IPF.Appointment"));
         QVERIFY(calendar != nullptr);
 
@@ -1690,7 +1805,7 @@ private Q_SLOTS:
         dialog.displayEventSummary(dialog.m_all_events[0]);
         // Its changed occurrence is stored as a hidden attachment, and is no file anyone attached.
         QCOMPARE(dialog.m_all_events[0].attachment_count, 0);
-        const QString shown = dialog.m_detail_browser->toPlainText();
+        const QString shown = dialog.m_detail_pane->shownText();
         QVERIFY2(shown.contains(QStringLiteral("Every week on Monday")), qPrintable(shown));
         QVERIFY2(shown.contains(QStringLiteral("1 deleted, 1 changed")), qPrintable(shown));
         QVERIFY2(shown.contains(QStringLiteral("Marisol Quint <marisol@harborlane.example> "
@@ -1710,7 +1825,7 @@ private Q_SLOTS:
 
         // A pattern that cannot be read says so, on the event.
         dialog.displayEventSummary(dialog.m_all_events[1]);
-        const QString unreadable = dialog.m_detail_browser->toPlainText();
+        const QString unreadable = dialog.m_detail_pane->shownText();
         QVERIFY2(unreadable.contains(QStringLiteral("could not be read")), qPrintable(unreadable));
     }
 
@@ -1730,6 +1845,7 @@ private Q_SLOTS:
                          &controller,
                          [&tree](const sak::PstFolderTree& loaded) { tree = loaded; });
         controller.openFile(path);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.isFileOpen() && controller.isQuiescent(), kWaitMs);
         const sak::PstFolder* calendar = findByClass(tree, QStringLiteral("IPF.Appointment"));
         QVERIFY(calendar != nullptr);
         sak::EmailCalendarDialog dialog(&controller, {calendar->node_id});
@@ -1795,14 +1911,100 @@ private Q_SLOTS:
         sak::EmailInspectorPanel panel;
         QSignalSpy logged(&panel, &sak::EmailInspectorPanel::logOutput);
         panel.onExportComplete(result);
-        QVERIFY2(panel.m_status_label->text().contains(QStringLiteral("note")),
-                 qPrintable(panel.m_status_label->text()));
+        QVERIFY2(sak::PanelChrome::find(&panel)->primary().contains(QStringLiteral("note")),
+                 qPrintable(sak::PanelChrome::find(&panel)->primary()));
         bool in_log = false;
         for (const auto& line : logged) {
             in_log = in_log ||
                      line.first().toString().contains(QStringLiteral("Unreadable series"));
         }
         QVERIFY(in_log);
+    }
+
+    // Sweep S8: the day list's subject tooltip is read as markup unless it is made plain.
+    void aDayListTooltipShowsItsTextAsWritten() {
+        EmailInspectorController controller;
+        sak::EmailCalendarDialog dialog(&controller, {});
+        const QDate day(2026, 3, 4);
+        sak::CalendarEvent event;
+        event.node_id = 11;
+        event.item_type = sak::EmailItemType::Calendar;
+        event.subject = QStringLiteral("Standup");
+        event.start_time = QDateTime(day, QTime(12, 0));
+        event.busy_status = 2;
+        event.recurrence.description = kHostileText;
+        dialog.m_all_events = {event};
+        dialog.rebuildDateIndex();
+        dialog.populateDayEventList(day);
+        QCOMPARE(dialog.m_day_event_list->rowCount(), 1);
+        constexpr int kSubjectColumn = 1;  // the day list's columns: time, subject
+        const QString tip = dialog.m_day_event_list->item(0, kSubjectColumn)->toolTip();
+        QCOMPARE(shownAs(tip, Qt::AutoText), kHostileText);
+    }
+
+    // Sweep S9: "Exported With a Note" names the event's subject; a static QMessageBox read it as
+    // markup.
+    void anExportNoteShowsTheSubjectAsWritten() {
+        EmailInspectorController controller;
+        sak::EmailCalendarDialog dialog(&controller, {});
+        sak::PstItemDetail detail;
+        detail.subject = kHostileText;
+        detail.attendees_unreadable = true;
+        QString shown;
+        Qt::TextFormat format = Qt::AutoText;
+        QTimer::singleShot(0, [&shown, &format]() {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (box != nullptr) {
+                format = box->textFormat();
+                shown = box->text();
+                box->accept();
+            }
+        });
+        dialog.reportExportNotes(detail);
+        QCOMPARE(format, Qt::PlainText);
+        QVERIFY2(shownAs(shown, format).startsWith(QStringLiteral("\"%1\"").arg(kHostileText)),
+                 qPrintable(shown));
+    }
+
+    // Sweep S5: the contact card is escaped, and its browser loads nothing even so.
+    void aContactCardShowsItsFieldsAsWritten() {
+        EmailInspectorController controller;
+        sak::EmailContactsDialog dialog(&controller, {});
+        QVERIFY(dynamic_cast<sak::EmailSafeTextBrowser*>(dialog.m_detail_browser) != nullptr);
+        sak::PstItemDetail detail;
+        detail.item_type = sak::EmailItemType::Contact;
+        detail.given_name = kHostileText;
+        detail.company_name = kHostileText;
+        dialog.displayContactDetail(detail);
+        const QString shown = dialog.m_detail_browser->toPlainText();
+        QVERIFY2(shown.startsWith(kHostileText), qPrintable(shown));
+        QVERIFY(!dialog.m_detail_browser->document()->toHtml().contains(QStringLiteral("<img")));
+        QVERIFY(dialog.m_detail_browser
+                    ->loadResource(QTextDocument::ImageResource,
+                                   QUrl(QStringLiteral("file:///C:/Windows/win.ini")))
+                    .isNull());
+    }
+
+    // Sweep S3: an appointment's body is mail-file markup. It reaches the preview pane, which shows
+    // it only in the UNTRUSTED web view; without one (this program never prepares it) it is text,
+    // never rich text in the dialog.
+    void anAppointmentBodyIsNeverRenderedRich() {
+        EmailInspectorController controller;
+        sak::EmailCalendarDialog dialog(&controller, {});
+        sak::CalendarEvent event;
+        event.node_id = 12;
+        event.item_type = sak::EmailItemType::Calendar;
+        event.subject = QStringLiteral("Site visit");
+        event.start_time = QDateTime(QDate(2026, 3, 4), QTime(12, 0));
+        event.detail_loaded = true;
+        event.body_html = kHostileText + QStringLiteral("<table><tr><td>cell</td></tr></table>");
+        dialog.displayEventSummary(event);
+        const QString shown = dialog.m_detail_pane->shownText();
+        QVERIFY2(shown.contains(QStringLiteral("Site visit")), qPrintable(shown));
+        QVERIFY2(shown.contains(QStringLiteral("cell")), qPrintable(shown));
+        const QString document = dialog.m_detail_pane->m_text->document()->toHtml();
+        QVERIFY2(!document.contains(QStringLiteral("<img")), qPrintable(document));
+        QVERIFY2(!document.contains(QStringLiteral("<table")), qPrintable(document));
     }
 };
 

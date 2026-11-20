@@ -8,9 +8,11 @@
 #include <QApplication>
 #include <QHash>
 #include <QIconEngine>
+#include <QPaintDevice>
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
+#include <QSizeF>
 
 #include <algorithm>
 #include <array>
@@ -26,25 +28,31 @@ using IconDescriptor = FileExplorerIconDescriptor;
 constexpr int kIconCacheDimensionMask = 0xFFF;
 constexpr int kIconCacheWidthShift = 44;
 constexpr int kIconCacheHeightShift = 32;
+// The engine is asked for device pixels (QIcon has already applied the screen's ratio), so the
+// source SVG is drawn at a ratio of one: exactly the size asked for.
+constexpr qreal kIconSourceDevicePixelRatio = 1.0;
 
 [[nodiscard]] IconDescriptor descriptor(const char* key,
                                         const char* file_name,
                                         const char* upstream_key,
                                         const char* upstream_source) {
-    return {.key = QString::fromLatin1(key),
-            .resource_path = ui::kIconExplorerFilesTemplate.arg(QString::fromLatin1(file_name)),
-            .upstream_key = QString::fromLatin1(upstream_key),
-            .upstream_source = QString::fromLatin1(upstream_source),
-            .license = QStringLiteral("MIT")};
+    return {
+        .key = QString::fromLatin1(key),
+        .resource_path = ui::kIconExplorerFilesTemplate.arg(QString::fromLatin1(file_name)),
+        .upstream_key = QString::fromLatin1(upstream_key),
+        .upstream_source = QString::fromLatin1(upstream_source),
+        .license = QStringLiteral("MIT"),
+    };
 }
 
 [[nodiscard]] IconDescriptor fluentDescriptor(const char* key) {
-    return {.key = QString::fromLatin1(key),
-            .resource_path = ui::kIconExplorerFluentTemplate.arg(QString::fromLatin1(key)),
-            .upstream_key = QString(),
-            .upstream_source =
-                QStringLiteral("S.A.K.-Utility original, Fluent-style outline glyph"),
-            .license = QStringLiteral("AGPL-3.0-or-later")};
+    return {
+        .key = QString::fromLatin1(key),
+        .resource_path = ui::kIconExplorerFluentTemplate.arg(QString::fromLatin1(key)),
+        .upstream_key = QString(),
+        .upstream_source = QStringLiteral("S.A.K.-Utility original, Fluent-style outline glyph"),
+        .license = QStringLiteral("AGPL-3.0-or-later"),
+    };
 }
 
 // The bundled SVGs carry a fixed dark fill, so a raw QIcon disappears on dark
@@ -63,7 +71,11 @@ public:
         if (painter == nullptr) {
             return;
         }
-        painter->drawPixmap(rect, pixmap(rect.size(), mode, state));
+        // @p rect is in logical pixels: draw the device pixels it covers, so the icon stays sharp
+        // on a scaled screen.
+        const qreal ratio = painter->device() != nullptr ? painter->device()->devicePixelRatio()
+                                                         : kIconSourceDevicePixelRatio;
+        painter->drawPixmap(rect, pixmap((QSizeF(rect.size()) * ratio).toSize(), mode, state));
     }
 
     QPixmap pixmap(const QSize& size, const QIcon::Mode mode, const QIcon::State state) override {
@@ -77,7 +89,10 @@ public:
         if (it != m_cache.constEnd()) {
             return it.value();
         }
-        QPixmap tinted = m_source.pixmap(size, QIcon::Normal, state);
+        // @p size is already in device pixels. The overload without a ratio applies the
+        // application's ratio again: at 150 % a 24 px request came back 36 px, which QIcon then
+        // shrank to fit.
+        QPixmap tinted = m_source.pixmap(size, kIconSourceDevicePixelRatio, QIcon::Normal, state);
         if (!tinted.isNull()) {
             QPainter overlay(&tinted);
             overlay.setCompositionMode(QPainter::CompositionMode_SourceIn);
@@ -243,7 +258,8 @@ private:
         "nav-back", "nav-forward", "nav-up",     "search", "plus",        "chevron-right",
         "home",     "drive",       "folder",     "file",   "image-file",  "recent",
         "tag",      "shield",      "scan-disks", "close",  "select-mode", "sort",
-        "copy",     "paste",       "cut"};
+        "copy",     "paste",       "cut",
+    };
     items.reserve(static_cast<qsizetype>(kFluentKeys.size()));
     for (const char* key : kFluentKeys) {
         items.append(fluentDescriptor(key));

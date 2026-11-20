@@ -48,12 +48,16 @@ struct PinnedFile {
 #include "sak/program_manifest.inc"
 // Generated when sak_script_types.dll is built (cmake/script_types_pin.cmake): that build's DLL.
 #include "sak/script_types_pin.inc"
+// Generated when the web host's DLLs are linked (cmake/web_host_pin.cmake): this build's
+// sak_web_host_policy.dll and, configured with SAK_WEB_HOST, sak_web_host.dll.
+#include "sak/web_host_pin.inc"
 
-/// The configure-time manifest plus the script-types DLL this build made.
+/// The configure-time manifest plus the first-party DLLs this build made.
 const std::vector<PinnedFile>& allPinnedFiles() {
     static const std::vector<PinnedFile> kFiles = [] {
         std::vector<PinnedFile> all(std::begin(kPinnedFiles), std::end(kPinnedFiles));
-        all.push_back({L"sak_script_types.dll", kScriptTypesSha256});
+        all.push_back({.relative = L"sak_script_types.dll", .sha256_hex = kScriptTypesSha256});
+        all.insert(all.end(), std::begin(kWebHostPinnedFiles), std::end(kWebHostPinnedFiles));
         return all;
     }();
     return kFiles;
@@ -83,6 +87,26 @@ bool isProgramFileName(const QString& name) {
            name.endsWith(QLatin1String(".dll"), Qt::CaseInsensitive);
 }
 
+/// Chromium's data, which Qt WebEngine's processes read by path (W3): resources\ (icudtl.dat, the
+/// resource paks, the V8 snapshot) and translations\qtwebengine_locales\*.pak, directly in those
+/// folders. Unsigned by nature, so accepted only by its pin.
+bool isChromiumDataFile(const QString& relative) {
+    const QString normal = normalizedRelative(relative);
+    const QLatin1String resources("resources\\");
+    const QLatin1String locales("translations\\qtwebengine_locales\\");
+    if (normal.startsWith(resources)) {
+        const QString name = normal.mid(resources.size());
+        return !name.contains(QLatin1Char('\\')) &&
+               (name.endsWith(QLatin1String(".pak")) || name.endsWith(QLatin1String(".dat")) ||
+                name.endsWith(QLatin1String(".bin")));
+    }
+    if (normal.startsWith(locales)) {
+        const QString name = normal.mid(locales.size());
+        return !name.contains(QLatin1Char('\\')) && name.endsWith(QLatin1String(".pak"));
+    }
+    return false;
+}
+
 struct FileIdentity {
     DWORD volume{0};
     quint64 index{0};
@@ -96,9 +120,11 @@ FileIdentity identityOf(HANDLE handle) {
         return {};
     }
     constexpr int kHighShift = 32;
-    return {.volume = info.dwVolumeSerialNumber,
-            .index = (static_cast<quint64>(info.nFileIndexHigh) << kHighShift) | info.nFileIndexLow,
-            .valid = true};
+    return {
+        .volume = info.dwVolumeSerialNumber,
+        .index = (static_cast<quint64>(info.nFileIndexHigh) << kHighShift) | info.nFileIndexLow,
+        .valid = true,
+    };
 }
 
 FileIdentity& runningImageIdentity() {
@@ -136,7 +162,7 @@ HANDLE openForHold(const QString& path) {
 }
 
 QByteArray sha256OfHandle(HANDLE handle) {
-    LARGE_INTEGER start{};
+    LARGE_INTEGER const start{};
     if (SetFilePointerEx(handle, start, nullptr, FILE_BEGIN) == 0) {
         return {};
     }
@@ -223,7 +249,7 @@ PCCERT_CONTEXT signerCertificate(HANDLE state_data) {
     if (provider == nullptr) {
         return nullptr;
     }
-    CRYPT_PROVIDER_SGNR* signer = WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0);
+    CRYPT_PROVIDER_SGNR const* signer = WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0);
     if (signer == nullptr || signer->csCertChain == 0 || signer->pasCertChain == nullptr) {
         return nullptr;
     }
@@ -267,9 +293,11 @@ QString knownFolder(REFKNOWNFOLDERID id) {
 /// %SystemRoot%, %ProgramFiles% and %ProgramFiles(x86)%, read from Windows, not the environment.
 QStringList adminRoots() {
     QStringList roots;
-    for (const QString& root : {knownFolder(FOLDERID_Windows),
-                                knownFolder(FOLDERID_ProgramFiles),
-                                knownFolder(FOLDERID_ProgramFilesX86)}) {
+    for (const QString& root : {
+             knownFolder(FOLDERID_Windows),
+             knownFolder(FOLDERID_ProgramFiles),
+             knownFolder(FOLDERID_ProgramFilesX86),
+         }) {
         if (!root.isEmpty()) {
             roots.append(root);
         }
@@ -458,7 +486,7 @@ std::function<void(const QString&)>& refusalObserver() {
 }  // namespace
 
 void setRefusalObserver(std::function<void(const QString& message)> observer) {
-    const std::lock_guard lock(observerMutex());
+    const std::scoped_lock lock(observerMutex());
     refusalObserver() = std::move(observer);
 }
 
@@ -470,7 +498,7 @@ void reportRefusal(const Refusal& refusal) {
                   refusal.reason.toStdString());
     std::function<void(const QString&)> observer;
     {
-        const std::lock_guard lock(observerMutex());
+        const std::scoped_lock lock(observerMutex());
         observer = refusalObserver();
     }
     if (observer) {
@@ -500,30 +528,37 @@ struct Walk {
     const Signature* reference{nullptr};
 };
 
-std::expected<void, Refusal> verifyFile(const Walk& walk, const QString& path) {
+/// @p data_file: Chromium data, which has no signature to read; it is accepted only by its pin.
+std::expected<void, Refusal> verifyFile(const Walk& walk, const QString& path, bool data_file) {
     no_follow::UniqueHandle handle(openForHold(path));
     if (!handle.valid()) {
         return std::unexpected(Refusal{
             .file = path,
-            .reason = QStringLiteral("cannot hold it (Windows error %1)").arg(GetLastError())});
+            .reason = QStringLiteral("cannot hold it (Windows error %1)").arg(GetLastError()),
+        });
     }
     // A symbolic link is refused; another reparse point (a OneDrive placeholder, a deduplicated
     // file) is the file itself, read and checked like any other. FAT32 and exFAT answer this too.
     const auto kind = no_follow::entryKindOfHandle(handle.get());
     if (!kind) {
         return std::unexpected(Refusal{
-            .file = path, .reason = QStringLiteral("cannot read it (%1)").arg(kind.error())});
+            .file = path,
+            .reason = QStringLiteral("cannot read it (%1)").arg(kind.error()),
+        });
     }
     if (*kind == no_follow::EntryKind::Link) {
         return std::unexpected(Refusal{.file = path, .reason = QStringLiteral("it is a link")});
     }
     const FileIdentity identity = identityOf(handle.get());
     HANDLE raw = handle.get();
-    FileFacts facts{
+    const FileFacts facts{
         .relative = path.mid(walk.root.size() + 1),
         .is_running_image = runningImageIdentity().valid && identity == runningImageIdentity(),
-        .sha256 = [raw]() { return sha256OfHandle(raw); },
-        .signature = [raw, path]() { return readSignature(raw, path); },
+        .sha256 = [raw] { return sha256OfHandle(raw); },
+        .signature = data_file ? std::function<Signature()>{}
+                               : std::function<Signature()>{[raw, path] {
+                                     return readSignature(raw, path);
+                                 }},
     };
     if (const QString reason = refusalReason(facts, *walk.reference); !reason.isEmpty()) {
         return std::unexpected(Refusal{.file = path, .reason = reason});
@@ -531,6 +566,18 @@ std::expected<void, Refusal> verifyFile(const Walk& walk, const QString& path) {
     walk.files->push_back(std::move(handle));
     walk.file_paths->append(path);
     return {};
+}
+
+/// A file the elevated process could load or run (a program), or that Qt WebEngine's processes read
+/// by path (Chromium's data), is verified and held; any other file is not S.A.K.'s to check.
+std::expected<void, Refusal> verifyIfChecked(const Walk& walk,
+                                             const QString& path,
+                                             const QString& name) {
+    const bool data_file = isChromiumDataFile(path.mid(walk.root.size() + 1));
+    if (!isProgramFileName(name) && !data_file) {
+        return {};
+    }
+    return verifyFile(walk, path, data_file);
 }
 
 std::expected<void, Refusal> walkFolder(const Walk& walk,
@@ -557,10 +604,8 @@ std::expected<void, Refusal> walkFolder(const Walk& walk,
             walk.folders->push_back(std::move(*child));
             continue;
         }
-        if (isProgramFileName(name)) {
-            if (auto verified = verifyFile(walk, folder.filePath(name)); !verified) {
-                return verified;
-            }
+        if (auto verified = verifyIfChecked(walk, folder.filePath(name), name); !verified) {
+            return verified;
         }
     }
     return {};
@@ -613,11 +658,13 @@ std::expected<ProgramHold, Refusal> ProgramHold::verify(const QString& program_d
         // that, never as a file in the folder that is not part of S.A.K.
         return std::unexpected(Refusal{.file = {}, .reason = state.reference.detail});
     }
-    const Walk walk{.root = root->path(),
-                    .folders = &state.folders,
-                    .files = &state.files,
-                    .file_paths = &state.file_paths,
-                    .reference = &state.reference};
+    const Walk walk{
+        .root = root->path(),
+        .folders = &state.folders,
+        .files = &state.files,
+        .file_paths = &state.file_paths,
+        .reference = &state.reference,
+    };
     if (auto walked = walkFolder(walk, *root, true); !walked) {
         return std::unexpected(walked.error());
     }
@@ -674,8 +721,8 @@ bool loadedModuleVerified(const QString& path,
         .relative = path.mid(program_dir.size() + 1),
         .is_running_image = runningImageIdentity().valid &&
                             identityOf(raw) == runningImageIdentity(),
-        .sha256 = [raw]() { return sha256OfHandle(raw); },
-        .signature = [raw, &path]() { return readSignature(raw, path); },
+        .sha256 = [raw] { return sha256OfHandle(raw); },
+        .signature = [raw, &path] { return readSignature(raw, path); },
     };
     return refusalReason(facts, reference).isEmpty();
 }

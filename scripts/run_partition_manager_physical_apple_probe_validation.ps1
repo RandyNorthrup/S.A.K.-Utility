@@ -791,7 +791,7 @@ try {
     $report.disk = [ordered]@{
         number = $disk.Number
         friendly_name = $disk.FriendlyName
-        serial_number = $disk.SerialNumber
+        serial_sha256 = ConvertTo-HardwareIdHash $disk.SerialNumber
         bus_type = "$($disk.BusType)"
         partition_style = "$($disk.PartitionStyle)"
         size_bytes = "$($disk.Size)"

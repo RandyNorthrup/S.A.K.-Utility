@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11: a finished file (a downloaded image, a built ISO, a deployment payload) gets its name only after its staged copy reads back. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/verified_placement.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_no_follow_fs",
+  "ctest_regex": "^test_no_follow_fs$",
+  "mutants": [
+    {
+      "id": "staged check skipped",
+      "file": "src/core/no_follow_fs.cpp",
+      "find": "if (outcome && before_publish) {",
+      "replace": "if (outcome && !before_publish) {",
+      "expect": "killed",
+      "why": "The copy would be named without its check: stagedCheckRunsBeforeTheNameAppears and copyFileToVerifiedNeverNamesACopyThatDoesNotReadBack fail."
+    },
+    {
+      "id": "read-back compare inverted",
+      "file": "src/core/no_follow_fs.cpp",
+      "find": "if (!expected_sha256.isEmpty() && sha256OfFile(staging) == expected_sha256) {",
+      "replace": "if (!expected_sha256.isEmpty() && sha256OfFile(staging) != expected_sha256) {",
+      "expect": "killed",
+      "why": "A copy that does not read back would be named and a good one refused."
+    }
+  ]
+}

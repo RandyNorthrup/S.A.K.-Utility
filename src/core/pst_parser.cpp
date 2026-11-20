@@ -28,6 +28,7 @@
 #include <format>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 using sak::error_code;
 
@@ -453,7 +454,7 @@ static QString formatString8Value(const QByteArray& raw) {
 
 static QString formatUnicodeValue(const QByteArray& raw) {
     if (raw.size() < kInt16PropertyBytes) {
-        return QString();
+        return {};
     }
     auto result = QString::fromUtf16(reinterpret_cast<const char16_t*>(raw.constData()),
                                      raw.size() / kInt16PropertyBytes);
@@ -468,7 +469,7 @@ static QString formatSysTimeValue(const QByteArray& raw) {
     if (raw.size() < kInt64PropertyBytes) {
         return QStringLiteral("<invalid>");
     }
-    const int64_t ft = localReadLE<int64_t>(raw, 0);
+    const auto ft = localReadLE<int64_t>(raw, 0);
     // Guard the signed subtraction below: a hostile value near INT64_MIN would underflow
     // (undefined behavior). Such a value is not a real FILETIME (100ns ticks since 1601).
     if (ft < INT64_MIN + kFileTimeEpochDiff) {
@@ -520,45 +521,45 @@ static const QHash<uint16_t, DetailSetter>& messageIdentityDetailSetters() {
         {sak::email::kPropIdSubject,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.subject = stripSubjectPrefix(p.display_value);
-         }},
+         },},
         {sak::email::kPropIdSenderName,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              if (d.sender_name.isEmpty()) d.sender_name = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdSentRepresentingName,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              if (d.sender_name.isEmpty()) d.sender_name = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdSenderEmail,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              if (d.sender_email.isEmpty()) d.sender_email = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdSentRepresentingEmail,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              if (d.sender_email.isEmpty()) d.sender_email = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdMessageDeliveryTime,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              if (!d.date.isValid())
                  d.date = QDateTime::fromString(p.display_value, Qt::ISODate);
-         }},
+         },},
         {sak::email::kPropIdClientSubmitTime,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              if (!d.date.isValid())
                  d.date = QDateTime::fromString(p.display_value, Qt::ISODate);
-         }},
+         },},
         {sak::email::kPropIdMessageSize,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.size_bytes = p.display_value.toLongLong();
-         }},
+         },},
         {sak::email::kPropIdImportance,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.importance = p.display_value.toInt();
-         }},
+         },},
         {sak::email::kPropIdMessageClass,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.item_type = PstParser::classifyMessageClass(p.display_value);
-         }},
+         },},
     };
     return kMap;
 }
@@ -568,39 +569,39 @@ static const QHash<uint16_t, DetailSetter>& messageBodyDetailSetters() {
         {sak::email::kPropIdBody,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.body_plain = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdHtmlBody,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.body_html = QString::fromUtf8(p.raw_value);
-         }},
+         },},
         {sak::email::kPropIdRtfCompressed,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.body_rtf_compressed = p.raw_value;
-         }},
+         },},
         {sak::email::kPropIdTransportHeaders,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.transport_headers = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdDisplayTo,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.display_to = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdDisplayCc,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.display_cc = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdDisplayBcc,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.display_bcc = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdInternetMessageId,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.message_id = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdInReplyTo,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.in_reply_to = p.display_value;
-         }},
+         },},
     };
     return kMap;
 }
@@ -610,39 +611,39 @@ static const QHash<uint16_t, DetailSetter>& contactTaskDetailSetters() {
         {sak::email::kPropIdGivenName,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.given_name = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdSurname,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.surname = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdCompanyName,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.company_name = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdJobTitle,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.job_title = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdEmailAddress,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.email_address = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdBusinessPhone,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.business_phone = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdMobilePhone,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.mobile_phone = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdHomePhone,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.home_phone = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdTaskPriority,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
              d.importance = p.display_value.toInt();
-         }},
+         },},
     };
     return kMap;
 }
@@ -663,39 +664,39 @@ static const QHash<uint16_t, SummarySetter>& summarySetters() {
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              if (col.raw_value.size() >= kPropertyValueRefSize)
                  item.node_id = localReadLE<uint32_t>(col.raw_value, 0);
-         }},
+         },},
         {sak::email::kPropIdSubject,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              item.subject = stripSubjectPrefix(col.display_value);
-         }},
+         },},
         {sak::email::kPropIdSenderName,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              item.sender_name = col.display_value;
-         }},
+         },},
         {sak::email::kPropIdSenderEmail,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              item.sender_email = col.display_value;
-         }},
+         },},
         {sak::email::kPropIdMessageDeliveryTime,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              if (!item.date.isValid())
                  item.date = QDateTime::fromString(col.display_value, Qt::ISODate);
-         }},
+         },},
         {sak::email::kPropIdClientSubmitTime,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              if (!item.date.isValid())
                  item.date = QDateTime::fromString(col.display_value, Qt::ISODate);
-         }},
+         },},
         {sak::email::kPropIdMessageSize,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              item.size_bytes = col.display_value.toLongLong();
-         }},
+         },},
         {sak::email::kPropIdHasAttachments,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              if (col.display_value == QLatin1String("true")) {
                  item.has_attachments = true;
              }
-         }},
+         },},
         {sak::email::kPropIdMessageFlags,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              item.message_flags = col.display_value.toUInt();
@@ -704,16 +705,16 @@ static const QHash<uint16_t, SummarySetter>& summarySetters() {
              if ((item.message_flags & kMsgFlagHasAttach) != 0) {
                  item.has_attachments = true;
              }
-         }},
+         },},
         {sak::email::kPropIdImportance,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              item.importance = col.display_value.toInt();
-         }},
+         },},
         {sak::email::kPropIdMessageClass,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              item.message_class = col.display_value;
              item.item_type = PstParser::classifyMessageClass(col.display_value);
-         }},
+         },},
     };
     return kMap;
 }
@@ -723,23 +724,23 @@ static const QHash<uint16_t, FolderSetter>& folderSetters() {
         {sak::email::kPropIdDisplayName,
          [](sak::PstFolder& f, const sak::MapiProperty& p) {
              f.display_name = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdContentCount,
          [](sak::PstFolder& f, const sak::MapiProperty& p) {
              f.content_count = p.display_value.toInt();
-         }},
+         },},
         {sak::email::kPropIdContentUnreadCount,
          [](sak::PstFolder& f, const sak::MapiProperty& p) {
              f.unread_count = p.display_value.toInt();
-         }},
+         },},
         {sak::email::kPropIdContainerClass,
          [](sak::PstFolder& f, const sak::MapiProperty& p) {
              f.container_class = p.display_value;
-         }},
+         },},
         {sak::email::kPropIdSubfolders,
          [](sak::PstFolder& f, const sak::MapiProperty& p) {
              f.subfolder_count = (p.display_value == QLatin1String("true")) ? 1 : 0;
-         }},
+         },},
     };
     return kMap;
 }
@@ -747,26 +748,26 @@ static const QHash<uint16_t, FolderSetter>& folderSetters() {
 static const QHash<uint16_t, AttachSetter>& attachmentSetters() {
     static const QHash<uint16_t, AttachSetter> kMap = {
         {sak::email::kPropIdAttachFilename,
-         [](sak::PstAttachmentInfo& a, const QString& v) { a.filename = v; }},
+         [](sak::PstAttachmentInfo& a, const QString& v) { a.filename = v; },},
         {sak::email::kPropIdAttachLongFilename,
-         [](sak::PstAttachmentInfo& a, const QString& v) { a.long_filename = v; }},
+         [](sak::PstAttachmentInfo& a, const QString& v) { a.long_filename = v; },},
         {sak::email::kPropIdAttachSize,
-         [](sak::PstAttachmentInfo& a, const QString& v) { a.size_bytes = v.toLongLong(); }},
+         [](sak::PstAttachmentInfo& a, const QString& v) { a.size_bytes = v.toLongLong(); },},
         {sak::email::kPropIdAttachMimeTag,
-         [](sak::PstAttachmentInfo& a, const QString& v) { a.mime_type = v; }},
+         [](sak::PstAttachmentInfo& a, const QString& v) { a.mime_type = v; },},
         {sak::email::kPropIdAttachContentId,
-         [](sak::PstAttachmentInfo& a, const QString& v) { a.content_id = v; }},
+         [](sak::PstAttachmentInfo& a, const QString& v) { a.content_id = v; },},
         {sak::email::kPropIdAttachMethod,
          [](sak::PstAttachmentInfo& a, const QString& v) {
              a.attach_method = v.toInt();
              a.is_embedded_message = (a.attach_method == sak::email::kAttachEmbeddedMessage);
-         }},
+         },},
         {sak::email::kPropIdAttachmentHidden,
-         [](sak::PstAttachmentInfo& a, const QString& v) { a.hidden = v == QLatin1String("true"); }},
+         [](sak::PstAttachmentInfo& a, const QString& v) { a.hidden = v == QLatin1String("true"); },},
         {sak::email::kPropIdAttachmentContactPhoto,
          [](sak::PstAttachmentInfo& a, const QString& v) {
              a.contact_photo = v == QLatin1String("true");
-         }},
+         },},
     };
     return kMap;
 }
@@ -839,7 +840,7 @@ static std::expected<PstParser::TcInfo, error_code> parseTcInfo(const QByteArray
     info.hnid_rows = localReadLE<uint32_t>(tc_raw, kTcHeaderRowsHnidOffset);
 
     info.columns.reserve(col_count);
-    for (int col_idx = 0; col_idx < col_count; ++col_idx) {
+    for (int col_idx = 0; std::cmp_less(col_idx, col_count); ++col_idx) {
         const int base = kTcinfoHeaderSize + (col_idx * kTcColumnDescriptorSize);
         // Fail closed: a declared column whose descriptor runs past the TCINFO buffer means the
         // header's column count is inconsistent with the (CRC-authenticated) heap allocation.
@@ -1004,7 +1005,7 @@ bool markIpmSubtree(sak::PstFolderTree& tree, uint64_t nid) {
 }  // namespace
 
 void PstParser::loadMessageStoreProperties() {
-    auto store_it = m_nbt_cache.find(sak::email::kNidMessageStore);
+    const auto store_it = m_nbt_cache.find(sak::email::kNidMessageStore);
     if (store_it == m_nbt_cache.end()) {
         return;
     }
@@ -1103,7 +1104,7 @@ void PstParser::open(const QString& file_path) {
         return;
     }
 
-    if (!loadPstStructure()) {
+    if (!loadPstStructure() || openCancelled()) {
         return;
     }
 
@@ -1117,7 +1118,13 @@ void PstParser::open(const QString& file_path) {
 
     loadMessageStoreProperties();
     loadNamedPropertyMap();
+    if (openCancelled()) {
+        return;
+    }
     countSystemFolderEmails();
+    if (openCancelled()) {
+        return;
+    }
 
     m_is_open = true;
     Q_EMIT progressUpdated(kPstOpenProgressComplete, QStringLiteral("File loaded successfully"));
@@ -1141,6 +1148,15 @@ void PstParser::close() {
     m_encryption_type = 0;
 }
 
+bool PstParser::openCancelled() {
+    // A Stop during an open: the store is closed again and nothing is announced.
+    if (!m_cancelled.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    close();
+    return true;
+}
+
 bool PstParser::isOpen() const {
     return m_is_open;
 }
@@ -1154,23 +1170,36 @@ sak::PstFolderTree PstParser::folderTree() const {
 }
 
 void PstParser::loadFolderItems(uint64_t folder_node_id, int offset, int limit) {
-    int total = 0;
-    auto result = m_is_open
-                      ? readContentsTable(contentsTableNid(folder_node_id), offset, limit, &total)
-                      : std::unexpected(error_code::invalid_operation);
-    if (result) {
-        // Enrich items with sender names from individual PCs.
-        // The TC often lacks usable sender data, so we do a
-        // lightweight per-item PC read for sender properties only.
-        enrichItemSenders(*result);
-
-        // The total is the rows the table really holds. A store's declared PR_CONTENT_COUNT can
-        // run ahead of them (real OST and PST files do), and paging by it offered pages of nothing.
-        Q_EMIT folderItemsLoaded(folder_node_id, std::move(*result), total);
+    auto page = readFolderPage(folder_node_id, offset, limit);
+    if (page) {
+        Q_EMIT folderItemsLoaded(folder_node_id, std::move(page->items), page->total);
     } else {
-        Q_EMIT errorOccurred(QStringLiteral("Failed to load folder items: %1")
-                                 .arg(QString::fromUtf8(sak::to_string(result.error()))));
+        Q_EMIT errorOccurred(folderItemsError(page.error()));
     }
+}
+
+auto PstParser::readFolderPage(uint64_t folder_node_id, int offset, int limit)
+    -> std::expected<FolderPage, error_code> {
+    FolderPage page;
+    auto result =
+        m_is_open ? readContentsTable(contentsTableNid(folder_node_id), offset, limit, &page.total)
+                  : std::unexpected(error_code::invalid_operation);
+    if (!result) {
+        return std::unexpected(result.error());
+    }
+    // Enrich items with sender names from individual PCs.
+    // The TC often lacks usable sender data, so we do a
+    // lightweight per-item PC read for sender properties only.
+    enrichItemSenders(*result);
+    // The total is the rows the table really holds. A store's declared PR_CONTENT_COUNT can
+    // run ahead of them (real OST and PST files do), and paging by it offered pages of nothing.
+    page.items = std::move(*result);
+    return page;
+}
+
+QString PstParser::folderItemsError(error_code error) {
+    return QStringLiteral("Failed to load folder items: %1")
+        .arg(QString::fromUtf8(sak::to_string(error)));
 }
 
 void PstParser::loadItemDetail(uint64_t item_node_id) {
@@ -1378,7 +1407,7 @@ std::expected<QByteArray, error_code> PstParser::readAttachmentData(uint64_t mes
         return std::unexpected(error_code::invalid_operation);
     }
 
-    auto msg_it = m_nbt_cache.find(message_node_id);
+    const auto msg_it = m_nbt_cache.find(message_node_id);
     if (msg_it == m_nbt_cache.end()) {
         sak::logWarning("PstParser: attachment NID 0x{:08X} not found in NBT cache ({} entries)",
                         static_cast<uint32_t>(message_node_id),
@@ -1531,7 +1560,7 @@ std::expected<void, error_code> PstParser::verifyHeaderIntegrity(const QByteArra
         if (!msPstWeakCrc(data, kHeaderCrcDataStart, kHeaderCrcFullLen, full)) {
             return std::unexpected(error_code::pst_invalid_header);
         }
-        const uint32_t stored_full = readLE<uint32_t>(data, kHeaderCrcFullOffset);
+        const auto stored_full = readLE<uint32_t>(data, kHeaderCrcFullOffset);
         if (full != stored_full) {
             sak::logError(
                 "PstParser: header dwCRCFull mismatch (computed 0x{:08X}, stored 0x{:08X})",
@@ -1628,7 +1657,7 @@ std::expected<PstParser::BTreePageInfo, error_code> PstParser::parseBTreePage(
         return std::unexpected(error_code::operation_cancelled);
     }
 
-    auto fmt = pageFormatSizes();
+    const auto fmt = pageFormatSizes();
     auto page_data = readBytes(static_cast<qint64>(page_offset), fmt.page_size);
     if (!page_data) {
         return std::unexpected(page_data.error());
@@ -1680,7 +1709,7 @@ std::expected<void, error_code> PstParser::verifyPageTrailer(const QByteArray& p
     if (page_crc != readLE<uint32_t>(page_data, trailer_offset + kPageTrailerCrcOffset)) {
         return std::unexpected(error_code::pst_integrity_check_failed);
     }
-    const uint16_t page_sig = readLE<uint16_t>(page_data, trailer_offset + kPageTrailerSigOffset);
+    const auto page_sig = readLE<uint16_t>(page_data, trailer_offset + kPageTrailerSigOffset);
     const uint64_t page_bid =
         m_is_unicode ? readLE<uint64_t>(page_data, trailer_offset + kPageTrailerBidOffset)
                      : readLE<uint32_t>(page_data, trailer_offset + kPageTrailerBidOffset);
@@ -1738,7 +1767,7 @@ std::expected<void, error_code> PstParser::loadNodeBTreeGuarded(uint64_t page_of
                 break;
             }
 
-            auto node = readNodeLeafEntry(data, off, m_is_unicode);
+            const auto node = readNodeLeafEntry(data, off, m_is_unicode);
             m_nbt_cache.insert(node.node_id, node);
         }
     } else {
@@ -1791,7 +1820,7 @@ std::expected<void, error_code> PstParser::loadBlockBTreeGuarded(uint64_t page_o
                 break;
             }
 
-            auto entry = readBlockLeafEntry(data, off, m_is_unicode);
+            const auto entry = readBlockLeafEntry(data, off, m_is_unicode);
             m_bbt_cache.insert(entry.bid & ~kBidReservedBit,
                                BbtEntry{.file_offset = entry.file_offset, .cb = entry.cb});
         }
@@ -1825,7 +1854,7 @@ std::expected<QByteArray, error_code> PstParser::readBlock(uint64_t bid) {
     // an exact-match lookup turned each of those into "Block not found", hiding the whole folder
     // or message behind it.
     const uint64_t lookup_bid = bid & ~kBidReservedBit;
-    auto it = m_bbt_cache.find(lookup_bid);
+    const auto it = m_bbt_cache.find(lookup_bid);
     if (it == m_bbt_cache.end()) {
         return std::unexpected(error_code::pst_block_not_found);
     }
@@ -1878,8 +1907,8 @@ std::expected<QByteArray, error_code> PstParser::postProcessBlock(QByteArray raw
 
     // Compressible encryption applies only to external (non-internal) blocks.
     if (m_encryption_type == sak::email::kEncryptCompressible && (bid & kBidInternalFlag) == 0) {
-        auto span = std::span<uint8_t>(reinterpret_cast<uint8_t*>(raw.data()),
-                                       static_cast<size_t>(raw.size()));
+        const auto span = std::span<uint8_t>(reinterpret_cast<uint8_t*>(raw.data()),
+                                             static_cast<size_t>(raw.size()));
         decryptBlock(span);
     }
 
@@ -1934,7 +1963,7 @@ std::expected<QByteArray, error_code> PstParser::readDataTreeGuarded(uint64_t bi
     }
 
     const uint8_t block_level = static_cast<uint8_t>(data[1]);
-    const uint16_t entry_count = readLE<uint16_t>(data, kBlockTreeEntryCountOffset);
+    const auto entry_count = readLE<uint16_t>(data, kBlockTreeEntryCountOffset);
 
     // The in-block entry count is independent of the block's byte length (which
     // comes from the BBT), so a small block can claim a large count. Reject any
@@ -1978,7 +2007,7 @@ std::expected<void, error_code> PstParser::readXblockChildren(const QByteArray& 
                                                               QVector<int>* block_offsets,
                                                               DataTreeGuard guard) {
     const int bid_size = m_is_unicode ? kDataTreeBidSizeUnicode : kDataTreeBidSizeAnsi;
-    for (int idx = 0; idx < entry_count; ++idx) {
+    for (int idx = 0; std::cmp_less(idx, entry_count); ++idx) {
         const int offset = kBlockTreeHeaderSize + (idx * bid_size);
         const uint64_t child_bid = m_is_unicode ? readLE<uint64_t>(data, offset)
                                                 : readLE<uint32_t>(data, offset);
@@ -2016,7 +2045,7 @@ std::expected<void, error_code> PstParser::readXxblockChildren(const QByteArray&
                                                                QVector<int>* block_offsets,
                                                                DataTreeGuard guard) {
     const int bid_size = m_is_unicode ? kDataTreeBidSizeUnicode : kDataTreeBidSizeAnsi;
-    for (int idx = 0; idx < entry_count; ++idx) {
+    for (int idx = 0; std::cmp_less(idx, entry_count); ++idx) {
         const int offset = kBlockTreeHeaderSize + (idx * bid_size);
         const uint64_t child_bid = m_is_unicode ? readLE<uint64_t>(data, offset)
                                                 : readLE<uint32_t>(data, offset);
@@ -2130,7 +2159,7 @@ std::expected<QByteArray, error_code> PstParser::decompressBlockIf4k(const QByte
         return std::unexpected(error_code::read_error);
     }
 
-    const uint16_t uncompressed_size = readLE<uint16_t>(*footer_result, kBlock4kUncompSizeOffset);
+    const auto uncompressed_size = readLE<uint16_t>(*footer_result, kBlock4kUncompSizeOffset);
 
     if (uncompressed_size == 0 || uncompressed_size == static_cast<uint16_t>(cb)) {
         return raw;
@@ -2171,10 +2200,12 @@ std::expected<QByteArray, error_code> PstParser::readBthLeafData(
     QSet<uint32_t> visited_hids;
     return readBthLeafDataGuarded(node_hid,
                                   level,
-                                  BthWalk{.heap_data = heap_data,
-                                          .key_size = key_size,
-                                          .block_offsets = block_offsets,
-                                          .visited_hids = visited_hids});
+                                  BthWalk{
+                                      .heap_data = heap_data,
+                                      .key_size = key_size,
+                                      .block_offsets = block_offsets,
+                                      .visited_hids = visited_hids,
+                                  });
 }
 
 std::expected<QByteArray, error_code> PstParser::readBthLeafDataGuarded(uint32_t node_hid,
@@ -2211,7 +2242,7 @@ std::expected<QByteArray, error_code> PstParser::readBthLeafDataGuarded(uint32_t
         if (offset + entry_size > node_data->size()) {
             break;
         }
-        const uint32_t child_hid = readLE<uint32_t>(*node_data, offset + walk.key_size);
+        const auto child_hid = readLE<uint32_t>(*node_data, offset + walk.key_size);
         if (child_hid == 0) {
             continue;
         }
@@ -2249,7 +2280,7 @@ std::expected<PstParser::BthLeafResult, error_code> PstParser::collectBthLeafDat
         return std::unexpected(error_code::pst_property_context_error);
     }
 
-    const uint32_t hid_root = readLE<uint32_t>(ctx.heap_data, kHnRootHidOffset);
+    const auto hid_root = readLE<uint32_t>(ctx.heap_data, kHnRootHidOffset);
     auto bth_header = readHeapOnNode(ctx.heap_data, hid_root, ctx.block_offsets);
     if (!bth_header) {
         return std::unexpected(bth_header.error());
@@ -2264,7 +2295,7 @@ std::expected<PstParser::BthLeafResult, error_code> PstParser::collectBthLeafDat
     const uint8_t key_size = static_cast<uint8_t>((*bth_header)[kBthKeySizeOffset]);
     const uint8_t data_size = static_cast<uint8_t>((*bth_header)[kBthDataSizeOffset]);
     const uint8_t idx_levels = static_cast<uint8_t>((*bth_header)[kBthIndexLevelsOffset]);
-    const uint32_t bth_root_hid = readLE<uint32_t>(*bth_header, kBthRootHidOffset);
+    const auto bth_root_hid = readLE<uint32_t>(*bth_header, kBthRootHidOffset);
     if (bth_root_hid == 0) {
         return BthLeafResult{};
     }
@@ -2276,9 +2307,11 @@ std::expected<PstParser::BthLeafResult, error_code> PstParser::collectBthLeafDat
     if (!leaf_result) {
         return std::unexpected(leaf_result.error());
     }
-    return BthLeafResult{.leaf_data = std::move(*leaf_result),
-                         .key_size = key_size,
-                         .data_size = data_size};
+    return BthLeafResult{
+        .leaf_data = std::move(*leaf_result),
+        .key_size = key_size,
+        .data_size = data_size,
+    };
 }
 
 QVector<sak::MapiProperty> PstParser::parsePropertyRecords(const BthLeafResult& bth,
@@ -2303,8 +2336,8 @@ QVector<sak::MapiProperty> PstParser::parsePropertyRecords(const BthLeafResult& 
 
         if (bth.data_size >= kPropertyRecordMinInlineSize) {
             prop.tag_type = readLE<uint16_t>(bth.leaf_data, rec_off + bth.key_size);
-            uint32_t value_ref = readLE<uint32_t>(bth.leaf_data,
-                                                  rec_off + bth.key_size + kPropertyValueRefOffset);
+            auto value_ref = readLE<uint32_t>(bth.leaf_data,
+                                              rec_off + bth.key_size + kPropertyValueRefOffset);
 
             if (isPcVariableType(prop.tag_type)) {
                 auto resolved =
@@ -2330,7 +2363,7 @@ QVector<sak::MapiProperty> PstParser::parsePropertyRecords(const BthLeafResult& 
 // ============================================================================
 
 std::expected<QVector<sak::MapiProperty>, error_code> PstParser::readPropertyContext(uint64_t nid) {
-    auto node_it = m_nbt_cache.find(nid);
+    const auto node_it = m_nbt_cache.find(nid);
     if (node_it == m_nbt_cache.end()) {
         sak::logWarning("PstParser: NID 0x{:08X} not found in NBT cache ({} entries)",
                         static_cast<uint32_t>(nid),
@@ -2381,7 +2414,7 @@ std::expected<QVector<sak::MapiProperty>, error_code> PstParser::readPropertyCon
 
 std::expected<QVector<QVector<sak::MapiProperty>>, error_code> PstParser::readTableContext(
     uint64_t nid) {
-    auto node_it = m_nbt_cache.find(nid);
+    const auto node_it = m_nbt_cache.find(nid);
     if (node_it == m_nbt_cache.end()) {
         return std::unexpected(error_code::pst_node_not_found);
     }
@@ -2406,7 +2439,7 @@ std::expected<QVector<QVector<sak::MapiProperty>>, error_code> PstParser::readTa
         return std::unexpected(valid.error());
     }
 
-    const uint32_t hid_root = readLE<uint32_t>(ctx.heap_data, kHnRootHidOffset);
+    const auto hid_root = readLE<uint32_t>(ctx.heap_data, kHnRootHidOffset);
     auto tc_raw = readHeapOnNode(ctx.heap_data, hid_root, ctx.block_offsets);
     if (!tc_raw) {
         return std::unexpected(tc_raw.error());
@@ -2465,7 +2498,7 @@ PstParser::TcRowMatrix PstParser::loadTcRowData(const TcInfo& tc,
     } else {
         // Subnode-stored: row matrix spans multiple data blocks with per-
         // block tail padding (MS-PST section 2.3.4.4.1).  Capture block boundaries.
-        auto sub = ctx.subnode_map.find(tc.hnid_rows);
+        const auto sub = ctx.subnode_map.find(tc.hnid_rows);
         if (sub != ctx.subnode_map.end()) {
             auto sub_data = readDataTree(sub->data_bid, &matrix.block_ends);
             if (sub_data) {
@@ -2560,9 +2593,11 @@ QVector<sak::MapiProperty> PstParser::materializeTcRow(const QByteArray& row_dat
                                                        const HeapContext& ctx) {
     QVector<sak::MapiProperty> row_props;
     row_props.reserve(tc.columns.size());
-    const TcRowView row_view{.row_off = row_off,
-                             .row_size = row_size,
-                             .ceb_off = row_off + tc.rgib_tci_1b};
+    const TcRowView row_view{
+        .row_off = row_off,
+        .row_size = row_size,
+        .ceb_off = row_off + tc.rgib_tci_1b,
+    };
     for (const auto& col : tc.columns) {
         row_props.append(buildTcCell(row_data, row_view, col, ctx));
     }
@@ -2584,8 +2619,8 @@ int PstParser::tcRowOffset(const TcRowMatrix& matrix,
                              static_cast<uint32_t>(rows_per_block);
     const uint64_t row_in_block_u = static_cast<uint64_t>(row_index) %
                                     static_cast<uint32_t>(rows_per_block);
-    if (block_u >= static_cast<uint64_t>(block_count) ||
-        block_u >= static_cast<uint64_t>(matrix.block_ends.size())) {
+    if (std::cmp_greater_equal(block_u, block_count) ||
+        std::cmp_greater_equal(block_u, matrix.block_ends.size())) {
         return -1;
     }
     const int block_i = static_cast<int>(block_u);
@@ -2612,7 +2647,7 @@ QVector<uint32_t> PstParser::collectTcLiveRowIndices(const TcInfo& tc, const Hea
     const uint8_t key_size = static_cast<uint8_t>((*bth_header)[kBthKeySizeOffset]);
     const uint8_t data_size = static_cast<uint8_t>((*bth_header)[kBthDataSizeOffset]);
     const uint8_t idx_levels = static_cast<uint8_t>((*bth_header)[kBthIndexLevelsOffset]);
-    const uint32_t root_hid = readLE<uint32_t>(*bth_header, kBthRootHidOffset);
+    const auto root_hid = readLE<uint32_t>(*bth_header, kBthRootHidOffset);
     // TCROWID record layout: dwRowID (key, 4 bytes) + dwRowIndex (data, 4 bytes).
     if (key_size != kInt32PropertyBytes || data_size != kInt32PropertyBytes || root_hid == 0) {
         return live_row_indices;
@@ -2664,7 +2699,7 @@ sak::MapiProperty PstParser::buildTcCell(const QByteArray& row_data,
         row_end <= row_data.size()) {
         prop.raw_value = row_data.mid(cell_off, col.cb_data);
         if (isHnidResolvableType(col.prop_type) && col.cb_data == kPropertyValueRefSize) {
-            const uint32_t hnid = readLE<uint32_t>(row_data, cell_off);
+            const auto hnid = readLE<uint32_t>(row_data, cell_off);
             auto resolved = resolveHnid(hnid, ctx.heap_data, ctx.block_offsets, ctx.subnode_map);
             if (resolved) {
                 prop.raw_value = std::move(*resolved);
@@ -2695,13 +2730,13 @@ std::expected<QByteArray, error_code> PstParser::readHeapOnNode(const QByteArray
     }
     const int block_offset = *block_off;
 
-    const uint16_t ib_hnpm = readLE<uint16_t>(heap_data, block_offset);
+    const auto ib_hnpm = readLE<uint16_t>(heap_data, block_offset);
     const int page_map_offset = block_offset + ib_hnpm;
     if (page_map_offset + kInt32PropertyBytes > heap_data.size()) {
         return std::unexpected(error_code::pst_invalid_heap);
     }
 
-    const uint16_t alloc_count = readLE<uint16_t>(heap_data, page_map_offset);
+    const auto alloc_count = readLE<uint16_t>(heap_data, page_map_offset);
     if (hid_index == 0 || hid_index > alloc_count) {
         return QByteArray{};
     }
@@ -2714,8 +2749,8 @@ std::expected<QByteArray, error_code> PstParser::readHeapOnNode(const QByteArray
         return std::unexpected(error_code::pst_invalid_heap);
     }
 
-    const uint16_t start = readLE<uint16_t>(heap_data, entry_offset);
-    const uint16_t end = readLE<uint16_t>(heap_data, next_offset);
+    const auto start = readLE<uint16_t>(heap_data, entry_offset);
+    const auto end = readLE<uint16_t>(heap_data, next_offset);
 
     const int abs_start = block_offset + start;
     const int abs_end = block_offset + end;
@@ -2803,7 +2838,7 @@ std::expected<QHash<uint64_t, sak::PstNode>, error_code> PstParser::readSubNodeB
     }
 
     const uint8_t level = static_cast<uint8_t>(data[1]);
-    const uint16_t entry_count = readLE<uint16_t>(data, kBlockTreeEntryCountOffset);
+    const auto entry_count = readLE<uint16_t>(data, kBlockTreeEntryCountOffset);
     constexpr int kSubnodeHeaderSize = 8;
 
     if (level == 0) {
@@ -2819,7 +2854,7 @@ QHash<uint64_t, sak::PstNode> PstParser::readSubNodeLeafEntries(const QByteArray
     QHash<uint64_t, sak::PstNode> result;
     const int entry_size = m_is_unicode ? kSubnodeLeafSizeUnicode : kSubnodeLeafSizeAnsi;
 
-    for (int entry_idx = 0; entry_idx < entry_count; ++entry_idx) {
+    for (int entry_idx = 0; std::cmp_less(entry_idx, entry_count); ++entry_idx) {
         const int offset = header_size + (entry_idx * entry_size);
         if (offset + entry_size > data.size()) {
             break;
@@ -2852,7 +2887,7 @@ std::expected<QHash<uint64_t, sak::PstNode>, error_code> PstParser::readSubNodeI
     const int bid_offset = m_is_unicode ? kSubnodeIntermediateBidOffsetUnicode
                                         : kSubnodeIntermediateBidOffsetAnsi;
 
-    for (int entry_idx = 0; entry_idx < entry_count; ++entry_idx) {
+    for (int entry_idx = 0; std::cmp_less(entry_idx, entry_count); ++entry_idx) {
         const int offset = header_size + (entry_idx * entry_size);
         if (offset + entry_size > data.size()) {
             break;
@@ -2877,11 +2912,11 @@ std::expected<QHash<uint64_t, sak::PstNode>, error_code> PstParser::readSubNodeI
 
 QString PstParser::formatPropertyValue(uint16_t prop_type, const QByteArray& raw_value) const {
     if (raw_value.isEmpty()) {
-        return QString();
+        return {};
     }
 
     const auto& formatters = propFormatters();
-    auto fmt_it = formatters.find(prop_type);
+    const auto fmt_it = formatters.find(prop_type);
     if (fmt_it != formatters.end()) {
         return (*fmt_it)(raw_value);
     }
@@ -3003,7 +3038,7 @@ static const QHash<uint16_t, QString>& propertyNameTable() {
 
 QString PstParser::propertyIdToName(uint16_t prop_id) {
     const auto& table = propertyNameTable();
-    auto name_it = table.find(prop_id);
+    const auto name_it = table.find(prop_id);
     if (name_it != table.end()) {
         return name_it.value();
     }
@@ -3048,7 +3083,7 @@ std::expected<sak::PstFolderTree, error_code> PstParser::buildFolderHierarchyGua
 
     const auto& setters = folderSetters();
     for (const auto& prop : *props_result) {
-        auto setter_it = setters.find(prop.tag_id);
+        const auto setter_it = setters.find(prop.tag_id);
         if (setter_it != setters.end()) {
             (*setter_it)(folder, prop);
         }
@@ -3091,7 +3126,7 @@ void PstParser::loadChildFolders(sak::PstFolder& folder,
     sak::logInfo("PstParser: hierarchy table for 0x{:X} has {} rows",
                  root_nid,
                  htable_result->size());
-    auto child_nids = extractChildNids(*htable_result);
+    const auto child_nids = extractChildNids(*htable_result);
     for (const uint64_t child_nid : child_nids) {
         auto child_tree = buildFolderHierarchyGuarded(child_nid, depth + 1, visited_nids);
         // Surface, rather than silently swallow, a child that fails to parse or yields no
@@ -3124,7 +3159,7 @@ sak::PstItemSummary PstParser::summaryFromRow(const QVector<sak::MapiProperty>& 
     bool has_class_column = false;
     for (const auto& col : row) {
         has_class_column = has_class_column || col.tag_id == sak::email::kPropIdMessageClass;
-        auto setter_it = setters.find(col.tag_id);
+        const auto setter_it = setters.find(col.tag_id);
         if (setter_it != setters.end()) {
             (*setter_it)(item, col);
         }
@@ -3258,7 +3293,7 @@ void applyRtfBody(sak::PstItemDetail& detail) {
 }  // namespace
 
 std::expected<sak::PstItemDetail, error_code> PstParser::readMessage(uint64_t message_nid) {
-    auto node_it = m_nbt_cache.find(message_nid);
+    const auto node_it = m_nbt_cache.find(message_nid);
     if (node_it == m_nbt_cache.end()) {
         return std::unexpected(error_code::pst_node_not_found);
     }
@@ -3271,7 +3306,7 @@ void PstParser::applyMessageProperties(sak::PstItemDetail& detail,
     MessageExtraProperties extra;
     sak::pst::AppointmentRawValues appointment;
     for (const auto& prop : props) {
-        auto setter_it = setters.find(prop.tag_id);
+        const auto setter_it = setters.find(prop.tag_id);
         if (setter_it != setters.end()) {
             (*setter_it)(detail, prop);
         } else if (prop.tag_id >= sak::pst::kFirstNamedPropertyId) {
@@ -3435,8 +3470,8 @@ std::pair<QString, QString> PstParser::extractSenderFromLeaf(const BthLeafResult
             break;
         }
 
-        const uint16_t prop_id = readLE<uint16_t>(bth.leaf_data, rec_offset);
-        auto slot_it = slot_map.find(prop_id);
+        const auto prop_id = readLE<uint16_t>(bth.leaf_data, rec_offset);
+        const auto slot_it = slot_map.find(prop_id);
         if (slot_it == slot_map.end()) {
             continue;
         }
@@ -3444,9 +3479,9 @@ std::pair<QString, QString> PstParser::extractSenderFromLeaf(const BthLeafResult
             continue;
         }
 
-        const uint16_t prop_type = readLE<uint16_t>(bth.leaf_data, rec_offset + bth.key_size);
-        uint32_t value_ref = readLE<uint32_t>(bth.leaf_data,
-                                              rec_offset + bth.key_size + kPropertyValueRefOffset);
+        const auto prop_type = readLE<uint16_t>(bth.leaf_data, rec_offset + bth.key_size);
+        auto value_ref = readLE<uint32_t>(bth.leaf_data,
+                                          rec_offset + bth.key_size + kPropertyValueRefOffset);
 
         QByteArray raw_value;
         if (isPcVariableType(prop_type)) {
@@ -3488,9 +3523,9 @@ bool PstParser::loadNodeHeapContext(const sak::PstNode& entry, HeapContext& ctx)
 QString PstParser::readBthRecordValue(const BthLeafResult& bth,
                                       const HeapContext& ctx,
                                       int rec_offset) {
-    const uint16_t prop_type = readLE<uint16_t>(bth.leaf_data, rec_offset + bth.key_size);
-    uint32_t value_ref = readLE<uint32_t>(bth.leaf_data,
-                                          rec_offset + bth.key_size + kPropertyValueRefOffset);
+    const auto prop_type = readLE<uint16_t>(bth.leaf_data, rec_offset + bth.key_size);
+    auto value_ref = readLE<uint32_t>(bth.leaf_data,
+                                      rec_offset + bth.key_size + kPropertyValueRefOffset);
     QByteArray raw_value;
     if (isPcVariableType(prop_type)) {
         auto resolved = resolveHnid(value_ref, ctx.heap_data, ctx.block_offsets, ctx.subnode_map);
@@ -3519,7 +3554,7 @@ void PstParser::scanBthForSubjectAndClass(const BthLeafResult& bth,
         if (rec_offset + record_size > bth.leaf_data.size()) {
             break;
         }
-        const uint16_t prop_id = readLE<uint16_t>(bth.leaf_data, rec_offset);
+        const auto prop_id = readLE<uint16_t>(bth.leaf_data, rec_offset);
         if (need_subject && prop_id == sak::email::kPropIdSubject) {
             item.subject = stripSubjectPrefix(readBthRecordValue(bth, ctx, rec_offset));
             need_subject = false;
@@ -3566,7 +3601,7 @@ void PstParser::enrichSingleItemProps(sak::PstItemSummary& item) {
         return;
     }
 
-    auto node_it = m_nbt_cache.find(item.node_id);
+    const auto node_it = m_nbt_cache.find(item.node_id);
     if (node_it == m_nbt_cache.end()) {
         return;
     }
@@ -3668,10 +3703,10 @@ void PstParser::populateAttachmentFromLeaf(sak::PstAttachmentInfo& att,
             break;
         }
 
-        const uint16_t prop_id = readLE<uint16_t>(bth.leaf_data, rec_offset);
-        const uint16_t prop_type = readLE<uint16_t>(bth.leaf_data, rec_offset + bth.key_size);
-        uint32_t value_ref = readLE<uint32_t>(bth.leaf_data,
-                                              rec_offset + bth.key_size + kPropertyValueRefOffset);
+        const auto prop_id = readLE<uint16_t>(bth.leaf_data, rec_offset);
+        const auto prop_type = readLE<uint16_t>(bth.leaf_data, rec_offset + bth.key_size);
+        auto value_ref = readLE<uint32_t>(bth.leaf_data,
+                                          rec_offset + bth.key_size + kPropertyValueRefOffset);
 
         QByteArray raw_val;
         if (isPcVariableType(prop_type)) {
@@ -3685,7 +3720,7 @@ void PstParser::populateAttachmentFromLeaf(sak::PstAttachmentInfo& att,
             std::memcpy(raw_val.data(), &value_ref, kPropertyValueRefSize);
         }
 
-        auto setter_it = setters.find(prop_id);
+        const auto setter_it = setters.find(prop_id);
         if (setter_it != setters.end()) {
             (*setter_it)(att, formatPropertyValue(prop_type, raw_val));
         } else if (prop_id == sak::email::kPropIdDisplayName) {
@@ -3716,7 +3751,7 @@ void PstParser::readContactPhoto(const sak::PstNode& node, sak::PstItemDetail& d
 
 std::expected<QVector<sak::PstAttachmentInfo>, error_code> PstParser::readAttachments(
     uint64_t message_nid) {
-    auto node_it = m_nbt_cache.find(message_nid);
+    const auto node_it = m_nbt_cache.find(message_nid);
     if (node_it == m_nbt_cache.end()) {
         return std::unexpected(error_code::pst_node_not_found);
     }

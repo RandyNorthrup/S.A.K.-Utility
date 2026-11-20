@@ -1,0 +1,70 @@
+{
+ "url": "https://api.github.com/repos/rescuezilla/rescuezilla/releases/323762499",
+ "html_url": "https://github.com/rescuezilla/rescuezilla/releases/tag/2.6.2",
+ "id": 323762499,
+ "tag_name": "2.6.2",
+ "name": "v2.6.2 (2026-05-16)",
+ "draft": false,
+ "prerelease": false,
+ "created_at": "2026-05-16T04:55:17Z",
+ "published_at": "2026-05-16T20:04:34Z",
+ "assets": [
+  {
+   "name": "MD5SUM",
+   "size": 343,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/MD5SUM",
+   "created_at": "2026-05-16T20:04:45Z"
+  },
+  {
+   "name": "rescuezilla-2.6.2-64bit.noble.iso",
+   "size": 1594339328,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/rescuezilla-2.6.2-64bit.noble.iso",
+   "created_at": "2026-05-16T20:04:44Z"
+  },
+  {
+   "name": "rescuezilla-2.6.2-64bit.oracular.iso",
+   "size": 1486694400,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/rescuezilla-2.6.2-64bit.oracular.iso",
+   "created_at": "2026-05-16T20:04:40Z"
+  },
+  {
+   "name": "rescuezilla-2.6.2-64bit.questing.iso",
+   "size": 1665757184,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/rescuezilla-2.6.2-64bit.questing.iso",
+   "created_at": "2026-05-16T20:04:45Z"
+  },
+  {
+   "name": "rescuezilla-2.6.2-64bit.resolute.iso",
+   "size": 1722134528,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/rescuezilla-2.6.2-64bit.resolute.iso",
+   "created_at": "2026-05-16T20:04:47Z"
+  },
+  {
+   "name": "rescuezilla_2.6.2-1_all.deb",
+   "size": 571846,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/rescuezilla_2.6.2-1_all.deb",
+   "created_at": "2026-05-16T20:04:47Z"
+  },
+  {
+   "name": "SHA1SUM",
+   "size": 383,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/SHA1SUM",
+   "created_at": "2026-05-16T20:04:47Z"
+  },
+  {
+   "name": "SHA256SUM",
+   "size": 503,
+   "content_type": "application/octet-stream",
+   "browser_download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/SHA256SUM",
+   "created_at": "2026-05-16T20:04:43Z"
+  }
+ ],
+ "body": "(release notes trimmed from this fixture)"
+}

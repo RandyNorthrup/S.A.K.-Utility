@@ -34,6 +34,16 @@
 
 #include <windows.h>
 
+namespace {
+
+// How long a test waits for a restore to finish (its restoreComplete signal, then the worker
+// thread). The restores here copy a few small files and end well inside a second; 5 s was the
+// bound until a loaded hosted runner needed 5.4 s (run 46644363729, 2026-12-01). A passing run
+// returns as soon as the restore ends, so the room costs it nothing.
+constexpr int kRestoreFinishWaitMs = 30'000;
+
+}  // namespace
+
 // ---------------------------------------------------------------------------
 // Helper: create a BackupManifest with one user whose backed_up_folders match
 // the files we planted in the temp backup directory.
@@ -265,7 +275,7 @@ void UserProfileRestoreWorkerTests::invalidBackupNoManifest() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.count(), 1);
     QCOMPARE(completeSpy.first().at(0).toBool(), false);  // failure
     // Failed AS a validation failure ("Invalid backup"), not by running and erroring out
@@ -300,7 +310,7 @@ void UserProfileRestoreWorkerTests::emptyMappingsCompleteSuccessfully() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.count(), 1);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);  // success
     // A restore of nothing: the summary must report zero files, not just "true". This is
@@ -342,7 +352,7 @@ void UserProfileRestoreWorkerTests::manifestChecksumMismatchFailsValidation() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.count(), 1);
     QCOMPARE(completeSpy.first().at(0).toBool(), false);  // integrity failure -> refuse
     // A validation refusal reports the fixed "Invalid backup" summary rather than a
@@ -387,7 +397,7 @@ void UserProfileRestoreWorkerTests::payloadChecksumMismatchFailsValidation() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.count(), 1);
     QCOMPARE(completeSpy.first().at(0).toBool(), false);
     QCOMPARE(completeSpy.first().at(1).toString(), QStringLiteral("Invalid backup"));
@@ -440,7 +450,7 @@ void UserProfileRestoreWorkerTests::correctChecksumsPassValidation() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.count(), 1);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);  // valid integrity -> proceeds
     // Existence alone would pass on an empty or truncated file: the payload is copied
@@ -489,7 +499,7 @@ void UserProfileRestoreWorkerTests::sealedManifestMissingUserDigestFailsClosed()
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.count(), 1);
     QCOMPARE(completeSpy.first().at(0).toBool(), false);  // sealed manifest, no payload digest
     QCOMPARE(completeSpy.first().at(1).toString(), QStringLiteral("Invalid backup"));
@@ -572,7 +582,7 @@ void UserProfileRestoreWorkerTests::singleFileRestoreSucceeds() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     // Verify file was actually copied.
@@ -621,7 +631,7 @@ void UserProfileRestoreWorkerTests::restoreNeverWritesThroughAJunction() {
                          false,
                          false,
                          {}});
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
 
     QVERIFY2(!QFileInfo::exists(QDir(outside.path()).filePath(QStringLiteral("hello.txt"))),
              "the restore wrote through the junction");
@@ -679,7 +689,7 @@ void UserProfileRestoreWorkerTests::unselectedMappingSkipped() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     // Destination file should NOT exist.
@@ -724,7 +734,7 @@ void UserProfileRestoreWorkerTests::sourceUserNotInManifest() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     // Fail closed (R3-02): a requested user absent from the manifest is a real
     // failure to restore, so the overall result must be reported as failure --
     // not the previous fail-open "success" that hid an incomplete restore.
@@ -786,7 +796,7 @@ void UserProfileRestoreWorkerTests::multipleFoldersRestored() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     // All three files should be present at the destination.
@@ -849,7 +859,7 @@ void UserProfileRestoreWorkerTests::conflictSkipDuplicate() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     // File should be unchanged (original content, not backup content).
@@ -901,7 +911,7 @@ void UserProfileRestoreWorkerTests::conflictRenameWithSuffix() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     // Original should be untouched.
@@ -979,7 +989,7 @@ void UserProfileRestoreWorkerTests::conflictKeepNewer() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     QFile result(destFile);
@@ -1028,7 +1038,7 @@ void UserProfileRestoreWorkerTests::conflictKeepLarger() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     // Larger backup file should have replaced the tiny dest.
@@ -1079,7 +1089,7 @@ void UserProfileRestoreWorkerTests::replaceDestinationOverwritesWhereMergeFollow
                              false,
                              false,
                              {}});
-        QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
         QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
         QFile result(destFile);
@@ -1125,7 +1135,7 @@ void UserProfileRestoreWorkerTests::replaceDestinationLeavesOtherFilesAlone() {
                          false,
                          false,
                          {}});
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     QFile survivor(other);
@@ -1185,14 +1195,14 @@ void UserProfileRestoreWorkerTests::cancelBeforeRestoreEmitsCancel() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.count(), 1);
 
     // Join before touching logSpy. QSignalSpy connects with Qt::DirectConnection, so the worker
     // thread appends to the spy's list itself, and in Qt 6.5.3 that append is not locked (the
     // mutex only arrives in 6.10.3). Observing restoreComplete is a logical ordering, not a
     // synchronisation edge; wait() is one, and it also pins that a cancelled run terminates.
-    QVERIFY2(worker.wait(5000), "restore worker did not finish after cancel");
+    QVERIFY2(worker.wait(kRestoreFinishWaitMs), "restore worker did not finish after cancel");
 
     // The "EmitsCancel" half of the name: exact text plus non-warning severity proves cancel()
     // announced an informational status line rather than an error.
@@ -1248,8 +1258,8 @@ void UserProfileRestoreWorkerTests::overallProgress_reportsExactMonotonicBytes()
                                  false,
                                  false,
                                  {}}));
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
-    QVERIFY2(worker.wait(5000), "restore progress worker did not finish");
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
+    QVERIFY2(worker.wait(kRestoreFinishWaitMs), "restore progress worker did not finish");
     QVERIFY(completeSpy.first().at(0).toBool());
 
     QVERIFY(progressSpy.count() >= 3);
@@ -1314,7 +1324,7 @@ void UserProfileRestoreWorkerTests::restoreCompleteSignalEmitted() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.count(), 1);
 
     auto args = completeSpy.first();
@@ -1369,7 +1379,7 @@ void UserProfileRestoreWorkerTests::logMessageSignalEmitted() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
 
     // Several log messages should have been emitted:
     // "=== Restore Started ===", "Backup: ...", "Users to restore: 1",
@@ -1485,7 +1495,7 @@ void UserProfileRestoreWorkerTests::overwriteRestoreLeavesNoTempArtifacts() {
                          true,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     // The larger backup replaced the small original.
@@ -1544,7 +1554,7 @@ void UserProfileRestoreWorkerTests::unknownMergeModeFailsClosed() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), false);
 
     // Closed BEFORE anything was touched: the mode is rejected in
@@ -1589,7 +1599,7 @@ void UserProfileRestoreWorkerTests::missingFolderSourceFailsClosed() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), false);
 
     // ...and it failed for THIS reason: the missing source folder is reported as a
@@ -1650,7 +1660,7 @@ void UserProfileRestoreWorkerTests::verifyGoodCopySucceeds() {
                          false,
                          {}});
 
-    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
     QCOMPARE(completeSpy.first().at(0).toBool(), true);
 
     // Verification passing is only meaningful if the bytes are actually there: assert the
@@ -1826,7 +1836,7 @@ void UserProfileRestoreWorkerTests::networkSettingsAreTheirOwnStep() {
                                      {}},
                                     {{}, {nic}, {}, {}}));
         QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 10'000);
-        QVERIFY(worker.wait(5000));
+        QVERIFY(worker.wait(kRestoreFinishWaitMs));
         {
             const QMutexLocker lock(&guard);
             QCOMPARE(launched.size(), 1);

@@ -106,7 +106,7 @@ constexpr int kMaxTotalShares = 100'000;
 }
 
 struct ShareServer {
-    QString displayHost;      // normalized host for UNC paths / messages
+    QString display_host;     // normalized host for UNC paths / messages
     std::wstring serverName;  // empty => enumerate the LOCAL machine (NULL server name)
 };
 
@@ -116,19 +116,21 @@ struct ShareServer {
 // shown as "localhost". A remote host is passed through verbatim.
 [[nodiscard]] ShareServer resolveShareServer(const QString& hostname) {
     if (isLocalShareHost(hostname)) {
-        return {.displayHost = hostname.isEmpty() ? QStringLiteral("localhost") : hostname,
-                .serverName = std::wstring()};
+        return {
+            .display_host = hostname.isEmpty() ? QStringLiteral("localhost") : hostname,
+            .serverName = std::wstring(),
+        };
     }
-    return {.displayHost = hostname, .serverName = hostname.toStdWString()};
+    return {.display_host = hostname, .serverName = hostname.toStdWString()};
 }
 
 // Build the model-facing record for one SHARE_INFO_1 entry (no access probe).
 [[nodiscard]] NetworkShareInfo makeShareInfo(const SHARE_INFO_1& entry,
-                                             const QString& displayHost) {
+                                             const QString& display_host) {
     NetworkShareInfo info;
-    info.hostName = displayHost;
+    info.hostName = display_host;
     info.shareName = QString::fromWCharArray(entry.shi1_netname);
-    info.uncPath = QStringLiteral("\\\\%1\\%2").arg(displayHost, info.shareName);
+    info.uncPath = QStringLiteral("\\\\%1\\%2").arg(display_host, info.shareName);
     info.type = mapShareType(entry.shi1_type);
     info.remark = QString::fromWCharArray(entry.shi1_remark);
     info.requiresAuth = isSpecialShare(info.shareName);
@@ -149,8 +151,8 @@ struct ShareServer {
 // entries fails only with ERROR_FILE_NOT_FOUND / ERROR_NO_MORE_FILES, both of which count as a
 // successful (empty) listing; ERROR_ACCESS_DENIED and every other error fail closed. The probe is
 // bounded -- FindFirstFileW fetches only the first entry, never materializing the whole listing.
-[[nodiscard]] bool shareRootIsEnumerable(const QString& uncPath) {
-    const QString pattern = uncPath + QStringLiteral("\\*");
+[[nodiscard]] bool shareRootIsEnumerable(const QString& unc_path) {
+    const QString pattern = unc_path + QStringLiteral("\\*");
     WIN32_FIND_DATAW findData{};
     const HANDLE handle = FindFirstFileW(reinterpret_cast<LPCWSTR>(pattern.utf16()), &findData);
     if (handle != INVALID_HANDLE_VALUE) {
@@ -170,7 +172,7 @@ void NetworkShareBrowser::cancel() {
 
 void NetworkShareBrowser::emitDiscoveryOutcome(const QVector<NetworkShareInfo>& shares,
                                                bool ok,
-                                               const QString& displayHost) {
+                                               const QString& display_host) {
     if (ok) {
         Q_EMIT discoveryComplete(shares);
         return;
@@ -184,11 +186,11 @@ void NetworkShareBrowser::emitDiscoveryOutcome(const QVector<NetworkShareInfo>& 
         m_cancelled.load() ? QStringLiteral(
                                  "Share discovery on %1 was cancelled; the partial list is not "
                                  "a complete enumeration")
-                                 .arg(displayHost)
+                                 .arg(display_host)
                            : QStringLiteral(
                                  "Share discovery on %1 did not complete; the partial list is not "
                                  "a complete enumeration")
-                                 .arg(displayHost);
+                                 .arg(display_host);
     Q_EMIT discoveryFailed(shares, reason);
 }
 
@@ -203,7 +205,7 @@ void NetworkShareBrowser::discoverShares(const QString& hostname) {
     }
 
     bool ok = false;
-    auto shares = enumerateShares(hostname, /*testAccess=*/true, ok);
+    const auto shares = enumerateShares(hostname, /*test_access=*/true, ok);
 
     for (const auto& share : shares) {
         if (m_cancelled.load()) {
@@ -212,7 +214,7 @@ void NetworkShareBrowser::discoverShares(const QString& hostname) {
         Q_EMIT shareDiscovered(share);
     }
 
-    emitDiscoveryOutcome(shares, ok, resolveShareServer(hostname).displayHost);
+    emitDiscoveryOutcome(shares, ok, resolveShareServer(hostname).display_host);
 }
 
 QVector<NetworkShareInfo> NetworkShareBrowser::listSharesReadOnly(const QString& hostname,
@@ -220,30 +222,30 @@ QVector<NetworkShareInfo> NetworkShareBrowser::listSharesReadOnly(const QString&
     m_cancelled.store(false);
     // testAccess = false: never write a probe file to any share. An empty/loopback hostname is
     // enumerated locally (NULL server name) inside enumerateShares.
-    return enumerateShares(hostname, /*testAccess=*/false, ok);
+    return enumerateShares(hostname, /*test_access=*/false, ok);
 }
 
-void NetworkShareBrowser::testAccess(const QString& uncPath) {
+void NetworkShareBrowser::testAccess(const QString& unc_path) {
     m_cancelled.store(false);
 
-    if (uncPath.isEmpty()) {
+    if (unc_path.isEmpty()) {
         Q_EMIT errorOccurred(QStringLiteral("UNC path cannot be empty"));
         return;
     }
-    if (!isValidUncSharePath(uncPath)) {
+    if (!isValidUncSharePath(unc_path)) {
         // Fail closed: testReadWriteAccess writes and deletes a file at this path, so only a real
         // UNC share path may reach it -- never a local/device path, a bare string, or one carrying
         // control characters -- so a malformed target cannot mutate an unintended object.
-        Q_EMIT errorOccurred(QStringLiteral("Not a valid UNC share path: %1").arg(uncPath));
+        Q_EMIT errorOccurred(QStringLiteral("Not a valid UNC share path: %1").arg(unc_path));
         return;
     }
 
-    auto [canRead, canWrite] = testReadWriteAccess(uncPath);
-    Q_EMIT accessTestComplete(uncPath, canRead, canWrite);
+    auto [can_read, can_write] = testReadWriteAccess(unc_path);
+    Q_EMIT accessTestComplete(unc_path, can_read, can_write);
 }
 
 QVector<NetworkShareInfo> NetworkShareBrowser::enumerateShares(const QString& hostname,
-                                                               bool testAccess,
+                                                               bool test_access,
                                                                bool& ok) {
     ok = false;
     QVector<NetworkShareInfo> shares;
@@ -252,8 +254,8 @@ QVector<NetworkShareInfo> NetworkShareBrowser::enumerateShares(const QString& ho
     // no SMB round-trip. The UNC/display host is normalized to "localhost" for local reads.
     const ShareServer server = resolveShareServer(hostname);
 
-    LPWSTR serverName = server.serverName.empty() ? nullptr
-                                                  : const_cast<LPWSTR>(server.serverName.c_str());
+    LPWSTR server_name = server.serverName.empty() ? nullptr
+                                                   : const_cast<LPWSTR>(server.serverName.c_str());
     DWORD totalEntries = 0;
     DWORD resumeHandle = 0;
     NET_API_STATUS status = NERR_Success;
@@ -261,13 +263,13 @@ QVector<NetworkShareInfo> NetworkShareBrowser::enumerateShares(const QString& ho
     // Loop on ERROR_MORE_DATA using resumeHandle: a single call can return only a
     // partial set, and treating that partial buffer as the complete enumeration would
     // silently drop shares. Keep pulling until a terminal NERR_Success (or cancel).
-    int pageCount = 0;
+    int page_count = 0;
     do {
-        PSHARE_INFO_1 shareInfo = nullptr;
+        PSHARE_INFO_1 share_info = nullptr;
         DWORD entriesRead = 0;
-        status = NetShareEnum(serverName,
+        status = NetShareEnum(server_name,
                               kShareInfoLevel,
-                              reinterpret_cast<LPBYTE*>(&shareInfo),
+                              reinterpret_cast<LPBYTE*>(&share_info),
                               MAX_PREFERRED_LENGTH,
                               &entriesRead,
                               &totalEntries,
@@ -275,23 +277,24 @@ QVector<NetworkShareInfo> NetworkShareBrowser::enumerateShares(const QString& ho
 
         if (status != NERR_Success && status != ERROR_MORE_DATA) {
             Q_EMIT errorOccurred(QStringLiteral("Failed to enumerate shares on %1 (error %2)")
-                                     .arg(server.displayHost)
+                                     .arg(server.display_host)
                                      .arg(status));
             return shares;  // ok stays false: a real enumeration failure, not an empty host
         }
 
-        if (shareInfo != nullptr) {
-            appendSharesFromBuffer(shareInfo, entriesRead, server.displayHost, testAccess, shares);
-            NetApiBufferFree(shareInfo);
+        if (share_info != nullptr) {
+            appendSharesFromBuffer(
+                share_info, entriesRead, server.display_host, test_access, shares);
+            NetApiBufferFree(share_info);
         }
 
-        if (++pageCount >= kMaxEnumPages || shares.size() >= kMaxTotalShares) {
+        if (++page_count >= kMaxEnumPages || shares.size() >= kMaxTotalShares) {
             // Fail closed: a server that never terminates the ERROR_MORE_DATA loop (or an
             // implausibly large share table) must not spin this loop or exhaust memory. Leave
             // ok=false so the partial list is reported as a failed, not complete, enumeration.
             Q_EMIT errorOccurred(
                 QStringLiteral("Share enumeration on %1 exceeded safe limits; stopping")
-                    .arg(server.displayHost));
+                    .arg(server.display_host));
             return shares;
         }
     } while (status == ERROR_MORE_DATA && !m_cancelled.load());
@@ -309,56 +312,56 @@ QVector<NetworkShareInfo> NetworkShareBrowser::enumerateShares(const QString& ho
     return shares;
 }
 
-void NetworkShareBrowser::appendSharesFromBuffer(const void* shareInfoBuffer,
+void NetworkShareBrowser::appendSharesFromBuffer(const void* share_info_buffer,
                                                  unsigned long entriesRead,
-                                                 const QString& displayHost,
-                                                 bool testAccess,
+                                                 const QString& display_host,
+                                                 bool test_access,
                                                  QVector<NetworkShareInfo>& shares) {
-    const auto* entries = static_cast<const SHARE_INFO_1*>(shareInfoBuffer);
+    const auto* entries = static_cast<const SHARE_INFO_1*>(share_info_buffer);
     for (DWORD i = 0; i < entriesRead; ++i) {
         if (m_cancelled.load()) {
             break;
         }
 
-        NetworkShareInfo info = makeShareInfo(entries[i], displayHost);
+        NetworkShareInfo info = makeShareInfo(entries[i], display_host);
 
         // Probe access ONLY when asked: testReadWriteAccess writes a temp file to the share, so
         // read-only callers pass testAccess=false and leave canRead/canWrite unset.
-        if (testAccess && isProbeableDiskShare(info)) {
-            auto [canRead, canWrite] = testReadWriteAccess(info.uncPath);
-            info.canRead = canRead;
-            info.canWrite = canWrite;
+        if (test_access && isProbeableDiskShare(info)) {
+            auto [can_read, can_write] = testReadWriteAccess(info.uncPath);
+            info.canRead = can_read;
+            info.canWrite = can_write;
         }
 
         shares.append(info);
     }
 }
 
-QPair<bool, bool> NetworkShareBrowser::testReadWriteAccess(const QString& uncPath) {
+QPair<bool, bool> NetworkShareBrowser::testReadWriteAccess(const QString& unc_path) {
     // Both callers guarantee it: testAccess() rejects an empty uncPath before calling, and
     // appendSharesFromBuffer() passes makeShareInfo()'s uncPath, always "\\\\host\\share".
-    Q_ASSERT(!uncPath.isEmpty());
+    Q_ASSERT(!unc_path.isEmpty());
 
     // Test read access. Require a SUCCESSFUL directory enumeration, not mere reachability: a share
     // whose root is visible but whose ACL denies "list folder contents" must NOT report canRead;
     // the old exists()-only check discarded the listing and over-stated readability (R5-P9-19).
-    const bool canRead = shareRootIsEnumerable(uncPath);
-    bool canWrite = false;
+    const bool can_read = shareRootIsEnumerable(unc_path);
+    bool can_write = false;
 
     // Test write access by creating a temporary file
-    if (canRead) {
+    if (can_read) {
         // Full UUID (not a truncated 8-char prefix) for collision resistance, and
         // NewOnly so the probe NEVER truncates a pre-existing remote file: a name
         // collision or a planted file makes open() fail (canWrite stays false)
         // instead of clobbering and then deleting someone else's file (B9-06).
-        const QString testFile = uncPath + QStringLiteral("\\._sak_write_test_") +
-                                 QUuid::createUuid().toString(QUuid::Id128) +
-                                 QStringLiteral(".tmp");
+        const QString test_file = unc_path + QStringLiteral("\\._sak_write_test_") +
+                                  QUuid::createUuid().toString(QUuid::Id128) +
+                                  QStringLiteral(".tmp");
 
-        QFile file(testFile);
+        QFile file(test_file);
         if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
             const QByteArray test_data("SAK write test");
-            canWrite = (file.write(test_data) == test_data.size());
+            can_write = (file.write(test_data) == test_data.size());
             file.close();
 
             // Safe: NewOnly guaranteed we created this file, so remove only ever
@@ -367,7 +370,7 @@ QPair<bool, bool> NetworkShareBrowser::testReadWriteAccess(const QString& uncPat
         }
     }
 
-    return {canRead, canWrite};
+    return {can_read, can_write};
 }
 
 }  // namespace sak

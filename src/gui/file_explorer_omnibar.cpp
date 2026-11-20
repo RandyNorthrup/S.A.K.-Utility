@@ -15,6 +15,9 @@
 #include <QKeyEvent>
 #include <QListWidget>
 #include <QMenu>
+#include <QPoint>
+#include <QPushButton>
+#include <QSize>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
@@ -30,12 +33,33 @@ constexpr int kSearchBoxMaxWidth = 260;
 constexpr int kAddressBarHeight = 48;
 constexpr int kAddressBarSidePadding = 4;
 constexpr int kAddressBarSpacing = 4;
-constexpr int kAddressButtonWidth = 36;
-constexpr int kAddressButtonHeight = 32;
+// The address bar, the search box and the buttons beside them are one field height (one top,
+// bottom and centre line): the breadcrumb filled the bar's 48 px and stood twice the search box.
+// The buttons are icon-only on the fields' row, so each is that height square (UI standard; they
+// were Files' 36 x 32), with the chrome style's address-row padding around a kUiIconSmall icon.
+constexpr int kAddressButtonSize = ui::kUiFieldHeight;
 // Files Omnibar.xaml AutoSuggestListMaxHeight-ish cap for the popup.
 constexpr int kSuggestionPopupMaxHeight = 320;
 // Vertical gap in pixels between the address bar's bottom edge and the top of the popup.
 constexpr int kSuggestionPopupGapPx = 2;
+
+/// An address-row icon button: the field-height square, its icon kUiIconSmall, and the chrome
+/// style's address-row icon-only padding (kExplorerFieldRowIconOnlyButtonPaddingPx), so the icon is
+/// drawn whole in the middle.
+void markAddressIconButton(QPushButton* button) {
+    button->setIconSize(QSize(ui::kUiIconSmall, ui::kUiIconSmall));
+    button->setFixedSize(kAddressButtonSize, kAddressButtonSize);
+    button->setProperty(ui::kExplorerIconOnlyButtonProperty, true);
+}
+
+/// Opens @p menu below @p button when it is clicked, rather than as the button's own menu: a menu
+/// button with no text draws a chevron beside its icon, which the square has no room for, and the
+/// "..." already says "more".
+void openMenuOnClick(const QPushButton* button, QMenu* menu) {
+    QObject::connect(button, &QPushButton::clicked, menu, [button, menu] {
+        menu->popup(button->mapToGlobal(QPoint(0, button->height())));
+    });
+}
 
 QPushButton* makeIconButton(QWidget* parent,
                             const char* object_name,
@@ -47,7 +71,7 @@ QPushButton* makeIconButton(QWidget* parent,
     button->setIcon(FileExplorerIconRegistry::iconForKey(QString::fromLatin1(icon_key)));
     button->setAccessibleName(accessible_name);
     button->setToolTip(tool_tip);
-    button->setFixedSize(kAddressButtonWidth, kAddressButtonHeight);
+    markAddressIconButton(button);
     return button;
 }
 
@@ -55,16 +79,26 @@ QPushButton* makeIconButton(QWidget* parent,
 
 FileExplorerOmnibar::FileExplorerOmnibar(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("fileExplorerOmnibar"));
-    // Files address bar: 48px row, 4px side padding, 4px spacing, 36x32
-    // buttons (NavigationToolbar.xaml root Grid + AddressToolbarButtonStyle).
+    // Files address bar: 48px row, 4px side padding, 4px spacing (NavigationToolbar.xaml root
+    // Grid); its buttons are the field-height square (kAddressButtonSize).
     setFixedHeight(kAddressBarHeight);
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(
         kAddressBarSidePadding, ui::kMarginNone, kAddressBarSidePadding, ui::kMarginNone);
     row->setSpacing(kAddressBarSpacing);
 
-    createNavigationButtons(row);
+    // The navigation buttons (sidebar toggle, back, forward, up, refresh) are a dense row of
+    // compact buttons: UI standard s1 puts those kSpacingSmall apart (owner, lane L14b's role
+    // table); they were the address bar's 4 px apart. The address bar's spacing stays around
+    // the address field and the search box.
+    auto* navigation_row = new QHBoxLayout;
+    navigation_row->setContentsMargins(
+        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
+    navigation_row->setSpacing(ui::kSpacingSmall);
+    row->addLayout(navigation_row);
+    createNavigationButtons(navigation_row);
     createAddressAndSearch(row);
+    createSearchCluster(row);
 }
 
 void FileExplorerOmnibar::createNavigationButtons(QHBoxLayout* row) {
@@ -99,7 +133,7 @@ void FileExplorerOmnibar::createNavigationButtons(QHBoxLayout* row) {
         FileExplorerIconRegistry::iconForKey(QStringLiteral("nav-up")), tr("Up"));
     m_overflow_refresh_action = overflow_menu->addAction(
         FileExplorerIconRegistry::iconForKey(QStringLiteral("refresh")), tr("Refresh"));
-    m_nav_overflow_button->setMenu(overflow_menu);
+    openMenuOnClick(m_nav_overflow_button, overflow_menu);
     m_nav_overflow_button->setVisible(false);
     row->addWidget(m_nav_overflow_button);
 
@@ -125,7 +159,7 @@ void FileExplorerOmnibar::createNavigationButtons(QHBoxLayout* row) {
                                       tr("Reload targets and the current folder"));
     row->addWidget(m_refresh_button);
 
-    connect(overflow_menu, &QMenu::aboutToShow, this, [this]() {
+    connect(overflow_menu, &QMenu::aboutToShow, this, [this] {
         m_overflow_forward_action->setEnabled(m_forward_button->isEnabled());
         m_overflow_up_action->setEnabled(m_up_button->isEnabled());
         m_overflow_refresh_action->setEnabled(m_refresh_button->isEnabled());
@@ -149,6 +183,7 @@ void FileExplorerOmnibar::setNarrowMode(const bool narrow) {
 void FileExplorerOmnibar::createAddressAndSearch(QHBoxLayout* row) {
     m_address_stack = new QStackedWidget(this);
     m_address_stack->setObjectName(QStringLiteral("fileExplorerAddressStack"));
+    m_address_stack->setFixedHeight(ui::kUiFieldHeight);
 
     m_breadcrumb = new FileExplorerBreadcrumb(m_address_stack);
     m_address_stack->addWidget(m_breadcrumb);
@@ -173,7 +208,7 @@ void FileExplorerOmnibar::createAddressAndSearch(QHBoxLayout* row) {
     // Breadcrumb follows whatever the path line holds, so the panel keeps a
     // single source of truth for the current location.
     connect(m_path_edit, &QLineEdit::textChanged, m_breadcrumb, &FileExplorerBreadcrumb::setPath);
-    connect(m_breadcrumb, &FileExplorerBreadcrumb::editRequested, this, [this]() {
+    connect(m_breadcrumb, &FileExplorerBreadcrumb::editRequested, this, [this] {
         setAddressEditMode(true);
     });
 
@@ -186,26 +221,37 @@ void FileExplorerOmnibar::createAddressAndSearch(QHBoxLayout* row) {
     m_search_box->setMinimumWidth(kSearchBoxMinWidth);
     m_search_box->setMaximumWidth(kSearchBoxMaxWidth);
     row->addWidget(m_search_box);
+}
+
+void FileExplorerOmnibar::createSearchCluster(QHBoxLayout* row) {
+    // The search, command palette and status-centre buttons are a dense row of compact buttons
+    // like the navigation row: UI standard s1 puts those kSpacingSmall apart (owner, lane L14b);
+    // they were the address bar's 4 px apart, which stays between the search box and them.
+    auto* button_cluster = new QHBoxLayout;
+    button_cluster->setContentsMargins(
+        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
+    button_cluster->setSpacing(ui::kSpacingSmall);
+    row->addLayout(button_cluster);
 
     m_search_button = makeIconButton(this,
                                      "fileExplorerSearchButton",
                                      "search",
                                      tr("Search current File Explorer location"),
                                      tr("Search the current target by name, type, or path"));
-    row->addWidget(m_search_button);
+    button_cluster->addWidget(m_search_button);
 
     m_command_button = makeIconButton(this,
                                       "fileExplorerCommandButton",
                                       "more",
                                       tr("Open File Explorer command palette"),
                                       tr("Search and run File Explorer commands"));
-    row->addWidget(m_command_button);
+    button_cluster->addWidget(m_command_button);
 
     // Files NavigationToolbar ShowStatusCenterButton: rightmost slot of the
     // address row, hosting the progress ring and InfoBadge overlays.
     m_status_center_button = new FileExplorerStatusCenterButton(this);
-    m_status_center_button->setFixedSize(kAddressButtonWidth, kAddressButtonHeight);
-    row->addWidget(m_status_center_button);
+    markAddressIconButton(m_status_center_button);
+    button_cluster->addWidget(m_status_center_button);
 }
 
 FileExplorerStatusCenterButton* FileExplorerOmnibar::statusCenterButton() const {
@@ -296,7 +342,7 @@ void FileExplorerOmnibar::ensureSuggestionPopup() {
     layout->addWidget(m_suggestion_list);
     m_suggestion_frame->hide();
     // A live search fills the list after it shows: the popup follows its rows.
-    const auto refit = [this]() {
+    const auto refit = [this] {
         if (suggestionsVisible()) {
             positionSuggestionPopup();
         }

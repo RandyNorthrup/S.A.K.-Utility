@@ -109,6 +109,7 @@ QString readRepoSource(const QString& relative_path) {
 
 sak::NetworkMetadataRequest validMetadataRequest() {
     return {.url = QUrl(QStringLiteral("https://metadata.example.test/value.json")),
+            .raw_headers = QList<QPair<QByteArray, QByteArray>>(),
             .timeout_ms = kTestMetadataTimeoutMs,
             .max_response_bytes = kTestMetadataResponseCap};
 }
@@ -496,17 +497,21 @@ void TestUupDumpApi::aCancelDuringTheWaitAsksNothingMore() {
 }
 
 void TestUupDumpApi::metadataFetch_isCentralizedAndBounded() {
+    // v0.9.4: the download library's every fetch goes through image_fetcher's one bounded
+    // runNetworkTransfer call (the LinuxDistroCatalog it replaced is gone); the image downloader
+    // itself fetches nothing directly.
     const QString iso = readRepoSource(QStringLiteral("src/core/linux_iso_downloader.cpp"));
-    const QString catalog = readRepoSource(QStringLiteral("src/core/linux_distro_catalog.cpp"));
+    const QString library = readRepoSource(QStringLiteral("src/core/image_fetcher.cpp"));
     const QString uup = readRepoSource(QStringLiteral("src/core/uup_dump_api.cpp"));
     const QString runner = readRepoSource(QStringLiteral("src/core/network_transfer_runner.cpp"));
-    QVERIFY2(!iso.isEmpty() && !catalog.isEmpty() && !uup.isEmpty() && !runner.isEmpty(),
+    QVERIFY2(!iso.isEmpty() && !library.isEmpty() && !uup.isEmpty() && !runner.isEmpty(),
              "metadata fetch sources could not be read");
-    QCOMPARE(iso.count(QStringLiteral("startNetworkMetadataGet(")), 2);
-    QCOMPARE(catalog.count(QStringLiteral("startNetworkMetadataGet(")), 1);
+    QCOMPARE(iso.count(QStringLiteral("startNetworkMetadataGet(")), 0);
+    QVERIFY(!iso.contains(QStringLiteral("runNetworkTransfer(")));
+    QCOMPARE(library.count(QStringLiteral("sak::runNetworkTransfer(")), 1);
     QCOMPARE(uup.count(QStringLiteral("startNetworkMetadataGet(")), 1);
     QVERIFY(!iso.contains(QStringLiteral("nam->get(")));
-    QVERIFY(!catalog.contains(QStringLiteral("m_networkManager->get(")));
+    QVERIFY(!library.contains(QStringLiteral("->get(")));
     QVERIFY(!uup.contains(QStringLiteral("m_networkManager->get(")));
     QVERIFY(runner.contains(QStringLiteral("deadline->start(request.timeout_ms)")));
     QVERIFY(runner.contains(QStringLiteral("kMetadataOversizeProperty")));

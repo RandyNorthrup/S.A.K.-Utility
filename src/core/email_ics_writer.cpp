@@ -105,13 +105,15 @@ QString offsetText(int minutes) {
 
 /// RRULE for one daylight change: the Nth weekday of a month, every year.
 QString changeRule(const PstTimeZoneRule& rule) {
-    static const QStringList kDays = {QStringLiteral("SU"),
-                                      QStringLiteral("MO"),
-                                      QStringLiteral("TU"),
-                                      QStringLiteral("WE"),
-                                      QStringLiteral("TH"),
-                                      QStringLiteral("FR"),
-                                      QStringLiteral("SA")};
+    static const QStringList kDays = {
+        QStringLiteral("SU"),
+        QStringLiteral("MO"),
+        QStringLiteral("TU"),
+        QStringLiteral("WE"),
+        QStringLiteral("TH"),
+        QStringLiteral("FR"),
+        QStringLiteral("SA"),
+    };
     const int week = rule.week >= 5 ? -1 : rule.week;
     return QStringLiteral("FREQ=YEARLY;BYMONTH=%1;BYDAY=%2%3")
         .arg(rule.month)

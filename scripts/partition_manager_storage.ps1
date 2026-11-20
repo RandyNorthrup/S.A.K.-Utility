@@ -112,3 +112,22 @@ function Assert-SakE2fsckPassed {
         $Run
     }
 }
+
+# The one way a script records a hardware or machine identifier in a report: its SHA-256 (2026-11-17,
+# a pinned drive's UniqueId was published raw in certification evidence). A drive's serial or Windows
+# UniqueId, or a BIOS serial, identifies the owner's hardware as surely as a name does; the hash still
+# proves the same device across steps. scripts/check_no_raw_hardware_identifiers.ps1 fails a script
+# that writes one raw.
+function ConvertTo-HardwareIdHash {
+    <#
+    .SYNOPSIS
+        Lowercase hex SHA-256 of an identifier, trimmed as Windows pads it. Nothing hashes to nothing.
+    #>
+    param([AllowEmptyString()] [AllowNull()] [string]$Value)
+    $text = "$Value".Trim()
+    if ($text.Length -eq 0) { return '' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))) -replace '-', '').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+}

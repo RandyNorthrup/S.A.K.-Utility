@@ -46,7 +46,7 @@ bool WorkerBase::release(std::unique_ptr<WorkerBase> worker, int stop_wait_ms) n
     WorkerBase* const raw = worker.get();
     return sak::ThreadCustody::release(
         std::move(worker),
-        [raw]() {
+        [raw] {
             if (raw != nullptr) {
                 raw->requestStop();
             }

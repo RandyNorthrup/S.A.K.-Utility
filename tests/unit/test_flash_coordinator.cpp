@@ -3,6 +3,7 @@
 
 #include "sak/flash_coordinator.h"
 #include "sak/flash_worker.h"
+#include "sak/image_flash_rules.h"
 
 #include "../support/compress_fixture.h"
 
@@ -50,6 +51,7 @@ private Q_SLOTS:
     void testUnsupportedImageReasonAcceptsRawImages();
     void testUnsupportedImageReasonRefusesZipByContent();
     void testStartFlashRefusesAnAppleDiskImage();
+    void testStartFlashRefusesAVentoyOnlyImage();
     void testStartFlashRejectsDuplicateTargets();
     void testStartFlashRejectsTooManyTargets();
     void testFirstDuplicateTargetSeam();
@@ -116,7 +118,7 @@ void TestFlashCoordinator::testCompressedImageIsMeasuredBeforeAnyDiskIsTouched()
     QTRY_VERIFY_WITH_TIMEOUT(errors.count() >= 1, 60'000);
     QVERIFY2(errors.at(0).at(0).toString().contains(QStringLiteral("unmount")),
              qPrintable(errors.at(0).at(0).toString()));
-    QCOMPARE(m_coord->m_measuredImageBytes, qint64(payload.size()));
+    QCOMPARE(m_coord->m_measured_image_bytes, qint64(payload.size()));
     QCOMPARE(m_coord->progress().totalBytes, qint64(payload.size()));
     QCOMPARE(m_coord->state(), sak::FlashState::Failed);
     // Decompressing came first: nothing went toward a disk until the size was known.
@@ -148,7 +150,7 @@ void TestFlashCoordinator::testCorruptCompressedImageStopsBeforeAnyDiskIsTouched
     QVERIFY2(message.startsWith(QStringLiteral("Refusing to flash")), qPrintable(message));
     QVERIFY2(!message.contains(QStringLiteral("unmount")), qPrintable(message));
     QCOMPARE(m_coord->state(), sak::FlashState::Failed);
-    QCOMPARE(m_coord->m_measuredImageBytes, qint64(0));
+    QCOMPARE(m_coord->m_measured_image_bytes, qint64(0));
     // The failed run let go of the image and of the claim, so a new run can start.
     QVERIFY(!m_coord->m_imageSource);
     QVERIFY(m_coord->beginFlashClaim());
@@ -460,6 +462,47 @@ void TestFlashCoordinator::testStartFlashRefusesAnAppleDiskImage() {
     QCOMPARE(spy.count(), 1);
     QVERIFY(spy.first().first().toString().contains(QStringLiteral(".dmg")));
     QCOMPARE(m_coord->state(), sak::FlashState::Failed);
+}
+
+/// An ISO 9660 image whose primary volume descriptor carries @p label.
+static QByteArray isoWithVolumeLabel(const QByteArray& label) {
+    constexpr int kSector = 2048;
+    constexpr int kPvdSector = 16;
+    constexpr int kLabelOffset = 40;
+    constexpr int kLabelLength = 32;
+    QByteArray iso(kSector * (kPvdSector + 2), '\0');
+    QByteArray pvd(kSector, '\0');
+    pvd[0] = 1;
+    pvd.replace(1, 5, "CD001");
+    pvd[6] = 1;
+    pvd.replace(kLabelOffset, kLabelLength, label.leftJustified(kLabelLength, ' '));
+    iso.replace(kSector * kPvdSector, kSector, pvd);
+    iso[kSector * (kPvdSector + 1)] = static_cast<char>(0xFF);  // the set terminator
+    iso.replace(kSector * (kPvdSector + 1) + 1, 5, "CD001");
+    return iso;
+}
+
+// Hiren's BootCD PE starts only from a Ventoy drive (owner's ruling, v0.9.4). Written raw it does
+// not boot, so the raw writer refuses it by its volume label, whatever the file is called, and
+// says to use the Ventoy option. Another ISO is not refused by that rule.
+void TestFlashCoordinator::testStartFlashRefusesAVentoyOnlyImage() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString hirens =
+        writeFile(dir, QStringLiteral("renamed.img"), isoWithVolumeLabel("HBCD_PE_x64"));
+    QSignalSpy spy(m_coord.get(), &FlashCoordinator::flashError);
+    QVERIFY(!m_coord->startFlash(hirens, QStringList{QStringLiteral("\\\\.\\PhysicalDrive99")}));
+    QCOMPARE(spy.count(), 1);
+    const QString said = spy.first().first().toString();
+    QVERIFY2(said.contains(QStringLiteral("Hiren's BootCD PE")) &&
+                 said.contains(QStringLiteral("Add to a Ventoy drive")),
+             qPrintable(said));
+    QCOMPARE(m_coord->state(), sak::FlashState::Failed);
+
+    const QString other =
+        writeFile(dir, QStringLiteral("other.iso"), isoWithVolumeLabel("Ubuntu 26.04.1 amd64"));
+    QVERIFY(sak::image_catalog::rawWriteRefusal(other).isEmpty());
+    QVERIFY(!sak::image_catalog::rawWriteRefusal(hirens).isEmpty());
 }
 
 // A 0-byte image must be refused BEFORE any drive work: it would write nothing yet

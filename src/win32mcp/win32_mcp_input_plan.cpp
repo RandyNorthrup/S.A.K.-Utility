@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -38,13 +39,13 @@ bool pointInVirtualScreen(int px, int py, const ScreenBox& screen) {
 AbsPoint toAbsCoord(int px, int py, const ScreenBox& screen) {
     AbsPoint p;
     p.nx =
-        static_cast<long>(std::llround((px - screen.x) * kAbsCoordMax / std::max(1, screen.w - 1)));
+        static_cast<LONG>(std::llround((px - screen.x) * kAbsCoordMax / std::max(1, screen.w - 1)));
     p.ny =
-        static_cast<long>(std::llround((py - screen.y) * kAbsCoordMax / std::max(1, screen.h - 1)));
+        static_cast<LONG>(std::llround((py - screen.y) * kAbsCoordMax / std::max(1, screen.h - 1)));
     return p;
 }
 
-bool mouseButtonFlags(const QString& button, unsigned long& down, unsigned long& up) {
+bool mouseButtonFlags(const QString& button, DWORD& down, DWORD& up) {
     const QString value = button.trimmed().toLower();
     if (value.isEmpty() || value == QLatin1String("left")) {
         down = MOUSEEVENTF_LEFTDOWN;
@@ -77,19 +78,31 @@ QVector<KeyStroke> planTypeText(const QString& text) {
                 continue;
             }
             strokes.append(KeyStroke{
-                .code = static_cast<unsigned short>(VK_RETURN), .is_vk = true, .key_up = false});
+                .code = static_cast<std::uint16_t>(VK_RETURN),
+                .is_vk = true,
+                .key_up = false,
+            });
             strokes.append(KeyStroke{
-                .code = static_cast<unsigned short>(VK_RETURN), .is_vk = true, .key_up = true});
+                .code = static_cast<std::uint16_t>(VK_RETURN),
+                .is_vk = true,
+                .key_up = true,
+            });
             continue;
         }
         if (ch == QLatin1Char('\n')) {
             strokes.append(KeyStroke{
-                .code = static_cast<unsigned short>(VK_RETURN), .is_vk = true, .key_up = false});
+                .code = static_cast<std::uint16_t>(VK_RETURN),
+                .is_vk = true,
+                .key_up = false,
+            });
             strokes.append(KeyStroke{
-                .code = static_cast<unsigned short>(VK_RETURN), .is_vk = true, .key_up = true});
+                .code = static_cast<std::uint16_t>(VK_RETURN),
+                .is_vk = true,
+                .key_up = true,
+            });
             continue;
         }
-        const unsigned short unit = ch.unicode();
+        const std::uint16_t unit = ch.unicode();
         strokes.append(KeyStroke{.code = unit, .is_vk = false, .key_up = false});
         strokes.append(KeyStroke{.code = unit, .is_vk = false, .key_up = true});
     }

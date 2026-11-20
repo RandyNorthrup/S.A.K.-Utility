@@ -91,9 +91,9 @@ public:
     /// @return true ONLY when both are non-empty AND compare equal case-insensitively.
     /// @note Fail-closed: an empty expected or actual path matches NOTHING. Pure +
     ///       static (inline) for unit testing without a live process.
-    [[nodiscard]] static bool imagePathsMatch(const QString& expectedImagePath,
-                                              const QString& actualImagePath) {
-        return sameImagePath(expectedImagePath, actualImagePath);
+    [[nodiscard]] static bool imagePathsMatch(const QString& expected_image_path,
+                                              const QString& actual_image_path) {
+        return sameImagePath(expected_image_path, actual_image_path);
     }
 
     /// @brief Shut down the helper process gracefully
@@ -114,6 +114,15 @@ public:
     ///         about to time out could exit with the request unread, so it is shut down and
     ///         replaced instead of being handed a (possibly destructive) task. Pure; testable.
     [[nodiscard]] static bool helperReusable(bool helper_alive, qint64 idle_ms);
+
+    /// @brief Restart a connected helper's idle clock without ever starting a helper.
+    /// @return true when the no-op kHelperKeepAliveTaskId task went to a helper that is connected
+    ///         and reusable (helperReusable) and came back done. With no such helper, or while
+    ///         another task is in flight, it returns false and does nothing: it never launches a
+    ///         helper, so it never shows a UAC prompt. An unattended AI session calls it inside the
+    ///         idle window to keep the helper it started for the session (owner bug U1);
+    ///         kHelperTimeoutMs and every other caller are unchanged.
+    [[nodiscard]] bool refreshConnectedHelper();
 
 Q_SIGNALS:
     /// @brief Progress update from the elevated helper
@@ -136,8 +145,7 @@ private:
     [[nodiscard]] auto verifyPipeServer(HANDLE handle) -> std::expected<void, sak::error_code>;
 
     /// @brief Verify the pipe server's image path is the helper executable
-    [[nodiscard]] auto verifyServerImage(unsigned long server_pid)
-        -> std::expected<void, sak::error_code>;
+    [[nodiscard]] auto verifyServerImage(ULONG server_pid) -> std::expected<void, sak::error_code>;
 
     /// @brief Ensure the helper is running, connected, and ready
     [[nodiscard]] auto ensureConnected() -> std::expected<void, sak::error_code>;

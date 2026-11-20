@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11 (coordinator ruling 2026-11-17): the test hardware guard's one exception, DISM on image files for test_uup_iso_build_live, is off unless SAK_RUN_LIVE_UUP_BUILD=1, and even then never passes /Online, /Apply-Image, a device or a volume. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/hardware_guard_live_uup_exception.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_hardware_guard",
+  "ctest_regex": "^test_hardware_guard$",
+  "mutants": [
+    {
+      "id": "exception on without the opt-in",
+      "file": "tests/support/test_hardware_guard.cpp",
+      "find": "const bool opted_in = length == 1 && value[0] == L'1';",
+      "replace": "const bool opted_in = length == 1 || value[0] != L'1';",
+      "expect": "killed",
+      "why": "Every test binary could turn the exception on: theDismExceptionIsOffWithoutTheLiveUupOptIn fails, in process and in its child."
+    },
+    {
+      "id": "the running Windows counted as image files",
+      "file": "tests/support/test_hardware_guard.cpp",
+      "find": "for (const std::wstring_view text : kNeverImageFileDism) {",
+      "replace": "for (const std::wstring_view text : kBlockedDeviceText) {",
+      "expect": "killed",
+      "why": "/Online and /Apply-Image would pass: theDismExceptionCoversImageFilesOnly and the online and apply rows fail."
+    }
+  ]
+}

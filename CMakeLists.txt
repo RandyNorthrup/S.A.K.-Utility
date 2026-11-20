@@ -13,12 +13,20 @@ else()
     endif()
 endif()
 
+# vcpkg's manifest install runs inside project(), with a compiler of vcpkg's own choosing: give it
+# the Visual Studio this build compiles with first, and check afterwards that it used it
+# (cmake/SakVcpkgVisualStudio.cmake).
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SakVcpkgVisualStudio.cmake")
+sak_pin_vcpkg_visual_studio()
+
 # Project definition
 project(SAK_Utility
     VERSION 0.9.4
     DESCRIPTION "Swiss Army Knife Utility - PC technician's toolkit for Windows migration and maintenance"
     LANGUAGES C CXX
 )# C++23 Standard - Strict compliance required
+
+sak_check_vcpkg_visual_studio()
 
 if(NOT WIN32)
     message(FATAL_ERROR
@@ -62,7 +70,7 @@ if(MSVC)
 
     # Warning Level 4, Warnings as Errors, Strict Conformance
     add_compile_options(
-        "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,sak_lzfse>>:/W4>" # Strict except vendored /w target
+        "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,sak_lzfse;sak_monocypher>>:/W4>" # Strict except vendored /w targets
         /WX                 # Treat warnings as errors
         /permissive-        # Strict C++ conformance
         /Zc:__cplusplus     # Enable correct __cplusplus macro
@@ -129,7 +137,7 @@ option(ENABLE_ASAN "Enable Address Sanitizer (Debug builds)" ON)
 # ============================================================================
 # BRANCH COVERAGE (R5-G14-16b)
 # ============================================================================
-# OpenCppCoverage (scripts/run_coverage.ps1) measures LINE coverage only, which
+# OpenCppCoverage (the retired scripts/run_coverage.ps1) measured LINE coverage only, which
 # cannot see an untaken arm that shares a line with a taken one. That blind spot
 # is not theoretical: include/sak/mbox_transfer_decoder.h measures 100% LINE
 # covered while four of its branches were never executed by the suite -- the
@@ -228,7 +236,7 @@ endif()
 # was built with, and WindowsProcessJob refuses a runtime qVersion() that differs from
 # QT_VERSION_STR, so the warning says nothing this build does not already enforce.
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 6.12 REQUIRED COMPONENTS
+find_package(Qt6 6.11 REQUIRED COMPONENTS
     Core
     CorePrivate
     Widgets
@@ -372,28 +380,33 @@ set(SAK_FOUNDATION_SOURCES
     src/core/log_file_sink.cpp
     src/core/app_paths.cpp
     src/core/no_follow_fs.cpp
+    src/core/run_virtual_disks.cpp
     src/core/program_integrity.cpp
     src/core/path_utils.cpp
     src/core/file_hash.cpp
     src/core/media_read_back.cpp
     src/core/process_runner.cpp
+    src/core/desktop_shell.cpp
     src/core/contained_process_quarantine.cpp
     src/core/elevation_manager.cpp
     src/core/bundled_tools_manager.cpp
     src/core/user_profile_types.cpp
     src/threading/worker_base.cpp
     src/threading/thread_custody.cpp
+    src/threading/hosted_job_thread.cpp
     src/threading/dedicated_threads.cpp
     include/sak/logger.h
     include/sak/log_file_sink.h
     include/sak/app_paths.h
     include/sak/no_follow_fs.h
+    include/sak/own_file_entry.h
     include/sak/program_integrity.h
     include/sak/path_utils.h
     include/sak/secure_memory.h
     include/sak/file_hash.h
     include/sak/media_read_back.h
     include/sak/process_runner.h
+    include/sak/desktop_shell.h
     include/sak/process_runner_containment.h
     include/sak/windows_process_job.h
     include/sak/contained_process_quarantine.h
@@ -402,6 +415,7 @@ set(SAK_FOUNDATION_SOURCES
     include/sak/user_profile_types.h
     include/sak/worker_base.h
     include/sak/thread_custody.h
+    include/sak/hosted_job_thread.h
     include/sak/dedicated_threads.h
 )
 
@@ -415,6 +429,7 @@ set(SAK_PARTITION_FS_SOURCES
     src/core/apfs_keybag.cpp
     src/core/bounded_inflate.cpp
     src/core/partition_apfs_file_system_reader.cpp
+    src/core/partition_apfs_import.cpp
     src/core/partition_apfs_writer.cpp
     src/core/partition_ext_file_system_reader.cpp
     src/core/partition_hfs_file_system_reader.cpp
@@ -430,6 +445,7 @@ set(SAK_PARTITION_FS_SOURCES
     include/sak/apfs_keybag.h
     include/sak/bounded_inflate.h
     include/sak/partition_apfs_file_system_reader.h
+    include/sak/partition_apfs_import.h
     include/sak/partition_apfs_writer.h
     include/sak/partition_ext_file_system_reader.h
     include/sak/partition_hfs_file_system_reader.h
@@ -455,6 +471,7 @@ sak_embed_text_files("${SAK_PARTITION_SCRIPTS_CPP}" sak::embedded_partition_scri
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/partition_scripts/target_boot_files.ps1" kTargetBootFilesPs1
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/partition_scripts/attached_boot_repair.ps1" kAttachedBootRepairPs1
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/partition_scripts/dynamic_disks.ps1" kDynamicDisksPs1
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/partition_scripts/nvme_sanitize.ps1" kNvmeSanitizePs1
 )
 
 set(SAK_CORE_SOURCES
@@ -474,6 +491,7 @@ set(SAK_CORE_SOURCES
     src/core/app_installation_busy.cpp
     src/core/smart_file_filter.cpp
     src/core/windows_user_scanner.cpp
+    src/core/profile_folder_listing.cpp
     src/core/permission_manager.cpp
     src/core/user_profile_backup_worker.cpp
     src/core/user_profile_restore_worker.cpp
@@ -486,8 +504,23 @@ set(SAK_CORE_SOURCES
     src/core/uup_dump_api.cpp
     src/core/uup_iso_builder.cpp
     src/core/windows_iso_downloader.cpp
-    src/core/linux_distro_catalog.cpp
     src/core/linux_iso_downloader.cpp
+    src/core/checksum_file.cpp
+    src/core/image_catalog.cpp
+    src/core/image_discovery.cpp
+    src/core/image_download_pipeline.cpp
+    src/core/image_flash_rules.cpp
+    src/core/target_disk_guard.cpp
+    src/core/ventoy_drive_writer.cpp
+    src/core/windows_image_servicer.cpp
+    src/core/image_download_transfer.cpp
+    src/core/image_fetcher.cpp
+    src/core/image_release_resolver.cpp
+    src/core/openpgp_keys.cpp
+    src/core/openpgp_packets.cpp
+    src/core/openpgp_verify.cpp
+    src/core/rsa_signature.cpp
+    src/core/zip_member_extractor.cpp
     src/core/windows_usb_creator.cpp
     src/core/windows_usb_creator_extract.cpp
     src/core/drive_unmounter.cpp
@@ -574,8 +607,19 @@ set(SAK_CORE_SOURCES
     include/sak/uup_dump_api.h
     include/sak/uup_iso_builder.h
     include/sak/windows_iso_downloader.h
-    include/sak/linux_distro_catalog.h
     include/sak/linux_iso_downloader.h
+    include/sak/checksum_file.h
+    include/sak/image_catalog.h
+    include/sak/image_download_pipeline.h
+    include/sak/image_flash_rules.h
+    include/sak/target_disk_guard.h
+    include/sak/ventoy_drive_writer.h
+    include/sak/windows_image_servicer.h
+    include/sak/image_release_resolver.h
+    include/sak/openpgp.h
+    include/sak/openpgp_packets.h
+    include/sak/rsa_signature.h
+    include/sak/zip_member_extractor.h
     include/sak/windows_usb_creator.h
     include/sak/drive_unmounter.h
     include/sak/chocolatey_manager.h
@@ -586,6 +630,7 @@ set(SAK_CORE_SOURCES
     include/sak/user_profile_progress.h
     include/sak/smart_file_filter.h
     include/sak/windows_user_scanner.h
+    include/sak/profile_folder_listing.h
     include/sak/permission_manager.h
     include/sak/user_profile_backup_worker.h
     include/sak/user_profile_restore_worker.h
@@ -628,16 +673,31 @@ set(SAK_CORE_SOURCES
     include/sak/partition_manager_controller.h
     include/sak/partition_report_generator.h
     src/core/advanced_search_worker.cpp
+    src/core/drive_root_type.cpp
+    src/core/image_magic.cpp
     src/core/advanced_search_controller.cpp
     src/core/regex_pattern_library.cpp
     include/sak/advanced_search_types.h
     include/sak/advanced_search_worker.h
+    include/sak/drive_root_type.h
+    include/sak/image_magic.h
     include/sak/advanced_search_controller.h
     include/sak/regex_pattern_library.h
     # Advanced Uninstall core
     src/core/program_enumerator.cpp
     src/core/uninstall_worker.cpp
     src/core/leftover_scanner.cpp
+    src/core/leftover_shared_item_guard.cpp
+    src/core/system_records.cpp
+    src/core/install_record_parsers.cpp
+    src/core/install_footprint.cpp
+    src/core/uninstall_change_journal.cpp
+    src/core/windows_integration_scan.cpp
+    src/core/user_accounts.cpp
+    src/core/hive_lease.cpp
+    src/core/offline_windows.cpp
+    src/core/chocolatey_layout.cpp
+    src/core/chocolatey_uninstall_worker.cpp
     src/core/cleanup_worker.cpp
     src/core/recycle_bin.cpp
     include/sak/recycle_bin.h
@@ -648,6 +708,17 @@ set(SAK_CORE_SOURCES
     include/sak/program_enumerator.h
     include/sak/uninstall_worker.h
     include/sak/leftover_scanner.h
+    include/sak/leftover_shared_item_guard.h
+    include/sak/system_records.h
+    include/sak/install_record_parsers.h
+    include/sak/install_footprint.h
+    include/sak/uninstall_change_journal.h
+    include/sak/windows_integration_scan.h
+    include/sak/user_accounts.h
+    include/sak/hive_lease.h
+    include/sak/offline_windows.h
+    include/sak/chocolatey_layout.h
+    include/sak/chocolatey_uninstall_worker.h
     include/sak/cleanup_worker.h
     include/sak/restore_point_manager.h
     include/sak/registry_snapshot_engine.h
@@ -766,6 +837,10 @@ set(SAK_CORE_SOURCES
     include/sak/running_operations.h
     src/core/network_transfer_runner.cpp
     include/sak/network_transfer_runner.h
+    # The one public-address rule for a fetch of an address someone else chose (web_fetch,
+    # download_file).
+    src/core/public_address.cpp
+    include/sak/public_address.h
 )
 
 # Threading infrastructure (part of sak_core)
@@ -790,10 +865,48 @@ set(SAK_GUI_SOURCES
     include/sak/accessibility_audit.h
     src/gui/view_empty_state.cpp
     include/sak/view_empty_state.h
+    src/gui/checkable_header_view.cpp
+    include/sak/checkable_header_view.h
     src/gui/file_explorer_properties_dialog.cpp
     include/sak/file_explorer_properties_dialog.h
     src/gui/ai_transcript_view.cpp
     include/sak/ai_transcript_view.h
+    # The chat view (docs/AI_HARNESS_PORT_PLAN.md, UI1): the chat UI bundle in a web host view.
+    src/gui/ai_chat/ai_webview_protocol.cpp
+    src/gui/ai_chat/ai_chat_attachment_messages.cpp
+    include/sak/ai_chat/ai_webview_protocol.h
+    src/gui/ai_chat/ai_chat_bridge.cpp
+    include/sak/ai_chat/ai_chat_bridge.h
+    src/gui/ai_chat/ai_chat_theme.cpp
+    include/sak/ai_chat/ai_chat_theme.h
+    include/sak/ai_chat/ai_agent_session.h
+    src/gui/ai_chat/ai_chat_controller.cpp
+    include/sak/ai_chat/ai_chat_controller.h
+    src/gui/ai_chat/ai_chat_web_view.cpp
+    include/sak/ai_chat/ai_chat_web_view.h
+    src/gui/ai_chat/ai_native_confirm_dialog.cpp
+    include/sak/ai_chat/ai_native_confirm_dialog.h
+    src/gui/ai_chat/ai_vault_unlock_dialog.cpp
+    include/sak/ai_chat/ai_vault_unlock_dialog.h
+    src/gui/ai_chat/ai_chat_gpu_setting.cpp
+    include/sak/ai_chat/ai_chat_gpu_setting.h
+    src/gui/ai_chat/ai_chat_settings_dialog.cpp
+    include/sak/ai_chat/ai_chat_settings_dialog.h
+    src/gui/ai_chat/ai_chat_report_bar.cpp
+    include/sak/ai_chat/ai_chat_report_bar.h
+    src/gui/ai_chat/ai_chat_resume_action.cpp
+    include/sak/ai_chat/ai_chat_resume_action.h
+    src/gui/ai_chat/ai_flow_chat_runs_forwarder.cpp
+    include/sak/ai_chat/ai_flow_chat_runs_forwarder.h
+    src/gui/ai_chat/ai_chat_workflow_chip.cpp
+    include/sak/ai_chat/ai_chat_workflow_chip.h
+    # What the chat runs on with the web host: the one tool runner, approvals, the open chat.
+    src/gui/ai_chat/ai_chat_session_host.cpp
+    include/sak/ai_chat/ai_chat_session_host.h
+    src/gui/ai_chat/ai_chat_forwarding_session.cpp
+    include/sak/ai_chat/ai_chat_forwarding_session.h
+    src/gui/ai_chat/ai_chat_picker_catalog.cpp
+    include/sak/ai_chat/ai_chat_picker_catalog.h
     src/gui/user_migration_panel.cpp
     src/gui/organizer_panel.cpp
     src/gui/file_explorer_sidebar.cpp
@@ -832,6 +945,8 @@ set(SAK_GUI_SOURCES
     include/sak/vulnerability_panel.h
     src/gui/per_user_customization_dialog.cpp
     include/sak/per_user_customization_dialog.h
+    src/gui/busy_feedback.cpp
+    include/sak/busy_feedback.h
     src/gui/user_profile_backup_wizard.cpp
     src/gui/user_profile_backup_wizard_pages.cpp
     src/gui/user_profile_backup_wizard_execute.cpp
@@ -854,6 +969,12 @@ set(SAK_GUI_SOURCES
     include/sak/install_summary_dialog.h
     src/gui/detachable_log_window.cpp
     include/sak/detachable_log_window.h
+    src/gui/panel_chrome.cpp
+    include/sak/panel_chrome.h
+    src/gui/location_picker.cpp
+    include/sak/location_picker.h
+    src/gui/multi_select_menu.cpp
+    include/sak/multi_select_menu.h
     src/gui/ribbon_tool_button.cpp
     include/sak/ribbon_tool_button.h
     src/gui/follow_scroll_controller.cpp
@@ -864,7 +985,17 @@ set(SAK_GUI_SOURCES
     include/sak/wheel_policy.h
     src/gui/window_fitted_combo_box.cpp
     include/sak/window_fitted_combo_box.h
+    src/gui/button_label_layout.cpp
+    include/sak/button_label_layout.h
+    src/gui/combo_add_entry.cpp
+    include/sak/combo_add_entry.h
     src/gui/dialog_button_tones.cpp
+    src/gui/field_height_policy.cpp
+    include/sak/field_height_policy.h
+    src/gui/item_view_rows.cpp
+    include/sak/item_view_rows.h
+    src/gui/section_separator.cpp
+    include/sak/section_separator.h
     include/sak/dialog_button_tones.h
     src/gui/single_instance_guard.cpp
     include/sak/single_instance_guard.h
@@ -892,6 +1023,14 @@ set(SAK_GUI_SOURCES
     # Email & PST/OST Inspector panel
     src/gui/email_inspector_panel.cpp
     include/sak/email_inspector_panel.h
+    src/gui/email_preview_pane.cpp
+    include/sak/email_preview_pane.h
+    src/gui/email_preview_view_adapter.cpp
+    include/sak/email_preview_view_adapter.h
+    src/gui/email_remote_image_fetch.cpp
+    include/sak/email_remote_image_fetch.h
+    src/gui/email_preview_content.cpp
+    include/sak/email_preview_content.h
     src/gui/email_file_scanner_dialog.cpp
     include/sak/email_file_scanner_dialog.h
     src/gui/email_contacts_dialog.cpp
@@ -903,6 +1042,21 @@ set(SAK_GUI_SOURCES
     # OST/PST Converter panel
     src/gui/ost_converter_widget.cpp
     include/sak/ost_converter_widget.h
+    # A panel's one sub-tab row (the AI panel's Chat and Workflows)
+    src/gui/panel_sub_tabs.cpp
+    include/sak/panel_sub_tabs.h
+    # Workflows, a sub-tab of the AI panel
+    src/gui/flows_panel.cpp
+    src/gui/flows_panel_run.cpp
+    include/sak/flows_panel.h
+    src/gui/flow_outline_view.cpp
+    include/sak/flow_outline_view.h
+    src/gui/flow_import_dialog.cpp
+    include/sak/flow_import_dialog.h
+    src/gui/flows_bridge.cpp
+    include/sak/flows_bridge.h
+    src/gui/flow_web_canvas.cpp
+    include/sak/flow_web_canvas.h
 )
 
 # AI assistant core: orchestration, providers, tool policy and dispatch, MCP sessions, stores.
@@ -914,15 +1068,52 @@ set(SAK_AI_CORE_SOURCES
     src/ai/ai_command_guard.cpp
     src/ai/ai_command_tool_planner.cpp
     src/ai/ai_chat_title.cpp
+    src/ai/ai_conversation_record_log.cpp
     src/ai/ai_conversation_store.cpp
+    src/ai/ai_conversation_context_records.cpp
     src/ai/ai_execution_broker.cpp
     src/ai/ai_human_gate.cpp
     src/ai/ai_human_gate_store.cpp
     src/ai/ai_lease_manager.cpp
+    src/ai/ai_local_tool_definitions.cpp
     src/ai/ai_mcp_http_client.cpp
+    src/ai/ai_mcp_idle_reaper.cpp
     src/ai/ai_mcp_session_pool.cpp
     src/ai/ai_mcp_stdio_session.cpp
-    src/ai/ai_openai_model_client.cpp
+    src/ai/ai_model_call_id.cpp
+    src/ai/ai_model_capability.cpp
+    src/ai/ai_model_client.cpp
+    src/ai/ai_model_credential_source.cpp
+    src/ai/ai_model_credential_store.cpp
+    src/ai/ai_model_endpoint.cpp
+    src/ai/ai_model_list.cpp
+    src/ai/ai_chat_spend.cpp
+    src/ai/ai_model_cost.cpp
+    src/ai/ai_model_picker.cpp
+    src/ai/ai_model_price.cpp
+    src/ai/ai_model_selection.cpp
+    src/ai/ai_model_user_facts.cpp
+    src/ai/ai_models_dev_catalogue.cpp
+    src/ai/ai_model_transport.cpp
+    src/ai/ai_model_vendor.cpp
+    src/ai/ai_model_wire_anthropic.cpp
+    src/ai/ai_model_wire_chat.cpp
+    src/ai/ai_model_wire_gemini.cpp
+    src/ai/ai_model_wire_ollama.cpp
+    src/ai/ai_model_wire_responses.cpp
+    src/ai/ai_model_wire_shared.cpp
+    src/ai/ai_multi_vendor_model_client.cpp
+    src/ai/ai_browser_launch.cpp
+    src/ai/ai_oauth_loopback.cpp
+    src/ai/ai_openrouter_sign_in.cpp
+    src/ai/ai_id_token.cpp
+    src/ai/ai_chatgpt_sign_in.cpp
+    src/ai/ai_device_code_sign_in.cpp
+    src/ai/ai_azure_entra_sign_in.cpp
+    src/ai/ai_aws_sigv4.cpp
+    src/ai/ai_aws_event_stream.cpp
+    src/ai/ai_model_wire_bedrock.cpp
+    src/ai/ai_aws_sso_sign_in.cpp
     src/ai/ai_orchestrator.cpp
     src/ai/ai_offline_downloader_tool_runner.cpp
     src/ai/ai_package_tool_planner.cpp
@@ -937,7 +1128,9 @@ set(SAK_AI_CORE_SOURCES
     src/ai/ai_async_tool_runner.cpp
     src/ai/ai_skill.cpp
     src/ai/ai_skill_store.cpp
+    src/ai/ai_sse_decoder.cpp
     src/ai/ai_store_file_loader.cpp
+    src/ai/ai_report_render.cpp
     src/ai/ai_run_state.cpp
     src/ai/ai_run_state_store.cpp
     src/ai/ai_subagent_runner.cpp
@@ -951,28 +1144,126 @@ set(SAK_AI_CORE_SOURCES
     src/ai/ai_tool_result_recorder.cpp
     src/ai/ai_tool_turn.cpp
     src/ai/ai_trace_store.cpp
+    src/ai/ai_turn_history.cpp
+    src/ai/ai_unattended_session.cpp
     src/ai/ai_workflow_powershell_tool_runner.cpp
-    src/ai/ai_workflow_clarifier.cpp
-    src/ai/ai_workflow_placeholders.cpp
     src/ai/ai_workflow_store.cpp
     src/ai/ai_workflow_template.cpp
-    src/ai/openai_responses_client.cpp
+    src/ai/agent/ai_agent_event.cpp
+    src/ai/agent/ai_agent_event_json.cpp
+    src/ai/agent/ai_compaction.cpp
+    src/ai/agent/ai_compaction_history.cpp
+    src/ai/agent/ai_compaction_policy.cpp
+    src/ai/agent/ai_context_meter.cpp
+    src/ai/agent/ai_conversation.cpp
+    src/ai/agent/ai_observation_pack.cpp
+    src/ai/agent/ai_transcript_item.cpp
+    src/ai/agent/ai_agent_session_engine.cpp
+    src/ai/agent/ai_approval_gate_recorder.cpp
+    src/ai/agent/ai_chat_context.cpp
+    src/ai/agent/ai_chat_report.cpp
+    src/ai/agent/ai_chat_session_factory.cpp
+    src/ai/agent/ai_model_requester.cpp
+    src/ai/agent/ai_repeat_guard.cpp
+    src/ai/agent/ai_session_fork.cpp
+    src/ai/agent/ai_session_item_log.cpp
+    src/ai/agent/ai_session_naming.cpp
+    src/ai/agent/ai_session_restore.cpp
+    src/ai/agent/ai_session_resume.cpp
+    src/ai/agent/ai_steering_queue.cpp
+    src/ai/agent/ai_system_prompt.cpp
+    src/ai/agent/ai_tool_scheduler.cpp
+    src/ai/agent/ai_turn_error.cpp
+    src/ai/agent/ai_turn_loop.cpp
+    src/ai/agent/ai_turn_request_composer.cpp
+    src/ai/agent/ai_vault_gate.cpp
+    src/ai/agent/ai_question_rules.cpp
+    src/ai/agent/ai_question_registry.cpp
+    src/ai/agent/ai_question_cards.cpp
+    src/ai/agent/ai_attached_workflow.cpp
+    src/ai/agent/ai_todo_state.cpp
+    src/ai/agent/ai_session_tool_definitions.cpp
+    src/ai/agent/ai_session_tool_runner.cpp
+    src/ai/agent/ai_session_run_items.cpp
+    src/ai/agent/ai_chat_run_routes.cpp
+    src/ai/approval/ai_approval_service.cpp
+    src/ai/approval/ai_permission_engine.cpp
+    src/ai/approval/ai_restore_point_service.cpp
+    src/ai/tools/ai_app_action_tool_handler.cpp
+    src/ai/tools/ai_command_tool_handler.cpp
+    src/ai/tools/ai_download_tool_handler.cpp
+    src/ai/tools/ai_elevation_holds.cpp
+    src/ai/tools/ai_family_tool_runner.cpp
+    src/ai/tools/ai_gateway_tool_handler.cpp
+    src/ai/tools/ai_offline_tool_handler.cpp
+    src/ai/tools/ai_package_tool_handler.cpp
+    src/ai/tools/ai_product_tool_runner.cpp
+    src/ai/tools/ai_screenshot_tool_handler.cpp
+    src/ai/tools/ai_session_search_tool_handler.cpp
+    src/ai/tools/ai_skill_tool_handler.cpp
+    src/ai/tools/ai_subagent_child_calls.cpp
+    src/ai/tools/ai_subagent_tool_handler.cpp
+    src/ai/tools/ai_flow_tool_handler.cpp
+    src/ai/ai_artifact_store.cpp
+    src/ai/tools/ai_tool_artifacts.cpp
+    src/ai/tools/ai_web_fetch.cpp
+    src/ai/tools/ai_web_fetch_body.cpp
+    src/ai/tools/ai_web_fetch_tool_handler.cpp
+    src/ai/tools/ai_web_fetch_transport.cpp
     include/sak/ai/ai_async_tool_runner.h
     include/sak/ai/ai_credential_store.h
     include/sak/ai/ai_cancellation_token.h
     include/sak/ai/ai_command_guard.h
     include/sak/ai/ai_command_tool_planner.h
     include/sak/ai/ai_chat_title.h
+    include/sak/ai/ai_conversation_record_log.h
+    include/sak/ai/ai_conversation_files.h
     include/sak/ai/ai_conversation_store.h
     include/sak/ai/ai_execution_broker.h
     include/sak/ai/ai_human_gate.h
     include/sak/ai/ai_human_gate_store.h
     include/sak/ai/ai_lease_manager.h
+    include/sak/ai/ai_local_tool_definitions.h
     include/sak/ai/ai_mcp_http_client.h
+    include/sak/ai/ai_mcp_idle_reaper.h
     include/sak/ai/ai_mcp_jsonrpc.h
     include/sak/ai/ai_mcp_session_pool.h
     include/sak/ai/ai_mcp_stdio_session.h
-    include/sak/ai/ai_openai_model_client.h
+    include/sak/ai/ai_model_call_id.h
+    include/sak/ai/ai_model_capability.h
+    include/sak/ai/ai_model_client.h
+    include/sak/ai/ai_model_credential_source.h
+    include/sak/ai/ai_model_endpoint.h
+    include/sak/ai/ai_model_list.h
+    include/sak/ai/ai_chat_spend.h
+    include/sak/ai/ai_model_cost.h
+    include/sak/ai/ai_model_credential_store.h
+    include/sak/ai/ai_model_picker.h
+    include/sak/ai/ai_model_price.h
+    include/sak/ai/ai_model_selection.h
+    include/sak/ai/ai_model_user_facts.h
+    include/sak/ai/ai_models_dev_catalogue.h
+    include/sak/ai/ai_model_transport.h
+    include/sak/ai/ai_model_vendor.h
+    include/sak/ai/ai_model_wire.h
+    include/sak/ai/ai_model_wire_anthropic.h
+    include/sak/ai/ai_model_wire_chat.h
+    include/sak/ai/ai_model_wire_gemini.h
+    include/sak/ai/ai_model_wire_ollama.h
+    include/sak/ai/ai_model_wire_responses.h
+    include/sak/ai/ai_model_wire_shared.h
+    include/sak/ai/ai_multi_vendor_model_client.h
+    include/sak/ai/ai_browser_launch.h
+    include/sak/ai/ai_oauth_loopback.h
+    include/sak/ai/ai_openrouter_sign_in.h
+    include/sak/ai/ai_id_token.h
+    include/sak/ai/ai_chatgpt_sign_in.h
+    include/sak/ai/ai_device_code_sign_in.h
+    include/sak/ai/ai_azure_entra_sign_in.h
+    include/sak/ai/ai_aws_sigv4.h
+    include/sak/ai/ai_aws_event_stream.h
+    include/sak/ai/ai_model_wire_bedrock.h
+    include/sak/ai/ai_aws_sso_sign_in.h
     include/sak/ai/ai_orchestrator.h
     include/sak/ai/ai_offline_downloader_tool_runner.h
     include/sak/ai/ai_package_tool_planner.h
@@ -985,7 +1276,9 @@ set(SAK_AI_CORE_SOURCES
     include/sak/ai/ai_recovery_policy.h
     include/sak/ai/ai_skill.h
     include/sak/ai/ai_skill_store.h
+    include/sak/ai/ai_sse_decoder.h
     include/sak/ai/ai_store_file_loader.h
+    include/sak/ai/ai_report_render.h
     include/sak/ai/ai_run_state.h
     include/sak/ai/ai_run_state_store.h
     include/sak/ai/ai_subagent_runner.h
@@ -1001,18 +1294,160 @@ set(SAK_AI_CORE_SOURCES
     include/sak/ai/ai_tool_result_recorder.h
     include/sak/ai/ai_tool_turn.h
     include/sak/ai/ai_trace_store.h
+    include/sak/ai/ai_turn_history.h
+    include/sak/ai/ai_unattended_session.h
     include/sak/ai/ai_workflow_placeholders.h
     include/sak/ai/ai_workflow_powershell_tool_runner.h
     include/sak/ai/ai_workflow_store.h
     include/sak/ai/ai_workflow_template.h
     include/sak/ai/openai_response_types.h
-    include/sak/ai/openai_responses_client.h
+    include/sak/ai/ai_harness_constants.h
+    include/sak/ai/agent/ai_agent_event.h
+    include/sak/ai/agent/ai_agent_event_json.h
+    include/sak/ai/agent/ai_compaction.h
+    include/sak/ai/agent/ai_compaction_history.h
+    include/sak/ai/agent/ai_compaction_policy.h
+    include/sak/ai/agent/ai_context_meter.h
+    include/sak/ai/agent/ai_context_stage.h
+    include/sak/ai/agent/ai_conversation.h
+    include/sak/ai/agent/ai_observation_pack.h
+    include/sak/ai/agent/ai_transcript_item.h
+    include/sak/ai/agent/ai_agent_session_engine.h
+    include/sak/ai/agent/ai_approval_gate_recorder.h
+    include/sak/ai/agent/ai_chat_context.h
+    include/sak/ai/agent/ai_chat_report.h
+    include/sak/ai/agent/ai_chat_session_factory.h
+    include/sak/ai/agent/ai_model_requester.h
+    include/sak/ai/agent/ai_repeat_guard.h
+    include/sak/ai/agent/ai_session_fork.h
+    include/sak/ai/agent/ai_session_item_log.h
+    include/sak/ai/agent/ai_session_naming.h
+    include/sak/ai/agent/ai_session_restore.h
+    include/sak/ai/agent/ai_session_resume.h
+    include/sak/ai/agent/ai_steering_queue.h
+    include/sak/ai/agent/ai_system_prompt.h
+    include/sak/ai/agent/ai_tool_scheduler.h
+    include/sak/ai/agent/ai_turn_error.h
+    include/sak/ai/agent/ai_turn_loop.h
+    include/sak/ai/agent/ai_turn_seams.h
+    include/sak/ai/agent/ai_turn_request_composer.h
+    include/sak/ai/agent/ai_vault_gate.h
+    include/sak/ai/agent/ai_chat_run_events.h
+    include/sak/ai/agent/ai_question_rules.h
+    include/sak/ai/agent/ai_question_registry.h
+    include/sak/ai/agent/ai_question_cards.h
+    include/sak/ai/agent/ai_attached_workflow.h
+    include/sak/ai/agent/ai_open_questions.h
+    include/sak/ai/agent/ai_todo_state.h
+    include/sak/ai/agent/ai_session_tool_definitions.h
+    include/sak/ai/agent/ai_session_tool_runner.h
+    include/sak/ai/agent/ai_session_run_items.h
+    include/sak/ai/agent/ai_chat_run_routes.h
+    include/sak/ai/approval/ai_approval_service.h
+    include/sak/ai/approval/ai_native_confirm_presenter.h
+    include/sak/ai/approval/ai_permission_engine.h
+    include/sak/ai/approval/ai_restore_point_service.h
+    include/sak/ai/tools/ai_app_action_tool_handler.h
+    include/sak/ai/tools/ai_command_tool_handler.h
+    include/sak/ai/tools/ai_download_tool_handler.h
+    include/sak/ai/tools/ai_elevation_holds.h
+    include/sak/ai/tools/ai_family_tool_runner.h
+    include/sak/ai/tools/ai_gateway_tool_handler.h
+    include/sak/ai/tools/ai_offline_tool_handler.h
+    include/sak/ai/tools/ai_package_tool_handler.h
+    include/sak/ai/tools/ai_product_tool_runner.h
+    include/sak/ai/tools/ai_screenshot_tool_handler.h
+    include/sak/ai/tools/ai_session_search_tool_handler.h
+    include/sak/ai/tools/ai_skill_tool_handler.h
+    include/sak/ai/tools/ai_subagent_child_calls.h
+    include/sak/ai/tools/ai_subagent_tool_handler.h
+    include/sak/ai/tools/ai_flow_tool_handler.h
+    include/sak/ai/ai_artifact_store.h
+    include/sak/ai/tools/ai_tool_artifacts.h
+    include/sak/ai/tools/ai_tool_family_handler.h
+    include/sak/ai/tools/ai_tool_json.h
+    include/sak/ai/tools/ai_tool_runner.h
+    include/sak/ai/tools/ai_web_fetch.h
+    include/sak/ai/tools/ai_web_fetch_body.h
+    include/sak/ai/tools/ai_web_fetch_tool_handler.h
+    include/sak/ai/tools/ai_web_fetch_transport.h
+)
+
+# Workflows ("Flows" in code): the strict store, schema, linter and catalog of the technician's
+# workflows. Its own library so a change here rebuilds only it and its tests.
+set(SAK_FLOW_SOURCES
+    src/flow/flow_builtin_manifest.cpp
+    src/flow/flow_bundle.cpp
+    src/flow/flow_catalog.cpp
+    src/flow/flow_change_log.cpp
+    src/flow/flow_chat_runs_service.cpp
+    src/flow/flow_document.cpp
+    src/flow/flow_file_io.cpp
+    src/flow/flow_goto.cpp
+    src/flow/flow_harness_cards.cpp
+    src/flow/flow_harness_disks.cpp
+    src/flow/flow_harness_host.cpp
+    src/flow/flow_history.cpp
+    src/flow/flow_ids.cpp
+    src/flow/flow_json.cpp
+    src/flow/flow_legacy_converter.cpp
+    src/flow/flow_legacy_migration.cpp
+    src/flow/flow_legacy_reader.cpp
+    src/flow/flow_library.cpp
+    src/flow/flow_lint.cpp
+    src/flow/flow_lint_internal.h
+    src/flow/flow_lint_policy.cpp
+    src/flow/flow_policy.cpp
+    src/flow/flow_qc.cpp
+    src/flow/flow_report.cpp
+    src/flow/flow_run.cpp
+    src/flow/flow_run_store.cpp
+    src/flow/flow_runner.cpp
+    src/flow/flow_runner_steps.cpp
+    src/flow/flow_schema.cpp
+    src/flow/flow_schema_check.cpp
+    src/flow/flow_store.cpp
+    src/flow/flow_substitution.cpp
+    include/sak/flow/flow_builtin_manifest.h
+    include/sak/flow/flow_bundle.h
+    include/sak/flow/flow_catalog.h
+    include/sak/flow/flow_change_log.h
+    include/sak/flow/flow_chat_runs.h
+    include/sak/flow/flow_chat_runs_service.h
+    include/sak/flow/flow_document.h
+    include/sak/flow/flow_file_io.h
+    include/sak/flow/flow_goto.h
+    include/sak/flow/flow_harness_host.h
+    include/sak/flow/flow_history.h
+    include/sak/flow/flow_ids.h
+    include/sak/flow/flow_json.h
+    include/sak/flow/flow_legacy_converter.h
+    include/sak/flow/flow_legacy_migration.h
+    include/sak/flow/flow_legacy_reader.h
+    include/sak/flow/flow_library.h
+    include/sak/flow/flow_lint.h
+    include/sak/flow/flow_policy.h
+    include/sak/flow/flow_qc.h
+    include/sak/flow/flow_report.h
+    include/sak/flow/flow_run.h
+    include/sak/flow/flow_run_host.h
+    include/sak/flow/flow_run_store.h
+    include/sak/flow/flow_runner.h
+    include/sak/flow/flow_schema.h
+    include/sak/flow/flow_store.h
+    include/sak/flow/flow_substitution.h
 )
 
 if(SAK_ENABLE_AI_ASSISTANT)
     list(APPEND SAK_GUI_SOURCES
         src/gui/ai_assistant_panel.cpp
         include/sak/ai_assistant_panel.h
+        # The GUI-thread screen grab the screenshot tool family is handed.
+        src/gui/ai_screen_grab.cpp
+        include/sak/ai_screen_grab.h
+        # The Accounts dialog the 0.10.0 chat opens (its provider list's "Accounts..." entry).
+        src/gui/ai_accounts_dialog.cpp
+        include/sak/ai_accounts_dialog.h
     )
 endif()
 
@@ -1046,6 +1481,16 @@ set(SAK_QUICK_ACTIONS_SOURCES
     include/sak/actions/backup_bitlocker_keys_action.h
 )
 
+# The ${key} placeholder grammar of a workflow step (sak::flow): the substitutor and the proofs
+# that a shell command template is safe to fill. Qt Core only. The Workflows engine (sak_flow) owns
+# it, but it is its own library because the old chat workflow path in sak_ai_core (orchestrator,
+# template loader) still calls it through sak/ai/ai_workflow_placeholders.h until phase F deletes
+# that path, and sak_flow links sak_ai_core: inside sak_flow it would make a link cycle.
+set(SAK_FLOW_PLACEHOLDER_SOURCES
+    src/flow/flow_placeholders.cpp
+    include/sak/flow/flow_placeholders.h
+)
+
 # Secret redaction: the one catalogue of what names a secret (keyNamesASecret) and the text and
 # JSON redactors built on it. Qt Core only. It is its own library because two processes need the
 # SAME rules: the AI layer before it persists or logs anything, and the win32 MCP server before a
@@ -1054,6 +1499,70 @@ set(SAK_QUICK_ACTIONS_SOURCES
 set(SAK_SECRET_REDACTION_SOURCES
     src/ai/ai_secret_redaction.cpp
     include/sak/ai/ai_secret_redaction.h
+)
+
+# Untrusted html, cleaned (sanitizeHtml) or reduced to text (htmlAsText): the one tag scanner,
+# for the web host's email preview and the email tools in sak_core (include/sak/html_scanner.h).
+# QtCore only (configure checks it below): the policy DLL links it and links no sak_foundation.
+set(SAK_HTML_SCANNER_SOURCES
+    src/core/html_scanner.cpp
+    include/sak/html_scanner.h
+)
+
+# The web host's decisions (docs/WEB_HOST_PLAN.md): which URL a page may load (its own qrc: prefix),
+# whether an entry file may load, the CSP, the frames no page may reach, the bridge's message
+# checks, flood limits and secret guard, how content is cleaned and shown (one data: document with
+# its images inlined, or its text-only rendering), what each profile allows and the page's theme
+# variables. QtCore, QtGui's image reader and the one secret
+# catalogue, no QtWebEngine, so every rule is unit-tested on any machine; sak_web_host below is the
+# glue that asks it.
+set(SAK_WEB_HOST_POLICY_SOURCES
+    src/gui/web_host/web_host_bundle_policy.cpp
+    src/gui/web_host/web_host_manifest_policy.cpp
+    src/gui/web_host/web_host_csp_policy.cpp
+    src/gui/web_host/web_host_request_policy.cpp
+    src/gui/web_host/web_host_navigation_policy.cpp
+    src/gui/web_host/web_host_bridge_policy.cpp
+    src/gui/web_host/web_host_flood_policy.cpp
+    src/gui/web_host/web_host_secret_guard_policy.cpp
+    src/gui/web_host/web_host_frame_policy.cpp
+    src/gui/web_host/web_host_bridge.cpp
+    src/gui/web_host/web_host_cid_policy.cpp
+    src/gui/web_host/web_host_sanitizer_policy.cpp
+    src/gui/web_host/web_host_profile_policy.cpp
+    src/gui/web_host/web_host_runtime_policy.cpp
+    src/gui/web_host/web_host_runtime_prepare.cpp
+    src/gui/web_host/web_host_workdir_policy.cpp
+    src/gui/web_host/web_host_theme_policy.cpp
+    include/sak/web_host_export.h
+    include/sak/web_host_policy.h
+    include/sak/web_host_manifest.h
+    include/sak/web_host_bridge.h
+    include/sak/web_host_runtime.h
+    include/sak/web_host_style_constants.h
+    include/sak/theme_palette_spec.h
+)
+
+# The web host's QtWebEngine glue (sak_web_host.dll, delay-loaded): WebHostView and the factory
+# a consumer calls (createWebHostView), the profile, the request interceptor, the page, the
+# QWebChannel set-up and the scoped working directory. Built only with SAK_WEB_HOST (below).
+set(SAK_WEB_HOST_SOURCES
+    src/gui/web_host/web_host_runtime.cpp
+    src/gui/web_host/web_host_handlers.cpp
+    src/gui/web_host/web_host_page.cpp
+    src/gui/web_host/web_host_view.cpp
+    src/gui/web_host/web_host_view_handle.cpp
+    src/gui/web_host/web_host_internal.h
+    include/sak/web_host_view.h
+    include/sak/web_host_view_api.h
+)
+
+# What each module that delay-loads sak_web_host.dll compiles in (sak_link_web_host): whether the
+# DLL and everything it imports can be loaded, asked once without crashing, and the program's
+# folders and log the glue is handed (WebHostServices).
+set(SAK_WEB_HOST_LOADER_SOURCES
+    src/gui/web_host/web_host_loader.cpp
+    include/sak/web_host_loader.h
 )
 
 # Win32 MCP server and Chrome browser-control host. They are folded into the application binary
@@ -1081,10 +1590,15 @@ set(SAK_WIN32MCP_SOURCES
     src/win32mcp/browser_bridge.cpp
     src/win32mcp/browser_bridge_security.cpp
     src/win32mcp/browser_bridge_pipe.cpp
+    src/win32mcp/browser_bridge_pipe_common.cpp
     src/win32mcp/browser_bridge_relay.cpp
+    src/win32mcp/browser_bridge_relay_common.cpp
     src/win32mcp/browser_control.cpp
+    src/win32mcp/browser_uploads.cpp
     src/win32mcp/native_messaging.cpp
+    src/win32mcp/windows_process_identity.cpp
     src/win32mcp/browser_extension_installer.cpp
+    src/win32mcp/browser_control_status.cpp
     include/sak/win32mcp/win32_mcp_entry.h
     include/sak/win32mcp/win32_mcp_desktop.h
     include/sak/win32mcp/win32_mcp_capture.h
@@ -1092,6 +1606,7 @@ set(SAK_WIN32MCP_SOURCES
     include/sak/win32mcp/win32_mcp_watch.h
     include/sak/win32mcp/win32_mcp_input.h
     include/sak/win32mcp/browser_extension_installer.h
+    include/sak/win32mcp/browser_control_status.h
 )
 
 # Main entry point
@@ -1110,11 +1625,12 @@ configure_file(
 )
 set(RESOURCE_FILES "${CMAKE_CURRENT_BINARY_DIR}/sak_utility.rc")
 
-# sak_add_version_resource(<target> <description>): the Windows version resource of a program
-# S.A.K. ships, from resources/sak_version_info.rc.in: the description, product, company and the
-# version from project(). Explorer's Details tab and the UAC prompt show the description; a
-# program without the resource shows as its bare file name (the v0.9.3-rc.2 dry run, the helper's
-# UAC prompt). test_program_version_resources fails on a shipped program without one.
+# sak_add_version_resource(<target> <description>): the app icon and the Windows version resource
+# of a program S.A.K. ships, from resources/sak_version_info.rc.in: the icon, the description,
+# product, company and the version from project(). Explorer and the UAC prompt draw the program by
+# its icon and name it by the description; a program without them shows Windows' generic program
+# icon and its bare file name (the v0.9.3-rc.2 dry run, the helper's UAC prompt).
+# test_program_version_resources and test_program_resources fail on a shipped program without them.
 function(sak_add_version_resource target description)
     set(SAK_VERSION_INFO_NAME "${target}")
     set(SAK_VERSION_INFO_DESCRIPTION "${description}")
@@ -1123,10 +1639,13 @@ function(sak_add_version_resource target description)
     target_sources(${target} PRIVATE "${_sak_rc}")
 endfunction()
 
-# Qt icon resources (processed by AUTORCC)
-list(APPEND RESOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons.qrc")
+# The program's Qt resources (processed by AUTORCC), as ONE list: the program takes it, and so does
+# every test that builds the main window or the AI panel (sak_add_product_resources in
+# tests/CMakeLists.txt), so such a suite sees the tabs as they ship. test_main_window_help linked
+# only icons.qrc and its AI tab showed a "catalogue missing" error, not the chat (P3-B9).
+set(SAK_PRODUCT_QRC_FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons.qrc")
 if(SAK_ENABLE_AI_ASSISTANT)
-    list(APPEND RESOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/ai.qrc")
+    list(APPEND SAK_PRODUCT_QRC_FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/ai.qrc")
 endif()
 
 # ============================================================================
@@ -1225,6 +1744,32 @@ elseif(MSVC)
     target_compile_options(sak_lzfse PRIVATE /w)
 endif()
 
+# ============================================================================
+# Vendored Monocypher 4.0.3 (CC0 / BSD-2) for Ed25519 signature checks
+# ============================================================================
+
+# The download library checks vendors' OpenPGP signatures (src/core/openpgp_*.cpp). RSA goes
+# through Windows CNG; EdDSA on Ed25519 (Arch Linux's and Tails' signing keys) has no CNG
+# provider, so it goes through Monocypher's crypto_ed25519_check. Provenance and hashes:
+# THIRD_PARTY_LICENSES.md, "Monocypher".
+add_library(sak_monocypher STATIC
+    third_party/monocypher/src/monocypher.c
+    third_party/monocypher/src/optional/monocypher-ed25519.c
+)
+target_include_directories(sak_monocypher SYSTEM PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher/src/optional
+)
+if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
+    get_target_property(_sak_monocypher_sources sak_monocypher SOURCES)
+    foreach(_sak_monocypher_source IN LISTS _sak_monocypher_sources)
+        set_source_files_properties("${_sak_monocypher_source}" PROPERTIES
+            VS_SETTINGS "WarningLevel=TurnOffAllWarnings")
+    endforeach()
+elseif(MSVC)
+    target_compile_options(sak_monocypher PRIVATE /w)
+endif()
+
 # One compiled Job owner. sak_foundation archives it beside ProcessRunner, and the test suite
 # links it directly into any target that still compiles process_runner.cpp itself.
 # The Qt-private pipe implementation must be compiled exactly once per binary;
@@ -1252,6 +1797,7 @@ target_compile_definitions(sak_windows_process_job PRIVATE QT_NO_KEYWORDS)
 # an archived rcc object registers its resources from a static initializer nothing references,
 # and the linker would drop it.
 include(SakProductLibrary)
+include(SakWebHost)
 
 sak_add_product_library(sak_foundation ${SAK_FOUNDATION_SOURCES})
 target_link_libraries(sak_foundation
@@ -1296,6 +1842,41 @@ target_link_libraries(sak_core
         # QZipReader/QZipWriter (explorer zip compress/extract) live in QtCore's
         # private headers; no third-party archive library is vendored for this.
         Qt6::CorePrivate
+        # Ed25519 for the download library's signature checks (openpgp_verify.cpp).
+        sak_monocypher
+)
+
+# The download library (catalog and the vendors' pinned signing keys) is compiled into sak_core,
+# so the program and every test that links sak_core read the same embedded copy.
+qt_add_resources(sak_core "sak_image_catalog"
+    PREFIX "/image_catalog"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog"
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/catalog.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/arch-pierre-schmitz.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/debian-cd.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/drbl-project.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/fedora-44.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/fedora-45.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/fedora-46.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/kali-2025.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/linuxmint-iso.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/opensuse.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/opnsense-26.7.pem"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/popos-iso.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/proxmox-bookworm.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/proxmox-trixie.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/raspberrypi-downloads.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/steven-shiau.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/systemrescue-fdupoux.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/tails.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/truenas-ix-secteam.asc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/image_catalog/keys/ubuntu-cdimage-2012.asc")
+
+sak_add_product_library(sak_flow_placeholders ${SAK_FLOW_PLACEHOLDER_SOURCES})
+target_link_libraries(sak_flow_placeholders
+    PUBLIC
+        Qt6::Core
 )
 
 sak_add_product_library(sak_secret_redaction ${SAK_SECRET_REDACTION_SOURCES})
@@ -1304,6 +1885,20 @@ target_link_libraries(sak_secret_redaction
         Qt6::Core
 )
 
+sak_add_product_library(sak_html_scanner ${SAK_HTML_SCANNER_SOURCES})
+target_link_libraries(sak_html_scanner
+    PUBLIC
+        Qt6::Core
+)
+# QtCore and nothing else: the web host's policy DLL and sak_core both link it, and the DLL may
+# reach no sak_foundation (sak_assert_web_host_dll_links), QtGui or QtWebEngine through it.
+get_target_property(_sak_html_scanner_links sak_html_scanner LINK_LIBRARIES)
+if(NOT _sak_html_scanner_links STREQUAL "Qt6::Core")
+    message(FATAL_ERROR
+        "sak_html_scanner links ${_sak_html_scanner_links}; it links Qt6::Core only, so the web "
+        "host's policy DLL and sak_core can share it.")
+endif()
+
 sak_add_product_library(sak_win32mcp ${SAK_WIN32MCP_SOURCES})
 target_link_libraries(sak_win32mcp
     PUBLIC
@@ -1311,6 +1906,10 @@ target_link_libraries(sak_win32mcp
         Qt6::Gui
         ${PLATFORM_LIBS}
     PRIVATE
+        # The bridge's rendezvous records and saved pages are written without following a link
+        # (sak::no_follow): the program's folder and the user's Downloads are folders other
+        # processes can write, and the server may run elevated.
+        sak_foundation
         # Tool output is redacted with the AI layer's own rules before it reaches the model.
         sak_secret_redaction
         # shcore: GetDpiForMonitor (per-monitor DPI in list_monitors). gdi32/user32: screen
@@ -1323,8 +1922,23 @@ target_link_libraries(sak_win32mcp
 )
 
 sak_add_product_library(sak_ai_core ${SAK_AI_CORE_SOURCES})
+# The built-in workflow manifest the app ships, pinned by its SHA-256 for the permission judge:
+# a step whose command matches it byte for byte may skip only the uninspectable-command step
+# (AiCommandProvenance). The Workflows lane sets the path: the manifest
+# scripts/builtin_flow_manifest.py writes, which sak_flow also compiles in beside the built-ins.
+set(SAK_BUILTIN_FLOW_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/builtin-manifest.json")
+set(SAK_BUILTIN_FLOW_MANIFEST_SHA256 "")
+if(SAK_BUILTIN_FLOW_MANIFEST)
+    file(SHA256 "${SAK_BUILTIN_FLOW_MANIFEST}" SAK_BUILTIN_FLOW_MANIFEST_SHA256)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SAK_BUILTIN_FLOW_MANIFEST}")
+endif()
+target_compile_definitions(sak_ai_core PRIVATE
+    "SAK_BUILTIN_FLOW_MANIFEST_SHA256=\"${SAK_BUILTIN_FLOW_MANIFEST_SHA256}\"")
 target_link_libraries(sak_ai_core
     PUBLIC
+        # The old chat workflow path's placeholders (sak/ai/ai_workflow_placeholders.h forwards
+        # to them) until phase F.
+        sak_flow_placeholders
         sak_secret_redaction
         sak_core
         Qt6::Core
@@ -1333,14 +1947,82 @@ target_link_libraries(sak_ai_core
     PRIVATE
         # The MCP stdio session reads QProcess's private state through QtCore's private headers.
         Qt6::CorePrivate
+        # web_fetch reduces an HTML page to text with the one tag scanner for untrusted html.
+        sak_html_scanner
 )
+
+sak_add_product_library(sak_flow ${SAK_FLOW_SOURCES})
+target_link_libraries(sak_flow
+    PUBLIC
+        # The linter classifies commands and checks shell templates with the assistant's own
+        # pure policy functions, so a workflow and a chat request are judged by one rule set.
+        sak_ai_core
+        # A step's ${key} placeholders: filled by flow_substitution, proved safe by the linter.
+        sak_flow_placeholders
+        sak_core
+        sak_foundation
+        Qt6::Core
+)
+# The built-in QC filters (and, with them, the built-in workflows and parts) are compiled in, so
+# they are signed with the program and read-only.
+qt_add_resources(sak_flow "sak_flow_builtins"
+    PREFIX "/flows"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows"
+    FILES
+        "${SAK_BUILTIN_FLOW_MANIFEST}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/qc/filters.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/approved-bloatware-adware-removal.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/audio-device-troubleshooting.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/browser-issue-cleanup.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/bsod-investigation.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/build-offline-deployment-bundle.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/clean-uninstall.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/customer-intake.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/data-migration-old-to-new.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/disk-space-cleanup-triage.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/download-offline-installer.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/drive-health-deep-check.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/driver-device-troubleshooting.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/email-data-migration.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/failing-drive-data-rescue.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/full-pc-health-check.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/install-app-now.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/laptop-battery-health.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/malware-virus-removal.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/network-connectivity-repair.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/new-pc-setup-handover.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/pc-cleanup-bloatware-adware.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/pc-decommission-wipe.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/pre-repair-data-backup.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/printer-troubleshooting.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/security-advisory-check.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/slow-pc-diagnosis.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/startup-performance-triage.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/system-file-repair.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/technician-service-report.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/technician-tool-assisted-task.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/time-sync-repair.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/user-profile-login-repair.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/windows-activation-check.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/windows-search-index-repair.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/flows/windows-update-repair.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/parts/part-baseline-report.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/parts/part-bitlocker-key.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/parts/part-cleanup-downloads.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/parts/part-customer-report.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/parts/part-evidence-hash.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/parts/part-restore-point.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/flows/store/parts/part-verify-defender.json")
 
 sak_add_product_library(sak_gui ${SAK_GUI_SOURCES})
 target_link_libraries(sak_gui
     PUBLIC
+        # The Workflows tab shows and changes the technician's workflows through sak_flow.
+        sak_flow
         sak_ai_core
         sak_win32mcp
         sak_core
+        sak_web_host_policy
         Qt6::Widgets
 )
 # main_window.h lays the window out differently with and without the assistant, so every
@@ -1352,13 +2034,111 @@ target_include_directories(sak_gui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/qrcodegen
 )
 
+# The web host (docs/WEB_HOST_PLAN.md section 1, R5): two DLLs (cmake/SakWebHost.cmake). The
+# policy DLL is linked normally by the program, which prepares the process from main(); it loads
+# no QtWebEngine. The glue is delay-loaded by every module that takes it (sak_link_web_host, or
+# sak_web_host_delayload through a static library), so nothing of QtWebEngine is in the program's
+# start-up.
+sak_add_product_library(sak_web_host_policy SHARED ${SAK_WEB_HOST_POLICY_SOURCES})
+sak_web_host_dll(sak_web_host_policy SAK_WEB_HOST_POLICY_BUILDING)
+target_link_libraries(sak_web_host_policy
+    PUBLIC
+        Qt6::Core
+    PRIVATE
+        # (b) reads an inlined image's real type and pixel count from its header (QImageReader).
+        Qt6::Gui
+        # The bridge refuses a key that names a secret and redacts what it sends, with the same
+        # catalogue as the rest of the program (a pure catalogue: its copy here holds no state).
+        sak_secret_redaction
+        # Content html is cleaned and reduced to text by the shared scanner (no state).
+        sak_html_scanner
+)
+
+# QtWebEngine is opt-in until W3 adds it to CI's Qt: ON requires Qt WebEngine and Qt WebChannel in
+# CMAKE_PREFIX_PATH's Qt and refuses to configure without them; OFF builds no glue and registers
+# no page test. With Qt 6.12.0's published WebEngine the glue links but no program that loads it
+# starts (W-S1); the page tests carry the web-runtime label, which no CI tier runs, until W0.
+option(SAK_WEB_HOST "Build the QtWebEngine web host and its page tests (needs Qt WebEngine)" OFF)
+if(SAK_WEB_HOST)
+    find_package(Qt6 6.11 REQUIRED COMPONENTS WebEngineCore WebEngineWidgets WebChannel)
+    sak_add_product_library(sak_web_host SHARED ${SAK_WEB_HOST_SOURCES})
+    sak_web_host_dll(sak_web_host SAK_WEB_HOST_BUILDING)
+    # The program's folders and log come through WebHostServices; nothing first-party with state
+    # of its own is linked (sak_assert_web_host_dll_links below).
+    target_link_libraries(sak_web_host
+        PUBLIC
+            sak_web_host_policy
+            Qt6::Widgets
+            Qt6::WebEngineCore
+            Qt6::WebEngineWidgets
+            Qt6::WebChannel
+    )
+    sak_add_product_library(sak_web_host_loader ${SAK_WEB_HOST_LOADER_SOURCES})
+    target_link_libraries(sak_web_host_loader
+        PUBLIC
+            sak_web_host_policy
+            Qt6::Core
+        PRIVATE
+            # webHostServices: the working directories and the log the glue is handed.
+            sak_foundation
+            # webHostAvailability: __HrLoadAllImportsForDll, the delay-load helper's own.
+            delayimp
+    )
+    sak_assert_web_host_dll_links(sak_web_host)
+    # How a module takes the glue (cmake/SakWebHost.cmake): sak_link_web_host(<program or DLL>),
+    # or target_link_libraries(<static library> PUBLIC sak_web_host_delayload).
+    sak_add_web_host_delayload()
+    # sak_gui makes views (the chat view, the Workflows canvas, the email preview), so it takes the
+    # glue as a usage requirement (the one link line is below, with the canvas and the preview):
+    # every program and test that links it delay-loads sak_web_host.dll. A page suite that spies on
+    # a WebHostView signal or reads its staticMetaObject calls sak_web_host_import_normally.
+    # The chat view bound to the real web host: only where the glue exists.
+    target_sources(sak_gui PRIVATE
+        src/gui/ai_chat/ai_chat_web_view_factory.cpp
+        include/sak/ai_chat/ai_chat_web_view_factory.h)
+endif()
+sak_assert_web_host_dll_links(sak_web_host_policy)
+
+# The Workflows canvas (src/gui/flow_web_canvas.cpp is its one adapter to the web host). Its
+# bridge is a WebHostBridge, so sak_gui always has the policy library; only with SAK_WEB_HOST does
+# the adapter make a view and the canvas page (resources/web_flows.qrc) ship. Without it the tab
+# shows its native outline and the application loads no QtWebEngine.
+#
+# With it, the adapter calls the loader (webHostAvailability, webHostServices) and the glue's one
+# function (createWebHostView). sak_gui is a static library, so it takes the glue as a usage
+# requirement, sak_web_host_delayload PUBLIC (cmake/SakWebHost.cmake): every program and test
+# that links sak_gui then delay-loads sak_web_host.dll and compiles the loader in, and nothing of
+# QtWebEngine loads before the Workflows page asks webHostAvailability().
+#
+# The email preview's one door to the UNTRUSTED view is email_preview_view_adapter.cpp: it asks
+# the loader (webHostAvailability, webHostServices) and calls the glue's one function
+# (createWebHostView) through the same usage requirement, and nothing of QtWebEngine loads before
+# the first HTML message asks webHostAvailability().
+#
+# The chat view's bridge, protocol and theme are the policy DLL's too (WebHostBridge, the theme
+# variables); it loads no QtWebEngine, so sak_gui links it in every build.
+target_link_libraries(sak_gui PUBLIC sak_web_host_policy)
+target_compile_definitions(sak_gui PRIVATE SAK_WEB_HOST_ENABLED=$<BOOL:${SAK_WEB_HOST}>)
+if(SAK_WEB_HOST)
+    target_link_libraries(sak_gui PUBLIC sak_web_host_delayload)
+    # The Workflows canvas page; the chat UI bundle (resources/web/chat, qrc:/web/chat/) and,
+    # beside it, S.A.K.'s app icon for the chat's brand mark (qrc:/ai_chat/sak_mark.ico). Only a
+    # program with the glue loads them.
+    list(APPEND SAK_PRODUCT_QRC_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/web_flows.qrc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/web_chat.qrc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/ai_chat_mark.qrc")
+    set_source_files_properties(src/gui/email_preview_view_adapter.cpp
+        PROPERTIES COMPILE_DEFINITIONS SAK_WEB_HOST)
+endif()
+
 # ============================================================================
 # Executable Target
 # ============================================================================
 
 # The application is its entry point and its resources; everything else is linked from the
 # product libraries above.
-add_executable(sak_utility ${MAIN_SOURCE} ${RESOURCE_FILES})
+add_executable(sak_utility ${MAIN_SOURCE} ${RESOURCE_FILES} ${SAK_PRODUCT_QRC_FILES})
 sak_add_version_resource(sak_utility "S.A.K. Utility - Swiss Army Knife Utility")
 
 # Enable Qt MOC, UIC, and RCC
@@ -1376,10 +2156,19 @@ target_link_libraries(sak_utility PRIVATE
     sak_core
     sak_partition_fs
     sak_foundation
+    # main() prepares the web host's process before the QApplication (R6). Linked normally; it
+    # loads no QtWebEngine.
+    sak_web_host_policy
     Qt6::Core
     Qt6::Widgets
     ${PLATFORM_LIBS}
 )
+# The workflow canvas's web host (sak_gui's adapter): sak_web_host.dll a DELAY import, loaded
+# only when the Workflows tab asks webHostAvailability() after its first paint, so the program
+# imports sak_web_host_policy.dll and nothing of QtWebEngine (test_web_host_dll_layout).
+if(SAK_WEB_HOST)
+    sak_link_web_host(sak_utility)
+endif()
 
 # The /NODEFAULTLIB CRT-conflict suppressions that used to sit here (and on
 # sak_apfs_writer_cli, sak_hfs_writer_cli, sak_elevated_helper and
@@ -1581,14 +2370,17 @@ endif()
 # The win32 desktop/browser automation provider is now the native sak_win32_mcp target
 # (built below), not a bundled external binary, so nothing to require here.
 
-# The signed browser-control CRX is committed (browser/dist/) and force-installed by the
-# assistant's extension installer. Guard against a release silently shipping without it:
-# if it is missing the install fails closed on every customer PC. Restore it from git, or
-# re-sign with 'powershell -File browser/pack-extension.ps1'.
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/browser/dist/sak_browser_control.crx")
-    message(FATAL_ERROR "browser/dist/sak_browser_control.crx not found. Restore it from git "
-                        "or re-sign with 'powershell -File browser/pack-extension.ps1'.")
-endif()
+# The shared browser-control extension (chrome-control-mcp's, which serves S.A.K. too) is vendored
+# in browser/shared-extension and pinned by browser/shared-extension.lock.json. The release ships it
+# as the browser-extension folder, the unpacked build a technician loads by hand when Chrome cannot
+# install the Chrome Web Store copy. Re-vendor with browser/vendor-shared-extension.ps1; never edit.
+foreach(_sak_shared_extension_input
+        "browser/shared-extension/manifest.json" "browser/shared-extension.lock.json")
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_sak_shared_extension_input}")
+        message(FATAL_ERROR "${_sak_shared_extension_input} not found. Restore it from git or "
+                            "re-vendor with 'pwsh -File browser/vendor-shared-extension.ps1'.")
+    endif()
+endforeach()
 
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/filesystem/manifest.json")
     message(FATAL_ERROR "Partition filesystem tool manifest not bundled. "
@@ -1628,20 +2420,21 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon.ico")
     )
 endif()
 
-# Signed browser-control extension CRX: the assistant force-installs this into Chrome.
-# Copied next to the exe so BrowserExtensionInstaller finds it at <appDir>/<crx name>.
-# Staged by an always-run target for the same reason as the AI manifests: a re-signed
-# CRX must not wait for an unrelated relink before it reaches the output directory.
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/browser/dist/sak_browser_control.crx")
-    add_custom_target(sak_stage_browser_crx ALL
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/browser/dist/sak_browser_control.crx"
-            "$<TARGET_FILE_DIR:sak_utility>/sak_browser_control.crx"
-        COMMENT "Staging browser-control extension CRX to output directory"
-        VERBATIM
-    )
-    add_dependencies(sak_stage_browser_crx sak_utility)
-endif()
+# The shared browser extension, verified against its lock and staged beside the exe as
+# browser-extension (the folder the panel's manual install points Chrome at). An always-run
+# target, so a re-vendored build reaches the output directory without waiting for a relink; the
+# script fails the build on a file the lock does not name, a missing file, a SHA-256 that is not
+# the lock's, or anything that looks like a private key, and checks the staged copy again.
+add_custom_target(sak_stage_browser_extension ALL
+    COMMAND ${CMAKE_COMMAND}
+        "-DSAK_SHARED_EXTENSION_DIR=${CMAKE_CURRENT_SOURCE_DIR}/browser/shared-extension"
+        "-DSAK_SHARED_EXTENSION_LOCK=${CMAKE_CURRENT_SOURCE_DIR}/browser/shared-extension.lock.json"
+        "-DSAK_SHARED_EXTENSION_DESTINATION=$<TARGET_FILE_DIR:sak_utility>/browser-extension"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/verify_shared_extension.cmake"
+    COMMENT "Verifying and staging the shared browser extension to the output directory"
+    VERBATIM
+)
+add_dependencies(sak_stage_browser_extension sak_utility)
 
 # Compile definitions
 target_compile_definitions(sak_utility PRIVATE
@@ -1917,6 +2710,27 @@ add_custom_target(sak_script_types DEPENDS "${SAK_SCRIPT_TYPES_DLL}" "${SAK_SCRI
 add_dependencies(sak_foundation sak_script_types)
 set_source_files_properties(src/core/program_integrity.cpp PROPERTIES
     OBJECT_DEPENDS "${SAK_SCRIPT_TYPES_PIN}")
+
+# The web host's DLLs (R5), pinned the same way by the SHA-256 of the DLLs this build linked, per
+# configuration (cmake/web_host_pin.cmake). Neither DLL links sak_foundation
+# (sak_assert_web_host_dll_links), so program_integrity can wait for them without a cycle; the
+# compiler's own include tracking rebuilds program_integrity.cpp when a pin changes.
+set(SAK_WEB_HOST_PIN "${CMAKE_CURRENT_BINARY_DIR}/include/$<CONFIG>/sak/web_host_pin.inc")
+set(_sak_web_host_pin_args "-DSAK_POLICY_DLL=$<TARGET_FILE:sak_web_host_policy>")
+set(_sak_web_host_pin_depends sak_web_host_policy)
+if(TARGET sak_web_host)
+    list(APPEND _sak_web_host_pin_args "-DSAK_GLUE_DLL=$<TARGET_FILE:sak_web_host>")
+    list(APPEND _sak_web_host_pin_depends sak_web_host)
+endif()
+add_custom_command(OUTPUT "${SAK_WEB_HOST_PIN}"
+    COMMAND ${CMAKE_COMMAND} ${_sak_web_host_pin_args} "-DSAK_OUTPUT=${SAK_WEB_HOST_PIN}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/web_host_pin.cmake"
+    DEPENDS ${_sak_web_host_pin_depends} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/web_host_pin.cmake"
+    COMMENT "Pinning the web host DLLs"
+    VERBATIM)
+add_custom_target(sak_web_host_pins DEPENDS "${SAK_WEB_HOST_PIN}")
+add_dependencies(sak_foundation sak_web_host_pins)
+target_include_directories(sak_foundation PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include/$<CONFIG>")
 add_custom_command(TARGET sak_utility POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SAK_SCRIPT_TYPES_DLL}"
         "$<TARGET_FILE_DIR:sak_utility>/sak_script_types.dll"
@@ -1942,6 +2756,11 @@ set(_sak_manifest_debug_files "")
 if(MSVC AND ENABLE_ASAN)
     list(APPEND _sak_manifest_debug_files "${SAK_ASAN_RUNTIME}")
 endif()
+# With the web host, Qt WebEngine's helper and Chromium's data are pinned too (W3).
+set(_sak_manifest_webengine "")
+if(SAK_WEB_HOST)
+    set(_sak_manifest_webengine QT_WEBENGINE "${QT6_INSTALL_PREFIX}")
+endif()
 include(cmake/program_manifest.cmake)
 sak_write_program_manifest("${CMAKE_CURRENT_BINARY_DIR}/include/sak/program_manifest.inc"
     QT_BIN "${_sak_qt_bin_dir}"
@@ -1950,6 +2769,7 @@ sak_write_program_manifest("${CMAKE_CURRENT_BINARY_DIR}/include/sak/program_mani
     VCPKG_BIN "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin"
     DEBUG_VCPKG_BIN "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/bin"
     DEBUG_FILES ${_sak_manifest_debug_files}
+    ${_sak_manifest_webengine}
     TOOLS "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 
 # ============================================================================
@@ -2081,6 +2901,7 @@ message(STATUS "Compiler:          ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER
 message(STATUS "Platform:          ${CMAKE_SYSTEM_NAME}")
 message(STATUS "Qt Version:        ${Qt6_VERSION}")
 message(STATUS "Build Testing:     ${BUILD_TESTING}")
+message(STATUS "Web host glue:     ${SAK_WEB_HOST}")
 # Report what is actually instrumented, not what was requested. An option that
 # reads ON while nothing carries the instrumentation is the exact failure this
 # file already had to fix once for /fsanitize=address.

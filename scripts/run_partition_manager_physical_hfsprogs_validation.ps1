@@ -26,6 +26,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "partition_manager_storage.ps1")
 $LargeDiskGuardBytes = 64GB
 $SparseCopyBufferBytes = 4MB
 $StaleSignatureClearBytes = 16MB
@@ -531,7 +532,7 @@ function Get-DiskSnapshot {
     return [pscustomobject]@{
         disk_number = [int]$disk.Number
         friendly_name = [string]$disk.FriendlyName
-        serial_number = [string]$disk.SerialNumber
+        serial_sha256 = ConvertTo-HardwareIdHash $disk.SerialNumber
         bus_type = [string]$disk.BusType
         partition_style = [string]$disk.PartitionStyle
         size_bytes = [string][uint64]$disk.Size
@@ -566,7 +567,7 @@ function Assert-PhysicalTarget {
     }
     if (-not [string]::IsNullOrWhiteSpace($ExpectedSerialNumber) -and
         "$($Disk.SerialNumber)" -ne $ExpectedSerialNumber) {
-        throw "Disk serial guard mismatch. Expected '$ExpectedSerialNumber', found '$($Disk.SerialNumber)'."
+        throw "Disk serial guard mismatch. Expected serial SHA-256 $(ConvertTo-HardwareIdHash $ExpectedSerialNumber), found $(ConvertTo-HardwareIdHash $Disk.SerialNumber)."
     }
     if (-not [string]::IsNullOrWhiteSpace($ExpectedFriendlyNamePattern) -and
         "$($Disk.FriendlyName)" -notmatch $ExpectedFriendlyNamePattern) {

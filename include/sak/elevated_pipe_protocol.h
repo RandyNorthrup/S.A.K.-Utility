@@ -22,10 +22,12 @@
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <utility>
 
 namespace sak {
 
@@ -63,6 +65,12 @@ inline constexpr char kPipeBasePath[] = "\\\\.\\pipe\\SAK_Elevated_";
 
 /// @brief Helper inactivity timeout (5 minutes)
 inline constexpr int kHelperTimeoutMs = 5 * 60 * 1000;
+
+/// @brief The helper's no-op task. Its only effect is the message itself, which restarts the
+///        helper's idle clock: ElevationBroker::refreshConnectedHelper sends it so an unattended AI
+///        session holds one helper for its whole length (owner bug U1, 2026-11-19) without
+///        lengthening kHelperTimeoutMs for any other caller.
+inline constexpr const char* kHelperKeepAliveTaskId = "KeepHelperAlive";
 
 /// @brief How long the client waits for a helper it started to open its pipe, and the helper for
 ///        the client to connect. The helper checks every program file before it opens the pipe;
@@ -119,7 +127,7 @@ using PipeReadSome = std::function<int(char* buffer, int wanted, int remaining_m
             return false;
         }
         if (got == 0) {
-            QThread::msleep(static_cast<unsigned long>(std::min(kPipeReadPollMs, remaining)));
+            QThread::sleep(std::chrono::milliseconds(std::min(kPipeReadPollMs, remaining)));
             continue;
         }
         total += got;
@@ -183,7 +191,7 @@ inline constexpr int kPipeNonceHexWidth = 16;
     // Fail closed above the 4 MiB ceiling: a larger payload would narrow through uint32_t
     // (truncating the framed length and desynchronizing the stream) and overflow the int
     // reserve() below. The read side rejects the same ceiling before it allocates.
-    if (static_cast<quint64>(payload.size()) > kPipeMaxPayload) {
+    if (std::cmp_greater(payload.size(), kPipeMaxPayload)) {
         return {};
     }
     uint32_t payload_len = static_cast<uint32_t>(payload.size());
@@ -366,7 +374,7 @@ struct PipeMessage {
     }
 
     QJsonParseError error;
-    auto doc = QJsonDocument::fromJson(payload, &error);
+    const auto doc = QJsonDocument::fromJson(payload, &error);
     if (error.error != QJsonParseError::NoError || !doc.isObject()) {
         return msg;  // valid = false
     }

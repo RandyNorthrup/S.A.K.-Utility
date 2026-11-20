@@ -20,8 +20,9 @@
 ///    refused with access denied).
 ///  - StagedFile: a new file written under a fresh random name inside a held directory with
 ///    CREATE_NEW (so a planted name is never opened), and published under its real name by a
-///    rename relative to the held directory's handle. Replacing an existing name replaces that
-///    name; a link there is replaced, never written through.
+///    rename relative to the held directory's handle, after FlushFileBuffers. Replacing an existing
+///    name replaces that name: a file or a file link there is replaced, never written through; a
+///    folder or a junction there refuses (Windows renames no file over a directory).
 ///  - removeTree: a recursive delete that removes a link itself and never what it points at.
 ///
 /// "Link" means a name-surrogate reparse point (a junction, a directory or file symbolic link).
@@ -29,12 +30,14 @@
 /// to these functions, because they do not redirect a path; the final-path check catches any that
 /// did. FAT, FAT32 and exFAT volumes cannot hold reparse points at all.
 
+#include <QByteArray>
 #include <QFile>
 #include <QString>
 #include <QStringList>
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -179,11 +182,16 @@ public:
     [[nodiscard]] std::expected<HeldDirectory, QString> createChild(const QString& name,
                                                                     const QString& sddl) const;
 
-    /// A fresh directory inside this one, named @p prefix followed by 32 random hex digits, created
-    /// with fail-if-exists. On a volume that keeps ACLs it gets the protected DACL @p sddl (pass an
-    /// empty string to inherit), so nobody outside it can create a link or a file in it.
+    /// A fresh directory inside this one, named @p prefix followed by @p random_hex_digits random
+    /// hex digits (32 at most), created with fail-if-exists. On a volume that keeps ACLs it gets
+    /// the protected DACL @p sddl (pass an empty string to inherit), so nobody outside it can
+    /// create a link or a file in it.
     [[nodiscard]] std::expected<HeldDirectory, QString> createUniqueChild(
-        const QString& prefix, const QString& sddl) const;
+        const QString& prefix,
+        const QString& sddl,
+        int random_hex_digits = kFullRandomHexDigits) const;
+
+    static constexpr int kFullRandomHexDigits = 32;
 
     /// The directory's real path, '\' separated.
     [[nodiscard]] const QString& path() const noexcept { return m_path; }
@@ -200,8 +208,9 @@ private:
 
 /// What publish() does when the real name is already taken.
 enum class Publish : uint8_t {
-    NoReplace,   ///< fail, leaving what is there untouched
-    ReplaceName  ///< replace that NAME; a link there is replaced, its target is never touched
+    NoReplace,    ///< fail, leaving what is there untouched
+    ReplaceName,  ///< replace that NAME (a file link there is replaced, its target never touched; a
+                  ///< folder or junction there refuses)
 };
 
 /// A new file written under a fresh random name inside a held directory: see the file comment.
@@ -240,11 +249,40 @@ private:
 
 /// Copy @p source to @p name inside @p directory through a staged file (CopyFileW into the random
 /// staging name, so attributes, times and alternate streams come along as they did with
-/// QFile::copy, then a rename by handle). A link at @p source is followed for READING only.
+/// QFile::copy, then a rename by handle). A link at @p source is followed for READING only. The
+/// copy is flushed to the disk before its name is published, as StagedFile::publish does. A
+/// read-only source's attribute is cleared on the staging copy (so it can be flushed, and
+/// removed when the publish is refused) and put back once it is published.
 [[nodiscard]] std::expected<void, QString> copyFileInto(const QString& source,
                                                         const HeldDirectory& directory,
                                                         const QString& name,
                                                         Publish mode);
+
+/// Judges a staged copy, by its staging path, before it is published under its real name.
+using StagedCheck = std::function<std::expected<void, QString>(const QString& staging_path)>;
+
+/// copyFileInto(), with @p before_publish asked about the staged copy first: the copy gets its
+/// real name only if the check passes, and is deleted otherwise.
+[[nodiscard]] std::expected<void, QString> copyFileIntoChecked(const QString& source,
+                                                               const HeldDirectory& directory,
+                                                               const QString& name,
+                                                               Publish mode,
+                                                               const StagedCheck& before_publish);
+
+/// Copy @p source to @p target, read the staged copy back, and give it its name only when its
+/// SHA-256 is @p expected_sha256. A copy that does not read back never appears under its name.
+[[nodiscard]] std::expected<void, QString> copyFileToVerified(const QString& source,
+                                                              const QString& target,
+                                                              Publish mode,
+                                                              const QByteArray& expected_sha256);
+
+/// Put a finished file (a downloaded image, a built ISO) at @p target: moved by handle when
+/// @p target is on the same volume, otherwise copyFileToVerified() against @p known_sha256 (or the
+/// source's own SHA-256 when that is empty). Nothing ever sits under @p target's name unproved.
+[[nodiscard]] std::expected<void, QString> placeFile(const QString& source,
+                                                     const QString& target,
+                                                     Publish mode,
+                                                     const QByteArray& known_sha256 = {});
 
 /// Move the name @p source (a link there moves as a link) to @p name inside @p directory, by a
 /// rename relative to the held directory's handle. Same volume only, like MoveFileExW without
@@ -267,6 +305,12 @@ private:
 /// Remove @p path and everything under it without following any link: a link (the top one or any
 /// inside) is removed itself, and what it points at is never touched. Read-only files are removed
 /// too. A missing @p path is success.
+///
+/// The guarantee covers the tree and @p path itself, NOT the folders above it: @p path is opened as
+/// spelt, so a junction above it is followed. The caller holds or resolves the parent folder first
+/// (HeldDirectory::open / app_paths::holdFolder, then the held folder's filePath()), as File
+/// Management's folder delete does; data-folder callers rely on reaching a portable copy through a
+/// junction above its own folder, so removeTree does not refuse one itself.
 [[nodiscard]] std::expected<void, QString> removeTree(const QString& path);
 
 /// A new, empty, ordinary file at @p name inside @p directory, created with CREATE_NEW without
@@ -285,6 +329,30 @@ private:
 /// which does) still can. Close the handle, then remove the file, once the reader is done.
 [[nodiscard]] std::expected<UniqueHandle, QString> writeHeldReadOnlyFile(
     const HeldDirectory& directory, const QString& name, const QByteArray& bytes);
+
+/// Append @p bytes to the ordinary file @p name inside @p directory, creating it when missing,
+/// without following a link: a link at that name, or a folder, is refused and nothing is written.
+/// The bytes go in as one write; when it falls short, the file is cut back to its old length, and
+/// the error says whether that worked, so a failed append never leaves half a record behind.
+/// With @p expected_size of 0 or more, the append is refused unless the file is still exactly
+/// that long (a caller that measured it first, so a concurrent writer is noticed, not merged).
+[[nodiscard]] std::expected<void, QString> appendToFile(const HeldDirectory& directory,
+                                                        const QString& name,
+                                                        const QByteArray& bytes,
+                                                        qint64 expected_size = -1);
+
+/// Write @p bytes as the whole content of @p name inside @p directory: a StagedFile written and
+/// published with Publish::ReplaceName, so a reader sees the old file or the new one, never half,
+/// and a link at the name is replaced, never written through.
+[[nodiscard]] std::expected<void, QString> replaceFile(const HeldDirectory& directory,
+                                                       const QString& name,
+                                                       const QByteArray& bytes);
+
+/// Delete the single name @p name inside @p directory by a handle opened without following a link
+/// (a link there is removed itself, never what it points at). A missing name is success; a folder
+/// is refused (removeTree is the call for a folder).
+[[nodiscard]] std::expected<void, QString> removeFile(const HeldDirectory& directory,
+                                                      const QString& name);
 
 /// 32 random hex digits from the system's cryptographic generator.
 [[nodiscard]] QString randomToken();

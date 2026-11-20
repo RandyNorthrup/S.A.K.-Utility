@@ -8,6 +8,9 @@
 #pragma once
 
 #include "sak/advanced_uninstall_types.h"
+#include "sak/install_footprint.h"
+#include "sak/leftover_shared_item_guard.h"
+#include "sak/windows_integration_scan.h"
 
 #include <QFileInfo>
 #include <QPair>
@@ -19,6 +22,7 @@
 #include <functional>
 #include <optional>
 #include <type_traits>
+#include <utility>
 
 #include <windows.h>
 
@@ -36,11 +40,17 @@ struct LeftoverScanReliability {
     bool services_ok{true};         ///< sc.exe query succeeded
     bool scheduled_tasks_ok{true};  ///< schtasks.exe /query succeeded
     bool firewall_ok{true};         ///< netsh advfirewall show rule succeeded (both directions)
-    bool startup_ok{true};   ///< Run-key registry reads succeeded (absent key is NOT failure)
-    bool registry_ok{true};  ///< post-uninstall registry snapshot fully enumerated (not partial)
+    bool startup_ok{true};      ///< Run-key registry reads succeeded (absent key is NOT failure)
+    bool registry_ok{true};     ///< post-uninstall registry snapshot fully enumerated (not partial)
+    QString registry_gap;       ///< what of the registry it could not read, when not
+    bool integration_ok{true};  ///< every read of the Windows-integration scan succeeded
+    QString integration_gap;    ///< the first read it could not make, when not
     [[nodiscard]] bool allOk() const {
-        return services_ok && scheduled_tasks_ok && firewall_ok && startup_ok && registry_ok;
+        return services_ok && scheduled_tasks_ok && firewall_ok && startup_ok && registry_ok &&
+               integration_ok;
     }
+    /// The phases that could not be read completely, named for a person ("services", ...).
+    [[nodiscard]] QStringList failedPhases() const;
 };
 
 /// @brief Scans for leftover files, folders, registry keys, services, and tasks
@@ -66,6 +76,34 @@ public:
     LeftoverScanner& operator=(const LeftoverScanner&) = delete;
     LeftoverScanner(LeftoverScanner&&) = default;
     LeftoverScanner& operator=(LeftoverScanner&&) = default;
+
+    /// @brief Reads what Windows records about everything still installed, for the shared-item
+    ///        rules every found item goes through (leftover_shared_item_guard.h).
+    using SharedEvidenceProvider = std::function<SharedItemEvidence(const SharedEvidenceExclusions&,
+                                                                    const std::atomic<bool>&)>;
+
+    /// @brief Replace the live evidence reader. The unit suites hand in fixed evidence, since a
+    ///        test may not depend on what is installed on the PC it runs on.
+    void setSharedEvidenceProvider(SharedEvidenceProvider provider) {
+        m_evidence_provider = std::move(provider);
+    }
+
+    /// @brief Finds what ties the program into Windows, by what it points at in the program's
+    ///        own folders (windows_integration_scan.h). Live by default; the unit suites hand in
+    ///        their own, since a test may not depend on what is installed where it runs.
+    using IntegrationScanner = std::function<QVector<LeftoverItem>(
+        const ProgramOwnership&, const std::atomic<bool>&, IntegrationReadGaps&)>;
+    void setIntegrationScanner(IntegrationScanner scanner) {
+        m_integration_scanner = std::move(scanner);
+    }
+
+    /// @brief What the program's installer recorded, captured before its uninstaller ran. What of
+    ///        it is still on the PC becomes leftovers the installer itself named.
+    void setInstallFootprint(const InstallFootprint& footprint) { m_footprint = footprint; }
+
+    /// @brief What the program being scanned for is, for the evidence to leave out: its Uninstall
+    ///        entry and its Windows Installer product code. Pure.
+    [[nodiscard]] static SharedEvidenceExclusions exclusionsFor(const ProgramInfo& program);
 
     /// @param reliability Optional out-param. When non-null and the scan is Advanced, its flags
     ///        record whether each shell-out system-object phase ACTUALLY completed (vs failed and
@@ -203,6 +241,9 @@ private:
 
     ProgramInfo m_program;
     ScanLevel m_level;
+    SharedEvidenceProvider m_evidence_provider;
+    IntegrationScanner m_integration_scanner;
+    InstallFootprint m_footprint;
     QSet<QString> m_registryBefore;
 
     /// Syntactically-screened install location (see ScreenedInstallLocation::syntactic).
@@ -244,6 +285,25 @@ private:
     ///        nothing safe to report.
     [[nodiscard]] QVector<LeftoverItem> reportOnlyInstallLocation() const;
 
+    // Phase 0: What the installer recorded and is still there
+    [[nodiscard]] QVector<LeftoverItem> scanInstallFootprint() const;
+
+    /// The program's own folders and files: its install record's roots and its proven install
+    /// folder. What ties it into Windows is found by pointing into these.
+    [[nodiscard]] ProgramOwnership ownership() const;
+    /// @p items made report-only: found by name alone, with no folder known to be the program's.
+    [[nodiscard]] static QVector<LeftoverItem> reportOnly(QVector<LeftoverItem> items);
+    /// Name the account each item belongs to when it is another one (user_accounts.h).
+    static void tagAccounts(QVector<LeftoverItem>& items);
+    /// Phase 4: services, tasks, COM, firewall rules, ... by what they point at in ownership();
+    /// by name, report-only, when no folder is known to be the program's.
+    [[nodiscard]] QVector<LeftoverItem> scanSystemObjects(const std::atomic<bool>& stop_requested,
+                                                          LeftoverScanReliability& rel);
+    /// @p all_items deduplicated (case-insensitively), pre-selected, and put through the
+    /// shared-item rules.
+    [[nodiscard]] QVector<LeftoverItem> screened(QVector<LeftoverItem> all_items,
+                                                 const std::atomic<bool>& stopRequested) const;
+
     // Phase 1: Remaining files at known install location
     QVector<LeftoverItem> scanInstallLocation(const std::atomic<bool>& stopRequested);
 
@@ -256,10 +316,13 @@ private:
     [[nodiscard]] LeftoverItem folderLeftover(const QFileInfo& folder,
                                               const QString& description,
                                               NameMatch match,
-                                              const std::atomic<bool>& stopRequested) const;
+                                              const std::atomic<bool>& stop_requested) const;
 
     // Phase 3: Registry (snapshot diff + known paths)
-    QVector<LeftoverItem> scanRegistryDiff(const std::atomic<bool>& stopRequested, bool& ok);
+    // (@p ok false, and @p gap naming why, when the after-snapshot could not read everything)
+    QVector<LeftoverItem> scanRegistryDiff(const std::atomic<bool>& stop_requested,
+                                           bool& ok,
+                                           QString& gap);
     QVector<LeftoverItem> scanKnownRegistryPaths(const std::atomic<bool>& stopRequested);
     [[nodiscard]] NameMatch registryKeyMatchesProgram(const QString& keyPath) const;
 
@@ -289,7 +352,7 @@ private:
     [[nodiscard]] bool scanRunKey(HKEY hive,
                                   const wchar_t* subkey,
                                   const QString& hive_name,
-                                  const std::atomic<bool>& stopRequested,
+                                  const std::atomic<bool>& stop_requested,
                                   QVector<LeftoverItem>& items) const;
     /// Match + append a single Run-key value (nesting/complexity split out of scanRunKey). Returns
     /// TRUE when the value was READ reliably (whether or not it matched this program), FALSE when
@@ -341,7 +404,7 @@ private:
 [[nodiscard]] QVector<LeftoverItem> buildServiceLeftoverItems(
     const QVector<QPair<QString, QString>>& services,
     const std::function<bool(const QString&)>& matches,
-    const std::atomic<bool>& stopRequested);
+    const std::atomic<bool>& stop_requested);
 
 // -- Compile-Time Invariants -------------------------------------------------
 

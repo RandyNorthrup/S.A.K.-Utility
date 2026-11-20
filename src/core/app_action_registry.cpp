@@ -54,15 +54,17 @@ QString registrationError(const QString& id,
                    "App action '%1' is destructive/catastrophic but is not marked mutating")
             .arg(id);
     }
-    return QString();
+    return {};
 }
 
 }  // namespace
 
 AppActionResult appActionCancelledResult() {
-    return {.success = false,
-            .message = QStringLiteral("Action cancelled"),
-            .data = QJsonObject{{QStringLiteral("cancelled"), true}}};
+    return {
+        .success = false,
+        .message = QStringLiteral("Action cancelled"),
+        .data = QJsonObject{{QStringLiteral("cancelled"), true}},
+    };
 }
 
 bool AppActionRegistry::registerAction(const AppActionDescriptor& descriptor,
@@ -167,9 +169,11 @@ AppActionResult AppActionRegistry::invoke(const QString& id,
             if (error != nullptr) {
                 *error = QStringLiteral("Unknown app action: %1").arg(id.trimmed());
             }
-            return {.success = false,
-                    .message = QStringLiteral("Unknown app action: %1").arg(id.trimmed()),
-                    .data = {}};
+            return {
+                .success = false,
+                .message = QStringLiteral("Unknown app action: %1").arg(id.trimmed()),
+                .data = {},
+            };
         }
         handler = it->invoke;  // copy the thunk so we can call it lock-free
     }

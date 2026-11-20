@@ -1,0 +1,6395 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "openrouter",
+ "request": {
+  "body": {
+   "max_tokens": 1024,
+   "messages": [
+    {
+     "content": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+     "role": "system"
+    },
+    {
+     "content": "Call the tool sak_session_search exactly once, with the query \"saklive\". When its result comes back, reply with that result word only.",
+     "role": "user"
+    }
+   ],
+   "model": "openai/gpt-5-nano",
+   "parallel_tool_calls": false,
+   "provider": {
+    "zdr": true
+   },
+   "stream": true,
+   "stream_options": {
+    "include_usage": true
+   },
+   "tool_choice": "auto",
+   "tools": [
+    {
+     "function": {
+      "description": "Run arbitrary Windows PowerShell on the user's PC and return stdout, stderr, exit code, timeout, and cancellation status. Use this when the user asks you to inspect, diagnose, repair, install, uninstall, download, check logs, or verify the local computer. Prefer read-only diagnostic commands before repair commands. This is the only tool that supports elevation.",
+      "name": "run_powershell",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "command": {
+         "description": "PowerShell command or multi-line script to execute.",
+         "type": "string"
+        },
+        "requires_admin": {
+         "description": "Whether this command requires administrator rights.",
+         "type": "boolean"
+        },
+        "timeout_seconds": {
+         "description": "Timeout in seconds, from 5 to 3600.",
+         "maximum": 3600,
+         "minimum": 5,
+         "type": "integer"
+        }
+       },
+       "required": [
+        "command",
+        "timeout_seconds",
+        "requires_admin"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Run a Windows cmd.exe command. Use when the task naturally fits cmd syntax or classic Windows tooling. Elevation is NOT supported for this tool yet; if you need admin rights, use run_powershell instead.",
+      "name": "run_cmd",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "command": {
+         "description": "cmd.exe command line. Will be invoked as `cmd.exe /c <command>`.",
+         "type": "string"
+        },
+        "requires_admin": {
+         "description": "Whether this command requires administrator rights.",
+         "type": "boolean"
+        },
+        "timeout_seconds": {
+         "description": "Timeout in seconds, from 5 to 3600.",
+         "maximum": 3600,
+         "minimum": 5,
+         "type": "integer"
+        }
+       },
+       "required": [
+        "command",
+        "timeout_seconds",
+        "requires_admin"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Launch an executable directly with explicit arguments. Use for vendor tools, installers, or any program where shell quoting would be error-prone. Elevation is NOT supported here yet; use run_powershell for admin tasks.",
+      "name": "run_process",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "arguments": {
+         "description": "Arguments passed verbatim to the program.",
+         "items": {
+          "description": "",
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "program": {
+         "description": "Absolute path or PATH-resolvable name of the executable.",
+         "type": "string"
+        },
+        "requires_admin": {
+         "description": "Whether the program requires admin rights. Must be false because run_process does not support elevation.",
+         "type": "boolean"
+        },
+        "timeout_seconds": {
+         "description": "Timeout in seconds, from 5 to 3600.",
+         "maximum": 3600,
+         "minimum": 5,
+         "type": "integer"
+        }
+       },
+       "required": [
+        "program",
+        "arguments",
+        "timeout_seconds",
+        "requires_admin"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Capture the user's primary screen and save it to the session artifacts. Returns the file path and dimensions. Use when visual evidence will materially help diagnose a UI issue or document state.",
+      "name": "take_screenshot",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "reason": {
+         "description": "Brief reason for the capture, recorded in the session log.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "reason"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Download a file from an https URL into the session artifacts/downloads folder. Returns the absolute path, byte size, and SHA-256 of the downloaded file. Use for vendor tools, log bundles, or other artifacts the user wants captured.",
+      "name": "download_file",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "filename": {
+         "description": "Suggested filename. If empty, derived from the URL.",
+         "type": "string"
+        },
+        "url": {
+         "description": "Absolute https URL to download.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "url",
+        "filename"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Use S.A.K. Utility's built-in bundled Chocolatey package manager. Use this before web search, raw choco/winget commands, or vendor downloads for app search, install, uninstall, upgrade, installed-version checks, and outdated-package checks. Do not use install/upgrade/uninstall as a substitute for running an installed app's scan/action. For scan requests, first check installed status and app capabilities through sak_provider_gateway; only install when the user explicitly asks to install, repair-install, or upgrade software.",
+      "name": "sak_package_manager",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "operation": {
+         "description": "Operation to run: search, install, uninstall, upgrade, is_installed, installed_version, outdated, version.",
+         "enum": [
+          "search",
+          "install",
+          "uninstall",
+          "upgrade",
+          "is_installed",
+          "installed_version",
+          "outdated",
+          "version"
+         ],
+         "type": "string"
+        },
+        "package_id": {
+         "description": "Chocolatey package id for install/uninstall/upgrade/status operations.",
+         "type": "string"
+        },
+        "query": {
+         "description": "Search text for operation=search; otherwise empty.",
+         "type": "string"
+        },
+        "timeout_seconds": {
+         "description": "Timeout in seconds, from 5 to 7200. Use 1800 or more for installs.",
+         "maximum": 7200,
+         "minimum": 5,
+         "type": "integer"
+        },
+        "version": {
+         "description": "Optional pinned package version. Empty means latest stable.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "operation",
+        "query",
+        "package_id",
+        "version",
+        "timeout_seconds"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Use S.A.K. Utility's built-in offline deployment/downloader workflow. Use this first when the user asks for offline installers, direct installer downloads, offline Chocolatey bundles, package presets, or installing from an offline bundle.",
+      "name": "sak_offline_downloader",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "manifest_path": {
+         "description": "Path to manifest.json for operation=install_bundle; otherwise empty.",
+         "type": "string"
+        },
+        "operation": {
+         "description": "Operation to run: search, presets, direct_download, build_bundle, install_bundle.",
+         "enum": [
+          "search",
+          "presets",
+          "direct_download",
+          "build_bundle",
+          "install_bundle"
+         ],
+         "type": "string"
+        },
+        "output_dir": {
+         "description": "Output directory for direct_download/build_bundle. Empty uses the current AI session artifacts folder.",
+         "type": "string"
+        },
+        "packages": {
+         "description": "Packages for direct_download/build_bundle. Each item needs package_id and version; version may be empty/latest.",
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "package_id": {
+            "description": "Chocolatey package id.",
+            "type": "string"
+           },
+           "version": {
+            "description": "Pinned package version, empty for latest.",
+            "type": "string"
+           }
+          },
+          "required": [
+           "package_id",
+           "version"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "query": {
+         "description": "Package/product search text for operation=search; otherwise empty.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "operation",
+        "query",
+        "output_dir",
+        "manifest_path",
+        "packages"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Use S.A.K. Utility's bundled provider registry. Use this before raw shell probing when checking MCP providers. Use operation=docs_query for Microsoft Learn MCP or Context7 public documentation lookup. Use operation=win32_mcp_call for bundled Win32 MCP desktop automation when local tools are enabled. Access mode and tool risk determine confirmation/security profile. App maintenance such as Microsoft Defender scans runs through sak_app_action.",
+      "name": "sak_provider_gateway",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "arguments": {
+         "description": "JSON object string for provider-specific arguments. Use {} when unused. For win32_mcp_call use {\"tool_name\":\"...\",\"tool_arguments\":{...},\"timeout_ms\":20000}. For Context7 docs_query use {\"libraryId\":\"...\"} after resolving a library id.",
+         "type": "string"
+        },
+        "operation": {
+         "description": "Operation to run: providers, provider_status, docs_query, win32_mcp_call.",
+         "enum": [
+          "providers",
+          "provider_status",
+          "docs_query",
+          "win32_mcp_call"
+         ],
+         "type": "string"
+        },
+        "provider_id": {
+         "description": "Provider id, e.g. microsoft_docs, context7, win32_mcp.",
+         "type": "string"
+        },
+        "query": {
+         "description": "Documentation or provider query; empty when unused.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "operation",
+        "provider_id",
+        "query",
+        "arguments"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Search saved S.A.K. AI session transcript and command indexes. Use this when debugging prior runs, finding QA failures, locating tool-loop evidence, or comparing a current issue against earlier sessions.",
+      "name": "sak_session_search",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "max_results": {
+         "description": "Maximum hits to return, from 1 to 100.",
+         "maximum": 100,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "query": {
+         "description": "Text to search across saved AI session titles, transcript, and command records.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "query",
+        "max_results"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "List and load reusable task-guidance skills. Call operation=\"list\" to discover available skills (id, description, when to use), then operation=\"load\" with a skill_id to read the full guidance before performing a matching task. Read-only guidance lookup with no PC, disk, or network access.",
+      "name": "sak_skill",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "operation": {
+         "description": "Which action to take: \"list\" returns the skill catalog (id, title, description, when-to-use); \"load\" returns the full guidance body for one skill_id.",
+         "enum": [
+          "list",
+          "load"
+         ],
+         "type": "string"
+        },
+        "skill_id": {
+         "description": "Skill id to load when operation is \"load\" (taken from the catalog). Pass an empty string when operation is \"list\".",
+         "type": "string"
+        }
+       },
+       "required": [
+        "operation",
+        "skill_id"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Delegate one scoped sub-task to a focused sub-agent and get its structured result back. Use this to parallelize independent investigation, isolate a noisy/large sub-task from the main thread, or run a specialist step (diagnose, research, verify) without cluttering this conversation. You remain the overseer: delegate concrete, self-contained objectives, then synthesize the sub-agent's result. For a large multi-step technician procedure, prefer a declared workflow instead.",
+      "name": "delegate_subagent",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "expected_output": {
+         "description": "Short description of the result you want back (e.g. \"root-cause summary + fix steps\"). The sub-agent returns a structured JSON result you then use.",
+         "type": "string"
+        },
+        "objective": {
+         "description": "The single, self-contained task for the sub-agent, written as a complete instruction. Include the context it needs; the sub-agent does not see the chat history.",
+         "type": "string"
+        },
+        "tool_policy": {
+         "description": "Optional capability ceiling for the sub-agent, clamped to this session's access mode (the sub-agent can never be more permissive than the session). Omit or use \"read_only_pc\" for a read/diagnose sub-agent.",
+         "enum": [
+          "no_local_execution",
+          "read_only_pc",
+          "download_only",
+          "package_tools_only",
+          "mutating_requires_lease",
+          "exclusive_mutating_executor"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "objective",
+        "tool_policy",
+        "expected_output"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Run a declared multi-step S.A.K. Utility workflow from the catalog end-to-end and get its structured result back. Use this for a full technician procedure that the catalog already covers (multi-phase diagnose/repair/verify with its own agents and gates) instead of driving each step yourself. Each phase is independently gated as it runs. Provide all required inputs; for a single scoped step prefer delegate_subagent.",
+      "name": "run_workflow",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "input_values": {
+         "description": "A JSON object, encoded as a string, mapping each of the workflow's required input ids to its value, e.g. {\"app_name\":\"Chrome\"}. Use \"{}\" if it needs none. If you are missing a required input, ask the user for it before calling this.",
+         "type": "string"
+        },
+        "workflow_id": {
+         "description": "The id of a workflow from the workflow catalog shown in your context (the value in brackets, e.g. \"browser_issue_cleanup\").",
+         "type": "string"
+        }
+       },
+       "required": [
+        "workflow_id",
+        "input_values"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    },
+    {
+     "function": {
+      "description": "Enumerate and run S.A.K. Utility's OWN built-in technician actions headless -- the same operations the app's panels perform (system file repair, disk checks, network reset, power optimization, reports, backups, and more). Call operation=\"list\" first to discover actions and their risk flags, then operation=\"run\" with an action_id. PREFER these app actions over raw run_powershell when an action already covers the task. Assisted Full Access confirms every non-read-only action; Unattended Full Access may run non-catastrophic actions without confirmation; Catastrophic actions always require explicit confirmation. A restore point is offered when eligible and must not be claimed unless creation succeeds.",
+      "name": "sak_app_action",
+      "parameters": {
+       "additionalProperties": false,
+       "properties": {
+        "action_id": {
+         "description": "Action id to run when operation is \"run\" (taken from the list). Empty string for \"list\".",
+         "type": "string"
+        },
+        "arguments": {
+         "description": "JSON object of arguments for the action, passed as a string (e.g. \"{}\"). Most actions take none; pass \"{}\".",
+         "type": "string"
+        },
+        "operation": {
+         "description": "\"list\" enumerates S.A.K. Utility's own built-in technician actions (id, title, description, category, and risk flags: read_only/mutating/destructive/requires_admin); \"run\" executes one action by id.",
+         "enum": [
+          "list",
+          "run"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "operation",
+        "action_id",
+        "arguments"
+       ],
+       "type": "object"
+      }
+     },
+     "type": "function"
+    }
+   ]
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Authorization": "<redacted>",
+   "Content-Type": "application/json",
+   "HTTP-Referer": "https://github.com/RandyNorthrup/S.A.K.-Utility",
+   "X-OpenRouter-Title": "S.A.K. Utility"
+  },
+  "method": "POST",
+  "url": "https://openrouter.ai/api/v1/chat/completions"
+ },
+ "response": {
+  "events": [
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "**Calling sak_session_search tool**\n\nI",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "**Calling sak_session_search tool**\n\nI",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " need",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " need",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " to",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " to",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " call",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " call",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " sak",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " sak",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "_session",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "_session",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "_search",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "_search",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " tool",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " tool",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " with",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " with",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " right",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " right",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " parameters",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " parameters",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ".",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ".",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " The",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " The",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " user",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " user",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " has",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " has",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " instructed",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " instructed",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " me",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " me",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " to",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " to",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " search",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " search",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " for",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " for",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " \"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " \"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "sak",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "sak",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "live",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "live",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "\"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "\"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " and",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " and",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " to",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " to",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " limit",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " limit",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " results",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " results",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " to",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " to",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " a",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " a",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " maximum",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " maximum",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " of",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " of",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " 10",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " 10",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ".",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ".",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " I",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " I",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "\u2019ll",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "\u2019ll",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " make",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " make",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " call",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " call",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " using",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " using",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " specified",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " specified",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " schema",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " schema",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " with",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " with",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " a",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " a",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " max",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " max",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "_results",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "_results",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " of",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " of",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " 10",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " 10",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ".",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ".",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " Once",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " Once",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " I",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " I",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " get",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " get",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " response",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " response",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ",",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ",",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " I",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " I",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " must",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " must",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " reply",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " reply",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " with",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " with",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " just",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " just",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " \"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " \"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "result",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "result",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " word",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " word",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ",\"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ",\"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " even",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " even",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " though",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " though",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " data",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " data",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " will",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " will",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " be",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " be",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " structured",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " structured",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " as",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " as",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " JSON",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " JSON",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ".",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ".",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " It's",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " It's",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " a",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " a",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " bit",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " bit",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " unclear",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " unclear",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ",",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ",",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " but",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " but",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " I'll",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " I'll",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " follow",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " follow",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " instruction",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " instruction",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " closely",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " closely",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "!",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "!",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "**Interpreting sak_session_search response**\n\nIt",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "**Interpreting sak_session_search response**\n\nIt",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " seems",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " seems",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " sak",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " sak",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "_session",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "_session",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "_search",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "_search",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " tool",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " tool",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " will",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " will",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " return",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " return",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " a",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " a",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " JSON",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " JSON",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " object",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " object",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " containing",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " containing",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " an",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " an",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " array",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " array",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " of",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " of",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " results",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " results",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " with",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " with",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " \"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " \"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "word",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "word",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "\"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "\"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " fields",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " fields",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ".",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ".",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " The",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " The",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " user",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " user",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " specifically",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " specifically",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " wants",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " wants",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " me",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " me",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " to",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " to",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " reply",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " reply",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " with",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " with",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " only",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " only",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " that",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " that",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " result",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " result",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " word",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " word",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ".",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ".",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " I",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " I",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "\u2019ll",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "\u2019ll",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " wait",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " wait",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " for",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " for",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " output",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " output",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ",",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ",",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " which",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " which",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " might",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " might",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " be",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " be",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " a",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " a",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " bit",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " bit",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " ambiguous",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " ambiguous",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ",",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ",",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " but",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " but",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " I",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " I",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " can",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " can",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " interpret",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " interpret",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " it",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " it",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " to",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " to",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " include",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " include",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " \"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " \"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "word",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "word",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "\"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "\"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " or",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " or",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " \"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " \"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "result",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "result",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ".\"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ".\"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " To",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " To",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " keep",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " keep",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " things",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " things",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " straightforward",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " straightforward",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ",",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ",",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " I",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " I",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "\u2019m",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "\u2019m",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " going",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " going",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " to",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " to",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " call",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " call",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " the",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " the",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " tool",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " tool",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " with",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " with",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " max",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " max",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "_results",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "_results",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " set",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " set",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " to",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " to",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " 1",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " 1",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " and",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " and",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " query",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " query",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " \"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " \"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "sak",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "sak",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "live",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "live",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": ".\"",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": ".\"",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " This",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " This",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " should",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " should",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " minimize",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " minimize",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " any",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " any",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": " complications",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": " complications",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": "!",
+        "reasoning_details": [
+         {
+          "format": "azure-openai-responses-v1",
+          "index": 0,
+          "summary": "!",
+          "type": "reasoning.summary"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": null,
+        "reasoning_details": [
+         {
+          "data": "gAAAAABq_xo5GQPV2EMo4eZS8lreYtoxQHK4koAn63B_HOsR2WVd0u3uzB7qakiu2No5o1g8ONe-XR4siqgRvcRrJWpqNf_t9Aw5sNkJk_0jYDkyzXKs1twFJ4KkAnYRJ_c7y4ch7_5zZHzG1j9lWnD9awe48Y73xdkS6SiQu-js6t5wGGYyq6RiJla-rx8Wk5DT6rXV8ARJBdyKx_A04X93U0NK43_nQzYyyWiNvI8xZObuMPPCsAMaqfBY4sbeYd_9Y9tlgCHzIeBndPM8tdWRXfzKRF1Yl8J48luIFRU9ZY9oMxX0uoSolYif7uiSsFFBV0P_SQ3vGG0Gik4dZqYPsz7YJtTOsQcZR_EXtKNPxC6rGCEDWaPtPenLBmhUliS0O3mf6s-EZgcR6_pMFZ6FHvXcSLGVJunMMNCqlcfzF7pFxSJw51tG8jPRDWSYgYf-QxbGlhuU0pPwIsMTitUQjDOOD84MsYBFwvFWfsdg-EC_SepzeRx0efxsZz8DMsZsc-rSNnur-18CQ-5tUosQmkVtIyaBqti-cwTTiJBzPuaYu7TEjedwf6UBVCRafjtiqk3uWYGV6qjhsEiLSPJbpOPVtFUHpO1X5-vxDyP4EO8up-UAU2zdwIS91Ix3Cxz_kkgAoni_Y2jMUnDxZJTB85R8kOZ-s48P5QQ_AavmOIj38Ebl_hl09FXLUTYu5e4_phRw3e98Dh03FvSOwowMJngcdpGndj8P6-3NubEnV-g3gvqRtmnz7LNRJYTxeVlfYhTkNWRwPvM1EYj3FIexVaatj65aLT_UEgpU7n5vxuoSyzbskNy-_2ShBklobUyc1dl0oSLekzpDhiM451jP7NanJW-RE0dV1219cUX9qIcQNccd02EwucMjj-lKtgYMMxzzB3PggdsTjorpa3-L39Jsiz6K2NCAJjNJKFdDy_a91ZmfTsEKqadAGRCsO3g9mLoHsrBTyRKRroywu7xhghVEt7OIbBUpYoLx7dzLXtaRlFC3rX-yzsD3Y2qT9dc_ysRMuUtFe_J8MJ6GAAfIV49Lp1DUiGG0TNUtn_dvAyyP5_N1cbYbWats4KY95ZHC3hSL_EdburGjpYc-CubWKd6mTOe0aiFKc_PDD758LUsN4x2I_eGymFOyVmZcxeFzMHUttzY2dFaXZntdQtOt4obJfqYtsJtqixiSfk-vaLd0baywcIuZYt27iUinRB2C_2R9fXI_IyuNXQgi9Dn9hCth04AYYNwG0an0I9nvM6nij_oiP3i-OMNcab7v7FC7mI2k1lvf8kdyge8876e-yFjFNZWYqMlDMlsp7Mp5H_QOiaQSJz27bQ3Ch74Hj1u_jJ0kkJJm4V9wwoixm5Pc8w67wteNz2Fnfcx3rZdwmQRl1sEP2I8QSnvEU9H6GKIcPasPV30L5w1iHwMJGr4kFEJNTdJc1KCnMX1r5FPF4QQoETVa-d__fzXy-wN-gn9OfJx6vH4IhjgYlEr7xxUnQo-QPAv-eHAmhOlwxD9DkSy7YXmyC0d7AuzvIANWRIlHo8dvDWpS-qhuGq5VzcpQlLJv8H3rJdyD4DCe-iJc7cdnHNF6hz5xgqYSXY-OXIQ0bcYYTXaXtANE65r8OFXj85_AMb_6lNFmwI0iytuJluF2On-qaKLEq-3pCeScqop9TAbMt97UEU3DHkEnpufvu3vF5iMeKfonQeIQxaTHrGpWhWxpK_Fljje7EHbTCgm0MMCIezSQAgewFkhCyavY82LiuTHziA370pou6bZ2geH_9PqILZF_6D3J0RQRAjvJWxko7OoEMQKBYSzVJDF1rMPxVN4E5px75rFJQTe_0IxO7jUpK41sPw87p9CXZCoJlNy1tf0tNJCMsiUMpvzC4krcGG4Y4lXrcKgMfrcbOENUXhd0YdwhNxr4acfv9tCJ1Ng-gwS5ZHoehPysYeHUkhifIgCrOoOmlSAI1cLe3x97K1XLR9ByU0BjOgCR4pDiPffvI8C2n9GCT8UmtVg2ZPB3FwG3wGorFRMqSAyzZompN9fwbUPfzRL8UOUfK5LBCWxwD3hUCSGhIXhR_On345724wC2gIP6lD1_x4nj3X7JMrZNDieUP6kSHGdx_tFyBRZN5rozepyEFNvv6EsILZlWSffTjYjm_sn9GvpJzzhIct3wS6SS6NkF9QbsPIQfX4Dop2sPJMj3WDVNKJYqJUtpqxlzlT-LGqmiKDOwcF2w585kGpHXoV8zBXR7vc9mCaZATOovzpcLSYsco-ek79Jsb7-X7fCxha8DCbWp3Y9GmgPG7KXRwfAbn9CPx2_bjAdLsYwtYwqxh5w8knjdlRev-aNHhvLwMefauQS2lX1b2XkKyoJVEN1FCB74tjXAk2dckXJZKAQguCEOrXnI2yfFqC-iubm16ZxWW5Evj3Xs9WC28562zml8DK7RvSFeGfF0aiuS0b7BqQh8Dsr9SP5b7oLOS6IOkLTv8VQwPjAbpsg80xU_70jz8hlGkevr7245rbx5AJ1ABzmONuHhEsbbjHdVfOcoaBAc2Ud1ieq5cOLOpHTzbHdvUaGyy1c2MA7w4-2VXkPxbKK-1zrruYmEtlHWISwIaTlkeac07dWdnw3-dYLgavvfAnDD1mk9nrwnx4UeLFja_KU5rTIjP91472eTUX03nNnShPqrkPSez8n-ywWDQjAiz53x4Om46aagPadxZkWZOntv_jGXPp_uiD5eKSW-PQ3N11qM03JerPIhIrDk2O7UfaAglz4R5wWNdcMt8swxdirRud_tNhdfd5aBRUL403mKN_BGjBjM3a_MLGN7J1i_oV86toFYKbd1P3VOXP6LGPunvJW0SzU9qwjDq8MFsLpdc2T5o03y0UdK7wwl4cevH6tfYeq9sR-Vf2YponyroyGURKrrYJuXXbyP3TmD-oiDWCiV4_fE5v7_3Heo5d0ageXY-gmNt674BBrjuZaKg2QcKmtPAWNrZXEqtWhKFdDvUQ3ccPMP83Pg3xSkpzZfMbZrsC91WwPKrntySNt4x-grQycvYc8hhxCKnS9idEVnxNAJ1HTurnp8TSOKMi13xH4bOJfnDxWn9wFNTlGYCZdOs_rjQ8S6NRPY2cMBxvMfdFNRWTbvlioJ6-cuV5Do5odtGIrZ8Ctt70LH8Kt6ra75wJIzHhdz3MuRZ4mG09y0oMnE8MJre4wdbblbMcc066MLHjzXg3cEVQLwgUrW0MK6ERUxPuMAdWXiZnRGshFzLC1gL0fdje3Ud_zbEe6r5x1F0D7N8Wg8cgFNsCOAYeyUGUOBLenIufraGHMsQZeiZMD5VuvA46tiqnQRaqu3ICAkPplKsVHkV4F5vKnklJiVlDunccDlFVd93UeC3jzGpKm7GeoXRlG-Fi-FUxmv3gl8FrwNCE8FOQpSrRN1X7Nq1usT2Uy_7oVriNEHQPfvL8upYEhG0-V77slHQvUsZwuA7awl-Lr4IwKy60FODe5P7iSgsrw44y3Z8EiRqbhrOhGQiUIW-JYrVX-nhJGq-l9gnWH23p2XJ7LFA9gVcRULHoaFAkUkOCCZ1VW_JraD_-sd_6lT_fD_PbtWHsiOCLZYbENaMYbilY7vRw9-MhvNGiz52_9D5sQeBihdV2wNuCR7BN4jAhsYj2H6WRgpRfQWZ0Jt0yXHwThsnr6XEKyK4XqToEWZx-NB57mQUrKxSlR0jKH6cS_VcM4Uxt4hP6lmf-WGa6HCFjUIqP_N9GUKK1-LRI9CQs3xER4FQHTUo05-hOlEExcxonTk16KgIaLWLjulaHytGljGWz1ojh5sP2mcNSbsT_A4XsTZzlenILFNVzC7RhyIxVirfc2STxhPARH-XPH2dk2zmdwtO4EsgB2rGCvAMJw2Jbyn6w1JCkyBTrSvWwmw4b44T0CMzs-OsZUtsveLLNYjYB3yHyH8SoPjjB9KWbMv11Aj6f6_LpN_-KyUsAHVxN7QItlEf4FZGXiY5gqFMscyK25kuZrBtsHeQmOpSKhiWHGDTlDfUJJTjk52pQN6aJfuxWo1HSW5_NIglZa1_Bneyn_dIzv_l2tpG8a3nujDuizhTPcz-jxLAxwezT4qzVHSwAhccnIWEgjvmGTkf7Y2rYOTdKtSX9XCLS-OhCW5NMeU69M1ciD7HCXRukVq_QuM8SgMpZkIFqkEBzGkfxhYCGwxcCYxQ-Dgmfn8xPZSlXaSp90w3FlFzKAF_hh0GOEGuVd9SzIIBdIwBYfbNBtrZWCGVdlpyl4wUSYncBpLC-LNFy0BVCR3xVoqwQykDK8fPxHnwvL1zRaKTB_fHFwP4ytk8Ix9BJPgnER_I_ksXImzA-YBkTnhZaH-AOSw830ksKDaWwp8e-1DZDWdQq9jfiwfYw-RLEGmIZn5scjz6aYd_KH6VE8DIwDGIReh5zKcx_9ffbRLSRdApast0T0-s3lJj1nEwjMYZahwStz1IqyyS-m45FG1AmKcTOsm5gLKFxUvNYrxl6fICW0uxWDNYEHOeKiymuIqwFuuoUP1hXfoHUrySgtYE2V--0rdN9y-izA6jnKqr9tfjE-pgxpMcPUcKz9Vd3XdXjzLsGBxaIJvUTkftDutbhkn2NuqZsNi4h79y2kXjBfFTZCxRxvO6sZMcIghAu5dF49dOl8Rac-OJw942cctO7eHEclYArdLrE1ENTx8S3MidtHiFTgJUwGb3_pOg5xEw7YlFUQQ3OUXx5A6ZOWrnrYKHk08wVy-XNnQj9nq5VlY8MGLZIXcZhf1ptC06PV9n29AdwlPljVUv7rtBpaTDTsYSrFhMcfy_YSYfJOHMooPh-f4ytBRlwsnU2BOZoMNVuBwUwg1tROx_z8H1MN2ybAnS3EGavtMb-wXmyjIbJlpUQl889UmAzxw51oRZGa9WM42VffYMJu6mQqi6J8F-vqS73E2DgqMpv4Ax7Tz1iUFN_rRBQ4aoPqtBx7N_P8QvuPZGfve_Jf6mTj6geacnJ97gyD15o45zr7AYnDjZVHT8FZBf1jBS-5HBPipGvUTHwgdallT2S1t5caPCgBcC88HUdnXDn6oVnb2yHa2okWvFp0Zzrw0F5JrCogQJiyTs6DEeM_TMFheuXBFBoASpyf6A65oS_j53d10M4yNijndHES0YApNZAKXSRr8EeUKeFCLUzeNU8qQNCRTccqW72mxsmF5VAKA5m2xy32anWmu_PxPaGfgxuUuFvXKxjsqg7MouhWEcHq7MJcritVwFpOX7x1dGJ_Q0sddENGTnq5OHGBOHVih-laH8atbyKiRIOhxR3o_HKifRj-fs9yoFoNSAAuwp30xxyE9IjcucoSbDY1_0l9OdDy-tIhFDzVwdb4IUla-1RGsxQfvPHbrv44Itcb0T_N2_sk7hS3bVvcsXqE5CHJvGcsjtStJPBCgO5_Bag8zolnrmvV6sOI1GfkWxyBlhd8IqVwSSLSlg2mhW7CKxAzrSMMwI45WaJMHbXmmvoIjp6beYUJCbGBsZqs5O6rimLDP1RvPeLqdtUBOt60DSPgw2mqZ-tdt2k782D_QPntqSqoQbhAlumB439P3YCH6VgFUYDjCAdnUGWQC5tkkjEVHkBs5k_aeizWogmR_s19hOOiOjT8fHPG4jPBhe4MTmHbKPOL8NW3EyEeV-qMUJFZcN59laLYxSO_jLHKjaLnWUjj8jzKHKSgXWSTeK-_zjJrjzzNFi-HUFbnE9QA_as1g8xGroQzfvq6SYtr04iY1pd5mx6ShjvmR5lbFmyl7i01SLmtyEnQQu0zwiXk5H78ZHtCuYY6nVbgNN0Tbrqz5CLUh6UYky6QKszVSM0SwM9d2vdepZ7GPZB2XBW0LZpy3E2yHtXItJqmehFjrCJ1jTGJgagH5qDOrryY9UO6UEBl9J6Au4BgI-K2-AO2e3RDZdroDg40o3CipDial-ve79JndF0nif1-IlAmfjGmo4bLNNj2F_SFCoZu8REKYnByDBndquMpGFiyQisqvBHIKQvoGwvuNqT6z50lk4bCzIik4mj7_ZdclbsQ_A9g-hf8xZk7bm62_3vqGmN3Cl-4yAEPAzDXsyhyThH9f_ictCt3RXXIHu3lsODcKPh-aX0MfYwAr6h_nYfpEgde7sYWOqxULdosba6_ZcSFgkH9-mveiDpwWp7waGGcMy55jI_HBpI1IABADqEmWNvifZL5kjlVM2Fxp9SVm0s8q9sB6qYEcl-BBw5HSCT2VzomvRB4d_TiUF-HtAEH0ssgxo7VUiHn52z_puazoxVDzm3VBi5UtlStV1jqBaazgIGGpIeXrW5xwy5jquMs_efFhKKWUalvhVzZEGLYHDIxvSvcBwgqC9dzwwyCF_mgnnoznKeBuH2SkrrCD7KQEyxXp8g6-GcCyjpv1_FUq9fcwFbyZtLt0NTLI9KA-bfBmKDlICefk.eyJlbmRwb2ludF9zbHVnIjoib3BlbmFpL2dwdC01LW5hbm8tMjAyNS0wOC0wN3xhenVyZSJ9",
+          "format": "azure-openai-responses-v1",
+          "id": "rs_0a36d4a3e99d3f57016aff1a3518608194a68a62b5db22460f",
+          "index": 1,
+          "type": "reasoning.encrypted"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "",
+           "name": "sak_session_search"
+          },
+          "id": "call_47hab3lh3AgGc8aF3EEScwnj",
+          "index": 0,
+          "type": "function"
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": ""
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "{\""
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "max"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "_results"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "\":"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": " "
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "1"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": ","
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": " \""
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "query"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "\":"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": " \""
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "sak"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "live"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "\"}"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": null,
+        "role": "assistant"
+       },
+       "finish_reason": "tool_calls",
+       "index": 0,
+       "native_finish_reason": "completed"
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "role": "assistant"
+       },
+       "finish_reason": "tool_calls",
+       "index": 0,
+       "native_finish_reason": "completed"
+      }
+     ],
+     "created": 1795103283,
+     "id": "gen-1795103283-1f2sHcLe95fvamSgut0Y",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure",
+     "service_tier": "default",
+     "usage": {
+      "completion_tokens": 433,
+      "completion_tokens_details": {
+       "audio_tokens": 0,
+       "image_tokens": 0,
+       "reasoning_tokens": 384
+      },
+      "cost": 0.0002912,
+      "cost_details": {
+       "upstream_inference_completions_cost": 0.0001732,
+       "upstream_inference_cost": 0.0002912,
+       "upstream_inference_prompt_cost": 0.000118
+      },
+      "is_byok": false,
+      "prompt_tokens": 2360,
+      "prompt_tokens_details": {
+       "audio_tokens": 0,
+       "cache_write_tokens": 0,
+       "cached_tokens": 0,
+       "video_tokens": 0
+      },
+      "total_tokens": 2793
+     }
+    }
+   },
+   {
+    "data": "[DONE]"
+   }
+  ],
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-04-tool-call",
+ "run": "20261119-154734"
+}

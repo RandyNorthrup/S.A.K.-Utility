@@ -5,6 +5,8 @@
 /// @brief Exports email items to standard file formats (EML, VCF, ICS, CSV)
 
 #include "sak/email_export_worker.h"
+
+#include "sak/app_paths.h"
 // sak::csvEscape -- the one CSV cell writer, with the CWE-1236 formula guard.
 #include "sak/csv_escape.h"
 #include "sak/email_constants.h"
@@ -17,6 +19,7 @@
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/mbox_parser.h"
+#include "sak/no_follow_fs.h"
 #include "sak/pdf_email_writer.h"
 #include "sak/pst_parser.h"
 #include "sak/pst_recurrence.h"
@@ -25,7 +28,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QScopeGuard>
 #include <QSet>
 #include <QTextStream>
@@ -318,9 +320,18 @@ sak::PstItemDetail mboxDetailAsPstItem(const sak::MboxMessageDetail& msg) {
     return item;
 }
 
+/// @p text with every line end, "\r\n" or a bare "\n", written as "\r\n". The text exports are
+/// written in binary, so this is the only line-end translation they get: Windows text mode turned
+/// the explicit "\r\n" ends into "\r\r\n".
+QString crlfLineEnds(QString text) {
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\n'), QStringLiteral("\r\n"));
+    return text;
+}
+
 void appendTextHeader(QTextStream& stream, const QString& label, const QString& value) {
     if (!value.isEmpty()) {
-        stream << label << QStringLiteral(": ") << value << "\r\n";
+        stream << label << QStringLiteral(": ") << crlfLineEnds(value) << "\r\n";
     }
 }
 
@@ -330,6 +341,42 @@ void appendTextHeader(QTextStream& stream, const QString& label, const QString& 
 bool textStreamOk(QTextStream& stream, QFileDevice& file) {
     stream.flush();
     return stream.status() == QTextStream::Ok && file.error() == QFileDevice::NoError;
+}
+
+/// A text export staged under a random name in its held folder (app_paths::stageFile), so a link
+/// at the folder is refused, never followed. It is written in binary: the exports write "\r\n"
+/// themselves (crlfLineEnds).
+std::expected<sak::no_follow::StagedFile, QString> stageTextExport(const QString& path) {
+    auto staged = sak::app_paths::stageFile(path);
+    if (!staged) {
+        sak::logError("Email export: cannot write {}: {}",
+                      path.toStdString(),
+                      staged.error().toStdString());
+    }
+    return staged;
+}
+
+/// Publish @p staged under its real name with @p mode, logging why when it cannot be.
+bool publishExport(sak::no_follow::StagedFile& staged, sak::no_follow::Publish mode) {
+    const auto published = staged.publish(mode);
+    if (!published) {
+        sak::logError("Email export: cannot publish the finished export {}: {}",
+                      staged.finalPath().toStdString(),
+                      published.error().toStdString());
+    }
+    return published.has_value();
+}
+
+/// Remove the export @p name from the folder @p folder_path without following a link.
+void removeExport(const QString& folder_path, const QString& name) {
+    const auto folder = sak::app_paths::holdFolder(folder_path, false);
+    const auto removed = folder ? sak::no_follow::removeFile(*folder, name)
+                                : std::expected<void, QString>(std::unexpected(folder.error()));
+    if (!removed) {
+        sak::logError("Email export: cannot remove {}: {}",
+                      name.toStdString(),
+                      removed.error().toStdString());
+    }
 }
 
 QString senderDisplayText(const sak::PstItemDetail& item) {
@@ -1023,11 +1070,15 @@ bool EmailExportWorker::writeVcf(const sak::PstItemDetail& contact,
     QString filename = name_part + QStringLiteral(".vcf");
     filename = resolveFilenameConflict(output_dir, filename);
 
-    QSaveFile file(output_dir + QLatin1Char('/') + filename);
-    if (!file.open(QIODevice::WriteOnly)) {
-        return false;
-    }
-    if (!sak::writeFully(file, content) || !file.commit()) {
+    // Staged in the held folder and published without replacing a name made since
+    // resolveFilenameConflict() chose this one; a link in the way is refused, never followed.
+    const auto saved = sak::app_paths::saveFile(output_dir + QLatin1Char('/') + filename,
+                                                content,
+                                                sak::no_follow::Publish::NoReplace);
+    if (!saved) {
+        sak::logError("Email export: cannot save the contact card {}: {}",
+                      filename.toStdString(),
+                      saved.error().toStdString());
         return false;  // A truncated .vcf is not a successful export.
     }
     return true;
@@ -1109,13 +1160,13 @@ QByteArray EmailExportWorker::buildVcfContent(const sak::PstItemDetail& contact)
 bool EmailExportWorker::writeIcs(const QVector<sak::PstItemDetail>& events,
                                  const QString& output_path) {
     const QByteArray content = buildIcsContent(events);
-    // QSaveFile writes to a temp sibling and atomically renames on commit(), so a
-    // failed write never truncates a previously valid .ics in place.
-    QSaveFile file(output_path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        return false;
-    }
-    if (!sak::writeFully(file, content) || !file.commit()) {
+    // Staged under a random name in the held folder and renamed over the name only when whole, so
+    // a failed write never truncates a previously valid .ics, and a link is never followed.
+    const auto saved = sak::app_paths::saveFile(output_path, content);
+    if (!saved) {
+        sak::logError("Email export: cannot save the calendar {}: {}",
+                      output_path.toStdString(),
+                      saved.error().toStdString());
         return false;  // A truncated .ics is not a successful export.
     }
     return true;
@@ -1134,14 +1185,14 @@ bool EmailExportWorker::writeCsv(const QVector<sak::PstItemDetail>& items,
                                  const QStringList& columns,
                                  QChar delimiter,
                                  bool include_header) {
-    // QSaveFile writes to a temp sibling and atomically renames on commit(), so a
-    // failed write never truncates a previously valid .csv in place.
-    QSaveFile file(output_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // Staged under a random name in the held folder and renamed over the name only when whole, so
+    // a failed write never truncates a previously valid .csv, and a link is never followed.
+    auto staged = stageTextExport(output_path);
+    if (!staged) {
         return false;
     }
 
-    QTextStream stream(&file);
+    QTextStream stream(&staged->device());
     stream.setEncoding(QStringConverter::Utf8);
     stream.setGenerateByteOrderMark(true);
 
@@ -1151,7 +1202,7 @@ bool EmailExportWorker::writeCsv(const QVector<sak::PstItemDetail>& items,
             if (col > 0) {
                 stream << delimiter;
             }
-            stream << sak::csvEscape(columns[col], delimiter);
+            stream << crlfLineEnds(sak::csvEscape(columns.at(col), delimiter));
         }
         stream << "\r\n";
     }
@@ -1162,12 +1213,13 @@ bool EmailExportWorker::writeCsv(const QVector<sak::PstItemDetail>& items,
             if (col > 0) {
                 stream << delimiter;
             }
-            stream << sak::csvEscape(csvFieldValue(item, columns[col]), delimiter);
+            stream << crlfLineEnds(sak::csvEscape(csvFieldValue(item, columns.at(col)), delimiter));
         }
         stream << "\r\n";
     }
 
-    if (!textStreamOk(stream, file) || !file.commit()) {
+    if (!textStreamOk(stream, staged->device()) ||
+        !publishExport(*staged, sak::no_follow::Publish::ReplaceName)) {
         return false;  // A truncated/failed CSV write is not a successful export.
     }
     return true;
@@ -1208,12 +1260,11 @@ bool EmailExportWorker::extractAttachment(PstParser* parser,
 // folder, or a link planted under a name the export was about to use, turned the export into an
 // administrator's write somewhere else. The folder is opened without following a link and held
 // for the run, and each attachment is written under a fresh random name and renamed into place
-// relative to its held folder, never replacing a name that appeared meanwhile.
+// relative to its held folder, never replacing a name that appeared meanwhile. A missing output
+// folder is made one held folder at a time (app_paths::holdFolder): QDir::mkpath followed a
+// junction above it and made the missing folders inside the junction's target (F-L4-5).
 std::expected<QString, QString> EmailExportWorker::openOutputFolder(const QString& output_path) {
-    if (!QDir(output_path).mkpath(QStringLiteral("."))) {
-        return std::unexpected(QStringLiteral("Failed to create output directory"));
-    }
-    auto folder = sak::no_follow::HeldDirectory::open(output_path);
+    auto folder = sak::app_paths::holdFolder(output_path, true);
     if (!folder) {
         sak::logError("Email export: output folder refused: {}", folder.error().toStdString());
         return std::unexpected(
@@ -1239,7 +1290,7 @@ bool EmailExportWorker::writeNewFile(const QString& folder_path,
     }
     const auto published = staged->publish(sak::no_follow::Publish::NoReplace);
     if (!published) {
-        sak::logError("Email export: cannot save {}: {}",
+        sak::logError("Email export: cannot place the new file {}: {}",
                       name.toStdString(),
                       published.error().toStdString());
     }
@@ -1284,8 +1335,13 @@ QString EmailExportWorker::sanitizeFilename(const QString& name, int max_length)
 }
 
 QString EmailExportWorker::resolveFilenameConflict(const QString& dir, const QString& filename) {
+    // A name is taken when anything has it, a link included: QFile::exists follows a link, so a
+    // dangling one looked free and the write then failed instead of moving on to the next name.
+    const auto taken = [](const QString& path) {
+        return sak::no_follow::entryKind(path) != sak::no_follow::EntryKind::Missing;
+    };
     const QString full_path = dir + QLatin1Char('/') + filename;
-    if (!QFile::exists(full_path)) {
+    if (!taken(full_path)) {
         return filename;
     }
 
@@ -1299,7 +1355,7 @@ QString EmailExportWorker::resolveFilenameConflict(const QString& dir, const QSt
         if (!ext.isEmpty()) {
             candidate += QLatin1Char('.') + ext;
         }
-        if (!QFile::exists(dir + QLatin1Char('/') + candidate)) {
+        if (!taken(dir + QLatin1Char('/') + candidate)) {
             return candidate;
         }
     }
@@ -1313,7 +1369,7 @@ QString EmailExportWorker::resolveFilenameConflict(const QString& dir, const QSt
     if (!ext.isEmpty()) {
         ts_candidate += QLatin1Char('.') + ext;
     }
-    if (!QFile::exists(dir + QLatin1Char('/') + ts_candidate)) {
+    if (!taken(dir + QLatin1Char('/') + ts_candidate)) {
         return ts_candidate;
     }
 
@@ -1340,21 +1396,23 @@ bool EmailExportWorker::writePlainText(const PlainTextWriteRequest& request,
     filename = resolveFilenameConflict(request.output_dir, filename);
     const QString full_path = request.output_dir + QLatin1Char('/') + filename;
 
-    // QSaveFile atomically renames on commit(), so a failed write leaves no
-    // truncated .txt behind.
-    QSaveFile file(full_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // Staged in the held folder and published without replacing a name made since
+    // resolveFilenameConflict() chose this one, so a failed write leaves no truncated .txt behind
+    // and a link is never followed.
+    auto staged = stageTextExport(full_path);
+    if (!staged) {
         return false;
     }
-    QTextStream stream(&file);
+    QTextStream stream(&staged->device());
     stream.setEncoding(QStringConverter::Utf8);
     appendPlainTextHeaders(stream, item, static_cast<int>(request.attachment_data.size()));
     stream << QStringLiteral("\r\n---\r\n\r\n");
-    stream << item.body_plain;
+    stream << crlfLineEnds(item.body_plain);
     if (item.body_plain.isEmpty() && !item.body_html.isEmpty()) {
-        stream << item.body_html;
+        stream << crlfLineEnds(item.body_html);
     }
-    if (!textStreamOk(stream, file) || !file.commit()) {
+    if (!textStreamOk(stream, staged->device()) ||
+        !publishExport(*staged, sak::no_follow::Publish::NoReplace)) {
         return false;  // A truncated/failed .txt write is not a successful export.
     }
     const QFileInfo info(full_path);
@@ -1364,7 +1422,7 @@ bool EmailExportWorker::writePlainText(const PlainTextWriteRequest& request,
             request.attachment_data, full_path, bytes_written, request.flatten_attachments)) {
         // A sidecar attachment failed: remove the main .txt so no partial artifact
         // (message body without its promised attachments) is left on disk.
-        QFile::remove(full_path);
+        removeExport(request.output_dir, filename);
         return false;
     }
     return true;
@@ -1461,8 +1519,9 @@ bool EmailExportWorker::saveSidecarAttachments(
                                    : exported_info.absolutePath() + QLatin1Char('/') +
                                          exported_info.completeBaseName() +
                                          QStringLiteral("_attachments");
-    const QDir dir;
-    if (!dir.mkpath(attach_dir)) {
+    // Made inside the held output folder, never through a link (F-L4-5).
+    if (const auto held = sak::app_paths::holdFolder(attach_dir, true); !held) {
+        sak::logError("Email export: attachment folder refused: {}", held.error().toStdString());
         return false;
     }
 
@@ -1500,9 +1559,12 @@ bool EmailExportWorker::exportAttachments(PstParser* parser,
             sub = QStringLiteral("message_%1").arg(item.node_id);
         }
         target_dir = output_dir + QLatin1Char('/') + sub;
-        if (!QDir().mkpath(target_dir)) {
-            result.errors.append(QStringLiteral("Item NID %1: failed to create attachment folder")
-                                     .arg(item.node_id));
+        // Made inside the held output folder, never through a link (F-L4-5).
+        if (const auto held = sak::app_paths::holdFolder(target_dir, true); !held) {
+            result.errors.append(
+                QStringLiteral("Item NID %1: failed to create attachment folder: %2")
+                    .arg(item.node_id)
+                    .arg(held.error()));
             return false;
         }
     }

@@ -421,15 +421,27 @@ void PartitionExecutor::relayOutputLine(StepOutputState* state, const QString& l
         }
         return;
     }
+    if (marker->percent) {
+        // A Progress line counts only for the phase it names, while that phase is open.
+        if (state->phase && state->phase->marker.work == marker->work) {
+            noteWindowsContinuedProgress(*state->phase,
+                                         *marker->percent,
+                                         QDateTime::currentDateTime());
+            Q_EMIT windowsPhaseProgressed(*state->phase);
+        }
+        return;
+    }
     if (marker->begin) {
         state->open_phase = *marker;
         const WindowsContinuedPhase phase{.step_summary = state->step_summary,
                                           .marker = *marker,
                                           .started_at = QDateTime::currentDateTime()};
+        state->phase = phase;
         Q_EMIT logMessage(windowsContinuedPhaseNotice(phase));
         Q_EMIT windowsPhaseStarted(phase);
         return;
     }
+    state->phase.reset();
     if (state->open_phase) {
         Q_EMIT logMessage(
             QStringLiteral("%1: Windows is no longer carrying out %2.")

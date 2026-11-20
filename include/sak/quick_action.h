@@ -40,7 +40,7 @@ public:
         SystemOptimization,
         Maintenance,
         Troubleshooting,
-        EmergencyRecovery
+        EmergencyRecovery,
     };
     Q_ENUM(ActionCategory)
 
@@ -48,11 +48,11 @@ public:
      * @brief Current status of the action
      */
     enum class ActionStatus {
-        Idle,      // Not started
-        Running,   // Currently executing
-        Success,   // Completed successfully
-        Failed,    // Failed with error
-        Cancelled  // Cancelled by user
+        Idle,       // Not started
+        Running,    // Currently executing
+        Success,    // Completed successfully
+        Failed,     // Failed with error
+        Cancelled,  // Cancelled by user
     };
     Q_ENUM(ActionStatus)
 

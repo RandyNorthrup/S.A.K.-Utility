@@ -6,14 +6,14 @@
 
 #include "sak/email_attachment_saver.h"
 
+#include "sak/app_paths.h"
 #include "sak/format_utils.h"
 #include "sak/logger.h"
+#include "sak/no_follow_fs.h"
 
 #include <QByteArray>
-#include <QFile>
 #include <QHashFunctions>
 #include <QRegularExpression>
-#include <QSaveFile>
 
 #include <utility>
 
@@ -52,28 +52,44 @@ QString sanitizeAttachmentFilename(const QString& filename) {
 // Save to exact path
 // ============================================================================
 
-AttachmentSaveResult saveAttachmentToPath(const QString& path, const QByteArray& data) {
-    // QSaveFile writes to a temporary and only replaces the target on commit(),
-    // so a short/failed write never leaves a truncated file reported as saved.
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
+namespace {
+
+/// Write @p data to @p path through a file staged under a random name in the held folder and
+/// published with @p mode, so a short or failed write never leaves a truncated file reported as
+/// saved, and a link at the folder is refused, never followed (an unpublished file is discarded).
+AttachmentSaveResult saveAttachment(const QString& path,
+                                    const QByteArray& data,
+                                    no_follow::Publish mode) {
+    auto staged = app_paths::stageFile(path);
+    if (!staged) {
         const QString error = QStringLiteral("Failed to save attachment: %1").arg(path);
-        sak::logError("Failed to save attachment: {}", path.toStdString());
+        sak::logError("Failed to save attachment: {}: {}",
+                      path.toStdString(),
+                      staged.error().toStdString());
         return {.success = false, .saved_path = path, .error_message = error};
     }
-    const qint64 written = file.write(data);
+    const qint64 written = staged->device().write(data);
     if (written != static_cast<qint64>(data.size())) {
-        file.cancelWriting();
         const QString error = QStringLiteral("Short write saving attachment: %1").arg(path);
         sak::logError("Short write saving attachment: {}", path.toStdString());
         return {.success = false, .saved_path = path, .error_message = error};
     }
-    if (!file.commit()) {
+    const auto published = staged->publish(mode);
+    if (!published) {
         const QString error = QStringLiteral("Failed to finalize attachment: %1").arg(path);
-        sak::logError("Failed to finalize attachment: {}", path.toStdString());
+        sak::logError("Failed to finalize attachment: {}: {}",
+                      path.toStdString(),
+                      published.error().toStdString());
         return {.success = false, .saved_path = path, .error_message = error};
     }
     return {.success = true, .saved_path = path, .error_message = {}};
+}
+
+}  // namespace
+
+AttachmentSaveResult saveAttachmentToPath(const QString& path, const QByteArray& data) {
+    // The exact path the caller chose: an existing file there is replaced, as before.
+    return saveAttachment(path, data, no_follow::Publish::ReplaceName);
 }
 
 // ============================================================================
@@ -101,7 +117,9 @@ AttachmentSaveResult saveAttachmentToDirectory(const QString& dir,
     const QString safe_name = sanitizeAttachmentFilename(filename);
     QString file_path = dir + QStringLiteral("/") + safe_name;
 
-    if (QFile::exists(file_path)) {
+    // A name is taken when anything has it, a link included: QFile::exists follows a link, so a
+    // dangling one looked free and the save then failed instead of moving on to the next name.
+    if (no_follow::entryKind(file_path) != no_follow::EntryKind::Missing) {
         const int dot = static_cast<int>(safe_name.lastIndexOf(QLatin1Char('.')));
         const QString base = (dot > 0) ? safe_name.left(dot) : safe_name;
         const QString ext = (dot > 0) ? safe_name.mid(dot) : QString();
@@ -110,19 +128,21 @@ AttachmentSaveResult saveAttachmentToDirectory(const QString& dir,
         do {
             file_path = QStringLiteral("%1/%2_%3%4").arg(dir, base, QString::number(counter), ext);
             ++counter;
-        } while (QFile::exists(file_path) && counter <= kMaxDedupeAttempts);
+        } while (no_follow::entryKind(file_path) != no_follow::EntryKind::Missing &&
+                 counter <= kMaxDedupeAttempts);
     }
 
     // Never write onto an existing file: when every dedupe slot is taken the loop
     // above exits with a path that still exists, and saveAttachmentToPath would
     // otherwise truncate it.
-    if (QFile::exists(file_path)) {
+    if (no_follow::entryKind(file_path) != no_follow::EntryKind::Missing) {
         const QString error = QStringLiteral("No unique attachment name available in: %1").arg(dir);
         sak::logError("No unique attachment name available in: {}", dir.toStdString());
         return {.success = false, .saved_path = file_path, .error_message = error};
     }
 
-    return saveAttachmentToPath(file_path, data);
+    // The name was chosen as free above: publish it without replacing a file made since.
+    return saveAttachment(file_path, data, no_follow::Publish::NoReplace);
 }
 
 // ============================================================================

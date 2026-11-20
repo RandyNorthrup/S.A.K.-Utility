@@ -13,6 +13,7 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QProcess>
+#include <QtConcurrent>
 #include <QtTest/QtTest>
 
 #include <atomic>
@@ -242,6 +243,7 @@ private Q_SLOTS:
     void releaseDestroysAStoppingWorkerAtOnce();
     void workerPtrResetReleasesThroughCustody();
     void threadCustodyReleasesAPlainQThread();
+    void threadCustodyRetainsAPoolTaskUntilItFinishes();
     void directDestructionPastDeadlineStopsInsteadOfTerminating();
 
 public:
@@ -584,6 +586,42 @@ void WorkerBaseTests::threadCustodyReleasesAPlainQThread() {
     facts->may_finish.store(true, std::memory_order_release);
     QTRY_VERIFY_WITH_TIMEOUT(observer.isNull(), kCustodyReapTimeoutMs);
     QVERIFY(facts->completed.load(std::memory_order_acquire));
+    QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before);
+}
+
+// An owner going away while its QtConcurrent task still runs used to wait for it on the GUI
+// thread. retainFuture keeps the state the task uses alive instead -- and destroys it on the
+// application thread only once the task has returned.
+void WorkerBaseTests::threadCustodyRetainsAPoolTaskUntilItFinishes() {
+    auto facts = std::make_shared<StubbornFacts>();
+    struct TaskState {
+        std::shared_ptr<StubbornFacts> facts;
+        ~TaskState() { facts->destroyed.store(true, std::memory_order_release); }
+    };
+    auto state = std::make_shared<TaskState>();
+    state->facts = facts;
+    // The task holds a raw pointer only, as retainFuture requires.
+    const QFuture<void> future = QtConcurrent::run([raw = state.get()]() {
+        raw->facts->entered.store(true, std::memory_order_release);
+        while (!raw->facts->may_finish.load(std::memory_order_acquire)) {
+            QThread::msleep(kWorkerStopPollMs);
+        }
+        raw->facts->completed.store(true, std::memory_order_release);
+    });
+    QVERIFY(waitForEntry(*facts));
+    const int custody_before = sak::ThreadCustody::retainedCount();
+    QElapsedTimer clock;
+    clock.start();
+    sak::ThreadCustody::retainFuture(future, std::move(state), QStringLiteral("pool task probe"));
+    QVERIFY2(clock.elapsed() < kCooperativeShutdownBudgetMs, "retainFuture waited for the task");
+    QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before + 1);
+    QCOMPARE(sak::ThreadCustody::retainedReasons().constLast(), QStringLiteral("pool task probe"));
+    QTest::qWait(static_cast<int>(kWorkerStopPollMs) * 5);
+    QVERIFY2(!facts->destroyed.load(std::memory_order_acquire),
+             "custody let the state go while the task still ran");
+    facts->may_finish.store(true, std::memory_order_release);
+    QTRY_VERIFY_WITH_TIMEOUT(facts->destroyed.load(std::memory_order_acquire),
+                             kCustodyReapTimeoutMs);
     QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before);
 }
 

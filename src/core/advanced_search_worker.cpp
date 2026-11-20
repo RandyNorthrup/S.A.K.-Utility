@@ -6,6 +6,7 @@
 
 #include "sak/advanced_search_worker.h"
 
+#include "sak/drive_root_type.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 
@@ -24,6 +25,7 @@
 #include <future>
 #include <memory>
 #include <thread>
+#include <utility>
 
 #include <windows.h>
 
@@ -152,20 +154,6 @@ constexpr int kTargetSearchBrowseMaxEntries = 10'000;
     return std::nullopt;
 }
 
-/// @brief Win32 drive type of @p path's "X:\" root, or 0 (DRIVE_UNKNOWN) when the
-///        path has no drive-letter root or the platform has no such concept.
-///        GetDriveTypeW answers from the local mount table, so it does not itself
-///        touch the (possibly unresponsive) share.
-[[nodiscard]] unsigned int rootDriveType(const QString& path) {
-    constexpr int kDriveRootLength = 3;
-    const QString root =
-        QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).left(kDriveRootLength);
-    if (root.size() < kDriveRootLength || root[1] != QLatin1Char(':')) {
-        return 0;
-    }
-    return GetDriveTypeW(reinterpret_cast<LPCWSTR>(root.utf16()));
-}
-
 /// @brief Owns a Win32 HANDLE and closes it exactly once, on every exit path.
 ///        CreateFileW and CreateEventW report failure differently
 ///        (INVALID_HANDLE_VALUE vs nullptr), so both count as "nothing owned".
@@ -271,11 +259,13 @@ struct BoundedReadWindow {
     while (filled < max_bytes) {
         const qint64 window = std::min(kNetworkReadWindowBytes, max_bytes - filled);
         data.resize(filled + window);
-        const BoundedReadWindow request{.file = file.get(),
-                                        .event = event.get(),
-                                        .offset = filled,
-                                        .bytes = static_cast<DWORD>(window),
-                                        .timeout_ms = timeout_ms};
+        const BoundedReadWindow request{
+            .file = file.get(),
+            .event = event.get(),
+            .offset = filled,
+            .bytes = static_cast<DWORD>(window),
+            .timeout_ms = timeout_ms,
+        };
         DWORD landed = 0;
         const auto step = readBoundedWindow(request, data.data() + filled, landed);
         if (step == AdvancedSearchWorker::NetworkReadStep::TimedOut) {
@@ -304,25 +294,25 @@ struct BoundedReadWindow {
 /// @param expectedSize    The uncompressed size from the ZIP header.
 /// @return The decompressed bytes, or an empty QByteArray on failure.
 [[nodiscard]] static QByteArray inflateZipEntry(const QByteArray& compressedData,
-                                                uint32_t expectedSize) {
-    if (compressedData.isEmpty() || expectedSize == 0) {
+                                                uint32_t expected_size) {
+    if (compressedData.isEmpty() || expected_size == 0) {
         return {};
     }
 
     // Cap at 64 MiB to prevent zip-bomb decompression
     constexpr uint32_t kMaxInflateSize = 64u * 1024u * 1024u;
-    if (expectedSize > kMaxInflateSize) {
+    if (expected_size > kMaxInflateSize) {
         return {};
     }
 
     QByteArray output;
-    output.resize(static_cast<qsizetype>(expectedSize));
+    output.resize(static_cast<qsizetype>(expected_size));
 
     z_stream strm{};
     strm.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(compressedData.constData()));
     strm.avail_in = static_cast<uInt>(compressedData.size());
     strm.next_out = reinterpret_cast<Bytef*>(output.data());
-    strm.avail_out = static_cast<uInt>(expectedSize);
+    strm.avail_out = static_cast<uInt>(expected_size);
 
     // -MAX_WBITS -> raw deflate (no zlib/gzip header), which is what ZIP uses
     int ret = inflateInit2(&strm, -MAX_WBITS);
@@ -353,16 +343,16 @@ auto AdvancedSearchWorker::compileRegex() const -> std::expected<QRegularExpress
         return std::unexpected(QStringLiteral("Search pattern is empty"));
     }
 
-    QString regexPattern = m_config.pattern;
+    QString regex_pattern = m_config.pattern;
 
     // Escape if not using regex mode
     if (!m_config.use_regex) {
-        regexPattern = QRegularExpression::escape(regexPattern);
+        regex_pattern = QRegularExpression::escape(regex_pattern);
     }
 
     // Wrap for whole-word matching
     if (m_config.whole_word) {
-        regexPattern = QString(R"(\b%1\b)").arg(regexPattern);
+        regex_pattern = QString(R"(\b%1\b)").arg(regex_pattern);
     }
 
     QRegularExpression::PatternOptions opts = QRegularExpression::DontCaptureOption;
@@ -371,7 +361,7 @@ auto AdvancedSearchWorker::compileRegex() const -> std::expected<QRegularExpress
         opts |= QRegularExpression::CaseInsensitiveOption;
     }
 
-    QRegularExpression regex(regexPattern, opts);
+    QRegularExpression regex(regex_pattern, opts);
 
     if (!regex.isValid()) {
         return std::unexpected(QString("Invalid regex: %1 at offset %2")
@@ -387,8 +377,8 @@ auto AdvancedSearchWorker::compileRegex() const -> std::expected<QRegularExpress
 bool AdvancedSearchWorker::isExcluded(const QString& path) const {
     return std::ranges::any_of(m_compiled_excludes,
 
-                               [&path](const auto& excludeRegex) {
-                                   return excludeRegex.match(path).hasMatch();
+                               [&path](const auto& exclude_regex) {
+                                   return exclude_regex.match(path).hasMatch();
                                });
 }
 
@@ -506,7 +496,7 @@ bool AdvancedSearchWorker::checkNetworkPathAccessible(const QString& path) const
         return info.exists() && info.isReadable();
     });
     std::future<bool> result = probe->get_future();
-    std::thread([probe]() { (*probe)(); }).detach();
+    std::thread([probe] { (*probe)(); }).detach();
     if (result.wait_for(std::chrono::seconds(timeout_sec)) != std::future_status::ready) {
         return false;
     }
@@ -537,15 +527,15 @@ auto AdvancedSearchWorker::prepareSearchConfig()
     // (signed-overflow UB) in buildContextMatch/appendArchiveLineMatches.
     m_config.context_lines = std::clamp(m_config.context_lines, 0, kAdvancedSearchMaxContextLines);
 
-    auto regexResult = compileRegex();
-    if (!regexResult) {
+    auto regex_result = compileRegex();
+    if (!regex_result) {
         logError(
             "AdvancedSearchWorker: regex compilation "
             "failed: {}",
-            regexResult.error().toStdString());
+            regex_result.error().toStdString());
         return std::unexpected(sak::error_code::invalid_argument);
     }
-    const auto& regex = regexResult.value();
+    const auto& regex = regex_result.value();
 
     // An invalid exclude pattern used to be silently dropped, so the search would
     // then descend into paths the user explicitly asked to exclude. Fail closed:
@@ -607,8 +597,7 @@ bool AdvancedSearchWorker::shouldSkipTargetFile(const FileManagementEntry& file)
     if (!matchesExtensionFilter(file.path)) {
         return true;
     }
-    return m_config.max_file_size > 0 &&
-           static_cast<qint64>(file.size_bytes) > m_config.max_file_size;
+    return m_config.max_file_size > 0 && std::cmp_greater(file.size_bytes, m_config.max_file_size);
 }
 
 bool AdvancedSearchWorker::processSearchFile(const QString& file_path,
@@ -904,7 +893,7 @@ void AdvancedSearchWorker::searchSingleFile(const QRegularExpression& regex,
         return;
     }
 
-    auto matches = searchFile(m_config.root_path, regex);
+    const auto matches = searchFile(m_config.root_path, regex);
     if (!matches.isEmpty()) {
         total_matches += static_cast<int>(matches.size());
         total_files++;
@@ -919,11 +908,11 @@ auto AdvancedSearchWorker::execute() -> std::expected<void, sak::error_code> {
             m_config.pattern.toStdString(),
             m_config.root_path.toStdString());
 
-    auto regexResult = prepareSearchConfig();
-    if (!regexResult) {
-        return std::unexpected(regexResult.error());
+    auto regex_result = prepareSearchConfig();
+    if (!regex_result) {
+        return std::unexpected(regex_result.error());
     }
-    const auto& regex = regexResult.value();
+    const auto& regex = regex_result.value();
 
     int totalMatches = 0;
     int totalFiles = 0;
@@ -977,7 +966,17 @@ static bool shouldSearchText(const QString& ext, bool handled_as_special) {
         return false;
     }
     static const QSet<QString> kBinaryImageExts = {
-        "jpg", "jpeg", "png", "tiff", "tif", "gif", "bmp", "webp", "heic", "heif"};
+        "jpg",
+        "jpeg",
+        "png",
+        "tiff",
+        "tif",
+        "gif",
+        "bmp",
+        "webp",
+        "heic",
+        "heif",
+    };
     return !kBinaryImageExts.contains(ext);
 }
 
@@ -1028,11 +1027,12 @@ QVector<SearchMatch> AdvancedSearchWorker::searchTargetFile(const FileManagement
         matches.append(collectMetadataMatches(file.path, regex, metadata));
     }
 
-    const uint64_t readLimit = m_config.max_file_size > 0
-                                   ? static_cast<uint64_t>(m_config.max_file_size)
-                                   : static_cast<uint64_t>(kDefaultBinarySearchBytes);
-    const auto read =
-        FileManagementFileSystemBridge::readFile(m_config.file_system_target, file.path, readLimit);
+    const uint64_t read_limit = m_config.max_file_size > 0
+                                    ? static_cast<uint64_t>(m_config.max_file_size)
+                                    : static_cast<uint64_t>(kDefaultBinarySearchBytes);
+    const auto read = FileManagementFileSystemBridge::readFile(m_config.file_system_target,
+                                                               file.path,
+                                                               read_limit);
     if (!read.ok) {
         // A failed read yields no content matches, indistinguishable from a file
         // that genuinely holds none. Record it so the run is reported incomplete
@@ -1441,7 +1441,7 @@ const char* resolveExifValuePtr(
 }
 
 void parseExifIFD(const QByteArray& tiffData,
-                  uint32_t ifdOffset,
+                  uint32_t ifd_offset,
                   bool littleEndian,
                   QMap<QString, QString>& metadata,
                   int depth = 0) {
@@ -1454,15 +1454,15 @@ void parseExifIFD(const QByteArray& tiffData,
     // All range checks use 64-bit math: ifdOffset, entry offsets, and value
     // sizes are attacker-controlled 32-bit fields, so 32-bit/int arithmetic
     // would wrap or go negative and defeat the bound.
-    if (static_cast<uint64_t>(ifdOffset) + kExifEntryCountBytes >
+    if (static_cast<uint64_t>(ifd_offset) + kExifEntryCountBytes >
         static_cast<uint64_t>(data_size)) {
         return;
     }
 
     const char* base = tiffData.constData();
-    const uint16_t entry_count = readU16(base + ifdOffset, littleEndian);
+    const uint16_t entry_count = readU16(base + ifd_offset, littleEndian);
     for (uint16_t i = 0; i < entry_count; ++i) {
-        const uint64_t entry_offset = static_cast<uint64_t>(ifdOffset) + kExifEntryCountBytes +
+        const uint64_t entry_offset = static_cast<uint64_t>(ifd_offset) + kExifEntryCountBytes +
                                       (static_cast<uint64_t>(i) * kExifIfdEntrySize);
         if (entry_offset + kExifIfdEntrySize > static_cast<uint64_t>(data_size)) {
             break;
@@ -1489,7 +1489,7 @@ void parseExifIFD(const QByteArray& tiffData,
         // cannot fit the buffer before it reaches the pointer math.
         const uint64_t total_bytes = static_cast<uint64_t>(count) *
                                      static_cast<uint64_t>(unit_size);
-        if (total_bytes > static_cast<uint64_t>(data_size)) {
+        if (std::cmp_greater(total_bytes, data_size)) {
             continue;
         }
         const char* value_ptr = resolveExifValuePtr(
@@ -1640,8 +1640,7 @@ void parseITXtChunk(const QByteArray& chunk_data, QMap<QString, QString>& metada
         }
         // A chunk that claims more bytes than remain is malformed: stop rather
         // than advance past the end.
-        if (static_cast<uint64_t>(chunk_len) >
-            static_cast<uint64_t>(fileData.size() - offset - kPngChunkOverheadBytes)) {
+        if (std::cmp_greater(chunk_len, fileData.size() - offset - kPngChunkOverheadBytes)) {
             break;
         }
 
@@ -1695,7 +1694,7 @@ bool collectFieldMatches(const MetadataMatchContext& ctx,
                          QVector<SearchMatch>& matches) {
     auto match_iter = regex.globalMatch(ctx.value);
     while (match_iter.hasNext()) {
-        auto regex_match = match_iter.next();
+        const auto regex_match = match_iter.next();
         matches.append(makeMetadataMatch(ctx, regex_match));
         if (max_results > 0 && matches.size() >= max_results) {
             return true;
@@ -1704,7 +1703,7 @@ bool collectFieldMatches(const MetadataMatchContext& ctx,
 
     auto key_iter = regex.globalMatch(ctx.key);
     while (key_iter.hasNext()) {
-        auto regex_match = key_iter.next();
+        const auto regex_match = key_iter.next();
         matches.append(makeMetadataMatch(ctx, regex_match, true));
         if (max_results > 0 && matches.size() >= max_results) {
             return true;
@@ -1822,10 +1821,12 @@ QVector<SearchMatch> AdvancedSearchWorker::searchImageMetadata(const QString& fi
             return matches;
         }
 
-        const MetadataMatchContext ctx{.file_path = filePath,
-                                       .key = it.key(),
-                                       .value = it.value(),
-                                       .field_index = field_index};
+        const MetadataMatchContext ctx{
+            .file_path = filePath,
+            .key = it.key(),
+            .value = it.value(),
+            .field_index = field_index,
+        };
         if (collectFieldMatches(ctx, regex, m_config.max_results, matches)) {
             return matches;
         }
@@ -1888,7 +1889,12 @@ constexpr std::uint16_t kZipZip64EndOfCentralDirTail = 0x0606;
 
 bool isMetadataTarget(const QString& entry_name) {
     static const QStringList kMetadataFiles = {
-        "docprops/core.xml", "docprops/app.xml", "meta.xml", "content.opf", "oebps/content.opf"};
+        "docprops/core.xml",
+        "docprops/app.xml",
+        "meta.xml",
+        "content.opf",
+        "oebps/content.opf",
+    };
     const QString lower = entry_name.toLower();
     return std::ranges::any_of(kMetadataFiles,
 
@@ -1896,7 +1902,7 @@ bool isMetadataTarget(const QString& entry_name) {
 }
 
 constexpr auto kXmlMetadataTagPattern = "<(?:dc:|cp:|dcterms:|meta:)?(\\w+)[^>]*>([^<]+)</";
-constexpr auto kPdfInfoPattern = "/(\\w+)\\s*\\(([^)]{0,500})\\)";
+constexpr auto kPdfInfoPattern = R"(/(\w+)\s*\(([^)]{0,500})\))";
 constexpr int kId3HeaderSize = 10;
 constexpr int kId3FrameIdSize = 4;
 constexpr int kId3FrameHeaderSize = 10;
@@ -1933,13 +1939,13 @@ constexpr std::uint32_t kMaxArchiveTextEntrySize = 10u * 1024u * 1024u;
 constexpr auto kArchiveEntryPrefix = "[Archive Entry] ";
 
 void extractXmlTags(const QString& xml_text, QMap<QString, QString>& metadata) {
-    static const QRegularExpression tagPattern(QString::fromLatin1(kXmlMetadataTagPattern),
-                                               QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression kTagPattern(QString::fromLatin1(kXmlMetadataTagPattern),
+                                                QRegularExpression::CaseInsensitiveOption);
 
     constexpr int kMaxValueLength = 1000;
-    auto tag_iter = tagPattern.globalMatch(xml_text);
+    auto tag_iter = kTagPattern.globalMatch(xml_text);
     while (tag_iter.hasNext()) {
-        auto tag_match = tag_iter.next();
+        const auto tag_match = tag_iter.next();
         const QString key = tag_match.captured(1).trimmed();
         const QString value = tag_match.captured(2).trimmed();
         if (!key.isEmpty() && !value.isEmpty() && value.length() < kMaxValueLength) {
@@ -1979,7 +1985,7 @@ QByteArray decompressZipEntry(
 
     const qsizetype data_start = offset + 30 + static_cast<qsizetype>(name_len) +
                                  static_cast<qsizetype>(extra_len);
-    const qsizetype entry_size = static_cast<qsizetype>(comp_size);
+    const auto entry_size = static_cast<qsizetype>(comp_size);
     if (data_start > data_size || entry_size > data_size - data_start) {
         return -1;
     }
@@ -2038,19 +2044,21 @@ QByteArray decompressZipEntry(
 
     auto matchIter = infoPattern.globalMatch(pdfText);
     while (matchIter.hasNext()) {
-        auto m = matchIter.next();
+        const auto m = matchIter.next();
         const QString key = m.captured(1);
         const QString value = m.captured(2).trimmed();
 
         // Only capture known PDF info keys
-        static const QSet<QString> kPdfInfoKeys = {"Title",
-                                                   "Author",
-                                                   "Subject",
-                                                   "Keywords",
-                                                   "Creator",
-                                                   "Producer",
-                                                   "CreationDate",
-                                                   "ModDate"};
+        static const QSet<QString> kPdfInfoKeys = {
+            "Title",
+            "Author",
+            "Subject",
+            "Keywords",
+            "Creator",
+            "Producer",
+            "CreationDate",
+            "ModDate",
+        };
 
         if (kPdfInfoKeys.contains(key) && !value.isEmpty()) {
             metadata.insert(key, value);
@@ -2093,18 +2101,20 @@ std::uint32_t readId3FrameSize(const QByteArray& file_data, int offset) {
 }
 
 const QMap<QByteArray, QString>& id3FrameNames() {
-    static const QMap<QByteArray, QString> kFrameNames = {{"TIT2", "Title"},
-                                                          {"TPE1", "Artist"},
-                                                          {"TALB", "Album"},
-                                                          {"TYER", "Year"},
-                                                          {"TDRC", "RecordingDate"},
-                                                          {"TRCK", "Track"},
-                                                          {"TCON", "Genre"},
-                                                          {"COMM", "Comment"},
-                                                          {"TPE2", "AlbumArtist"},
-                                                          {"TCOM", "Composer"},
-                                                          {"TPUB", "Publisher"},
-                                                          {"TCOP", "Copyright"}};
+    static const QMap<QByteArray, QString> kFrameNames = {
+        {"TIT2", "Title"},
+        {"TPE1", "Artist"},
+        {"TALB", "Album"},
+        {"TYER", "Year"},
+        {"TDRC", "RecordingDate"},
+        {"TRCK", "Track"},
+        {"TCON", "Genre"},
+        {"COMM", "Comment"},
+        {"TPE2", "AlbumArtist"},
+        {"TCOM", "Composer"},
+        {"TPUB", "Publisher"},
+        {"TCOP", "Copyright"},
+    };
     return kFrameNames;
 }
 
@@ -2122,8 +2132,7 @@ bool canReadId3Frame(const QByteArray& file_data,
     if (offset < 0 || max_offset < offset + kId3FrameHeaderSize) {
         return false;
     }
-    if (static_cast<std::uint64_t>(frame_size) >
-        static_cast<std::uint64_t>(max_offset - offset - kId3FrameHeaderSize)) {
+    if (std::cmp_greater(frame_size, max_offset - offset - kId3FrameHeaderSize)) {
         return false;
     }
     return offset + kId3FrameDataOffset <= file_data.size();
@@ -2211,7 +2220,14 @@ void captureId3Frame(const QByteArray& file_data,
 
 bool isZipMetadataExtension(const QString& ext) {
     static const QSet<QString> kZipMetadataExtensions = {
-        "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub"};
+        "docx",
+        "xlsx",
+        "pptx",
+        "odt",
+        "ods",
+        "odp",
+        "epub",
+    };
     return kZipMetadataExtensions.contains(ext);
 }
 
@@ -2231,7 +2247,8 @@ bool isArchiveTextExtension(const QString& ext) {
         "txt",  "md",  "csv", "json",  "xml",  "html", "htm", "css",  "js",  "py",
         "cpp",  "c",   "h",   "hpp",   "java", "rs",   "go",  "ts",   "tsx", "jsx",
         "rb",   "pl",  "sh",  "bat",   "ps1",  "yaml", "yml", "toml", "ini", "cfg",
-        "conf", "log", "sql", "xhtml", "svg",  "opf",  "ncx"};
+        "conf", "log", "sql", "xhtml", "svg",  "opf",  "ncx",
+    };
     return kArchiveTextExts.contains(ext);
 }
 
@@ -2312,7 +2329,11 @@ QVector<SearchMatch> AdvancedSearchWorker::collectMetadataMatches(
 
         const QString& value = it.value();
         const MetadataMatchContext ctx{
-            .file_path = file_path, .key = it.key(), .value = value, .field_index = fieldIndex};
+            .file_path = file_path,
+            .key = it.key(),
+            .value = value,
+            .field_index = fieldIndex,
+        };
 
         if (collectFieldMatches(ctx, regex, m_config.max_results, matches)) {
             return matches;
@@ -2373,7 +2394,7 @@ std::optional<AdvancedSearchWorker::ArchiveEntry> AdvancedSearchWorker::readArch
     // caller's offset backwards into an out-of-bounds read.
     const qsizetype data_start = static_cast<qsizetype>(offset) + kZipLocalHeaderSize +
                                  static_cast<qsizetype>(nameLen) + static_cast<qsizetype>(extraLen);
-    const qsizetype entry_size = static_cast<qsizetype>(compSize);
+    const auto entry_size = static_cast<qsizetype>(compSize);
     if (data_start > data_size || entry_size > data_size - data_start) {
         return std::nullopt;
     }
@@ -2466,33 +2487,33 @@ bool AdvancedSearchWorker::appendArchiveContentMatches(const QByteArray& archive
                                                        const ArchiveEntry& entry,
                                                        const QRegularExpression& regex,
                                                        QVector<SearchMatch>& matches) {
-    const QString entryExt = QFileInfo(entry.name).suffix().toLower();
-    if (!isArchiveTextCompression(entry.compression_method) || !isArchiveTextExtension(entryExt)) {
+    const QString entry_ext = QFileInfo(entry.name).suffix().toLower();
+    if (!isArchiveTextCompression(entry.compression_method) || !isArchiveTextExtension(entry_ext)) {
         return false;
     }
     if (entry.data_start + entry.entry_size > archive_data.size() || entry.uncompressed_size == 0 ||
         entry.uncompressed_size >= kMaxArchiveTextEntrySize ||
-        entry.entry_size >= static_cast<int>(kMaxArchiveTextEntrySize)) {
+        std::cmp_greater_equal(entry.entry_size, kMaxArchiveTextEntrySize)) {
         // Cap the COPIED bytes (entry_size == the on-disk/compressed size) too, not just the
         // declared uncompressed size: a stored entry copies entry_size bytes verbatim, so an
         // over-cap compressed size must be refused before mid()+split materialize it.
         return false;
     }
 
-    QByteArray entryData;
+    QByteArray entry_data;
     if (entry.compression_method == kZipMethodStored) {
-        entryData = archive_data.mid(entry.data_start, entry.entry_size);
+        entry_data = archive_data.mid(entry.data_start, entry.entry_size);
     } else {
-        entryData = inflateZipEntry(archive_data.mid(entry.data_start, entry.entry_size),
-                                    entry.uncompressed_size);
+        entry_data = inflateZipEntry(archive_data.mid(entry.data_start, entry.entry_size),
+                                     entry.uncompressed_size);
     }
 
-    if (entryData.isEmpty()) {
+    if (entry_data.isEmpty()) {
         return false;
     }
 
     return appendArchiveLineMatches(
-        entry.path, QString::fromUtf8(entryData).split('\n'), regex, matches);
+        entry.path, QString::fromUtf8(entry_data).split('\n'), regex, matches);
 }
 
 qsizetype AdvancedSearchWorker::scanArchiveEntries(const QByteArray& archive_data,
@@ -2575,20 +2596,20 @@ QVector<SearchMatch> AdvancedSearchWorker::searchBinary(const QString& filePath,
     QVector<SearchMatch> matches;
 
     // Size guard -- refuse to load extremely large files into memory
-    const qint64 maxBinarySize = m_config.max_file_size > 0 ? m_config.max_file_size
-                                                            : kDefaultBinarySearchBytes;
+    const qint64 max_binary_size = m_config.max_file_size > 0 ? m_config.max_file_size
+                                                              : kDefaultBinarySearchBytes;
     const qint64 binary_size = QFileInfo(filePath).size();
-    if (binary_size > maxBinarySize) {
+    if (binary_size > max_binary_size) {
         logWarning("AdvancedSearchWorker: binary file '{}' exceeds size limit ({} bytes), skipping",
                    filePath.toStdString(),
                    binary_size);
         recordUnreadableFile(
-            filePath, QStringLiteral("exceeds the %1-byte binary read limit").arg(maxBinarySize));
+            filePath, QStringLiteral("exceeds the %1-byte binary read limit").arg(max_binary_size));
         return matches;
     }
 
     // Read file as raw bytes (bounded reader: a network path gets a read timeout).
-    const auto read = readSearchFileBytes(filePath, maxBinarySize);
+    const auto read = readSearchFileBytes(filePath, max_binary_size);
     if (!read) {
         // Not scanned at all: an empty result here must not read as "no match".
         recordUnreadableFile(filePath, read.error());
@@ -2609,19 +2630,19 @@ QVector<SearchMatch> AdvancedSearchWorker::searchBinary(const QString& filePath,
         auto regexMatch = matchIter.next();
 
         // With a Latin-1 decode the code-unit position IS the raw byte offset.
-        const int matchStartByte = static_cast<int>(regexMatch.capturedStart());
-        const int matchEndByte = static_cast<int>(regexMatch.capturedEnd());
+        const int match_start_byte = static_cast<int>(regexMatch.capturedStart());
+        const int match_end_byte = static_cast<int>(regexMatch.capturedEnd());
 
         SearchMatch match;
         match.file_path = filePath;
-        match.line_number = matchStartByte;  // byte offset into the raw file
+        match.line_number = match_start_byte;  // byte offset into the raw file
         match.line_content = regexMatch.captured();
         match.match_start = 0;
         match.match_end = static_cast<int>(regexMatch.capturedLength());
 
         // Provide hex context (16 bytes before and after)
-        const int start = std::max(0, matchStartByte - 16);
-        const int end = std::min(static_cast<int>(content.size()), matchEndByte + 16);
+        const int start = std::max(0, match_start_byte - 16);
+        const int end = std::min(static_cast<int>(content.size()), match_end_byte + 16);
         const QByteArray context = content.mid(start, end - start);
         match.context_before.append(QString("Hex: %1").arg(QString(context.toHex(' '))));
 
@@ -2645,19 +2666,20 @@ QVector<SearchMatch> AdvancedSearchWorker::searchBinaryBytes(
     while (matchIter.hasNext()) {
         const auto regexMatch = matchIter.next();
 
-        const int matchStartByte = static_cast<int>(regexMatch.capturedStart());
-        const int matchEndByte = static_cast<int>(regexMatch.capturedEnd());
+        const int match_start_byte = static_cast<int>(regexMatch.capturedStart());
+        const int match_end_byte = static_cast<int>(regexMatch.capturedEnd());
 
         SearchMatch match;
         match.file_path = file_path;
-        match.line_number = matchStartByte;  // byte offset into the raw file
+        match.line_number = match_start_byte;  // byte offset into the raw file
         match.line_content = regexMatch.captured();
         match.match_start = 0;
         match.match_end = static_cast<int>(regexMatch.capturedLength());
 
         constexpr int kBinaryContextBytes = 16;
-        const int start = std::max(0, matchStartByte - kBinaryContextBytes);
-        const int end = std::min(static_cast<int>(data.size()), matchEndByte + kBinaryContextBytes);
+        const int start = std::max(0, match_start_byte - kBinaryContextBytes);
+        const int end = std::min(static_cast<int>(data.size()),
+                                 match_end_byte + kBinaryContextBytes);
         match.context_before.append(
             QString("Hex: %1").arg(QString(data.mid(start, end - start).toHex(' '))));
         matches.append(match);

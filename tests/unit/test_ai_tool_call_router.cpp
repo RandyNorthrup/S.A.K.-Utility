@@ -82,6 +82,9 @@ void AiToolCallRouterTests::kindForNameMapsKnownTools() {
              AiToolCallKind::DelegateSubagent);
     QCOMPARE(AiToolCallRouter::kindForName(QStringLiteral("run_workflow")),
              AiToolCallKind::RunWorkflow);
+    // flow_step drives the same runs, so a sub-agent is refused it like run_workflow.
+    QCOMPARE(AiToolCallRouter::kindForName(QStringLiteral("flow_step")),
+             AiToolCallKind::RunWorkflow);
     // sak_app_action must be a recognized built-in, or the tool loop rejects it as
     // "Unknown function" before the app-action handler runs.
     QCOMPARE(AiToolCallRouter::kindForName(QStringLiteral("sak_app_action")),

@@ -90,10 +90,12 @@ QVector<PartitionFileSystemToolRuntimeFile> objectRuntimeFiles(const QJsonObject
             files.append(PartitionFileSystemToolRuntimeFile{});
             continue;
         }
-        const QJsonObject fileObject = entry.toObject();
-        files.append({.relative_path = normalizedRelativePath(
-                          objectString(fileObject, QStringLiteral("relative_path"))),
-                      .sha256 = objectString(fileObject, QStringLiteral("sha256"))});
+        const QJsonObject file_object = entry.toObject();
+        files.append({
+            .relative_path =
+                normalizedRelativePath(objectString(file_object, QStringLiteral("relative_path"))),
+            .sha256 = objectString(file_object, QStringLiteral("sha256")),
+        });
     }
     return files;
 }
@@ -155,13 +157,13 @@ void validateDigestFields(const PartitionFileSystemToolSpec& tool, QStringList* 
         errors->append(
             QStringLiteral("Tool '%1' binary_sha256 is not a SHA-256 hex digest").arg(tool.id));
     }
-    for (const auto& runtimeFile : tool.runtime_files) {
-        if (!validSha256Hex(runtimeFile.sha256)) {
+    for (const auto& runtime_file : tool.runtime_files) {
+        if (!validSha256Hex(runtime_file.sha256)) {
             errors->append(
                 QStringLiteral("Tool '%1' runtime file sha256 is not a SHA-256 hex digest: %2")
                     .arg(tool.id,
-                         runtimeFile.relative_path.isEmpty() ? QStringLiteral("<missing path>")
-                                                             : runtimeFile.relative_path));
+                         runtime_file.relative_path.isEmpty() ? QStringLiteral("<missing path>")
+                                                              : runtime_file.relative_path));
         }
     }
 }
@@ -188,8 +190,9 @@ void validatePathAndHash(const PathHashCheck& check, QStringList* errors) {
         return;
     }
 
-    const QString actualHash = fileSha256Hex(filePath);
-    if (actualHash.isEmpty() || actualHash.compare(check.expected_hash, Qt::CaseInsensitive) != 0) {
+    const QString actual_hash = fileSha256Hex(filePath);
+    if (actual_hash.isEmpty() ||
+        actual_hash.compare(check.expected_hash, Qt::CaseInsensitive) != 0) {
         errors->append(
             QStringLiteral("Tool '%1' %2 hash mismatch").arg(check.tool_id, check.label));
     }
@@ -198,41 +201,47 @@ void validatePathAndHash(const PathHashCheck& check, QStringList* errors) {
 void validateBinaryPathAndHash(const PartitionFileSystemToolSpec& tool,
                                const QString& toolsRoot,
                                QStringList* errors) {
-    validatePathAndHash({.tool_id = tool.id,
-                         .relative_path = tool.relative_path,
-                         .expected_hash = tool.binary_sha256,
-                         .tools_root = toolsRoot,
-                         .label = QStringLiteral("binary")},
-                        errors);
+    validatePathAndHash(
+        {
+            .tool_id = tool.id,
+            .relative_path = tool.relative_path,
+            .expected_hash = tool.binary_sha256,
+            .tools_root = toolsRoot,
+            .label = QStringLiteral("binary"),
+        },
+        errors);
 }
 
 void validateRuntimeFiles(const PartitionFileSystemToolSpec& tool,
                           const QString& toolsRoot,
                           QStringList* errors) {
-    QStringList seenPaths;
-    for (const auto& runtimeFile : tool.runtime_files) {
-        if (runtimeFile.relative_path.trimmed().isEmpty()) {
+    QStringList seen_paths;
+    for (const auto& runtime_file : tool.runtime_files) {
+        if (runtime_file.relative_path.trimmed().isEmpty()) {
             errors->append(
                 QStringLiteral("Tool '%1' runtime file is missing relative_path").arg(tool.id));
         }
-        if (runtimeFile.sha256.trimmed().isEmpty()) {
+        if (runtime_file.sha256.trimmed().isEmpty()) {
             errors->append(QStringLiteral("Tool '%1' runtime file is missing sha256: %2")
                                .arg(tool.id,
-                                    runtimeFile.relative_path.isEmpty()
+                                    runtime_file.relative_path.isEmpty()
                                         ? QStringLiteral("<missing path>")
-                                        : runtimeFile.relative_path));
+                                        : runtime_file.relative_path));
         }
-        if (seenPaths.contains(runtimeFile.relative_path, Qt::CaseInsensitive)) {
+        if (seen_paths.contains(runtime_file.relative_path, Qt::CaseInsensitive)) {
             errors->append(QStringLiteral("Tool '%1' duplicates runtime file: %2")
-                               .arg(tool.id, runtimeFile.relative_path));
+                               .arg(tool.id, runtime_file.relative_path));
         }
-        seenPaths.append(runtimeFile.relative_path);
-        validatePathAndHash({.tool_id = tool.id,
-                             .relative_path = runtimeFile.relative_path,
-                             .expected_hash = runtimeFile.sha256,
-                             .tools_root = toolsRoot,
-                             .label = QStringLiteral("runtime file")},
-                            errors);
+        seen_paths.append(runtime_file.relative_path);
+        validatePathAndHash(
+            {
+                .tool_id = tool.id,
+                .relative_path = runtime_file.relative_path,
+                .expected_hash = runtime_file.sha256,
+                .tools_root = toolsRoot,
+                .label = QStringLiteral("runtime file"),
+            },
+            errors);
     }
 }
 
@@ -277,9 +286,13 @@ PartitionFileSystemToolManifestResult PartitionFileSystemToolManifest::validateM
     const QString& manifest_path, const QString& tools_root) {
     QFile file(manifest_path);
     if (!file.open(QIODevice::ReadOnly)) {
-        return {.ok = false,
-                .errors = {
-                    QStringLiteral("Filesystem tool manifest is missing: %1").arg(manifest_path)}};
+        return {
+            .ok = false,
+            .errors =
+                {
+                    QStringLiteral("Filesystem tool manifest is missing: %1").arg(manifest_path),
+                },
+        };
     }
     return validateManifestJson(file.readAll(), tools_root);
 }
@@ -287,11 +300,11 @@ PartitionFileSystemToolManifestResult PartitionFileSystemToolManifest::validateM
 PartitionFileSystemToolManifestResult PartitionFileSystemToolManifest::validateManifestJson(
     const QByteArray& json_data, const QString& tools_root) {
     PartitionFileSystemToolManifestResult result;
-    QJsonParseError parseError{};
-    const QJsonDocument doc = QJsonDocument::fromJson(json_data, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+    QJsonParseError parse_error{};
+    const QJsonDocument doc = QJsonDocument::fromJson(json_data, &parse_error);
+    if (parse_error.error != QJsonParseError::NoError || !doc.isObject()) {
         result.errors.append(QStringLiteral("Filesystem tool manifest JSON is invalid: %1")
-                                 .arg(parseError.errorString()));
+                                 .arg(parse_error.errorString()));
         return result;
     }
 

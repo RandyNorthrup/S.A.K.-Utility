@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "sak/ai/ai_conversation_store.h"
+#include "sak/no_follow_fs.h"
 
+#include "../support/junction_fixture.h"
 #include "../support/large_allocation_counter.h"
 
 #include <QDir>
@@ -57,10 +59,19 @@ private Q_SLOTS:
     void artifactRoot_refusesArtifactsJunction();
     void artifactSubdir_refusesJunctionLeaf();
     void artifactSubdirPinsBlockRenameUntilSessionClears();
+    void artifactSubdirPinBlocksAncestorRenamesUntilSessionClears();
+    void artifactSubdir_refusesNamesWin32ReadsAsAnotherEntry();
+    void listSessions_refusesARootThatIsAJunction();
     void sessionSnapshot_staysOnItsSessionWhenAnotherOpens();
     void writeArtifactFile_atomicallyPublishesNewLeaf();
     void writeArtifactFile_refusesLeafPlantedBeforePublish();
-    void writeArtifactFile_refusesPreexistingTemporaryLeaf();
+    void writeArtifactFile_keepsOthersOutOfTheStagedLeaf();
+    void writeArtifactFile_refusesAJunctionPlantedAtTheName();
+    void writeArtifactFile_refusesAnUnsafeFilename();
+    void writeArtifactFile_doesNotRecreateAMissingSessionFolder();
+    void writeArtifactFile_refusesARootSwappedForAJunction();
+    void copyArtifactFile_copiesAndRefusesAnExistingName();
+    void copyArtifactFile_refusesALinkedSource();
     void artifactWriters_requireActiveSession();
     void writeCommandLog_usesAtomicArtifactWriter();
     void renameSession_updatesTitleAndArtifactRoot();
@@ -86,6 +97,8 @@ private Q_SLOTS:
     void memoryFile_refusesUnboundedExternalContent();
     void searchRejectsMalformedRawLogWithoutPartialResults();
     void concurrentReadersAndWriterDoNotDeadlockOrCorrupt();
+    void writes_neverGoThroughASessionFolderSwappedForAJunction();
+    void startSession_refusesARootThatIsAJunction();
 };
 
 namespace {
@@ -96,6 +109,10 @@ constexpr qint64 kManifestByteCap = 64 * 1024;
 constexpr int kManifestReadHoldLimitMs = 10'000;
 constexpr int kManifestReadPollMs = 10;
 constexpr int kReplaceAttemptWindowMs = 1500;
+// What sak::no_follow says when it refuses a link (HeldDirectory::child, HeldDirectory::open).
+const QString kLinkRefusal = QStringLiteral("is a link (a junction or symbolic link)");
+const QString kCanaryName = QStringLiteral("keep.txt");
+const QByteArray kCanaryBytes("the canary must survive");
 
 int createJunction(const QString& junction, const QString& target) {
     const QString command =
@@ -334,6 +351,33 @@ void AiConversationStoreTests::listSessions_rejectsOversizedManifestWithoutParti
              QStringLiteral("AI session file too large or unreadable (max %1): %2")
                  .arg(kManifestByteCap)
                  .arg(path));
+}
+
+// The listing holds its root by the rule the writes use (app_paths::holdFolder): a sessions root
+// that is a junction is refused, so the session folders where it points are not listed.
+void AiConversationStoreTests::listSessions_refusesARootThatIsAJunction() {
+    QTemporaryDir temp;
+    QTemporaryDir outside;
+    QVERIFY(temp.isValid());
+    QVERIFY(outside.isValid());
+    const QString id = QStringLiteral("ai_planted");
+    const QString planted = QDir(outside.path()).filePath(id);
+    QVERIFY(QDir().mkpath(planted));
+    QVERIFY(writeBytes(QDir(planted).filePath(QStringLiteral("manifest.json")),
+                       manifestBytes(id, QStringLiteral("Outside"))));
+    const QString root = QDir(temp.path()).filePath(QStringLiteral("ai_sessions"));
+    QVERIFY(sak::test::createJunction(QDir::toNativeSeparators(root), outside.path()));
+    sak::ai::ConversationStore store(root);
+    QString error;
+
+    const auto sessions = store.listSessions(&error);
+
+    QVERIFY(sessions.isEmpty());
+    QVERIFY2(error.contains(QStringLiteral("Refusing redirected AI session root")),
+             qPrintable(error));
+    QVERIFY2(error.contains(kLinkRefusal), qPrintable(error));
+    const QString native_root = QDir::toNativeSeparators(root);
+    QVERIFY(RemoveDirectoryW(reinterpret_cast<LPCWSTR>(native_root.utf16())) != 0);
 }
 
 void AiConversationStoreTests::openSession_rejectsManifestIdThatDiffersFromDirectory() {
@@ -1081,8 +1125,7 @@ void AiConversationStoreTests::artifactRoot_refusesArtifactsJunction() {
     QCOMPARE(createJunction(junction, outside.path()), 0);
 
     QVERIFY(store.artifactRootDirectory(&error).isEmpty());
-    QVERIFY2(error.contains(QStringLiteral("Refusing redirected AI store directory")),
-             qPrintable(error));
+    QVERIFY2(error.contains(kLinkRefusal), qPrintable(error));
     QVERIFY(!QDir(QDir(outside.path()).filePath(QStringLiteral("Artifacts"))).exists());
 }
 
@@ -1100,8 +1143,7 @@ void AiConversationStoreTests::artifactSubdir_refusesJunctionLeaf() {
     QCOMPARE(createJunction(junction, target), 0);
 
     QVERIFY(store.artifactSubdir(QStringLiteral("downloads"), &error).isEmpty());
-    QVERIFY2(error.contains(QStringLiteral("Refusing redirected AI store directory")),
-             qPrintable(error));
+    QVERIFY2(error.contains(kLinkRefusal), qPrintable(error));
 }
 
 void AiConversationStoreTests::artifactSubdirPinsBlockRenameUntilSessionClears() {
@@ -1122,6 +1164,55 @@ void AiConversationStoreTests::artifactSubdirPinsBlockRenameUntilSessionClears()
     QVERIFY(
         QDir(artifact_root).rename(QStringLiteral("downloads"), QStringLiteral("downloads_moved")));
     QVERIFY(QDir(QDir(artifact_root).filePath(QStringLiteral("downloads_moved"))).exists());
+}
+
+// Only the pinned leaf is held, and that is enough: while it is open without FILE_SHARE_DELETE,
+// neither the title folder nor the session folder above it can be renamed (NTFS refuses to rename
+// a folder with an open handle below it). Clearing the session releases the pin.
+void AiConversationStoreTests::artifactSubdirPinBlocksAncestorRenamesUntilSessionClears() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    sak::ai::ConversationStore store(temp.path());
+    QString error;
+    QVERIFY(store.startSession(QStringLiteral("Artifacts"), &error));
+    const QString id = store.currentSessionId();
+    const QString downloads = store.artifactSubdir(QStringLiteral("downloads"), &error);
+    QVERIFY2(!downloads.isEmpty(), qPrintable(error));
+    const QString title_dir = QFileInfo(downloads).absolutePath();
+    const QString artifacts_dir = QFileInfo(title_dir).absolutePath();
+    QCOMPARE(QFileInfo(artifacts_dir).absolutePath(), store.currentSessionInfo().path);
+    const QString moved_title = QStringLiteral("Artifacts_moved");
+    const QString moved_session = id + QStringLiteral("_moved");
+
+    QVERIFY(!QDir(artifacts_dir).rename(QStringLiteral("Artifacts"), moved_title));
+    QVERIFY(!QDir(temp.path()).rename(id, moved_session));
+
+    store.clearCurrentSession();
+    QVERIFY(QDir(artifacts_dir).rename(QStringLiteral("Artifacts"), moved_title));
+    QVERIFY(QDir(temp.path()).rename(id, moved_session));
+}
+
+// A pin component the NT create would make literally and Win32 would read as another entry is
+// refused before anything is created.
+void AiConversationStoreTests::artifactSubdir_refusesNamesWin32ReadsAsAnotherEntry() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    sak::ai::ConversationStore store(temp.path());
+    QString error;
+    QVERIFY(store.startSession(QStringLiteral("Artifacts"), &error));
+    const QString artifact_root = store.artifactRootDirectory(&error);
+    QVERIFY2(!artifact_root.isEmpty(), qPrintable(error));
+    const QStringList unsafe_subdirs{QStringLiteral("downloads."),
+                                     QStringLiteral("drafts /notes"),
+                                     QStringLiteral("aux"),
+                                     QStringLiteral("reports/PRN.txt")};
+    for (const QString& subdir : unsafe_subdirs) {
+        error.clear();
+        QVERIFY(store.artifactSubdir(subdir, &error).isEmpty());
+        QCOMPARE(error, QStringLiteral("Invalid pinned store directory component list"));
+    }
+    QVERIFY(QDir(artifact_root)
+                .isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot));
 }
 
 // What a tool call holds: opening, starting or clearing a session on the store does not move it.
@@ -1173,10 +1264,11 @@ void AiConversationStoreTests::writeArtifactFile_atomicallyPublishesNewLeaf() {
     QFile file(path);
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), payload);
+    // Nothing but the published leaf: no staging file (".<name>.<random>.sakpart") is left.
     QCOMPARE(QDir(QFileInfo(path).absolutePath())
-                 .entryList({QStringLiteral(".sak-*.tmp")}, QDir::Files)
-                 .size(),
-             0);
+                 .entryList(QDir::Files | QDir::Hidden | QDir::System | QDir::Dirs |
+                            QDir::NoDotAndDotDot),
+             QStringList{QStringLiteral("payload.bin")});
 }
 
 void AiConversationStoreTests::writeArtifactFile_refusesLeafPlantedBeforePublish() {
@@ -1203,23 +1295,220 @@ void AiConversationStoreTests::writeArtifactFile_refusesLeafPlantedBeforePublish
     QCOMPARE(file.readAll(), QByteArray("attacker"));
 }
 
-void AiConversationStoreTests::writeArtifactFile_refusesPreexistingTemporaryLeaf() {
+// The staging file is made by no_follow::StagedFile under a fresh random name with CREATE_NEW, so
+// a name planted beforehand is never opened (an unpredictable name cannot be planted). Once it
+// exists, nobody else can write into it, rename it or delete it before it is published: the hook
+// gets its real path and tries all three.
+void AiConversationStoreTests::writeArtifactFile_keepsOthersOutOfTheStagedLeaf() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     sak::ai::ConversationStore store(temp.path());
     QString error;
     QVERIFY(store.startSession(QStringLiteral("Atomic"), &error));
+    QString staged_path;
+    bool existed = false;
     bool planted = false;
+    bool moved = false;
+    bool removed = false;
     sak::ai::ConversationStore::setBeforeArtifactLeafTempOpenHookForTesting(
-        [&](const QString& path) { planted = writeBytes(path, QByteArray("planted")); });
+        [&](const QString& path) {
+            staged_path = path;
+            existed = QFileInfo::exists(path);
+            planted = writeBytes(path, QByteArray("planted"));
+            const QString moved_path = path + QStringLiteral(".moved");
+            moved = MoveFileExW(reinterpret_cast<LPCWSTR>(path.utf16()),
+                                reinterpret_cast<LPCWSTR>(moved_path.utf16()),
+                                0) != 0;
+            removed = DeleteFileW(reinterpret_cast<LPCWSTR>(path.utf16())) != 0;
+        });
+
+    const QString path = store.writeArtifactFile(
+        QStringLiteral("downloads"), QStringLiteral("payload.bin"), QByteArray("trusted"), &error);
+
+    QVERIFY2(!path.isEmpty(), qPrintable(error));
+    QVERIFY2(staged_path.endsWith(QStringLiteral(".sakpart")), qPrintable(staged_path));
+    QCOMPARE(QFileInfo(staged_path).absolutePath(), QFileInfo(path).absolutePath());
+    QVERIFY(existed);
+    QVERIFY(!planted);
+    QVERIFY(!moved);
+    QVERIFY(!removed);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("trusted"));
+}
+
+// Publish::NoReplace refuses a name that is taken by a junction, here a dangling one (its target
+// does not exist): the junction stays as it is and nothing is created where it points.
+void AiConversationStoreTests::writeArtifactFile_refusesAJunctionPlantedAtTheName() {
+    QTemporaryDir temp;
+    QTemporaryDir outside;
+    QVERIFY(temp.isValid());
+    QVERIFY(outside.isValid());
+    const QString missing = QDir(outside.path()).filePath(QStringLiteral("never_made"));
+    sak::ai::ConversationStore store(temp.path());
+    QString error;
+    QVERIFY(store.startSession(QStringLiteral("Atomic"), &error));
+    QString target;
+    bool planted = false;
+    sak::ai::ConversationStore::setBeforeArtifactLeafPublishHookForTesting(
+        [&](const QString& path) {
+            target = path;
+            planted = sak::test::createJunction(QDir::toNativeSeparators(path), missing);
+        });
 
     const QString path = store.writeArtifactFile(
         QStringLiteral("downloads"), QStringLiteral("payload.bin"), QByteArray("trusted"), &error);
 
     QVERIFY(planted);
     QVERIFY(path.isEmpty());
-    QVERIFY2(error.contains(QStringLiteral("Could not create artifact temporary file")),
+    QVERIFY2(error.contains(QStringLiteral("Could not atomically publish artifact")),
              qPrintable(error));
+    QVERIFY(sak::no_follow::entryKind(target) == sak::no_follow::EntryKind::Link);
+    QVERIFY(!QFileInfo::exists(missing));
+    const QString native_target = QDir::toNativeSeparators(target);
+    QVERIFY(RemoveDirectoryW(reinterpret_cast<LPCWSTR>(native_target.utf16())) != 0);
+}
+
+// sak::isSafeChildName is stricter than no_follow's single-name rule: an all-whitespace name, a
+// whitespace-laundered "..", or a ':' (a drive or an alternate data stream) is refused before
+// anything is staged. So is a name the NT rename would
+// publish literally and Win32 would read as another entry: a trailing '.' or space (Win32 strips
+// it) or a DOS device name, with or without an extension (Win32 opens the device).
+void AiConversationStoreTests::writeArtifactFile_refusesAnUnsafeFilename() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    sak::ai::ConversationStore store(temp.path());
+    QString error;
+    QVERIFY(store.startSession(QStringLiteral("Atomic"), &error));
+    const QStringList unsafe_names{QStringLiteral("   "),
+                                   QStringLiteral(" .. "),
+                                   QStringLiteral("report.txt."),
+                                   QStringLiteral("report.txt "),
+                                   QStringLiteral("CON"),
+                                   QStringLiteral("nul.txt"),
+                                   QStringLiteral("Com1.log"),
+                                   QStringLiteral("lpt9"),
+                                   QStringLiteral("notes.txt:hidden")};
+    for (const QString& name : unsafe_names) {
+        error.clear();
+        QVERIFY(
+            store.writeArtifactFile(QStringLiteral("downloads"), name, "bytes", &error).isEmpty());
+        QCOMPARE(error, QStringLiteral("Artifact write filename is unsafe: %1").arg(name));
+    }
+    const QString downloads = store.artifactSubdir(QStringLiteral("downloads"), &error);
+    QVERIFY2(!downloads.isEmpty(), qPrintable(error));
+    QVERIFY(QDir(downloads).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System |
+                                    QDir::NoDotAndDotDot));
+}
+
+// The session folder is a required component of the artifact pin: a session folder that has gone
+// (pruned, or removed by hand) is not made again by a late artifact write.
+void AiConversationStoreTests::writeArtifactFile_doesNotRecreateAMissingSessionFolder() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    sak::ai::ConversationStore store(temp.path());
+    QString error;
+    QVERIFY(store.startSession(QStringLiteral("Gone"), &error));
+    const QString session_path = store.currentSessionInfo().path;
+    QVERIFY(QDir(session_path).removeRecursively());
+
+    const QString path = store.writeArtifactFile(
+        QStringLiteral("downloads"), QStringLiteral("late.txt"), QByteArray("late"), &error);
+
+    QVERIFY(path.isEmpty());
+    QVERIFY2(error.contains(QStringLiteral("Could not hold required AI store directory")),
+             qPrintable(error));
+    QVERIFY(!QFileInfo::exists(session_path));
+}
+
+// The pin's root is held with app_paths::holdFolder, never followed: a sessions root swapped for a
+// junction to a folder holding a look-alike session folder is refused, and nothing lands there.
+void AiConversationStoreTests::writeArtifactFile_refusesARootSwappedForAJunction() {
+    QTemporaryDir temp;
+    QTemporaryDir outside;
+    QVERIFY(temp.isValid());
+    QVERIFY(outside.isValid());
+    QVERIFY(sak::test::createCanary(outside.path(), kCanaryName, kCanaryBytes));
+    const QString root = QDir(temp.path()).filePath(QStringLiteral("ai_sessions"));
+    QVERIFY(QDir().mkpath(root));
+    sak::ai::ConversationStore store(root);
+    QString error;
+    QVERIFY2(store.startSession(QStringLiteral("Swapped root"), &error), qPrintable(error));
+    const QString id = store.currentSessionId();
+    QVERIFY(QDir().mkpath(QDir(outside.path()).filePath(id)));
+    QVERIFY(QDir(temp.path())
+                .rename(QStringLiteral("ai_sessions"), QStringLiteral("ai_sessions_original")));
+    QVERIFY(sak::test::createJunction(QDir::toNativeSeparators(root), outside.path()));
+
+    const QString path = store.writeArtifactFile(
+        QStringLiteral("downloads"), QStringLiteral("late.txt"), QByteArray("late"), &error);
+
+    QVERIFY(path.isEmpty());
+    QVERIFY2(error.contains(kLinkRefusal), qPrintable(error));
+    QVERIFY(QDir(QDir(outside.path()).filePath(id))
+                .isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot));
+    QVERIFY(sak::test::canaryIntact(outside.path(), kCanaryName, kCanaryBytes));
+    const QString native_root = QDir::toNativeSeparators(root);
+    QVERIFY(RemoveDirectoryW(reinterpret_cast<LPCWSTR>(native_root.utf16())) != 0);
+}
+
+void AiConversationStoreTests::copyArtifactFile_copiesAndRefusesAnExistingName() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    sak::ai::ConversationStore store(temp.path());
+    QString error;
+    QVERIFY(store.startSession(QStringLiteral("Copies"), &error));
+    const QString source = temp.filePath(QStringLiteral("source.txt"));
+    QVERIFY(writeBytes(source, QByteArray("first")));
+    const QString subdir = QStringLiteral("imports");
+    const QString name = QStringLiteral("copy.txt");
+
+    const QString copied = store.copyArtifactFile(subdir, name, source, &error);
+    QVERIFY2(!copied.isEmpty(), qPrintable(error));
+    QCOMPARE(copied,
+             store.currentSessionInfo().path +
+                 QStringLiteral("/artifacts/Copies/imports/copy.txt"));
+    QVERIFY(writeBytes(source, QByteArray("second")));
+    QVERIFY(store.copyArtifactFile(subdir, name, source, &error).isEmpty());
+    QVERIFY2(error.contains(QStringLiteral("Could not copy artifact")), qPrintable(error));
+
+    QFile file(copied);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("first"));
+    QCOMPARE(QDir(QFileInfo(copied).absolutePath())
+                 .entryList(QDir::Files | QDir::Hidden | QDir::System | QDir::Dirs |
+                            QDir::NoDotAndDotDot),
+             QStringList{QStringLiteral("copy.txt")});
+}
+
+// no_follow::copyFileInto (CopyFileExW) reads through a file symbolic link at its source; the
+// artifact copy refuses one first, so the canary's bytes are never copied into the session.
+void AiConversationStoreTests::copyArtifactFile_refusesALinkedSource() {
+    QTemporaryDir temp;
+    QTemporaryDir outside;
+    QVERIFY(temp.isValid());
+    QVERIFY(outside.isValid());
+    QVERIFY(sak::test::createCanary(outside.path(), kCanaryName, kCanaryBytes));
+    const QString source = temp.filePath(QStringLiteral("linked_source.txt"));
+    if (!sak::test::createFileSymlink(source, QDir(outside.path()).filePath(kCanaryName))) {
+        QSKIP("creating a file symbolic link needs Developer Mode or an elevated run");
+    }
+    sak::ai::ConversationStore store(temp.path());
+    QString error;
+    QVERIFY(store.startSession(QStringLiteral("Copies"), &error));
+    const QString subdir = QStringLiteral("imports");
+
+    QVERIFY(store.copyArtifactFile(subdir, QStringLiteral("copy.txt"), source, &error).isEmpty());
+
+    QCOMPARE(
+        error,
+        QStringLiteral("Refusing artifact source that is not an ordinary file: %1").arg(source));
+    const QString imports = store.artifactSubdir(subdir, &error);
+    QVERIFY2(!imports.isEmpty(), qPrintable(error));
+    QVERIFY(QDir(imports).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System |
+                                  QDir::NoDotAndDotDot));
+    QVERIFY(sak::test::canaryIntact(outside.path(), kCanaryName, kCanaryBytes));
+    QVERIFY(sak::no_follow::entryKind(source) == sak::no_follow::EntryKind::Link);
 }
 
 void AiConversationStoreTests::artifactWriters_requireActiveSession() {
@@ -1441,7 +1730,7 @@ void AiConversationStoreTests::renameSession_doesNotCopyWhenExactMoveFails() {
 void AiConversationStoreTests::renameSession_heldArtifactReportsTheWindowsError() {
     // Another process holding a file inside the artifact folder (without delete sharing) makes
     // Windows refuse the folder rename. The rename must fail cleanly -- title and folder
-    // unchanged -- and say which Win32 error refused it, then succeed once the handle closes.
+    // unchanged -- and say which Windows status refused it, then succeed once the handle closes.
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     sak::ai::ConversationStore store(temp.path());
@@ -1467,8 +1756,11 @@ void AiConversationStoreTests::renameSession_heldArtifactReportsTheWindowsError(
     const bool renamed_while_held = store.renameCurrentSession(QStringLiteral("Released"), &error);
     CloseHandle(hold);
     QVERIFY(!renamed_while_held);
+    // The rename goes through sak::no_follow (F-L4-1), which names the NT status or Windows error
+    // that refused it.
     QVERIFY2(error.contains(QStringLiteral("Could not rename artifact directory")) &&
-                 error.contains(QStringLiteral("(Win32 error ")),
+                 (error.contains(QStringLiteral("NT status 0x")) ||
+                  error.contains(QStringLiteral("Windows error "))),
              qPrintable(error));
     QCOMPARE(store.currentSessionInfo().title, QStringLiteral("Held"));
     QVERIFY(QFileInfo::exists(held_file));
@@ -2143,6 +2435,65 @@ void AiConversationStoreTests::concurrentReadersAndWriterDoNotDeadlockOrCorrupt(
     QCOMPARE(store.currentSessionId(), session_id);
     const QString root = store.artifactRootDirectory(&error);
     QVERIFY2(!root.isEmpty(), qPrintable(error));
+}
+
+// F-L4-1 (owner ruling 2026-11-11). The session folders live in the data folder, which on a flash
+// drive other accounts may write to. When a session folder is swapped for a junction, no write of
+// the store may land where it points: the transcript and memory appends, the manifest and usage
+// replaces, and the artifact write and copy (F-L4-4) all hold the folder without following a
+// link, and refuse.
+void AiConversationStoreTests::writes_neverGoThroughASessionFolderSwappedForAJunction() {
+    QTemporaryDir root;
+    QTemporaryDir outside;
+    QVERIFY(root.isValid());
+    QVERIFY(outside.isValid());
+    const QString canary_name = QStringLiteral("keep.txt");
+    QVERIFY(writeBytes(QDir(outside.path()).filePath(canary_name), "the canary must survive"));
+    sak::ai::ConversationStore store(root.path());
+    QString error;
+    QVERIFY2(store.startSession(QStringLiteral("Swapped"), &error), qPrintable(error));
+    const QString id = store.currentSessionId();
+    QVERIFY(QDir(root.path()).rename(id, id + QStringLiteral("_original")));
+    QCOMPARE(createJunction(QDir(root.path()).filePath(id), outside.path()), 0);
+
+    const QJsonObject no_metadata;
+    QVERIFY(!store.appendTranscript(
+        QStringLiteral("You"), QStringLiteral("hello"), no_metadata, &error));
+    QVERIFY(!store.appendMemoryEntry(
+        QStringLiteral("note"), QStringLiteral("Title"), QStringLiteral("body"), &error));
+    const sak::ai::TokenUsage no_usage;
+    QVERIFY(!store.writeUsage(no_usage, no_usage, &error));
+    QVERIFY(store
+                .writeArtifactFile(QStringLiteral("downloads"),
+                                   QStringLiteral("late.txt"),
+                                   QByteArray("late"),
+                                   &error)
+                .isEmpty());
+    const QString source = QDir(root.path()).filePath(QStringLiteral("source.txt"));
+    QVERIFY(writeBytes(source, QByteArray("copied")));
+    const QString copy_name = QStringLiteral("copy.txt");
+    QVERIFY(store.copyArtifactFile(QStringLiteral("imports"), copy_name, source, &error).isEmpty());
+    QVERIFY(!store.renameCurrentSession(QStringLiteral("Renamed"), &error));
+
+    QCOMPARE(QDir(outside.path())
+                 .entryList(QDir::Files | QDir::Hidden | QDir::Dirs | QDir::NoDotAndDotDot),
+             QStringList{canary_name});
+    QFile canary(QDir(outside.path()).filePath(canary_name));
+    QVERIFY(canary.open(QIODevice::ReadOnly));
+    QCOMPARE(canary.readAll(), QByteArray("the canary must survive"));
+}
+
+void AiConversationStoreTests::startSession_refusesARootThatIsAJunction() {
+    QTemporaryDir temp;
+    QTemporaryDir outside;
+    QVERIFY(temp.isValid());
+    QVERIFY(outside.isValid());
+    const QString root = QDir(temp.path()).filePath(QStringLiteral("ai_sessions"));
+    QCOMPARE(createJunction(root, outside.path()), 0);
+    sak::ai::ConversationStore store(root);
+    QString error;
+    QVERIFY(!store.startSession(QStringLiteral("Redirected"), &error));
+    QVERIFY(QDir(outside.path()).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(AiConversationStoreTests)

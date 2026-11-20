@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "sak/ai/ai_execution_broker.h"
+#include "sak/app_paths.h"
 #include "sak/process_runner.h"
 #include "sak/windows_process_job.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -38,6 +40,7 @@ private Q_SLOTS:
     void startCmd_capturesStdoutFromCmd();
     void startCmd_rejectsElevation();
     void startProcess_launchesProgramDirectly();
+    void startProcess_childStartsInTheChildWorkingDirectoryNotOurs();
     void startProcess_refusesUnresolvableBareName();
     void startProcess_reportsInvalidProgramAsAsyncFailure();
     void startProcess_rejectsEmptyProgram();
@@ -434,6 +437,35 @@ void AiExecutionBrokerTests::startProcess_launchesProgramDirectly() {
     // `cmd /c echo proc-marker` is deterministic, so pin the exact line rather than a
     // substring: a leaked prologue or elision marker has to show up here.
     QCOMPARE(result.stdout_text.trimmed(), QStringLiteral("proc-marker"));
+}
+
+// W-D9: an AI command starts in app_paths::childWorkingDirectory(), never this process's own of
+// the moment (data\webwd while the web host makes a page's QtWebEngine objects, W-D7).
+void AiExecutionBrokerTests::startProcess_childStartsInTheChildWorkingDirectoryNotOurs() {
+    QTemporaryDir foreign;
+    QVERIFY(foreign.isValid());
+    const QString previous = QDir::currentPath();
+    const auto restore = qScopeGuard([&previous] { QDir::setCurrent(previous); });
+    QVERIFY(QDir::setCurrent(foreign.path()));
+    const auto comparable = [](const QString& path) {
+        return QDir::cleanPath(QDir::fromNativeSeparators(path.trimmed())).toLower();
+    };
+    const QString expected = comparable(sak::app_paths::childWorkingDirectory());
+    QVERIFY2(expected != comparable(foreign.path()), qPrintable(expected));
+
+    sak::ai::ExecutionBroker broker;
+    QSignalSpy finished_spy(&broker, &sak::ai::ExecutionBroker::finished);
+    sak::ai::AiCommandRequest request;
+    request.program = QStringLiteral("cmd.exe");
+    request.arguments =
+        QStringList{QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("cd")};
+    request.timeout_seconds = kPowerShellBudgetSeconds;
+    QVERIFY(broker.startProcess(request, QStringLiteral("cmd_wd")));
+    QVERIFY(waitForFinish(finished_spy));
+    const auto result = resultFromSpy(finished_spy);
+    QVERIFY(result.started);
+    QCOMPARE(result.exit_code, 0);
+    QCOMPARE(comparable(result.stdout_text), expected);
 }
 
 void AiExecutionBrokerTests::startProcess_refusesUnresolvableBareName() {

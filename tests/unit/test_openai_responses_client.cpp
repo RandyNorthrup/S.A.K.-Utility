@@ -1,21 +1,39 @@
 // Copyright (c) 2026 Randy Northrup. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+/// @file test_openai_responses_client.cpp
+/// @brief The OpenAI Responses route: ResponsesWire's request and response shapes, and ModelClient
+/// sending them (against loopback servers; against OpenAI only when a live run is asked for).
+///
+/// OpenAIResponsesClient, which this file is named for, was retired when ModelClient took its
+/// place (docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md 4.1, P1); its codec had already moved to
+/// ResponsesWire. Its tests moved with it: the payload and parse cases call ResponsesWire, and the
+/// client cases -- refusals before sending, the body cap, a Stop that is not a failure, the live
+/// smoke runs -- drive ModelClient. The cap cases it ran against an injected QNetworkReply are
+/// ModelClient cases against a loopback server here; ModelTransport's own bounds, retries and
+/// deadlines are in test_ai_model_transport.
+
 #include "sak/ai/ai_credential_store.h"
-#include "sak/ai/openai_responses_client.h"
+#include "sak/ai/ai_model_capability.h"
+#include "sak/ai/ai_model_client.h"
+#include "sak/ai/ai_model_credential_source.h"
+#include "sak/ai/ai_model_vendor.h"
+#include "sak/ai/ai_model_wire_responses.h"
+
+#include "../support/loopback_model_vendor.h"
 
 #include <QEventLoop>
+#include <QJsonArray>
 #include <QJsonDocument>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QSignalSpy>
 #include <QTimer>
 #include <QtTest/QtTest>
-#include <QUrl>
 
 #include <algorithm>
-#include <cstring>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 class OpenAIResponsesClientTests : public QObject {
     Q_OBJECT
@@ -40,10 +58,18 @@ private Q_SLOTS:
     void buildPayload_functionOutputsRetainUntrustedUserContext();
     void rejectsMalformedUntrustedInputMessages();
     void rejectsUpstreamValidationError();
-    void liveResponseReadyReadOverflowAborts();
-    void liveResponseDownloadProgressOverflowAborts();
-    void finalResponseBodyCapRejectsUnderreportedOverflow();
+    void modelClientStreamsTextAndAnswersOnceFromTheCompletedResponse();
+    void modelClientFetchesTheCredentialWhenItSends();
+    void modelClientRefusesToolTurnsOnAnUnconfirmedModel();
+    void modelClientSendsSessionToolsOnlyToAModelThatCallsTools();
+    void modelClientReportsTheVendorsErrorMessage();
+    void modelClientRefusesABrokenStream();
+    void modelClientListsTheVendorsModels();
+    void modelClientRefusesADeclaredBodyOverTheCap();
+    void modelClientRefusesACountedBodyOverTheCap();
     void userCancellationIsNotClassifiedAsResponseFailure();
+    void credentialSourceRedactsEveryKeyItHolds();
+    void credentialSourceBindsTheKeyToTheVendorsOrigin();
     void buildPayload_functionToolsUseStrictSchemas();
     void buildPayload_providerGatewayArgumentsAreStrictSchemaSafe();
     void buildPayload_packageToolWarnsAgainstScanInstalls();
@@ -52,80 +78,13 @@ private Q_SLOTS:
     void realModelToolLoopSmokeTest_optIn();
 };
 
+/// How long the session-tools test waits for each reply.
+constexpr int kSessionToolsWaitMs = 5000;
+
 namespace {
 
-constexpr qint64 kInjectedBodyLimitBytes = 32;
-constexpr qint64 kInjectedOversizedBodyBytes = kInjectedBodyLimitBytes + 1;
-
-class InjectedNetworkReply final : public QNetworkReply {
-public:
-    explicit InjectedNetworkReply(QObject* parent = nullptr) : QNetworkReply(parent) {
-        const QNetworkRequest request(QUrl(QStringLiteral("https://api.openai.com/v1/responses")));
-        setRequest(request);
-        setUrl(request.url());
-        setOperation(QNetworkAccessManager::PostOperation);
-        open(QIODevice::ReadOnly);
-    }
-
-    void abort() override {
-        if (isFinished()) {
-            return;
-        }
-        m_aborted = true;
-        setError(QNetworkReply::OperationCanceledError, QStringLiteral("Operation canceled"));
-        setFinished(true);
-        Q_EMIT finished();
-    }
-
-    void appendBody(const QByteArray& bytes) {
-        m_body.append(bytes);
-        Q_EMIT readyRead();
-    }
-
-    void reportProgress(qint64 received, qint64 total) { Q_EMIT downloadProgress(received, total); }
-
-    void finish() {
-        setFinished(true);
-        Q_EMIT finished();
-    }
-
-    void setUnderreportedBytesAvailable(bool underreported) {
-        m_underreported_bytes_available = underreported;
-    }
-
-    [[nodiscard]] bool wasAborted() const noexcept { return m_aborted; }
-    [[nodiscard]] qint64 bytesReadByConsumer() const noexcept { return m_offset; }
-
-    [[nodiscard]] qint64 bytesAvailable() const override {
-        const qint64 remaining = m_body.size() - m_offset;
-        const qint64 visible = m_underreported_bytes_available && remaining > 0 ? 1 : remaining;
-        return visible + QNetworkReply::bytesAvailable();
-    }
-
-protected:
-    qint64 readData(char* data, qint64 max_size) override {
-        const qint64 remaining = m_body.size() - m_offset;
-        if (remaining <= 0) {
-            return -1;
-        }
-        const qint64 count = std::min(remaining, max_size);
-        std::memcpy(data, m_body.constData() + m_offset, static_cast<std::size_t>(count));
-        m_offset += count;
-        return count;
-    }
-
-    qint64 writeData(const char*, qint64) override { return -1; }
-
-private:
-    QByteArray m_body;
-    qint64 m_offset{0};
-    bool m_aborted{false};
-    bool m_underreported_bytes_available{false};
-};
-
 [[nodiscard]] QJsonObject payloadObject(const sak::ai::OpenAIResponseRequest& request) {
-    const QByteArray payload =
-        sak::ai::OpenAIResponsesClient::buildResponsePayloadForTesting(request);
+    const QByteArray payload = sak::ai::ResponsesWire::buildPayload(request, request.model, false);
     return QJsonDocument::fromJson(payload).object();
 }
 
@@ -210,103 +169,94 @@ private:
     return {};
 }
 
-[[nodiscard]] QStringList listModelsForSmoke(sak::ai::OpenAIResponsesClient& client,
-                                             const QString& api_key,
-                                             QString* failure) {
+/// The first model the live tool-loop smoke may run tool turns on (ModelClient refuses the rest).
+[[nodiscard]] QString pickSmokeToolModel(const QStringList& models) {
+    const QString requested = firstEnvironmentValue({QStringLiteral("SAK_AI_REAL_MODEL")});
+    QStringList candidates = requested.isEmpty() ? models : QStringList{requested};
+    std::ranges::sort(candidates);
+    for (const auto& model : candidates) {
+        if (isSmokeTestModelCandidate(model) &&
+            sak::ai::ModelCapabilityRecord::forModel(
+                QString::fromLatin1(sak::ai::kDefaultModelVendorId), model)
+                .canRunToolTurns()) {
+            return model;
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] QString openAiVendor() {
+    return QString::fromLatin1(sak::ai::kDefaultModelVendorId);
+}
+
+[[nodiscard]] QStringList listModelsForSmoke(sak::ai::ModelClient& client, QString* failure) {
     QStringList models;
     QEventLoop loop;
     QTimer timeout;
     timeout.setSingleShot(true);
     QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-    QObject::connect(&client,
-                     &sak::ai::OpenAIResponsesClient::modelsReady,
-                     &loop,
-                     [&](const QStringList& model_ids) {
-                         models = model_ids;
-                         loop.quit();
-                     });
-    QObject::connect(&client,
-                     &sak::ai::OpenAIResponsesClient::requestFailed,
-                     &loop,
-                     [&](const QString& error_message) {
-                         *failure = sak::ai::CredentialStore::redactSecrets(error_message);
-                         loop.quit();
-                     });
+    QObject::connect(
+        &client, &sak::ai::ModelClient::modelsReady, &loop, [&](const QStringList& model_ids) {
+            models = model_ids;
+            loop.quit();
+        });
+    QObject::connect(
+        &client, &sak::ai::ModelClient::requestFailed, &loop, [&](const QString& error_message) {
+            *failure = sak::ai::CredentialStore::redactSecrets(error_message);
+            loop.quit();
+        });
     timeout.start(120'000);
-    client.listModels(api_key);
+    client.listModels(openAiVendor());
     loop.exec();
     return models;
 }
 
-[[nodiscard]] sak::ai::OpenAIResponseResult runSmokeResponse(sak::ai::OpenAIResponsesClient& client,
-                                                             const QString& api_key,
-                                                             const QString& model,
-                                                             QString* failure) {
+[[nodiscard]] sak::ai::OpenAIResponseResult runSmokeRequest(
+    sak::ai::ModelClient& client, const sak::ai::OpenAIResponseRequest& request, QString* failure) {
     sak::ai::OpenAIResponseResult result;
     QEventLoop loop;
     QTimer timeout;
     timeout.setSingleShot(true);
     QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
-        *failure = QStringLiteral("Timed out waiting for OpenAI smoke response");
+        *failure = QStringLiteral("Timed out waiting for the OpenAI smoke response");
         loop.quit();
     });
     QObject::connect(&client,
-                     &sak::ai::OpenAIResponsesClient::responseReady,
+                     &sak::ai::ModelClient::responseReady,
                      &loop,
                      [&](const sak::ai::OpenAIResponseResult& response) {
                          result = response;
                          loop.quit();
                      });
-    QObject::connect(&client,
-                     &sak::ai::OpenAIResponsesClient::requestFailed,
-                     &loop,
-                     [&](const QString& error_message) {
-                         *failure = sak::ai::CredentialStore::redactSecrets(error_message);
-                         loop.quit();
-                     });
-
-    sak::ai::OpenAIResponseRequest request;
-    request.api_key = api_key;
-    request.model = model;
-    request.instructions = QStringLiteral(
-        "You are a minimal integration smoke test. Reply with exactly "
-        "SAK_REAL_MODEL_SMOKE_OK and no extra text.");
-    request.input = QStringLiteral("Return exactly: SAK_REAL_MODEL_SMOKE_OK");
+    QObject::connect(
+        &client, &sak::ai::ModelClient::requestFailed, &loop, [&](const QString& error_message) {
+            *failure = sak::ai::CredentialStore::redactSecrets(error_message);
+            loop.quit();
+        });
     timeout.start(120'000);
     client.createResponse(request);
     loop.exec();
     return result;
 }
 
-[[nodiscard]] sak::ai::OpenAIResponseResult runSmokeToolCall(sak::ai::OpenAIResponsesClient& client,
-                                                             const QString& api_key,
+[[nodiscard]] sak::ai::OpenAIResponseResult runSmokeResponse(sak::ai::ModelClient& client,
                                                              const QString& model,
                                                              QString* failure) {
-    sak::ai::OpenAIResponseResult result;
-    QEventLoop loop;
-    QTimer timeout;
-    timeout.setSingleShot(true);
-    QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
-        *failure = QStringLiteral("Timed out waiting for OpenAI smoke tool call");
-        loop.quit();
-    });
-    QObject::connect(&client,
-                     &sak::ai::OpenAIResponsesClient::responseReady,
-                     &loop,
-                     [&](const sak::ai::OpenAIResponseResult& response) {
-                         result = response;
-                         loop.quit();
-                     });
-    QObject::connect(&client,
-                     &sak::ai::OpenAIResponsesClient::requestFailed,
-                     &loop,
-                     [&](const QString& error_message) {
-                         *failure = sak::ai::CredentialStore::redactSecrets(error_message);
-                         loop.quit();
-                     });
-
     sak::ai::OpenAIResponseRequest request;
-    request.api_key = api_key;
+    request.vendor_id = openAiVendor();
+    request.model = model;
+    request.instructions = QStringLiteral(
+        "You are a minimal integration smoke test. Reply with exactly "
+        "SAK_REAL_MODEL_SMOKE_OK and no extra text.");
+    request.input = QStringLiteral("Return exactly: SAK_REAL_MODEL_SMOKE_OK");
+    return runSmokeRequest(client, request, failure);
+}
+
+[[nodiscard]] sak::ai::OpenAIResponseResult runSmokeToolCall(sak::ai::ModelClient& client,
+                                                             const QString& model,
+                                                             QString* failure) {
+    sak::ai::OpenAIResponseRequest request;
+    request.vendor_id = openAiVendor();
     request.model = model;
     request.instructions = QStringLiteral(
         "This is a live tool-loop smoke test for S.A.K. Utility. You must call exactly one tool: "
@@ -316,15 +266,11 @@ private:
     request.input = QStringLiteral("Start the S.A.K. live tool-loop smoke.");
     request.enable_local_tools = true;
     request.safety_identifier = QStringLiteral("sak-live-tool-loop-smoke");
-    timeout.start(120'000);
-    client.createResponse(request);
-    loop.exec();
-    return result;
+    return runSmokeRequest(client, request, failure);
 }
 
 struct SmokeToolLoopContinuation {
-    sak::ai::OpenAIResponsesClient* client{nullptr};
-    QString api_key;
+    sak::ai::ModelClient* client{nullptr};
     QString model;
     QString previous_response_id;
     QString call_id;
@@ -333,33 +279,8 @@ struct SmokeToolLoopContinuation {
 
 [[nodiscard]] sak::ai::OpenAIResponseResult continueSmokeToolLoop(
     const SmokeToolLoopContinuation& continuation) {
-    sak::ai::OpenAIResponseResult result;
-    QEventLoop loop;
-    QTimer timeout;
-    timeout.setSingleShot(true);
-    QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
-        *continuation.failure =
-            QStringLiteral("Timed out waiting for OpenAI smoke tool-loop completion");
-        loop.quit();
-    });
-    QObject::connect(continuation.client,
-                     &sak::ai::OpenAIResponsesClient::responseReady,
-                     &loop,
-                     [&](const sak::ai::OpenAIResponseResult& response) {
-                         result = response;
-                         loop.quit();
-                     });
-    QObject::connect(continuation.client,
-                     &sak::ai::OpenAIResponsesClient::requestFailed,
-                     &loop,
-                     [&](const QString& error_message) {
-                         *continuation.failure =
-                             sak::ai::CredentialStore::redactSecrets(error_message);
-                         loop.quit();
-                     });
-
     sak::ai::OpenAIResponseRequest request;
-    request.api_key = continuation.api_key;
+    request.vendor_id = openAiVendor();
     request.model = continuation.model;
     request.instructions = QStringLiteral(
         "Complete the live S.A.K. tool-loop smoke. Reply exactly SAK_TOOL_LOOP_SMOKE_OK.");
@@ -370,10 +291,105 @@ struct SmokeToolLoopContinuation {
     output.output = QStringLiteral(
         "{\"stdout\":\"SAK_TOOL_LOOP_SMOKE_OUTPUT\\n\",\"stderr\":\"\",\"exit_code\":0}");
     request.function_outputs.append(output);
-    timeout.start(120'000);
-    continuation.client->createResponse(request);
-    loop.exec();
-    return result;
+    return runSmokeRequest(*continuation.client, request, continuation.failure);
+}
+
+/// The live runs' key: the environment first, else the remembered one, in a credential source.
+[[nodiscard]] std::shared_ptr<sak::ai::ModelCredentialSource> liveCredentials(QString* failure) {
+    QString api_key = firstEnvironmentValue(
+        {QStringLiteral("OPENAI_API_KEY"), QStringLiteral("SAK_OPENAI_API_KEY")});
+    if (api_key.isEmpty()) {
+        QString credential_error;
+        api_key = sak::ai::CredentialStore().loadApiKey(&credential_error).trimmed();
+        if (api_key.isEmpty()) {
+            *failure = QStringLiteral(
+                           "Live OpenAI test was explicitly requested, but no API key was "
+                           "found: %1")
+                           .arg(credential_error);
+            return nullptr;
+        }
+    }
+    auto credentials = std::make_shared<sak::ai::ModelCredentialSource>();
+    if (!credentials->setApiKey(openAiVendor(), api_key)) {
+        *failure = QStringLiteral("OpenAI API key is present but not usable.");
+        return nullptr;
+    }
+    return credentials;
+}
+
+[[nodiscard]] bool liveRunRequested() {
+    return qEnvironmentVariable("SAK_AI_REAL_MODEL_TEST").trimmed() == QLatin1String("1") ||
+           qEnvironmentVariable("SAK_RUN_OPENAI_LIVE_TESTS").trimmed() == QLatin1String("1");
+}
+
+// ----------------------------------------------------------------------------------------------
+// ModelClient against a loopback server
+// ----------------------------------------------------------------------------------------------
+
+constexpr int kClientWaitMs = 15'000;
+constexpr int kSilentHoldMs = 4000;
+constexpr int kCancelAfterMs = 300;
+constexpr int kAfterCancelMs = 500;
+/// One byte past kModelResponseMaxBodyBytes.
+constexpr qint64 kOverCapBytes = sak::ai::kModelResponseMaxBodyBytes + 1;
+using sak::test::completedEvent;
+using sak::test::deltaEvent;
+using sak::test::jsonReply;
+using sak::test::kLoopVendor;
+using sak::test::loopbackVendors;
+using sak::test::loopCredentials;
+using sak::test::sseData;
+using sak::test::sseReply;
+const QString kToolModel = sak::test::kLoopToolModel;
+
+[[nodiscard]] QString testKey() {
+    return sak::test::loopTestKey();
+}
+
+[[nodiscard]] sak::ai::OpenAIResponseRequest loopRequest(const QString& model = kToolModel) {
+    sak::ai::OpenAIResponseRequest request;
+    request.vendor_id = kLoopVendor;
+    request.model = model;
+    request.instructions = QStringLiteral("be brief");
+    request.input = QStringLiteral("hello");
+    return request;
+}
+
+/// Everything a ModelClient emitted, in counts and values.
+struct ClientRun {
+    int started{0};
+    int finished{0};
+    QStringList deltas;
+    QStringList failures;
+    QStringList models;
+    QVector<sak::ai::OpenAIResponseResult> ready;
+};
+
+void watch(sak::ai::ModelClient& client, ClientRun* run) {
+    QObject::connect(&client, &sak::ai::ModelClient::requestStarted, [run]() { ++run->started; });
+    QObject::connect(&client, &sak::ai::ModelClient::requestFinished, [run]() { ++run->finished; });
+    QObject::connect(&client, &sak::ai::ModelClient::responseTextDelta, [run](const QString& text) {
+        run->deltas.append(text);
+    });
+    QObject::connect(&client, &sak::ai::ModelClient::requestFailed, [run](const QString& error) {
+        run->failures.append(error);
+    });
+    QObject::connect(&client, &sak::ai::ModelClient::modelsReady, [run](const QStringList& models) {
+        run->models = models;
+    });
+    QObject::connect(&client,
+                     &sak::ai::ModelClient::responseReady,
+                     [run](const sak::ai::OpenAIResponseResult& result) {
+                         run->ready.append(result);
+                     });
+}
+
+[[nodiscard]] bool waitFinished(const ClientRun& run, int count = 1) {
+    return QTest::qWaitFor([&run, count]() { return run.finished >= count; }, kClientWaitMs);
+}
+
+[[nodiscard]] bool contains(const std::string& haystack, const std::string& needle) {
+    return haystack.find(needle) != std::string::npos;
 }
 
 }  // namespace
@@ -401,7 +417,7 @@ void OpenAIResponsesClientTests::parseResponseObject_extractsTextUsageAndId() {
     })";
 
     QString error;
-    const auto result = sak::ai::OpenAIResponsesClient::parseResponseObject(json, &error);
+    const auto result = sak::ai::ResponsesWire::parseResponseObject(json, &error);
     QVERIFY(error.isEmpty());
     QCOMPARE(result.id, QStringLiteral("resp_123"));
     QCOMPARE(result.output_text, QStringLiteral("Hello from AI"));
@@ -428,7 +444,7 @@ void OpenAIResponsesClientTests::parseResponseObject_extractsFunctionCall() {
     })";
 
     QString error;
-    const auto result = sak::ai::OpenAIResponsesClient::parseResponseObject(json, &error);
+    const auto result = sak::ai::ResponsesWire::parseResponseObject(json, &error);
     QVERIFY(error.isEmpty());
     QCOMPARE(result.function_calls.size(), 1);
     QCOMPARE(result.function_calls[0].call_id, QStringLiteral("call_123"));
@@ -461,7 +477,7 @@ void OpenAIResponsesClientTests::parseResponseObject_incompleteStatusReportsErro
     })";
 
     QString error;
-    const auto result = sak::ai::OpenAIResponsesClient::parseResponseObject(json, &error);
+    const auto result = sak::ai::ResponsesWire::parseResponseObject(json, &error);
     // The exact message names the incomplete REASON the API reported; two contains() could not
     // tell it from a different incomplete reason (or a differently-worded failure).
     QCOMPARE(error, QStringLiteral("OpenAI response is incomplete: max_output_tokens"));
@@ -486,7 +502,7 @@ void OpenAIResponsesClientTests::parseResponseObject_failedStatusReportsError() 
     })";
 
     QString error;
-    const auto result = sak::ai::OpenAIResponsesClient::parseResponseObject(json, &error);
+    const auto result = sak::ai::ResponsesWire::parseResponseObject(json, &error);
     QCOMPARE(error, QStringLiteral("OpenAI response failed"));
     QVERIFY(result.output_text.isEmpty());
 }
@@ -522,7 +538,7 @@ void OpenAIResponsesClientTests::parseResponseObject_extractsUrlCitations() {
     })";
 
     QString error;
-    const auto result = sak::ai::OpenAIResponsesClient::parseResponseObject(json, &error);
+    const auto result = sak::ai::ResponsesWire::parseResponseObject(json, &error);
     QVERIFY(error.isEmpty());
     // The citation offsets index into output_text, so pin the text they annotate too.
     QCOMPARE(result.output_text, QStringLiteral("Per Microsoft, run sfc /scannow."));
@@ -542,7 +558,7 @@ void OpenAIResponsesClientTests::parseResponseObject_apiError_reportsMessage() {
     })";
 
     QString error;
-    const auto result = sak::ai::OpenAIResponsesClient::parseResponseObject(json, &error);
+    const auto result = sak::ai::ResponsesWire::parseResponseObject(json, &error);
     QVERIFY(result.output_text.isEmpty());
     // Both API fields are rendered into one message in a fixed "type: message" shape.
     QCOMPARE(error, QStringLiteral("invalid_request_error: Bad key"));
@@ -559,7 +575,7 @@ void OpenAIResponsesClientTests::parseModelsList_extractsIds() {
     })";
 
     QString error;
-    const auto models = sak::ai::OpenAIResponsesClient::parseModelsList(json, &error);
+    const auto models = sak::ai::ResponsesWire::parseModelsList(json, &error);
     QVERIFY(error.isEmpty());
     // The list is returned in API order; pin it whole rather than by size + membership.
     QCOMPARE(models, QStringList({QStringLiteral("gpt-5.4-mini"), QStringLiteral("gpt-5.5")}));
@@ -642,6 +658,7 @@ void OpenAIResponsesClientTests::buildPayload_chatModeOmitsLocalTools() {
     QVERIFY(!hasFunctionTool(tools, QStringLiteral("run_process")));
     QVERIFY(!hasFunctionTool(tools, QStringLiteral("take_screenshot")));
     QVERIFY(!hasFunctionTool(tools, QStringLiteral("download_file")));
+    QVERIFY(!hasFunctionTool(tools, QStringLiteral("web_fetch")));
     QVERIFY(!hasFunctionTool(tools, QStringLiteral("sak_package_manager")));
     QVERIFY(!hasFunctionTool(tools, QStringLiteral("sak_offline_downloader")));
     QVERIFY(!hasFunctionTool(tools, QStringLiteral("sak_provider_gateway")));
@@ -663,6 +680,7 @@ void OpenAIResponsesClientTests::buildPayload_assistedOrUnattendedAdvertisesLoca
     QVERIFY(hasFunctionTool(tools, QStringLiteral("run_process")));
     QVERIFY(hasFunctionTool(tools, QStringLiteral("take_screenshot")));
     QVERIFY(hasFunctionTool(tools, QStringLiteral("download_file")));
+    QVERIFY(hasFunctionTool(tools, QStringLiteral("web_fetch")));
     QVERIFY(hasFunctionTool(tools, QStringLiteral("sak_package_manager")));
     QVERIFY(hasFunctionTool(tools, QStringLiteral("sak_offline_downloader")));
     QVERIFY(hasFunctionTool(tools, QStringLiteral("sak_provider_gateway")));
@@ -691,8 +709,8 @@ void OpenAIResponsesClientTests::buildPayload_assistedOrUnattendedAdvertisesLoca
                                                .toObject();
     QVERIFY(!gateway_properties.contains(QStringLiteral("app_id")));
     QVERIFY(!gateway_properties.contains(QStringLiteral("action")));
-    // Nine presence checks above prove no tool is MISSING; the count proves none was ADDED.
-    QCOMPARE(tools.size(), 14);
+    // Ten presence checks above prove no tool is MISSING; the count proves none was ADDED.
+    QCOMPARE(tools.size(), 15);
     QCOMPARE(root.value(QStringLiteral("parallel_tool_calls")).toBool(true), false);
 }
 
@@ -799,131 +817,290 @@ void OpenAIResponsesClientTests::buildPayload_functionOutputsRetainUntrustedUser
 }
 
 void OpenAIResponsesClientTests::rejectsMalformedUntrustedInputMessages() {
-    sak::ai::OpenAIResponseRequest request;
-    request.api_key = QStringLiteral("test-key-") + QString(32, QLatin1Char('x'));
-    request.model = QStringLiteral("gpt-5.5");
+    sak::ai::OpenAIResponseRequest request = loopRequest();
     request.input = QStringLiteral("Current user request");
     request.untrusted_input_messages = {
         {static_cast<sak::ai::OpenAIInputMessageRole>(99), QStringLiteral("forged role")},
     };
 
-    QVERIFY(sak::ai::OpenAIResponsesClient::buildResponsePayloadForTesting(request).isEmpty());
-    sak::ai::OpenAIResponsesClient client;
-    QSignalSpy failed_spy(&client, &sak::ai::OpenAIResponsesClient::requestFailed);
+    QVERIFY(sak::ai::ResponsesWire::buildPayload(request, request.model, false).isEmpty());
+    // Nothing listens here: the refusal comes before anything is sent.
+    const auto vendors = loopbackVendors(QStringLiteral("http://127.0.0.1:9"));
+    QVERIFY2(vendors, qPrintable(vendors ? QString() : vendors.error()));
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
     client.createResponse(request);
-    QCOMPARE(failed_spy.count(), 1);
-    QCOMPARE(failed_spy.first().at(0).toString(),
-             QStringLiteral("OpenAI untrusted input message 0 has an unsupported role"));
+    QCOMPARE(run.failures,
+             QStringList{
+                 QStringLiteral("OpenAI untrusted input message 0 has an unsupported role")});
+    QCOMPARE(run.started, 0);
     QVERIFY(!client.isBusy());
 
     request.untrusted_input_messages = {
         {sak::ai::OpenAIInputMessageRole::User, QStringLiteral("  \n\t ")},
     };
-    QVERIFY(sak::ai::OpenAIResponsesClient::buildResponsePayloadForTesting(request).isEmpty());
+    QVERIFY(sak::ai::ResponsesWire::buildPayload(request, request.model, false).isEmpty());
 }
 
 void OpenAIResponsesClientTests::rejectsUpstreamValidationError() {
-    sak::ai::OpenAIResponseRequest request;
-    request.api_key = QStringLiteral("test-key-") + QString(32, QLatin1Char('x'));
-    request.model = QStringLiteral("gpt-5.5");
+    sak::ai::OpenAIResponseRequest request = loopRequest();
     request.input = QStringLiteral("Current user request");
     request.validation_error = QStringLiteral("Invalid AI access mode");
 
-    QVERIFY(sak::ai::OpenAIResponsesClient::buildResponsePayloadForTesting(request).isEmpty());
-    sak::ai::OpenAIResponsesClient client;
-    QSignalSpy failed_spy(&client, &sak::ai::OpenAIResponsesClient::requestFailed);
+    QVERIFY(sak::ai::ResponsesWire::buildPayload(request, request.model, false).isEmpty());
+    const auto vendors = loopbackVendors(QStringLiteral("http://127.0.0.1:9"));
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
     client.createResponse(request);
-    QCOMPARE(failed_spy.count(), 1);
-    QCOMPARE(failed_spy.first().at(0).toString(), request.validation_error);
+    QCOMPARE(run.failures, QStringList{request.validation_error});
+    QCOMPARE(run.started, 0);
     QVERIFY(!client.isBusy());
 }
 
-void OpenAIResponsesClientTests::liveResponseReadyReadOverflowAborts() {
-    sak::ai::OpenAIResponsesClient client;
-    auto* reply = new InjectedNetworkReply(&client);
-    QSignalSpy failed(&client, &sak::ai::OpenAIResponsesClient::requestFailed);
-    QSignalSpy finished(&client, &sak::ai::OpenAIResponsesClient::requestFinished);
-    QSignalSpy ready(&client, &sak::ai::OpenAIResponsesClient::responseReady);
-    client.attachCreateReply(reply, kInjectedBodyLimitBytes);
-    QCOMPARE(reply->readBufferSize(), kInjectedOversizedBodyBytes);
+// D11: the text shows as it streams, and the answer is the completed response, once. The request
+// is the Responses payload with "stream":true, sent with the credential the source holds.
+void OpenAIResponsesClientTests::modelClientStreamsTextAndAnswersOnceFromTheCompletedResponse() {
+    sak::test::ScriptedLoopbackHttpServer server(
+        {sseReply({deltaEvent("Hello"), deltaEvent(" there"), completedEvent("Hello there")})});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    client.createResponse(loopRequest());
+    QVERIFY(waitFinished(run));
 
-    reply->appendBody(QByteArray(kInjectedOversizedBodyBytes, 'x'));
-
-    QVERIFY(reply->wasAborted());
-    QCOMPARE(failed.count(), 1);
-    QCOMPARE(failed.first().at(0).toString(),
-             QStringLiteral("OpenAI response body exceeds the size limit"));
-    QCOMPARE(finished.count(), 1);
-    QCOMPARE(ready.count(), 0);
+    QCOMPARE(run.failures, QStringList{});
+    QCOMPARE(run.started, 1);
+    QCOMPARE(run.finished, 1);
+    QCOMPARE(run.deltas, (QStringList{QStringLiteral("Hello"), QStringLiteral(" there")}));
+    QCOMPARE(run.ready.size(), 1);
+    QCOMPARE(run.ready.first().output_text, QStringLiteral("Hello there"));
+    QCOMPARE(run.ready.first().id, QStringLiteral("resp_1"));
+    QCOMPARE(run.ready.first().usage.total_tokens, qint64{5});
     QVERIFY(!client.isBusy());
+    const std::vector<std::string> requests = server.requests();
+    QCOMPARE(requests.size(), size_t{1});
+    QVERIFY(contains(requests.front(), "POST /v1/responses "));
+    QVERIFY(contains(requests.front(), "\"stream\":true"));
+    QVERIFY(contains(requests.front(), "Bearer " + testKey().toStdString()));
 }
 
-void OpenAIResponsesClientTests::liveResponseDownloadProgressOverflowAborts() {
-    sak::ai::OpenAIResponsesClient client;
-    auto* reply = new InjectedNetworkReply(&client);
-    QSignalSpy failed(&client, &sak::ai::OpenAIResponsesClient::requestFailed);
-    QSignalSpy finished(&client, &sak::ai::OpenAIResponsesClient::requestFinished);
-    client.attachCreateReply(reply, kInjectedBodyLimitBytes);
-    reply->reportProgress(1, kInjectedOversizedBodyBytes);
+// The request names a route, never a secret: the client asks the source when it sends, so a key
+// loaded after the client was made is the one sent, and no key means nothing is sent.
+void OpenAIResponsesClientTests::modelClientFetchesTheCredentialWhenItSends() {
+    sak::test::ScriptedLoopbackHttpServer server({sseReply({completedEvent("ok")})});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    auto credentials = std::make_shared<sak::ai::ModelCredentialSource>();
+    sak::ai::ModelClient client(credentials, &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    client.createResponse(loopRequest());
+    QCOMPARE(run.failures, QStringList{QStringLiteral("No API key is loaded for Loopback")});
+    QCOMPARE(run.started, 0);
+    QVERIFY(server.requests().empty());
 
-    QVERIFY(reply->wasAborted());
-    QCOMPARE(failed.count(), 1);
-    QCOMPARE(failed.first().at(0).toString(),
-             QStringLiteral("OpenAI response body exceeds the size limit"));
-    QCOMPARE(finished.count(), 1);
-    QVERIFY(!client.isBusy());
+    QVERIFY(credentials->setApiKey(kLoopVendor, testKey()));
+    client.createResponse(loopRequest());
+    QVERIFY(waitFinished(run));
+    QCOMPARE(run.ready.size(), 1);
+    QCOMPARE(server.requests().size(), size_t{1});
+    QVERIFY(contains(server.requests().front(), "Bearer " + testKey().toStdString()));
 }
 
-void OpenAIResponsesClientTests::finalResponseBodyCapRejectsUnderreportedOverflow() {
-    InjectedNetworkReply exact_reply;
-    const QByteArray exact_body(kInjectedBodyLimitBytes, 'x');
-    exact_reply.appendBody(exact_body);
-    exact_reply.finish();
-    const auto accepted = sak::ai::OpenAIResponsesClient::readBoundedReplyBody(
-        &exact_reply,
-        kInjectedBodyLimitBytes,
-        QStringLiteral("OpenAI response body exceeds the size limit"));
-    QVERIFY(accepted.has_value());
-    QCOMPARE(*accepted, exact_body);
+// A model whose tool calling is not confirmed is refused a tool turn before anything is sent;
+// the same request on a confirmed model goes.
+void OpenAIResponsesClientTests::modelClientRefusesToolTurnsOnAnUnconfirmedModel() {
+    sak::test::ScriptedLoopbackHttpServer server({sseReply({completedEvent("ok")})});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    sak::ai::OpenAIResponseRequest request = loopRequest(QStringLiteral("plain-model"));
+    request.enable_local_tools = true;
+    client.createResponse(request);
+    QCOMPARE(run.failures.size(), 1);
+    QVERIFY2(run.failures.first().contains(QStringLiteral("is not known to call tools")),
+             qPrintable(run.failures.first()));
+    QCOMPARE(run.started, 0);
+    QVERIFY(server.requests().empty());
 
-    InjectedNetworkReply visible_overflow;
-    visible_overflow.appendBody(QByteArray(kInjectedOversizedBodyBytes, 'x'));
-    const auto rejected_before_read = sak::ai::OpenAIResponsesClient::readBoundedReplyBody(
-        &visible_overflow,
-        kInjectedBodyLimitBytes,
-        QStringLiteral("OpenAI response body exceeds the size limit"));
-    QVERIFY(!rejected_before_read.has_value());
-    QVERIFY(visible_overflow.wasAborted());
-    QCOMPARE(visible_overflow.bytesReadByConsumer(), qint64{0});
-
-    InjectedNetworkReply reply;
-    reply.setUnderreportedBytesAvailable(true);
-    reply.appendBody(QByteArray(kInjectedOversizedBodyBytes, 'x'));
-    reply.finish();
-
-    const auto body = sak::ai::OpenAIResponsesClient::readBoundedReplyBody(
-        &reply,
-        kInjectedBodyLimitBytes,
-        QStringLiteral("OpenAI response body exceeds the size limit"));
-
-    QVERIFY(!body.has_value());
-    QCOMPARE(body.error(), QStringLiteral("OpenAI response body exceeds the size limit"));
-    QCOMPARE(reply.bytesReadByConsumer(), kInjectedOversizedBodyBytes);
+    request.model = kToolModel;
+    client.createResponse(request);
+    QVERIFY(waitFinished(run));
+    QCOMPARE(run.ready.size(), 1);
+    QVERIFY(contains(server.requests().front(), "\"tools\":"));
 }
 
+void OpenAIResponsesClientTests::modelClientReportsTheVendorsErrorMessage() {
+    sak::test::ScriptedLoopbackHttpServer server({jsonReply(
+        400,
+        R"({"error":{"message":"The model 'nope' does not exist","type":"invalid_request_error",)"
+        R"("code":"model_not_found"}})")});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    client.createResponse(loopRequest());
+    QVERIFY(waitFinished(run));
+    QCOMPARE(run.failures.size(), 1);
+    QVERIFY2(run.failures.first().contains(QStringLiteral("The model 'nope' does not exist")),
+             qPrintable(run.failures.first()));
+    QCOMPARE(run.ready.size(), 0);
+    QCOMPARE(run.started, 1);
+}
+
+// A stream that breaks the wire's rules is refused at once and never answers, even if a complete
+// response follows.
+void OpenAIResponsesClientTests::modelClientRefusesABrokenStream() {
+    sak::test::ScriptedLoopbackHttpServer server(
+        {sseReply({deltaEvent("Hi"), sseData("not json"), completedEvent("Hi")})});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    client.createResponse(loopRequest());
+    QVERIFY(waitFinished(run));
+    QTest::qWait(kAfterCancelMs);
+    QCOMPARE(run.failures,
+             QStringList{QStringLiteral("The model's stream sent an event that is not JSON")});
+    QCOMPARE(run.ready.size(), 0);
+    QCOMPARE(run.finished, 1);
+}
+
+void OpenAIResponsesClientTests::modelClientListsTheVendorsModels() {
+    sak::test::ScriptedLoopbackHttpServer server({jsonReply(
+        200, R"({"object":"list","data":[{"id":"tool-model-2"},{"id":"tool-model-1"}]})")});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    client.listModels(kLoopVendor);
+    QVERIFY(waitFinished(run));
+    QCOMPARE(run.failures, QStringList{});
+    QCOMPARE(run.models,
+             (QStringList{QStringLiteral("tool-model-1"), QStringLiteral("tool-model-2")}));
+    QVERIFY(contains(server.requests().front(), "GET /v1/models "));
+}
+
+// The 64 MiB cap, as the retired client's injected-reply cases held it: a body that says it is
+// larger is refused before it is read, and one that does not say so is refused once it is.
+void OpenAIResponsesClientTests::modelClientRefusesADeclaredBodyOverTheCap() {
+    sak::test::ScriptedLoopbackHttpServer server(
+        {{.head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                  std::to_string(kOverCapBytes) + "\r\n",
+          .pieces = {"{\"data\":["},
+          .pause_ms = 0,
+          .hold_ms = 0}});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    client.listModels(kLoopVendor);
+    QVERIFY(waitFinished(run));
+    QCOMPARE(run.failures,
+             QStringList{QStringLiteral("The model's answer is larger than its limit")});
+    QVERIFY(run.models.isEmpty());
+}
+
+void OpenAIResponsesClientTests::modelClientRefusesACountedBodyOverTheCap() {
+    sak::test::ScriptedLoopbackHttpServer server(
+        {{.head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n",
+          .pieces = {std::string(static_cast<size_t>(kOverCapBytes), ' ')},
+          .pause_ms = 0,
+          .hold_ms = 0}});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    client.listModels(kLoopVendor);
+    QVERIFY(waitFinished(run));
+    QCOMPARE(run.failures,
+             QStringList{QStringLiteral("The model's answer is larger than its limit")});
+    QVERIFY(run.models.isEmpty());
+}
+
+// A Stop ends the request with one requestFinished and no requestFailed, and nothing follows.
 void OpenAIResponsesClientTests::userCancellationIsNotClassifiedAsResponseFailure() {
-    sak::ai::OpenAIResponsesClient client;
-    auto* reply = new InjectedNetworkReply(&client);
-    QSignalSpy failed(&client, &sak::ai::OpenAIResponsesClient::requestFailed);
-    QSignalSpy finished(&client, &sak::ai::OpenAIResponsesClient::requestFinished);
-    client.attachCreateReply(reply, kInjectedBodyLimitBytes);
+    sak::test::ScriptedLoopbackHttpServer server({sseReply({}, kSilentHoldMs)});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    client.createResponse(loopRequest());
+    QCOMPARE(run.started, 1);
+    QTest::qWait(kCancelAfterMs);
+    QVERIFY(client.isBusy());
 
     client.cancel();
+    QTest::qWait(kAfterCancelMs);
 
-    QVERIFY(reply->wasAborted());
-    QCOMPARE(failed.count(), 0);
-    QCOMPARE(finished.count(), 1);
+    QCOMPARE(run.failures, QStringList{});
+    QCOMPARE(run.finished, 1);
+    QCOMPARE(run.ready.size(), 0);
     QVERIFY(!client.isBusy());
+}
+
+// Every key the source holds is hidden by value wherever it is printed (F-L4-2), and forgotten
+// when it is cleared; a key with no recognisable shape is caught only this way.
+void OpenAIResponsesClientTests::credentialSourceRedactsEveryKeyItHolds() {
+    const QString key = QStringLiteral("plainvendorkey") + QStringLiteral("0123456789abcdefghij");
+    sak::ai::ModelCredentialSource source;
+    QVERIFY(!sak::ai::CredentialStore::redactSecrets(key).contains(QStringLiteral("[redacted")));
+    QVERIFY(source.setApiKey(kLoopVendor, key));
+    QCOMPARE(sak::ai::CredentialStore::redactSecrets(QStringLiteral("sent %1").arg(key)),
+             QStringLiteral("sent [redacted-known-secret]"));
+    QVERIFY(source.hasApiKey(kLoopVendor));
+    source.clear(kLoopVendor);
+    QVERIFY(!source.hasApiKey(kLoopVendor));
+    QCOMPARE(sak::ai::CredentialStore::redactSecrets(key), key);
+    QVERIFY(!source.setApiKey(kLoopVendor, QStringLiteral("short-key")));
+    QVERIFY(!source.hasApiKey(kLoopVendor));
+}
+
+// The credential travels as the vendor's row says and only to the vendor's own origin; a vendor
+// whose origin the row does not fix, or whose scheme P1 does not send, gets none.
+void OpenAIResponsesClientTests::credentialSourceBindsTheKeyToTheVendorsOrigin() {
+    const auto vendors = loopbackVendors(QStringLiteral("http://127.0.0.1:9"));
+    QVERIFY(vendors);
+    const sak::ai::ModelVendorPreset* vendor = vendors->vendor(kLoopVendor);
+    QVERIFY(vendor != nullptr);
+    const auto credentials = loopCredentials();
+    const auto credential = credentials->credentialFor(*vendor);
+    QVERIFY2(credential, qPrintable(credential ? QString() : credential.error()));
+    QCOMPARE(credential->header, QByteArrayLiteral("Authorization"));
+    QCOMPARE(credential->value, QByteArray("Bearer ") + testKey().toUtf8());
+    QCOMPARE(credential->origin, QStringLiteral("http://127.0.0.1:9"));
+
+    sak::ai::ModelVendorPreset unfixed = *vendor;
+    unfixed.origin_url.clear();
+    QVERIFY(!credentials->credentialFor(unfixed).has_value());
+    sak::ai::ModelVendorPreset signed_request = *vendor;
+    signed_request.auth_header = sak::ai::ModelAuthHeader::SigV4;
+    QVERIFY(!credentials->credentialFor(signed_request).has_value());
+    sak::ai::ModelVendorPreset other = *vendor;
+    other.id = QStringLiteral("other");
+    QVERIFY(!credentials->credentialFor(other).has_value());
 }
 
 void OpenAIResponsesClientTests::buildPayload_functionToolsUseStrictSchemas() {
@@ -959,7 +1136,7 @@ void OpenAIResponsesClientTests::buildPayload_functionToolsUseStrictSchemas() {
         }
     }
     // Every local function tool is emitted; `>= 8` would miss a dropped tool.
-    QCOMPARE(function_tool_count, 13);
+    QCOMPARE(function_tool_count, 14);
 }
 
 void OpenAIResponsesClientTests::buildPayload_providerGatewayArgumentsAreStrictSchemaSafe() {
@@ -1031,27 +1208,15 @@ void OpenAIResponsesClientTests::buildPayload_appActionDescriptionMatchesRiskPol
 }
 
 void OpenAIResponsesClientTests::realModelSmokeTest_optIn() {
-    if (qEnvironmentVariable("SAK_AI_REAL_MODEL_TEST").trimmed() != QLatin1String("1") &&
-        qEnvironmentVariable("SAK_RUN_OPENAI_LIVE_TESTS").trimmed() != QLatin1String("1")) {
+    if (!liveRunRequested()) {
         QSKIP("Set SAK_AI_REAL_MODEL_TEST=1 to run the live OpenAI smoke test.");
     }
-
-    QString api_key = firstEnvironmentValue(
-        {QStringLiteral("OPENAI_API_KEY"), QStringLiteral("SAK_OPENAI_API_KEY")});
-    if (api_key.isEmpty()) {
-        QString credential_error;
-        api_key = sak::ai::CredentialStore().loadApiKey(&credential_error).trimmed();
-        QVERIFY2(!api_key.isEmpty(),
-                 qPrintable(QStringLiteral("Live OpenAI test was explicitly requested, but no API "
-                                           "key was found: %1")
-                                .arg(credential_error)));
-    }
-    QVERIFY2(sak::ai::OpenAIResponsesClient::hasUsableApiKey(api_key),
-             "OpenAI API key is present but not usable.");
-
-    sak::ai::OpenAIResponsesClient client;
     QString failure;
-    const QStringList models = listModelsForSmoke(client, api_key, &failure);
+    const auto credentials = liveCredentials(&failure);
+    QVERIFY2(credentials, qPrintable(failure));
+
+    sak::ai::ModelClient client(credentials);
+    const QStringList models = listModelsForSmoke(client, &failure);
 
     QVERIFY2(failure.isEmpty(), qPrintable(failure));
     QVERIFY2(!models.isEmpty(), "OpenAI model list was empty.");
@@ -1059,7 +1224,7 @@ void OpenAIResponsesClientTests::realModelSmokeTest_optIn() {
     QVERIFY2(!model.isEmpty(), "No chat-capable GPT model found for smoke test.");
 
     failure.clear();
-    const sak::ai::OpenAIResponseResult result = runSmokeResponse(client, api_key, model, &failure);
+    const sak::ai::OpenAIResponseResult result = runSmokeResponse(client, model, &failure);
 
     QVERIFY2(failure.isEmpty(), qPrintable(failure));
     QVERIFY2(result.output_text.contains(QStringLiteral("SAK_REAL_MODEL_SMOKE_OK")),
@@ -1069,34 +1234,22 @@ void OpenAIResponsesClientTests::realModelSmokeTest_optIn() {
 }
 
 void OpenAIResponsesClientTests::realModelToolLoopSmokeTest_optIn() {
-    if (qEnvironmentVariable("SAK_AI_REAL_MODEL_TEST").trimmed() != QLatin1String("1") &&
-        qEnvironmentVariable("SAK_RUN_OPENAI_LIVE_TESTS").trimmed() != QLatin1String("1")) {
+    if (!liveRunRequested()) {
         QSKIP("Set SAK_AI_REAL_MODEL_TEST=1 to run the live OpenAI tool-loop smoke test.");
     }
-
-    QString api_key = firstEnvironmentValue(
-        {QStringLiteral("OPENAI_API_KEY"), QStringLiteral("SAK_OPENAI_API_KEY")});
-    if (api_key.isEmpty()) {
-        QString credential_error;
-        api_key = sak::ai::CredentialStore().loadApiKey(&credential_error).trimmed();
-        QVERIFY2(!api_key.isEmpty(),
-                 qPrintable(QStringLiteral("Live OpenAI test was explicitly requested, but no API "
-                                           "key was found: %1")
-                                .arg(credential_error)));
-    }
-    QVERIFY2(sak::ai::OpenAIResponsesClient::hasUsableApiKey(api_key),
-             "OpenAI API key is present but not usable.");
-
-    sak::ai::OpenAIResponsesClient model_client;
     QString failure;
-    const QStringList models = listModelsForSmoke(model_client, api_key, &failure);
-    QVERIFY2(failure.isEmpty(), qPrintable(failure));
-    const QString model = pickSmokeTestModel(models);
-    QVERIFY2(!model.isEmpty(), "No chat-capable GPT model found for smoke tool-loop test.");
+    const auto credentials = liveCredentials(&failure);
+    QVERIFY2(credentials, qPrintable(failure));
 
-    sak::ai::OpenAIResponsesClient first_turn_client;
+    sak::ai::ModelClient model_client(credentials);
+    const QStringList models = listModelsForSmoke(model_client, &failure);
+    QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    const QString model = pickSmokeToolModel(models);
+    QVERIFY2(!model.isEmpty(), "No tool-calling GPT model found for smoke tool-loop test.");
+
+    sak::ai::ModelClient first_turn_client(credentials);
     const sak::ai::OpenAIResponseResult first =
-        runSmokeToolCall(first_turn_client, api_key, model, &failure);
+        runSmokeToolCall(first_turn_client, model, &failure);
     QVERIFY2(failure.isEmpty(), qPrintable(failure));
     QVERIFY2(!first.id.trimmed().isEmpty(), "Tool-loop first response did not include an id.");
     QVERIFY2(!first.function_calls.isEmpty(), "Model did not request a local tool call.");
@@ -1111,11 +1264,10 @@ void OpenAIResponsesClientTests::realModelToolLoopSmokeTest_optIn() {
                             .arg(first.function_calls.first().name)));
     QVERIFY(tool_it->arguments_json.contains(QStringLiteral("SAK_TOOL_LOOP_SMOKE_OUTPUT")));
 
-    sak::ai::OpenAIResponsesClient second_turn_client;
+    sak::ai::ModelClient second_turn_client(credentials);
     failure.clear();
     const sak::ai::OpenAIResponseResult second =
         continueSmokeToolLoop({.client = &second_turn_client,
-                               .api_key = api_key,
                                .model = model,
                                .previous_response_id = first.id,
                                .call_id = tool_it->call_id,
@@ -1125,6 +1277,39 @@ void OpenAIResponsesClientTests::realModelToolLoopSmokeTest_optIn() {
              qPrintable(QStringLiteral("Unexpected smoke tool-loop response from %1: %2")
                             .arg(model, second.output_text.left(500))));
     QVERIFY2(second.usage.total_tokens > 0, "Live tool-loop response did not include token usage.");
+}
+
+
+// The session tools never refuse a request (owner, 2026-11-27: offered in every mode): a model
+// whose tool calling is not confirmed is sent the request without them; a confirmed one gets them.
+void OpenAIResponsesClientTests::modelClientSendsSessionToolsOnlyToAModelThatCallsTools() {
+    sak::test::ScriptedLoopbackHttpServer server(
+        {sseReply({completedEvent("ok")}), sseReply({completedEvent("ok")})});
+    QVERIFY(server.listening());
+    const auto vendors = loopbackVendors(server.origin());
+    QVERIFY(vendors);
+    sak::ai::ModelClient client(loopCredentials(), &*vendors);
+    ClientRun run;
+    watch(client, &run);
+    sak::ai::OpenAIResponseRequest request = loopRequest(QStringLiteral("plain-model"));
+    request.enable_session_tools = true;
+    request.session_tool_definitions = {
+        QJsonObject{{QStringLiteral("type"), QStringLiteral("function")},
+                    {QStringLiteral("name"), QStringLiteral("ask_user")},
+                    {QStringLiteral("description"), QStringLiteral("Ask one question.")},
+                    {QStringLiteral("parameters"),
+                     QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}}}};
+    client.createResponse(request);
+    QTRY_COMPARE_WITH_TIMEOUT(run.ready.size(), 1, kSessionToolsWaitMs);
+    QVERIFY(run.failures.isEmpty());
+    request.model = kToolModel;
+    client.createResponse(request);
+    QTRY_COMPARE_WITH_TIMEOUT(run.ready.size(), 2, kSessionToolsWaitMs);
+    // A copy: requests() returns its vector by value.
+    const std::vector<std::string> sent = server.requests();
+    QCOMPARE(sent.size(), size_t{2});
+    QVERIFY(!contains(sent.at(0), "ask_user"));
+    QVERIFY(contains(sent.at(1), "ask_user"));
 }
 
 QTEST_GUILESS_MAIN(OpenAIResponsesClientTests)

@@ -10,6 +10,8 @@
 #include <QPushButton>
 #include <QWidget>
 
+class QBoxLayout;
+
 namespace sak {
 
 /// Left navigation: target list plus a footer with the target-discovery
@@ -35,6 +37,7 @@ public:
 private:
     bool m_compact{false};
     QListWidget* m_target_list{nullptr};
+    QBoxLayout* m_footer_layout{nullptr};
     QPushButton* m_scan_disks_button{nullptr};
     QPushButton* m_add_manual_button{nullptr};
     QPushButton* m_settings_button{nullptr};

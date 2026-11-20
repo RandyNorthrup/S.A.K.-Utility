@@ -47,8 +47,8 @@ UserProfileRestoreExecutePage::UserProfileRestoreExecutePage(QWidget* parent)
     RunningOperations::add(
         this,
         tr("Profile restore"),
-        [this]() { return isRestoreRunning(); },
-        [this]() { onCancelRestore(); });
+        [this] { return isRestoreRunning(); },
+        [this] { onCancelRestore(); });
 }
 
 UserProfileRestoreExecutePage::~UserProfileRestoreExecutePage() {
@@ -59,7 +59,7 @@ UserProfileRestoreExecutePage::~UserProfileRestoreExecutePage() {
         UserProfileRestoreWorker* const worker = m_worker;
         m_worker = nullptr;
         ThreadCustody::release(
-            std::unique_ptr<QThread>(worker), [worker]() { worker->cancel(); }, kWorkerReleaseMs);
+            std::unique_ptr<QThread>(worker), [worker] { worker->cancel(); }, kWorkerReleaseMs);
     }
 }
 
@@ -164,7 +164,7 @@ void UserProfileRestoreExecutePage::initializePage() {
 void UserProfileRestoreExecutePage::onStartRestore() {
     Q_ASSERT(m_statusLabel);
     Q_ASSERT(m_logText);
-    auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
+    const auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
     if (wiz == nullptr) {
         m_statusLabel->setText(tr("Error: Could not access wizard data"));
         m_restoreComplete = true;
@@ -200,12 +200,22 @@ void UserProfileRestoreExecutePage::onStartRestore() {
 
     // Forward the WiFi/Ethernet/AppData selections persisted by their pages'
     // validatePage() so the worker actually applies them (previously dead state).
-    worker->startRestore(
-        backup_path,
-        manifest,
-        mappings,
-        {conflict_mode, perm_mode, verify, create_backup, password},
-        {wiz->wifiProfiles(), wiz->ethernetConfigs(), wiz->appDataSources(), wiz->folderChoices()});
+    worker->startRestore(backup_path,
+                         manifest,
+                         mappings,
+                         {
+                             .conflict_mode = conflict_mode,
+                             .perm_mode = perm_mode,
+                             .verify = verify,
+                             .create_backup = create_backup,
+                             .password = password,
+                         },
+                         {
+                             .wifi_profiles = wiz->wifiProfiles(),
+                             .ethernet_configs = wiz->ethernetConfigs(),
+                             .app_data_sources = wiz->appDataSources(),
+                             .folder_choices = wiz->folderChoices(),
+                         });
 
     m_overallProgressBar->setRange(0, 0);
     m_currentProgressBar->setRange(0, 0);  // Indeterminate
@@ -328,21 +338,25 @@ struct FinishedVerdict {
 
 FinishedVerdict finishedVerdict(bool success, int files_errored, int network_not_applied) {
     if (success) {
-        return {.title = QObject::tr("Restore Complete"),
-                .subtitle = QObject::tr("The restore finished."),
-                .status = QObject::tr("Restore completed successfully!"),
-                .overall_format = QObject::tr("Restore complete - %1 processed"),
-                .log_line = QObject::tr("[INFO] Restore completed successfully")};
+        return {
+            .title = QObject::tr("Restore Complete"),
+            .subtitle = QObject::tr("The restore finished."),
+            .status = QObject::tr("Restore completed successfully!"),
+            .overall_format = QObject::tr("Restore complete - %1 processed"),
+            .log_line = QObject::tr("[INFO] Restore completed successfully"),
+        };
     }
     // Ran every step. With problems it is still finished, not stopped: the files it restored are
     // there, and the summary above names what was not done.
-    return {.title = QObject::tr("Restore Finished with Problems"),
-            .subtitle = QObject::tr("The restore finished, but not everything was restored."),
-            .status = QObject::tr("Restore finished with problems: %1")
-                          .arg(restoreProblemsText(files_errored, network_not_applied)),
-            .overall_format = QObject::tr("Finished with problems - %1 processed"),
-            .log_line = QObject::tr(
-                "[WARNING] Restore finished with problems; the warnings above name each one")};
+    return {
+        .title = QObject::tr("Restore Finished with Problems"),
+        .subtitle = QObject::tr("The restore finished, but not everything was restored."),
+        .status = QObject::tr("Restore finished with problems: %1")
+                      .arg(restoreProblemsText(files_errored, network_not_applied)),
+        .overall_format = QObject::tr("Finished with problems - %1 processed"),
+        .log_line = QObject::tr(
+            "[WARNING] Restore finished with problems; the warnings above name each one"),
+    };
 }
 
 }  // namespace

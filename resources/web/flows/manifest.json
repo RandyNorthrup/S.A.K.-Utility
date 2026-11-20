@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "files": [
+    {
+      "path": "app.js",
+      "bytes": 16243,
+      "sha256": "2eab2c98bc7401179c0588ad26f9e6799c9bb23cb021b08b638fa4b555e83588"
+    },
+    {
+      "path": "board.js",
+      "bytes": 12557,
+      "sha256": "35fdd72006aca7b5a6dd995143a5506097d35ae08c20926a51a57f24e1a8304a"
+    },
+    {
+      "path": "bridge.js",
+      "bytes": 3584,
+      "sha256": "2fdb2b6c4f4486ccc400a07e9a083f436156277fc8befe0fb0254b8e56c607eb"
+    },
+    {
+      "path": "dom.js",
+      "bytes": 4725,
+      "sha256": "02889615e7fa4da8087ec9672a1b2ea660522ebd49432f668981257de76b7943"
+    },
+    {
+      "path": "flows.css",
+      "bytes": 8848,
+      "sha256": "a554dc970c597d7d910a87f83e4511fbf5d240dc72064ba9ec89c6611500e56d"
+    },
+    {
+      "path": "index.html",
+      "bytes": 1590,
+      "sha256": "1bbc193de36c40c94b893006ad675f59093313400b36cf4fefe4ce4af7e5bde8"
+    },
+    {
+      "path": "inspector.js",
+      "bytes": 14233,
+      "sha256": "fb02a1e09142f807bb897c5b5ffc85d2080215d60083acd2e102ac3781e7f9c3"
+    },
+    {
+      "path": "model.js",
+      "bytes": 8231,
+      "sha256": "2bb33cca63c1a8081f9e6d22c4f06918e0e29519ec059c559e653453d99c4204"
+    },
+    {
+      "path": "run.js",
+      "bytes": 8853,
+      "sha256": "4da8e495fbd0e110460980cf676dec2702cbc1cfc77a15a3af32c0c39c1a070e"
+    }
+  ],
+  "scripts": [
+    "dom.js",
+    "bridge.js",
+    "model.js",
+    "board.js",
+    "inspector.js",
+    "run.js",
+    "app.js"
+  ],
+  "csp": "default-src 'none'; script-src 'sha256-AoiWFef6TagIfslnKhsupmBSLr1JQy9miYElfedreUM=' 'sha256-L9srbE9EhszEAKB+mgg/Q2FWJ3/Ivv4PsCVLjlbGB+s=' 'sha256-K7M8ymPBqAgfnm0ixPBpGODilRnsBZxVnmU0U9mcQgQ=' 'sha256-Nf3XIAasp7Wm3ZlRQ6VQYJfTWuCMIJJqUaV/JOGoMEo=' 'sha256-+wKh4JFC+Ae7iXxbX/yF0ggCFdYAg6zS4QKsN4Hn+cM=' 'sha256-TajklfvQ4RBGCYDPZ23sJwLLwc/HehWjrzLAw5waBw4=' 'sha256-LqssmLx0ARecBYitJvnmeZybsjywIbCLY4+ktVXoNYg='; style-src qrc:; img-src qrc: data:; font-src qrc:; connect-src 'none'; frame-src 'none'; worker-src 'none'; media-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types sak-highlight"
+}

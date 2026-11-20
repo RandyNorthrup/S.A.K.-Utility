@@ -1,0 +1,17 @@
+{
+  "_comment": "v0.9.4 lane L11: the raw writer refuses an image the library says starts only from a Ventoy drive, whatever path reached it. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/raw_write_refusal.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_flash_coordinator",
+  "ctest_regex": "^test_flash_coordinator$",
+  "mutants": [
+    {
+      "id": "raw refusal skipped",
+      "file": "src/core/flash_coordinator.cpp",
+      "find": "const QString ventoy_only = sak::image_catalog::rawWriteRefusal(imagePath);",
+      "replace": "const QString ventoy_only;",
+      "expect": "killed",
+      "why": "Hiren's BootCD PE would be written raw: testStartFlashRefusesAVentoyOnlyImage fails."
+    }
+  ]
+}

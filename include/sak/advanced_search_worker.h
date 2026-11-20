@@ -99,7 +99,7 @@ public:
                     ///< and discards the whole buffer, because handing back a
                     ///< truncated read would make a hung share look like a clean
                     ///< "no match" for everything it never delivered.
-        Failed      ///< The I/O reported an error.
+        Failed,     ///< The I/O reported an error.
     };
 
     /// @brief Classify one bounded overlapped read window.

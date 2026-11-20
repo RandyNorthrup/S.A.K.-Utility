@@ -164,7 +164,7 @@ void OstConverterController::cancelAll() {
     m_cancelled.store(true);
 
     // Cancel all active workers
-    for (auto& aw : m_active_workers) {
+    for (const auto& aw : m_active_workers) {
         if (aw.worker != nullptr) {
             aw.worker->cancel();
         }
@@ -271,7 +271,7 @@ void OstConverterController::startNextFile() {
     // Start conversion when thread starts
     const QString source = job.source_path;
     const OstConversionConfig config = m_config;
-    connect(aw.thread, &QThread::started, aw.worker, [worker = aw.worker, source, config]() {
+    connect(aw.thread, &QThread::started, aw.worker, [worker = aw.worker, source, config] {
         worker->convert(source, config);
     });
 
@@ -336,7 +336,7 @@ OstConversionJob::Status OstConverterController::classifyOutcome(
 }
 
 void OstConverterController::onWorkerFinished(OstConversionResult result) {
-    auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
+    const auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
 
     // Find which ActiveWorker completed
     int worker_index = -1;
@@ -423,7 +423,7 @@ void OstConverterController::disposeWorker(ActiveWorker& aw) {
             std::unique_ptr<QThread> thread;
             std::unique_ptr<OstConversionWorker> worker;  // Destroyed first, after the thread.
         };
-        auto retained = std::make_shared<RetainedConversion>();
+        const auto retained = std::make_shared<RetainedConversion>();
         retained->thread.reset(aw.thread);
         retained->worker.reset(aw.worker);
         ThreadCustody::retain(aw.thread,
@@ -437,7 +437,7 @@ void OstConverterController::disposeWorker(ActiveWorker& aw) {
 }
 
 void OstConverterController::onWorkerProgress(int items_done, int items_total, QString folder) {
-    auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
+    const auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
 
     int file_index = -1;
     for (const auto& aw : m_active_workers) {
@@ -458,7 +458,7 @@ void OstConverterController::onWorkerProgress(int items_done, int items_total, Q
 }
 
 void OstConverterController::onWorkerError(QString message) {
-    auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
+    const auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
 
     int file_index = -1;
     for (const auto& aw : m_active_workers) {

@@ -195,7 +195,7 @@ function Get-DiskSnapshot {
     return [pscustomobject]@{
         disk_number = [int]$disk.Number
         friendly_name = [string]$disk.FriendlyName
-        serial_number = [string]$disk.SerialNumber
+        serial_sha256 = ConvertTo-HardwareIdHash ([string]$disk.SerialNumber)
         bus_type = [string]$disk.BusType
         partition_style = [string]$disk.PartitionStyle
         size_bytes = [string][uint64]$disk.Size
@@ -226,7 +226,7 @@ function Assert-DisposablePhysicalDisk {
     }
     if (-not [string]::IsNullOrWhiteSpace($ExpectedSerialNumber) -and
         "$($disk.SerialNumber)" -ne $ExpectedSerialNumber) {
-        throw "Refusing disk ${Number}: serial mismatch. Expected '$ExpectedSerialNumber', got '$($disk.SerialNumber)'."
+        throw "Refusing disk ${Number}: its serial is not the one -ExpectedSerialNumber names (neither is printed)."
     }
     if (-not [string]::IsNullOrWhiteSpace($ExpectedFriendlyNamePattern) -and
         "$($disk.FriendlyName)" -notmatch $ExpectedFriendlyNamePattern) {
@@ -645,7 +645,7 @@ $report = [pscustomobject]@{
     user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     transcript_captured = $transcriptStarted
     disk_number = $DiskNumber
-    expected_serial_number = $ExpectedSerialNumber
+    expected_serial_sha256 = ConvertTo-HardwareIdHash $ExpectedSerialNumber
     expected_friendly_name_pattern = $ExpectedFriendlyNamePattern
     file_systems = @($FileSystems)
     before_layout = $before

@@ -3,14 +3,45 @@
 
 #include "sak/email_attachments_browser_dialog.h"
 #include "sak/email_inspector_controller.h"
+#include "sak/thread_custody.h"
 
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QHeaderView>
 #include <QLabel>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+
+#include <atomic>
+#include <memory>
+
+namespace {
+
+constexpr qint64 kStuckSafetyMs = 60'000;
+constexpr int kStuckTimeoutMs = 60'000;
+
+/// A background task that does not return until the test lets it: one stuck past its cancel.
+struct StuckTask {
+    std::atomic<bool> entered{false};
+    std::atomic<bool> may_return{false};
+    std::atomic<bool> returned{false};
+
+    static std::function<void()> body(const std::shared_ptr<StuckTask>& facts) {
+        return [facts]() {
+            facts->entered.store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!facts->may_return.load() && safety.elapsed() < kStuckSafetyMs) {
+                QThread::msleep(5);
+            }
+            facts->returned.store(true);
+        };
+    }
+};
+
+}  // namespace
 
 class EmailAttachmentsBrowserDialogTests : public QObject {
     Q_OBJECT
@@ -26,6 +57,8 @@ private Q_SLOTS:
     void matchingItemFailureAdvancesOnce();
     void genericErrorIsVisibleWithoutMutatingState();
     void specificAndGenericSaveErrorsCountOnce();
+    void controllerCancelAndTeardownDoNotWaitForATask();
+    void controllerSettlesAndClosesWhenACancelledTaskReturns();
 
 private:
     static void finishInitialEmptyScan(sak::EmailAttachmentsBrowserDialog* dialog);
@@ -222,6 +255,50 @@ void EmailAttachmentsBrowserDialogTests::everyHeaderFitsItsColumn() {
                                 .arg(header->sectionSize(section))
                                 .arg(header->sectionSizeHint(section))));
     }
+}
+
+// Cancel, Close and the controller's destructor waited on the GUI thread for every background task
+// (search, export, profile work, an MBOX attachment read) to return. A task stuck past its cancel
+// now leaves both at once: Cancel keeps the state, so new work stays refused, and teardown hands
+// the task, with the parsers and workers it reads, to custody until it returns.
+void EmailAttachmentsBrowserDialogTests::controllerCancelAndTeardownDoNotWaitForATask() {
+    const auto facts = std::make_shared<StuckTask>();
+    auto controller = std::make_unique<EmailInspectorController>();
+    controller->setState(EmailInspectorController::State::Searching);
+    controller->runTracked(StuckTask::body(facts));
+    QTRY_VERIFY_WITH_TIMEOUT(facts->entered.load(), kStuckTimeoutMs);
+
+    controller->cancelOperation();
+    QVERIFY2(!facts->returned.load(), "Cancel waited for the task");
+    QCOMPARE(controller->currentState(), EmailInspectorController::State::Searching);
+
+    const int custody_before = sak::ThreadCustody::retainedCount();
+    controller.reset();
+    QVERIFY2(!facts->returned.load(), "teardown waited for the task");
+    QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before + 1);
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(sak::ThreadCustody::retainedCount(), custody_before, kStuckTimeoutMs);
+}
+
+// The other half: once the cancelled task returns, the controller settles at Idle, and a Close
+// asked for meanwhile happens then, not while the task could still be reading the parser.
+void EmailAttachmentsBrowserDialogTests::controllerSettlesAndClosesWhenACancelledTaskReturns() {
+    const auto facts = std::make_shared<StuckTask>();
+    EmailInspectorController controller;
+    QSignalSpy closed(&controller, &EmailInspectorController::fileClosed);
+    controller.setState(EmailInspectorController::State::Exporting);
+    controller.runTracked(StuckTask::body(facts));
+    QTRY_VERIFY_WITH_TIMEOUT(facts->entered.load(), kStuckTimeoutMs);
+
+    controller.closeFile();
+    QVERIFY2(!facts->returned.load(), "Close waited for the task");
+    QCOMPARE(closed.count(), 0);
+    QCOMPARE(controller.currentState(), EmailInspectorController::State::Exporting);
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, kStuckTimeoutMs);
+    QCOMPARE(controller.currentState(), EmailInspectorController::State::Idle);
 }
 
 QTEST_MAIN(EmailAttachmentsBrowserDialogTests)

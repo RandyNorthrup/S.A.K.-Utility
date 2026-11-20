@@ -76,8 +76,8 @@ bool DnsDiagnosticTool::isSupportedRecordType(const QString& recordType) {
     return supportedRecordTypes().contains(recordType, Qt::CaseInsensitive);
 }
 
-bool DnsDiagnosticTool::isNumericIpv4(const QString& ipAddress) {
-    const auto parts = ipAddress.split(QLatin1Char('.'));
+bool DnsDiagnosticTool::isNumericIpv4(const QString& ip_address) {
+    const auto parts = ip_address.split(QLatin1Char('.'));
     if (parts.size() != kIpv4OctetCount) {
         return false;
     }
@@ -95,11 +95,11 @@ bool DnsDiagnosticTool::answersEquivalent(const QVector<QString>& a, const QVect
     if (a.size() != b.size()) {
         return false;
     }
-    QVector<QString> sortedA = a;
-    QVector<QString> sortedB = b;
-    std::ranges::sort(sortedA);
-    std::ranges::sort(sortedB);
-    return sortedA == sortedB;
+    QVector<QString> sorted_a = a;
+    QVector<QString> sorted_b = b;
+    std::ranges::sort(sorted_a);
+    std::ranges::sort(sorted_b);
+    return sorted_a == sorted_b;
 }
 
 }  // namespace sak
@@ -142,7 +142,7 @@ int countSuccessfulResults(const QVector<sak::DnsQueryResult>& results) {
         std::ranges::count_if(results, [](const sak::DnsQueryResult& r) { return r.success; }));
 }
 
-void appendTxtRecords(DNS_RECORD* rec, sak::DnsQueryResult& result) {
+void appendTxtRecords(DNS_RECORD const* rec, sak::DnsQueryResult& result) {
     for (DWORD i = 0; i < rec->Data.TXT.dwStringCount; ++i) {
         result.answers.append(QString::fromWCharArray(rec->Data.TXT.pStringArray[i]));
     }
@@ -165,7 +165,7 @@ void extractDnsAnswer(DNS_RECORD* rec, sak::DnsQueryResult& result) {
         break;
     }
     case DNS_TYPE_MX: {
-        auto name = QString::fromWCharArray(rec->Data.MX.pNameExchange);
+        const auto name = QString::fromWCharArray(rec->Data.MX.pNameExchange);
         result.answers.append(
             QStringLiteral("%1 (priority %2)").arg(name).arg(rec->Data.MX.wPreference));
         break;
@@ -178,8 +178,8 @@ void extractDnsAnswer(DNS_RECORD* rec, sak::DnsQueryResult& result) {
         appendTxtRecords(rec, result);
         break;
     case DNS_TYPE_SOA: {
-        auto primary = QString::fromWCharArray(rec->Data.SOA.pNamePrimaryServer);
-        auto admin = QString::fromWCharArray(rec->Data.SOA.pNameAdministrator);
+        const auto primary = QString::fromWCharArray(rec->Data.SOA.pNamePrimaryServer);
+        const auto admin = QString::fromWCharArray(rec->Data.SOA.pNameAdministrator);
         result.answers.append(QStringLiteral("Primary: %1, Admin: %2, Serial: %3")
                                   .arg(primary, admin)
                                   .arg(rec->Data.SOA.dwSerialNo));
@@ -190,7 +190,7 @@ void extractDnsAnswer(DNS_RECORD* rec, sak::DnsQueryResult& result) {
         break;
     }
     case DNS_TYPE_SRV: {
-        auto target = QString::fromWCharArray(rec->Data.SRV.pNameTarget);
+        const auto target = QString::fromWCharArray(rec->Data.SRV.pNameTarget);
         result.answers.append(QStringLiteral("%1:%2 (priority %3, weight %4)")
                                   .arg(target)
                                   .arg(rec->Data.SRV.wPort)
@@ -213,51 +213,51 @@ namespace sak {
 
 DnsQueryResult DnsDiagnosticTool::performQuery(const QString& hostname,
                                                const QString& recordType,
-                                               const QString& dnsServer) {
+                                               const QString& dns_server) {
     DnsQueryResult result;
     result.queryName = hostname;
     result.recordType = recordType;
-    result.dnsServer = dnsServer.isEmpty() ? QStringLiteral("System Default") : dnsServer;
+    result.dnsServer = dns_server.isEmpty() ? QStringLiteral("System Default") : dns_server;
     result.queryTimestamp = QDateTime::currentDateTime();
 
     const WORD type = mapRecordType(recordType);
 
     // Set up custom DNS server if specified
-    IP4_ARRAY serverList{};
-    PIP4_ARRAY pServerList = nullptr;
-    if (!dnsServer.isEmpty()) {
-        serverList.AddrCount = 1;
-        const int inetResult =
-            inet_pton(AF_INET, dnsServer.toLatin1().constData(), &serverList.AddrArray[0]);
-        if (inetResult != 1) {
+    IP4_ARRAY server_list{};
+    PIP4_ARRAY p_server_list = nullptr;
+    if (!dns_server.isEmpty()) {
+        server_list.AddrCount = 1;
+        const int inet_result =
+            inet_pton(AF_INET, dns_server.toLatin1().constData(), &server_list.AddrArray[0]);
+        if (inet_result != 1) {
             result.errorMessage =
-                QStringLiteral("Invalid DNS server IP address: %1").arg(dnsServer);
+                QStringLiteral("Invalid DNS server IP address: %1").arg(dns_server);
             return result;
         }
-        pServerList = &serverList;
+        p_server_list = &server_list;
     }
 
-    const auto hostWide = hostname.toStdWString();
+    const auto host_wide = hostname.toStdWString();
 
-    PDNS_RECORD dnsRecord = nullptr;
+    PDNS_RECORD dns_record = nullptr;
 
     const auto start = std::chrono::high_resolution_clock::now();
 
     const DNS_STATUS status = DnsQuery_W(
-        hostWide.c_str(), type, DNS_QUERY_BYPASS_CACHE, pServerList, &dnsRecord, nullptr);
+        host_wide.c_str(), type, DNS_QUERY_BYPASS_CACHE, p_server_list, &dns_record, nullptr);
 
     const auto end = std::chrono::high_resolution_clock::now();
     result.responseTimeMs = std::chrono::duration<double, std::milli>(end - start).count();
 
-    if (status == 0 && dnsRecord != nullptr) {
+    if (status == 0 && dns_record != nullptr) {
         result.success = true;
 
-        for (auto* rec = dnsRecord; rec != nullptr; rec = rec->pNext) {
+        for (auto* rec = dns_record; rec != nullptr; rec = rec->pNext) {
             result.ttlSeconds = static_cast<int>(rec->dwTtl);
             extractDnsAnswer(rec, result);
         }
 
-        DnsRecordListFree(dnsRecord, DnsFreeRecordListDeep);
+        DnsRecordListFree(dns_record, DnsFreeRecordListDeep);
     } else {
         result.success = false;
         result.errorMessage = QStringLiteral("DNS query failed (status %1)").arg(status);
@@ -268,7 +268,7 @@ DnsQueryResult DnsDiagnosticTool::performQuery(const QString& hostname,
 
 void DnsDiagnosticTool::query(const QString& hostname,
                               const QString& recordType,
-                              const QString& dnsServer) {
+                              const QString& dns_server) {
     m_cancelled.store(false);
 
     if (hostname.isEmpty()) {
@@ -284,14 +284,14 @@ void DnsDiagnosticTool::query(const QString& hostname,
         return;
     }
 
-    auto result = performQuery(hostname, recordType, dnsServer);
+    const auto result = performQuery(hostname, recordType, dns_server);
     Q_EMIT queryComplete(result);
 }
 
-void DnsDiagnosticTool::reverseLookup(const QString& ipAddress, const QString& dnsServer) {
+void DnsDiagnosticTool::reverseLookup(const QString& ip_address, const QString& dns_server) {
     m_cancelled.store(false);
 
-    if (ipAddress.isEmpty()) {
+    if (ip_address.isEmpty()) {
         Q_EMIT errorOccurred(QStringLiteral("IP address cannot be empty"));
         Q_EMIT queryComplete({});
         return;
@@ -299,14 +299,14 @@ void DnsDiagnosticTool::reverseLookup(const QString& ipAddress, const QString& d
 
     // Require four numeric 0..255 octets: a non-numeric part (e.g. "a.b.c.d") would
     // otherwise build a bogus PTR name and issue a meaningless query.
-    if (!isNumericIpv4(ipAddress)) {
+    if (!isNumericIpv4(ip_address)) {
         Q_EMIT errorOccurred(QStringLiteral("Invalid IPv4 address format"));
         Q_EMIT queryComplete({});
         return;
     }
 
     // Convert IP to reverse lookup format (e.g., 1.2.3.4 -> 4.3.2.1.in-addr.arpa)
-    const auto parts = ipAddress.split(QLatin1Char('.'));
+    const auto parts = ip_address.split(QLatin1Char('.'));
 
     QString reverseName;
     for (int i = static_cast<int>(parts.size() - 1); i >= 0; --i) {
@@ -317,14 +317,14 @@ void DnsDiagnosticTool::reverseLookup(const QString& ipAddress, const QString& d
     }
     reverseName += QStringLiteral(".in-addr.arpa");
 
-    auto result = performQuery(reverseName, QStringLiteral("PTR"), dnsServer);
-    result.queryName = ipAddress;  // Override for display
+    auto result = performQuery(reverseName, QStringLiteral("PTR"), dns_server);
+    result.queryName = ip_address;  // Override for display
     Q_EMIT queryComplete(result);
 }
 
 void DnsDiagnosticTool::updateComparisonWithResult(const DnsQueryResult& result,
                                                    DnsServerComparison& comparison,
-                                                   QVector<QString>& firstAnswers) const {
+                                                   QVector<QString>& first_answers) const {
     comparison.results.append(result);
 
     if (result.success && result.responseTimeMs < comparison.fastestTimeMs) {
@@ -341,15 +341,15 @@ void DnsDiagnosticTool::updateComparisonWithResult(const DnsQueryResult& result,
     // count -- not firstAnswers.isEmpty() -- stops an empty-answer baseline from being skipped and
     // a later differing answer from being mistaken for the baseline.
     if (countSuccessfulResults(comparison.results) == 1) {
-        firstAnswers = result.answers;
-    } else if (!answersEquivalent(result.answers, firstAnswers)) {
+        first_answers = result.answers;
+    } else if (!answersEquivalent(result.answers, first_answers)) {
         comparison.allAgree = false;
     }
 }
 
 void DnsDiagnosticTool::compareServers(const QString& hostname,
                                        const QString& recordType,
-                                       const QStringList& dnsServers) {
+                                       const QStringList& dns_servers) {
     m_cancelled.store(false);
 
     if (hostname.isEmpty()) {
@@ -370,14 +370,14 @@ void DnsDiagnosticTool::compareServers(const QString& hostname,
     comparison.fastestTimeMs = std::numeric_limits<double>::max();
     comparison.allAgree = true;
 
-    QVector<QString> firstAnswers;
+    QVector<QString> first_answers;
 
-    for (const auto& server : dnsServers) {
+    for (const auto& server : dns_servers) {
         if (m_cancelled.load()) {
             break;
         }
-        auto result = performQuery(hostname, recordType, server);
-        updateComparisonWithResult(result, comparison, firstAnswers);
+        const auto result = performQuery(hostname, recordType, server);
+        updateComparisonWithResult(result, comparison, first_answers);
     }
 
     if (comparison.fastestTimeMs == std::numeric_limits<double>::max()) {
@@ -417,14 +417,16 @@ void DnsDiagnosticTool::inspectDnsCache() {
 
     const auto result =
         sak::runProcess(powershell_exe,
-                        {QStringLiteral("-NoProfile"),
-                         QStringLiteral("-NonInteractive"),
-                         QStringLiteral("-Command"),
-                         QStringLiteral("$ErrorActionPreference='Stop'; "
-                                        "Get-DnsClientCache -Type A,AAAA | "
-                                        "Select-Object Name,Data | ConvertTo-Json -Compress")},
+                        {
+                            QStringLiteral("-NoProfile"),
+                            QStringLiteral("-NonInteractive"),
+                            QStringLiteral("-Command"),
+                            QStringLiteral("$ErrorActionPreference='Stop'; "
+                                           "Get-DnsClientCache -Type A,AAAA | "
+                                           "Select-Object Name,Data | ConvertTo-Json -Compress"),
+                        },
                         kDisplayDnsTimeoutMs,
-                        [this]() { return m_cancelled.load(); });
+                        [this] { return m_cancelled.load(); });
     // Fail closed: a failed enumeration must surface as an error, not an empty cache -- emitting
     // no results here would be indistinguishable from a genuinely empty resolver cache.
     if (!result.succeeded()) {

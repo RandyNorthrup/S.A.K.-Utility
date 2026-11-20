@@ -69,19 +69,19 @@ struct CardPatterns {
 };
 
 const CardPatterns& patternsFor(const FileExplorerOperationType operation) {
-    static const CardPatterns copy_patterns{{"Copying %1 to \"%2\"",
+    static const CardPatterns kCopyPatterns{{"Copying %1 to \"%2\"",
                                              "Copied %1 to \"%2\"",
                                              "Error copying %1 to \"%2\"",
                                              "Canceled copying %1 to \"%2\""}};
-    static const CardPatterns move_patterns{{"Moving %1 to \"%2\"",
+    static const CardPatterns kMovePatterns{{"Moving %1 to \"%2\"",
                                              "Moved %1 to \"%2\"",
                                              "Error moving %1 to \"%2\"",
                                              "Canceled moving %1 to \"%2\""}};
-    static const CardPatterns delete_patterns{{"Deleting %1 from \"%2\"",
+    static const CardPatterns kDeletePatterns{{"Deleting %1 from \"%2\"",
                                                "Deleted %1 from \"%2\"",
                                                "Error deleting %1 from \"%2\"",
                                                "Canceled deleting %1 from \"%2\""}};
-    static const CardPatterns compress_patterns{{"Compressing %1 to \"%2\"",
+    static const CardPatterns kCompressPatterns{{"Compressing %1 to \"%2\"",
                                                  "Compressed %1 to \"%2\"",
                                                  "Error compressing %1 to \"%2\"",
                                                  "Canceled compressing %1 to \"%2\""}};
@@ -89,25 +89,25 @@ const CardPatterns& patternsFor(const FileExplorerOperationType operation) {
                                                 "Extracted \"%1\" to \"%2\"",
                                                 "Error extracting \"%1\" to \"%2\"",
                                                 "Canceled extracting \"%1\" to \"%2\""}};
-    static const CardPatterns prepare_patterns{{"Preparing the operation...",
+    static const CardPatterns kPreparePatterns{{"Preparing the operation...",
                                                 "Preparing the operation...",
                                                 "Preparing the operation...",
                                                 "Preparing the operation..."}};
     switch (operation) {
     case FileExplorerOperationType::Move:
-        return move_patterns;
+        return kMovePatterns;
     case FileExplorerOperationType::Delete:
     case FileExplorerOperationType::Recycle:
-        return delete_patterns;
+        return kDeletePatterns;
     case FileExplorerOperationType::Compressed:
-        return compress_patterns;
+        return kCompressPatterns;
     case FileExplorerOperationType::Extract:
         return extract_patterns;
     case FileExplorerOperationType::Prepare:
-        return prepare_patterns;
+        return kPreparePatterns;
     case FileExplorerOperationType::Copy:
     default:
-        return copy_patterns;
+        return kCopyPatterns;
     }
 }
 

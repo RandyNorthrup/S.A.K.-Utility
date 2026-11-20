@@ -31,11 +31,11 @@ inline constexpr qsizetype kDoubleSeparatorPrefixLength = 2;
 /// the user's credential hash, and a device path bypasses normal file semantics.
 /// Qt normalizes '/' to '\\', so mixed forms are rejected too.
 [[nodiscard]] inline bool isNetworkOrDevicePath(const QString& path) {
-    const auto isSeparator = [](QChar ch) {
+    const auto is_separator = [](QChar ch) {
         return ch == QLatin1Char('\\') || ch == QLatin1Char('/');
     };
-    return path.size() >= kDoubleSeparatorPrefixLength && isSeparator(path.at(0)) &&
-           isSeparator(path.at(1));
+    return path.size() >= kDoubleSeparatorPrefixLength && is_separator(path.at(0)) &&
+           is_separator(path.at(1));
 }
 
 /// True if @p info is a reparse point (symbolic link or junction).
@@ -98,12 +98,12 @@ inline constexpr qsizetype kDoubleSeparatorPrefixLength = 2;
         return true;
     }
     const QStringList parts = absolute.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-    const bool absoluteRoot = absolute.startsWith(QLatin1Char('/'));
+    const bool absolute_root = absolute.startsWith(QLatin1Char('/'));
     QString prefix;
     // Stop at parts.size() - 1: the last component is the LEAF, covered by pathIsReparsePoint.
     for (qsizetype i = 0; i + 1 < parts.size(); ++i) {
         if (i == 0) {
-            prefix = absoluteRoot ? QLatin1Char('/') + parts.at(0) : parts.at(0);
+            prefix = absolute_root ? QLatin1Char('/') + parts.at(0) : parts.at(0);
             // A bare drive root ("C:") has no reparse attribute of its own -- skip it.
             if (parts.at(0).endsWith(QLatin1Char(':'))) {
                 continue;

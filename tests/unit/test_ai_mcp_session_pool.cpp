@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Randy Northrup. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "sak/ai/ai_mcp_idle_reaper.h"
 #include "sak/ai/ai_mcp_session_pool.h"
+#include "sak/ai/ai_provider_gateway.h"
+#include "sak/ai/ai_provider_gateway_tool_runner.h"
+#include "sak/config_manager.h"
 #include "sak/contained_process_quarantine.h"
 #include "sak/layout_constants.h"
 #include "sak/windows_process_job.h"
@@ -23,6 +27,8 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QThreadPool>
+#include <QTimer>
 #include <QtTest/QtTest>
 
 #include <atomic>
@@ -52,6 +58,40 @@ constexpr int kContendedCleanupDeadlineMs = 30;
 constexpr int kContendedLockHoldMs = 500;
 constexpr int kLockAcquisitionTimeoutMs = 1000;
 constexpr auto kLockHolderReadyTimeout = std::chrono::seconds(2);
+
+// Settings a technician could store, and the window the stop test runs under.
+constexpr int kConfiguredActiveProcesses = 24;
+constexpr int kConfiguredSpawnLimit = 40;
+constexpr std::chrono::milliseconds kConfiguredSpawnWindow{9000};
+constexpr int kPoolSpawnLimit = 3;
+constexpr std::chrono::milliseconds kPoolSpawnWindow{60'000};
+constexpr auto kWin32McpModeEnv = "SAK_WIN32_MCP_MODE";
+// The ranges the pool accepts for each setting (ai_mcp_session_pool.cpp).
+constexpr int kMaxActiveSetting = 1024;
+constexpr int kMaxSpawnSetting = 4096;
+constexpr int kMinWindowSetting = 1000;
+constexpr int kMaxWindowSetting = 3'600'000;
+
+// The Job port of the most recent pooled session, captured as its Job is created.
+struct PoolWatchProbe {
+    std::atomic<HANDLE> port{nullptr};
+    std::atomic<ULONG_PTR> key{0};
+    std::atomic_int jobs{0};
+};
+
+bool postNewProcesses(const PoolWatchProbe& probe, int count) {
+    const HANDLE port = probe.port.load();
+    if (port == nullptr) {
+        return false;
+    }
+    for (int posted = 0; posted < count; ++posted) {
+        if (::PostQueuedCompletionStatus(
+                port, JOB_OBJECT_MSG_NEW_PROCESS, probe.key.load(), nullptr) == FALSE) {
+            return false;
+        }
+    }
+    return true;
+}
 
 struct FakeServerBehavior {
     bool reject_tool_calls{false};
@@ -220,7 +260,9 @@ sak::ai::AiMcpStdioCallRequest builtInPoolRequest(const QString& command,
             .tool_name = QStringLiteral("health_check"),
             .arguments = QJsonObject{},
             .environment = native_mcp::environment(local_app_data, profile),
-            .timeout_ms = native_mcp::kRequestTimeoutMs};
+            .timeout_ms = native_mcp::kRequestTimeoutMs,
+            .should_cancel = nullptr,
+            .trusted_root = QString()};
 }
 
 std::expected<void, QString> validatePoolRequestsBeforeLaunch(
@@ -276,7 +318,9 @@ sak::ai::AiMcpStdioCallRequest fakePoolRequest(const QString& mode, const QStrin
             .tool_name = QStringLiteral("health_check"),
             .arguments = {},
             .environment = environment,
-            .timeout_ms = native_mcp::kRequestTimeoutMs};
+            .timeout_ms = native_mcp::kRequestTimeoutMs,
+            .should_cancel = nullptr,
+            .trusted_root = QString()};
 }
 
 std::expected<qint64, QString> fakeProcessPid(sak::ai::AiMcpSessionPool& pool,
@@ -321,6 +365,8 @@ private Q_SLOTS:
     void listFailureDropsSessionBeforeRetry();
     void missingCommandFailsCleanlyAndCloses();
     void builtInMcpReuseAndPolicyIsolation();
+    void assistantHealthCheckRunsThroughTheGateway();
+    void unattendedDesktopInputNeverReachesThePool();
     void cleanupFailurePreservesSession_data();
     void cleanupFailurePreservesSession();
     void partialCloseAllRetainsFailedEntry();
@@ -331,8 +377,21 @@ private Q_SLOTS:
     void idleReapClosesOnlyIdleSessions();
     void idleReapSkipsAnInFlightCall();
     void idleReapQuarantinesUnprovenCleanup();
+    void idleReaperClosesAnIdleServer_butNotABusyOne();
+    void idleReaperArmsFromAnyThread_andNotOnceGone();
+    void idleReaperStaysArmedUntilItsReapIsHandled();
+    void idleReaperArmedDuringAnEmptyReap_stillReapsTheNewServer();
+    void ownWin32ServerGetsOneActiveProcessAndOthersTheSetting_data();
+    void ownWin32ServerGetsOneActiveProcessAndOthersTheSetting();
+    void processLimitSettingsAreReadAndRangeChecked_data();
+    void processLimitSettingsAreReadAndRangeChecked();
+    void unreadableProcessLimitSettingsRefuseEveryServer();
+    void unhealthySettingsStoreRefusesEveryServer();
+    void limitStoppedServerIsReportedOnceThenReopened();
 
 private:
+    static std::unique_ptr<sak::ai::AiMcpStdioSession> watchedSession(
+        const std::shared_ptr<PoolWatchProbe>& probe);
     static std::unique_ptr<sak::ai::AiMcpStdioSession> observedSession(
         const std::shared_ptr<PoolCleanupObservation>& observed);
     static void verifyUnprovenCloseAll(sak::ai::AiMcpSessionPool& pool,
@@ -348,7 +407,9 @@ private:
                 .tool_name = QStringLiteral("health_check"),
                 .arguments = QJsonObject{},
                 .environment = env,
-                .timeout_ms = 4000};
+                .timeout_ms = 4000,
+                .should_cancel = nullptr,
+                .trusted_root = QString()};
     }
 };
 
@@ -377,7 +438,10 @@ std::unique_ptr<sak::ai::AiMcpStdioSession> AiMcpSessionPoolTests::observedSessi
         };
         const auto native_close = api.close_handle;
         api.close_handle = [observed, native_close](HANDLE handle) {
-            observed->job_handle_closes.fetch_add(1);
+            // The Job's completion port closes through the same call; count the Job handle only.
+            if (handle == observed->job.load()) {
+                observed->job_handle_closes.fetch_add(1);
+            }
             return native_close(handle);
         };
         return sak::WindowsProcessJob::createWithApi(std::move(api));
@@ -597,7 +661,7 @@ void AiMcpSessionPoolTests::transportFailureDropsSessionBeforeRetry() {
 // The pool is what the assistant's Win32 MCP calls go through, so it must honour the request's
 // cancel check: the stuck call returns at once, its server dies, and the slot reopens cleanly.
 void AiMcpSessionPoolTests::cancelledCallKillsServerAndNextCallReopens() {
-    constexpr int kCancelAfterMs = 300;
+    static constexpr int kCancelAfterMs = 300;
     QTemporaryDir temporary_dir;
     QVERIFY(temporary_dir.isValid());
     sak::ai::AiMcpSessionPool pool;
@@ -999,6 +1063,123 @@ void AiMcpSessionPoolTests::idleReapSkipsAnInFlightCall() {
     QCOMPARE(pool.pooledSlotCount(), 0);
 }
 
+// The idle reaper (AiMcpIdleReaper, the AI panel's and the chat's): armed, it reaps after the
+// idle period. A server a call is using stays open and the reaper re-arms; once the call is done,
+// the next reap closes it and the reaper stops. The idle period is the reaper's own seam (the
+// pool has no injected clock): a short one here, kAiMcpSessionIdleReap in the product.
+void AiMcpSessionPoolTests::idleReaperClosesAnIdleServer_butNotABusyOne() {
+    constexpr std::chrono::milliseconds kShortIdle{50};
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+    const auto pool = std::make_shared<sak::ai::AiMcpSessionPool>();
+    const auto request = fakePoolRequest(QStringLiteral("empty-success"),
+                                         temporary_dir.filePath(QStringLiteral("reaper.marker")));
+    auto generation = observeFakeProcess(*pool, request);
+    QVERIFY2(generation.has_value(), qPrintable(failureDiagnostic(generation)));
+    QCOMPARE(pool->pooledSlotCount(), 1);
+    sak::ai::AiMcpIdleReaper reaper(pool, kShortIdle);
+    QSignalSpy reaped(&reaper, &sak::ai::AiMcpIdleReaper::reaped);
+    const auto entry = pool->m_sessions.at(pool->sessionKeyForTesting(request));
+    {
+        const QMutexLocker in_flight(&entry->mutex);
+        reaper.arm();
+        QVERIFY(reaper.isArmed());
+        QTRY_VERIFY(!reaped.isEmpty());
+        QCOMPARE(reaped.first().first().toInt(), 1);
+        QCOMPARE(pool->pooledSlotCount(), 1);
+        const auto alive = generation->isAlive();
+        QVERIFY2(alive.has_value(), qPrintable(failureDiagnostic(alive)));
+        QVERIFY(*alive);
+    }
+    // The call is done: a later reap of the re-armed reaper closes the server.
+    QTRY_COMPARE(pool->pooledSlotCount(), 0);
+    const auto exited = generation->waitForExit();
+    QVERIFY2(exited.has_value(), qPrintable(failureDiagnostic(exited)));
+    QTRY_VERIFY(!reaper.isArmed());
+    QCOMPARE(reaped.last().first().toInt(), 0);
+}
+
+// armer(): a gateway call's worker arms the reaper on the reaper's own thread; once the reaper
+// is gone the callback does nothing.
+void AiMcpSessionPoolTests::idleReaperArmsFromAnyThread_andNotOnceGone() {
+    const auto pool = std::make_shared<sak::ai::AiMcpSessionPool>();
+    std::function<void()> arm;
+    {
+        sak::ai::AiMcpIdleReaper reaper(pool, std::chrono::hours(1));
+        arm = sak::ai::AiMcpIdleReaper::armer(&reaper);
+        QVERIFY(!reaper.isArmed());
+        std::thread worker(arm);
+        worker.join();
+        QTRY_VERIFY(reaper.isArmed());
+    }
+    std::thread late(arm);
+    late.join();
+    QCoreApplication::processEvents();
+    QCOMPARE(pool->pooledSlotCount(), 0);
+}
+
+// A reap whose task has finished but whose result the reaper has not handled yet is still under
+// way: isArmed() stays true until the result is handled (re-armed or not) and reaped() is sent.
+// The reap's task is held at the pool's lock, then let go and waited for without running the
+// event loop, so the finished task's result is still undelivered when isArmed() is asked.
+void AiMcpSessionPoolTests::idleReaperStaysArmedUntilItsReapIsHandled() {
+    constexpr int kReapTaskWaitMs = 10'000;
+    const auto pool = std::make_shared<sak::ai::AiMcpSessionPool>();
+    sak::ai::AiMcpIdleReaper reaper(pool, std::chrono::milliseconds(1));
+    QSignalSpy reaped(&reaper, &sak::ai::AiMcpIdleReaper::reaped);
+    {
+        const QMutexLocker held(&pool->m_mutex);
+        reaper.arm();
+        const auto* timer = reaper.findChild<QTimer*>(QStringLiteral("mcpIdleReapTimer"));
+        QVERIFY(timer != nullptr);
+        QTRY_VERIFY(!timer->isActive());
+        QVERIFY(reaper.isArmed());
+    }
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(kReapTaskWaitMs));
+    QVERIFY(reaped.isEmpty());
+    QVERIFY(reaper.isArmed());
+    QTRY_COMPARE(reaped.size(), 1);
+    QCOMPARE(reaped.first().first().toInt(), 0);
+    QVERIFY(!reaper.isArmed());
+}
+
+// An arm that comes while a reap is in flight is not lost when that reap found nothing open: a
+// call opened its server after the reap's pass and armed the reaper as it finished, so the reaper
+// re-arms when the empty reap is handled and the server is still reaped. The reap is held at the
+// pool's lock, then let go and waited for without running the event loop; the server is opened
+// and the arm made before the empty reap's result is handled.
+void AiMcpSessionPoolTests::idleReaperArmedDuringAnEmptyReap_stillReapsTheNewServer() {
+    constexpr std::chrono::milliseconds kShortIdle{50};
+    constexpr int kReapTaskWaitMs = 10'000;
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+    const auto pool = std::make_shared<sak::ai::AiMcpSessionPool>();
+    sak::ai::AiMcpIdleReaper reaper(pool, kShortIdle);
+    QSignalSpy reaped(&reaper, &sak::ai::AiMcpIdleReaper::reaped);
+    {
+        const QMutexLocker held(&pool->m_mutex);
+        reaper.arm();
+        const auto* timer = reaper.findChild<QTimer*>(QStringLiteral("mcpIdleReapTimer"));
+        QVERIFY(timer != nullptr);
+        QTRY_VERIFY(!timer->isActive());
+    }
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(kReapTaskWaitMs));
+    QVERIFY(reaped.isEmpty());
+    const auto request = fakePoolRequest(QStringLiteral("empty-success"),
+                                         temporary_dir.filePath(QStringLiteral("late.marker")));
+    auto generation = observeFakeProcess(*pool, request);
+    QVERIFY2(generation.has_value(), qPrintable(failureDiagnostic(generation)));
+    QCOMPARE(pool->pooledSlotCount(), 1);
+    reaper.arm();
+    QVERIFY(reaped.isEmpty());
+    QTRY_VERIFY(!reaped.isEmpty());
+    QCOMPARE(reaped.first().first().toInt(), 0);
+    QTRY_COMPARE(pool->pooledSlotCount(), 0);
+    const auto exited = generation->waitForExit();
+    QVERIFY2(exited.has_value(), qPrintable(failureDiagnostic(exited)));
+    QTRY_VERIFY(!reaper.isArmed());
+}
+
 // Fail closed does not mean crash: an idle session whose cleanup cannot be proved goes to
 // custody with its Job armed, its slot is freed, and later admissions are not blocked.
 void AiMcpSessionPoolTests::idleReapQuarantinesUnprovenCleanup() {
@@ -1098,8 +1279,11 @@ void AiMcpSessionPoolTests::builtInMcpReuseAndPolicyIsolation() {
              qPrintable(failureDiagnostic(primary_alive_after_repeat)));
     QVERIFY(*primary_alive_after_repeat);
     QCOMPARE(pool.pooledSlotCount(), 1);
-    const QString read_only_rendezvous = native_mcp::rendezvousPath(read_only_app_data.path());
-    QVERIFY2(QFileInfo(read_only_rendezvous).isFile(), qPrintable(read_only_rendezvous));
+    // Neither profile's server is the browser host: no bridge is published, and nothing is
+    // written in the LOCALAPPDATA each was given.
+    const QString read_only_left = native_mcp::bridgeOrProfileFileOf(primary->pid,
+                                                                     read_only_app_data.path());
+    QVERIFY2(read_only_left.isEmpty(), qPrintable(read_only_left));
 
     const auto read_only_tools = pool.listTools(read_only_request);
     QVERIFY2(read_only_tools.has_value(), qPrintable(failureDiagnostic(read_only_tools)));
@@ -1115,8 +1299,8 @@ void AiMcpSessionPoolTests::builtInMcpReuseAndPolicyIsolation() {
              qPrintable(failureDiagnostic(primary_alive_after_full)));
     QVERIFY(*primary_alive_after_full);
     QCOMPARE(pool.pooledSlotCount(), 2);
-    const QString full_rendezvous = native_mcp::rendezvousPath(full_app_data.path());
-    QVERIFY2(QFileInfo(full_rendezvous).isFile(), qPrintable(full_rendezvous));
+    const QString full_left = native_mcp::bridgeOrProfileFileOf(full->pid, full_app_data.path());
+    QVERIFY2(full_left.isEmpty(), qPrintable(full_left));
     const auto full_tools = pool.listTools(full_request);
     QVERIFY2(full_tools.has_value(), qPrintable(failureDiagnostic(full_tools)));
     QVERIFY(native_mcp::containsTool(*full_tools, QStringLiteral("clipboard_write")));
@@ -1128,6 +1312,336 @@ void AiMcpSessionPoolTests::builtInMcpReuseAndPolicyIsolation() {
     const auto full_exit = full->generation.waitForExit();
     QVERIFY2(full_exit.has_value(), qPrintable(failureDiagnostic(full_exit)));
     QCOMPARE(qEnvironmentVariable(native_mcp::kLocalAppDataEnvironment), parent_local_app_data);
+}
+
+// MCPS-9's end-to-end row: the assistant's provider_gateway tool call for win32_mcp health_check,
+// as the panel makes it (AiProviderGatewayToolRunner, Assisted access), through the gateway's plan
+// and authorization over the SHIPPED provider catalog, the session pool, and the real built-in
+// server (sak_utility.exe beside this program, as in a package).
+void AiMcpSessionPoolTests::assistantHealthCheckRunsThroughTheGateway() {
+    SAK_SKIP_UNLESS_REAL_HARDWARE_ALLOWED();
+    QTemporaryDir local_app_data;
+    QVERIFY(local_app_data.isValid());
+    // The gateway starts the server from this process's environment (win32McpEnvironment), so
+    // LOCALAPPDATA points at a temporary folder for the call, and is put back afterwards.
+    const bool parent_had_app_data =
+        qEnvironmentVariableIsSet(native_mcp::kLocalAppDataEnvironment);
+    const QByteArray parent_app_data = qgetenv(native_mcp::kLocalAppDataEnvironment);
+    QVERIFY(qputenv(native_mcp::kLocalAppDataEnvironment, local_app_data.path().toLocal8Bit()));
+    const auto restore_app_data = qScopeGuard([parent_had_app_data, &parent_app_data] {
+        if (parent_had_app_data) {
+            qputenv(native_mcp::kLocalAppDataEnvironment, parent_app_data);
+        } else {
+            qunsetenv(native_mcp::kLocalAppDataEnvironment);
+        }
+    });
+
+    sak::ai::AiMcpSessionPool pool;
+    // The embedded catalog (resources/ai.qrc); its stdio command resolves beside this program.
+    sak::ai::AiProviderGateway gateway;
+    gateway.setMcpSessionPool(&pool);
+    int human_gate_calls = 0;
+    const sak::ai::AiProviderGatewayToolCallbacks callbacks{
+        .confirm =
+            [&human_gate_calls](const QString&, const QString&, bool) {
+                ++human_gate_calls;
+                return false;
+            },
+        .offer_restore_point =
+            [&human_gate_calls](const QString&, bool) {
+                ++human_gate_calls;
+                return false;
+            }};
+    const QJsonObject args{
+        {QStringLiteral("operation"), QStringLiteral("win32_mcp_call")},
+        {QStringLiteral("arguments"),
+         QJsonObject{{QStringLiteral("tool_name"), QStringLiteral("health_check")}}}};
+    const QJsonObject result = sak::ai::AiProviderGatewayToolRunner::run(
+        args, &gateway, sak::ai::AiProviderGatewayToolAccess::AssistedFullAccess, callbacks);
+    const QByteArray shown = QJsonDocument(result).toJson(QJsonDocument::Compact);
+    QVERIFY2(result.value(QStringLiteral("success")).toBool(false), shown.constData());
+    // health_check is read-only: no human gate is asked.
+    QCOMPARE(human_gate_calls, 0);
+    QCOMPARE(result.value(QStringLiteral("operation")).toString(),
+             QStringLiteral("win32_mcp_call"));
+    QCOMPARE(result.value(QStringLiteral("provider_id")).toString(), QStringLiteral("win32_mcp"));
+    QCOMPARE(result.value(QStringLiteral("provider_tool")).toString(),
+             QStringLiteral("health_check"));
+    QCOMPARE(result.value(QStringLiteral("security_profile")).toString(),
+             QStringLiteral("read_only"));
+    QVERIFY(result.value(QStringLiteral("read_only_tool")).toBool(false));
+    QVERIFY(!result.value(QStringLiteral("mcp_is_error")).toBool(true));
+    QVERIFY2(result.value(QStringLiteral("mcp_result")).isObject(), shown.constData());
+
+    const auto pid = native_mcp::healthPid(result.value(QStringLiteral("mcp_result")).toObject());
+    QVERIFY2(pid.has_value(), qPrintable(failureDiagnostic(pid)));
+    auto generation = native_mcp::ProcessGeneration::observe(*pid);
+    QVERIFY2(generation.has_value(), qPrintable(failureDiagnostic(generation)));
+    // The gateway's read-only server is not the browser host: it publishes no bridge, and writes
+    // nothing in the LOCALAPPDATA this process gave it.
+    const QString left = native_mcp::bridgeOrProfileFileOf(*pid, local_app_data.path());
+    QVERIFY2(left.isEmpty(), qPrintable(left));
+    QCOMPARE(pool.pooledSlotCount(), 1);
+
+    QVERIFY(pool.closeAll().has_value());
+    QCOMPARE(pool.pooledSlotCount(), 0);
+    const auto exit = generation->waitForExit();
+    QVERIFY2(exit.has_value(), qPrintable(failureDiagnostic(exit)));
+}
+
+// Owner ruling 2026-11-19 (U1): in Unattended a desktop-input or clipboard tool is refused
+// through the gateway as the panel calls it, with no prompt and before the session pool is asked
+// for a server; Assisted still asks (and a declined ask reaches no server either).
+void AiMcpSessionPoolTests::unattendedDesktopInputNeverReachesThePool() {
+    sak::ai::AiMcpSessionPool pool;
+    sak::ai::AiProviderGateway gateway;
+    gateway.setMcpSessionPool(&pool);
+    int human_gate_calls = 0;
+    const sak::ai::AiProviderGatewayToolCallbacks callbacks{
+        .confirm =
+            [&human_gate_calls](const QString&, const QString&, bool) {
+                ++human_gate_calls;
+                return false;
+            },
+        .offer_restore_point =
+            [&human_gate_calls](const QString&, bool) {
+                ++human_gate_calls;
+                return true;
+            }};
+    for (const QString& tool : {QStringLiteral("mouse_click"),
+                                QStringLiteral("type_text"),
+                                QStringLiteral("clipboard_write")}) {
+        const QJsonObject args{{QStringLiteral("operation"), QStringLiteral("win32_mcp_call")},
+                               {QStringLiteral("arguments"),
+                                QJsonObject{{QStringLiteral("tool_name"), tool}}}};
+        const QJsonObject refused = sak::ai::AiProviderGatewayToolRunner::run(
+            args, &gateway, sak::ai::AiProviderGatewayToolAccess::UnattendedFullAccess, callbacks);
+        const QString error = refused.value(QStringLiteral("error_message")).toString();
+        QCOMPARE(error,
+                 QStringLiteral("refused in Unattended: it drives another app or the clipboard; "
+                                "switch to Assisted to run this"));
+        QCOMPARE(human_gate_calls, 0);
+        QCOMPARE(pool.pooledSlotCount(), 0);
+    }
+    const QJsonObject args{
+        {QStringLiteral("operation"), QStringLiteral("win32_mcp_call")},
+        {QStringLiteral("arguments"),
+         QJsonObject{{QStringLiteral("tool_name"), QStringLiteral("mouse_click")}}}};
+    const QJsonObject declined = sak::ai::AiProviderGatewayToolRunner::run(
+        args, &gateway, sak::ai::AiProviderGatewayToolAccess::AssistedFullAccess, callbacks);
+    QCOMPARE(declined.value(QStringLiteral("error_message")).toString(),
+             QStringLiteral("User declined Win32 MCP action"));
+    QCOMPARE(human_gate_calls, 1);
+    QCOMPARE(pool.pooledSlotCount(), 0);
+}
+
+std::unique_ptr<sak::ai::AiMcpStdioSession> AiMcpSessionPoolTests::watchedSession(
+    const std::shared_ptr<PoolWatchProbe>& probe) {
+    auto session = std::make_unique<sak::ai::AiMcpStdioSession>();
+    session->m_job_factory = [probe]() {
+        probe->jobs.fetch_add(1);
+        auto api = sak::WindowsProcessJob::nativeApi();
+        const auto create_port = api.create_port;
+        api.create_port =
+            [probe, create_port](HANDLE file, HANDLE existing, ULONG_PTR key, DWORD threads) {
+                const HANDLE port = create_port(file, existing, key, threads);
+                probe->port.store(port);
+                return port;
+            };
+        const auto set_information = api.set_information;
+        api.set_information = [probe, set_information](
+                                  HANDLE job, JOBOBJECTINFOCLASS kind, LPVOID info, DWORD size) {
+            if (kind == JobObjectAssociateCompletionPortInformation) {
+                const auto* association = static_cast<JOBOBJECT_ASSOCIATE_COMPLETION_PORT*>(info);
+                probe->key.store(reinterpret_cast<ULONG_PTR>(association->CompletionKey));
+            }
+            return set_information(job, kind, info, size);
+        };
+        return sak::WindowsProcessJob::createWithApi(std::move(api));
+    };
+    return session;
+}
+
+void AiMcpSessionPoolTests::ownWin32ServerGetsOneActiveProcessAndOthersTheSetting_data() {
+    QTest::addColumn<QString>("command");
+    QTest::addColumn<bool>("mcp_mode");
+    QTest::addColumn<int>("cap");
+    QTest::addColumn<QString>("server_name");
+    const QString own = QCoreApplication::applicationFilePath();
+    const QString other = QDir(QCoreApplication::applicationDirPath())
+                              .filePath(QStringLiteral("other_mcp_server.exe"));
+    QTest::newRow("own-win32-server") << own << true << sak::ai::kAiMcpOwnServerActiveProcessLimit
+                                      << QStringLiteral("S.A.K. win32 MCP server");
+    QTest::newRow("own-binary-without-mcp-mode")
+        << own << false << kConfiguredActiveProcesses << QFileInfo(own).fileName();
+    QTest::newRow("other-binary-in-mcp-mode")
+        << other << true << kConfiguredActiveProcesses << QStringLiteral("other_mcp_server.exe");
+}
+
+void AiMcpSessionPoolTests::ownWin32ServerGetsOneActiveProcessAndOthersTheSetting() {
+    QFETCH(QString, command);
+    QFETCH(bool, mcp_mode);
+    QFETCH(int, cap);
+    QFETCH(QString, server_name);
+    const sak::ai::AiMcpProcessLimits configured{.active_processes = kConfiguredActiveProcesses,
+                                                 .spawn_limit = kConfiguredSpawnLimit,
+                                                 .spawn_window = kConfiguredSpawnWindow};
+    auto request = requestWith(command, QStringLiteral("read_only"));
+    if (mcp_mode) {
+        request.environment.insert(QString::fromLatin1(kWin32McpModeEnv), QStringLiteral("1"));
+    }
+    const auto config = sak::ai::AiMcpSessionPool::sessionConfigFor(request, configured);
+    QCOMPARE(config.process_limits.active_processes, cap);
+    QCOMPARE(config.server_name, server_name);
+    // The spawn-rate window applies to every server, S.A.K.'s own included.
+    QCOMPARE(config.process_limits.spawn_limit, kConfiguredSpawnLimit);
+    QCOMPARE(config.process_limits.spawn_window, kConfiguredSpawnWindow);
+    QCOMPARE(config.command, command);
+}
+
+void AiMcpSessionPoolTests::processLimitSettingsAreReadAndRangeChecked_data() {
+    QTest::addColumn<QVariantMap>("stored");
+    QTest::addColumn<QString>("error");
+    QTest::addColumn<int>("active_processes");
+    QTest::addColumn<int>("spawn_limit");
+    QTest::addColumn<int>("spawn_window_ms");
+    const QString active_key = QStringLiteral("ai/mcp_external_active_process_limit");
+    const QString spawn_key = QStringLiteral("ai/mcp_spawn_rate_limit");
+    const QString window_key = QStringLiteral("ai/mcp_spawn_rate_window_ms");
+    const QString range = QStringLiteral(
+        "MCP process limit setting %1 is \"%2\"; it must be a whole number from %3 to %4");
+    QTest::newRow("unset-uses-the-defaults")
+        << QVariantMap{} << QString() << sak::ai::kAiMcpExternalActiveProcessLimit
+        << sak::ai::kAiMcpSpawnRateLimit
+        << static_cast<int>(sak::ai::kAiMcpSpawnRateWindow.count());
+    QTest::newRow("stored-values")
+        << QVariantMap{{active_key, QStringLiteral("24")},
+                       {spawn_key, QStringLiteral("40")},
+                       {window_key, QStringLiteral("9000")}}
+        << QString() << kConfiguredActiveProcesses << kConfiguredSpawnLimit
+        << static_cast<int>(kConfiguredSpawnWindow.count());
+    QTest::newRow("zero-cap-is-refused")
+        << QVariantMap{{active_key, QStringLiteral("0")}}
+        << range.arg(active_key, QStringLiteral("0")).arg(1).arg(kMaxActiveSetting) << 0 << 0 << 0;
+    QTest::newRow("words-are-refused")
+        << QVariantMap{{spawn_key, QStringLiteral("lots")}}
+        << range.arg(spawn_key, QStringLiteral("lots")).arg(1).arg(kMaxSpawnSetting) << 0 << 0 << 0;
+    QTest::newRow("short-window-is-refused")
+        << QVariantMap{{window_key, QStringLiteral("10")}}
+        << range.arg(window_key, QStringLiteral("10")).arg(kMinWindowSetting).arg(kMaxWindowSetting)
+        << 0 << 0 << 0;
+}
+
+void AiMcpSessionPoolTests::processLimitSettingsAreReadAndRangeChecked() {
+    QFETCH(QVariantMap, stored);
+    QFETCH(QString, error);
+    QFETCH(int, active_processes);
+    QFETCH(int, spawn_limit);
+    QFETCH(int, spawn_window_ms);
+    const auto limits = sak::ai::AiMcpSessionPool::processLimitSettingsFrom(
+        [&stored](const QString& key) { return stored.value(key); });
+    if (!error.isEmpty()) {
+        QVERIFY(!limits.has_value());
+        QCOMPARE(limits.error(), error);
+        return;
+    }
+    QVERIFY2(limits.has_value(), qPrintable(failureDiagnostic(limits)));
+    QCOMPARE(limits->active_processes, active_processes);
+    QCOMPARE(limits->spawn_limit, spawn_limit);
+    QCOMPARE(limits->spawn_window, std::chrono::milliseconds(spawn_window_ms));
+}
+
+void AiMcpSessionPoolTests::unreadableProcessLimitSettingsRefuseEveryServer() {
+    const QString unreadable = QStringLiteral(
+        "MCP process limit setting ai/mcp_spawn_rate_limit is \"lots\"; it must be a whole "
+        "number from 1 to 4096");
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+    const QString marker_path = temporary_dir.filePath(QStringLiteral("first-process.marker"));
+    sak::ai::AiMcpSessionPool pool;
+    pool.m_process_limits = std::unexpected(unreadable);
+    const auto request = fakePoolRequest(QStringLiteral("error-on-first-process"), marker_path);
+    const auto called = pool.callTool(request);
+    QVERIFY(!called.has_value());
+    QCOMPARE(called.error(), unreadable);
+    const auto listed = pool.listTools(request);
+    QVERIFY(!listed.has_value());
+    QCOMPARE(listed.error(), unreadable);
+    // No uncapped fallback: no server process ever started.
+    QVERIFY(!QFileInfo::exists(marker_path));
+    QVERIFY(pool.closeAll().has_value());
+}
+
+// A store a newer build stamped is unhealthy (ConfigManager::isHealthy), and its limits are not
+// read as if it held the defaults. The newer stamp is set in memory only and put back before any
+// event loop runs, so the store on disk is never rewritten with it.
+void AiMcpSessionPoolTests::unhealthySettingsStoreRefusesEveryServer() {
+    const QString unhealthy =
+        QStringLiteral("The settings store is unhealthy, so the MCP process limits cannot be read");
+    auto& config = sak::ConfigManager::instance();
+    QVERIFY(config.isHealthy());
+    const QString schema_key = QString::fromLatin1(sak::ConfigManager::kSchemaVersionKey);
+    const QVariant stored_schema = config.getValue(schema_key);
+    QVERIFY(stored_schema.isValid());
+    const auto restore = qScopeGuard([&] { config.setValue(schema_key, stored_schema); });
+    config.setValue(schema_key, sak::ConfigManager::kCurrentSchemaVersion + 1);
+    QVERIFY(!config.isHealthy());
+    const auto limits = sak::ai::AiMcpSessionPool::processLimitSettingsFromConfig();
+    sak::ai::AiMcpSessionPool pool;
+    config.setValue(schema_key, stored_schema);
+    QVERIFY(config.isHealthy());
+    QVERIFY(!limits.has_value());
+    QCOMPARE(limits.error(), unhealthy);
+
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+    const QString marker_path = temporary_dir.filePath(QStringLiteral("first-process.marker"));
+    const auto called =
+        pool.callTool(fakePoolRequest(QStringLiteral("error-on-first-process"), marker_path));
+    QVERIFY(!called.has_value());
+    QCOMPARE(called.error(), unhealthy);
+    QVERIFY(!QFileInfo::exists(marker_path));
+    QVERIFY(pool.closeAll().has_value());
+}
+
+void AiMcpSessionPoolTests::limitStoppedServerIsReportedOnceThenReopened() {
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+    sak::ai::AiMcpSessionPool pool;
+    pool.m_process_limits =
+        sak::ai::AiMcpProcessLimits{.active_processes = sak::ai::kAiMcpExternalActiveProcessLimit,
+                                    .spawn_limit = kPoolSpawnLimit,
+                                    .spawn_window = kPoolSpawnWindow};
+    auto probe = std::make_shared<PoolWatchProbe>();
+    pool.m_session_factory = [probe]() {
+        return watchedSession(probe);
+    };
+    const auto request = fakePoolRequest(QStringLiteral("empty-success"),
+                                         temporary_dir.filePath(QStringLiteral("unused.marker")));
+    auto server = observeFakeProcess(pool, request);
+    QVERIFY2(server.has_value(), qPrintable(failureDiagnostic(server)));
+
+    // An idle server whose family starts too many processes is ended by its Job's watch.
+    QVERIFY(postNewProcesses(*probe, kPoolSpawnLimit + 1));
+    const auto exited = server->waitForExit();
+    QVERIFY2(exited.has_value(), qPrintable(failureDiagnostic(exited)));
+    QCOMPARE(*exited, DWORD{sak::kWindowsProcessJobFailureExitCode});
+
+    // The next call is told why, by name, instead of silently getting a new server.
+    const auto stopped = pool.callTool(request);
+    QVERIFY(!stopped.has_value());
+    QCOMPARE(stopped.error(),
+             QStringLiteral("MCP tool server %1 was stopped for exceeding its process limit: "
+                            "spawn rate (more than %2 process starts within %3 ms)")
+                 .arg(QFileInfo(QCoreApplication::applicationFilePath()).fileName())
+                 .arg(kPoolSpawnLimit)
+                 .arg(kPoolSpawnWindow.count()));
+    // Reported once: the call after that runs on a fresh server in a fresh Job.
+    auto replacement = observeFakeProcess(pool, request);
+    QVERIFY2(replacement.has_value(), qPrintable(failureDiagnostic(replacement)));
+    QCOMPARE(probe->jobs.load(), 2);
+    QCOMPARE(pool.pooledSlotCount(), 1);
+    QVERIFY(pool.closeAll().has_value());
 }
 
 int main(int argc, char* argv[]) {

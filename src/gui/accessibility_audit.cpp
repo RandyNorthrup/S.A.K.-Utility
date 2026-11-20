@@ -68,12 +68,15 @@ bool isKnownQtInternalWidget(const QWidget* widget) {
     }
     const QString class_name = QString::fromLatin1(widget->metaObject()->className());
     const QString object_name = widget->objectName();
-    static const QStringList kInternalClasses = {QStringLiteral("QTableCornerButton"),
-                                                 QStringLiteral("QComboBoxListView"),
-                                                 QStringLiteral("QLineEditIconButton"),
-                                                 QStringLiteral("CheckHeaderView")};
-    static const QStringList kInternalObjects = {QStringLiteral("qt_spinbox_lineedit"),
-                                                 QStringLiteral("qt_menubar_ext_button")};
+    static const QStringList kInternalClasses = {
+        QStringLiteral("QTableCornerButton"),
+        QStringLiteral("QComboBoxListView"),
+        QStringLiteral("QLineEditIconButton"),
+    };
+    static const QStringList kInternalObjects = {
+        QStringLiteral("qt_spinbox_lineedit"),
+        QStringLiteral("qt_menubar_ext_button"),
+    };
     return kInternalClasses.contains(class_name) || kInternalObjects.contains(object_name);
 }
 

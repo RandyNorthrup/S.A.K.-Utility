@@ -9,14 +9,15 @@
 #include <QDialog>
 #include <QShowEvent>
 
-class QLabel;
-class QProgressBar;
+class QGroupBox;
 class QPushButton;
 class QTableWidget;
 class QVBoxLayout;
 class EmailFileScannerDialogTests;  // unit-test friend (global namespace)
 
 namespace sak {
+
+class BusyStrip;
 
 /// @brief Scans common locations for email data files and lets
 ///        the user pick one to open.
@@ -43,6 +44,11 @@ public:
     ///        ("60.0 KB", as Email Inspector and the OST converter show it; review 3, F38).
     [[nodiscard]] static QString sizeText(qint64 bytes);
 
+Q_SIGNALS:
+    /// A scan's outcome ("Found 3 email files") for the main window's status bar, through the
+    /// opening panel's status signal: no count sits in the dialog (UI standard section 17).
+    void statusMessage(const QString& message, int timeout_ms);
+
 private Q_SLOTS:
     void onScanClicked();
     void onOpenClicked();
@@ -52,19 +58,19 @@ private Q_SLOTS:
 private:
     void setupUi();
     void setupResultsTable(QVBoxLayout* layout);
-    void setupStatusRow(QVBoxLayout* layout);
+    void setupScanStrip(QVBoxLayout* layout);
     void setupButtonRow(QVBoxLayout* layout);
     void showEvent(QShowEvent* event) override;
     void showScanFailure(const QString& message);
     [[nodiscard]] static QStringList commonScanPaths();
 
+    QGroupBox* m_results_group{nullptr};
     QTableWidget* m_results_table{nullptr};
     QPushButton* m_scan_button{nullptr};
     QPushButton* m_open_button{nullptr};
     QPushButton* m_open_folder_button{nullptr};
     QPushButton* m_cancel_button{nullptr};
-    QLabel* m_status_label{nullptr};
-    QProgressBar* m_progress_bar{nullptr};
+    BusyStrip* m_scan_strip{nullptr};
     QString m_selected_path;
     int m_files_found{0};
     bool m_has_scanned{false};

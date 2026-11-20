@@ -6,6 +6,7 @@
 
 #include "sak/package_internalization_engine.h"
 
+#include "sak/app_paths.h"
 #include "sak/file_explorer_archive_service.h"
 #include "sak/format_utils.h"
 #include "sak/logger.h"
@@ -20,7 +21,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSet>
 #include <QStorageInfo>
 #include <QTemporaryFile>
@@ -236,15 +236,16 @@ bool scriptForcesNetwork(const QString& script_path) {
     return !text || PackageInternalizationEngine::scriptHasNetworkDownload(*text);
 }
 
-// Copy the staged download into @p output_path through a QSaveFile, hashing exactly the bytes it
-// writes, and commit only when they pass the digest: what lands is what was checked, and a
-// mismatch or a short write (disk full) leaves nothing there to be repacked as an installer.
+// Copy the staged download into @p output_path through a no_follow::StagedFile in its held folder,
+// hashing exactly the bytes it writes, and publish only when they pass the digest: what lands is
+// what was checked, a mismatch or a short write (disk full) leaves nothing there to be repacked as
+// an installer, and a link at the folder or the name is never written through.
 void commitVerifiedCopy(QFile& staged,
                         const QString& output_path,
                         const PackageInternalizationEngine::DownloadDigest& digest,
                         PackageInternalizationEngine::VerifiedDownload& outcome) {
-    QSaveFile target(output_path);
-    if (!staged.seek(0) || !target.open(QIODevice::WriteOnly)) {
+    auto target = app_paths::stageFile(output_path);
+    if (!staged.seek(0) || !target) {
         outcome.error = "Cannot write file: " + output_path;
         return;
     }
@@ -252,18 +253,17 @@ void commitVerifiedCopy(QFile& staged,
     QByteArray block(offline::kDownloadBufferSize, Qt::Uninitialized);
     for (qint64 got = staged.read(block.data(), block.size()); got != 0;
          got = staged.read(block.data(), block.size())) {
-        if (got < 0 || target.write(block.constData(), got) != got) {
+        if (got < 0 || target->device().write(block.constData(), got) != got) {
             outcome.error = "Failed to write file: " + output_path;
-            return;  // the QSaveFile is discarded uncommitted
+            return;  // the staged file is discarded unpublished
         }
         hasher.addData(QByteArrayView(block.constData(), got));
     }
     if (!digest.matches(hasher.result())) {
-        target.cancelWriting();
         outcome.mismatch = true;
-        return;
+        return;  // the staged file is discarded unpublished
     }
-    if (!target.commit()) {
+    if (!target->publish(no_follow::Publish::ReplaceName)) {
         outcome.error = "Failed to write file: " + output_path;
         return;
     }

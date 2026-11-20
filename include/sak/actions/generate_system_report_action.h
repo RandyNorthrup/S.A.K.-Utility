@@ -117,7 +117,7 @@ private:
     /// @brief Writes @p report to @p filepath as UTF-8.
     /// @return The size of the file on disk in BYTES -- not QString::size(), which counts UTF-16
     /// code units and disagrees with the file for any non-ASCII content -- or the reason the
-    /// save failed, carrying QSaveFile's own error text.
+    /// save failed, carrying the file system's own error text.
     std::expected<qint64, QString> saveReport(const QString& report, const QString& filepath);
 
     /// @brief Create @p output_dir when it is missing.

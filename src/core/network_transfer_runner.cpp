@@ -3,15 +3,14 @@
 
 #include "sak/network_transfer_runner.h"
 
+#include "sak/hosted_job_thread.h"
 #include "sak/layout_constants.h"
 
 #include <QElapsedTimer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QSemaphore>
 #include <QSslConfiguration>
-#include <QThread>
 #include <QTimer>
 
 #include <algorithm>
@@ -24,6 +23,12 @@ namespace sak {
 namespace {
 
 constexpr int kCancellationPollIntervalMs = sak::kTimerPollingFastMs;
+
+// Past the transfer's own deadline, how long its job may still take to report before the caller
+// asks it to stop, and how long it then has. Only a job stuck in the caller's own callback or a
+// loop that cannot deliver its deadline timer reaches either.
+constexpr int kTransferOverrunGraceMs = 30'000;
+constexpr int kTransferStopGraceMs = 5000;
 
 // A streamed body passes through QNetworkReply's read buffer, which this bounds so the socket
 // is throttled instead of the buffer growing, and on to the sink in chunks of this size.
@@ -193,10 +198,13 @@ bool recordMetadataReplyFailure(QNetworkReply* reply, NetworkTransferResult* res
     return !result->error_message.isEmpty();
 }
 
+// Where the worker writes and how it calls back. `result` lives in the state runNetworkTransfer
+// shares with the job; every call into the caller's own callbacks goes through `gate`, so none can
+// run after an abandoned wait returned.
 struct NetworkTransferSinks {
     NetworkTransferResult* result{nullptr};
-    QSemaphore* finished{nullptr};
-    QThread* owner_thread{nullptr};
+    HostedJobDone done;
+    HostedJobGate* gate{nullptr};
 };
 
 class NetworkTransferWorker final : public QObject {
@@ -204,11 +212,11 @@ public:
     NetworkTransferWorker(NetworkTransferRequest request,
                           NetworkCancelCheck should_cancel,
                           NetworkProgressCallback progress,
-                          const NetworkTransferSinks& sinks)
+                          NetworkTransferSinks sinks)
         : m_request(std::move(request))
         , m_should_cancel(std::move(should_cancel))
         , m_progress(std::move(progress))
-        , m_sinks(sinks) {}
+        , m_sinks(std::move(sinks)) {}
 
     void start() {
         auto* manager = new QNetworkAccessManager(this);
@@ -283,7 +291,7 @@ private:
         auto* cancel_timer = new QTimer(this);
         cancel_timer->setInterval(kCancellationPollIntervalMs);
         QObject::connect(cancel_timer, &QTimer::timeout, this, [this, reply]() {
-            if (m_should_cancel && m_should_cancel()) {
+            if (callerCancelled()) {
                 m_sinks.result->cancelled = true;
                 m_sinks.result->error_message = QStringLiteral("Network transfer cancelled");
                 reply->abort();
@@ -314,7 +322,7 @@ private:
                              m_sinks.result->bytes_received = received;
                              m_sinks.result->bytes_total = total;
                              if (m_progress) {
-                                 m_progress(received, total);
+                                 m_sinks.gate->run([&] { m_progress(received, total); });
                              }
                          });
     }
@@ -325,6 +333,8 @@ private:
         m_sinks.result->elapsed_ms = m_elapsed.elapsed();
         m_sinks.result->http_status =
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        m_sinks.result->last_modified =
+            reply->header(QNetworkRequest::LastModifiedHeader).toDateTime();
         if (!transferSucceeded(reply)) {
             if (m_sinks.result->error_message.isEmpty()) {
                 m_sinks.result->error_message = reply->errorString();
@@ -339,8 +349,14 @@ private:
             takeWholeBody(reply);
         }
         reply->deleteLater();
-        m_sinks.owner_thread->quit();
-        m_sinks.finished->release();
+        m_sinks.done();
+    }
+
+    // The caller's cancel check, through the gate: a caller that stopped waiting has cancelled.
+    bool callerCancelled() {
+        bool cancelled = true;
+        m_sinks.gate->run([&] { cancelled = m_should_cancel && m_should_cancel(); });
+        return cancelled;
     }
 
     void takeWholeBody(QNetworkReply* reply) {
@@ -370,9 +386,10 @@ private:
             return;
         }
         m_size_asked = true;
-        const QString refusal = m_request.on_size_declared(declared.toLongLong());
+        QString refusal = QStringLiteral("The transfer was abandoned");
+        m_sinks.gate->run([&] { refusal = m_request.on_size_declared(declared.toLongLong()); });
         if (!refusal.isEmpty()) {
-            m_sinks.result->error_message = refusal;
+            m_sinks.result->error_message = std::move(refusal);
             reply->abort();
         }
     }
@@ -392,7 +409,9 @@ private:
                 reply->abort();
                 return false;
             }
-            if (!m_request.body_sink(m_chunk.constData(), got)) {
+            bool taken = false;
+            m_sinks.gate->run([&] { taken = m_request.body_sink(m_chunk.constData(), got); });
+            if (!taken) {
                 m_sinks.result->error_message =
                     QStringLiteral("The response could not be written where it was going");
                 reply->abort();
@@ -578,23 +597,41 @@ NetworkTransferResult runNetworkTransfer(const NetworkTransferRequest& request,
         return result;
     }
 
-    QThread thread;
-    QSemaphore finished;
-    auto* worker = new NetworkTransferWorker(
-        bounded,
-        should_cancel,
-        progress,
-        {.result = &result, .finished = &finished, .owner_thread = &thread});
-    worker->moveToThread(&thread);
-    QObject::connect(&thread, &QThread::finished, worker, &QObject::deleteLater);
-    QObject::connect(&thread, &QThread::started, worker, [worker]() { worker->start(); });
-
-    thread.start();
-    finished.acquire();
-    // SAK-ALLOW-BLOCKING: `thread` is a stack local destroyed on return, and ~QThread on
-    // a live thread aborts the process, so this join is not optional. The worker has
-    // already released `finished`, so nothing is left to run.
-    thread.wait();
+    // The deadline timer inside the job always fires within timeout_ms (rejected above when not
+    // positive), and the job polls should_cancel itself. The budget covers what that cannot: a
+    // job stuck past its own deadline, which is then reported and contained instead of joined.
+    const auto state = std::make_shared<NetworkTransferResult>();
+    const auto gate = std::make_shared<HostedJobGate>();
+    const HostedJobEnd end = runHostedJob(
+        [state, gate, bounded, should_cancel, progress](QObject* context,
+                                                        const HostedJobDone& done) {
+            auto* worker = new NetworkTransferWorker(
+                bounded,
+                should_cancel,
+                progress,
+                {.result = state.get(), .done = done, .gate = gate.get()});
+            worker->setParent(context);
+            worker->start();
+        },
+        state,
+        {
+            .budget_ms = hostedJobBudget(bounded.timeout_ms, kTransferOverrunGraceMs),
+            .should_cancel = should_cancel,
+            .request_stop = nullptr,
+            .stop_grace_ms = kTransferStopGraceMs,
+            .what = QStringLiteral("Network transfer from %1").arg(bounded.url.host()),
+            .gate = gate,
+        });
+    if (end == HostedJobEnd::Finished) {
+        return std::move(*state);
+    }
+    if (should_cancel && should_cancel()) {
+        result.cancelled = true;
+        result.error_message = QStringLiteral("Network transfer cancelled");
+    } else {
+        result.timed_out = true;
+        result.error_message = QStringLiteral("Network transfer timed out");
+    }
     return result;
 }
 

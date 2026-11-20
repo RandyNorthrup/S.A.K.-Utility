@@ -1,0 +1,617 @@
+{
+ "format": 1,
+ "hash": "sha256",
+ "documents": [
+  {
+   "collection": "flows",
+   "id": "approved-bloatware-adware-removal",
+   "sha256": "922fa7a68ae8a474240e2518fd7065a8c0cefe1c8c5659db17dfbb5c977cdbb0",
+   "steps": [
+    {
+     "node": "identify-target",
+     "tool": "run_powershell",
+     "command_sha256": "63a7d2e20dda7f08200a33b09213b8c81b1ab968c940802d559bd1b57c9d83af",
+     "fills_inputs": true
+    },
+    {
+     "node": "verify-uninstall",
+     "tool": "run_powershell",
+     "command_sha256": "bf0a971827a67c7896b123d99602135f9f7a9753dcfc3420061adcab038449f5",
+     "fills_inputs": true
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "audio-device-troubleshooting",
+   "sha256": "6e73a90c5945853e5e6176245aa7231f4253fa63c1ec0c83db428966df20d856",
+   "steps": [
+    {
+     "node": "collect-audio-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "4e85f9ff7cbc20617cd7e721b313f76435af27a9444b40fc435af8d31a3cc904",
+     "fills_inputs": false
+    },
+    {
+     "node": "approved-audio-service-restart",
+     "tool": "run_powershell",
+     "command_sha256": "cef4458efaf426a8dbccb43bb337c36e3bf3e286ec7db933c61003d84a937a65",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify-audio",
+     "tool": "run_powershell",
+     "command_sha256": "a46c2ec4ec419320e366f78d0f1287a361cb9bfcdab2610dda1f3bcace9fdd83",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "browser-issue-cleanup",
+   "sha256": "68cecc1830d42b98c8fcfcf8df56c0847b9f3c3e8adf1f6a643ca77306490027",
+   "steps": [
+    {
+     "node": "collect-browser-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "fc2c66822cc55f5f8f680481b15b1652668b63f56101e62bb136faf8fbcedddd",
+     "fills_inputs": false
+    },
+    {
+     "node": "approved-proxy-reset",
+     "tool": "run_powershell",
+     "command_sha256": "6336607bd86e0075ca4451132800e52a8cd728b52e94fde459fc5f0d40433603",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify-browser-state",
+     "tool": "run_powershell",
+     "command_sha256": "124e52734b5a2728ed84823c357532430bc889d49792be16d3183e06d4b000b2",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "bsod-investigation",
+   "sha256": "cae8051974d6bfef0aeb693d846004d10b7129de9291e6517d47e6e959568d76",
+   "steps": [
+    {
+     "node": "bugcheck-events",
+     "tool": "run_powershell",
+     "command_sha256": "7798e7990c707973795403b230a428381c1b0c710eadc61069102b3aa59905e2",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "build-offline-deployment-bundle",
+   "sha256": "9e73bcdfff2620f2863a200042396a6f18901e51525f04b2fd6b18750f4ddce9",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "clean-uninstall",
+   "sha256": "a9e5c8d406919e76e1d134ed99280b37afc617f3d553d8688ca5a7cd08548f8c",
+   "steps": [
+    {
+     "node": "identify-install",
+     "tool": "run_powershell",
+     "command_sha256": "dff815d6c70a4d7806e8e5c605118289dfb1e83345e70dd4d3e37f82d7f49755",
+     "fills_inputs": true
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "customer-intake",
+   "sha256": "e6531a947b0d1dadde913fb053fd91a86bea8478a12f575d490b00604e9bdc09",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "data-migration-old-to-new",
+   "sha256": "a66468de9630eddfdb00db6adcaf436cf93ddd34364a6929bb8643f8185d23d4",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "disk-space-cleanup-triage",
+   "sha256": "6bca67a34cce994d3292b370c95e0a5b39b207e8c51c8416b5217832748e7dc7",
+   "steps": [
+    {
+     "node": "collect-space-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "2298f99301271d65d9c86cbd31b51315b83eaf96a506b32cbd2d2e17b178c382",
+     "fills_inputs": false
+    },
+    {
+     "node": "approved-temp-cleanup",
+     "tool": "run_powershell",
+     "command_sha256": "5cf3c3e3d042ab23daabb5e2112d95e110b05ad33b8e2f5ef5be73a26fef800a",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify-space",
+     "tool": "run_powershell",
+     "command_sha256": "80ca95a254ef6c7754adccb718c02a45f1625b28da06a80ca163cde1af8c630f",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "download-offline-installer",
+   "sha256": "09ce20987c9400d332a3c39adea898a22c16ae2674f5609464731f3959887a6d",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "drive-health-deep-check",
+   "sha256": "9c4100d0b8b208c54d43b8676a259ee6315e29a9454248e95319b5aa7a1174fe",
+   "steps": [
+    {
+     "node": "identify-drives",
+     "tool": "run_powershell",
+     "command_sha256": "0c89855504c9268d9949ec82b7fe4dbc8bd58f0c19da449b7df63026897bf72a",
+     "fills_inputs": false
+    },
+    {
+     "node": "collect-health",
+     "tool": "run_powershell",
+     "command_sha256": "fe545ad504bd79dfb33bec3ffca155879f0ea448786bf132c155bd4182a6520b",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "driver-device-troubleshooting",
+   "sha256": "4475159b821db2edce789aa47aff58ecab756b9e8faf6114edaa7b0454ec129b",
+   "steps": [
+    {
+     "node": "collect-device-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "1059df9d159e48c3b172b0293aac1d41c95c1d12ab38900b41a4911da3fa502a",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "email-data-migration",
+   "sha256": "091e92b6bf455ddc568207a356e1c7f97b14c48820b02ec2678ab5f8c932392b",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "failing-drive-data-rescue",
+   "sha256": "16a4251e2c7ce8eb5e23088a09277d1323ab84ed62e1d4f44e0250f24596b265",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "full-pc-health-check",
+   "sha256": "b09c8ce5c0ea01772211efd9dfd79cd63ef7f7d45d36e1be1d5f008bffeb3d76",
+   "steps": [
+    {
+     "node": "collect-system-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "73ab64bfcaf2330a33846bb743953b1016d3d12c6c015641feb56942b85833a5",
+     "fills_inputs": false
+    },
+    {
+     "node": "collect-storage-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "7a6367a7b2bc0d356319148dd10222ee255c9024d6a34f564e5bd4130cd25dc9",
+     "fills_inputs": false
+    },
+    {
+     "node": "collect-security-performance-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "7e2b29b100e554a96715b1437383e833cec88af3e35f6a61c0f109eb8cdc9ce3",
+     "fills_inputs": false
+    },
+    {
+     "node": "collect-event-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "512a6fcec985740b640ddb5347a74790946077f4efe1ac70b41c2ad3052bd6f9",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "install-app-now",
+   "sha256": "e9447a9357124dbd0d6d9c53252385fa95f95e90cd3226ff4152e8e0dd8a05ed",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "laptop-battery-health",
+   "sha256": "a9e63ee438450a17d8bd55e46cc8243ddf051494de91b2645d1186028781e7fd",
+   "steps": [
+    {
+     "node": "collect-battery-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "262b3300f96abd5dfc14db7e7ca933b116f47c0edf3ae76e6f0b2ae03e1bb41d",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "malware-virus-removal",
+   "sha256": "358259a8f67547626ac95a8953c56dd320e637ee7de6ec6f83d1fb519e7f2f55",
+   "steps": [
+    {
+     "node": "collect-security-baseline",
+     "tool": "run_powershell",
+     "command_sha256": "f4c349214812a322b1d8dc0d4f0c485143c9af0fd8831576cf96087a78ea1a05",
+     "fills_inputs": false
+    },
+    {
+     "node": "defender-quick-scan",
+     "tool": "run_powershell",
+     "command_sha256": "b0c2a2160dacde26ff7e8798886a8e69bcddda6d19a010903637206af4a60657",
+     "fills_inputs": false
+    },
+    {
+     "node": "run-autoruns-inventory",
+     "tool": "run_powershell",
+     "command_sha256": "1773f1c2503be04cb9a329ad8a4b5912c6905551236e4afdc55a178f5e9dc7a8",
+     "fills_inputs": true
+    },
+    {
+     "node": "verify",
+     "tool": "run_powershell",
+     "command_sha256": "40bb667b19dab1c52be0673dc0ac2fbe3f6d5338e8c256adcc5dedabce6c0a6a",
+     "fills_inputs": false
+    },
+    {
+     "node": "cleanup",
+     "tool": "run_powershell",
+     "command_sha256": "4549883f8639855088576878d195e74e164b1a795f3b252e20362f78cadc2c19",
+     "fills_inputs": true
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "network-connectivity-repair",
+   "sha256": "60604279e0c811eb0c5c47a12ee48b3dff2a792eaff2c53795321c90ecff3070",
+   "steps": [
+    {
+     "node": "collect-state",
+     "tool": "run_powershell",
+     "command_sha256": "6a834e75b1d8f25b3930e3d89f46db833563db152edc5a3998c88e48dd6f682c",
+     "fills_inputs": false
+    },
+    {
+     "node": "repair",
+     "tool": "run_powershell",
+     "command_sha256": "730e3032512422a0f7e78fb5804678e8d8be7a372be85e08a7a317b670973bfb",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify",
+     "tool": "run_powershell",
+     "command_sha256": "f50c67ca84b2a5880e7beeb733f4695b0404528766c4749c11d13b151688f5c3",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "new-pc-setup-handover",
+   "sha256": "521bb521015aa88557c495c8e9ebaac068c56bda61e94320ae467ed9e4a08940",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "pc-cleanup-bloatware-adware",
+   "sha256": "cdef2ba9740192b59b865d250a08077571480c136d1d0850722c844b7aa9347a",
+   "steps": [
+    {
+     "node": "collect-storage-cleanup-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "1429949bb61f4e143ac0e267a3f318683ce0e56f94a136af7563714843055631",
+     "fills_inputs": false
+    },
+    {
+     "node": "collect-bloatware-adware-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "ed2cfb169f91ef6f95d296e86cfca1e4500bffc1bc800a5f557cfb891b65c739",
+     "fills_inputs": false
+    },
+    {
+     "node": "run-safe-cleanup",
+     "tool": "run_powershell",
+     "command_sha256": "96e0b74a3b6020b36338d02d9f139b89b6b0847a671a4152bf5b9227686ccf50",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify-cleanup",
+     "tool": "run_powershell",
+     "command_sha256": "0fecd7a22ef06127ee6b333f8f636ea590fad519b1ec425677f6a50f0c4c0d8e",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "pc-decommission-wipe",
+   "sha256": "c2a5bc652ad7e2804fb936085765f2fac7590fd3e562af0588171d938604f08a",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "pre-repair-data-backup",
+   "sha256": "48149a6e33c9e1d114cca75bd35cdfea0ae2b21bd9099acdaa603f994152c182",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "printer-troubleshooting",
+   "sha256": "1f46c691fe1e59c5dbf70224edf6857552dc8c979ca661d94689d9229c558735",
+   "steps": [
+    {
+     "node": "collect-printer-state",
+     "tool": "run_powershell",
+     "command_sha256": "41937bfffce6542fcf2285b1d8ae613f1f0a490f4d12de5872bbaea15f9e707a",
+     "fills_inputs": false
+    },
+    {
+     "node": "repair",
+     "tool": "run_powershell",
+     "command_sha256": "0f33d78d7989f15f12d54750e7d5689005fdac7b428eadacc0e0b17849fd3fa3",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify",
+     "tool": "run_powershell",
+     "command_sha256": "33a8dd4a86ddbd359dc7d03b781c3efbd4fe2a88097afa1d57544f6d09a6b287",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "security-advisory-check",
+   "sha256": "6f08aa30db8460d36d08df7663abc259e9ddcc882c532550edc269b522342a4d",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "slow-pc-diagnosis",
+   "sha256": "b3263ee954bff7770bf4825d9de0b15d535fd13eabc339eda954b64077c83cbf",
+   "steps": [
+    {
+     "node": "snapshot",
+     "tool": "run_powershell",
+     "command_sha256": "f20457a56387c1e48dc348bf731319003343add07b7451459606bc5173e87363",
+     "fills_inputs": false
+    },
+    {
+     "node": "recheck",
+     "tool": "run_powershell",
+     "command_sha256": "6aa206b733fb04756e2a3992023ce140e63041e6649a66e16a0e0a8b7dfd3814",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "startup-performance-triage",
+   "sha256": "3efee2a2bbef423485e85641c449ab9f394999cf3e10a7eab25d90dc2e575a49",
+   "steps": [
+    {
+     "node": "collect-startup-state",
+     "tool": "run_powershell",
+     "command_sha256": "979a6168822d2d2a5ddd5cd1b4be8e39eaecc4b0b53941f8be1ff6dc1f0d772e",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify",
+     "tool": "run_powershell",
+     "command_sha256": "fe1df4d98195f5f19994790aad35ad67bb8f376a79f00bf4f430d972ba8de9d1",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "system-file-repair",
+   "sha256": "fbc7a70b4f77c89b49d64a1d0e96ce4c19ff4040ec686b6883a3bf03b623c20d",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "technician-service-report",
+   "sha256": "2703d59250444861c94958003a5705e301116221143459a4fe1f7503433e4091",
+   "steps": []
+  },
+  {
+   "collection": "flows",
+   "id": "technician-tool-assisted-task",
+   "sha256": "9b5f661159c5a07bd11619c7e9bf522931283943921999e4efbc57e7d9dda099",
+   "steps": [
+    {
+     "node": "verify-download",
+     "tool": "run_powershell",
+     "command_sha256": "f13729604f991ab802a65396b5c488aedd66fd1a5e8a9b0a2cd10e57003ed5e9",
+     "fills_inputs": true
+    },
+    {
+     "node": "run-tool",
+     "tool": "run_powershell",
+     "command_sha256": "b7ee1472be7e4327fbf2b9dd6383139e2b5aa71424b1569eda8c8a122658ce59",
+     "fills_inputs": true
+    },
+    {
+     "node": "verify-result",
+     "tool": "run_powershell",
+     "command_sha256": "5be43b55e7d2a566f16b2da779d82731873c8b9b3ff1cf8be327f69b2815fc7f",
+     "fills_inputs": true
+    },
+    {
+     "node": "cleanup",
+     "tool": "run_powershell",
+     "command_sha256": "77a6eaca4299e6e01cb5d596dc2410060aca767945ae69b47e5bee4a5d51c6a1",
+     "fills_inputs": true
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "time-sync-repair",
+   "sha256": "0d5f0d15caec1f66fa265a28ff7fdbb234cc94e0ec4a69f345234398e17a1f14",
+   "steps": [
+    {
+     "node": "collect-time-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "f458de1ff615955187044e862ddc3913ab9b6815c3e58a81ee031cd44da47111",
+     "fills_inputs": false
+    },
+    {
+     "node": "approved-time-resync",
+     "tool": "run_powershell",
+     "command_sha256": "90f338d7c3ea84d6aa3d7352940d5ccfd84d6308cbf7d9f3af1c1449020b6e15",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify-time",
+     "tool": "run_powershell",
+     "command_sha256": "0b88420e6259b821b1c41908aba213cd0b1a19db209de9335747664b3e0a0a98",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "user-profile-login-repair",
+   "sha256": "8340f94b23f233b3b64280f663c7d485eb3e3100b1b1f81d7f82574ad47f0506",
+   "steps": [
+    {
+     "node": "collect-profile-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "b34a29ff191c33855d11eb3791f9d4b58c8e07994f7eea6c6ffe3e8605120ec9",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "windows-activation-check",
+   "sha256": "de56763c6ea15bb5fc25b87ecf626e3b4bd5d226fec4f04564056daf11614ab6",
+   "steps": [
+    {
+     "node": "licence-status",
+     "tool": "run_powershell",
+     "command_sha256": "abf00e475cf8c2606477999e1d3ad400a47d354acb49dec67c33849b9a3e41a5",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "windows-search-index-repair",
+   "sha256": "6d28f32fe7b341ba72f35838c14260793c958ed92b629b4e5865cebea48bd949",
+   "steps": [
+    {
+     "node": "collect-search-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "53b011c288aff991ad7c085255404b7f70afb347e1a1bc1d4acc4bac75d2b8ac",
+     "fills_inputs": false
+    },
+    {
+     "node": "approved-search-restart",
+     "tool": "run_powershell",
+     "command_sha256": "f4ccaad40ccfdc96fcb7ea47228dfcc0189f6f52984603423347a1da4931acf6",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify-search",
+     "tool": "run_powershell",
+     "command_sha256": "171fda85ae4146cc22d02d508ac71cc2caf7f9dc222b93f355233a1f40aac4bd",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "flows",
+   "id": "windows-update-repair",
+   "sha256": "382cc32a1c7ff7a80cc504866e90a1c541d1e9c240d50971327e8cb48304773c",
+   "steps": [
+    {
+     "node": "collect-update-evidence",
+     "tool": "run_powershell",
+     "command_sha256": "455804b88e8150b00024616bf80a60581bd3353594a09cfc512fbd4c6a7911ca",
+     "fills_inputs": false
+    },
+    {
+     "node": "execute-repair",
+     "tool": "run_powershell",
+     "command_sha256": "8c62bca9e32fe6c1f9397b11efbb098e2af3c139751a1a8366e7109c3074e5d5",
+     "fills_inputs": false
+    },
+    {
+     "node": "verify",
+     "tool": "run_powershell",
+     "command_sha256": "8de7ad48d0a35f4fc7485d2d4ef4fd74ed617f254a52267ae6e4a20cb0c10de6",
+     "fills_inputs": false
+    }
+   ]
+  },
+  {
+   "collection": "parts",
+   "id": "part-baseline-report",
+   "sha256": "3083fd0e3e2fa51dc406dff561d472f6abdcc66e62b596b2451d3cba9fe51d4f",
+   "steps": []
+  },
+  {
+   "collection": "parts",
+   "id": "part-bitlocker-key",
+   "sha256": "21002d5734167b02b8725837458225dad65e5814acc299d2c3b8fbb25689b8c4",
+   "steps": []
+  },
+  {
+   "collection": "parts",
+   "id": "part-cleanup-downloads",
+   "sha256": "bdf0e5710921248f24e3f960d224fed317a6bc5addd965f304eea0098a6edc81",
+   "steps": []
+  },
+  {
+   "collection": "parts",
+   "id": "part-customer-report",
+   "sha256": "7317ccf88e371e3c658f8a7fe6eb2ab602e54e6026c0551d280bfd7a14bf9f55",
+   "steps": []
+  },
+  {
+   "collection": "parts",
+   "id": "part-evidence-hash",
+   "sha256": "191b510454f38ca0779b0032c3ee7b67f68cc53f49a075486b44549056ce34ab",
+   "steps": []
+  },
+  {
+   "collection": "parts",
+   "id": "part-restore-point",
+   "sha256": "28a4862b17e8e90e601cd7f6ea0c2a836b5388a115042a6c979a36a399c9bc03",
+   "steps": []
+  },
+  {
+   "collection": "parts",
+   "id": "part-verify-defender",
+   "sha256": "d30c4cc544c0a9fbfaade66842a0d40a4a76a50470c2b6106e8ad3a76b8789db",
+   "steps": [
+    {
+     "node": "",
+     "tool": "run_powershell",
+     "command_sha256": "28182192cb29b708b340bb1b3f5b61247e5801640d4f4b703a09d9104b31f871",
+     "fills_inputs": false
+    }
+   ]
+  }
+ ]
+}

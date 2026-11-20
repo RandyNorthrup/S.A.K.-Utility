@@ -109,8 +109,9 @@ Guides: [install apps in bulk](https://sakutility.com/wiki/bulk-install-apps), [
 <summary><b>Image Flasher</b>: make bootable USB drives</summary>
 
 - Writes ISO, IMG, WIC, and DSK files, and GZ, BZ2, and XZ compressed images
-- Builds Windows ISOs from Microsoft UUP files, x64 or ARM64, with edition and language options
-- Downloads Linux and recovery images: Ubuntu, Fedora, Debian, Arch, Linux Mint, Kali, SystemRescue, Clonezilla, GParted Live, ShredOS, and Ventoy LiveCD
+- Builds Windows ISOs from Microsoft UUP files, x64 or ARM64, at the build you choose (its updates installed and checked), with one or several editions and a language; this needs S.A.K. on an NTFS drive, and a copy on an exFAT or FAT32 stick is refused before anything is downloaded
+- Downloads 32 boot images, each the vendor's current release, checked against the vendor's signature or checksum: Linux desktops and servers (Ubuntu, Kubuntu, Fedora, Debian, Arch, Linux Mint, openSUSE, Pop!_OS, Zorin, Kali, Tails), recovery and disk tools (SystemRescue, Rescuezilla, Clonezilla, GParted Live, ShredOS, Hiren's BootCD PE, Dr.Web LiveDisk), tests (Memtest86+, FreeDOS), appliances (Proxmox VE and Backup Server, TrueNAS, OPNsense), Raspberry Pi OS, ChromeOS Flex, and Ventoy LiveCD
+- Adds an ISO to a Ventoy drive, making the drive a Ventoy drive first if it is not one
 - System-drive protection, full or quick verification, and several drives at once
 
 A Windows install USB is one FAT32 partition, which UEFI firmware reads. An install.wim of 4 GB or more is split by Windows' own DISM into parts that Windows Setup reads.

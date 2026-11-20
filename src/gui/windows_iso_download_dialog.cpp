@@ -3,6 +3,7 @@
 
 #include "sak/windows_iso_download_dialog.h"
 
+#include "sak/app_paths.h"
 #include "sak/elevation_gate.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
@@ -23,7 +24,6 @@
 #include <QMessageBox>
 #include <QScreen>
 #include <QScrollArea>
-#include <QStandardPaths>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -100,6 +100,9 @@ WindowsISODownloadDialog::~WindowsISODownloadDialog() = default;
 void WindowsISODownloadDialog::setupUi() {
     Q_ASSERT(layout() == nullptr);  // setupUi not called twice
     auto* main_layout = new QVBoxLayout(this);
+    // A dialog's margin is 16 (UI standard section 2).
+    main_layout->setContentsMargins(
+        sak::ui::kMarginLarge, sak::ui::kMarginLarge, sak::ui::kMarginLarge, sak::ui::kMarginLarge);
     // The groups scroll and the buttons stay below them. With four whole rows of builds the
     // dialog asked for 933 px, more than a 1600x900 or 1366x768 screen has, and its buttons ran
     // off the foot of the screen (review 5, RG9).
@@ -161,6 +164,9 @@ void WindowsISODownloadDialog::setupUi_formSections(QVBoxLayout* main_layout) {
 void WindowsISODownloadDialog::setupUi_buildConfig(QVBoxLayout* main_layout) {
     auto* config_group = new QGroupBox("Build Configuration", this);
     auto* config_layout = new QGridLayout(config_group);
+    // The theme pads a group box (UI standard section 2).
+    config_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     config_layout->addWidget(formLabel("Architecture:", config_group), 0, 0);
     m_archCombo = new QComboBox(config_group);
@@ -193,6 +199,9 @@ void WindowsISODownloadDialog::setupUi_buildConfig(QVBoxLayout* main_layout) {
 void WindowsISODownloadDialog::setupUi_buildSelection(QVBoxLayout* main_layout) {
     auto* build_group = new QGroupBox("Available Builds", this);
     auto* build_layout = new QVBoxLayout(build_group);
+    // The theme pads a group box (UI standard section 2).
+    build_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     m_buildListWidget = new QListWidget(build_group);
     m_buildListWidget->setAccessibleName(tr("Builds"));
@@ -218,6 +227,9 @@ void WindowsISODownloadDialog::setupUi_buildSelection(QVBoxLayout* main_layout) 
 void WindowsISODownloadDialog::setupUi_languageEdition(QVBoxLayout* main_layout) {
     auto* selection_group = new QGroupBox("Language && Edition", this);
     auto* selection_layout = new QGridLayout(selection_group);
+    // The theme pads a group box (UI standard section 2).
+    selection_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     selection_layout->addWidget(formLabel("Language:", selection_group), 0, 0);
     m_languageCombo = new QComboBox(selection_group);
@@ -230,6 +242,23 @@ void WindowsISODownloadDialog::setupUi_languageEdition(QVBoxLayout* main_layout)
     m_editionCombo->setAccessibleName(tr("Edition"));
     m_editionCombo->setEnabled(false);
     selection_layout->addWidget(m_editionCombo, 1, 1);
+    constexpr int kExtraEditionsRow = 2;
+    selection_layout->addWidget(
+        formLabel("Also include:", selection_group), kExtraEditionsRow, 0, Qt::AlignTop);
+    m_extra_editions_list = new QListWidget(selection_group);
+    m_extra_editions_list->setAccessibleName(tr("Also include these editions"));
+    // Its check boxes are its selection: rows light on hover only (sak/item_view_rows.h).
+    m_extra_editions_list->setSelectionMode(QAbstractItemView::NoSelection);
+    m_extra_editions_list->setToolTip(
+        tr("Tick further editions to put in the same ISO. Each one adds about half an hour, "
+           "while its updates are installed."));
+    constexpr int kExtraEditionRows = 4;
+    m_extra_editions_list->setMaximumHeight(
+        m_extra_editions_list->sizeHintForRow(0) > 0
+            ? m_extra_editions_list->sizeHintForRow(0) * kExtraEditionRows
+            : m_extra_editions_list->fontMetrics().height() * (kExtraEditionRows + 1));
+    m_extra_editions_list->setEnabled(false);
+    selection_layout->addWidget(m_extra_editions_list, kExtraEditionsRow, 1);
     selection_layout->setColumnStretch(1, 1);
 
     main_layout->addWidget(selection_group);
@@ -238,6 +267,9 @@ void WindowsISODownloadDialog::setupUi_languageEdition(QVBoxLayout* main_layout)
 void WindowsISODownloadDialog::setupUi_saveLocation(QVBoxLayout* main_layout) {
     auto* save_group = new QGroupBox("Save Location", this);
     auto* save_layout = new QHBoxLayout(save_group);
+    // The theme pads a group box (UI standard section 2).
+    save_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     // Backslashes, as Windows writes a path (UI review S21).
     m_saveLocationEdit = new QLineEdit(QDir::toNativeSeparators(getDefaultSavePath()), save_group);
@@ -254,6 +286,9 @@ void WindowsISODownloadDialog::setupUi_saveLocation(QVBoxLayout* main_layout) {
 void WindowsISODownloadDialog::setupUi_progress(QVBoxLayout* main_layout) {
     auto* progress_group = new QGroupBox("Progress", this);
     auto* progress_layout = new QVBoxLayout(progress_group);
+    // The theme pads a group box (UI standard section 2).
+    progress_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     m_statusLabel = new QLabel("Ready", progress_group);
     progress_layout->addWidget(m_statusLabel);
@@ -331,6 +366,7 @@ void WindowsISODownloadDialog::connectSignals() {
             this,
             &WindowsISODownloadDialog::onLanguageSelected);
     connect(m_editionCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        refreshExtraEditions();
         updateStartButton();
     });
     connect(m_browseSaveButton,
@@ -414,6 +450,9 @@ void WindowsISODownloadDialog::onFetchBuildsClicked() {
     m_languageCombo->setEnabled(false);
     m_editionCombo->clear();
     m_editionCombo->setEnabled(false);
+    m_edition_codes.clear();
+    m_extra_editions_list->clear();
+    m_extra_editions_list->setEnabled(false);
     m_builds.clear();
     m_selectedUpdateId.clear();
     // The last build's line goes with the list: it named a build no longer offered.
@@ -477,6 +516,9 @@ void WindowsISODownloadDialog::onBuildSelected() {
     m_languageCombo->setEnabled(false);
     m_editionCombo->clear();
     m_editionCombo->setEnabled(false);
+    m_edition_codes.clear();
+    m_extra_editions_list->clear();
+    m_extra_editions_list->setEnabled(false);
     updateStartButton();
 
     m_downloader->fetchLanguages(m_selectedUpdateId);
@@ -520,9 +562,49 @@ void WindowsISODownloadDialog::onLanguageSelected(int index) {
 
     m_editionCombo->clear();
     m_editionCombo->setEnabled(false);
+    m_edition_codes.clear();
+    m_extra_editions_list->clear();
+    m_extra_editions_list->setEnabled(false);
     updateStartButton();
 
     m_downloader->fetchEditions(m_selectedUpdateId, lang_code);
+}
+
+void WindowsISODownloadDialog::refreshExtraEditions() {
+    // Every edition but the chosen one, keeping what was ticked.
+    QStringList ticked;
+    for (int row = 0; row < m_extra_editions_list->count(); ++row) {
+        const QListWidgetItem* item = m_extra_editions_list->item(row);
+        if (item->checkState() == Qt::Checked) {
+            ticked.append(item->data(Qt::UserRole).toString());
+        }
+    }
+    m_extra_editions_list->clear();
+    const QString chosen = m_editionCombo->currentData().toString();
+    for (const QString& code : m_edition_codes) {
+        if (code == chosen) {
+            continue;
+        }
+        auto* item = new QListWidgetItem(m_editionNames.value(code, code), m_extra_editions_list);
+        item->setData(Qt::UserRole, code);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(ticked.contains(code) ? Qt::Checked : Qt::Unchecked);
+    }
+}
+
+QStringList WindowsISODownloadDialog::selectedEditions() const {
+    QStringList editions;
+    const QString chosen = m_editionCombo->currentData().toString();
+    if (!chosen.isEmpty()) {
+        editions.append(chosen);
+    }
+    for (int row = 0; row < m_extra_editions_list->count(); ++row) {
+        const QListWidgetItem* item = m_extra_editions_list->item(row);
+        if (item->checkState() == Qt::Checked) {
+            editions.append(item->data(Qt::UserRole).toString());
+        }
+    }
+    return editions;
 }
 
 int WindowsISODownloadDialog::defaultEditionIndex(const QStringList& edition_codes) {
@@ -547,9 +629,12 @@ void WindowsISODownloadDialog::onEditionsFetched(const QStringList& editions,
 
     // Pro, else Home; with neither, nothing is chosen for the person. Review 3's build offered
     // "Microsoft Store Inbox Apps" first, which is not an edition, and the list started on it.
+    m_edition_codes = editions;
     m_editionCombo->setCurrentIndex(defaultEditionIndex(editions));
+    refreshExtraEditions();
 
     m_editionCombo->setEnabled(true);
+    m_extra_editions_list->setEnabled(true);
     m_statusLabel->setText("Ready to download. Choose edition and save location.");
     updateStartButton();
 }
@@ -580,7 +665,7 @@ void WindowsISODownloadDialog::onStartDownload() {
     }
 
     const QString lang_code = m_languageCombo->currentData().toString();
-    const QString edition = m_editionCombo->currentData().toString();
+    const QString edition = selectedEditions().join(QLatin1Char(';'));
     QString save_path = m_saveLocationEdit->text().trimmed();
 
     if (lang_code.isEmpty() || edition.isEmpty()) {
@@ -720,12 +805,8 @@ void WindowsISODownloadDialog::onDownloadComplete(const QString& iso_path, qint6
     m_detailLabel->clear();
     m_cancelButton->setEnabled(false);
 
-    sak::showInformationLogged(this,
-                               "ISO Build Complete",
-                               QString("Windows ISO has been created successfully!\n\n"
-                                       "Saved to: %1\nSize: %2\n\nClick OK to use this image.")
-                                   .arg(iso_path, sak::formatBytes(file_size)));
-
+    // No box here: the Image Flasher announces the finished ISO once, with the offer to flash it
+    // (L5, v0.9.3: "ISO Build Complete" was followed by a second "ISO Downloaded").
     Q_EMIT downloadCompleted(iso_path);
     accept();
 }
@@ -841,11 +922,17 @@ void WindowsISODownloadDialog::setInputsEnabled(bool enabled) {
     m_buildListWidget->setEnabled(enabled);
     m_languageCombo->setEnabled(enabled);
     m_editionCombo->setEnabled(enabled);
+    m_extra_editions_list->setEnabled(enabled && m_extra_editions_list->count() > 0);
     m_saveLocationEdit->setEnabled(enabled);
     m_browseSaveButton->setEnabled(enabled);
 }
 
 QString WindowsISODownloadDialog::getDefaultSavePath() {
-    const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-    return QDir(downloads).filePath("Windows.iso");
+    // The program's own data\downloads folder: a portable S.A.K. leaves nothing elsewhere on the PC
+    // unless the user picks the place (owner ruling 2026-11-11).
+    const QString data_root = sak::app_paths::dataRoot();
+    if (data_root.isEmpty()) {
+        return {};
+    }
+    return QDir(QDir(data_root).filePath(QStringLiteral("downloads"))).filePath("Windows.iso");
 }

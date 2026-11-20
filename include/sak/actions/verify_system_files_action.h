@@ -36,7 +36,7 @@ public:
         return QString::fromLatin1(quick_action_elevation::kVerifySystemFilesName);
     }
     QString description() const override { return "Run SFC and DISM to repair system files"; }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::Maintenance; }
     bool requiresAdmin() const override { return true; }
     int executionTimeoutMs() const override { return kVerifySystemFilesTimeoutMs; }

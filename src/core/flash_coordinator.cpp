@@ -7,6 +7,7 @@
 #include "sak/flash_worker.h"
 #include "sak/flasher_policy.h"
 #include "sak/format_utils.h"
+#include "sak/image_flash_rules.h"
 #include "sak/input_validator.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -229,13 +230,13 @@ FlashCoordinator::FlashCoordinator(QObject* parent)
     : QObject(parent)
     , m_state(sak::FlashState::Idle)
     , m_verificationEnabled(true)
-    , m_bufferSize(kDefaultFlashBufferSizeMb * sak::kBytesPerMB)
-    , m_maxConcurrentWrites(kDefaultMaxConcurrentWrites)
+    , m_buffer_size(kDefaultFlashBufferSizeMb * sak::kBytesPerMB)
+    , m_max_concurrent_writes(kDefaultMaxConcurrentWrites)
     , m_ejectOnCompletion(false)
     , m_nextWorkerIndex(0)
     // Most thorough by default. A caller that never calls setValidationMode gets the same
     // behaviour FlashWorker had on its own, so this wiring cannot weaken an existing run.
-    , m_validationMode(sak::ValidationMode::Full)
+    , m_validation_mode(sak::ValidationMode::Full)
     , m_isCancelled(false) {
     m_progress.state = sak::FlashState::Idle;
     m_progress.percentage = 0.0;
@@ -406,9 +407,9 @@ void FlashCoordinator::onImageMeasured(const QString& imagePath,
                      .arg(imagePath)
                      .arg(outcome.uncompressedBytes)
                      .toStdString());
-    m_measuredImageBytes = outcome.uncompressedBytes;
+    m_measured_image_bytes = outcome.uncompressedBytes;
     if (auto* compressed = qobject_cast<CompressedImageSource*>(m_imageSource.get())) {
-        compressed->setUncompressedSize(m_measuredImageBytes);
+        compressed->setUncompressedSize(m_measured_image_bytes);
     }
     // Nothing to do with the result: a failure here has already gone out through flashError.
     static_cast<void>(beginWriting(imagePath, targetDrives));
@@ -443,7 +444,7 @@ void FlashCoordinator::resetRunState(const QStringList& targetDrives) {
     // under the same lock rather than raced against them.
     const QMutexLocker locker(&m_mutex);
     m_isCancelled = false;
-    m_targetDrives = targetDrives;
+    m_target_drives = targetDrives;
     m_progress.completedDrives = 0;
     m_progress.failedDrives = 0;
     m_progress.activeDrives = 0;
@@ -454,9 +455,9 @@ void FlashCoordinator::resetRunState(const QStringList& targetDrives) {
     m_progress.currentOperation.clear();
     m_progress.state = m_state;
     m_result = sak::FlashResult{};
-    m_reportedWorkers.clear();
-    m_measuredImageBytes = 0;
-    m_flashTimer.start();
+    m_reported_workers.clear();
+    m_measured_image_bytes = 0;
+    m_flash_timer.start();
 }
 
 bool FlashCoordinator::recordTotalBytes(const QString& imagePath, qsizetype targetCount) {
@@ -549,6 +550,14 @@ bool FlashCoordinator::validateImagePath(const QString& imagePath) {
         sak::logError("Refusing to flash an image that is not a disk: {}",
                       unsupported.toStdString());
         failRun("Unsupported image", unsupported);
+        return false;
+    }
+    // An image the download library says starts only from a Ventoy drive is never written raw,
+    // whichever way the flasher was reached (owner's ruling, v0.9.4: Hiren's BootCD PE).
+    const QString ventoy_only = sak::image_catalog::rawWriteRefusal(imagePath);
+    if (!ventoy_only.isEmpty()) {
+        sak::logError("Refusing a raw write: {}", ventoy_only.toStdString());
+        failRun("Use a Ventoy drive", ventoy_only);
         return false;
     }
     return true;
@@ -663,7 +672,7 @@ bool FlashCoordinator::buildWorkerQueue(const QString& imagePath, const QStringL
             std::unique_ptr<ImageSource> workerSource;
             if (CompressedImageSource::isCompressed(imagePath)) {
                 auto compressedSource = std::make_unique<CompressedImageSource>(imagePath);
-                compressedSource->setUncompressedSize(m_measuredImageBytes);
+                compressedSource->setUncompressedSize(m_measured_image_bytes);
                 workerSource = std::move(compressedSource);
             } else {
                 workerSource = std::make_unique<FileImageSource>(imagePath);
@@ -671,8 +680,8 @@ bool FlashCoordinator::buildWorkerQueue(const QString& imagePath, const QStringL
 
             auto worker = sak::makeWorker<FlashWorker>(std::move(workerSource), drive);
             worker->setVerificationEnabled(m_verificationEnabled);
-            worker->setBufferSize(m_bufferSize);
-            worker->setValidationMode(m_validationMode);
+            worker->setBufferSize(m_buffer_size);
+            worker->setValidationMode(m_validation_mode);
             connectWorkerSignals(worker.get());
             m_workers.push_back(std::move(worker));
         }
@@ -735,7 +744,7 @@ void FlashCoordinator::startPendingWorkers() {
                                 ? std::numeric_limits<int>::max()
                                 : static_cast<int>(queued);
         const int startable =
-            startableWorkerCount(m_maxConcurrentWrites, m_progress.activeDrives, pending);
+            startableWorkerCount(m_max_concurrent_writes, m_progress.activeDrives, pending);
         for (int i = 0; i < startable; ++i) {
             toStart.push_back(m_workers[m_nextWorkerIndex].get());
             ++m_nextWorkerIndex;
@@ -812,7 +821,7 @@ void FlashCoordinator::cancel() {
         m_state = sak::FlashState::Cancelled;
         m_progress.state = m_state;
         if (m_progress.activeDrives <= 0 &&
-            m_progress.completedDrives + m_progress.failedDrives >= m_targetDrives.size()) {
+            m_progress.completedDrives + m_progress.failedDrives >= m_target_drives.size()) {
             m_result.success = false;
             finalizeResultMetrics();
             terminal = true;
@@ -917,18 +926,18 @@ void FlashCoordinator::setBufferSize(qint64 sizeBytes) {
         sak::logError("Refusing a flash buffer size of {} bytes (allowed 1..{}); keeping {}",
                       sizeBytes,
                       maxBytes,
-                      m_bufferSize);
+                      m_buffer_size);
         return;
     }
-    m_bufferSize = sizeBytes;
+    m_buffer_size = sizeBytes;
 }
 
 qint64 FlashCoordinator::bufferSize() const {
-    return m_bufferSize;
+    return m_buffer_size;
 }
 
 void FlashCoordinator::setValidationMode(sak::ValidationMode mode) {
-    m_validationMode = mode;
+    m_validation_mode = mode;
 }
 
 void FlashCoordinator::setMaxConcurrentWrites(int maxWrites) {
@@ -938,14 +947,14 @@ void FlashCoordinator::setMaxConcurrentWrites(int maxWrites) {
         // for.
         sak::logError("Refusing a concurrent-write ceiling of {}; keeping {}",
                       maxWrites,
-                      m_maxConcurrentWrites);
+                      m_max_concurrent_writes);
         return;
     }
-    m_maxConcurrentWrites = maxWrites;
+    m_max_concurrent_writes = maxWrites;
 }
 
 int FlashCoordinator::maxConcurrentWrites() const {
-    return m_maxConcurrentWrites;
+    return m_max_concurrent_writes;
 }
 
 void FlashCoordinator::setEjectOnCompletion(bool eject) {
@@ -1062,7 +1071,7 @@ QString FlashCoordinator::recordDriveCompletion(const QString& devicePath,
 bool FlashCoordinator::finalizeRunIfLastDrive(sak::FlashState* terminalState,
                                               sak::FlashResult* terminalResult,
                                               QString* terminalMessage) {
-    if (m_progress.completedDrives + m_progress.failedDrives < m_targetDrives.size()) {
+    if (m_progress.completedDrives + m_progress.failedDrives < m_target_drives.size()) {
         return false;
     }
     // The terminal state must reflect the RUN outcome, not which handler fired last: if any
@@ -1091,7 +1100,7 @@ bool FlashCoordinator::finalizeRunIfLastDrive(sak::FlashState* terminalState,
 void FlashCoordinator::onWorkerCompleted(const sak::ValidationResult& result) {
     // m_targetDrives is assigned only in startFlash(), after its empty-list rejection, and is
     // never cleared; no worker exists to signal this slot before that assignment.
-    Q_ASSERT(!m_targetDrives.isEmpty());
+    Q_ASSERT(!m_target_drives.isEmpty());
     const FlashWorker* worker = qobject_cast<FlashWorker*>(sender());
     if (worker == nullptr) {
         // Not expected: this slot is private and only connectWorkerSignals() wires it.
@@ -1121,7 +1130,7 @@ void FlashCoordinator::onWorkerCompleted(const sak::ValidationResult& result) {
         const QMutexLocker locker(&m_mutex);
         // Mark this worker as having reported a terminal outcome so a later WorkerBase
         // failed()/cancelled() for the same drive is not double-counted as a failure.
-        m_reportedWorkers.insert(worker);
+        m_reported_workers.insert(worker);
         m_progress.activeDrives--;
         errorMsg = recordDriveCompletion(devicePath, result);
 
@@ -1145,7 +1154,7 @@ void FlashCoordinator::onWorkerCompleted(const sak::ValidationResult& result) {
 
 void FlashCoordinator::onWorkerFailed(const QString& error) {
     // See onWorkerCompleted: m_targetDrives is set before any worker can signal, never cleared.
-    Q_ASSERT(!m_targetDrives.isEmpty());
+    Q_ASSERT(!m_target_drives.isEmpty());
     // `error` crosses a signal/slot boundary from FlashWorker, so it is not an invariant of
     // this class and must not abort the process in Debug while Release carries on. An empty
     // message is not a reason to drop the failure - the drive still failed - so substitute a
@@ -1167,7 +1176,7 @@ void FlashCoordinator::onWorkerFailed(const QString& error) {
 void FlashCoordinator::onWorkerFailedFor(const FlashWorker* worker, const QString& error) {
     // Reached only from a worker signal, and workers are created after startFlash() assigns the
     // (non-empty) target list.
-    Q_ASSERT(!m_targetDrives.isEmpty());
+    Q_ASSERT(!m_target_drives.isEmpty());
     if (worker == nullptr) {
         return;
     }
@@ -1187,10 +1196,10 @@ void FlashCoordinator::onWorkerFailedFor(const FlashWorker* worker, const QStrin
         // the second (deduped) call arrives the captured pointer may dangle. contains()
         // only compares the pointer value (no deref), so it safely rejects the stale
         // pointer here; calling worker->targetDevice() before this check would be a UAF.
-        if (m_reportedWorkers.contains(worker)) {
+        if (m_reported_workers.contains(worker)) {
             return;
         }
-        m_reportedWorkers.insert(worker);
+        m_reported_workers.insert(worker);
 
         devicePath = worker->targetDevice();
         sak::logError(QString("Drive failed: %1 - %2").arg(devicePath, error).toStdString());
@@ -1200,7 +1209,7 @@ void FlashCoordinator::onWorkerFailedFor(const FlashWorker* worker, const QStrin
         m_result.failedDrives.append(devicePath);
         m_result.errorMessages.append(QString("%1: %2").arg(devicePath, error));
 
-        if (m_progress.completedDrives + m_progress.failedDrives >= m_targetDrives.size()) {
+        if (m_progress.completedDrives + m_progress.failedDrives >= m_target_drives.size()) {
             // A cancelled run ends Cancelled: overwriting it with Failed would make a
             // user-stopped run indistinguishable from a flash that went wrong.
             const bool cancelled = m_isCancelled.load();
@@ -1362,12 +1371,12 @@ QString FlashCoordinator::bringOnlineWithRetries(int driveNumber,
 }
 
 QStringList FlashCoordinator::reonlineOfflinedDrives() {
-    const QStringList offlined = m_offlinedDrives;
-    m_offlinedDrives.clear();
+    const QStringList offlined = m_offlined_drives;
+    m_offlined_drives.clear();
     const QStringList stillOffline = reonlineDrives(offlined);
     // Keep the ones that refused so a later teardown tries again instead of losing
     // track of a disk left with a persistent OFFLINE attribute.
-    m_offlinedDrives = stillOffline;
+    m_offlined_drives = stillOffline;
     return stillOffline;
 }
 
@@ -1385,17 +1394,17 @@ QStringList FlashCoordinator::rollbackOfflinedDrives(const QStringList& offlined
 }
 
 void FlashCoordinator::rollbackAndReport() {
-    const QStringList offlined = m_offlinedDrives;
-    m_offlinedDrives = rollbackOfflinedDrives(offlined);
-    if (m_offlinedDrives.isEmpty()) {
+    const QStringList offlined = m_offlined_drives;
+    m_offlined_drives = rollbackOfflinedDrives(offlined);
+    if (m_offlined_drives.isEmpty()) {
         return;
     }
     sak::logError(QString("Rollback left these drives offline: %1")
-                      .arg(m_offlinedDrives.join(QStringLiteral(", ")))
+                      .arg(m_offlined_drives.join(QStringLiteral(", ")))
                       .toStdString());
     Q_EMIT flashError(QString("These drives are still offline and need a manual "
                               "`diskpart online disk`: %1")
-                          .arg(m_offlinedDrives.join(QStringLiteral(", "))));
+                          .arg(m_offlined_drives.join(QStringLiteral(", "))));
 }
 
 int FlashCoordinator::parsePhysicalDriveNumber(const QString& devicePath) {
@@ -1623,7 +1632,7 @@ bool FlashCoordinator::unmountVolumes(const QStringList& targetDrives) {
     // them back online if a LATER target fails to unmount -- otherwise earlier targets
     // are stranded offline -- and so a teardown that never reaches emitTerminalOutcome
     // can still clear the attribute.
-    m_offlinedDrives.clear();
+    m_offlined_drives.clear();
 
     for (const QString& devicePath : targetDrives) {
         sak::logInfo(QString("Unmounting volumes on %1").arg(devicePath).toStdString());
@@ -1654,7 +1663,7 @@ bool FlashCoordinator::unmountVolumes(const QStringList& targetDrives) {
             return false;
         }
 
-        m_offlinedDrives.append(devicePath);
+        m_offlined_drives.append(devicePath);
         sak::logInfo(QString("Successfully unmounted volumes on %1").arg(devicePath).toStdString());
     }
 
@@ -1700,7 +1709,7 @@ void FlashCoordinator::finalizeResultMetrics() {
         }
     }
     m_result.bytesWritten = total_bytes;
-    m_result.elapsedSeconds = static_cast<double>(m_flashTimer.elapsed()) / kMillisecondsPerSecond;
+    m_result.elapsedSeconds = static_cast<double>(m_flash_timer.elapsed()) / kMillisecondsPerSecond;
     // Say whether anything actually read the drives back. With verification off a
     // "successful" drive means the write succeeded and nothing checked it, and the
     // result must report that rather than let a skipped verify read as a passed one.

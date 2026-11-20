@@ -1,0 +1,33 @@
+{
+  "_comment": "v0.9.4 lane L11 (testpc2, 2026-11-17: a 116-character mount folder failed the cumulative update's driver staging, a 17-character one did not): the image is mounted directly in data\\temp as m<4 hex> (this run's own folder alone is allowed to DISM), and a mount folder longer than the measured limit is refused. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/short_mount_paths.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_image_servicer",
+  "ctest_regex": "^test_windows_image_servicer$",
+  "mutants": [
+    {
+      "id": "the limit itself refused",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    if (length <= kMaxMountPathChars) {",
+      "replace": "    if (length < kMaxMountPathChars) {",
+      "expect": "killed",
+      "why": "A mount folder exactly at the limit would be refused: aTooDeepProgramFolderIsRefused fails."
+    },
+    {
+      "id": "a longer mount folder name",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "QString longest_id(app_paths::kMountFolderRandomHexDigits, QLatin1Char('f'));",
+      "replace": "QString longest_id(app_paths::kMountFolderRandomHexDigits + 4, QLatin1Char('f'));",
+      "expect": "killed",
+      "why": "The mount folder would be longer than the limit allows for: servicingFoldersHaveShortNames fails."
+    },
+    {
+      "id": "anything below the run's mount folder allowed",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "samePath(value, folders.mount);",
+      "replace": "samePath(value, folders.mount) || isBelow(value, folders.mount);",
+      "expect": "killed",
+      "why": "A folder inside the mount folder would pass to DISM: the 'folder inside this run's mount folder' row fails."
+    }
+  ]
+}

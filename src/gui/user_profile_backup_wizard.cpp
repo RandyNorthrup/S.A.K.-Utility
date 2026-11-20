@@ -3,6 +3,7 @@
 
 #include "sak/user_profile_backup_wizard.h"
 
+#include "sak/busy_feedback.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
@@ -13,6 +14,8 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
+#include <QPromise>
+#include <QtConcurrent>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -30,8 +33,22 @@ enum UserProfileColumn {
     UserProfileColUsername,
     UserProfileColPath,
     UserProfileColEstimatedSize,
-    UserProfileColCount
+    UserProfileColCount,
 };
+
+/// Scans this PC's accounts and sizes their profiles on a pool thread. Reports each account as it
+/// is done (progress value: accounts found, text: the last name) and stops when cancelled. Holds
+/// nothing of the page.
+void scanUsersInBackground(QPromise<UserScanResult>& promise) {
+    WindowsUserScanner scanner;
+    scanner.setCancelCheck([&promise] { return promise.isCanceled(); });
+    QObject::connect(&scanner, &WindowsUserScanner::userFound, [&promise](const QString& name) {
+        promise.setProgressValueAndText(promise.future().progressValue() + 1, name);
+    });
+    UserScanResult result;
+    result.users = scanner.scanUsers(result.query_ok);
+    promise.addResult(std::move(result));
+}
 }  // namespace
 
 // ============================================================================
@@ -41,6 +58,10 @@ enum UserProfileColumn {
 UserProfileBackupWizard::UserProfileBackupWizard(QWidget* parent) : QWizard(parent) {
     setWindowTitle(tr("User Profile Backup Wizard"));
     useAppWizardStyle(this);
+    // Plain "Back" and "Next", with no arrows (owner ruling 2026-11-20); Qt's own read "< Back" and
+    // "Next >".
+    setButtonText(QWizard::BackButton, tr("Back"));
+    setButtonText(QWizard::NextButton, tr("Next"));
     setOption(QWizard::HaveHelpButton, false);
     setOption(QWizard::NoBackButtonOnStartPage, true);
     setOption(QWizard::NoBackButtonOnLastPage, true);
@@ -88,7 +109,7 @@ PermissionMode UserProfileBackupWizard::getPermissionMode() const {
 void UserProfileBackupWizard::initializePage(int id) {
     // A page's own initializePage may turn this into Skip. Starting from Next here is what stops
     // one page's Skip carrying over onto the next page, which has nothing to skip.
-    setButtonText(QWizard::NextButton, tr("Next >"));
+    setButtonText(QWizard::NextButton, tr("Next"));
     QWizard::initializePage(id);
 }
 
@@ -179,21 +200,30 @@ void UserProfileBackupWelcomePage::setupUi() {
 
 UserProfileBackupSelectUsersPage::UserProfileBackupSelectUsersPage(QVector<UserProfile>& users,
                                                                    QWidget* parent)
-    : QWizardPage(parent), m_users(users), m_scanner(new WindowsUserScanner(this)) {
+    : QWizardPage(parent)
+    , m_users(users)
+    , m_scan_watcher(new QFutureWatcher<UserScanResult>(this)) {
     setTitle(tr("Select Users to Back Up"));
     setSubTitle(tr("Scan and select which user profiles to include in the backup"));
 
     setupUi();
 
-    // Connect scanner signals
-    connect(m_scanner,
-            &WindowsUserScanner::userFound,
+    connect(m_scan_watcher,
+            &QFutureWatcherBase::finished,
+            this,
+            &UserProfileBackupSelectUsersPage::onScanFinished);
+    connect(m_scan_watcher,
+            &QFutureWatcherBase::progressTextChanged,
             this,
             &UserProfileBackupSelectUsersPage::onUserScanned);
-    connect(m_scanner, &WindowsUserScanner::scanProgress, this, [this](int current, int total) {
-        m_scanProgress->setMaximum(total);
-        m_scanProgress->setValue(current);
-    });
+    connect(m_scan_strip, &BusyStrip::stopRequested, m_scan_watcher, &QFutureWatcherBase::cancel);
+}
+
+UserProfileBackupSelectUsersPage::~UserProfileBackupSelectUsersPage() {
+    // Ask a scan in flight to stop and return without waiting: the scan holds nothing of the
+    // page, and the watcher goes with it, so no result arrives after.
+    m_scan_watcher->disconnect(this);
+    m_scan_watcher->cancel();
 }
 
 void UserProfileBackupSelectUsersPage::setupUi() {
@@ -229,13 +259,11 @@ void UserProfileBackupSelectUsersPage::setupScanControls(QVBoxLayout* layout) {
             Qt::QueuedConnection);
     scan_layout->addWidget(m_scanButton);
 
-    m_statusLabel = new QLabel(tr("Click Scan Users to begin"), this);
-    scan_layout->addWidget(m_statusLabel, 1);
+    // Says what the scan is doing, with a count and Stop, then what it found.
+    m_scan_strip = new BusyStrip(this);
+    m_scan_strip->finish(tr("Click Scan Users to begin"));
+    scan_layout->addWidget(m_scan_strip, 1);
     layout->addLayout(scan_layout);
-
-    m_scanProgress = new QProgressBar(this);
-    m_scanProgress->setVisible(false);
-    layout->addWidget(m_scanProgress);
 }
 
 void UserProfileBackupSelectUsersPage::setupUserTable(QVBoxLayout* layout) {
@@ -243,12 +271,8 @@ void UserProfileBackupSelectUsersPage::setupUserTable(QVBoxLayout* layout) {
     m_userTable->setAccessibleName(tr("Users to back up"));
     m_userTable->setHorizontalHeaderLabels(
         {tr("Select"), tr("Username"), tr("Profile Path"), tr("Est. Size")});
-    m_userTable->horizontalHeader()->setStretchLastSection(false);
-    m_userTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_userTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_userTable->horizontalHeader()->setSectionResizeMode(UserProfileColPath, QHeaderView::Stretch);
-    m_userTable->horizontalHeader()->setSectionResizeMode(UserProfileColEstimatedSize,
-                                                          QHeaderView::ResizeToContents);
+    // Every column the user's to resize, contents whole; the profile path takes the room.
+    sak::fitColumnsToContents(m_userTable->horizontalHeader(), UserProfileColPath);
     m_userTable->verticalHeader()->setVisible(false);
     m_userTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_userTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -294,27 +318,50 @@ bool UserProfileBackupSelectUsersPage::isComplete() const {
 
 void UserProfileBackupSelectUsersPage::onScanUsers() {
     Q_ASSERT(m_scanButton);
-    Q_ASSERT(m_statusLabel);
-    m_scanButton->setEnabled(false);
-    m_statusLabel->setText(tr("Scanning Windows user accounts..."));
-    m_scanProgress->setVisible(true);
-    m_scanProgress->setRange(0, 0);  // Indeterminate
+    Q_ASSERT(m_scan_strip);
+    if (m_scan_watcher->isRunning()) {
+        return;  // A scan is already in flight; ignore re-entry.
+    }
+    // Everything the person sees changes before the scan starts, so the click answers at once;
+    // the scan itself sizes every profile and runs on a worker thread.
+    sak::setButtonBusy(m_scanButton, tr("Scanning..."));
+    m_selectAllButton->setEnabled(false);
+    m_selectNoneButton->setEnabled(false);
+    m_userTable->setEnabled(false);
     m_userTable->setRowCount(0);
     m_users.clear();
+    updateSummary();
+    Q_EMIT completeChanged();
+    m_scan_strip->start(tr("Reading the user accounts on this PC and sizing their folders..."),
+                        tr("Stop"));
+    m_scan_watcher->setFuture(QtConcurrent::run(&scanUsersInBackground));
+}
 
-    // Start scan (synchronous - runs quickly with NetUserEnum)
-    m_users = m_scanner->scanUsers();
+void UserProfileBackupSelectUsersPage::onScanFinished() {
+    sak::setButtonIdle(m_scanButton);
+    if (m_scan_watcher->isCanceled() || m_scan_watcher->future().resultCount() == 0) {
+        m_scan_strip->finish(
+            tr("Scan stopped. No users are listed; click Scan Users to scan again."));
+        return;
+    }
+    const UserScanResult result = m_scan_watcher->result();
+    if (!result.query_ok) {
+        // A failed scan is not an empty PC.
+        m_scan_strip->fail(
+            tr("Could not read this PC's user accounts. The log has the Windows "
+               "error; S.A.K. may need to run as administrator."));
+        return;
+    }
+    m_users = result.users;
 
     // Process results
     m_scanned = true;
-    m_scanButton->setEnabled(true);
     m_selectAllButton->setEnabled(true);
     m_selectNoneButton->setEnabled(true);
     m_userTable->setEnabled(true);
-    m_scanProgress->setVisible(false);
 
     if (m_users.isEmpty()) {
-        m_statusLabel->setText(tr("No user accounts found"));
+        m_scan_strip->finish(tr("No user accounts found"));
         sak::logWarning("No Windows user accounts detected during backup scan");
         sak::showWarningLogged(
             this,
@@ -324,7 +371,7 @@ void UserProfileBackupSelectUsersPage::onScanUsers() {
         return;
     }
 
-    m_statusLabel->setText(
+    m_scan_strip->finish(
         tr("Found %1").arg(countOf(m_users.size(), tr("user account"), tr("user accounts"))));
     populateTable();
     updateSummary();
@@ -332,7 +379,10 @@ void UserProfileBackupSelectUsersPage::onScanUsers() {
 }
 
 void UserProfileBackupSelectUsersPage::onUserScanned(const QString& username) {
-    m_statusLabel->setText(tr("Found user: %1").arg(username));
+    m_scan_strip->setText(
+        tr("Reading the user accounts on this PC: %1 so far, last %2")
+            .arg(countOf(m_scan_watcher->progressValue(), tr("account"), tr("accounts")),
+                 username));
 }
 
 void UserProfileBackupSelectUsersPage::populateTable() {

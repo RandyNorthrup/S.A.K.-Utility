@@ -63,7 +63,7 @@ public:
 
     QString name() const override;
     QString description() const override;
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::Maintenance; }
     bool requiresAdmin() const override { return true; }
     int executionTimeoutMs() const override { return timeoutMs(m_operation); }

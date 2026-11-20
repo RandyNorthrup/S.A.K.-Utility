@@ -41,5 +41,8 @@
         <file alias="skills/malware-removal-triage.md">ai/skills/malware-removal-triage.md</file>
         <file alias="skills/system-cleanup-bloatware-adware.md">ai/skills/system-cleanup-bloatware-adware.md</file>
         <file alias="providers/providers.json">ai/providers/providers.json</file>
+        <file alias="model_vendors.json">ai/model_vendors.json</file>
+        <file alias="models_dev_snapshot.json">../vendor/models-dev/snapshot.json</file>
+        <file alias="models_dev_vendor.json">../vendor/models-dev/VENDOR.json</file>
     </qresource>
 </RCC>

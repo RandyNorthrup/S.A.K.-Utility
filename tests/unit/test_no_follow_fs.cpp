@@ -7,17 +7,22 @@
 /// Every case plants a junction that points at a canary folder holding one file, runs the
 /// operation, and checks the canary is exactly as it was.
 
+#include "sak/app_paths.h"
 #include "sak/no_follow_fs.h"
 
 #include "../support/junction_fixture.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTextStream>
 #include <QtTest/QtTest>
 
 #include <cstdio>
+#include <string>
 
 #include <windows.h>
 
@@ -46,6 +51,19 @@ bool writeFile(const QString& path, const QByteArray& bytes) {
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
 }
 
+/// Set or clear FILE_ATTRIBUTE_READONLY on @p path.
+bool setReadOnly(const QString& path, bool read_only) {
+    const std::wstring wide = QDir::toNativeSeparators(path).toStdWString();
+    return SetFileAttributesW(wide.c_str(),
+                              read_only ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL) != 0;
+}
+
+bool isReadOnly(const QString& path) {
+    const std::wstring wide = QDir::toNativeSeparators(path).toStdWString();
+    const DWORD attributes = GetFileAttributesW(wide.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0;
+}
+
 }  // namespace
 
 class NoFollowFsTests : public QObject {
@@ -54,6 +72,7 @@ class NoFollowFsTests : public QObject {
 private Q_SLOTS:
     void init();
     void openRefusesAJunction();
+    void aDriveRootNamesItsFilesWithOneSeparator();
     void openRefusesAFolderUnderAJunction();
     void openNamesTheRealFolderWhenRefused();
     void childRefusesAJunctionAndCreatesNothingThrough();
@@ -63,6 +82,12 @@ private Q_SLOTS:
     void stagedFileReplaceNameReplacesTheName();
     void stagedFileDiscardedLeavesNothing();
     void copyFileIntoCopiesAndRefusesAnExistingName();
+    void stagedCheckRunsBeforeTheNameAppears();
+    void copyFileToVerifiedNeverNamesACopyThatDoesNotReadBack();
+    void copyFileToVerifiedReplacesTheNameOnlyWhenAsked();
+    void placeFileOnTheSameVolumeMovesTheFile();
+    void copyFileIntoKeepsAReadOnlySourcesAttribute();
+    void copyFileIntoLeavesNoStagingWhenAReadOnlyCopyIsRefused();
     void moveIntoRefusesASourceUnderAJunction();
     void moveIntoMovesTheName();
     void moveIntoLandsInTheHeldDirectory();
@@ -84,6 +109,22 @@ private Q_SLOTS:
     void entryKindReadsTheNameItself();
     void attributesAreReadOnEveryFileSystem();
     void heldReadOnlyFileOpensForReadersAndRefusesWriters();
+    void appendToFileCreatesThenAppends();
+    void appendToFileRefusesAJunctionAndWritesNothingThrough();
+    void appendToFileUnderAJunctionedFolderIsRefusedAtTheHold();
+    void replaceFileReplacesTheWholeContent();
+    void removeFileRemovesAJunctionNotItsTarget();
+    void removeFileOfAMissingNameSucceeds();
+    void removeFileRefusesAFolder();
+    void holdFolderRefusesAJunctionOutsideTheDataRoot();
+    void holdFolderCreatesEachMissingFolderStrictly();
+    void saveFileRefusesAJunctionedFolder();
+    void saveFileRefusesAJunctionAtTheName();
+    void saveFileReplacesAFileLinkAtTheNameNotItsTarget();
+    void saveFileWritesIntoADriveRoot();
+    void holdFolderRefusesAMissingDrive();
+    void saveFileNoReplaceKeepsAFileMadeMeanwhile();
+    void stageFilePublishesWhatWasStreamed();
 
 private:
     std::unique_ptr<QTemporaryDir> m_root;
@@ -95,6 +136,15 @@ void NoFollowFsTests::init() {
     QVERIFY(m_root->isValid());
     m_canary = m_root->filePath(QStringLiteral("canary"));
     QVERIFY(sak::test::createCanary(m_canary, kCanaryName, kCanaryBytes));
+}
+
+// Ventoy's partition is a drive root: the image is copied to "D:\x.iso", never "D:\\x.iso"
+// (testpc1's flash test refused its own staging file over that second separator).
+void NoFollowFsTests::aDriveRootNamesItsFilesWithOneSeparator() {
+    const QString root = QDir::toNativeSeparators(QDir::rootPath());
+    const auto held = sak::no_follow::HeldDirectory::open(root);
+    QVERIFY2(held, qPrintable(held ? QString() : held.error()));
+    QCOMPARE(held->filePath(QStringLiteral("x.iso")), root + QStringLiteral("x.iso"));
 }
 
 void NoFollowFsTests::openRefusesAJunction() {
@@ -208,6 +258,132 @@ void NoFollowFsTests::copyFileIntoCopiesAndRefusesAnExistingName() {
     const QStringList left =
         QDir(m_root->path()).entryList({QStringLiteral("*.sakpart")}, QDir::Files | QDir::Hidden);
     QVERIFY2(left.isEmpty(), qPrintable(left.join(',')));
+}
+
+static QStringList stagingLeftIn(const QString& dir) {
+    return QDir(dir).entryList({QStringLiteral("*.sakpart")}, QDir::Files | QDir::Hidden);
+}
+
+static QByteArray sha256Of(const QByteArray& bytes) {
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+}
+
+void NoFollowFsTests::stagedCheckRunsBeforeTheNameAppears() {
+    // The check sees the whole copy under its staging name while the real name is still free; a
+    // refusal leaves neither name behind.
+    const auto target = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(target);
+    const QString source = QDir(m_canary).filePath(kCanaryName);
+    const QString named = m_root->filePath(QStringLiteral("checked.txt"));
+    bool asked = false;
+    const auto refuse = [&](const QString& staging) -> std::expected<void, QString> {
+        asked = true;
+        // The copy is held open with DELETE access while it is checked, so it is measured, not
+        // opened (a QFile reader does not share delete).
+        if (QFileInfo::exists(named) || QFileInfo(staging).size() != kCanaryBytes.size()) {
+            return std::unexpected(QStringLiteral("the name appeared before the check"));
+        }
+        return std::unexpected(QStringLiteral("refused by the check"));
+    };
+    const auto refused = sak::no_follow::copyFileIntoChecked(
+        source, *target, QStringLiteral("checked.txt"), sak::no_follow::Publish::NoReplace, refuse);
+    QVERIFY(asked);
+    QVERIFY(!refused);
+    QCOMPARE(refused.error(), QStringLiteral("refused by the check"));
+    QVERIFY(!QFileInfo::exists(named));
+    QVERIFY2(stagingLeftIn(m_root->path()).isEmpty(),
+             qPrintable(stagingLeftIn(m_root->path()).join(',')));
+}
+
+void NoFollowFsTests::copyFileToVerifiedNeverNamesACopyThatDoesNotReadBack() {
+    const QString source = QDir(m_canary).filePath(kCanaryName);
+    const QString target = m_root->filePath(QStringLiteral("image.iso"));
+    const auto bad = sak::no_follow::copyFileToVerified(
+        source, target, sak::no_follow::Publish::NoReplace, sha256Of("something else"));
+    QVERIFY(!bad);
+    QVERIFY2(bad.error().contains(QStringLiteral("does not read back")), why(bad).constData());
+    QVERIFY(!QFileInfo::exists(target));
+    QVERIFY(stagingLeftIn(m_root->path()).isEmpty());
+    QVERIFY(!sak::no_follow::copyFileToVerified(
+        source, target, sak::no_follow::Publish::NoReplace, QByteArray()));  // no digest, no copy
+    QVERIFY(!QFileInfo::exists(target));
+
+    const auto good = sak::no_follow::copyFileToVerified(
+        source, target, sak::no_follow::Publish::NoReplace, sha256Of(kCanaryBytes));
+    QVERIFY2(good, why(good).constData());
+    QCOMPARE(readAll(target), kCanaryBytes);
+    QCOMPARE(readAll(source), kCanaryBytes);  // a copy: the source stays
+}
+
+void NoFollowFsTests::copyFileToVerifiedReplacesTheNameOnlyWhenAsked() {
+    const QString source = QDir(m_canary).filePath(kCanaryName);
+    const QString target = m_root->filePath(QStringLiteral("win.iso"));
+    QVERIFY(writeFile(target, "OLD-ISO"));
+    QVERIFY(!sak::no_follow::copyFileToVerified(
+        source, target, sak::no_follow::Publish::NoReplace, sha256Of(kCanaryBytes)));
+    QCOMPARE(readAll(target), QByteArray("OLD-ISO"));
+    QVERIFY(!sak::no_follow::copyFileToVerified(
+        source, target, sak::no_follow::Publish::ReplaceName, sha256Of("other")));
+    QCOMPARE(readAll(target), QByteArray("OLD-ISO"));  // a bad copy never displaces the old one
+    const auto replaced = sak::no_follow::copyFileToVerified(
+        source, target, sak::no_follow::Publish::ReplaceName, sha256Of(kCanaryBytes));
+    QVERIFY2(replaced, why(replaced).constData());
+    QCOMPARE(readAll(target), kCanaryBytes);
+    QVERIFY(stagingLeftIn(m_root->path()).isEmpty());
+}
+
+void NoFollowFsTests::placeFileOnTheSameVolumeMovesTheFile() {
+    QVERIFY(QDir(m_root->path()).mkdir(QStringLiteral("work")));
+    const QString source = m_root->filePath(QStringLiteral("work/built.iso"));
+    QVERIFY(writeFile(source, "FRESH-ISO"));
+    const QString target = m_root->filePath(QStringLiteral("built.iso"));
+    const auto placed =
+        sak::no_follow::placeFile(source, target, sak::no_follow::Publish::NoReplace);
+    QVERIFY2(placed, why(placed).constData());
+    QVERIFY(!QFileInfo::exists(source));  // moved, not copied
+    QCOMPARE(readAll(target), QByteArray("FRESH-ISO"));
+}
+
+// The copy of a read-only source is flushed (which needs it writable for a moment) and published
+// read-only, as QFile::copy left it.
+void NoFollowFsTests::copyFileIntoKeepsAReadOnlySourcesAttribute() {
+    const auto target = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(target);
+    const QString source = m_root->filePath(QStringLiteral("read_only_source.txt"));
+    QVERIFY(writeFile(source, kCanaryBytes));
+    QVERIFY(setReadOnly(source, true));
+    const QString copy = m_root->filePath(QStringLiteral("copy.txt"));
+
+    const auto copied = sak::no_follow::copyFileInto(
+        source, *target, QStringLiteral("copy.txt"), sak::no_follow::Publish::NoReplace);
+
+    QVERIFY2(copied, why(copied).constData());
+    QCOMPARE(readAll(copy), kCanaryBytes);
+    QVERIFY(isReadOnly(copy));
+    QVERIFY(setReadOnly(copy, false));
+    QVERIFY(setReadOnly(source, false));
+}
+
+// CopyFileExW carries the read-only attribute onto the staging copy; a refused publish must still
+// remove it (a read-only file cannot be deleted), so no ".sakpart" is left behind.
+void NoFollowFsTests::copyFileIntoLeavesNoStagingWhenAReadOnlyCopyIsRefused() {
+    const auto target = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(target);
+    const QString source = m_root->filePath(QStringLiteral("read_only_source.txt"));
+    QVERIFY(writeFile(source, kCanaryBytes));
+    QVERIFY(setReadOnly(source, true));
+    const QString existing = m_root->filePath(QStringLiteral("copy.txt"));
+    QVERIFY(writeFile(existing, QByteArrayLiteral("already here")));
+
+    QVERIFY(!sak::no_follow::copyFileInto(
+        source, *target, QStringLiteral("copy.txt"), sak::no_follow::Publish::NoReplace));
+
+    QCOMPARE(readAll(existing), QByteArrayLiteral("already here"));
+    const QStringList left = QDir(m_root->path())
+                                 .entryList({QStringLiteral("*.sakpart")},
+                                            QDir::Files | QDir::Hidden | QDir::System);
+    QVERIFY2(left.isEmpty(), qPrintable(left.join(',')));
+    QVERIFY(setReadOnly(source, false));
 }
 
 void NoFollowFsTests::moveIntoRefusesASourceUnderAJunction() {
@@ -573,17 +749,21 @@ void NoFollowFsTests::attributesAreReadOnEveryFileSystem() {
                                              FILE_ATTRIBUTE_DIRECTORY;
 
     // NTFS: the tag answer is used as it is, link or not.
-    auto ntfs = attributesFromAnswers({.tag_attributes = kReparseFolder, .reparse_tag = kJunction});
+    auto ntfs = attributesFromAnswers({.tag_attributes = kReparseFolder,
+                                       .reparse_tag = kJunction,
+                                       .basic_attributes = std::nullopt});
     QVERIFY(ntfs);
     QCOMPARE(ntfs->first, kReparseFolder);
     QCOMPARE(ntfs->second, kJunction);
     // FAT32 / exFAT: no tag answer, the basic attributes, tag 0.
-    auto fat = attributesFromAnswers({.basic_attributes = FILE_ATTRIBUTE_ARCHIVE});
+    auto fat = attributesFromAnswers(
+        {.tag_attributes = std::nullopt, .basic_attributes = FILE_ATTRIBUTE_ARCHIVE});
     QVERIFY(fat);
     QCOMPARE(fat->first, static_cast<unsigned long>(FILE_ATTRIBUTE_ARCHIVE));
     QCOMPARE(fat->second, 0UL);
     // A reparse point whose tag cannot be read is never taken for an ordinary entry.
-    QVERIFY(!attributesFromAnswers({.basic_attributes = kReparseFolder}));
+    QVERIFY(!attributesFromAnswers(
+        {.tag_attributes = std::nullopt, .basic_attributes = kReparseFolder}));
     // Neither answer: refuse.
     QVERIFY(!attributesFromAnswers({}));
 
@@ -593,6 +773,210 @@ void NoFollowFsTests::attributesAreReadOnEveryFileSystem() {
     const auto kind = sak::no_follow::entryKindOfHandle(root->handle());
     QVERIFY2(kind, kind ? "" : qPrintable(kind.error()));
     QCOMPARE(*kind, sak::no_follow::EntryKind::Directory);
+}
+
+void NoFollowFsTests::appendToFileCreatesThenAppends() {
+    const auto root = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(root);
+    const auto first = sak::no_follow::appendToFile(*root, QStringLiteral("log.jsonl"), "a\n");
+    QVERIFY2(first, why(first).constData());
+    const auto second = sak::no_follow::appendToFile(*root, QStringLiteral("log.jsonl"), "b\n");
+    QVERIFY2(second, why(second).constData());
+    QCOMPARE(readAll(m_root->filePath(QStringLiteral("log.jsonl"))), QByteArray("a\nb\n"));
+}
+
+void NoFollowFsTests::appendToFileRefusesAJunctionAndWritesNothingThrough() {
+    const auto root = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(root);
+    QVERIFY(sak::test::createJunction(m_root->filePath(QStringLiteral("planted.jsonl")), m_canary));
+    QVERIFY(!sak::no_follow::appendToFile(*root, QStringLiteral("planted.jsonl"), "x"));
+    QVERIFY(sak::test::canaryIntact(m_canary, kCanaryName, kCanaryBytes));
+    QCOMPARE(QDir(m_canary).entryList(QDir::Files).size(), 1);
+}
+
+// The folder a store appends into is itself a junction: holding it is refused, so no append can
+// start (the stores hold their folder first, as here).
+void NoFollowFsTests::appendToFileUnderAJunctionedFolderIsRefusedAtTheHold() {
+    const QString link = m_root->filePath(QStringLiteral("session"));
+    QVERIFY(sak::test::createJunction(link, m_canary));
+    QVERIFY(!sak::no_follow::HeldDirectory::open(link));
+    QVERIFY(sak::test::canaryIntact(m_canary, kCanaryName, kCanaryBytes));
+}
+
+void NoFollowFsTests::replaceFileReplacesTheWholeContent() {
+    const auto root = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(root);
+    const QString path = m_root->filePath(QStringLiteral("manifest.json"));
+    QVERIFY(writeFile(path, "a much longer original content"));
+    const auto replaced = sak::no_follow::replaceFile(*root, QStringLiteral("manifest.json"), "{}");
+    QVERIFY2(replaced, why(replaced).constData());
+    QCOMPARE(readAll(path), QByteArray("{}"));
+    // Nothing staged is left behind.
+    QCOMPARE(QDir(m_root->path()).entryList(QDir::Files | QDir::Hidden).size(), 1);
+}
+
+void NoFollowFsTests::removeFileRemovesAJunctionNotItsTarget() {
+    const auto root = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(root);
+    const QString link = m_root->filePath(QStringLiteral("key.dpapi.json"));
+    QVERIFY(sak::test::createJunction(link, m_canary));
+    const auto removed = sak::no_follow::removeFile(*root, QStringLiteral("key.dpapi.json"));
+    QVERIFY2(removed, why(removed).constData());
+    QVERIFY(sak::no_follow::entryKind(link) == sak::no_follow::EntryKind::Missing);
+    QVERIFY(sak::test::canaryIntact(m_canary, kCanaryName, kCanaryBytes));
+}
+
+void NoFollowFsTests::removeFileOfAMissingNameSucceeds() {
+    const auto root = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(root);
+    QVERIFY(sak::no_follow::removeFile(*root, QStringLiteral("absent.json")));
+}
+
+void NoFollowFsTests::removeFileRefusesAFolder() {
+    const auto root = sak::no_follow::HeldDirectory::open(m_root->path());
+    QVERIFY(root);
+    QVERIFY(!sak::no_follow::removeFile(*root, QStringLiteral("canary")));
+    QVERIFY(sak::test::canaryIntact(m_canary, kCanaryName, kCanaryBytes));
+}
+
+// F-L4-3: app_paths::holdFolder, stageFile and saveFile are what every QSaveFile at a path moved
+// to. Outside the data root (a folder the person picked) the folder is held strictly: a junction
+// on the way refuses, and nothing is created through it.
+void NoFollowFsTests::holdFolderRefusesAJunctionOutsideTheDataRoot() {
+    const QString link = m_root->filePath(QStringLiteral("picked"));
+    QVERIFY(sak::test::createJunction(link, m_canary));
+    QVERIFY(!sak::app_paths::holdFolder(link, false));
+    QVERIFY(!sak::app_paths::holdFolder(link + QStringLiteral("/made"), true));
+    QVERIFY(!QFileInfo::exists(QDir(m_canary).filePath(QStringLiteral("made"))));
+    QVERIFY(sak::test::canaryIntact(m_canary, kCanaryName, kCanaryBytes));
+}
+
+void NoFollowFsTests::holdFolderCreatesEachMissingFolderStrictly() {
+    const QString deep = m_root->filePath(QStringLiteral("a/b/c"));
+    const auto held = sak::app_paths::holdFolder(deep, true);
+    QVERIFY2(held, why(held).constData());
+    QVERIFY(QFileInfo(deep).isDir());
+    QVERIFY(!sak::app_paths::holdFolder(m_root->filePath(QStringLiteral("x/y")), false));
+    QVERIFY(!QFileInfo::exists(m_root->filePath(QStringLiteral("x"))));
+}
+
+void NoFollowFsTests::saveFileRefusesAJunctionedFolder() {
+    const QString link = m_root->filePath(QStringLiteral("picked"));
+    QVERIFY(sak::test::createJunction(link, m_canary));
+    const auto saved = sak::app_paths::saveFile(link + QStringLiteral("/report.html"), "<html/>");
+    QVERIFY(!saved);
+    QVERIFY(sak::test::canaryIntact(m_canary, kCanaryName, kCanaryBytes));
+    QCOMPARE(QDir(m_canary).entryList(QDir::Files | QDir::Hidden).size(), 1);
+}
+
+// A junction at the file's own name is a folder to Windows, and no rename replaces a folder: the
+// write is refused, the junction stays a junction, nothing reaches the canary and no staged file is
+// left behind.
+void NoFollowFsTests::saveFileRefusesAJunctionAtTheName() {
+    const QString name = m_root->filePath(QStringLiteral("report.html"));
+    QVERIFY(sak::test::createJunction(name, m_canary));
+    QVERIFY(!sak::app_paths::saveFile(name, "<html/>"));
+    QVERIFY(sak::no_follow::entryKind(name) == sak::no_follow::EntryKind::Link);
+    QVERIFY(sak::test::canaryIntact(m_canary, kCanaryName, kCanaryBytes));
+    QCOMPARE(QDir(m_canary).entryList(QDir::Files | QDir::Hidden).size(), 1);
+    QVERIFY(QDir(m_root->path()).entryList(QDir::Files | QDir::Hidden).isEmpty());
+}
+
+// A file symbolic link at the file's own name, pointing at the canary file. QSaveFile resolved the
+// link and wrote its target; the staged file is renamed over the link's NAME, so the name becomes
+// an ordinary file holding the new bytes and the canary is untouched. Making the link needs
+// Developer Mode or an elevated run (the elevated CI step "File links at an output name").
+void NoFollowFsTests::saveFileReplacesAFileLinkAtTheNameNotItsTarget() {
+    const QString name = m_root->filePath(QStringLiteral("report.html"));
+    if (!sak::test::createFileSymlink(name, QDir(m_canary).filePath(kCanaryName))) {
+        QSKIP("creating a file symbolic link needs Developer Mode or an elevated run");
+    }
+    const auto saved = sak::app_paths::saveFile(name, "<html/>");
+    QVERIFY2(saved, why(saved).constData());
+    QVERIFY(sak::no_follow::entryKind(name) == sak::no_follow::EntryKind::File);
+    QCOMPARE(readAll(name), QByteArray("<html/>"));
+    QVERIFY(sak::test::canaryIntact(m_canary, kCanaryName, kCanaryBytes));
+    QVERIFY(QDir(m_root->path())
+                .entryList({QStringLiteral("*.sakpart")}, QDir::Files | QDir::Hidden | QDir::System)
+                .isEmpty());
+}
+
+// A folder on a drive that is not there (a stick that was pulled) is refused, not climbed for
+// ever: the climb used to call itself with the missing drive's root until the stack ran out.
+void NoFollowFsTests::holdFolderRefusesAMissingDrive() {
+    const DWORD drives = GetLogicalDrives();
+    QString missing;
+    for (char16_t letter = u'Z'; letter >= u'D'; --letter) {
+        if ((drives & (1UL << (letter - u'A'))) == 0) {
+            missing = QString(QChar(letter)) + QStringLiteral(":/sak/out");
+            break;
+        }
+    }
+    if (missing.isEmpty()) {
+        QFAIL("every drive letter from D to Z is in use");
+    }
+    const auto held = sak::app_paths::holdFolder(missing, true);
+    QVERIFY(!held);
+    QVERIFY2(held.error().contains(QStringLiteral("does not exist")), qPrintable(held.error()));
+}
+
+void NoFollowFsTests::saveFileNoReplaceKeepsAFileMadeMeanwhile() {
+    const QString name = m_root->filePath(QStringLiteral("message.eml"));
+    QVERIFY(writeFile(name, "already there"));
+    QVERIFY(!sak::app_paths::saveFile(name, "new", sak::no_follow::Publish::NoReplace));
+    QCOMPARE(readAll(name), QByteArray("already there"));
+    QCOMPARE(QDir(m_root->path()).entryList(QDir::Files | QDir::Hidden).size(), 1);
+    const auto replaced = sak::app_paths::saveFile(name, "new");
+    QVERIFY2(replaced, why(replaced).constData());
+    QCOMPARE(readAll(name), QByteArray("new"));
+}
+
+void NoFollowFsTests::stageFilePublishesWhatWasStreamed() {
+    const QString name = m_root->filePath(QStringLiteral("export.csv"));
+    auto staged = sak::app_paths::stageFile(name);
+    QVERIFY2(staged, why(staged).constData());
+    QVERIFY(!QFileInfo::exists(name));
+    QTextStream stream(&staged->device());
+    stream << "a,b\n1,2\n";
+    stream.flush();
+    QCOMPARE(stream.status(), QTextStream::Ok);
+    const auto published = staged->publish(sak::no_follow::Publish::ReplaceName);
+    QVERIFY2(published, why(published).constData());
+    QCOMPARE(readAll(name), QByteArray("a,b\n1,2\n"));
+}
+
+// A file saved into a drive root goes through app_paths::saveFile like any other: a report or an
+// image saved to "D:\" (a Ventoy partition, a stick) used to be refused, because its staging file
+// was named with two separators (lane L11's flash test, 2026-11-17). The drive is a SUBST of this
+// test's own folder, made with DefineDosDeviceW (no privilege), so no real drive root is touched.
+void NoFollowFsTests::saveFileWritesIntoADriveRoot() {
+    const DWORD drives = GetLogicalDrives();
+    QString letter;
+    for (char16_t candidate = u'Z'; candidate >= u'D'; --candidate) {
+        if ((drives & (1UL << (candidate - u'A'))) == 0) {
+            letter = QString(QChar(candidate)) + QLatin1Char(':');
+            break;
+        }
+    }
+    if (letter.isEmpty()) {
+        QFAIL("every drive letter from D to Z is in use");
+    }
+    const QString target = QDir::toNativeSeparators(m_root->path());
+    QVERIFY(DefineDosDeviceW(0,
+                             reinterpret_cast<LPCWSTR>(letter.utf16()),
+                             reinterpret_cast<LPCWSTR>(target.utf16())) != 0);
+    const auto unmap = qScopeGuard([&letter, &target] {
+        (void)DefineDosDeviceW(DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE,
+                               reinterpret_cast<LPCWSTR>(letter.utf16()),
+                               reinterpret_cast<LPCWSTR>(target.utf16()));
+    });
+    const auto saved = sak::app_paths::saveFile(letter + QStringLiteral("/report.html"), "<html/>");
+    QVERIFY2(saved, why(saved).constData());
+    QCOMPARE(readAll(m_root->filePath(QStringLiteral("report.html"))), QByteArray("<html/>"));
+    // Nothing staged is left in the root either.
+    QCOMPARE(
+        QDir(m_root->path()).entryList({QStringLiteral("*.sakpart")}, QDir::Files | QDir::Hidden),
+        QStringList());
 }
 
 QTEST_GUILESS_MAIN(NoFollowFsTests)

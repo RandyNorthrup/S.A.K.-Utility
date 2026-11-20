@@ -1,0 +1,918 @@
+{
+ "provider": "deepseek",
+ "step": "tool-call-stream",
+ "capturedAt": "2026-10-04",
+ "billed": true,
+ "request": {
+  "method": "POST",
+  "url": "https://api.deepseek.com/chat/completions",
+  "headers": {
+   "authorization": "<redacted>",
+   "content-type": "application/json"
+  },
+  "body": {
+   "model": "deepseek-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a capture assistant for an API wire-format test. When the user asks for the time, call the get_time tool, then answer in one short sentence.\n\nHouse rule 1: when a request mentions item 1, answer briefly, name the source of each fact, and never invent a value for field 1 or option 7.\nHouse rule 2: when a request mentions item 2, answer briefly, name the source of each fact, and never invent a value for field 2 or option 14.\nHouse rule 3: when a request mentions item 3, answer briefly, name the source of each fact, and never invent a value for field 3 or option 21.\nHouse rule 4: when a request mentions item 4, answer briefly, name the source of each fact, and never invent a value for field 4 or option 5.\nHouse rule 5: when a request mentions item 5, answer briefly, name the source of each fact, and never invent a value for field 5 or option 12.\nHouse rule 6: when a request mentions item 6, answer briefly, name the source of each fact, and never invent a value for field 6 or option 19.\nHouse rule 7: when a request mentions item 7, answer briefly, name the source of each fact, and never invent a value for field 7 or option 3.\nHouse rule 8: when a request mentions item 8, answer briefly, name the source of each fact, and never invent a value for field 8 or option 10.\nHouse rule 9: when a request mentions item 9, answer briefly, name the source of each fact, and never invent a value for field 9 or option 17.\nHouse rule 10: when a request mentions item 10, answer briefly, name the source of each fact, and never invent a value for field 10 or option 1.\nHouse rule 11: when a request mentions item 11, answer briefly, name the source of each fact, and never invent a value for field 11 or option 8.\nHouse rule 12: when a request mentions item 12, answer briefly, name the source of each fact, and never invent a value for field 12 or option 15.\nHouse rule 13: when a request mentions item 13, answer briefly, name the source of each fact, and never invent a value for field 13 or option 22.\nHouse rule 14: when a request mentions item 14, answer briefly, name the source of each fact, and never invent a value for field 14 or option 6.\nHouse rule 15: when a request mentions item 15, answer briefly, name the source of each fact, and never invent a value for field 15 or option 13.\nHouse rule 16: when a request mentions item 16, answer briefly, name the source of each fact, and never invent a value for field 16 or option 20.\nHouse rule 17: when a request mentions item 17, answer briefly, name the source of each fact, and never invent a value for field 0 or option 4.\nHouse rule 18: when a request mentions item 18, answer briefly, name the source of each fact, and never invent a value for field 1 or option 11.\nHouse rule 19: when a request mentions item 19, answer briefly, name the source of each fact, and never invent a value for field 2 or option 18.\nHouse rule 20: when a request mentions item 20, answer briefly, name the source of each fact, and never invent a value for field 3 or option 2.\nHouse rule 21: when a request mentions item 21, answer briefly, name the source of each fact, and never invent a value for field 4 or option 9.\nHouse rule 22: when a request mentions item 22, answer briefly, name the source of each fact, and never invent a value for field 5 or option 16.\nHouse rule 23: when a request mentions item 23, answer briefly, name the source of each fact, and never invent a value for field 6 or option 0.\nHouse rule 24: when a request mentions item 24, answer briefly, name the source of each fact, and never invent a value for field 7 or option 7.\nHouse rule 25: when a request mentions item 25, answer briefly, name the source of each fact, and never invent a value for field 8 or option 14.\nHouse rule 26: when a request mentions item 26, answer briefly, name the source of each fact, and never invent a value for field 9 or option 21.\nHouse rule 27: when a request mentions item 27, answer briefly, name the source of each fact, and never invent a value for field 10 or option 5.\nHouse rule 28: when a request mentions item 28, answer briefly, name the source of each fact, and never invent a value for field 11 or option 12.\nHouse rule 29: when a request mentions item 29, answer briefly, name the source of each fact, and never invent a value for field 12 or option 19.\nHouse rule 30: when a request mentions item 30, answer briefly, name the source of each fact, and never invent a value for field 13 or option 3.\nHouse rule 31: when a request mentions item 31, answer briefly, name the source of each fact, and never invent a value for field 14 or option 10.\nHouse rule 32: when a request mentions item 32, answer briefly, name the source of each fact, and never invent a value for field 15 or option 17.\nHouse rule 33: when a request mentions item 33, answer briefly, name the source of each fact, and never invent a value for field 16 or option 1.\nHouse rule 34: when a request mentions item 34, answer briefly, name the source of each fact, and never invent a value for field 0 or option 8.\nHouse rule 35: when a request mentions item 35, answer briefly, name the source of each fact, and never invent a value for field 1 or option 15.\nHouse rule 36: when a request mentions item 36, answer briefly, name the source of each fact, and never invent a value for field 2 or option 22."
+    },
+    {
+     "role": "user",
+     "content": "What time is it in UTC right now? Call get_time, then answer in one short sentence."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_time",
+      "description": "Returns the current time in the given IANA time zone.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "timezone": {
+         "type": "string",
+         "description": "An IANA time zone such as UTC."
+        }
+       },
+       "required": [
+        "timezone"
+       ]
+      }
+     }
+    }
+   ],
+   "tool_choice": "auto",
+   "stream": true,
+   "stream_options": {
+    "include_usage": true
+   },
+   "max_tokens": 1024,
+   "reasoning_effort": "low"
+  }
+ },
+ "response": {
+  "status": 200,
+  "headers": {
+   "access-control-allow-credentials": "true",
+   "cache-control": "no-cache",
+   "connection": "keep-alive",
+   "content-type": "text/event-stream; charset=utf-8",
+   "date": "Sun, 04 Oct 2026 22:39:06 GMT",
+   "server": "elb",
+   "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+   "transfer-encoding": "chunked",
+   "vary": "origin, access-control-request-method, access-control-request-headers",
+   "via": "1.1 9c9006ad97c90bc44f681bfa89d2c84e.cloudfront.net (CloudFront)",
+   "x-amz-cf-id": "G1epaY1hq18XiLk8IIahBulW6ueMuC6nlsY7mXewAgJGTzdVIQMKrQ==",
+   "x-amz-cf-pop": "LAX54-P9",
+   "x-cache": "Miss from cloudfront",
+   "x-content-type-options": "nosniff",
+   "x-ds-trace-id": "41d57548887a12d26a36e3918f2eb155"
+  },
+  "events": [
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "role": "assistant",
+        "content": null,
+        "reasoning_content": ""
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": "The"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " user"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " asks"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " for"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " the"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " time"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": "."
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " No"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " item"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " mentioned"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": ","
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " so"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " no"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " house"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " rule"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " applies"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": "."
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " Call"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " get"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": "_time"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " with"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": " UTC"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": null,
+        "reasoning_content": "."
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "id": "call_00_eqtUO826icaqyAcFVKqu6449",
+          "type": "function",
+          "function": {
+           "name": "get_time",
+           "arguments": ""
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "{"
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "\""
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "time"
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "zone"
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "\""
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": ": "
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "\""
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "UTC"
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "\""
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": "}"
+          }
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "usage": null
+    }
+   },
+   {
+    "data": {
+     "id": "ddd817cc-a99d-42ec-a269-9439747fec9d",
+     "object": "chat.completion.chunk",
+     "created": 1791153546,
+     "model": "deepseek-flash",
+     "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": "",
+        "reasoning_content": null
+       },
+       "logprobs": null,
+       "finish_reason": "tool_calls"
+      }
+     ],
+     "usage": {
+      "prompt_tokens": 1694,
+      "completion_tokens": 62,
+      "total_tokens": 1756,
+      "prompt_tokens_details": {
+       "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 23
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 1694
+     }
+    }
+   },
+   {
+    "data": "[DONE]"
+   }
+  ]
+ }
+}

@@ -1,0 +1,60 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "anthropic",
+ "request": {
+  "body": {
+   "max_tokens": 256,
+   "messages": [
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "text": "Reply with the single word SAKLIVE.",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-5-5",
+   "stream": true,
+   "system": [
+    {
+     "cache_control": {
+      "type": "ephemeral"
+     },
+     "text": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+     "type": "text"
+    }
+   ],
+   "thinking": {
+    "type": "disabled"
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Content-Type": "application/json",
+   "anthropic-version": "2023-06-01",
+   "x-api-key": "<redacted>"
+  },
+  "method": "POST",
+  "url": "https://api.anthropic.com/v1/messages"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "message": "To turn thinking off on this model, send \"thinking\": {\"type\": \"between_tools\"} instead of {\"type\": \"disabled\"}. The model does not think before responding. The short updates it writes between tool calls come back as thinking blocks.",
+    "type": "invalid_request_error"
+   },
+   "request_id": "req_011ChCYnjCUbhZzqftHcArMW",
+   "type": "error"
+  },
+  "status": 400
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-06-thinking-off-probe",
+ "run": "20261119-154734"
+}

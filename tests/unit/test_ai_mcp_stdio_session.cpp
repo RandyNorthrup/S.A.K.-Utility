@@ -3,6 +3,7 @@
 
 #include "sak/ai/ai_mcp_jsonrpc.h"
 #include "sak/ai/ai_mcp_stdio_session.h"
+#include "sak/app_paths.h"
 #include "sak/contained_process_quarantine.h"
 #include "sak/windows_process_job.h"
 
@@ -35,6 +36,7 @@
 #include <atomic>
 #include <chrono>
 #include <concepts>
+#include <cstdint>
 #include <future>
 #include <limits>
 #include <memory>
@@ -126,6 +128,107 @@ struct CustodyFault {
     std::atomic_int controllers_destroyed{0};
     std::atomic<HANDLE> job{nullptr};
 };
+
+// The process-limit window the watch tests run under. A burst lands within the long window; the
+// spread case waits two short windows between rounds of exactly the limit, so every round's
+// births have aged out before the next.
+constexpr int kTestSpawnLimit = 3;
+constexpr std::chrono::milliseconds kLongSpawnWindow{60'000};
+constexpr std::chrono::milliseconds kShortSpawnWindow{250};
+constexpr std::chrono::milliseconds kSpreadPause{500};  // Two short windows, on the fake clock.
+constexpr int kSpreadRounds = 2;
+constexpr int kConfiguredActiveProcesses = 24;
+constexpr auto kFixtureServerName = "fixture-server";
+
+enum class LimitFault {
+    None,
+    ActiveLimit,
+    PortCreate,
+    PortAssociation
+};
+
+// Shared with the Job's watch thread and the session worker: atomics only, except the fault,
+// which is fixed before the session opens.
+struct ProcessWatchProbe {
+    LimitFault fault{LimitFault::None};
+    std::atomic<HANDLE> port{nullptr};
+    std::atomic<ULONG_PTR> key{0};
+    std::atomic<DWORD> limit_flags{0};
+    std::atomic<DWORD> active_process_limit{0};
+    // The watch's clock: births are stamped with this, never with wall time, so a waiter the
+    // scheduler starves cannot merge two rounds.
+    std::atomic<std::int64_t> clock_ns{0};
+    std::atomic_int markers{0};  // Marker packets the watch has dequeued
+};
+
+// A completion key the Job ignores: once the watch has dequeued it, everything posted to the port
+// before it -- the server's own messages included -- has been handled.
+constexpr ULONG_PTR kProbeMarkerKey = 77;
+constexpr int kDrainWaitMs = 5000;
+constexpr int kDrainPollMs = 10;
+
+void advanceWatchClock(ProcessWatchProbe& probe, std::chrono::milliseconds by) {
+    probe.clock_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(by).count());
+}
+
+bool drainWatch(ProcessWatchProbe& probe) {
+    const HANDLE port = probe.port.load();
+    const int seen = probe.markers.load();
+    if (port == nullptr ||
+        ::PostQueuedCompletionStatus(port, 0, kProbeMarkerKey, nullptr) == FALSE) {
+        return false;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    while (probe.markers.load() <= seen && clock.elapsed() < kDrainWaitMs) {
+        QThread::msleep(kDrainPollMs);
+    }
+    return probe.markers.load() > seen;
+}
+
+BOOL refuseLimitCall() {
+    ::SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+BOOL observeProbeLimit(ProcessWatchProbe& probe, const void* info) {
+    const auto* limits = static_cast<const JOBOBJECT_EXTENDED_LIMIT_INFORMATION*>(info);
+    const DWORD flags = limits->BasicLimitInformation.LimitFlags;
+    if ((flags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS) == 0) {
+        return TRUE;  // The Job's own kill-on-close limit at creation.
+    }
+    if (probe.fault == LimitFault::ActiveLimit) {
+        return refuseLimitCall();
+    }
+    probe.limit_flags.store(flags);
+    probe.active_process_limit.store(limits->BasicLimitInformation.ActiveProcessLimit);
+    return TRUE;
+}
+
+BOOL observeProbeAssociation(ProcessWatchProbe& probe, const void* info) {
+    if (probe.fault == LimitFault::PortAssociation) {
+        return refuseLimitCall();
+    }
+    const auto* association = static_cast<const JOBOBJECT_ASSOCIATE_COMPLETION_PORT*>(info);
+    probe.key.store(reinterpret_cast<ULONG_PTR>(association->CompletionKey));
+    return TRUE;
+}
+
+// Posts @p count Job messages to the session's port under the Job's own completion key, as
+// Windows does -- but without a process id, which is how the probe counts them apart from the
+// messages Windows posts for the server itself.
+bool postJobMessages(const ProcessWatchProbe& probe, DWORD message, int count) {
+    const HANDLE port = probe.port.load();
+    if (port == nullptr) {
+        return false;
+    }
+    for (int posted = 0; posted < count; ++posted) {
+        if (::PostQueuedCompletionStatus(port, message, probe.key.load(), nullptr) == FALSE) {
+            return false;
+        }
+    }
+    return true;
+}
 
 struct alignas(8) FloodCounters {
     volatile LONG64 completed_bytes;
@@ -349,6 +452,17 @@ QJsonObject fakeToolCallResult(const QString& mode, const QJsonObject& request) 
                                 .toObject()
                                 .value(QStringLiteral("name"))
                                 .toString() == QLatin1String("process-id");
+    const bool working_directory = request.value(QStringLiteral("params"))
+                                       .toObject()
+                                       .value(QStringLiteral("name"))
+                                       .toString() == QLatin1String("working-directory");
+    if (working_directory) {
+        // Where this server was started (W-D9): the parent compares it with its own setting.
+        const QJsonObject block{{QStringLiteral("type"), QStringLiteral("text")},
+                                {QStringLiteral("text"), QDir::currentPath()}};
+        return QJsonObject{{QStringLiteral("content"), QJsonArray{block}},
+                           {QStringLiteral("isError"), false}};
+    }
     if (process_id) {
         // Same shape as the pool fixture: the parent observes this child by its own report.
         const QJsonObject block{{QStringLiteral("type"), QStringLiteral("text")},
@@ -561,7 +675,17 @@ sak::ai::AiMcpSessionConfig fakeSessionConfig(const QString& mode) {
     environment.remove(QString::fromLatin1(kFakeStartupMarkerEnv));
     return {.command = QCoreApplication::applicationFilePath(),
             .environment = environment,
-            .request_timeout_ms = kFakeRequestTimeoutMs};
+            .request_timeout_ms = kFakeRequestTimeoutMs,
+            .trusted_root = QString()};
+}
+
+sak::ai::AiMcpSessionConfig watchedSessionConfig(std::chrono::milliseconds spawn_window) {
+    auto config = fakeSessionConfig(QStringLiteral("paginate"));
+    config.server_name = QString::fromLatin1(kFixtureServerName);
+    config.process_limits = {.active_processes = sak::ai::kAiMcpExternalActiveProcessLimit,
+                             .spawn_limit = kTestSpawnLimit,
+                             .spawn_window = spawn_window};
+    return config;
 }
 
 std::expected<void, QString> openFakeSession(sak::ai::AiMcpStdioSession* session,
@@ -703,6 +827,8 @@ void verifyTwoDiscoveredPages(sak::ai::AiMcpStdioSession& session) {
 
 }  // namespace
 
+Q_DECLARE_METATYPE(LimitFault)
+
 class AiMcpStdioSessionTests : public QObject {
     Q_OBJECT
 
@@ -727,6 +853,10 @@ private:
         QSemaphore& release_query);
     static std::expected<std::unique_ptr<sak::WindowsProcessJob>, QString> jobWithCustodyFault(
         const std::shared_ptr<CustodyFault>& fault);
+    static std::expected<std::unique_ptr<sak::WindowsProcessJob>, QString> jobWithProcessWatch(
+        const std::shared_ptr<ProcessWatchProbe>& probe);
+    static void watchJobsWith(sak::ai::AiMcpStdioSession& session,
+                              const std::shared_ptr<ProcessWatchProbe>& probe);
     static void verifyUnprovenClose(sak::ai::AiMcpStdioSession& session,
                                     CustodyFault& fault,
                                     bool hung_child);
@@ -760,6 +890,7 @@ private Q_SLOTS:
     void responseFailures_data();
     void responseFailures();
     void callToolReturnsExpectedContent();
+    void serverStartsInTheChildWorkingDirectoryNotOurs();
     void requestIdBoundary_data();
     void requestIdBoundary();
     void fakeTranscriptRespectsBound();
@@ -782,6 +913,15 @@ private Q_SLOTS:
     void cancelledCallTerminatesServerPromptly();
     void uncancelledCallStillCompletes();
     void builtInMcpPersistentSession();
+    void builtInBrowserHostPublishesItsBridgeBesideTheProgram();
+    void serverJobIsCappedAtTheConfiguredActiveProcesses_data();
+    void serverJobIsCappedAtTheConfiguredActiveProcesses();
+    void processLimitFailureRefusesToStartTheServer_data();
+    void processLimitFailureRefusesToStartTheServer();
+    void newProcessBurstOverTheWindowStopsTheServer();
+    void newProcessesSpreadBeyondTheWindowDoNotStopTheServer();
+    void activeProcessLimitMessageStopsTheServer();
+    void ownWin32ServerRunsUnderAnActiveProcessCapOfOne();
 };
 
 std::expected<PipeSnapshot, QString> AiMcpStdioSessionTests::observePipe(
@@ -921,10 +1061,65 @@ AiMcpStdioSessionTests::jobWithCustodyFault(const std::shared_ptr<CustodyFault>&
     };
     const auto close = api.close_handle;
     api.close_handle = [fault, close](HANDLE handle) -> BOOL {
-        fault->job_handle_closes.fetch_add(1);
+        // The Job's completion port closes through the same call; count the Job handle only.
+        if (handle == fault->job.load()) {
+            fault->job_handle_closes.fetch_add(1);
+        }
         return close(handle);
     };
     return sak::WindowsProcessJob::createWithApi(std::move(api));
+}
+
+std::expected<std::unique_ptr<sak::WindowsProcessJob>, QString>
+AiMcpStdioSessionTests::jobWithProcessWatch(const std::shared_ptr<ProcessWatchProbe>& probe) {
+    auto api = sak::WindowsProcessJob::nativeApi();
+    const auto set_information = api.set_information;
+    api.set_information =
+        [probe, set_information](HANDLE job, JOBOBJECTINFOCLASS kind, LPVOID info, DWORD size) {
+            const BOOL observed = kind == JobObjectAssociateCompletionPortInformation
+                                      ? observeProbeAssociation(*probe, info)
+                                      : observeProbeLimit(*probe, info);
+            return observed == FALSE ? FALSE : set_information(job, kind, info, size);
+        };
+    const auto create_port = api.create_port;
+    api.create_port =
+        [probe, create_port](HANDLE file, HANDLE existing, ULONG_PTR key, DWORD threads) -> HANDLE {
+        if (probe->fault == LimitFault::PortCreate) {
+            ::SetLastError(ERROR_ACCESS_DENIED);
+            return nullptr;
+        }
+        const HANDLE port = create_port(file, existing, key, threads);
+        probe->port.store(port);
+        return port;
+    };
+    const auto get_queued = api.get_queued;
+    api.get_queued = [probe, get_queued](HANDLE port,
+                                         LPDWORD message,
+                                         PULONG_PTR key,
+                                         LPOVERLAPPED* overlapped,
+                                         DWORD wait_ms) -> BOOL {
+        const BOOL dequeued = get_queued(port, message, key, overlapped, wait_ms);
+        if (dequeued != FALSE && *key == kProbeMarkerKey) {
+            probe->markers.fetch_add(1);
+        }
+        return dequeued;
+    };
+    auto created = sak::WindowsProcessJob::createWithApi(std::move(api));
+    if (created) {
+        // Set before limitProcesses() starts the watch thread, the clock's only reader.
+        (*created)->m_clock = [probe] {
+            return std::chrono::steady_clock::time_point(
+                std::chrono::nanoseconds(probe->clock_ns.load()));
+        };
+    }
+    return created;
+}
+
+void AiMcpStdioSessionTests::watchJobsWith(sak::ai::AiMcpStdioSession& session,
+                                           const std::shared_ptr<ProcessWatchProbe>& probe) {
+    session.m_job_factory = [probe]() {
+        return jobWithProcessWatch(probe);
+    };
 }
 
 void AiMcpStdioSessionTests::init() {
@@ -1379,6 +1574,30 @@ void AiMcpStdioSessionTests::callToolReturnsExpectedContent() {
         QCOMPARE(content.at(0).toObject().value(QStringLiteral("text")).toString(),
                  QStringLiteral("call-ok"));
     }
+}
+
+// W-D9: an MCP server starts in app_paths::childWorkingDirectory(), never this process's own of
+// the moment (data\webwd while the web host makes a page's QtWebEngine objects, W-D7).
+void AiMcpStdioSessionTests::serverStartsInTheChildWorkingDirectoryNotOurs() {
+    QTemporaryDir foreign;
+    QVERIFY(foreign.isValid());
+    const QString previous = QDir::currentPath();
+    const auto restore = qScopeGuard([&previous] { QDir::setCurrent(previous); });
+    QVERIFY(QDir::setCurrent(foreign.path()));
+    const auto comparable = [](const QString& path) {
+        return QDir::cleanPath(QDir::fromNativeSeparators(path.trimmed())).toLower();
+    };
+    const QString expected = comparable(sak::app_paths::childWorkingDirectory());
+    QVERIFY2(expected != comparable(foreign.path()), qPrintable(expected));
+    sak::ai::AiMcpStdioSession session;
+    const auto opened = openFakeSession(&session, QStringLiteral("paginate"));
+    QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
+    const auto called = session.callTool(QStringLiteral("working-directory"), {});
+    QVERIFY2(called.has_value(), qPrintable(failureDiagnostic(called)));
+    const auto content = called->value(QStringLiteral("content")).toArray();
+    QCOMPARE(content.size(), 1);
+    QCOMPARE(comparable(content.at(0).toObject().value(QStringLiteral("text")).toString()),
+             expected);
 }
 
 void AiMcpStdioSessionTests::requestIdBoundary_data() {
@@ -2128,7 +2347,7 @@ void AiMcpStdioSessionTests::isOpenClearsAfterServerExit() {
 // teardown -- for the whole request timeout. Cancelling it must kill the server's process family
 // through its Job and return at once, leaving the session closed rather than mid-request.
 void AiMcpStdioSessionTests::cancelledCallTerminatesServerPromptly() {
-    constexpr int kCancelAfterMs = 300;
+    static constexpr int kCancelAfterMs = 300;
     sak::ai::AiMcpStdioSession session;
     const auto opened = openFakeSession(&session, QStringLiteral("paginate"));
     QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
@@ -2198,11 +2417,10 @@ void AiMcpStdioSessionTests::builtInMcpPersistentSession() {
     sak::ai::AiMcpStdioSession session;
     const auto opened = session.open({.command = command,
                                       .environment = environment,
-                                      .request_timeout_ms = native_mcp::kRequestTimeoutMs});
+                                      .request_timeout_ms = native_mcp::kRequestTimeoutMs,
+                                      .trusted_root = QString()});
     QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
     QVERIFY(session.isOpen());
-    const QString rendezvous_path = native_mcp::rendezvousPath(local_app_data.path());
-    QVERIFY2(QFileInfo(rendezvous_path).isFile(), qPrintable(rendezvous_path));
 
     // Catalog inspection is safe: no desktop, clipboard, browser or registry tool is executed.
     const auto tools = session.listTools();
@@ -2217,6 +2435,10 @@ void AiMcpStdioSessionTests::builtInMcpPersistentSession() {
     QVERIFY2(first_pid.has_value(), qPrintable(failureDiagnostic(first_pid)));
     auto primary_generation = native_mcp::ProcessGeneration::observe(*first_pid);
     QVERIFY2(primary_generation.has_value(), qPrintable(failureDiagnostic(primary_generation)));
+    // Not the browser host: no bridge is published, and nothing is written in the LOCALAPPDATA it
+    // was given (the bridge record lived there before protocol 2).
+    const QString left = native_mcp::bridgeOrProfileFileOf(*first_pid, local_app_data.path());
+    QVERIFY2(left.isEmpty(), qPrintable(left));
     const auto initially_alive = primary_generation->isAlive();
     QVERIFY2(initially_alive.has_value(), qPrintable(failureDiagnostic(initially_alive)));
     QVERIFY(*initially_alive);
@@ -2235,6 +2457,223 @@ void AiMcpStdioSessionTests::builtInMcpPersistentSession() {
     const auto primary_exit = primary_generation->waitForExit();
     QVERIFY2(primary_exit.has_value(), qPrintable(failureDiagnostic(primary_exit)));
     QCOMPARE(qEnvironmentVariable(native_mcp::kLocalAppDataEnvironment), parent_local_app_data);
+}
+
+// The browser host (the one server process the gateway gives every browser tool) publishes its
+// bridge rendezvous record beside the program, named for its process, and nothing in the
+// LOCALAPPDATA it was given. This also proves bridgeRecordPath, which the other built-in server
+// tests use to show that a server that is not the browser host publishes none.
+void AiMcpStdioSessionTests::builtInBrowserHostPublishesItsBridgeBesideTheProgram() {
+    SAK_SKIP_UNLESS_REAL_HARDWARE_ALLOWED();
+    QTemporaryDir local_app_data;
+    QVERIFY(local_app_data.isValid());
+    const QString command = native_mcp::builtInCommand();
+    const QProcessEnvironment environment =
+        native_mcp::environment(local_app_data.path(), native_mcp::SecurityProfile::ReadOnly, true);
+    const auto preflight = native_mcp::validateBeforeLaunch(command,
+                                                            environment,
+                                                            local_app_data.path(),
+                                                            native_mcp::SecurityProfile::ReadOnly,
+                                                            QStringLiteral("health_check"));
+    QVERIFY2(preflight.has_value(), qPrintable(failureDiagnostic(preflight)));
+
+    sak::ai::AiMcpStdioSession session;
+    const auto opened = session.open({.command = command,
+                                      .environment = environment,
+                                      .request_timeout_ms = native_mcp::kRequestTimeoutMs,
+                                      .trusted_root = QString()});
+    QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
+    const auto result = session.callTool(QStringLiteral("health_check"), QJsonObject{});
+    QVERIFY2(result.has_value(), qPrintable(failureDiagnostic(result)));
+    const auto pid = native_mcp::healthPid(*result);
+    QVERIFY2(pid.has_value(), qPrintable(failureDiagnostic(pid)));
+    auto generation = native_mcp::ProcessGeneration::observe(*pid);
+    QVERIFY2(generation.has_value(), qPrintable(failureDiagnostic(generation)));
+    const QString bridge_record = native_mcp::bridgeRecordPath(*pid);
+    // Closing the session ends the server through its Job, so its record stays until the next
+    // browser host sweeps it: the test removes its own.
+    const auto remove_record = qScopeGuard([&bridge_record]() { QFile::remove(bridge_record); });
+    QVERIFY2(QFileInfo(bridge_record).isFile(), qPrintable(bridge_record));
+    const QString legacy_folder = native_mcp::legacyAppDataFolder(local_app_data.path());
+    QVERIFY2(!QFileInfo::exists(legacy_folder), qPrintable(legacy_folder));
+
+    QVERIFY(session.close().has_value());
+    const auto exited = generation->waitForExit();
+    QVERIFY2(exited.has_value(), qPrintable(failureDiagnostic(exited)));
+}
+
+void AiMcpStdioSessionTests::serverJobIsCappedAtTheConfiguredActiveProcesses_data() {
+    QTest::addColumn<int>("cap");
+    QTest::newRow("external-default") << sak::ai::kAiMcpExternalActiveProcessLimit;
+    QTest::newRow("configured") << kConfiguredActiveProcesses;
+}
+
+void AiMcpStdioSessionTests::serverJobIsCappedAtTheConfiguredActiveProcesses() {
+    QFETCH(int, cap);
+    constexpr DWORD kCappedFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+                                   JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
+                                   JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    auto probe = std::make_shared<ProcessWatchProbe>();
+    sak::ai::AiMcpStdioSession session;
+    watchJobsWith(session, probe);
+    auto config = watchedSessionConfig(kLongSpawnWindow);
+    config.process_limits.active_processes = cap;
+    const auto opened = session.open(config);
+    QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
+    QCOMPARE(probe->limit_flags.load(), kCappedFlags);
+    QCOMPARE(probe->active_process_limit.load(), static_cast<DWORD>(cap));
+    QVERIFY(probe->port.load() != nullptr);
+    const auto called = session.callTool(QStringLiteral("fixture"), {});
+    QVERIFY2(called.has_value(), qPrintable(failureDiagnostic(called)));
+    QVERIFY(session.close().has_value());
+}
+
+void AiMcpStdioSessionTests::processLimitFailureRefusesToStartTheServer_data() {
+    QTest::addColumn<LimitFault>("fault");
+    QTest::addColumn<QString>("diagnostic");
+    QTest::newRow("active-process-limit")
+        << LimitFault::ActiveLimit
+        << QStringLiteral("Set Windows process Job active-process limit failed (err=5)");
+    QTest::newRow("port-creation")
+        << LimitFault::PortCreate
+        << QStringLiteral("Create Windows process Job completion port failed (err=5)");
+    QTest::newRow("port-association")
+        << LimitFault::PortAssociation
+        << QStringLiteral("Associate Windows process Job completion port failed (err=5)");
+}
+
+void AiMcpStdioSessionTests::processLimitFailureRefusesToStartTheServer() {
+    QFETCH(LimitFault, fault);
+    QFETCH(QString, diagnostic);
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+    const QString marker_path = temporary_dir.filePath(QStringLiteral("startup.marker"));
+    auto probe = std::make_shared<ProcessWatchProbe>();
+    probe->fault = fault;
+    sak::ai::AiMcpStdioSession session;
+    watchJobsWith(session, probe);
+    auto config = watchedSessionConfig(kLongSpawnWindow);
+    config.environment.insert(QString::fromLatin1(kFakeStartupMarkerEnv), marker_path);
+    const auto refused = session.open(config);
+    QVERIFY(!refused.has_value());
+    QCOMPARE(refused.error(), diagnostic);
+    QVERIFY(session.isClosed());
+    QVERIFY(!session.isOpen());
+    // Fail closed: no uncapped or unwatched server was started in its place.
+    QVERIFY(!QFileInfo::exists(marker_path));
+}
+
+void AiMcpStdioSessionTests::newProcessBurstOverTheWindowStopsTheServer() {
+    auto probe = std::make_shared<ProcessWatchProbe>();
+    sak::ai::AiMcpStdioSession session;
+    watchJobsWith(session, probe);
+    const auto opened = session.open(watchedSessionConfig(kLongSpawnWindow));
+    QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
+    const auto reported = session.callTool(QStringLiteral("process-id"), {});
+    QVERIFY2(reported.has_value(), qPrintable(failureDiagnostic(reported)));
+    const auto pid = native_mcp::fakeProcessId(*reported);
+    QVERIFY2(pid.has_value(), qPrintable(failureDiagnostic(pid)));
+    auto server = native_mcp::ProcessGeneration::observe(*pid);
+    QVERIFY2(server.has_value(), qPrintable(failureDiagnostic(server)));
+
+    // The watch's clock stands still: every birth, the server's own included, is in one window.
+    QVERIFY(postJobMessages(*probe, JOB_OBJECT_MSG_NEW_PROCESS, kTestSpawnLimit + 1));
+    QVERIFY(drainWatch(*probe));
+    QVERIFY(!session.isOpen());
+    const auto exited = server->waitForExit();
+    QVERIFY2(exited.has_value(), qPrintable(failureDiagnostic(exited)));
+    QCOMPARE(*exited, DWORD{sak::kWindowsProcessJobFailureExitCode});
+    const auto called = session.callTool(QStringLiteral("fixture"), {});
+    QVERIFY(!called.has_value());
+    QCOMPARE(called.error(),
+             QStringLiteral("MCP tool server %1 was stopped for exceeding its process limit: "
+                            "spawn rate (more than %2 process starts within %3 ms)")
+                 .arg(QString::fromLatin1(kFixtureServerName))
+                 .arg(kTestSpawnLimit)
+                 .arg(kLongSpawnWindow.count()));
+    QVERIFY(session.close().has_value());
+}
+
+void AiMcpStdioSessionTests::newProcessesSpreadBeyondTheWindowDoNotStopTheServer() {
+    auto probe = std::make_shared<ProcessWatchProbe>();
+    sak::ai::AiMcpStdioSession session;
+    watchJobsWith(session, probe);
+    const auto opened = session.open(watchedSessionConfig(kShortSpawnWindow));
+    QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
+    // The server's own start (Windows posted it before open() returned) is a birth too: let the
+    // watch stamp it at the clock's start, then move the clock past the window before each round.
+    QVERIFY(drainWatch(*probe));
+    for (int round = 0; round < kSpreadRounds; ++round) {
+        advanceWatchClock(*probe, kSpreadPause);
+        QVERIFY(postJobMessages(*probe, JOB_OBJECT_MSG_NEW_PROCESS, kTestSpawnLimit));
+        QVERIFY(drainWatch(*probe));
+    }
+    // Each round was exactly the limit, never more than it, within any one window.
+    QVERIFY(session.isOpen());
+    const auto called = session.callTool(QStringLiteral("fixture"), {});
+    QVERIFY2(called.has_value(), qPrintable(failureDiagnostic(called)));
+    QVERIFY(session.processLimitStopReason().isEmpty());
+    QVERIFY(session.close().has_value());
+}
+
+void AiMcpStdioSessionTests::activeProcessLimitMessageStopsTheServer() {
+    auto probe = std::make_shared<ProcessWatchProbe>();
+    sak::ai::AiMcpStdioSession session;
+    watchJobsWith(session, probe);
+    const auto opened = session.open(watchedSessionConfig(kLongSpawnWindow));
+    QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
+    QVERIFY(postJobMessages(*probe, JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT, 1));
+    QVERIFY(drainWatch(*probe));
+    QVERIFY(!session.isOpen());
+    const auto listed = session.listTools();
+    QVERIFY(!listed.has_value());
+    QCOMPARE(listed.error(),
+             QStringLiteral("MCP tool server %1 was stopped for exceeding its process limit: "
+                            "active processes (at most %2 at once)")
+                 .arg(QString::fromLatin1(kFixtureServerName))
+                 .arg(sak::ai::kAiMcpExternalActiveProcessLimit));
+    QVERIFY(session.close().has_value());
+}
+
+// The cap of 1 S.A.K. gives its own server is only right if that server really starts nothing:
+// run the built-in server under it, discover its tools and call one.
+void AiMcpStdioSessionTests::ownWin32ServerRunsUnderAnActiveProcessCapOfOne() {
+    SAK_SKIP_UNLESS_REAL_HARDWARE_ALLOWED();
+    QTemporaryDir local_app_data;
+    QVERIFY(local_app_data.isValid());
+    const QString command = native_mcp::builtInCommand();
+    const QProcessEnvironment environment =
+        native_mcp::environment(local_app_data.path(), native_mcp::SecurityProfile::ReadOnly);
+    const auto preflight = native_mcp::validateBeforeLaunch(command,
+                                                            environment,
+                                                            local_app_data.path(),
+                                                            native_mcp::SecurityProfile::ReadOnly,
+                                                            QStringLiteral("health_check"));
+    QVERIFY2(preflight.has_value(), qPrintable(failureDiagnostic(preflight)));
+
+    auto probe = std::make_shared<ProcessWatchProbe>();
+    sak::ai::AiMcpStdioSession session;
+    watchJobsWith(session, probe);
+    const auto opened = session.open(
+        {.command = command,
+         .environment = environment,
+         .request_timeout_ms = native_mcp::kRequestTimeoutMs,
+         .server_name = QString::fromLatin1(kFixtureServerName),
+         .process_limits = {.active_processes = sak::ai::kAiMcpOwnServerActiveProcessLimit}});
+    QVERIFY2(opened.has_value(), qPrintable(failureDiagnostic(opened)));
+    QCOMPARE(probe->active_process_limit.load(),
+             static_cast<DWORD>(sak::ai::kAiMcpOwnServerActiveProcessLimit));
+    const auto tools = session.listTools();
+    QVERIFY2(tools.has_value(), qPrintable(failureDiagnostic(tools)));
+    QVERIFY(native_mcp::containsTool(*tools, QStringLiteral("health_check")));
+    const auto result = session.callTool(QStringLiteral("health_check"), QJsonObject{});
+    QVERIFY2(result.has_value(), qPrintable(failureDiagnostic(result)));
+    // Every message Windows posted for the server has been handled, and none was a limit.
+    QVERIFY(drainWatch(*probe));
+    QVERIFY(session.isOpen());
+    QVERIFY2(session.processLimitStopReason().isEmpty(),
+             qPrintable(session.processLimitStopReason()));
+    QVERIFY(session.close().has_value());
 }
 
 int main(int argc, char* argv[]) {

@@ -95,6 +95,9 @@ inline constexpr int kPdfEmailAttachmentMarginTopPx = 12;
 inline constexpr auto kHtmlStyleTagOpen = "<style>\n";
 inline constexpr auto kHtmlStyleTagClose = "</style>\n";
 inline constexpr auto kHtmlStyleHeadBodyCloseOpen = "</style>\n</head>\n<body>\n";
+/// The AI session report's page tail (sak::ui::kHtmlStyleHeadMainCloseOpen's text, for code that
+/// cannot include the widgets header style_constants.h).
+inline constexpr auto kHtmlStyleHeadMainCloseOpen = "</style></head><body><main>";
 inline constexpr auto kHtmlStyleHeadContainerCloseOpen =
     "</style></head><body><div class='container'>";
 inline constexpr auto kEnterpriseReportDocumentOpen =

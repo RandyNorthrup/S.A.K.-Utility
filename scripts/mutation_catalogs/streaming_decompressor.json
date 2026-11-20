@@ -55,8 +55,8 @@
     {
       "id": "bytes-produced-arithmetic-add-not-subtract",
       "file": "src/core/streaming_decompressor.cpp",
-      "find": "const qint64 bytesProduced = maxSize - static_cast<qint64>(outputRemaining());",
-      "replace": "const qint64 bytesProduced = maxSize + static_cast<qint64>(outputRemaining());",
+      "find": "const qint64 bytes_produced = maxSize - static_cast<qint64>(outputRemaining());",
+      "replace": "const qint64 bytes_produced = maxSize + static_cast<qint64>(outputRemaining());",
       "expect": "killed",
       "why": "bytes produced this step is the requested size minus what the decoder left unwritten; adding instead over-credits every read by the unused tail, inflating both the return value and decompressedBytesProduced. completeGzip_readsAllBytes asserts QCOMPARE(readFully(*decomp), payload.size()) and QCOMPARE(decomp->decompressedBytesProduced(), payload.size())"
     },

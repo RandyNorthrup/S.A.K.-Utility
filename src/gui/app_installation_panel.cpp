@@ -9,7 +9,6 @@
 #include "sak/app_installation_worker.h"
 #include "sak/chocolatey_manager.h"
 #include "sak/detachable_log_window.h"
-#include "sak/elevation_banner.h"
 #include "sak/install_summary_dialog.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -19,6 +18,7 @@
 #include "sak/package_list_manager.h"
 #include "sak/running_operations.h"
 #include "sak/style_constants.h"
+#include "sak/thread_custody.h"
 #include "sak/view_empty_state.h"
 #include "sak/widget_helpers.h"
 
@@ -68,7 +68,7 @@ AppInstallationPanel::AppInstallationPanel(QWidget* parent)
     , m_list_manager(std::make_unique<PackageListManager>())
     , m_choco_manager(std::make_shared<ChocolateyManager>())
     , m_worker(std::make_shared<AppInstallationWorker>(m_choco_manager))
-    , m_offline_worker(std::make_unique<OfflineDeploymentWorker>()) {
+    , m_offline_worker(std::make_shared<OfflineDeploymentWorker>()) {
     // Construction breadcrumbs are debug-level; the one info startup line is main's
     // "application ready in N ms".
     sak::logDebug("[AppInstallationPanel] constructing");
@@ -77,6 +77,7 @@ AppInstallationPanel::AppInstallationPanel(QWidget* parent)
     // Every mode -- the accessibility audit and the startup smoke included -- runs the same
     // construction a user gets: connections and the bundled Chocolatey initialization.
     setupConnections();
+    connectSearchWatchers();
     sak::logDebug("[AppInstallationPanel] setupConnections complete");
 
     // Initialize Chocolatey on startup
@@ -114,15 +115,29 @@ AppInstallationPanel::~AppInstallationPanel() {
     if (m_offline_worker && m_offline_worker->isRunning()) {
         m_offline_worker->cancel();
     }
-    // Join the background search jobs before members are destroyed: their pool-
-    // thread lambdas capture raw `this` and deref m_choco_manager, so a search
-    // still running at teardown would use freed state. QtConcurrent::run futures
-    // are not cancelable; waitForFinished() on a finished/null future is a no-op.
-    // SAK-ALLOW-BLOCKING: a QtConcurrent::run future is not cancelable, so there is nothing
-    // to give up TO -- the only alternative to waiting is the use-after-free above.
-    m_searchFuture.waitForFinished();
-    // SAK-ALLOW-BLOCKING: same contract as the search future above.
-    m_offlineSearchFuture.waitForFinished();
+    // Not joined: a queue still installing after its cancel (one choco install in flight finishes
+    // first) keeps the worker -- which its task reaches through `this` -- in custody until the
+    // task returns, so the worker's own destructor never waits on this (the GUI) thread.
+    if (m_worker && m_worker->queueTask().isRunning()) {
+        sak::ThreadCustody::retainFuture(
+            m_worker->queueTask(),
+            m_worker,
+            QStringLiteral("App installation queue running at App Installation teardown"));
+    }
+    // The same for an offline build, install or download still running after its cancel (one
+    // choco install or download in flight, each with its own timeout, finishes first).
+    if (m_offline_worker && !m_offline_worker->operationFuture().isFinished()) {
+        sak::ThreadCustody::retainFuture(
+            m_offline_worker->operationFuture(),
+            m_offline_worker,
+            QStringLiteral("Offline deployment operation running at App Installation teardown"));
+    }
+    // Not joined: a search still running is cancelled, which stops its choco process, and kept
+    // with the run it writes and the manager it uses until it returns.
+    retainRunningSearch(m_search_watcher, m_search_run, QStringLiteral("Package search"));
+    retainRunningSearch(m_offline_search_watcher,
+                        m_offline_search_run,
+                        QStringLiteral("Offline package search"));
 }
 
 void AppInstallationPanel::setupUi() {
@@ -146,11 +161,6 @@ void AppInstallationPanel::setupUi() {
     // empty shell before filling it so startup avoids polishing a full tree.
     scroll_area->setWidget(content_widget);
     root_layout->addWidget(scroll_area);
-
-    // Elevation info banner (hidden when already admin)
-    if (auto* banner = sak::createElevationBanner(content_widget)) {
-        main_layout->addWidget(banner);
-    }
 
     // === Tab Widget: Online Install | Offline Deploy ===
     m_tabWidget = new QTabWidget(content_widget);
@@ -199,6 +209,9 @@ void AppInstallationPanel::setupUi_searchBar(QVBoxLayout* main_layout) {
 void AppInstallationPanel::setupUi_packageTable(QHBoxLayout* side_by_side) {
     auto* search_group = new QGroupBox(tr("Search Packages"), this);
     auto* search_layout = new QVBoxLayout(search_group);
+    // The theme pads a group box (UI standard section 2).
+    search_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     auto* search_row = new QHBoxLayout();
     m_searchEdit = new QLineEdit(this);
@@ -223,11 +236,9 @@ void AppInstallationPanel::setupUi_packageTable(QHBoxLayout* side_by_side) {
     m_onlineResultsTable = new QTableView(this);
     m_onlineResultsTable->setModel(m_onlineResultsModel);
     sak::configureStandardTable(m_onlineResultsTable, QAbstractItemView::SingleSelection);
-    m_onlineResultsTable->horizontalHeader()->setStretchLastSection(true);
-    m_onlineResultsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_onlineResultsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
-    m_onlineResultsTable->horizontalHeader()->setSectionResizeMode(kPublisherResultColumn,
-                                                                   QHeaderView::Interactive);
+    // Every column as wide as what it holds and the user's to resize; the last fills the row and
+    // Package takes what is left (UI standard, column sizing).
+    sak::fitColumnsToContents(m_onlineResultsTable->horizontalHeader(), 0);
     m_onlineResultsTable->setAccessibleName(QStringLiteral("Package Search Results"));
     m_onlineResultsTable->setToolTip(tr("Select a package and click Add to Queue"));
     // Designed empty/loading overlay (constructed after setModel, per the helper contract).
@@ -235,13 +246,25 @@ void AppInstallationPanel::setupUi_packageTable(QHBoxLayout* side_by_side) {
         m_onlineResultsTable, tr("No results yet - search for packages to install"));
     search_layout->addWidget(m_onlineResultsTable, 1);
 
-    m_addToQueueButton = new QPushButton(tr("Add Selected to Queue  \u25b6"), this);
+    m_addToQueueButton = new QPushButton(tr("Add Selected to Queue"), this);
     m_addToQueueButton->setEnabled(false);
     m_addToQueueButton->setAccessibleName(QStringLiteral("Add Selected to Queue"));
     m_addToQueueButton->setAccessibleDescription(QStringLiteral("Add to Queue"));
     m_addToQueueButton->setToolTip(QStringLiteral("Add the selected package to the install queue"));
     m_addToQueueButton->setStyleSheet(sak::ui::kSecondaryButtonStyle);
-    search_layout->addWidget(m_addToQueueButton);
+
+    // Uninstall a package Chocolatey installed, through the same core seam the assistant uses.
+    m_uninstall_selected_button = new QPushButton(tr("Uninstall Selected"), this);
+    m_uninstall_selected_button->setEnabled(false);
+    m_uninstall_selected_button->setAccessibleName(QStringLiteral("Uninstall Selected Package"));
+    m_uninstall_selected_button->setToolTip(
+        tr("Uninstall the selected package with Chocolatey (it must have been installed by it)"));
+    m_uninstall_selected_button->setStyleSheet(sak::ui::kSecondaryButtonStyle);
+    auto* result_buttons = new QHBoxLayout();
+    result_buttons->addWidget(m_uninstall_selected_button);
+    result_buttons->addStretch();
+    result_buttons->addWidget(m_addToQueueButton);
+    search_layout->addLayout(result_buttons);
 
     side_by_side->addWidget(search_group, 1);
 }
@@ -249,6 +272,9 @@ void AppInstallationPanel::setupUi_packageTable(QHBoxLayout* side_by_side) {
 void AppInstallationPanel::setupUi_queueSection(QHBoxLayout* side_by_side) {
     auto* queue_group = new QGroupBox(tr("Install Queue"), this);
     auto* queue_layout = new QVBoxLayout(queue_group);
+    // The theme pads a group box (UI standard section 2).
+    queue_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     m_queueList = new QListWidget(this);
     m_queueList->setAlternatingRowColors(true);
@@ -391,10 +417,18 @@ void AppInstallationPanel::setupSearchAndQueueConnections() {
             &QItemSelectionModel::selectionChanged,
             this,
             [this]() {
-                m_addToQueueButton->setEnabled(
-                    m_onlineResultsTable->selectionModel()->hasSelection() &&
-                    !packageOperationInFlight());
+                const bool can_act = m_onlineResultsTable->selectionModel()->hasSelection() &&
+                                     !packageOperationInFlight();
+                m_addToQueueButton->setEnabled(can_act);
+                m_uninstall_selected_button->setEnabled(can_act);
             });
+    // Queued, as every button here that opens a dialog: a dialog opened inside the press keeps a
+    // screen reader on the button (check_dialog_buttons_deferred.py).
+    connect(m_uninstall_selected_button,
+            &QPushButton::clicked,
+            this,
+            &AppInstallationPanel::onUninstallSelected,
+            Qt::QueuedConnection);
 
     // Double-click a search result to add it directly
     connect(m_onlineResultsTable, &QTableView::doubleClicked, this, [this](const QModelIndex&) {
@@ -521,6 +555,9 @@ void AppInstallationPanel::setupOfflinePresetRow(QVBoxLayout* offline_layout) {
 void AppInstallationPanel::setupOfflineSearchGroup(QHBoxLayout* side_by_side) {
     auto* search_group = new QGroupBox(tr("Search Packages"), this);
     auto* search_layout = new QVBoxLayout(search_group);
+    // The theme pads a group box (UI standard section 2).
+    search_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     auto* search_row = new QHBoxLayout();
     m_offlinePackageEdit = new QLineEdit(this);
@@ -543,11 +580,9 @@ void AppInstallationPanel::setupOfflineSearchGroup(QHBoxLayout* side_by_side) {
     m_offlineResultsTable = new QTableView(this);
     m_offlineResultsTable->setModel(m_offlineResultsModel);
     sak::configureStandardTable(m_offlineResultsTable, QAbstractItemView::SingleSelection);
-    m_offlineResultsTable->horizontalHeader()->setStretchLastSection(true);
-    m_offlineResultsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_offlineResultsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
-    m_offlineResultsTable->horizontalHeader()->setSectionResizeMode(kPublisherResultColumn,
-                                                                    QHeaderView::Interactive);
+    // Every column as wide as what it holds and the user's to resize; the last fills the row and
+    // Package takes what is left (UI standard, column sizing).
+    sak::fitColumnsToContents(m_offlineResultsTable->horizontalHeader(), 0);
     m_offlineResultsTable->setAccessibleName(QStringLiteral("Package Search Results"));
     m_offlineResultsTable->setToolTip(tr("Select a package from the search results and click Add"));
     // Designed empty/loading overlay (constructed after setModel, per the helper contract).
@@ -570,6 +605,9 @@ void AppInstallationPanel::setupOfflineSearchGroup(QHBoxLayout* side_by_side) {
 void AppInstallationPanel::setupOfflineDeployListGroup(QHBoxLayout* side_by_side) {
     auto* list_group = new QGroupBox(tr("Packages to Deploy"), this);
     auto* list_layout = new QVBoxLayout(list_group);
+    // The theme pads a group box (UI standard section 2).
+    list_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     m_offlineListWidget = new QListWidget(this);
     m_offlineListWidget->setAlternatingRowColors(true);
@@ -644,6 +682,9 @@ void AppInstallationPanel::setupPayloadModeControls(QVBoxLayout* actions_layout)
 void AppInstallationPanel::setupOfflineActionsGroup(QVBoxLayout* offline_layout) {
     auto* actions_group = new QGroupBox(tr("Deployment Actions"), this);
     auto* actions_layout = new QVBoxLayout(actions_group);
+    // The theme pads a group box (UI standard section 2).
+    actions_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     setupPayloadModeControls(actions_layout);
 

@@ -154,7 +154,7 @@ Q_SIGNALS:
      * @param message Log message
      * @param isWarning true if warning, false for info
      */
-    void logMessage(const QString& message, bool isWarning = false);
+    void logMessage(const QString& message, bool is_warning = false);
 
     /**
      * @brief A file or folder was skipped because it requires elevation
@@ -243,12 +243,12 @@ private:
     BackupManifest m_manifest;
     QVector<UserProfile> m_users;
     QString m_destinationPath;
-    SmartFilter m_smartFilter;
-    PermissionMode m_permissionMode{PermissionMode::StripAll};
+    SmartFilter m_smart_filter;
+    PermissionMode m_permission_mode{PermissionMode::StripAll};
     /// Empty of both transforms means a verbatim copy, which is the default path.
     BackupCodecOptions m_codec;
     bool m_verify{false};
-    int m_filesVerified{0};
+    int m_files_verified{0};
 
     // Progress tracking
     std::atomic<bool> m_cancelled{false};
@@ -256,17 +256,17 @@ private:
 
     qint64 m_totalBytesToCopy{0};
     qint64 m_bytesCopied{0};
-    int m_totalUsersToBackup{0};
-    int m_completedUsers{0};
-    int m_totalFilesToCopy{0};
-    int m_filesCopied{0};
-    int m_filesSkipped{0};
+    int m_total_users_to_backup{0};
+    int m_completed_users{0};
+    int m_total_files_to_copy{0};
+    int m_files_copied{0};
+    int m_files_skipped{0};
     int m_filesErrored{0};
-    int m_filesElevationSkipped{0};
+    int m_files_elevation_skipped{0};
     // Progress-throttle watermarks. Members, not function-static locals, so two
     // worker instances (or a reused one) never share/race the throttle state (B7-34).
-    int m_lastProgressFileCount{0};
-    qint64 m_lastProgressByteCount{0};
+    int m_last_progress_file_count{0};
+    qint64 m_last_progress_byte_count{0};
     // profile_path of the user currently being backed up, so smart-filter exclusion
     // rules key on the RIGHT user's profile instead of always m_users[0] (B7-34).
     QString m_currentUserProfile;
@@ -274,17 +274,17 @@ private:
     // user in progress. Every enumerated entry's realized parent is re-checked against these so an
     // ancestor directory that is (or becomes) a junction cannot redirect a read out of the profile
     // or a write out of the backup (R5-P7-36). Pinned in backupUser once both directories exist.
-    QString m_currentSourceRoot;
-    QString m_currentDestRoot;
+    QString m_current_source_root;
+    QString m_current_dest_root;
 
     // Instances for operations
     SmartFileFilter* m_fileFilter{nullptr};
     /// The same rules for a source from the Application Data page; see forApplicationData().
-    SmartFileFilter* m_appDataFilter{nullptr};
+    SmartFileFilter* m_app_data_filter{nullptr};
     /// Whichever of the two the folder in progress is copied under.
-    const SmartFileFilter* m_activeFilter{nullptr};
+    const SmartFileFilter* m_active_filter{nullptr};
     /// True while copying a source inside a folder this run already copied. Its files are there.
-    bool m_leaveStoredFiles{false};
+    bool m_leave_stored_files{false};
     PermissionManager* m_permissionManager{nullptr};
 };
 

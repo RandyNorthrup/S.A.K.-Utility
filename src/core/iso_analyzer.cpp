@@ -156,7 +156,7 @@ constexpr DistroPattern kLinuxDistroPatterns[] = {
 constexpr int kLinuxDistroPatternCount =
     static_cast<int>(sizeof(kLinuxDistroPatterns) / sizeof(kLinuxDistroPatterns[0]));
 
-constexpr auto kVersionPattern = "(\\d{1,4}(?:\\.\\d{1,3}){0,2})";
+constexpr auto kVersionPattern = R"((\d{1,4}(?:\.\d{1,3}){0,2}))";
 
 QString extractVersionFromText(const QString& text);
 
@@ -388,7 +388,7 @@ void applyGenericLinuxMetadata(sak::IsoInfo& info, const QString& label) {
 QString extractVersionFromText(const QString& text) {
     // Match patterns like 24.04.1, 24.04, 41, 12
     static const QRegularExpression kVersionRx(QString::fromLatin1(kVersionPattern));
-    auto match = kVersionRx.match(text);
+    const auto match = kVersionRx.match(text);
     if (match.hasMatch()) {
         return match.captured(1);
     }

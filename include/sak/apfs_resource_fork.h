@@ -84,10 +84,10 @@ inline constexpr int kApfsResourceForkBlockEntryBytes = 8;
 // Decode one stored chunk of @expectedBytes for resource algorithm @algo. Returns
 // nullopt on any mismatch or unsupported algorithm.
 [[nodiscard]] inline std::optional<QByteArray> apfsDecodeResourceChunk(const QByteArray& chunk,
-                                                                       uint64_t expectedBytes,
+                                                                       uint64_t expected_bytes,
                                                                        uint32_t algo) {
     if (algo == kApfsCompressZlibRsrc) {
-        return apfsDecodeInlineZlibPayload(chunk, expectedBytes);
+        return apfsDecodeInlineZlibPayload(chunk, expected_bytes);
     }
     return std::nullopt;
 }
@@ -123,7 +123,7 @@ inline void apfsWriteZlibResourceMap(char* trailer) {
 // incompressible files). LZVN/LZFSE/LZBITMAP instead use the block_offs container.
 template <class EncodeChunkFn>
 [[nodiscard]] inline QByteArray apfsBuildResourceForkBlobWith(const QByteArray& data,
-                                                              EncodeChunkFn encodeChunk) {
+                                                              EncodeChunkFn encode_chunk) {
     if (data.isEmpty()) {
         return {};
     }
@@ -136,7 +136,7 @@ template <class EncodeChunkFn>
     for (int i = 0; i < chunkCount; ++i) {
         const QByteArray chunk = data.mid(static_cast<qsizetype>(i) * kApfsCompressBlockSize,
                                           kApfsCompressBlockSize);
-        const QByteArray value = encodeChunk(chunk);
+        const QByteArray value = encode_chunk(chunk);
         if (value.isEmpty() || value.size() > kApfsCompressBlockSize + 1) {
             return {};
         }
@@ -216,8 +216,8 @@ struct ApfsResourceForkLayout {
     }
     const quint32 dataOffs = qFromBigEndian<quint32>(blob.constData());
     const quint32 dataSize = qFromBigEndian<quint32>(blob.constData() + 8);
-    const qint64 dataEnd = static_cast<qint64>(dataOffs) + dataSize;
-    if (dataOffs < kApfsResourceForkHeaderBytes || dataEnd > blob.size() ||
+    const qint64 data_end = static_cast<qint64>(dataOffs) + dataSize;
+    if (dataOffs < kApfsResourceForkHeaderBytes || data_end > blob.size() ||
         dataSize < kApfsResourceForkDataPrefixBytes) {
         return std::nullopt;
     }
@@ -237,7 +237,7 @@ template <class DecodeChunkFn>
 [[nodiscard]] inline bool apfsDecodeResourceForkBlocksWith(const QByteArray& blob,
                                                            const ApfsResourceForkLayout& layout,
                                                            uint64_t uncompressedSize,
-                                                           DecodeChunkFn decodeChunk,
+                                                           DecodeChunkFn decode_chunk,
                                                            QByteArray* out) {
     const char* dataArea = blob.constData() + layout.data_offs;
     for (quint32 i = 0; i < layout.num; ++i) {
@@ -245,16 +245,16 @@ template <class DecodeChunkFn>
                             i * kApfsResourceForkBlockEntryBytes;
         const quint32 offs = qFromLittleEndian<quint32>(entry);
         const quint32 size = qFromLittleEndian<quint32>(entry + 4);
-        const qint64 chunkStart = static_cast<qint64>(layout.data_offs) + offs + 4;
-        if (chunkStart < 0 || chunkStart + size > blob.size()) {
+        const qint64 chunk_start = static_cast<qint64>(layout.data_offs) + offs + 4;
+        if (chunk_start < 0 || chunk_start + size > blob.size()) {
             return false;
         }
         const uint64_t remaining = uncompressedSize - static_cast<uint64_t>(out->size());
         const uint64_t expected = remaining < static_cast<uint64_t>(kApfsCompressBlockSize)
                                       ? remaining
                                       : static_cast<uint64_t>(kApfsCompressBlockSize);
-        const auto chunk = decodeChunk(
-            blob.mid(static_cast<qsizetype>(chunkStart), static_cast<qsizetype>(size)), expected);
+        const auto chunk = decode_chunk(
+            blob.mid(static_cast<qsizetype>(chunk_start), static_cast<qsizetype>(size)), expected);
         if (!chunk.has_value()) {
             return false;
         }

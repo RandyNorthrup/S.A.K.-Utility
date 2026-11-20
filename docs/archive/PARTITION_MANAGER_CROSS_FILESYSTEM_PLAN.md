@@ -274,8 +274,8 @@ proof are recorded at
 Physical raw APFS volume-label Apply proof on the large JMicron target is now
 Windows-side-only after Apple kernel validation rejected that generated layout:
 `artifacts\file-management-live-certification\disk3-apfs-raw-format\run-20260612-192652`.
-Current Windows-side small-target raw proof passed on JMicron serial
-`DD56419883A5B`, Disk 2 Partition 2, 134,217,728 bytes, at
+Current Windows-side small-target raw proof passed on a JMicron USB enclosure
+(serial withheld), Disk 2 Partition 2, 134,217,728 bytes, at
 `artifacts\file-management-live-certification\disk2-apfs-128mb-raw-format\report.json`.
 (The broad APFS write track A1-A8 has since been Apple-native certified through
 the A8 physical-USB destructive/crash/rollback gate; volume-label change remains

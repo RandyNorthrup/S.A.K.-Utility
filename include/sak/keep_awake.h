@@ -26,7 +26,7 @@ public:
     enum class PowerRequest {
         System = 0x01,   ///< Keep system awake
         Display = 0x02,  ///< Keep display awake
-        Both = 0x03      ///< Keep both system and display awake
+        Both = 0x03,     ///< Keep both system and display awake
     };
 
     /**

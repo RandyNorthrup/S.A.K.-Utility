@@ -5,6 +5,7 @@
 
 #include "sak/action_constants.h"
 #include "sak/app_paths.h"
+#include "sak/chocolatey_layout.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/process_runner.h"
@@ -473,7 +474,9 @@ ChocolateyManager::Result ChocolateyManager::upgradePackage(const QString& packa
     return executeChoco(args, 0, packageFamilyOptions());
 }
 
-ChocolateyManager::Result ChocolateyManager::searchPackage(const QString& query, int max_results) {
+ChocolateyManager::Result ChocolateyManager::searchPackage(const QString& query,
+                                                           int max_results,
+                                                           const sak::CancelCheck& should_cancel) {
     if (query.isEmpty()) {
         return {.success = false,
                 .output = "",
@@ -505,7 +508,10 @@ ChocolateyManager::Result ChocolateyManager::searchPackage(const QString& query,
 
     Q_EMIT searchStarted(query);
 
-    Result result = executeChoco(searchArguments(query, max_results), kSearchTimeoutMs);
+    Result result = executeChoco(searchArguments(query, max_results),
+                                 kSearchTimeoutMs,
+                                 sak::ProcessRunOptions(),
+                                 should_cancel);
 
     if (result.success) {
         auto packages = parseSearchResults(result.output);
@@ -688,7 +694,8 @@ bool ChocolateyManager::getAutoConfirm() const {
 
 ChocolateyManager::Result ChocolateyManager::executeChoco(const QStringList& args,
                                                           int timeout_ms,
-                                                          const sak::ProcessRunOptions& options) {
+                                                          const sak::ProcessRunOptions& options,
+                                                          const sak::CancelCheck& should_cancel) {
     if (args.isEmpty()) {
         return {.success = false,
                 .output = "",
@@ -707,9 +714,22 @@ ChocolateyManager::Result ChocolateyManager::executeChoco(const QStringList& arg
     }
     // Set up environment
     // A portable temp for this child only (the app itself keeps the normal %TEMP%).
-    QProcessEnvironment env =
-        sak::app_paths::withSessionTemp(QProcessEnvironment::systemEnvironment());
-    env.insert("ChocolateyInstall", m_choco_dir);
+    // What Chocolatey installs goes in S.A.K.'s data folder, never beside the bundled choco.exe
+    // (chocolatey_layout.h). The caller fails closed on an error.
+    const auto env = sak::chocolatey_layout::chocoRunEnvironment(
+        m_choco_dir,
+        sak::app_paths::dataRoot(),
+        sak::app_paths::withSessionTemp(QProcessEnvironment::systemEnvironment()));
+    if (!env) {
+        return {
+            .success = false,
+            .output = "",
+            .error_message = QStringLiteral("Chocolatey's install folder in the data folder "
+                                            "could not be prepared: %1")
+                                 .arg(env.error()),
+            .exit_code = -1,
+        };
+    }
 
     // Build command
     const QString program = m_choco_path;
@@ -720,12 +740,16 @@ ChocolateyManager::Result ChocolateyManager::executeChoco(const QStringList& arg
     request.args = args;
     request.timeout_ms = effective_timeout_ms;
     request.options = options;
-    request.environment = env;
+    request.environment = *env;
+    request.should_cancel = should_cancel;
     const auto process_result = sak::runProcessStreaming(request);
-
-    if (process_result.timed_out) {
+    if (process_result.cancelled || process_result.timed_out) {
         return {
-            .success = false, .output = "", .error_message = "Command timed out", .exit_code = -1};
+            .success = false,
+            .output = "",
+            .error_message = process_result.cancelled ? "Cancelled" : "Command timed out",
+            .exit_code = -1,
+        };
     }
 
     // Get output
@@ -736,21 +760,24 @@ ChocolateyManager::Result ChocolateyManager::executeChoco(const QStringList& arg
         logStoppedPackageProcesses(args);
     }
 
-    const int exit_code = process_result.exit_code;
-    const bool success = parseExitCode(exit_code);
+    return resultOf(process_result.exit_code, combined_output);
+}
 
+ChocolateyManager::Result ChocolateyManager::resultOf(int exit_code, const QString& output) const {
+    const bool success = parseExitCode(exit_code);
     QString error_msg;
     if (!success) {
-        error_msg = extractErrorMessage(combined_output);
+        error_msg = extractErrorMessage(output);
         if (error_msg.isEmpty()) {
             error_msg = "Command failed with exit code " + QString::number(exit_code);
         }
     }
-
-    return {.success = success,
-            .output = combined_output,
-            .error_message = error_msg,
-            .exit_code = exit_code};
+    return {
+        .success = success,
+        .output = output,
+        .error_message = error_msg,
+        .exit_code = exit_code,
+    };
 }
 
 bool ChocolateyManager::parseExitCode(int exit_code) const {

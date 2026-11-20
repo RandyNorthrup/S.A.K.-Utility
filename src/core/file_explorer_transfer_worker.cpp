@@ -12,6 +12,7 @@
 #include <QRandomGenerator>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <filesystem>
 #include <limits>
 #include <system_error>
@@ -166,14 +167,11 @@ bool FileExplorerTransferEngine::destinationPathVacant(const QString& path) cons
     if (!listing.ok || listing.entries.size() > kDiscoveryMaxEntriesPerDirectory) {
         return false;
     }
-    for (const FileManagementEntry& entry : listing.entries) {
-        // Case-insensitively, as removeExistingEntry matches: a differing-case
-        // occupant may well be the same entry on the destination volume.
-        if (QString::compare(entry.name, split.name, Qt::CaseInsensitive) == 0) {
-            return false;
-        }
-    }
-    return true;
+    // Case-insensitively, as removeExistingEntry matches: a differing-case
+    // occupant may well be the same entry on the destination volume.
+    return std::ranges::none_of(listing.entries, [&split](const FileManagementEntry& entry) {
+        return QString::compare(entry.name, split.name, Qt::CaseInsensitive) == 0;
+    });
 }
 
 bool FileExplorerTransferEngine::reserveStagingPath(const QString& path,
@@ -208,6 +206,15 @@ bool FileExplorerTransferEngine::removeDestinationEntry(const QString& path) con
         .ok;
 }
 
+void FileExplorerTransferEngine::discardStagedCopy(const FileExplorerTransferItem& item,
+                                                   const QString& staged) {
+    if (!removeDestinationEntry(staged)) {
+        m_warnings.append(QStringLiteral("The partial copy staged for %1 could not be removed and "
+                                         "is left at %2.")
+                              .arg(transferItemName(item.destination_path), staged));
+    }
+}
+
 bool FileExplorerTransferEngine::renameDestination(const QString& from, const QString& to) const {
     return FileManagementFileSystemBridge::renameEntry(m_destination_target, from, to).ok;
 }
@@ -226,7 +233,7 @@ bool FileExplorerTransferEngine::transferReplacing(const FileExplorerTransferIte
         return false;
     }
     if (!transferItemTo(item, staged, observer)) {
-        removeDestinationEntry(staged);  // best-effort partial cleanup
+        discardStagedCopy(item, staged);
         return false;
     }
     // A directory copy can report ok while still being INCOMPLETE: depth or entry limits,
@@ -238,7 +245,7 @@ bool FileExplorerTransferEngine::transferReplacing(const FileExplorerTransferIte
         m_blockers.append(QStringLiteral("The replacement copy of %1 is incomplete, so it was "
                                          "not swapped in; the original is unchanged.")
                               .arg(transferItemName(item.destination_path)));
-        removeDestinationEntry(staged);
+        discardStagedCopy(item, staged);
         return false;
     }
     // 2. Try to move the current occupant aside. Success means there WAS an occupant
@@ -253,7 +260,7 @@ bool FileExplorerTransferEngine::transferReplacing(const FileExplorerTransferIte
         m_blockers.append(QStringLiteral("Could not claim a set-aside name beside %1, so the "
                                          "original was left in place.")
                               .arg(transferItemName(item.destination_path)));
-        removeDestinationEntry(staged);
+        discardStagedCopy(item, staged);
         return false;
     }
     const bool occupant_set_aside = renameDestination(item.destination_path, backup);
@@ -269,7 +276,7 @@ bool FileExplorerTransferEngine::transferReplacing(const FileExplorerTransferIte
         m_blockers.append(QStringLiteral("Could not move the replacement into place for %1; the "
                                          "original was left intact.")
                               .arg(transferItemName(item.destination_path)));
-        removeDestinationEntry(staged);
+        discardStagedCopy(item, staged);
         return false;
     }
     // 4. Success: drop the set-aside original, if any (best-effort -- the replace is done). If the
@@ -672,7 +679,7 @@ bool FileExplorerTransferWorker::transferOne(const FileExplorerTransferItem& ite
                 reporter->setProcessedSize(m_processed_bytes);
                 reporter->report();
             },
-        .cancelled = [this]() { return stopRequested(); },
+        .cancelled = [this] { return stopRequested(); },
     };
     if (!engine->transferEntry(item, observer)) {
         return false;

@@ -1,0 +1,49 @@
+{
+  "_comment": "v0.9.4 lane L11: the run folder is run-<pid>-<8 hex> (short, for DISM's paths), the startup sweep still recognises 0.9.3's run-<pid>-<32 hex>, a run's mount folder is data\\temp\\m<4 hex> recorded in its run folder, and the sweep removes the mount folders of gone runs. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/short_run_folder.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_config_manager",
+  "ctest_regex": "^test_config_manager$",
+  "mutants": [
+    {
+      "id": "a 32-digit run folder",
+      "file": "src/core/app_paths.cpp",
+      "find": "constexpr int kRunFolderRandomHexDigits = 8;",
+      "replace": "constexpr int kRunFolderRandomHexDigits = 32;",
+      "expect": "killed",
+      "why": "The run folder would keep its long name: the session-temp test's name check fails."
+    },
+    {
+      "id": "the sweep blind to short run folders",
+      "file": "src/core/app_paths.cpp",
+      "find": "[0-9a-f]{8}(?:[0-9a-f]{24})?",
+      "replace": "[0-9a-f]{32}",
+      "expect": "killed",
+      "why": "A 0.9.4 run folder left by a crash would never be removed: the sweep test fails."
+    },
+    {
+      "id": "a longer mount folder",
+      "file": "src/core/app_paths.cpp",
+      "find": "                                                     kMountFolderRandomHexDigits);",
+      "replace": "                                                     kMountFolderRandomHexDigits + 4);",
+      "expect": "killed",
+      "why": "The mount folder would have 8 hex digits: aRunsMountFolderIsShortRecordedAndRemoved fails."
+    },
+    {
+      "id": "an unrecorded mount folder kept",
+      "file": "src/core/app_paths.cpp",
+      "find": "if (pid < 0 || (pid != own_pid && !(alive && alive(pid)))) {",
+      "replace": "if (pid >= 0 && pid != own_pid && !(alive && alive(pid))) {",
+      "expect": "killed",
+      "why": "A mount folder no run records would stay for ever: staleMountFoldersAreThoseOfGoneRuns fails."
+    },
+    {
+      "id": "the record left behind",
+      "file": "src/core/app_paths.cpp",
+      "find": "QFile::remove(state.run->filePath(QFileInfo(path).fileName() + kMountRecordSuffix));",
+      "replace": "(void)state.run->filePath(QFileInfo(path).fileName() + kMountRecordSuffix);",
+      "expect": "killed",
+      "why": "A removed mount folder's record would stay in the run folder: aRunsMountFolderIsShortRecordedAndRemoved fails."
+    }
+  ]
+}

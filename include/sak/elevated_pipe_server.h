@@ -71,11 +71,11 @@ public:
     enum class PipePoll {
         NoData,
         MessageReady,
-        Broken
+        Broken,
     };
     /// @brief Pure classifier: a failed PeekNamedPipe means Broken; otherwise data-available maps
     ///        to MessageReady and none to NoData. Unit-testable without a real pipe.
-    [[nodiscard]] static PipePoll classifyPeek(bool peek_ok, unsigned long bytes_available) {
+    [[nodiscard]] static PipePoll classifyPeek(bool peek_ok, DWORD bytes_available) {
         if (!peek_ok) {
             return PipePoll::Broken;
         }
@@ -115,9 +115,9 @@ public:
     ///       executable. Fail-closed: an empty expected or client path authorizes
     ///       NOBODY. Pure + static (inline) for unit testing without linking the
     ///       server implementation.
-    [[nodiscard]] static bool clientImageMatchesExpected(const QString& expectedImagePath,
-                                                         const QString& clientImagePath) {
-        return sameImagePath(expectedImagePath, clientImagePath);
+    [[nodiscard]] static bool clientImageMatchesExpected(const QString& expected_image_path,
+                                                         const QString& client_image_path) {
+        return sameImagePath(expected_image_path, client_image_path);
     }
 
     /// @brief Decoded 5-byte frame header: the little-endian payload length and type
@@ -149,9 +149,9 @@ public:
             (static_cast<uint32_t>(static_cast<uint8_t>(header[kPipeFrameLengthByte3]))
              << kPipeFrameByteShift3);
         return DecodedFrameHeader{
-            payload_len,
-            static_cast<PipeMessageType>(static_cast<uint8_t>(header[kPipeFrameTypeByte])),
-            payload_len <= kPipeMaxPayload,
+            .payload_len = payload_len,
+            .type = static_cast<PipeMessageType>(static_cast<uint8_t>(header[kPipeFrameTypeByte])),
+            .length_within_cap = payload_len <= kPipeMaxPayload,
         };
     }
 
@@ -166,7 +166,7 @@ private:
     [[nodiscard]] bool validateClient() const;
 
     /// @brief Verify the client PID's image path is the authorized app executable
-    [[nodiscard]] bool validateClientImage(unsigned long client_pid) const;
+    [[nodiscard]] bool validateClientImage(DWORD client_pid) const;
 
     QString m_pipe_name;
     qint64 m_parent_pid{0};

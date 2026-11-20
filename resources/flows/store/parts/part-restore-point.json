@@ -1,0 +1,23 @@
+{
+  "kind": "step",
+  "title": "Create a restore point",
+  "sub": "A way back before anything on the PC changes",
+  "body": "Ask Windows for a System Restore checkpoint labelled with this workflow's id. If System Protection is off on the system drive the step fails: record that, then decide with the customer whether to go on without a restore point or turn protection on first. Windows may skip a new restore point when another was made in the last 24 hours; if so, record the time of the existing one.",
+  "checks": [
+    "The restore point is listed with this workflow's label, or an existing recent one is named",
+    "If no restore point could be made, the reason is recorded and the customer knows"
+  ],
+  "action": {
+    "tool": "sak_app_action",
+    "operation": "run",
+    "args": {
+      "id": "diagnostics.create_restore_point",
+      "args": {
+        "description": "S.A.K. workflow ${workflow_id}"
+      }
+    }
+  },
+  "risk": "system_change",
+  "evidence": "The restore point's label and creation time, or the reason it could not be made.",
+  "origin": "Built-in workflow written for S.A.K. 0.10.0."
+}

@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <utility>
 
 namespace sak {
 namespace {
@@ -573,6 +574,7 @@ void DiagnosticBenchmarkPanel::onStartStressTestClicked() {
     m_stress_status_label->setText("Status: Running");
     m_stress_status_label->setStyleSheet(sak::ui::fontWeightAndColorStyle(
         sak::ui::kFontWeightSemibold, sak::ui::kStatusColorSuccess));
+    m_stress_status_label->setVisible(true);
     // The bar first, so the message counts as the running work's and stays beside it: the status
     // bar read "Ready" beside a stress run at 16% (review 3, X3).
     Q_EMIT progressUpdate(0, sak::kPercentMax);
@@ -608,6 +610,8 @@ void DiagnosticBenchmarkPanel::onStressTestComplete(const StressTestResult& resu
         m_stress_status_label->setStyleSheet(sak::ui::fontWeightAndColorStyle(
             sak::ui::kFontWeightSemibold, sak::ui::kStatusColorError));
     }
+    // The last run's result stays until the next run starts.
+    m_stress_status_label->setVisible(true);
     // The run's own length, not the last 5 s tick: a 60.6 s run ended on "Elapsed: 00:55", with the
     // status bar left at 91% beside "Stress test passed" (review 3).
     m_stress_elapsed_label->setText(stressElapsedText(result.duration_seconds));
@@ -715,6 +719,8 @@ void DiagnosticBenchmarkPanel::onRunFullSuiteClicked() {
     }
 
     logMessage("Starting full diagnostic suite...");
+    m_suite_status_label->setText("Starting diagnostic suite...");
+    m_suite_status_label->setVisible(true);
     m_suite_running = true;
     m_current_suite_step = -1;
     refreshPrimaryControls();  // lock standalone ops / report exports / quick actions
@@ -742,6 +748,7 @@ void DiagnosticBenchmarkPanel::onCancelSuiteClicked() {
     m_suite_cancel_button->setEnabled(false);
     m_suite_skip_button->setEnabled(false);
     m_suite_status_label->setText("Suite cancelled");
+    m_suite_status_label->setVisible(true);
 }
 
 void DiagnosticBenchmarkPanel::onSkipStepClicked() {
@@ -766,11 +773,11 @@ void DiagnosticBenchmarkPanel::onSuiteStateChanged(DiagnosticController::SuiteSt
         4,   // MemoryBenchmark
         5,   // StressTest
         6,   // ReportGeneration
-        -1   // Complete
+        -1,  // Complete
     };
 
     const int state_idx = static_cast<int>(state);
-    if (state_idx < 0 || state_idx >= static_cast<int>(std::size(kStateToStep))) {
+    if (state_idx < 0 || std::cmp_greater_equal(state_idx, std::size(kStateToStep))) {
         return;  // Invalid state -- ignore
     }
     const int step = kStateToStep[state_idx];
@@ -797,7 +804,7 @@ void DiagnosticBenchmarkPanel::onSuiteStateChanged(DiagnosticController::SuiteSt
                                                                sak::ui::kStatusColorSuccess));
             }
         } else if (i == step) {
-            // Current \u2014 use BMP arrow symbol (U+25B6) instead of non-BMP U+1F504
+            // Current \u2014 the running mark (one outlined chevron, U+203A)
             showSuiteStep(i,
                           kSuiteRunningMark,
                           m_suite_step_names[i],
@@ -817,6 +824,7 @@ void DiagnosticBenchmarkPanel::onSuiteProgress(int percent, const QString& messa
     }
     Q_EMIT progressUpdate(percent, sak::kPercentMax);
     m_suite_status_label->setText(message);
+    m_suite_status_label->setVisible(true);
 }
 
 void DiagnosticBenchmarkPanel::onSuiteComplete() {
@@ -829,6 +837,8 @@ void DiagnosticBenchmarkPanel::onSuiteComplete() {
     m_suite_status_label->setText("Suite complete!");
     m_suite_status_label->setStyleSheet(sak::ui::fontWeightAndColorStyle(
         sak::ui::kFontWeightSemibold, sak::ui::kStatusColorSuccess));
+    // How it ended stays until the next run.
+    m_suite_status_label->setVisible(true);
 
     // Mark steps done, but keep any skipped step reported as skipped rather than
     // overwriting it with a completed checkmark.

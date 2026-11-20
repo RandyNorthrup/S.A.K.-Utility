@@ -20,6 +20,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace sak {
@@ -118,7 +119,7 @@ bool ResetNetworkAction::executeRecordSettings(const QDateTime& start_time) {
     Q_EMIT executionProgress("Recording every adapter's settings...", progress::kStep3);
     QString problem;
     auto capture = captureNetworkSettings(m_options.capture_timeout_ms,
-                                          [this]() { return isCancelled(); });
+                                          [this] { return isCancelled(); });
     if (!capture) {
         problem = capture.error();
     } else {
@@ -163,7 +164,7 @@ bool ResetNetworkAction::executeBackupWinsock(QStringList& errors, const QDateTi
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                               QStringList() << "winsock" << "show" << "catalog",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         const QByteArray bytes = proc.std_out.toUtf8();
         if (stepFailed(proc.timed_out, proc.exit_code)) {
             backup_error = QString("Winsock backup failed (exit %1)").arg(proc.exit_code);
@@ -213,7 +214,7 @@ bool ResetNetworkAction::executeFlushDns(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("ipconfig.exe")),
                                               QStringList() << "/flushdns",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (stepFailed(proc.timed_out, proc.exit_code)) {
             errors << QString("DNS flush failed (exit %1)").arg(proc.exit_code);
         }
@@ -229,7 +230,7 @@ bool ResetNetworkAction::executeResetWinsock(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                               QStringList() << "winsock" << "reset",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "Winsock reset timed out";
         } else if (proc.exit_code != 0) {
@@ -262,7 +263,7 @@ void ResetNetworkAction::executeNetshReset(const QString& family,
     const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                           QStringList() << "int" << family << "reset",
                                           sak::kTimeoutNetworkReadMs,
-                                          [this]() { return isCancelled(); });
+                                          [this] { return isCancelled(); });
     // netsh exits 1 on a stock Windows 11 when one protected item is refused, although every
     // other item reset and it asks for a restart (VM smoke, 2026-11-09). Read what it printed.
     const NetshResetReading reading = readNetshReset(proc.std_out, proc.exit_code, proc.timed_out);
@@ -291,7 +292,7 @@ bool ResetNetworkAction::executeResetIpStack(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("ipconfig.exe")),
                                               QStringList() << "/release",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "IP release timed out";
         } else if (proc.exit_code != 0) {
@@ -306,7 +307,7 @@ bool ResetNetworkAction::executeResetIpStack(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("ipconfig.exe")),
                                               QStringList() << "/renew",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "IP renew timed out";
         } else if (proc.exit_code != 0) {
@@ -343,7 +344,7 @@ void ResetNetworkAction::executeResetFirewall(QStringList& errors) {
     const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                           QStringList() << "advfirewall" << "reset",
                                           sak::kTimeoutNetworkReadMs,
-                                          [this]() { return isCancelled(); });
+                                          [this] { return isCancelled(); });
     if (stepFailed(proc.timed_out, proc.exit_code)) {
         errors << QString("Firewall reset failed (exit %1)").arg(proc.exit_code);
     }
@@ -373,7 +374,7 @@ QString ResetNetworkAction::exportFirewallRules(QStringList& errors) {
     const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                           QStringList() << "advfirewall" << "export" << backup_path,
                                           sak::kTimeoutNetworkReadMs,
-                                          [this]() { return isCancelled(); });
+                                          [this] { return isCancelled(); });
     const QFileInfo backup_info(backup_path);
     if (stepFailed(proc.timed_out, proc.exit_code) || QFileInfo(backup_dir.path()).isSymLink() ||
         backup_info.isSymLink() || backup_info.size() <= 0) {
@@ -399,7 +400,7 @@ bool ResetNetworkAction::executeResetAdaptersAndCache(QStringList& errors) {
                                                           sak::kTimeoutNetworkReadMs,
                                                           /*no_profile=*/true,
                                                           /*bypass_policy=*/true,
-                                                          [this]() { return isCancelled(); });
+                                                          [this] { return isCancelled(); });
         if (stepFailed(adapter_reset.timed_out, adapter_reset.exit_code)) {
             errors << QString("Adapter restart failed (exit %1)").arg(adapter_reset.exit_code);
         }
@@ -418,7 +419,7 @@ bool ResetNetworkAction::executeResetAdaptersAndCache(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("nbtstat.exe")),
                                               QStringList() << "-R",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "NetBIOS cache clear timed out";
         } else if (proc.exit_code != 0) {
@@ -429,7 +430,7 @@ bool ResetNetworkAction::executeResetAdaptersAndCache(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("nbtstat.exe")),
                                               QStringList() << "-RR",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "NetBIOS refresh timed out";
         } else if (proc.exit_code != 0) {
@@ -445,10 +446,11 @@ SettleResult ResetNetworkAction::settle(
     QElapsedTimer clock;
     clock.start();
     const SettleProbe probe{
-        .capture = [this]() { return captureNetworkSettings(m_options.capture_timeout_ms); },
-        .now_ms = [&clock]() { return clock.elapsed(); },
-        .sleep_ms = [](int ms) { QThread::msleep(static_cast<unsigned long>(ms)); },
-        .cancelled = [this]() { return isCancelled(); }};
+        .capture = [this] { return captureNetworkSettings(m_options.capture_timeout_ms); },
+        .now_ms = [&clock] { return clock.elapsed(); },
+        .sleep_ms = [](int ms) { QThread::sleep(std::chrono::milliseconds(ms)); },
+        .cancelled = [this] { return isCancelled(); },
+    };
     return waitForSettledNetwork(
         probe, settled, m_options.settle_budget_ms, m_options.settle_poll_ms);
 }

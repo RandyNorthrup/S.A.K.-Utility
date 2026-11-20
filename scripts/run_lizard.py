@@ -23,6 +23,21 @@ an enumerated baseline:
 Rule 3 is the point. A baseline nobody is forced to prune is just an exclusion list with
 extra steps.
 
+VENDORED JAVASCRIPT (2026-11-17)
+S.A.K.'s own copy of the extension retired in favour of chrome-control-mcp's, which serves S.A.K.
+too (owner ruling). browser/shared-extension is that build vendored byte for byte and pinned by
+SHA-256 (browser/shared-extension.lock.json); it is excluded like third_party, because its gates
+are chrome-control-mcp's and S.A.K. cannot change a byte of it without forking it. With it gone
+The first-party JavaScript S.A.K. has since is its compiled-in web pages (resources/web, JS_DIRS),
+held at zero violations like C++; the ratchet and its baseline stay for any other first-party
+JavaScript passed explicitly.
+
+The chat UI bundle under resources/web/chat/ is the same case: built, minified and gated by its
+own repository's release build, compiled in byte for byte and pinned by SHA-256 in its
+manifest.json (scripts/web_bundle_manifest.py) and its bundle script. S.A.K. cannot change a byte
+of it without breaking its pin, so it is excluded too. Only that bundle: the Workflows canvas
+(resources/web/flows/) is S.A.K.'s own JavaScript and stays held at zero violations.
+
 Usage:
     python scripts/run_lizard.py [files...]
     python scripts/run_lizard.py                   # scans src/ include/ tests/ browser/
@@ -57,10 +72,31 @@ EXCLUDE_PATTERNS = [
     "*/moc_*",
     "*/qrc_*",
     "*/ui_*",
+    "*/shared-extension/*",
+    # The chat UI bundle, both as lizard's walk of JS_DIRS names it (a RELATIVE path that starts
+    # with "resources", which no "*/resources/..." pattern matches) and as an absolute path.
+    "resources/web/chat/*",
+    "*/resources/web/chat/*",
 ]
 
-# Directories scanned for JavaScript when no files are specified.
-JS_DIRS = ["browser"]
+# Path parts that mark vendored or generated trees, never first-party sources.
+VENDORED_PARTS = ("third_party", "3rdparty", "external", "build", ".venv", "shared-extension")
+# Leading path parts of vendored trees named by where they sit, not by a folder name of their own:
+# the vendored chat UI bundle (see VENDORED JAVASCRIPT above), not the rest of resources/web.
+VENDORED_PREFIXES = (("resources", "web", "chat"),)
+
+
+def is_vendored(path: str) -> bool:
+    """True for a path in a vendored or generated tree, never first-party source."""
+    parts = Path(path.replace("\\", "/")).parts
+    if any(part in VENDORED_PARTS for part in parts):
+        return True
+    return any(tuple(parts[:len(prefix)]) == prefix for prefix in VENDORED_PREFIXES)
+
+# Directories scanned for JavaScript when no files are specified: the web pages S.A.K. compiles in
+# (resources/web, the Workflows canvas first). browser/ is not here: its only JavaScript is the
+# vendored shared extension (see VENDORED JAVASCRIPT above).
+JS_DIRS: list[str] = ["resources/web"]
 
 JS_EXTENSIONS = {".js", ".mjs"}
 
@@ -279,9 +315,7 @@ def cpp_files_to_check(files: list[str]) -> list[Path]:
             continue
         found.extend(p for p in root.rglob("*")
                      if p.suffix.lower() in CPP_EXTENSIONS
-                     and not any(part in ("third_party", "3rdparty", "external", "build",
-                                          ".venv")
-                                 for part in p.parts))
+                     and not any(part in VENDORED_PARTS for part in p.parts))
     return found
 
 
@@ -297,9 +331,7 @@ def javascript_files_to_check(files: list[str]) -> list[Path]:
             continue
         found.extend(p for p in root.rglob("*")
                      if p.suffix.lower() in JS_EXTENSIONS
-                     and not any(part in ("third_party", "3rdparty", "external", "build",
-                                          ".venv")
-                                 for part in p.parts))
+                     and not any(part in VENDORED_PARTS for part in p.parts))
     return found
 
 
@@ -539,6 +571,9 @@ def main() -> int:
 
     cpp_extensions = {".c", ".cpp", ".h", ".hpp", ".cxx", ".cc", ".hxx"}
     if args:
+        # A vendored path handed in explicitly is not first-party source: lizard's -x patterns
+        # would drop it from the scan anyway, and counting it would certify a scan of nothing.
+        args = [f for f in args if not is_vendored(f)]
         cpp_files = [f for f in args if Path(f).suffix.lower() in cpp_extensions]
         js_files = [f for f in args if Path(f).suffix.lower() in JS_EXTENSIONS]
         if not cpp_files and not js_files:
@@ -552,8 +587,11 @@ def main() -> int:
     # would hide the second until the first was fixed, which turns one commit into two.
     if cpp_files or not args:
         status |= check_cpp(cpp_files)
-    if js_files or not args:
+    if js_files or (not args and JS_DIRS):
         status |= check_javascript(js_files)
+    elif not args:
+        print("JavaScript: no first-party JavaScript in the default scan "
+              "(browser/shared-extension is vendored; its gates are chrome-control-mcp's).")
 
     if status == 0:
         print("\nPASSED -- all functions within limits.")

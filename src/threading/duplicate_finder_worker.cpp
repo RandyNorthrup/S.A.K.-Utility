@@ -24,6 +24,7 @@
 #include <iterator>
 #include <memory>
 #include <thread>
+#include <utility>
 
 namespace {
 constexpr std::size_t kExpectedDuplicateScanFiles = 1000;
@@ -111,7 +112,7 @@ auto DuplicateFinderWorker::execute() -> std::expected<void, sak::error_code> {
     }
 
     // Group files by hash and find duplicates
-    auto hash_groups = groupByHash(hashed_files);
+    const auto hash_groups = groupByHash(hashed_files);
 
     std::vector<DuplicateGroup> duplicate_groups;
     int total_duplicates = 0;
@@ -194,7 +195,7 @@ auto DuplicateFinderWorker::hashFiles(const std::vector<std::filesystem::path>& 
     // on THIS (worker) thread, so the monitor need not report it.
     sak::logInfo("Using sequential hash calculation");
     std::jthread cancel_monitor = startHashCancelMonitor();
-    const auto stop_cancel_monitor = [&cancel_monitor]() {
+    const auto stop_cancel_monitor = [&cancel_monitor] {
         cancel_monitor.request_stop();
         if (cancel_monitor.joinable()) {
             cancel_monitor.join();
@@ -415,7 +416,7 @@ auto DuplicateFinderWorker::collectVirtualFiles(const QString& directory_path,
 auto DuplicateFinderWorker::collectVirtualEntry(const sak::FileManagementEntry& entry,
                                                 VirtualWalkState& state,
                                                 int depth) -> std::expected<void, sak::error_code> {
-    const qint64 size = static_cast<qint64>(entry.size_bytes);
+    const auto size = static_cast<qint64>(entry.size_bytes);
     if (entry.regular_file && size >= m_config.minimum_file_size) {
         state.files.append({.path = entry.path, .size = size});
     }
@@ -435,7 +436,7 @@ auto DuplicateFinderWorker::hashVirtualFiles(const QVector<VirtualFile>& files)
         }
         const auto& file = files.at(i);
         Q_EMIT scanProgress(i + 1, static_cast<int>(files.size()), file.path);
-        if (file.size < 0 || static_cast<uint64_t>(file.size) > kDuplicateVirtualReadMaxBytes) {
+        if (file.size < 0 || std::cmp_greater(file.size, kDuplicateVirtualReadMaxBytes)) {
             sak::logWarning("Skipping oversized file-system target entry: {}",
                             file.path.toStdString());
             continue;
@@ -632,7 +633,7 @@ auto DuplicateFinderWorker::calculateHashesParallel(const std::vector<std::files
     const int thread_count = resolveHashThreadCount(m_config.hash_thread_count);
     sak::logInfo("Using {} threads for parallel hashing", thread_count);
 
-    auto job = std::make_shared<ParallelHashJob>();
+    const auto job = std::make_shared<ParallelHashJob>();
     job->m_files = files;  // own a copy so an orphaned task never derefs a dangling caller vector
     job->m_results.resize(files.size());
     job->m_stop = m_hash_stop.get_token();

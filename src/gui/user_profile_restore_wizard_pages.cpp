@@ -4,6 +4,7 @@
 #include "sak/app_data_program_prompt.h"
 #include "sak/app_data_sources.h"
 #include "sak/backup_file_codec.h"
+#include "sak/busy_feedback.h"
 #include "sak/chocolatey_manager.h"
 #include "sak/elevation_gate.h"
 #include "sak/format_utils.h"
@@ -109,7 +110,7 @@ void setMergeModeValue(QComboBox* mode_combo, MergeMode mode) {
 // with a replace/merge mode. This overrides only an incompatible mode, so it never blocks a
 // legitimate manual Replace-vs-Merge choice. Picking an account lands on Merge, because Replace
 // overwrites that person's files and should be asked for.
-void syncMergeModeToDestination(QComboBox* dest_combo, QComboBox* mode_combo) {
+void syncMergeModeToDestination(const QComboBox* dest_combo, QComboBox* mode_combo) {
     if ((dest_combo == nullptr) || (mode_combo == nullptr)) {
         return;
     }
@@ -136,11 +137,15 @@ bool isMappingPairValid(const QString& dest_username, MergeMode mode) {
 // ============================================================================
 
 UserProfileRestoreUserMappingPage::UserProfileRestoreUserMappingPage(QWidget* parent)
-    : QWizardPage(parent), m_scanner(new WindowsUserScanner(this)) {
+    : QWizardPage(parent), m_account_watcher(new QFutureWatcher<UserScanResult>(this)) {
     setTitle(tr("Map Users"));
     setSubTitle(tr("Map backup users to destination users on this system"));
 
     setupUi();
+    connect(m_account_watcher,
+            &QFutureWatcherBase::finished,
+            this,
+            &UserProfileRestoreUserMappingPage::onAccountsRead);
 }
 
 void UserProfileRestoreUserMappingPage::setupUi() {
@@ -174,22 +179,22 @@ void UserProfileRestoreUserMappingPage::setupUi() {
     m_mappingTable->setAccessibleName(tr("User mapping"));
     m_mappingTable->setHorizontalHeaderLabels(
         {tr("Select"), tr("Source User"), tr("->"), tr("Destination User"), tr("Merge Mode")});
-    // The names stretch; the check box, arrow and merge mode take what they need: five equal
-    // columns cut "Merge Into Destinati" (review 3, N2).
-    auto* mapping_header = m_mappingTable->horizontalHeader();
-    mapping_header->setSectionResizeMode(QHeaderView::Stretch);
-    for (const int column :
-         {0, static_cast<int>(KMappingColumnArrow), static_cast<int>(KMappingColumnMergeMode)}) {
-        mapping_header->setSectionResizeMode(column, QHeaderView::ResizeToContents);
-    }
+    // The names take the room; the check box, arrow and merge mode what they need: five
+    // equal columns cut "Merge Into Destinati" (review 3, N2). Every column is the user's
+    // to resize, and the last fills the row (UI standard, column sizing).
+    fitColumnsToContents(m_mappingTable->horizontalHeader(), KMappingColumnSource);
     m_mappingTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_mappingTable->verticalHeader()->setVisible(false);
     // The destination and merge-mode combos are cell widgets: in the padded text area they were
     // 17 px tall and cut their text (UI re-check N2).
     sak::placeCellWidgetsInWholeCells(m_mappingTable);
+    // The rows come from the backup at once; this PC's accounts for the destination lists are read
+    // in the background, and the strip says so until they arrive.
+    m_account_strip = new BusyStrip(this);
+    layout->addWidget(m_account_strip);
     layout->addWidget(m_mappingTable);
-    // Designed empty/loading overlay (R5-G20-7). The destination-user scan in
-    // initializePage() fills this table, so it carries a loading state.
+    // Designed empty-state overlay (R5-G20-7), for a backup with no users. The rows come from the
+    // backup at once, so the account read's busy state is the strip above, not this overlay.
     m_mappingEmptyState = new sak::ui::ViewEmptyState(m_mappingTable, tr("No users to map"));
 
     // Summary
@@ -210,21 +215,75 @@ void UserProfileRestoreUserMappingPage::setupUi() {
     Q_ASSERT(m_autoMapButton);
 }
 
+UserProfileRestoreUserMappingPage::~UserProfileRestoreUserMappingPage() {
+    // The account read holds nothing of the page; stop it and do not wait.
+    m_account_watcher->disconnect(this);
+    m_account_watcher->cancel();
+}
+
 void UserProfileRestoreUserMappingPage::initializePage() {
     Q_ASSERT(m_mappingEmptyState);
-    m_mappingEmptyState->setLoading(tr("Scanning this system for user accounts..."));
-
-    // Scan destination users
-    m_destinationUsers = m_scanner->scanUsers();
-
+    // The accounts only fill the destination lists, so the read skips sizing every profile
+    // (scanUserAccounts), and it runs on a worker thread: Next waits for it, the page does not.
+    m_destinationUsers.clear();
+    m_accounts_read = false;
     loadMappingTable();
     updateSummary();
-    m_mappingEmptyState->clearLoading();
+    setDestinationChoicesEnabled(false);
+    m_account_strip->start(tr("Reading the user accounts on this PC..."));
+    Q_EMIT completeChanged();
+    m_account_watcher->setFuture(QtConcurrent::run([] {
+        WindowsUserScanner scanner;
+        UserScanResult result;
+        result.users = scanner.scanUserAccounts(result.query_ok);
+        return result;
+    }));
+}
+
+bool UserProfileRestoreUserMappingPage::isComplete() const {
+    return m_accounts_read && QWizardPage::isComplete();
+}
+
+void UserProfileRestoreUserMappingPage::onAccountsRead() {
+    const UserScanResult result = m_account_watcher->result();
+    m_accounts_read = true;
+    if (result.query_ok) {
+        m_destinationUsers = result.users;
+        m_account_strip->finish();
+    } else {
+        // A failed read is not a PC with no accounts: say so, and offer what still works.
+        m_account_strip->fail(
+            tr("Could not read this PC's user accounts, so only a new folder is "
+               "offered as a destination. The log has the Windows error."));
+    }
+    for (int row = 0; row < m_mappingTable->rowCount(); ++row) {
+        auto* dest_combo =
+            qobject_cast<QComboBox*>(m_mappingTable->cellWidget(row, KMappingColumnDestination));
+        if (dest_combo == nullptr) {
+            continue;
+        }
+        for (const auto& dest_user : std::as_const(m_destinationUsers)) {
+            dest_combo->addItem(dest_user.username, dest_user.username);
+        }
+    }
+    setDestinationChoicesEnabled(true);
+    updateSummary();
+    Q_EMIT completeChanged();
+}
+
+void UserProfileRestoreUserMappingPage::setDestinationChoicesEnabled(bool enabled) {
+    m_autoMapButton->setEnabled(enabled);
+    for (int row = 0; row < m_mappingTable->rowCount(); ++row) {
+        if (QWidget* dest = m_mappingTable->cellWidget(row, KMappingColumnDestination);
+            dest != nullptr) {
+            dest->setEnabled(enabled);
+        }
+    }
 }
 
 void UserProfileRestoreUserMappingPage::loadMappingTable() {
     Q_ASSERT(m_mappingTable);
-    auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
+    const auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
     if (wiz == nullptr) {
         return;
     }
@@ -290,7 +349,7 @@ void UserProfileRestoreUserMappingPage::loadMappingTable() {
 
 void UserProfileRestoreUserMappingPage::onAutoMap() {
     Q_ASSERT(m_mappingTable);
-    auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
+    const auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
     if (wiz == nullptr) {
         return;
     }
@@ -341,7 +400,7 @@ void UserProfileRestoreUserMappingPage::updateSummary() {
         }
         selected_mappings++;
 
-        auto* dest_combo =
+        const auto* dest_combo =
             qobject_cast<QComboBox*>(m_mappingTable->cellWidget(row, KMappingColumnDestination));
         if ((dest_combo != nullptr) && dest_combo->currentData().toString().isEmpty()) {
             new_users++;
@@ -365,7 +424,7 @@ UserMapping UserProfileRestoreUserMappingPage::buildMappingForRow(
     mapping.selected = true;
 
     // Find source SID
-    auto src_it = std::ranges::find_if(manifest.users, [&](const auto& u) {
+    const auto src_it = std::ranges::find_if(manifest.users, [&](const auto& u) {
         return u.username == mapping.source_username;
     });
     if (src_it != manifest.users.end()) {
@@ -373,7 +432,7 @@ UserMapping UserProfileRestoreUserMappingPage::buildMappingForRow(
     }
 
     // Get destination user
-    auto* dest_combo =
+    const auto* dest_combo =
         qobject_cast<QComboBox*>(m_mappingTable->cellWidget(row, KMappingColumnDestination));
     if (dest_combo != nullptr) {
         mapping.destination_username = dest_combo->currentData().toString();
@@ -381,7 +440,7 @@ UserMapping UserProfileRestoreUserMappingPage::buildMappingForRow(
 
     // Find destination SID
     if (!mapping.destination_username.isEmpty()) {
-        auto dest_it = std::ranges::find_if(m_destinationUsers, [&](const auto& u) {
+        const auto dest_it = std::ranges::find_if(m_destinationUsers, [&](const auto& u) {
             return u.username == mapping.destination_username;
         });
         if (dest_it != m_destinationUsers.end()) {
@@ -390,7 +449,7 @@ UserMapping UserProfileRestoreUserMappingPage::buildMappingForRow(
     }
 
     // Get merge mode
-    auto* mode_combo =
+    const auto* mode_combo =
         qobject_cast<QComboBox*>(m_mappingTable->cellWidget(row, KMappingColumnMergeMode));
     if (mode_combo != nullptr) {
         mapping.mode = static_cast<MergeMode>(mode_combo->currentData().toInt());
@@ -478,6 +537,8 @@ void UserProfileRestoreFolderSelectionPage::setupUi() {
     // Folder table
     m_folderTable = new QTableWidget(0, KFolderColumnCount, this);
     m_folderTable->setAccessibleName(tr("Folders"));
+    // Its check boxes are its selection: rows light on hover only (sak/item_view_rows.h).
+    m_folderTable->setSelectionMode(QAbstractItemView::NoSelection);
     m_folderTable->setHorizontalHeaderLabels(
         {tr("Select"), tr("User"), tr("Folder"), tr("Size"), tr("Files")});
     sak::fitColumnsToContents(m_folderTable->horizontalHeader(), KFolderColumnFolder);
@@ -515,7 +576,7 @@ void UserProfileRestoreFolderSelectionPage::initializePage() {
 
 void UserProfileRestoreFolderSelectionPage::loadFolderTable() {
     Q_ASSERT(m_folderTable);
-    auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
+    const auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
     if (wiz == nullptr) {
         return;
     }
@@ -529,7 +590,7 @@ void UserProfileRestoreFolderSelectionPage::loadFolderTable() {
     m_folderTable->setRowCount(0);
 
     for (const auto& mapping : mappings) {
-        auto user_it = std::ranges::find_if(manifest.users, [&](const auto& u) {
+        const auto user_it = std::ranges::find_if(manifest.users, [&](const auto& u) {
             return u.username == mapping.source_username;
         });
         if (user_it == manifest.users.end()) {
@@ -591,7 +652,8 @@ void UserProfileRestoreFolderSelectionPage::onSelectNone() {
     updateSummary();
 }
 
-void UserProfileRestoreFolderSelectionPage::onFolderSelectionChanged(int, int) {
+void UserProfileRestoreFolderSelectionPage::onFolderSelectionChanged(int /*unused*/,
+                                                                     int /*unused*/) {
     updateSummary();
 }
 
@@ -689,6 +751,8 @@ void UserProfileRestoreAppDataPage::setupUi() {
 
     m_appDataTree = new QTreeWidget(this);
     m_appDataTree->setAccessibleName(tr("Application data"));
+    // Its check boxes are its selection: rows light on hover only (sak/item_view_rows.h).
+    m_appDataTree->setSelectionMode(QAbstractItemView::NoSelection);
     m_appDataTree->setHeaderLabels({tr("Application Data"), tr("Path"), tr("Size")});
     m_appDataTree->setAlternatingRowColors(true);
     m_appDataTree->setRootIsDecorated(true);
@@ -769,7 +833,7 @@ bool UserProfileRestoreAppDataPage::isComplete() const {
 void UserProfileRestoreAppDataPage::loadAppDataSources() {
     Q_ASSERT(m_statusLabel);
     Q_ASSERT(m_summaryLabel);
-    auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
+    const auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
     if (wiz == nullptr) {
         return;
     }
@@ -820,9 +884,9 @@ bool UserProfileRestoreAppDataPage::validatePage() {
     // uses the unchecked paths to skip those app-data subtrees during restore.
     QVector<AppDataSourceInfo> sources;
     for (int c = 0; c < m_appDataTree->topLevelItemCount(); ++c) {
-        auto* category = m_appDataTree->topLevelItem(c);
+        const auto* category = m_appDataTree->topLevelItem(c);
         for (int i = 0; i < category->childCount(); ++i) {
-            auto* leaf = category->child(i);
+            const auto* leaf = category->child(i);
             AppDataSourceInfo info;
             info.name = leaf->text(0);
             info.relative_path = leaf->data(0, kAppDataPathRole).toString();
@@ -924,7 +988,7 @@ void UserProfileRestoreAppDataPage::onItemChanged(QTreeWidgetItem* item, int col
     int total = 0;
     int selected = 0;
     for (int i = 0; i < m_appDataTree->topLevelItemCount(); ++i) {
-        auto* category = m_appDataTree->topLevelItem(i);
+        const auto* category = m_appDataTree->topLevelItem(i);
         for (int j = 0; j < category->childCount(); ++j) {
             total++;
             if (category->child(j)->checkState(0) == Qt::Checked) {
@@ -998,10 +1062,13 @@ void UserProfileRestoreNetworksPage::setupUi() {
 
     m_networkTree = new QTreeWidget(this);
     m_networkTree->setAccessibleName(tr("Known networks"));
+    // Its check boxes are its selection: rows light on hover only (sak/item_view_rows.h).
+    m_networkTree->setSelectionMode(QAbstractItemView::NoSelection);
     m_networkTree->setHeaderLabels({tr("Network Name (SSID)"), tr("Security Type")});
     m_networkTree->setAlternatingRowColors(true);
-    m_networkTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_networkTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    // Every column as wide as what it holds and the user's to resize; the last fills the row and
+    // the network name takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_networkTree->header(), 0);
     m_networkTree->setEnabled(false);
     connect(m_networkTree,
             &QTreeWidget::itemChanged,
@@ -1077,7 +1144,7 @@ bool UserProfileRestoreNetworksPage::isComplete() const {
 void UserProfileRestoreNetworksPage::loadNetworkProfiles() {
     Q_ASSERT(m_statusLabel);
     Q_ASSERT(m_summaryLabel);
-    auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
+    const auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
     if (wiz == nullptr) {
         return;
     }
@@ -1157,7 +1224,7 @@ void UserProfileRestoreNetworksPage::populateTree(const QVector<WifiProfileInfo>
                                 .arg(profiles.size()));
 }
 
-void UserProfileRestoreNetworksPage::onItemChanged(QTreeWidgetItem*, int column) {
+void UserProfileRestoreNetworksPage::onItemChanged(QTreeWidgetItem* /*unused*/, int column) {
     Q_ASSERT(m_summaryLabel);
     Q_ASSERT(m_networkTree);
     if (column != 0) {
@@ -1227,13 +1294,15 @@ void UserProfileRestoreEthernetPage::setupUi() {
 
     m_ethernetTable = new QTableWidget(0, KEthernetColumnCount, this);
     m_ethernetTable->setAccessibleName(tr("Network adapter settings"));
-    m_ethernetTable->setHorizontalHeaderLabels({tr("Select"),
-                                                tr("Adapter"),
-                                                tr("DHCP"),
-                                                tr("IP Address"),
-                                                tr("Subnet"),
-                                                tr("Gateway"),
-                                                tr("DNS")});
+    m_ethernetTable->setHorizontalHeaderLabels({
+        tr("Select"),
+        tr("Adapter"),
+        tr("DHCP"),
+        tr("IP Address"),
+        tr("Subnet"),
+        tr("Gateway"),
+        tr("DNS"),
+    });
     sak::fitColumnsToContents(m_ethernetTable->horizontalHeader(), KEthernetColumnCount - 1);
     m_ethernetTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_ethernetTable->verticalHeader()->setVisible(false);
@@ -1302,7 +1371,7 @@ bool UserProfileRestoreEthernetPage::isComplete() const {
 void UserProfileRestoreEthernetPage::loadEthernetConfigs() {
     Q_ASSERT(m_statusLabel);
     Q_ASSERT(m_summaryLabel);
-    auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
+    const auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
     if (wiz == nullptr) {
         return;
     }
@@ -1351,7 +1420,7 @@ bool UserProfileRestoreEthernetPage::validatePage() {
     QVector<EthernetConfigInfo> selected = m_configs;
     const int rows = m_ethernetTable->rowCount();
     for (int i = 0; i < selected.size() && i < rows; ++i) {
-        auto* check_item = m_ethernetTable->item(i, 0);
+        const auto* check_item = m_ethernetTable->item(i, 0);
         selected[i].selected = check_item != nullptr && check_item->checkState() == Qt::Checked;
     }
     wiz->setEthernetConfigs(selected);
@@ -1716,7 +1785,18 @@ bool UserProfileRestorePermissionSettingsPage::collectPassword(UserProfileRestor
     if (!accepted || password.isEmpty()) {
         return false;
     }
-    if (!backupPasswordOpens(wiz->backupPath(), password)) {
+    // The check derives the key and decrypts a block of the backup, which on a slow drive takes
+    // seconds: it runs on a worker thread under a busy dialog the person can cancel.
+    const QString backup_path = wiz->backupPath();
+    const std::optional<bool> opens = sak::runWithBusyDialog<bool>(
+        this,
+        tr("Encrypted Backup"),
+        tr("Checking the password against the backup..."),
+        [backup_path, password] { return backupPasswordOpens(backup_path, password); });
+    if (!opens.has_value()) {
+        return false;  // Cancelled: nothing was changed, and the page stays as it was.
+    }
+    if (!*opens) {
         sak::showWarningLogged(this,
                                tr("Wrong Password"),
                                tr("That password does not open this backup. Nothing was changed."));
@@ -1772,6 +1852,8 @@ UserProfileRestoreAppRestorePage::UserProfileRestoreAppRestorePage(QWidget* pare
 void UserProfileRestoreAppRestorePage::setupAppTree(QVBoxLayout* layout) {
     m_appTree = new QTreeWidget(this);
     m_appTree->setAccessibleName(tr("Applications"));
+    // Its check boxes are its selection: rows light on hover only (sak/item_view_rows.h).
+    m_appTree->setSelectionMode(QAbstractItemView::NoSelection);
     m_appTree->setHeaderLabels({tr("Application"), tr("Version"), tr("Chocolatey Package")});
     m_appTree->setAlternatingRowColors(true);
     m_appTree->setRootIsDecorated(true);
@@ -1891,7 +1973,7 @@ bool UserProfileRestoreAppRestorePage::isComplete() const {
 void UserProfileRestoreAppRestorePage::loadApps() {
     Q_ASSERT(m_statusLabel);
     Q_ASSERT(m_summaryLabel);
-    auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
+    const auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard());
     if (wiz == nullptr) {
         return;
     }
@@ -1958,7 +2040,7 @@ void UserProfileRestoreAppRestorePage::loadApps() {
 static QPair<int, int> countEnabledCategoryApps(QTreeWidgetItem* category) {
     int total = 0, selected = 0;
     for (int child_index = 0; child_index < category->childCount(); ++child_index) {
-        auto* item = category->child(child_index);
+        const auto* item = category->child(child_index);
         if (!(item->flags() & Qt::ItemIsEnabled)) {
             continue;
         }
@@ -2086,7 +2168,7 @@ void UserProfileRestoreAppRestorePage::updateParentCheckState(QTreeWidgetItem* p
     int enabled_count = 0;
 
     for (int i = 0; i < parent->childCount(); ++i) {
-        auto* child = parent->child(i);
+        const auto* child = parent->child(i);
         if (!(child->flags() & Qt::ItemIsEnabled)) {
             continue;
         }
@@ -2179,7 +2261,7 @@ void UserProfileRestoreAppRestorePage::onInstallApps() {
     m_progressBar->setValue(0);
 
     auto* watcher = new QFutureWatcher<QPair<int, int>>(this);
-    connect(watcher, &QFutureWatcher<QPair<int, int>>::finished, this, [this, watcher]() {
+    connect(watcher, &QFutureWatcher<QPair<int, int>>::finished, this, [this, watcher] {
         const auto [installed, failed] = watcher->result();
         watcher->deleteLater();
 
@@ -2200,7 +2282,7 @@ void UserProfileRestoreAppRestorePage::onInstallApps() {
     });
 
     const QPointer<UserProfileRestoreAppRestorePage> self(this);
-    watcher->setFuture(QtConcurrent::run([self, selected_apps]() -> QPair<int, int> {
+    watcher->setFuture(QtConcurrent::run([self, selected_apps] -> QPair<int, int> {
         // Task is page-agnostic: it captures only a QPointer and posts UI updates
         // through it, so a page destroyed mid-install cannot be dereferenced.
         return installAppsSequentially(selected_apps, self);
@@ -2243,9 +2325,9 @@ QVector<RestoreAppInfo> UserProfileRestoreAppRestorePage::collectSelectedApps() 
     QSet<QString> seen_packages;
     for (int category_index = 0; category_index < m_appTree->topLevelItemCount();
          ++category_index) {
-        auto* category = m_appTree->topLevelItem(category_index);
+        const auto* category = m_appTree->topLevelItem(category_index);
         for (int child_index = 0; child_index < category->childCount(); ++child_index) {
-            auto* app_item = category->child(child_index);
+            const auto* app_item = category->child(child_index);
             if ((app_item->flags() & Qt::ItemIsEnabled) == 0 ||
                 app_item->checkState(0) != Qt::Checked) {
                 continue;
@@ -2267,7 +2349,7 @@ QVector<RestoreAppInfo> UserProfileRestoreAppRestorePage::collectSelectedApps() 
 QPair<int, int> UserProfileRestoreAppRestorePage::installAppsSequentially(
     const QVector<RestoreAppInfo>& apps, QPointer<UserProfileRestoreAppRestorePage> page) {
     const int total = static_cast<int>(apps.size());
-    auto choco_manager = std::make_shared<ChocolateyManager>();
+    const auto choco_manager = std::make_shared<ChocolateyManager>();
     if (!choco_manager->initialize(bundledChocolateyRoot())) {
         return {0, total};
     }
@@ -2282,7 +2364,7 @@ QPair<int, int> UserProfileRestoreAppRestorePage::installAppsSequentially(
         if (auto* live = page.data()) {
             QMetaObject::invokeMethod(
                 live,
-                [page, name = app.name, index = i, total]() {
+                [page, name = app.name, index = i, total] {
                     if (page) {
                         page->m_statusLabel->setText(page->tr("Installing %1 (%2/%3)...")
                                                          .arg(name)
@@ -2297,7 +2379,7 @@ QPair<int, int> UserProfileRestoreAppRestorePage::installAppsSequentially(
         config.package_name = app.choco_package;
         config.auto_confirm = true;
 
-        auto result = choco_manager->installPackage(config);
+        const auto result = choco_manager->installPackage(config);
         if (result.success) {
             installed++;
         } else {
@@ -2310,7 +2392,7 @@ QPair<int, int> UserProfileRestoreAppRestorePage::installAppsSequentially(
         if (auto* live = page.data()) {
             QMetaObject::invokeMethod(
                 live,
-                [page, value = i + 1]() {
+                [page, value = i + 1] {
                     if (page) {
                         page->m_progressBar->setValue(value);
                     }

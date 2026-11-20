@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11: an image that starts only from a Ventoy drive goes on one, and erasing a stick for Ventoy takes the typed word. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/flasher_ventoy_path.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_image_flasher_panel",
+  "ctest_regex": "^test_image_flasher_panel$",
+  "mutants": [
+    {
+      "id": "Ventoy-only image goes raw",
+      "file": "src/gui/image_flasher_panel.cpp",
+      "find": "if (sak::image_catalog::needsVentoyDrive(m_selected_image_path)) {",
+      "replace": "if (!sak::image_catalog::needsVentoyDrive(m_selected_image_path) && m_selected_image_path.isNull()) {",
+      "expect": "killed",
+      "why": "Hiren's BootCD PE would be decided by the install-image check: aVentoyOnlyImageGoesToAVentoyDrive fails."
+    },
+    {
+      "id": "typed word ignored",
+      "file": "src/gui/image_flasher_panel.cpp",
+      "find": "dialog.textValue().trimmed() == QStringLiteral(\"ERASE\");",
+      "replace": "true;",
+      "expect": "killed",
+      "why": "Any answer would erase the stick: erasingForVentoyTakesTheTypedWord fails."
+    }
+  ]
+}

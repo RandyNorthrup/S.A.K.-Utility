@@ -6,10 +6,12 @@
 
 #include "sak/email_calendar_dialog.h"
 
+#include "sak/app_paths.h"
+#include "sak/busy_feedback.h"
 #include "sak/email_constants.h"
-#include "sak/email_html_sanitizer.h"
 #include "sak/email_ics_writer.h"
 #include "sak/email_inspector_controller.h"
+#include "sak/email_preview_pane.h"
 #include "sak/email_safe_text_browser.h"
 #include "sak/io_write_utils.h"
 #include "sak/layout_constants.h"
@@ -43,7 +45,6 @@
 #include <QPainterPath>
 #include <QPaintEvent>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
@@ -853,7 +854,12 @@ EmailCalendarDialog::EmailCalendarDialog(::EmailInspectorController* controller,
     loadCalendarItems();
 }
 
-EmailCalendarDialog::~EmailCalendarDialog() = default;
+EmailCalendarDialog::~EmailCalendarDialog() {
+    // The read holds nothing of this dialog: ask it to stop and do not wait.
+    if (m_reading && m_controller != nullptr) {
+        m_controller->stopFolderRead();
+    }
+}
 
 bool EmailCalendarDialog::eventFilter(QObject* watched, QEvent* event) {
     // Activate the month/year quick-jump on a mouse press OR a keyboard
@@ -1198,12 +1204,15 @@ void EmailCalendarDialog::setupCalendarViews(QSplitter* splitter) {
 
 void EmailCalendarDialog::setupDetailPanel(QSplitter* splitter) {
     // Renders an untrusted appointment body; deny non-data: resource loads and link navigation.
-    m_detail_browser = new EmailSafeTextBrowser(this);
-    m_detail_browser->setAccessibleName(tr("Calendar event details"));
-    m_detail_browser->setMinimumWidth(email::kCalendarDetailMinWidth);
-    m_detail_browser->setPlaceholderText(tr("Select an event to view details"));
-    m_detail_browser->setStyleSheet(ui::leftBorderStyle(ui::kColorBorderDefault));
-    splitter->addWidget(m_detail_browser);
+    // An appointment's body is mail-file markup: the same preview pane as the Email Inspector,
+    // which shows it only in the web host's UNTRUSTED view and as text otherwise.
+    m_detail_pane = new EmailPreviewPane(tr("Select an event to view details"), this);
+    m_detail_pane->setAccessibleName(tr("Calendar event details"));
+    m_detail_pane->setMinimumWidth(email::kCalendarDetailMinWidth);
+    connect(m_detail_pane, &EmailPreviewPane::logOutput, this, [](const QString& message) {
+        sak::logInfo("{}", message.toStdString());
+    });
+    splitter->addWidget(m_detail_pane);
 }
 
 // ============================================================================
@@ -1225,6 +1234,13 @@ void EmailCalendarDialog::setupFooter(QVBoxLayout* parent_layout) {
     m_status_label = new QLabel(this);
     m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
     layout->addWidget(m_status_label);
+    m_read_strip = new BusyStrip(this);
+    connect(m_read_strip, &BusyStrip::stopRequested, this, [this] {
+        if (m_controller != nullptr) {
+            m_controller->stopFolderRead();
+        }
+    });
+    layout->addWidget(m_read_strip, 1);
 
     layout->addStretch();
 
@@ -1284,18 +1300,57 @@ void EmailCalendarDialog::loadCalendarItems() {
     m_date_index.clear();
     m_node_index.clear();
 
-    connect(m_controller,
-            &::EmailInspectorController::folderItemsLoaded,
-            this,
-            &EmailCalendarDialog::onItemsLoaded);
+    // The folders and every event's record are read on a worker thread, so the dialog opens at
+    // once and says what it is reading; the reads are the ones the panel's navigation makes (L15).
+    // An event clicked before its record arrived still asks for it through the navigation.
     connect(m_controller,
             &::EmailInspectorController::itemDetailLoaded,
             this,
             &EmailCalendarDialog::onDetailLoaded);
+    connect(m_controller,
+            &::EmailInspectorController::foldersRead,
+            this,
+            &EmailCalendarDialog::onFoldersRead);
+    connect(m_controller,
+            &::EmailInspectorController::foldersReadProgress,
+            this,
+            &EmailCalendarDialog::onFoldersReadProgress);
+    m_reading = true;
+    m_read_strip->start(tr("Reading the calendar folders..."), tr("Stop"));
+    m_controller->readFoldersWithDetails({
+        .folder_ids = m_folder_ids,
+        .per_folder_limit = email::kCalendarMaxEventsPerFolder,
+        .detail_types = {EmailItemType::Calendar, EmailItemType::MeetingRequest},
+        .max_details = 0,
+    });
+}
 
-    for (const uint64_t folder_id : m_folder_ids) {
-        m_controller->loadFolderItems(folder_id, 0, email::kCalendarMaxEventsPerFolder);
+void EmailCalendarDialog::onFoldersReadProgress(int done, int total) {
+    m_read_strip->setText(tr("Reading calendar events: %1 of %2").arg(done).arg(total));
+    m_read_strip->setProgress(done, total);
+}
+
+void EmailCalendarDialog::onFoldersRead(const EmailFolderReadResult& result) {
+    if (!m_reading) {
+        return;  // Another view's read.
     }
+    m_reading = false;
+    if (!result.error.isEmpty()) {
+        m_status_label->setText(tr("Could not read the calendar"));
+        m_read_strip->fail(tr("Could not read the calendar: %1").arg(result.error));
+        return;
+    }
+    m_prefetched_details = result.details;
+    if (result.stopped) {
+        // Stopped part way: what was read is shown as a whole, as if those were all the folders.
+        m_folders_loaded = static_cast<int>(m_folder_ids.size() - result.pages.size());
+    }
+    for (const EmailFolderReadPage& page : result.pages) {
+        onItemsLoaded(page.folder_id, page.items, page.total);
+    }
+    m_prefetched_details.clear();
+    m_read_strip->finish(result.stopped ? tr("Stopped: only the events read so far are shown.")
+                                        : QString());
 }
 
 // ============================================================================
@@ -1597,6 +1652,16 @@ sak::PstItemDetail eventAsDetail(const CalendarEvent& evt) {
     return detail;
 }
 
+/// Write @p bytes into @p staged and publish it over the name the person chose; the reason when
+/// it fails.
+std::expected<void, QString> writeAndPublish(sak::no_follow::StagedFile& staged,
+                                             const QByteArray& bytes) {
+    if (!sak::writeFully(staged.device(), bytes)) {
+        return std::unexpected(staged.device().errorString());
+    }
+    return staged.publish(sak::no_follow::Publish::ReplaceName);
+}
+
 }  // namespace
 
 void EmailCalendarDialog::exportSingleEventIcs(const CalendarEvent& evt) {
@@ -1608,29 +1673,43 @@ void EmailCalendarDialog::exportSingleEventIcs(const CalendarEvent& evt) {
     if (file_path.isEmpty()) {
         return;
     }
+    if (const auto written = writeEventIcs(evt, file_path); !written) {
+        sak::showWarningLogged(this, tr("Export Failed"), written.error());
+        return;
+    }
+    reportExportNotes(eventAsDetail(evt));
+}
 
-    // QSaveFile, so a failed write never leaves a truncated .ics in place of a good one.
-    const sak::PstItemDetail detail = eventAsDetail(evt);
-    QSaveFile file(file_path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        sak::showWarningLogged(
-            this,
-            tr("Export Failed"),
-            tr("Could not open '%1' for writing:\n%2").arg(file_path, file.errorString()));
-        return;
-    }
-    const QByteArray ics = sak::buildIcsCalendar({detail}, QDateTime::currentDateTimeUtc());
-    if (!sak::writeFully(file, ics) || !file.commit()) {
-        sak::showWarningLogged(
-            this,
-            tr("Export Failed"),
-            tr("Failed while writing '%1':\n%2").arg(file_path, file.errorString()));
-        return;
-    }
+void EmailCalendarDialog::reportExportNotes(const sak::PstItemDetail& detail) {
+    // The notes name the event's subject, which comes from the mail file: shown as written.
     const QStringList notes = sak::icsEventNotes(detail);
     if (!notes.isEmpty()) {
-        sak::showWarningLogged(this, tr("Exported With a Note"), notes.join(QLatin1Char('\n')));
+        sak::showPlainMessageLogged(this,
+                                    {
+                                        .icon = QMessageBox::Warning,
+                                        .title = tr("Exported With a Note"),
+                                        .text = notes.join(QLatin1Char('\n')),
+                                    });
     }
+}
+
+std::expected<void, QString> EmailCalendarDialog::writeEventIcs(const CalendarEvent& evt,
+                                                                const QString& file_path) {
+    // Staged under a random name in the chosen folder and renamed over the name only when whole,
+    // so a failed write never leaves a truncated .ics in place of a good one, and a link at the
+    // folder is refused, never followed.
+    auto staged = sak::app_paths::stageFile(file_path);
+    if (!staged) {
+        return std::unexpected(
+            tr("Could not open '%1' for writing:\n%2").arg(file_path, staged.error()));
+    }
+    const QByteArray ics = sak::buildIcsCalendar({eventAsDetail(evt)},
+                                                 QDateTime::currentDateTimeUtc());
+    if (const auto published = writeAndPublish(*staged, ics); !published) {
+        return std::unexpected(
+            tr("Failed while writing '%1':\n%2").arg(file_path, published.error()));
+    }
+    return {};
 }
 
 void EmailCalendarDialog::copyEventDetailsToClipboard(const CalendarEvent& evt) {
@@ -1693,11 +1772,14 @@ void EmailCalendarDialog::onItemsLoaded(uint64_t /*folder_id*/,
 
     // An event's day is its start, which only its full record holds. The contents table's date is
     // when the item arrived, so placing events by it put a meeting on the day its invitation was
-    // sent. Item reads run on this thread, so each reply lands before the next request.
+    // sent. The records were read with the folders, on the worker thread (readFoldersWithDetails).
     rebuildDateIndex();
     m_loading_event_details = true;
     for (const auto& evt : QVector<CalendarEvent>(m_all_events)) {
-        m_controller->loadItemDetail(evt.node_id);
+        if (const auto read = m_prefetched_details.constFind(evt.node_id);
+            read != m_prefetched_details.cend()) {
+            onDetailLoaded(*read);
+        }
     }
     m_loading_event_details = false;
 
@@ -1838,7 +1920,7 @@ void EmailCalendarDialog::displayEventSummary(const CalendarEvent& evt) {
                        .arg(ui::kHtmlDetailPaddingPx)
                        .arg(ui::kCssRadiusSmallPx)
                        .arg(ui::kHtmlDetailPaddingPx)
-                       .arg(ui::htmlColor(ui::kColorTextHeading))
+                       .arg(QString::fromLatin1(ui::kColorTextHeading))
                        .arg(ui::kCssPaddingSmallPx)
                        .arg(evt.subject.toHtmlEscaped());
 
@@ -1873,10 +1955,15 @@ void EmailCalendarDialog::displayEventSummary(const CalendarEvent& evt) {
     if (evt.attachment_count > 0) {
         appendHtmlField(html, QStringLiteral("Attachments"), QString::number(evt.attachment_count));
     }
-    html += buildBodyHtml(evt);
-
     html += QStringLiteral("</div>");
-    m_detail_browser->setHtml(html);
+    // The card above is S.A.K.'s, every value escaped; the body is the mail file's markup and goes
+    // to the pane, which shows it only in the UNTRUSTED view (an appointment with a text body only
+    // keeps the card, with the text escaped under it).
+    email_preview::PreviewInput input;
+    input.header_html = std::move(html);
+    input.body_html = evt.body_html;
+    input.body_plain = evt.body_plain;
+    m_detail_pane->showMessage(input);
 }
 
 QString EmailCalendarDialog::buildDateHtml(const CalendarEvent& evt) {
@@ -1893,7 +1980,7 @@ QString EmailCalendarDialog::buildDateHtml(const CalendarEvent& evt) {
                     evt.end_time.time().toString(QStringLiteral("h:mm AP"));
     }
     return QString::fromLatin1(ui::kHtmlParagraphColorMargin)
-        .arg(ui::htmlColor(ui::kColorTextSecondary))
+        .arg(QString::fromLatin1(ui::kColorTextSecondary))
         .arg(ui::kCssPaddingTinyPx)
         .arg(date_str);
 }
@@ -1942,26 +2029,6 @@ QString EmailCalendarDialog::buildAttendeesHtml(const CalendarEvent& evt) {
     return html;
 }
 
-QString EmailCalendarDialog::buildBodyHtml(const CalendarEvent& evt) {
-    if (!evt.body_html.isEmpty()) {
-        // An appointment body is attacker-authored markup like any mail body. Strip active
-        // content with the same sanitizer the export writers use; the detail view's
-        // EmailSafeTextBrowser then denies every non-data: resource load, so a surviving
-        // <img src="file:///..."> or remote tracking pixel is inert as well.
-        return QString::fromLatin1(ui::kHtmlHorizontalRule)
-                   .arg(ui::kCssBorderWidthDefaultPx)
-                   .arg(ui::htmlColor(ui::kColorBorderDefault)) +
-               sanitizeEmailBodyHtml(evt.body_html);
-    }
-    if (!evt.body_plain.isEmpty()) {
-        return QString::fromLatin1(ui::kHtmlHorizontalRulePreWrapParagraph)
-            .arg(ui::kCssBorderWidthDefaultPx)
-            .arg(ui::htmlColor(ui::kColorBorderDefault))
-            .arg(evt.body_plain.toHtmlEscaped());
-    }
-    return {};
-}
-
 // ============================================================================
 // Day event list (sidebar)
 // ============================================================================
@@ -1994,7 +2061,7 @@ void EmailCalendarDialog::populateDayEventList(const QDate& date) {
         m_day_event_list->setItem(row, DayColTime, time_item);
 
         auto* subj_item = new QTableWidgetItem(repeatMark(*evt) + evt->subject);
-        subj_item->setToolTip(evt->recurrence.description);
+        subj_item->setToolTip(plainToolTip(evt->recurrence.description));
         subj_item->setData(Qt::UserRole, QVariant::fromValue(evt->node_id));
         subj_item->setBackground(fill);
         m_day_event_list->setItem(row, DayColSubject, subj_item);

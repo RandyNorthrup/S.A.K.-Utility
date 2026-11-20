@@ -24,12 +24,18 @@
 
 #pragma once
 
+#include "sak/network_diagnostic_types.h"
+
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <optional>
 
 namespace sak {
+
+/// @brief Reads one adapter's current settings by name; empty when it cannot be found.
+using AdapterReadback = std::function<std::optional<NetworkAdapterInfo>(const QString& name)>;
 
 /// @brief The outcome of an adapter administration attempt.
 struct AdapterAdminOutcome {
@@ -195,6 +201,25 @@ inline constexpr AdapterIpv4Dialect kTechnicianIpv4Dialect{DnsRegistration::Nets
                                                        const QString& gateway,
                                                        AdapterIpv4Dialect dialect);
 
+/// @brief A static IPv4 setup as a technician types it.
+struct StaticIpv4Setup {
+    QString address;
+    QString mask;
+    QString gateway;
+    /// The DNS servers to keep; empty leaves DNS alone.
+    QStringList dns_servers;
+};
+
+/// @brief Apply @p setup: the address and gateway, then its DNS servers as static servers.
+///
+/// Setting a static address drops the DNS servers a DHCP lease gave (L5, v0.9.3: the adapter was
+/// left with none). The caller passes the servers to keep: the adapter's current ones unless the
+/// technician changed them. The adapter is read back afterwards and the message says what it has.
+[[nodiscard]] AdapterAdminOutcome setAdapterStaticIpv4Setup(const QString& adapter_name,
+                                                            const StaticIpv4Setup& setup,
+                                                            AdapterIpv4Dialect dialect,
+                                                            const AdapterReadback& read_back);
+
 /// @brief The outcome of a static-DNS apply, which is more than one netsh call.
 struct DnsApplyOutcome {
     /// True only when EVERY step succeeded.
@@ -216,21 +241,57 @@ struct DnsApplyOutcome {
                                                   const QStringList& servers,
                                                   DnsRegistration registration);
 
-/// @brief The outcome of switching an adapter to DHCP, which is an address step plus a DNS step.
+/// @brief The outcome of switching an adapter to DHCP: an address step, a DNS step, then a lease
+///        renew and a read-back of what the adapter got.
 struct DhcpApplyOutcome {
-    /// True only when both steps succeeded.
+    /// True when both switching steps succeeded. The lease is reported separately: an adapter in
+    /// DHCP mode waiting for a server is switched, not failed.
     bool succeeded{false};
 
     /// True when DNS was switched to automatic as well. False leaves DNS pinned to the previous
     /// static servers, which is a genuinely partial result the caller must surface.
     bool dns_switched{false};
 
-    /// Human-readable outcome; never empty on failure.
+    /// True once the adapter reads back a DHCP address (not a 169.254 self-assigned one) and a
+    /// default gateway. False after a successful switch means "waiting for an address".
+    bool lease_obtained{false};
+
+    /// What the adapter read back after the renew.
+    QString ipv4_address;
+    QString ipv4_gateway;
+    QStringList ipv4_dns;
+
+    /// Human-readable outcome; never empty.
     QString message;
 };
 
-/// @brief Switch an adapter's IPv4 address AND DNS to automatic (DHCP).
+
+/// How long a switch to DHCP waits, after its renew, for the lease's address and gateway.
+inline constexpr int kDhcpLeaseWaitMs = 15'000;
+
+/// @brief Switch an adapter's IPv4 address AND DNS to automatic (DHCP). Only the switch: the lease
+///        comes when Windows next asks for one (enableAdapterDhcp asks now).
 [[nodiscard]] DhcpApplyOutcome setAdapterDhcpMode(const QString& adapter_name);
+
+/// @brief After a successful switch to DHCP: renew the adapter's lease, wait up to
+///        @p lease_wait_ms for an address and a default gateway, and record what it read back
+///        in @p outcome, whose message then says what the adapter got, or honestly that it is
+///        still waiting ("DHCP enabled, waiting for an address").
+void completeDhcpSwitch(const QString& adapter_name,
+                        DhcpApplyOutcome& outcome,
+                        const AdapterReadback& read_back,
+                        int lease_wait_ms);
+
+/// @brief Enable DHCP on an adapter: setAdapterDhcpMode(), then completeDhcpSwitch().
+///
+/// Switching from a static address left no default gateway until the lease was renewed (L5,
+/// v0.9.3). Blocks for the renew and the wait, so it runs off the GUI thread.
+[[nodiscard]] DhcpApplyOutcome enableAdapterDhcp(const QString& adapter_name);
+
+/// enableAdapterDhcp() with the read-back and its wait given: a test reads a fake adapter.
+[[nodiscard]] DhcpApplyOutcome enableAdapterDhcp(const QString& adapter_name,
+                                                 const AdapterReadback& read_back,
+                                                 int lease_wait_ms);
 
 // ---------------------------------------------------------------------------
 // Putting settings back after a network reset

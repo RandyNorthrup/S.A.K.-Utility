@@ -11,6 +11,8 @@
 #include <QTcpServer>
 #include <QtTest/QtTest>
 
+#include <thread>
+
 using namespace sak;
 
 class TestPortScanner : public QObject {
@@ -39,6 +41,7 @@ private Q_SLOTS:
     // -- ScanConfig defaults --------------------------------------
     void scanConfig_defaults();
     void openPortResponseIsTheConnectTime();
+    void cancelEndsAProbeInFlight();
 };
 
 // ===================================================================
@@ -160,6 +163,33 @@ void TestPortScanner::scanConfig_defaults() {
     QCOMPARE(config.timeoutMs, netdiag::kDefaultPortScanTimeoutMs);
     QCOMPARE(config.maxConcurrent, netdiag::kDefaultMaxConcurrent);
     QCOMPARE(config.grabBanners, true);
+}
+
+// Each probe ran on a stack thread its caller joined without bound, and a probe paid no
+// attention to Cancel: a port that accepts and never speaks held the scan for its whole banner
+// wait (twice two seconds). A probe now ends within one poll of the scanner's cancel.
+void TestPortScanner::cancelEndsAProbeInFlight() {
+    constexpr int kInFlightMs = 300;
+    constexpr int kScanEndMs = 60'000;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    sak::PortScanner scanner;
+    QSignalSpy complete(&scanner, &sak::PortScanner::scanComplete);
+    sak::PortScanner::ScanConfig config;
+    config.target = QStringLiteral("127.0.0.1");
+    config.ports = {server.serverPort()};
+    config.timeoutMs = 3000;
+    config.grabBanners = true;
+    std::thread scan([&scanner, &config]() { scanner.scan(config); });
+    QTest::qWait(kInFlightMs);
+    scanner.cancel();
+    scan.join();
+    QTRY_COMPARE_WITH_TIMEOUT(complete.count(), 1, kScanEndMs);
+    const auto results = complete.first().at(0).value<QVector<sak::PortScanResult>>();
+    QCOMPARE(results.size(), 1);
+    // A probe that waited out its banner timers reports the port Open; one Cancel ended reports
+    // that it was cancelled.
+    QCOMPARE(results.first().errorMessage, QStringLiteral("Port scan cancelled"));
 }
 
 QTEST_MAIN(TestPortScanner)

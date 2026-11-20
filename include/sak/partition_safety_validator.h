@@ -110,6 +110,14 @@ public:
     /// thin-provisioned disk: Windows allows no full format there, which is how it reports a
     /// virtual disk file, and says only "Not Supported". One text for the queue and the script.
     [[nodiscard]] static QString thinDiskFullFormatRefusal(const QString& what);
+    /// Why Sanitize Disk cannot be queued for @p disk with @p operation's method, from what the
+    /// scan knows: not an NVMe drive, a volume mounted at a drive letter, a scan that could not ask
+    /// the drive which methods it offers, a method it does not offer (or one Windows' request
+    /// cannot send), no typed confirmation. Empty when it may be queued. (The running Windows'
+    /// disks are refused with every destructive disk operation.) Apply's script asks the drive
+    /// itself again, and also refuses a drive already sanitizing.
+    [[nodiscard]] static QStringList sanitizeRefusals(const PartitionDiskInfo& disk,
+                                                      const PartitionOperation& operation);
 
 private:
     static void validateDiskOperation(const PartitionInventory& inventory,
