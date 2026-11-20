@@ -1,0 +1,41 @@
+{
+  "_comment": "v0.9.4 lane L11 (testpc2's live 26300 run, coordinator 2026-11-17): a servicing tool's own helpers may finish for up to helper_wait_ms after it exits, and one still running then fails the step, naming the tool; every mount attempt is discarded before serviceIso returns, even one that reported a failure. Proved through the fake dism/expand/7z in test_windows_image_servicer. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/servicing_helpers_and_mounts.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_image_servicer",
+  "ctest_regex": "^test_windows_image_servicer$",
+  "mutants": [
+    {
+      "id": "helpers given no time",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": ".child_policy = ChildProcessPolicy::WaitForJobEmpty,",
+      "replace": ".child_policy = ChildProcessPolicy::KillOnRootExit,",
+      "expect": "killed",
+      "why": "A helper that finishes within the wait would be stopped and the step failed: aToolsHelperThatFinishesInTimeIsWaitedFor fails."
+    },
+    {
+      "id": "a helper outliving the wait passes",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (result->descendants_stopped) {",
+      "replace": "if (result->descendants_stopped && result->exit_code != 0) {",
+      "expect": "killed",
+      "why": "A step whose helpers had to be stopped would count as done: aToolsHelperThatOutlivesTheWaitFailsTheStep fails."
+    },
+    {
+      "id": "only a successful mount discarded",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    m_mounted = true;",
+      "replace": "    m_mounted = mounted.has_value();",
+      "expect": "killed",
+      "why": "WinRE mounted by a mount that reported a failure would be left mounted: aMountThatReportedAFailureIsStillDiscarded(WinRE) fails."
+    },
+    {
+      "id": "Windows Setup's image left mounted after a failed mount",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    // Discarded even when the mount reported a failure: DISM may have mounted it all the same.\n",
+      "replace": "    if (!step) {\n        return step;\n    }\n",
+      "expect": "killed",
+      "why": "borrowSetupDism would return before its discard: aMountThatReportedAFailureIsStillDiscarded(Windows Setup's image) fails."
+    }
+  ]
+}

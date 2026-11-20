@@ -10,6 +10,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <utility>
 
 namespace sak::ai {
 
@@ -112,7 +113,7 @@ AiToolAvailability AiToolHealthLedger::check(const QString& key, QDateTime now_u
         return result;
     }
 
-    const QDateTime now = normalizedNow(now_utc);
+    const QDateTime now = normalizedNow(std::move(now_utc));
     if (it->disabled_until_utc.isValid() && it->disabled_until_utc > now) {
         result.available = false;
         result.failure_class = QStringLiteral("health_backoff");
@@ -155,7 +156,7 @@ void AiToolHealthLedger::recordSuccess(const QString& key, qint64 latency_ms, QD
     if (rec == nullptr) {
         return;
     }
-    rec->last_success_utc = normalizedNow(now_utc);
+    rec->last_success_utc = normalizedNow(std::move(now_utc));
     rec->last_latency_ms = std::clamp<qint64>(latency_ms, 0, kAiToolHealthMaxLatencyMs);
     incrementSaturating(&rec->success_count);
     rec->consecutive_failures = 0;
@@ -172,7 +173,7 @@ void AiToolHealthLedger::recordFailure(const QString& key,
     if (rec == nullptr) {
         return;
     }
-    const QDateTime now = normalizedNow(now_utc);
+    const QDateTime now = normalizedNow(std::move(now_utc));
     rec->last_failure_utc = now;
     rec->last_latency_ms = std::clamp<qint64>(latency_ms, 0, kAiToolHealthMaxLatencyMs);
     rec->last_failure_class = failure_class.trimmed().isEmpty()

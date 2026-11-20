@@ -13,7 +13,9 @@
 #include "sak/elevated_pipe_protocol.h"
 #include "sak/elevation_broker.h"
 #include "sak/file_recovery_engine.h"
+#include "sak/no_follow_fs.h"
 #include "sak/partition_apfs_file_system_reader.h"
+#include "sak/partition_apfs_import.h"
 #include "sak/partition_apfs_writer.h"
 #include "sak/partition_executor.h"
 #include "sak/partition_ext_file_system_reader.h"
@@ -45,12 +47,14 @@
 
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QPointer>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -58,6 +62,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QtEndian>
+#include <QTimeZone>
 #include <QtTest/QtTest>
 
 #include <algorithm>
@@ -305,6 +310,8 @@ constexpr int kGzipReadBufferBytes = 64 * 1024;
 constexpr qint64 kApfsBlockMapHeaderBytes = 24;
 constexpr qint64 kApfsBlockMapRecordHeaderBytes = 8;
 constexpr uint32_t kApfsBlockMapMaxRecords = 4096;
+// Block maps reconstruct sparse multi-CIB containers; each test checks its own exact size.
+constexpr uint64_t kApfsBlockMapMaxImageBytes = 64ULL * 1024ULL * 1024ULL * 1024ULL;
 constexpr char kApfsBlockMapMagic[] = "SAKAPFS1";
 constexpr qint64 kForeignAppleMultiCibBytes = 18'043'854'848LL;
 constexpr QLatin1StringView kForeignAppleFixtureSha256(
@@ -313,6 +320,181 @@ constexpr QLatin1StringView kForeignAppleFixtureSha256(
 QString foreignAppleFixturePath() {
     return QDir(QString::fromUtf8(SAK_TEST_FIXTURE_DIR))
         .filePath(QStringLiteral("apfs/foreign-apple-256m.dmg.gz"));
+}
+
+// Pins the APFS writer's clock for one test, so two writes compare byte for byte; the product
+// stamps the real time (PartitionApfsWriter::setClockForTesting).
+struct PinnedApfsClock {
+    PinnedApfsClock() { PartitionApfsWriter::setClockForTesting(1'700'000'000'000'000'000ULL); }
+    ~PinnedApfsClock() { PartitionApfsWriter::setClockForTesting(std::nullopt); }
+    PinnedApfsClock(const PinnedApfsClock&) = delete;
+    PinnedApfsClock& operator=(const PinnedApfsClock&) = delete;
+};
+
+// A genuine Apple 64 MiB container whose directories carry non-default owners, modes, flags,
+// times and named attributes (tests/fixtures/apfs/README.md).
+QString appleDirectoryMetadataFixturePath() {
+    return QDir(QString::fromUtf8(SAK_TEST_FIXTURE_DIR))
+        .filePath(QStringLiteral("apfs/apple-dirmeta-64m.dmg.gz"));
+}
+constexpr qint64 kAppleDirectoryMetadataFixtureBytes = 64LL * 1024LL * 1024LL;
+constexpr QLatin1StringView kAppleDirectoryMetadataFixtureSha256(
+    "727ad988b122c678cb9d1471e6e537ff3ef95d13aa164f4c1b39ab9c2689573f");
+
+// The identity of one directory as the reader sees it: owner, group, full mode, bsd flags, the
+// four timestamps and the attribute names.
+QString directoryIdentity(const PartitionApfsFileEntry& entry) {
+    return QStringLiteral("%1:%2 mode=%3 flags=%4 times=%5/%6/%7/%8 xattrs=[%9] added=%10")
+        .arg(entry.uid)
+        .arg(entry.gid)
+        .arg(entry.mode, 0, 8)
+        .arg(entry.bsd_flags, 0, 16)
+        .arg(entry.create_time)
+        .arg(entry.mod_time)
+        .arg(entry.change_time)
+        .arg(entry.access_time)
+        .arg(entry.xattr_names.join(QLatin1Char(',')))
+        .arg(entry.date_added);
+}
+
+// Finder's Date Added of one root entry, as the directory record holds it.
+uint64_t rootEntryDateAdded(const QString& image, const QString& name) {
+    const auto listing = PartitionApfsFileSystemReader::listDirectoryFromImage(image,
+                                                                               QStringLiteral("/"));
+    for (const auto& entry : listing.entries) {
+        if (entry.name == name) {
+            return entry.date_added;
+        }
+    }
+    return 0;
+}
+
+// Finder's Date Added of every root entry, by name.
+QMap<QString, uint64_t> rootDatesAdded(const QString& image) {
+    QMap<QString, uint64_t> out;
+    const auto listing = PartitionApfsFileSystemReader::listDirectoryFromImage(image,
+                                                                               QStringLiteral("/"));
+    for (const auto& entry : listing.entries) {
+        out.insert(entry.name, entry.date_added);
+    }
+    return out;
+}
+
+// path -> identity for the fixture's volume root and its three directories.
+QMap<QString, QString> appleDirectoryIdentities(const QString& image) {
+    QMap<QString, QString> out;
+    const auto root = PartitionApfsFileSystemReader::listDirectoryFromImage(image,
+                                                                            QStringLiteral("/"));
+    const auto priv =
+        PartitionApfsFileSystemReader::listDirectoryFromImage(image, QStringLiteral("/priv"));
+    if (!root.ok || !priv.ok) {
+        return out;
+    }
+    out.insert(QStringLiteral("/"), directoryIdentity(root.listed_directory));
+    for (const auto& entry : root.entries) {
+        if (entry.directory) {
+            out.insert(entry.path, directoryIdentity(entry));
+        }
+    }
+    for (const auto& entry : priv.entries) {
+        if (entry.directory) {
+            out.insert(entry.path, directoryIdentity(entry));
+        }
+    }
+    return out;
+}
+
+// Genuine Apple 64 MiB containers for import (tests/fixtures/apfs/README.md): one holding every
+// form import carries, one case-sensitive volume import must refuse.
+QString appleImportFixturePath() {
+    return QDir(QString::fromUtf8(SAK_TEST_FIXTURE_DIR))
+        .filePath(QStringLiteral("apfs/apple-import-64m.dmg.gz"));
+}
+QString appleCaseSensitiveFixturePath() {
+    return QDir(QString::fromUtf8(SAK_TEST_FIXTURE_DIR))
+        .filePath(QStringLiteral("apfs/apple-casesens-64m.dmg.gz"));
+}
+constexpr QLatin1StringView kAppleImportFixtureSha256(
+    "fa9aab540bddc6aa32b13d512f7a30a8d5c8ae953342320d12ddbcd8d44f702f");
+
+// path -> "type identity content" for every entry of a volume, the root included. A compressed
+// file's UF_COMPRESSED flag is masked (import re-emits it uncompressed by design); content is
+// the file bytes or the symlink target; a hard link's inode is named by its first path.
+QMap<QString, QString> apfsTreeFingerprint(const QString& image) {
+    QMap<QString, QString> out;
+    QHash<quint64, QString> firstPathByInode;
+    QStringList pending{QStringLiteral("/")};
+    while (!pending.isEmpty()) {
+        const QString dirPath = pending.takeFirst();
+        const auto listing = PartitionApfsFileSystemReader::listDirectoryFromImage(image, dirPath);
+        if (!listing.ok) {
+            out.insert(dirPath, QStringLiteral("UNREADABLE"));
+            continue;
+        }
+        if (dirPath == QStringLiteral("/")) {
+            out.insert(dirPath,
+                       QStringLiteral("dir ") + directoryIdentity(listing.listed_directory));
+        }
+        for (PartitionApfsFileEntry entry : listing.entries) {
+            entry.bsd_flags &= ~0x20U;  // UF_COMPRESSED
+            QString content;
+            if (entry.directory) {
+                pending.append(entry.path);
+            } else if (entry.symlink) {
+                const auto attrs =
+                    PartitionApfsFileSystemReader::readAttributesFromImage(image, entry.path);
+                for (const auto& [name, value] : attrs.xattrs) {
+                    content += name == QStringLiteral("com.apple.fs.symlink")
+                                   ? QString::fromUtf8(value)
+                                   : QString();
+                }
+            } else {
+                const auto read = PartitionApfsFileSystemReader::readFileFromImage(
+                    image, entry.path, entry.size_bytes);
+                content = QString::fromLatin1(
+                    QCryptographicHash::hash(read.data, QCryptographicHash::Sha256).toHex());
+                const QString first = firstPathByInode.value(entry.object_id, entry.path);
+                firstPathByInode.insert(entry.object_id, first);
+                content += QStringLiteral(" inode-of=") + first;
+            }
+            entry.xattr_names.removeAll(QStringLiteral("com.apple.ResourceFork"));
+            out.insert(
+                entry.path,
+                QStringLiteral("%1 %2 %3").arg(entry.type, directoryIdentity(entry), content));
+        }
+    }
+    return out;
+}
+
+// The fixture's directories carry what the test expects to survive (README.md).
+void checkAppleDirectoryMetadataBaseline(const QString& source) {
+    const auto rootListing =
+        PartitionApfsFileSystemReader::listDirectoryFromImage(source, QStringLiteral("/"));
+    QVERIFY(
+        rootListing.listed_directory.xattr_names.contains(QStringLiteral("com.example.roottag")));
+    bool sawPriv = false;
+    bool sawShared = false;
+    for (const auto& entry : rootListing.entries) {
+        if (entry.name == QStringLiteral("priv")) {
+            sawPriv = true;
+            QCOMPARE(entry.mode, static_cast<uint16_t>(040700));
+            QCOMPARE(entry.uid, 502U);
+            QCOMPARE(entry.gid, 80U);
+        } else if (entry.name == QStringLiteral("shared")) {
+            sawShared = true;
+            QCOMPARE(entry.mode, static_cast<uint16_t>(041777));
+            QVERIFY((entry.bsd_flags & 0x8000U) != 0);  // UF_HIDDEN
+            QVERIFY(entry.xattr_names.contains(QStringLiteral("com.example.dirtag")));
+        }
+    }
+    QVERIFY(sawPriv && sawShared);
+}
+
+// A genuine Apple 17 GiB, two-CIB container whose main free queue holds aged runs past chunk 0
+// (README.md): every grow of it used to refuse.
+QString appleFarFreeQueueBlockMapPath() {
+    return QDir(QString::fromUtf8(SAK_TEST_FIXTURE_DIR))
+        .filePath(QStringLiteral("apfs/apple-farfq-multicib-17g.bin"));
 }
 
 QString foreignAppleAfterInsertBlockMapPath() {
@@ -382,7 +564,8 @@ std::optional<ApfsBlockMapHeader> readApfsBlockMapHeader(QFile* input, QString* 
     const qint64 expectedBytes = kApfsBlockMapHeaderBytes +
                                  (static_cast<qint64>(decoded.records) *
                                   (kApfsBlockMapRecordHeaderBytes + decoded.blockBytes));
-    if (decoded.imageBytes != kForeignAppleMultiCibBytes ||
+    if (decoded.imageBytes == 0 || decoded.imageBytes % kTestApfsBlockSize != 0 ||
+        decoded.imageBytes > kApfsBlockMapMaxImageBytes ||
         decoded.blockBytes != kTestApfsBlockSize || decoded.records == 0 ||
         decoded.records > kApfsBlockMapMaxRecords || input->size() != expectedBytes) {
         *error = QStringLiteral("invalid APFS block-map geometry");
@@ -1624,6 +1807,7 @@ private Q_SLOTS:
     void inventoryScanFailureSaysWhyInReadableWords();
     void generatedScripts_volumeScanSettlesBeforeDone();
     void generatedScripts_everyOnlineScanSettles();
+    void generatedScripts_printNoStorageObjectWhole();
     void generatedScripts_toolRunnerSurvivesStderrAndKeepsTheExitCode();
     void generatedScripts_toolRunnerReadsWhatE2fsckSays();
     void fileSystemTools_sayWhenTheyCouldNotOpenThePartition();
@@ -1632,6 +1816,7 @@ private Q_SLOTS:
     void generatedScripts_valueFunctionsReturnOnlyTheirValue();
     void generatedScripts_sparseRangesComeFromTheFileSystem();
     void generatedScripts_stagedImageIsFlushedBeforeItsRangesAreListed();
+    void generatedScripts_hfsWritebackWritesHeadersLastBehindAFlush();
     void generatedScripts_partitionTypeStepsRunAgainstStandIns();
     void generatedScripts_windowsDataTypeStepRunsAgainstStandIns();
     void generatedScripts_volumeCopyLeavesOutOnlyTheRootVolumeFolders();
@@ -1690,6 +1875,9 @@ private Q_SLOTS:
     void hfsFileSystemWriter_mergesUnderfullCatalogLeavesOnDelete();
     void hfsFileSystemWriter_survivesRandomizedCreateDeleteChurn();
     void hfsFileSystemWriter_replaysJournalTransactions();
+    void hfsFileSystemWriter_flushesAroundTheVolumeHeaderWrite();
+    void hfsFileSystemWriter_flushesReplayBeforeCleanJournalHeader();
+    void hfsFileSystemWriter_flushesFileDataBeforeTheRecordNamingIt();
     void hfsFileSystemWriter_replaysBigEndianJournal();
     void hfsFileSystemWriter_handlesOnOtherDeviceJournal();
     void hfsFileSystemWriter_writesIntoWrappedVolume();
@@ -1719,7 +1907,23 @@ private Q_SLOTS:
     void partitionExecutor_exceptionClearsOwnedBroker();
     void partitionExecutor_scriptOutputGoesToTheLog();
     void windowsContinued_markerRoundTripsAndTracksTheOpenPhase();
+    void windowsContinued_watchedStatementWritesProgressMarkers();
+    void sanitize_scriptTypesReadTheDrivesAnswers();
+    void sanitize_builderPinsTheDiskAndNeedsMethodAndConfirmation();
+    void sanitize_scriptRefusesBeforeSendingAnything();
+    void sanitize_scriptFollowsTheDriveToItsResult();
+    void sanitize_scriptSaysWhenTheDriveDidNotErase();
+    void sanitize_scriptWaitsForWindowsAndStopsAtItsLimit();
+    void sanitize_progressSaysTheTimeLeft();
+    void sanitize_queueRefusesWhatTheScanKnows();
+    void sanitize_scanAsksTheDriveOnlyAsAdministrator();
     void windowsContinued_textSaysItCannotBeStopped();
+    void windowsContinued_noticeSaysHowFarWindowsIs();
+    void windowsContinued_sanitizeNoticeSaysHowFarTheDriveIs();
+    void windowsContinued_fullFormatEstimateHoldsToTheRealEnd();
+    void windowsContinued_stalledShareIsLateNotDone();
+    void windowsContinued_watchReportsTheStorageJobsProgress();
+    void partitionExecutor_progressMarkerUpdatesThePhase();
     void windowsContinued_everyOutlivingStepMarksItsPhase();
     void windowsContinued_stepsThatStopWhenKilledCarryNoMarker();
     void partitionExecutor_streamedMarkerReportsTheWindowsPhase();
@@ -1756,6 +1960,7 @@ private Q_SLOTS:
     void apfsWriter_inPlaceFileInsertCommitAddsReadableFile();
     void apfsWriter_inPlaceFileWriteCreatesThenReplaces();
     void apfsWriter_inPlaceDirectoryCreatePreservesTree();
+    void apfsWriter_directoryCreateRefusesTheFirstAttributeItCannotEmbed();
     void apfsWriter_inPlaceNestedDirectoryRoundTrip();
     void apfsWriter_inPlaceDirectoryRenamePreservesSubtree();
     void apfsWriter_renameDispatchAndCollisionGuards();
@@ -1776,6 +1981,11 @@ private Q_SLOTS:
     void apfsWriter_inPlaceMultiSnapshotCreate();
     void apfsWriter_snapshotMetaMultiNodeSplit();
     void apfsWriter_imageOutputsFailClosedWhenTheirFlushFails();
+    void apfsWriter_imageOutputsNeverFollowALink();
+    void apfsWriter_imageOutputsAreFlushedBeforeTheirRename();
+    void apfsWriter_commitFlushesAroundTheContainerSuperblock();
+    void apfsWriter_formatWritesSuperblocksAfterAFlush();
+    void apfsWriter_repairWritesSuperblocksAfterAFlush();
     void apfsWriter_inPlaceMultiSnapshotDelete();
     void apfsWriter_multiSnapshotDeleteOwnerWithFile();
     void apfsWriter_inPlaceDivergeBetweenSnapshots();
@@ -1824,6 +2034,9 @@ private Q_SLOTS:
     void apfsWriter_buildsMultiNodeMainFreeQueueOnOverflow();
     void apfsWriter_manyFileInsertOverflowsOmapAndFsTree();
     void apfsWriter_snapshotCreateOnMultiLevelOmap();
+    void apfsReader_countsEveryFolderOverALimit();
+    void apfsWriter_folderOverTheLimitIsRefusedBeforeAnyWrite();
+    void apfsWriter_folderLimitHoldsAfterTheChange();
     void apfsWriter_nestedFileInsertPlacesFileAtDepth();
     void apfsWriter_nestedFileWriteDeleteRenameAtDepth();
     void apfsWriter_nestedFileMoveAcrossDepth();
@@ -1851,6 +2064,18 @@ private Q_SLOTS:
     void apfsWriter_multiNodeOmapCommitReadsAndFreesWholeTree();
     void apfsWriter_crashSafeIpSlotRoundRobinsThreeSlots();
     void apfsWriter_foreignMultiChunkCowInsertRoundTrips();
+    void apfsWriter_inPlaceCommitsPreserveAppleDirectoryMetadata();
+    void apfsImport_rebuildsAppleTreeWithIdentityAndAttributes();
+    void apfsWriter_inPlaceCommitsKeepEachHardLinkNamesDateAdded();
+    void apfsImport_refusesWhatItCannotReproduce();
+    void apfsImport_publishesTheStagedContainerAndLeavesNoScratch();
+    void apfsImport_neverPublishesThroughALink();
+    void apfsImport_refusesAScratchFolderReachedThroughALink();
+    void apfsImport_aFailedPublishLeavesNoPartialOutput();
+    void apfsWriter_fileWriteAndInsertRefuseWhatTheyCannotCarry();
+    void apfsWriter_growKeepsFarChunkFreeQueueRunsQueued();
+    void apfsWriter_growBelowPoolMinimumRefusesAndRemovesItsOutput();
+    void apfsWriter_createdEntriesCarryTheClockTime();
     void apfsWriter_foreignMultiChunkCowPatchWriteDeleteRoundTrips();
     void apfsWriter_foreignMultiCibRotationExcludesEveryLiveBitmap();
     void apfsWriter_readsGeneratedLiveCibAddr();
@@ -2051,6 +2276,7 @@ private Q_SLOTS:
     void operationQueue_redoAvailableOnlyAfterUndo();
     void powershellQuoting_escapesSingleQuotes();
     void fileRecoveryEngine_scansAndRestoresOfflineImage();
+    void fileRecoveryEngine_neverRestoresThroughAJunctionedFolder();
     void fileRecoveryEngine_boundsHostileUnterminatedSignatures();
     void fileRecoveryEngine_findsFilesPastTheFirstWindow();
     void fileRecoveryEngine_aLimitKeepsWhatItFound();
@@ -4050,10 +4276,29 @@ void appendCoverageImageInputs(QVector<QPair<PartitionTarget, QJsonObject>>* inp
     inputs->append(corpusMigrationInput(80ULL * 1024ULL * 1024ULL * 1024ULL));
 }
 
+/// A whole NVMe disk pinned by its identity, as the queue pins a disk it will erase.
+PartitionTarget sanitizeDiskTarget() {
+    PartitionTarget disk;
+    disk.kind = PartitionTargetKind::Disk;
+    disk.disk_number = DiskNumber{5};
+    disk.disk_unique_id = QStringLiteral("sanitize-fixture-disk");
+    disk.disk_serial_number = QStringLiteral("SANITIZE-FIXTURE");
+    disk.disk_size_bytes = 512'110'190'592ULL;
+    return disk;
+}
+
+QJsonObject sanitizePayload(const QString& method) {
+    QJsonObject payload;
+    payload[QStringLiteral("sanitize_method")] = method;
+    payload[QStringLiteral("sanitize_confirmed")] = true;
+    return payload;
+}
+
 /// Inputs that make every operation and every builder branch the coverage guard names build a
 /// real script, so the static checks see each one (opsproof F20: Restore Image named a type
 /// before loading the DLL that defines it, and the corpus had no valid Restore Image input).
 void appendCoverageCorpusInputs(QVector<QPair<PartitionTarget, QJsonObject>>* inputs) {
+    inputs->append({sanitizeDiskTarget(), sanitizePayload(QStringLiteral("block-erase"))});
     appendCoverageVolumeInputs(inputs);
     appendCoverageNonWindowsInputs(inputs);
     appendCoverageImageInputs(inputs);
@@ -4074,6 +4319,33 @@ QVector<QJsonObject> writerNamesCorpusPayloads() {
     QJsonObject hfs_wipe = baseHfsFileMutationPayload();
     hfs_wipe[QStringLiteral("hfs_secure_wipe_released_blocks")] = true;
     return {apfs, hfs_destination, hfs_wipe};
+}
+
+QVector<QPair<PartitionTarget, QJsonObject>> scriptCorpusInputs();
+
+/// Every script the corpus builds, built once for this run of the suite: each operation over every
+/// corpus input, the operation's name beside its script. The guards that only read script text
+/// share it (building the whole corpus takes about 40 s under load).
+const QVector<QPair<QString, QString>>& builtCorpusScripts() {
+    static const QVector<QPair<QString, QString>> kBuilt = [] {
+        QVector<QPair<QString, QString>> built;
+        const PartitionScriptBuilder builder;
+        const auto inputs = scriptCorpusInputs();
+        const int type_count = static_cast<int>(PartitionOperationType::SanitizeDisk) + 1;
+        for (int type = 0; type < type_count; ++type) {
+            const auto operation_type = static_cast<PartitionOperationType>(type);
+            const QString name = toDisplayString(operation_type);
+            for (const auto& [target, payload] : inputs) {
+                const auto script = builder.buildScript(
+                    PartitionOperationPlanner::makeOperation(operation_type, target, payload));
+                if (script.valid()) {
+                    built.append({name, script.script});
+                }
+            }
+        }
+        return built;
+    }();
+    return kBuilt;
 }
 
 QVector<QPair<PartitionTarget, QJsonObject>> scriptCorpusInputs() {
@@ -4547,7 +4819,7 @@ QString corpusScriptDefining(const QString& name) {
     PartitionScriptBuilder builder;
     const QRegularExpression definition(
         QStringLiteral("function\\s+%1\\b").arg(QRegularExpression::escape(name)));
-    const int type_count = static_cast<int>(PartitionOperationType::HfsDeleteHardlink) + 1;
+    const int type_count = static_cast<int>(PartitionOperationType::SanitizeDisk) + 1;
     const auto inputs = scriptCorpusInputs();
     for (int type = 0; type < type_count; ++type) {
         for (const auto& [target, payload] : inputs) {
@@ -5018,6 +5290,177 @@ void PartitionManagerCoreTests::generatedScripts_stagedImageIsFlushedBeforeItsRa
 
 namespace {
 
+/// A stand-in for the taken partition: a FileStream over a plain file that records every Write
+/// ("W <position> <count>") and every Flush(bool) ("F") in [SakRecordingStream]::Log, and throws
+/// on flush number [SakRecordingStream]::FailFlush (0: never).
+QString recordingRawTargetStandIn() {
+    return QStringLiteral(
+        "class SakRecordingStream : System.IO.FileStream {\n"
+        "  static [System.Collections.Generic.List[string]] $Log = "
+        "[System.Collections.Generic.List[string]]::new()\n"
+        "  static [int] $Flushes = 0\n"
+        "  static [int] $FailFlush = 0\n"
+        "  SakRecordingStream([string]$Path) : base($Path, [System.IO.FileMode]::Open, "
+        "[System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite) {}\n"
+        "  [void] Write([byte[]]$Array, [int]$Offset, [int]$Count) {\n"
+        "    [SakRecordingStream]::Log.Add('W ' + $this.Position + ' ' + $Count)\n"
+        "    ([System.IO.FileStream]$this).Write($Array, $Offset, $Count)\n"
+        "  }\n"
+        "  [void] Flush([bool]$FlushToDisk) {\n"
+        "    [SakRecordingStream]::Flushes++\n"
+        "    [SakRecordingStream]::Log.Add('F')\n"
+        "    if ([SakRecordingStream]::Flushes -eq [SakRecordingStream]::FailFlush) { "
+        "throw 'injected flush failure' }\n"
+        "    ([System.IO.FileStream]$this).Flush($FlushToDisk)\n"
+        "  }\n"
+        "}\n"
+        "function New-SakRecordingTarget([string]$Path) { [SakRecordingStream]::new($Path) }\n");
+}
+
+/// Test-side helpers for the write-back runs: byte fills, a zero check of one header window
+/// on the target, which header windows a write touches (the 4 KiB blocks [0, 4096) and
+/// [$altWindow, $size)), and one write-back of the staged image $staged to a fresh 0xEE-filled
+/// target that fails flush number @c FailFlush (RUN lines).
+QString headerBarrierRunFunctions() {
+    return QStringLiteral(
+        "function New-SakTestBytes([int]$Count, [byte]$Value) {\n"
+        "  [byte[]][System.Linq.Enumerable]::ToArray([System.Linq.Enumerable]::Repeat($Value, "
+        "$Count))\n"
+        "}\n"
+        "function Write-SakTestBytes([string]$Path, [int64]$Offset, [byte[]]$Bytes) {\n"
+        "  $s = [System.IO.File]::Open($Path, 'Open', 'ReadWrite', 'None')\n"
+        "  try { [void]$s.Seek($Offset, 'Begin'); $s.Write($Bytes, 0, $Bytes.Length) } "
+        "finally { $s.Dispose() }\n"
+        "}\n"
+        "function Test-SakTestZero([string]$Path, [int64]$Offset) {\n"
+        "  $s = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')\n"
+        "  try { $b = New-Object byte[] 4096; [void]$s.Seek($Offset, 'Begin'); "
+        "[void]$s.Read($b, 0, 4096) } finally { $s.Dispose() }\n"
+        "  @($b | Where-Object { $_ -ne 0 }).Count -eq 0\n"
+        "}\n"
+        "function Get-SakTestWindows([int64]$Position, [int64]$Count) {\n"
+        "  $tags = @()\n"
+        "  if ($Position -lt 4096 -and $Position + $Count -gt 0) { $tags += 'VH' }\n"
+        "  if ($Position -lt $size -and $Position + $Count -gt $altWindow) { $tags += 'ALT' }\n"
+        "  $tags -join '+'\n"
+        "}\n"
+        "function Invoke-SakTestWriteback([int]$FailFlush) {\n"
+        "  $raw = Join-Path $dir ('raw' + $FailFlush + '.img')\n"
+        "  [System.IO.File]::WriteAllBytes($raw, (New-SakTestBytes $size 0xEE))\n"
+        "  [SakRecordingStream]::Log.Clear()\n"
+        "  [SakRecordingStream]::Flushes = 0\n"
+        "  [SakRecordingStream]::FailFlush = $FailFlush\n"
+        "  try {\n"
+        "    $summary = Copy-SakSparseImageToRawTarget -ImagePath $staged -RawTarget $raw "
+        "-TargetSizeBytes $size\n"
+        "    'RUN ' + $FailFlush + ' DONE ' + $summary\n"
+        "  } catch { 'RUN ' + $FailFlush + ' THREW ' + $_.Exception.Message }\n"
+        "  'RUN ' + $FailFlush + ' HEADERS ZERO ' + ((Test-SakTestZero $raw 0) -and "
+        "(Test-SakTestZero $raw $altWindow))\n"
+        "  $global:lastRaw = $raw\n"
+        "}\n");
+}
+
+/// The fixture (a 4 MiB staged image with distinct bytes in the volume header, in the alternate
+/// header, just outside each header's 4 KiB window, and at 1 MiB), a target too small for two
+/// windows, a run that succeeds, its write log read back as lines, and runs that fail the first
+/// and the second flush.
+QString headerBarrierRunBody(const QString& dir) {
+    return QStringLiteral(
+               "$size = [int64]4MB\n"
+               "$altWindow = ($size - 1024) - (($size - 1024) % 4096)\n"
+               "$dir = %1\n"
+               "$staged = Join-Path $dir 'staged.img'\n"
+               "New-SakSparseImageFile -Path $staged -SizeBytes $size\n"
+               "Write-SakTestBytes $staged 1024 (New-SakTestBytes 512 0x48)\n"
+               "Write-SakTestBytes $staged 4096 (New-SakTestBytes 2048 0x31)\n"
+               "Write-SakTestBytes $staged (1MB) (New-SakTestBytes 65536 0x5A)\n"
+               "Write-SakTestBytes $staged ($altWindow - 2048) (New-SakTestBytes 2048 0x32)\n"
+               "Write-SakTestBytes $staged ($size - 1024) (New-SakTestBytes 512 0x41)\n"
+               "try { Copy-SakSparseImageToRawTarget -ImagePath $staged -RawTarget "
+               "(Join-Path $dir 'none.img') -TargetSizeBytes 9215; 'SMALL ACCEPTED' } "
+               "catch { 'SMALL ' + $_.Exception.Message }\n"
+               "foreach ($s in @(9216, 12800)) { 'WINDOWS ' + $s + ' ' + "
+               "((@(Get-SakHfsHeaderWindows -TargetSizeBytes $s) | ForEach-Object { '' + "
+               "$_.offset + '+' + $_.length }) -join ' ') }\n"
+               "Invoke-SakTestWriteback 0\n"
+               "$ranges = @(Get-SakSparseAllocatedRanges -Path $staged)\n"
+               "'RANGES ' + $ranges.Count + ' BYTES ' + "
+               "[uint64](($ranges | Measure-Object -Property length -Sum).Sum)\n"
+               "$log = @([SakRecordingStream]::Log)\n"
+               "'LOG ' + ($log -join ', ')\n"
+               "$i = 0\n"
+               "$zeroed = [int64]0\n"
+               "while ($i -lt $log.Count -and $zeroed -lt $size -and $log[$i].StartsWith('W ')) "
+               "{ $zeroed += [int64]$log[$i].Split(' ')[2]; $i++ }\n"
+               "'ZEROED ' + $zeroed\n"
+               "$firstFlush = -1; $early = 0; $headers = @(); $lastHeader = -1\n"
+               "for (; $i -lt $log.Count; $i++) {\n"
+               "  if ($log[$i] -eq 'F') { if ($firstFlush -lt 0) { $firstFlush = $i }; continue }\n"
+               "  $p = $log[$i].Split(' ')\n"
+               "  $tag = Get-SakTestWindows ([int64]$p[1]) ([int64]$p[2])\n"
+               "  if ($tag -eq '') { continue }\n"
+               "  if ($firstFlush -lt 0) { $early++ }\n"
+               "  $headers += $tag; $lastHeader = $i\n"
+               "}\n"
+               "$flushAfter = $false\n"
+               "for ($k = $lastHeader + 1; $lastHeader -ge 0 -and $k -lt $log.Count; $k++) { "
+               "if ($log[$k] -eq 'F') { $flushAfter = $true } }\n"
+               "'EARLY HEADER WRITES ' + $early\n"
+               "'LAST HEADER WRITES ' + (@($headers | Select-Object -Last 2) -join ' ')\n"
+               "'FLUSH AFTER HEADERS ' + $flushAfter\n"
+               "'SAME ' + ((Get-FileHash -LiteralPath $global:lastRaw -Algorithm SHA256).Hash "
+               "-eq (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash)\n"
+               "Invoke-SakTestWriteback 1\n"
+               "Invoke-SakTestWriteback 2\n")
+        .arg(PartitionScriptBuilder::quotePowerShell(QDir::toNativeSeparators(dir)));
+}
+
+}  // namespace
+
+// Issue #9 (power-cut safety): the HFS+ write-back writes the 4 KiB block that holds the volume
+// header [1024, 1536) and the one that holds the alternate header [size - 1024, size - 512) last,
+// behind a checked flush of everything else, and flushes them again; whole 4 KiB blocks, so a
+// drive with 4 KiB sectors takes the writes. The script's own function writes a staged image to
+// a recording stand-in for the taken partition: after the edge zeroing no write touches a header
+// window before the first flush, the alternate then the primary window come last, a flush follows
+// them, and the target ends equal to the image. A failed first flush stops the write-back with
+// both header windows still zero; a failed second flush stops it too. A target too small for two
+// separate windows is refused.
+void PartitionManagerCoreTests::generatedScripts_hfsWritebackWritesHeadersLastBehindAFlush() {
+    QString script = corpusScriptDefining(QStringLiteral("Copy-SakSparseImageToRawTarget"));
+    const QString open = QStringLiteral("[Sak.RawPartitionWrite]::Open($RawTarget)");
+    QVERIFY2(script.count(open) == 1, "the write-back no longer takes its partition this way");
+    script.replace(open, QStringLiteral("New-SakRecordingTarget -Path $RawTarget"));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString body = recordingRawTargetStandIn() + headerBarrierRunFunctions() +
+                         headerBarrierRunBody(dir.path());
+    int exit_code = -1;
+    const QString out = runWithScriptFunctions(script, body, &exit_code);
+    const QRegularExpression totals(QStringLiteral("RANGES (\\d+) BYTES (\\d+)"));
+    const QRegularExpressionMatch sums = totals.match(out);
+    QVERIFY2(sums.hasMatch(), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("SMALL The raw target is 9215 bytes, too small")),
+             qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("WINDOWS 9216 0+4096 8192+1024")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("WINDOWS 12800 0+4096 8192+4096")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("RUN 0 DONE Copied staged HFS image to raw target and "
+                                         "verified read-back: ranges=%1; bytes=%2")
+                              .arg(sums.captured(1), sums.captured(2))),
+             qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("ZEROED 4194304")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("EARLY HEADER WRITES 0")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("LAST HEADER WRITES ALT VH")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("FLUSH AFTER HEADERS True")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("SAME True")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("RUN 1 THREW injected flush failure")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("RUN 1 HEADERS ZERO True")), qPrintable(out));
+    QVERIFY2(out.contains(QStringLiteral("RUN 2 THREW injected flush failure")), qPrintable(out));
+}
+
+namespace {
+
 /// Stand-ins for the Storage cmdlets the partition-type steps call: they record each change
 /// (CALL lines) and answer with $global:part (its AccessPaths, GptType and MbrType) on a disk
 /// of style $global:style; Get-Volume finds a volume from call $global:volumeFrom on.
@@ -5270,8 +5713,8 @@ void PartitionManagerCoreTests::generatedScripts_biosRoutesRefuseWithoutBootsect
 void PartitionManagerCoreTests::generatedScripts_corpusBuildsEveryOperationAndBranch() {
     PartitionScriptBuilder builder;
     const auto inputs = scriptCorpusInputs();
-    const int type_count = static_cast<int>(PartitionOperationType::HfsDeleteHardlink) + 1;
-    // A type added after HfsDeleteHardlink would be left out of this guard: it has a name.
+    const int type_count = static_cast<int>(PartitionOperationType::SanitizeDisk) + 1;
+    // A type added after SanitizeDisk would be left out of this guard: it has a name.
     QCOMPARE(toDisplayString(static_cast<PartitionOperationType>(type_count)),
              QStringLiteral("Unknown Operation"));
     QHash<int, QStringList> scripts;
@@ -6272,7 +6715,7 @@ void PartitionManagerCoreTests::generatedScripts_callTheirOwnFunctionsWithDeclar
     QSet<QString> long_scripts;
     int staging_scripts = 0;
     int copy_lock_scripts = 0;
-    const int type_count = static_cast<int>(PartitionOperationType::HfsDeleteHardlink) + 1;
+    const int type_count = static_cast<int>(PartitionOperationType::SanitizeDisk) + 1;
     const auto inputs = scriptCorpusInputs();
     for (int type = 0; type < type_count; ++type) {
         for (const auto& [target, payload] : inputs) {
@@ -6369,7 +6812,7 @@ void PartitionManagerCoreTests::generatedScripts_writerCallsPassEveryArgumentOn(
     const PartitionScriptBuilder builder;
     const auto inputs = scriptCorpusInputs();
     const QRegularExpression call(QStringLiteral("Invoke-Sak(Apfs|Hfs)WriterCli -Command"));
-    const int type_count = static_cast<int>(PartitionOperationType::HfsDeleteHardlink) + 1;
+    const int type_count = static_cast<int>(PartitionOperationType::SanitizeDisk) + 1;
     QSet<QByteArray> seen;
     for (int type = 0; type < type_count; ++type) {
         for (const auto& [target, payload] : inputs) {
@@ -6561,8 +7004,15 @@ void PartitionManagerCoreTests::generatedScripts_volumeScanOnARemovableDriveNeed
         QVERIFY2(!check.script.contains(flag, Qt::CaseInsensitive), qPrintable(flag));
     }
     const QString ntfs = QStringLiteral("NTFS");
-    const QString clean = runVolumeScanScript(
-        check.script, ntfs, QString(), 0, {.drive_type = QStringLiteral("Removable")});
+    const QString clean = runVolumeScanScript(check.script,
+                                              ntfs,
+                                              QString(),
+                                              0,
+                                              {.drive_type = QStringLiteral("Removable"),
+                                               .lock_error = QString(),
+                                               .chkdsk_says = QString(),
+                                               .repair_error_id = QString(),
+                                               .repair_status = QString()});
     QVERIFY2(clean.contains(QStringLiteral("LOCKED E")) &&
                  clean.indexOf(QStringLiteral("LOCKED E")) <
                      clean.indexOf(QStringLiteral("CHKDSK RAN")) &&
@@ -6573,12 +7023,15 @@ void PartitionManagerCoreTests::generatedScripts_volumeScanOnARemovableDriveNeed
     const QString in_use = QStringLiteral(
         "E: is in use, so it was not checked. Close the files and programs using it, then check "
         "it again. Nothing was changed.");
-    const QString held =
-        runVolumeScanScript(check.script,
-                            ntfs,
-                            QString(),
-                            0,
-                            {.drive_type = QStringLiteral("Removable"), .lock_error = in_use});
+    const QString held = runVolumeScanScript(check.script,
+                                             ntfs,
+                                             QString(),
+                                             0,
+                                             {.drive_type = QStringLiteral("Removable"),
+                                              .lock_error = in_use,
+                                              .chkdsk_says = QString(),
+                                              .repair_error_id = QString(),
+                                              .repair_status = QString()});
     QVERIFY2(held.contains(QStringLiteral("THREW ") + in_use) &&
                  !held.contains(QStringLiteral("CHKDSK RAN")) &&
                  !held.contains(QStringLiteral("DONE")),
@@ -6591,7 +7044,10 @@ void PartitionManagerCoreTests::generatedScripts_volumeScanOnARemovableDriveNeed
                        "and fix."),
         0,
         {.drive_type = QStringLiteral("Fixed"),
-         .repair_error_id = QStringLiteral("StorageWMI 43012,Repair-Volume")});
+         .lock_error = QString(),
+         .chkdsk_says = QString(),
+         .repair_error_id = QStringLiteral("StorageWMI 43012,Repair-Volume"),
+         .repair_status = QString()});
     QVERIFY2(fixed_drive.contains(QStringLiteral(
                  "THREW Windows could not take the snapshot it reads E: through, so E: was not "
                  "checked. Nothing was changed.")) &&
@@ -6639,27 +7095,39 @@ void PartitionManagerCoreTests::generatedScripts_volumeScanSaysWhatChkdskFound()
         QString(),
         3,
         {.drive_type = QStringLiteral("Removable"),
-         .chkdsk_says = QStringLiteral("Windows has scanned the file system and found problems.")});
+         .lock_error = QString(),
+         .chkdsk_says = QStringLiteral("Windows has scanned the file system and found problems."),
+         .repair_error_id = QString(),
+         .repair_status = QString()});
     QVERIFY2(
         problems.contains(QStringLiteral(
             "THREW chkdsk found problems on E: Reading only, it fixed none of them (exit 3).")),
         qPrintable(problems));
     // What chkdsk said, reading only, on testpc1's stick with one file record damaged.
-    const QString damaged =
-        runVolumeScanScript(check.script,
-                            ntfs,
-                            QString(),
-                            3,
-                            {.drive_type = QStringLiteral("Removable"),
-                             .chkdsk_says = QStringLiteral(
-                                 "Errors found.  CHKDSK cannot continue in read-only mode.")});
+    const QString damaged = runVolumeScanScript(
+        check.script,
+        ntfs,
+        QString(),
+        3,
+        {.drive_type = QStringLiteral("Removable"),
+         .lock_error = QString(),
+         .chkdsk_says = QStringLiteral("Errors found.  CHKDSK cannot continue in read-only mode."),
+         .repair_error_id = QString(),
+         .repair_status = QString()});
     QVERIFY2(
         damaged.contains(QStringLiteral(
             "THREW chkdsk found problems on E: Reading only, it fixed none of them (exit 3).")),
         qPrintable(damaged));
 
-    const QString unchecked = runVolumeScanScript(
-        check.script, ntfs, QString(), 3, {.drive_type = QStringLiteral("Removable")});
+    const QString unchecked = runVolumeScanScript(check.script,
+                                                  ntfs,
+                                                  QString(),
+                                                  3,
+                                                  {.drive_type = QStringLiteral("Removable"),
+                                                   .lock_error = QString(),
+                                                   .chkdsk_says = QString(),
+                                                   .repair_error_id = QString(),
+                                                   .repair_status = QString()});
     QVERIFY2(unchecked.contains(QStringLiteral(
                  "THREW chkdsk could not check E: (exit 3): stand-in chkdsk stderr line")),
              qPrintable(unchecked));
@@ -6705,6 +7173,9 @@ void PartitionManagerCoreTests::generatedScripts_volumeScanSaysWhatEachRouteFoun
                                 QString(),
                                 0,
                                 {.drive_type = QString::fromLatin1(route.drive_type),
+                                 .lock_error = QString(),
+                                 .chkdsk_says = QString(),
+                                 .repair_error_id = QString(),
                                  .repair_status = QString::fromLatin1(route.repair_status)});
         const auto outcomes = volume_check::volumeOutcomes(out);
         QVERIFY2(outcomes.size() == 1 && outcomes.first().text == QString::fromLatin1(route.said) &&
@@ -6959,35 +7430,46 @@ QStringList volumeScanSettleProblems(const QString& script, int* scans) {
 
 }  // namespace
 
+// Create Partition ended its script with "$p | ConvertTo-Json -Compress": nothing read it, and the
+// new partition's whole CIM object, 6 KB of JSON, went to the Log window and into the step client's
+// evidence, with this PC's name in it twice ("ServerName":"TESTPC2" in its CimSystemProperties, and
+// the host part of its ObjectId). No script the corpus builds serialises a variable whole.
+void PartitionManagerCoreTests::generatedScripts_printNoStorageObjectWhole() {
+    static const QRegularExpression kWhole(
+        QStringLiteral(R"(^\s*\$[A-Za-z_][A-Za-z0-9_]*\s*\|\s*ConvertTo-Json\b)"),
+        QRegularExpression::MultilineOption | QRegularExpression::CaseInsensitiveOption);
+    qsizetype scripts = 0;
+    QStringList problems;
+    for (const auto& [name, script] : builtCorpusScripts()) {
+        ++scripts;
+        const QRegularExpressionMatch found = kWhole.match(script);
+        const QString line = name + QStringLiteral(": ") + found.captured(0).trimmed();
+        if (found.hasMatch() && !problems.contains(line)) {
+            problems.append(line);
+        }
+    }
+    QVERIFY2(scripts > 0, "the corpus builds scripts to read");
+    QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+}
+
 // The settle after every online scan S.A.K. runs (see
 // generatedScripts_volumeScanSettlesBeforeDone): Check File System's, the closing scans of the
 // rebuilds, the FAT read-only chkdsk. Every script the corpus builds is read, and a scan with no
 // settle right after it names its operation.
 void PartitionManagerCoreTests::generatedScripts_everyOnlineScanSettles() {
-    const PartitionScriptBuilder builder;
-    const auto inputs = scriptCorpusInputs();
-    const int type_count = static_cast<int>(PartitionOperationType::HfsDeleteHardlink) + 1;
     int scans = 0;
     QStringList scanning;
     QStringList problems;
-    for (int type = 0; type < type_count; ++type) {
-        const QString name = toDisplayString(static_cast<PartitionOperationType>(type));
-        for (const auto& [target, payload] : inputs) {
-            const auto script = builder.buildScript(PartitionOperationPlanner::makeOperation(
-                static_cast<PartitionOperationType>(type), target, payload));
-            if (!script.valid()) {
-                continue;
+    for (const auto& [name, script] : builtCorpusScripts()) {
+        const int before = scans;
+        for (const QString& problem : volumeScanSettleProblems(script, &scans)) {
+            const QString line = name + QStringLiteral(": ") + problem;
+            if (!problems.contains(line)) {
+                problems.append(line);
             }
-            const int before = scans;
-            for (const QString& problem : volumeScanSettleProblems(script.script, &scans)) {
-                const QString line = name + QStringLiteral(": ") + problem;
-                if (!problems.contains(line)) {
-                    problems.append(line);
-                }
-            }
-            if (scans > before && !scanning.contains(name)) {
-                scanning.append(name);
-            }
+        }
+        if (scans > before && !scanning.contains(name)) {
+            scanning.append(name);
         }
     }
     constexpr qsizetype kProblemsShown = 10;
@@ -9127,6 +9609,654 @@ void PartitionManagerCoreTests::hfsFileSystemWriter_replaysJournalTransactions()
                                                                                    options);
     QVERIFY(!notJournaled.ok);
     QVERIFY(notJournaled.blockers.join(' ').contains(QStringLiteral("not journaled")));
+}
+
+namespace {
+
+// Issue #9 write-order recorder. Installed in place of a writer's checked durable flush, it records
+// what the target holds at that moment, read through the writer's own handle (so it sees every
+// write issued so far), and then runs the real flush. A test then knows which writes had been
+// issued before each flush. The flush numbered failAt (0-based) reports failure instead, as
+// FlushFileBuffers would on an I/O error.
+class BarrierFlushRecorder {
+public:
+    explicit BarrierFlushRecorder(int fail_at = -1) : m_fail_at(fail_at) {}
+
+    bool flush(QIODevice* device, QString* error) {
+        const bool fail = m_snapshots.size() == m_fail_at;
+        m_snapshots.append(snapshot(device));
+        if (fail) {
+            *error = QStringLiteral("injected by the issue #9 write-barrier test");
+            return false;
+        }
+        return sak::flushDeviceBuffers(device, error);
+    }
+
+    [[nodiscard]] const QVector<QByteArray>& snapshots() const { return m_snapshots; }
+
+private:
+    static QByteArray snapshot(QIODevice* device) {
+        const qint64 position = device->pos();
+        QByteArray bytes;
+        if (device->seek(0)) {
+            bytes = device->read(device->size());
+        }
+        device->seek(position);
+        return bytes;
+    }
+
+    int m_fail_at{-1};
+    QVector<QByteArray> m_snapshots;
+};
+
+// Removes the HFS+ writer's flush hook on scope exit.
+struct HfsFlushHookGuard {
+    HfsFlushHookGuard(const HfsFlushHookGuard&) = delete;
+    HfsFlushHookGuard& operator=(const HfsFlushHookGuard&) = delete;
+    explicit HfsFlushHookGuard(BarrierFlushRecorder* recorder) {
+        PartitionHfsFileSystemWriter::setDurableFlushHookForTesting(
+            [recorder](QIODevice* device, QString* error) {
+                return recorder->flush(device, error);
+            });
+    }
+    ~HfsFlushHookGuard() { PartitionHfsFileSystemWriter::setDurableFlushHookForTesting({}); }
+};
+
+PartitionHfsFileWriteOptions hfsBarrierWriterOptions() {
+    PartitionHfsFileWriteOptions options;
+    options.enable_writer = true;
+    options.target_write_confirmed = true;
+    options.allow_journaled_volume = true;
+    options.evidence_id = QStringLiteral("unit.hfs-write-barrier");
+    return options;
+}
+
+// The HFS+ volume header and its alternate copy (2 x 512 bytes), and the image with both blanked.
+struct HfsHeaderRegions {
+    qsizetype alternate_offset{0};
+
+    [[nodiscard]] QByteArray headers(const QByteArray& image) const {
+        return image.mid(kTestHfsHeaderOffset, 512) + image.mid(alternate_offset, 512);
+    }
+    [[nodiscard]] QByteArray outsideHeaders(const QByteArray& image) const {
+        QByteArray body = image;
+        body.replace(kTestHfsHeaderOffset, 512, QByteArray(512, '\0'));
+        body.replace(alternate_offset, 512, QByteArray(512, '\0'));
+        return body;
+    }
+};
+
+HfsHeaderRegions hfsHeaderRegions(const QByteArray& image) {
+    const auto header = [&image](qsizetype field) {
+        return qFromBigEndian<quint32>(
+            reinterpret_cast<const uchar*>(image.constData() + kTestHfsHeaderOffset + field));
+    };
+    const qsizetype volumeBytes = static_cast<qsizetype>(header(kTestHfsTotalBlocksOffset)) *
+                                  static_cast<qsizetype>(header(kTestHfsBlockSizeOffset));
+    return {.alternate_offset = volumeBytes - kTestHfsHeaderOffset};
+}
+
+}  // namespace
+
+void PartitionManagerCoreTests::hfsFileSystemWriter_flushesAroundTheVolumeHeaderWrite() {
+    // Issue #9: the engine writes an HFS+ volume in place on an image file or a raw whole-disk
+    // handle, neither write-through, so the OS and drive caches may reorder writes. The volume
+    // header (and its alternate copy) may reach the media only after every catalog, extents and
+    // bitmap write before it is durable, and the operation is not done until the headers are.
+    // Driven through the QIODevice entry point, which runs no final flush of its own: only the
+    // engine's barriers flush here.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const PartitionHfsFileWriteOptions options = hfsBarrierWriterOptions();
+    const QString imagePath = temp.filePath(QStringLiteral("hfs-barrier.img"));
+    QVERIFY(writeBytes(imagePath, hfsReaderFixture()));
+    const QByteArray before = readBytes(imagePath);
+    const HfsHeaderRegions regions = hfsHeaderRegions(before);
+
+    BarrierFlushRecorder recorder;
+    {
+        const HfsFlushHookGuard hook(&recorder);
+        QFile device(imagePath);
+        QVERIFY(device.open(QIODevice::ReadWrite));
+        const auto created = PartitionHfsFileSystemWriter::createEmptyFile(
+            &device, QStringLiteral("/barrier.txt"), options);
+        QVERIFY2(created.ok, qPrintable(created.blockers.join(QStringLiteral("; "))));
+    }
+    const QByteArray after = readBytes(imagePath);
+    QVERIFY2(regions.headers(after) != regions.headers(before), "the create changed no header");
+    const QVector<QByteArray>& flushes = recorder.snapshots();
+    QVERIFY2(flushes.size() >= 2, qPrintable(QStringLiteral("%1 flushes").arg(flushes.size())));
+    // The first flush comes after every non-header write and before any header write.
+    QVERIFY2(regions.headers(flushes.first()) == regions.headers(before),
+             "a volume header was written before the first flush");
+    QVERIFY2(regions.outsideHeaders(flushes.first()) == regions.outsideHeaders(after),
+             "a non-header write came after the first flush");
+    // And a flush follows the last header write.
+    QVERIFY2(flushes.last() == after, "no flush follows the volume header writes");
+
+    // A failed first flush fails the operation and leaves both headers as they were.
+    const QString failPath = temp.filePath(QStringLiteral("hfs-barrier-fail.img"));
+    QVERIFY(writeBytes(failPath, before));
+    BarrierFlushRecorder failing(0);
+    PartitionHfsFileWriteResult failed;
+    {
+        const HfsFlushHookGuard hook(&failing);
+        failed = PartitionHfsFileSystemWriter::createEmptyFileFromImage(
+            failPath, QStringLiteral("/barrier.txt"), options);
+    }
+    QVERIFY(!failed.ok);
+    QVERIFY2(failed.blockers.join(' ').contains(
+                 QStringLiteral("durable flush before the volume header write failed")),
+             qPrintable(failed.blockers.join(QStringLiteral("; "))));
+    QVERIFY2(regions.headers(readBytes(failPath)) == regions.headers(before),
+             "a volume header was written after its barrier flush failed");
+}
+
+namespace {
+
+// Issue #9 data barrier support. Which allocation blocks of an HFS+ fixture hold the B-tree
+// special files (catalog, extents overflow, attributes: their records name file data), and which
+// are neither data nor B-tree (the allocation bitmap and the two volume-header blocks). Every
+// other block is file data. Read from the volume header's fork records, before and after.
+struct HfsBlockRoles {
+    qsizetype block_size{0};
+    QSet<qsizetype> btree;
+    QSet<qsizetype> neutral;
+};
+
+void addHfsForkBlocks(const QByteArray& image, qsizetype fork_offset, QSet<qsizetype>* blocks) {
+    constexpr int kForkExtents = 8;
+    constexpr qsizetype kExtentBytes = 8;
+    for (int index = 0; index < kForkExtents; ++index) {
+        const qsizetype extent = kTestHfsHeaderOffset + fork_offset + kTestHfsForkExtentsOffset +
+                                 index * kExtentBytes;
+        const uint32_t start = readBe32(image, extent + kTestHfsExtentStartBlockOffset);
+        const uint32_t count = readBe32(image, extent + kTestHfsExtentBlockCountOffset);
+        for (uint32_t block = 0; block < count; ++block) {
+            blocks->insert(static_cast<qsizetype>(start) + block);
+        }
+    }
+}
+
+HfsBlockRoles hfsBlockRoles(const QByteArray& before, const QByteArray& after) {
+    HfsBlockRoles roles;
+    roles.block_size =
+        static_cast<qsizetype>(readBe32(before, kTestHfsHeaderOffset + kTestHfsBlockSizeOffset));
+    for (const QByteArray* image : {&before, &after}) {
+        for (const qsizetype fork :
+             {kTestHfsCatalogForkOffset, kTestHfsExtentsForkOffset, kTestHfsAttributesForkOffset}) {
+            addHfsForkBlocks(*image, fork, &roles.btree);
+        }
+        addHfsForkBlocks(*image, kTestHfsAllocationForkOffset, &roles.neutral);
+    }
+    if (roles.block_size > 0) {
+        roles.neutral.insert(kTestHfsHeaderOffset / roles.block_size);
+        roles.neutral.insert(hfsHeaderRegions(before).alternate_offset / roles.block_size);
+    }
+    return roles;
+}
+
+// The blocks an operation changed, split into file data and B-tree blocks.
+struct HfsChangedBlocks {
+    QVector<qsizetype> data;
+    QVector<qsizetype> btree;
+};
+
+QByteArray hfsBlockBytes(const QByteArray& image, qsizetype block, qsizetype block_size) {
+    return image.mid(block * block_size, block_size);
+}
+
+HfsChangedBlocks hfsChangedBlocks(const QByteArray& before,
+                                  const QByteArray& after,
+                                  const HfsBlockRoles& roles) {
+    HfsChangedBlocks changed;
+    if (roles.block_size <= 0) {
+        return changed;
+    }
+    const qsizetype blocks = std::max(before.size(), after.size()) / roles.block_size;
+    for (qsizetype block = 0; block < blocks; ++block) {
+        if (roles.neutral.contains(block) || hfsBlockBytes(before, block, roles.block_size) ==
+                                                 hfsBlockBytes(after, block, roles.block_size)) {
+            continue;
+        }
+        (roles.btree.contains(block) ? changed.btree : changed.data).append(block);
+    }
+    return changed;
+}
+
+// True when @p image holds every listed block as @p reference does.
+bool hfsBlocksMatch(const QByteArray& image,
+                    const QByteArray& reference,
+                    const QVector<qsizetype>& blocks,
+                    qsizetype block_size) {
+    return std::all_of(blocks.cbegin(), blocks.cend(), [&](qsizetype block) {
+        return hfsBlockBytes(image, block, block_size) ==
+               hfsBlockBytes(reference, block, block_size);
+    });
+}
+
+// The first flush at which every new data block was already written and no B-tree block yet:
+// the recorded order data, flush, B-tree record. -1 when there is none.
+int hfsDataBarrierFlush(const QVector<QByteArray>& flushes,
+                        const QByteArray& before,
+                        const QByteArray& after,
+                        const HfsChangedBlocks& changed,
+                        qsizetype block_size) {
+    for (int index = 0; index < flushes.size(); ++index) {
+        if (hfsBlocksMatch(flushes.at(index), after, changed.data, block_size) &&
+            hfsBlocksMatch(flushes.at(index), before, changed.btree, block_size)) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+struct HfsOpOutcome {
+    bool ok{false};
+    QStringList blockers;
+};
+
+template <typename ResultT>
+HfsOpOutcome hfsOutcome(const ResultT& result) {
+    return {.ok = result.ok, .blockers = result.blockers};
+}
+
+// One HFS+ data-writing operation, run on a fresh copy of its fixture. changes_record: the
+// operation also writes a B-tree record (most do; a same-size overwrite does not), so a run that
+// changes none fails rather than passing with nothing to order. btree_extra: B-tree blocks the
+// volume header does not list (the overflow fixture keeps its catalog leaf in an extents-overflow
+// extent).
+struct HfsDataBarrierCase {
+    QString operation;
+    QByteArray fixture;
+    HfsOpOutcome (*run)(const QString& image, const QString& host_file){nullptr};
+    bool changes_record{true};
+    QVector<qsizetype> btree_extra{};
+};
+
+// The options of the HFS+ data-barrier cases that replace a compressed file's content.
+PartitionHfsFileWriteOptions hfsBarrierCompressedOptions() {
+    PartitionHfsFileWriteOptions options = hfsBarrierWriterOptions();
+    options.allow_compressed_file_mutation = true;
+    return options;
+}
+
+// New content for the compressed-file case: 81,000 bytes that are not all one value.
+QByteArray hfsBarrierCompressedContent() {
+    QByteArray content(81'000, 'S');
+    for (int index = 0; index < content.size(); index += 53) {
+        content[index] = static_cast<char>('A' + (index % 26));
+    }
+    return content;
+}
+
+QVector<HfsDataBarrierCase> hfsFileCreateBarrierCases() {
+    using Writer = PartitionHfsFileSystemWriter;
+    return {
+        {QStringLiteral("createFileWithData"),
+         hfsReaderFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::createFileWithDataFromImage(image,
+                                                                   QStringLiteral("/proof.bin"),
+                                                                   QByteArray(300, 'P'),
+                                                                   hfsBarrierWriterOptions()));
+         }},
+        {QStringLiteral("createFileFromHostPathStreamed"),
+         hfsReaderFixture(),
+         [](const QString& image, const QString& host_file) {
+             return hfsOutcome(Writer::createFileFromHostPathStreamedFromImage(
+                 image,
+                 QStringLiteral("/streamed.bin"),
+                 host_file,
+                 static_cast<uint64_t>(QFileInfo(host_file).size()),
+                 hfsBarrierWriterOptions()));
+         }},
+        {QStringLiteral("createSymlink"),
+         hfsReaderFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::createSymlinkFromImage(image,
+                                                              QStringLiteral("/sym.txt"),
+                                                              QStringLiteral("hello.txt"),
+                                                              hfsBarrierWriterOptions()));
+         }},
+    };
+}
+
+QVector<HfsDataBarrierCase> hfsFileRewriteBarrierCases() {
+    using Writer = PartitionHfsFileSystemWriter;
+    QByteArray overflowHello;
+    const QByteArray overflow = hfsReaderOverflowFixture(&overflowHello);
+    const qsizetype kOverflowCatalogLeaf = static_cast<qsizetype>(kTestHfsCatalogStartBlock) + 1;
+    return {
+        {QStringLiteral("overwriteFileSameSize"),
+         hfsReaderFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             const auto current = PartitionHfsFileSystemReader::readFileFromImage(
+                 image, QStringLiteral("/hello.txt"), 4096);
+             return hfsOutcome(
+                 Writer::overwriteFileSameSizeFromImage(image,
+                                                        QStringLiteral("/hello.txt"),
+                                                        QByteArray(current.data.size(), 'O'),
+                                                        hfsBarrierWriterOptions()));
+         },
+         false},
+        {QStringLiteral("replaceFileWithinAllocatedBlocks"),
+         hfsReaderFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::replaceFileWithinAllocatedBlocksFromImage(
+                 image,
+                 QStringLiteral("/hello.txt"),
+                 QByteArrayLiteral("grown hfs payload inside allocation\n"),
+                 hfsBarrierWriterOptions()));
+         }},
+        {QStringLiteral("replaceResourceForkWithinAllocatedBlocks"),
+         overflow,
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::replaceResourceForkWithinAllocatedBlocksFromImage(
+                 image,
+                 QStringLiteral("/hello.txt"),
+                 QByteArray(kTestHfsBlockSize + 64, 'S'),
+                 hfsBarrierWriterOptions()));
+         },
+         true,
+         {kOverflowCatalogLeaf}},
+        {QStringLiteral("replaceFileWithAllocationGrowth"),
+         hfsReaderFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::replaceFileWithAllocationGrowthFromImage(
+                 image,
+                 QStringLiteral("/hello.txt"),
+                 QByteArray(kTestHfsBlockSize + 128, 'D'),
+                 hfsBarrierWriterOptions()));
+         }},
+        {QStringLiteral("replaceResourceForkWithAllocationGrowth"),
+         hfsReaderFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::replaceResourceForkWithAllocationGrowthFromImage(
+                 image,
+                 QStringLiteral("/hello.txt"),
+                 QByteArrayLiteral("new resource fork allocation"),
+                 hfsBarrierWriterOptions()));
+         }},
+    };
+}
+
+QVector<HfsDataBarrierCase> hfsFileResizeBarrierCases() {
+    using Writer = PartitionHfsFileSystemWriter;
+    QByteArray overflowHello;
+    const QByteArray overflow = hfsReaderOverflowFixture(&overflowHello);
+    const qsizetype kOverflowCatalogLeaf = static_cast<qsizetype>(kTestHfsCatalogStartBlock) + 1;
+    return {
+        {QStringLiteral("replaceCompressedFileContent"),
+         hfsCompressedFixture(4, QByteArray(70'000, 'R')),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(
+                 Writer::replaceCompressedFileContentFromImage(image,
+                                                               QStringLiteral("/packed.bin"),
+                                                               hfsBarrierCompressedContent(),
+                                                               hfsBarrierCompressedOptions()));
+         }},
+        {QStringLiteral("truncateFileWithinAllocatedBlocks"),
+         hfsReaderFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::truncateFileWithinAllocatedBlocksFromImage(
+                 image, QStringLiteral("/hello.txt"), hfsBarrierWriterOptions()));
+         }},
+        {QStringLiteral("truncateResourceForkWithinAllocatedBlocks"),
+         overflow,
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::truncateResourceForkWithinAllocatedBlocksFromImage(
+                 image, QStringLiteral("/hello.txt"), hfsBarrierWriterOptions()));
+         },
+         true,
+         {kOverflowCatalogLeaf}},
+    };
+}
+
+QVector<HfsDataBarrierCase> hfsFileReplaceBarrierCases() {
+    return hfsFileRewriteBarrierCases() + hfsFileResizeBarrierCases();
+}
+
+QVector<HfsDataBarrierCase> hfsForkAttributeBarrierCases() {
+    using Writer = PartitionHfsFileSystemWriter;
+    return {
+        {QStringLiteral("createForkAttributeValue"),
+         hfsReaderAttributeFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(
+                 Writer::createForkAttributeValueFromImage(image,
+                                                           18,
+                                                           QStringLiteral("org.sak.fork-created"),
+                                                           QByteArray(9000, 'F'),
+                                                           hfsBarrierWriterOptions()));
+         }},
+        {QStringLiteral("replaceForkAttributeValueWithinAllocatedBlocks"),
+         hfsReaderAttributeFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::replaceForkAttributeValueWithinAllocatedBlocksFromImage(
+                 image,
+                 17,
+                 QStringLiteral("com.apple.ResourceFork"),
+                 QByteArrayLiteral("fork-attribute-patched"),
+                 hfsBarrierWriterOptions()));
+         }},
+        {QStringLiteral("replaceForkAttributeValueWithAllocationGrowth"),
+         hfsReaderAttributeFixture(),
+         [](const QString& image, const QString& /*host_file*/) {
+             return hfsOutcome(Writer::replaceForkAttributeValueWithAllocationGrowthFromImage(
+                 image,
+                 17,
+                 QStringLiteral("com.apple.ResourceFork"),
+                 QByteArray(kTestHfsBlockSize + 32, 'G'),
+                 hfsBarrierWriterOptions()));
+         }},
+    };
+}
+
+// What the recorded run of one case showed.
+struct HfsBarrierRun {
+    QByteArray after;
+    HfsBlockRoles roles;
+    HfsChangedBlocks changed;
+    int barrier{-1};
+    qsizetype flushes{0};
+};
+
+// The first run, with a recording flush hook: the operation must succeed, change file data, and
+// (when it changes a B-tree record) show a flush at which all new data was written and no B-tree
+// block yet. Returns the problem found ("" when none).
+QString hfsRecordedBarrierRun(const HfsDataBarrierCase& testCase,
+                              const QString& path,
+                              const QString& host_file,
+                              HfsBarrierRun* run) {
+    BarrierFlushRecorder recorder;
+    HfsOpOutcome outcome;
+    {
+        const HfsFlushHookGuard hook(&recorder);
+        outcome = testCase.run(path, host_file);
+    }
+    if (!outcome.ok) {
+        return QStringLiteral("failed: ") + outcome.blockers.join(QStringLiteral("; "));
+    }
+    run->after = readBytes(path);
+    run->roles = hfsBlockRoles(testCase.fixture, run->after);
+    for (const qsizetype block : testCase.btree_extra) {
+        run->roles.btree.insert(block);
+    }
+    run->changed = hfsChangedBlocks(testCase.fixture, run->after, run->roles);
+    run->flushes = recorder.snapshots().size();
+    if (run->changed.data.isEmpty()) {
+        return QStringLiteral("changed no file data block");
+    }
+    if (run->changed.btree.isEmpty()) {
+        return testCase.changes_record
+                   ? QStringLiteral("changed no B-tree record (it should: catalog size or extents)")
+                   : QString();
+    }
+    run->barrier = hfsDataBarrierFlush(
+        recorder.snapshots(), testCase.fixture, run->after, run->changed, run->roles.block_size);
+    if (run->barrier < 0) {
+        return QStringLiteral(
+                   "no flush between its %1 data block(s) and its %2 B-tree block(s) "
+                   "(%3 flushes)")
+            .arg(run->changed.data.size())
+            .arg(run->changed.btree.size())
+            .arg(run->flushes);
+    }
+    return {};
+}
+
+// The second run, with exactly the barrier flush failing: the operation must fail with the data
+// barrier's blocker and leave every B-tree block as it was.
+QString hfsFailedBarrierRun(const HfsDataBarrierCase& testCase,
+                            const QString& path,
+                            const QString& host_file,
+                            const HfsBarrierRun& run) {
+    if (!writeBytes(path, testCase.fixture)) {
+        return QStringLiteral("cannot rewrite the fixture");
+    }
+    BarrierFlushRecorder failing(run.barrier);
+    HfsOpOutcome outcome;
+    {
+        const HfsFlushHookGuard hook(&failing);
+        outcome = testCase.run(path, host_file);
+    }
+    const QString blockers = outcome.blockers.join(QStringLiteral("; "));
+    if (outcome.ok || !blockers.contains(QStringLiteral(
+                          "durable flush between a file's data and the catalog record"))) {
+        return QStringLiteral("a failed data-barrier flush did not fail it closed (ok=%1): %2")
+            .arg(outcome.ok ? QStringLiteral("true") : QStringLiteral("false"), blockers);
+    }
+    if (!hfsBlocksMatch(
+            readBytes(path), testCase.fixture, run.changed.btree, run.roles.block_size)) {
+        return QStringLiteral("a B-tree block was written after its data-barrier flush failed");
+    }
+    return {};
+}
+
+// Runs one case twice (recorded, then with the barrier flush failing). Returns the problems found
+// ("" when none); @p order receives the row's evidence line.
+QString hfsDataBarrierProblem(const HfsDataBarrierCase& testCase,
+                              const QDir& dir,
+                              const QString& host_file,
+                              QString* order) {
+    const QString path = dir.filePath(testCase.operation + QStringLiteral(".img"));
+    if (!writeBytes(path, testCase.fixture)) {
+        return QStringLiteral("cannot write the fixture");
+    }
+    HfsBarrierRun run;
+    const QString problem = hfsRecordedBarrierRun(testCase, path, host_file, &run);
+    if (!problem.isEmpty()) {
+        return problem;
+    }
+    if (run.changed.btree.isEmpty()) {
+        *order = QStringLiteral("%1 data block(s), no B-tree record changed: nothing to order")
+                     .arg(run.changed.data.size());
+        return {};
+    }
+    *order = QStringLiteral("data (%1 block(s)), flush %2 of %3, B-tree (%4 block(s))")
+                 .arg(run.changed.data.size())
+                 .arg(run.barrier + 1)
+                 .arg(run.flushes)
+                 .arg(run.changed.btree.size());
+    return hfsFailedBarrierRun(testCase, path, host_file, run);
+}
+
+}  // namespace
+
+void PartitionManagerCoreTests::hfsFileSystemWriter_flushesFileDataBeforeTheRecordNamingIt() {
+    // Issue #9 data barrier (lane ENGINEP1's crash replayer, round 2: 35 silent states). Every
+    // HFS+ data-writing operation writes a file's new data blocks in place, then the catalog,
+    // extents or attributes B-tree record that names them. Without a durable flush between them
+    // a power cut can leave the record on the media and not the data: the file is listed at its
+    // new size with stale bytes. Each operation, run through the writer's flush hook, must show
+    // data, flush, record; and with that flush failing it must fail closed with no record written.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString hostFile = dir.filePath(QStringLiteral("host-payload.bin"));
+    QByteArray hostPayload(5000, 'H');
+    for (int index = 0; index < hostPayload.size(); index += 31) {
+        hostPayload[index] = static_cast<char>('a' + (index % 26));
+    }
+    QVERIFY(writeBytes(hostFile, hostPayload));
+    QVector<HfsDataBarrierCase> cases = hfsFileCreateBarrierCases();
+    cases.append(hfsFileReplaceBarrierCases());
+    cases.append(hfsForkAttributeBarrierCases());
+
+    QStringList problems;
+    for (const HfsDataBarrierCase& testCase : cases) {
+        QString order;
+        const QString problem = hfsDataBarrierProblem(testCase, dir, hostFile, &order);
+        if (problem.isEmpty()) {
+            qInfo().noquote() << "HFS+ data barrier:" << testCase.operation << "--" << order;
+        } else {
+            problems.append(testCase.operation + QStringLiteral(": ") + problem);
+        }
+    }
+    QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
+}
+
+void PartitionManagerCoreTests::hfsFileSystemWriter_flushesReplayBeforeCleanJournalHeader() {
+    // Issue #9: replaying a journal writes the logged blocks in place, then marks the journal clean
+    // (start == end). Marked clean before the replayed blocks are durable, a crash would lose
+    // them for good -- the next mount sees nothing left to replay.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const PartitionHfsFileWriteOptions options = hfsBarrierWriterOptions();
+    const QString expectedPath = temp.filePath(QStringLiteral("hfs-barrier-journal-expected.img"));
+    QVERIFY(writeBytes(expectedPath, hfsReaderFixture()));
+    const auto direct = PartitionHfsFileSystemWriter::overwriteFileSameSizeFromImage(
+        expectedPath,
+        QStringLiteral("/hello.txt"),
+        QByteArrayLiteral("barrier replay\n").leftJustified(15, '\n', true),
+        options);
+    QVERIFY2(direct.ok, qPrintable(direct.blockers.join(QStringLiteral("; "))));
+    const HfsJournalEndianWriters leWriters{writeTestLe16, writeTestLe32, writeTestLe64};
+    qsizetype journalBase = 0;
+    const QByteArray dirty =
+        buildHfsJournalDirtyImage(readBytes(expectedPath), leWriters, &journalBase);
+    const qsizetype replayedOffset = static_cast<qsizetype>(kTestHfsHelloFileBlock) *
+                                     kTestHfsBlockSize;
+    constexpr qsizetype kJournalHeaderBytes = 512;
+
+    const QString dirtyPath = temp.filePath(QStringLiteral("hfs-barrier-journal.img"));
+    QVERIFY(writeBytes(dirtyPath, dirty));
+    BarrierFlushRecorder recorder;
+    {
+        const HfsFlushHookGuard hook(&recorder);
+        const auto replayed = PartitionHfsFileSystemWriter::replayJournalFromImage(dirtyPath,
+                                                                                   options);
+        QVERIFY2(replayed.ok, qPrintable(replayed.blockers.join(QStringLiteral("; "))));
+    }
+    const QByteArray after = readBytes(dirtyPath);
+    QVERIFY(after.mid(journalBase, kJournalHeaderBytes) !=
+            dirty.mid(journalBase, kJournalHeaderBytes));
+    QVERIFY(!recorder.snapshots().isEmpty());
+    const QByteArray& first = recorder.snapshots().first();
+    QVERIFY2(first.mid(replayedOffset, kTestHfsBlockSize) ==
+                 after.mid(replayedOffset, kTestHfsBlockSize),
+             "the replayed block was not written before the first flush");
+    QVERIFY2(first.mid(journalBase, kJournalHeaderBytes) ==
+                 dirty.mid(journalBase, kJournalHeaderBytes),
+             "the journal was marked clean before the replayed blocks were flushed");
+
+    // A failed flush leaves the journal dirty, so the replay can be run again.
+    const QString failPath = temp.filePath(QStringLiteral("hfs-barrier-journal-fail.img"));
+    QVERIFY(writeBytes(failPath, dirty));
+    BarrierFlushRecorder failing(0);
+    PartitionHfsFileWriteResult failed;
+    {
+        const HfsFlushHookGuard hook(&failing);
+        failed = PartitionHfsFileSystemWriter::replayJournalFromImage(failPath, options);
+    }
+    QVERIFY(!failed.ok);
+    QVERIFY2(failed.blockers.join(' ').contains(
+                 QStringLiteral("durable flush before the journal header write failed")),
+             qPrintable(failed.blockers.join(QStringLiteral("; "))));
+    QVERIFY2(readBytes(failPath).mid(journalBase, kJournalHeaderBytes) ==
+                 dirty.mid(journalBase, kJournalHeaderBytes),
+             "the journal was marked clean after its barrier flush failed");
 }
 
 void PartitionManagerCoreTests::hfsFileSystemWriter_handlesOnOtherDeviceJournal() {
@@ -12519,6 +13649,7 @@ struct ApfsRawTargetPredicateGuard {
 }  // namespace
 
 void PartitionManagerCoreTests::apfsWriter_streamedFileWriteMatchesInMemoryByteForByte() {
+    const PinnedApfsClock pinnedClock;  // both writes must stamp the same time
     // Streaming pulls the payload from a host file block-by-block (peak RAM one block).
     // Proof = byte IDENTITY to the Apple-certified in-memory raw write, so streaming
     // inherits its apfsck/kernel cert. Payload ~40 KiB non-block-aligned.
@@ -13545,6 +14676,7 @@ void createRawDocsDir(const QString& img,
 }  // namespace
 
 void PartitionManagerCoreTests::apfsWriter_directoryChildStreamedWriteMatchesInMemory() {
+    const PinnedApfsClock pinnedClock;  // both writes must stamp the same time
     // A directory child streamed from a host file (file_data_path) is byte-identical to
     // the in-memory dir-child write, so the streaming plumbing inherits the certified
     // engine's cert. Payload ~40 KiB, non-block-aligned.
@@ -13808,6 +14940,50 @@ void PartitionManagerCoreTests::apfsWriter_inPlaceFileWriteCreatesThenReplaces()
     QCOMPARE(replace.new_xid, create.new_xid + 1);
     QCOMPARE(replace.previous_xid, create.new_xid);
     verifyOnly(replaced, v2);
+}
+
+// A directory-create whose attribute cannot be embedded (no name, or more than an embedded
+// attribute holds) is refused before any write, naming the first such attribute, and leaves no
+// output image.
+void PartitionManagerCoreTests::apfsWriter_directoryCreateRefusesTheFirstAttributeItCannotEmbed() {
+    const PartitionApfsWriteOptions options = certifiedApfsImageOnlyOptions();
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString base = dir.filePath(QStringLiteral("xattr-shape-base.apfs"));
+    QVERIFY(PartitionApfsWriter::buildImageOnlyFormatImage(
+                {.image_path = base,
+                 .target_container_bytes = 64ULL * 1024ULL * 1024ULL,
+                 .block_size_bytes = 4096,
+                 .volume_name = QStringLiteral("XSHAPE"),
+                 .options = options})
+                .ok);
+    const QByteArray fits(kApfsXattrMaxEmbeddedSize, 'a');
+    const QByteArray too_large(kApfsXattrMaxEmbeddedSize + 1, 'b');
+    const QList<QPair<QVector<QPair<QByteArray, QByteArray>>, QString>> cases{
+        {{{QByteArrayLiteral("user.fits"), fits}, {QByteArrayLiteral("user.big"), too_large}},
+         QStringLiteral("user.big")},
+        {{{QByteArrayLiteral("user.fits"), fits},
+          {QByteArray(), QByteArrayLiteral("v")},
+          {QByteArrayLiteral("user.big"), too_large}},
+         QString()},
+    };
+    int index = 0;
+    for (const auto& [xattrs, named] : cases) {
+        const QString output = dir.filePath(QStringLiteral("xattr-shape-%1.apfs").arg(index++));
+        const auto refused = PartitionApfsWriter::commitImageOnlyDirectoryCreate(
+            {.source_image_path = base,
+             .written_image_path = output,
+             .directory_name = QStringLiteral("folder"),
+             .options = options,
+             .xattrs = xattrs});
+        QVERIFY(!refused.ok);
+        QCOMPARE(refused.blockers,
+                 QStringList{QStringLiteral("APFS directory-create-commit: attribute '%1' is "
+                                            "empty-named or too large to embed")
+                                 .arg(named)});
+        QVERIFY2(!QFileInfo::exists(output), "a refused directory-create left its output image");
+    }
 }
 
 void PartitionManagerCoreTests::apfsWriter_inPlaceDirectoryCreatePreservesTree() {
@@ -15732,6 +16908,439 @@ void PartitionManagerCoreTests::apfsWriter_imageOutputsFailClosedWhenTheirFlushF
         if (QTest::currentTestFailed()) {
             return;
         }
+    }
+}
+
+namespace {
+
+// Staging files (".<name>.<random>.sakpart") left in @p dir: a finished command leaves none.
+QStringList capfixStagingLeftovers(const QDir& dir) {
+    return dir.entryList({QStringLiteral("*.sakpart")},
+                         QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+}
+
+constexpr auto kCapfixCanaryBytes = "canary bytes no APFS writer output may touch";
+
+// A junction as the output's folder, then a junction at the output's name: each refused, the
+// canary they point at untouched and alone, nothing left beside them.
+void verifyFlushCaseRefusesLinks(const FlushCase& flushCase, const QDir& dir) {
+    const QString name = QString::fromLatin1(flushCase.name);
+    const QString canary = dir.filePath(QStringLiteral("nf-canary"));
+    const QByteArray bytes(kCapfixCanaryBytes);
+    QVERIFY(sak::test::createCanary(canary, QStringLiteral("keep.bin"), bytes));
+    const auto cleanup = qScopeGuard([&dir, &canary] {
+        (void)no_follow::removeTree(dir.filePath(QStringLiteral("nf-via")));
+        (void)no_follow::removeTree(dir.filePath(QStringLiteral("nf-out.apfs")));
+        (void)no_follow::removeTree(canary);
+    });
+    const auto canaryAlone = [&canary, &bytes] {
+        return sak::test::canaryIntact(canary, QStringLiteral("keep.bin"), bytes) &&
+               QDir(canary).entryList(QDir::AllEntries | QDir::Hidden | QDir::System |
+                                      QDir::NoDotAndDotDot) ==
+                   QStringList{QStringLiteral("keep.bin")};
+    };
+
+    const QString via = dir.filePath(QStringLiteral("nf-via"));
+    QVERIFY(sak::test::createJunction(via, canary));
+    const FlushCaseOutcome throughFolder =
+        flushCase.run(QDir(via).filePath(QStringLiteral("out.apfs")));
+    QVERIFY2(!throughFolder.ok,
+             qPrintable(name + QStringLiteral(" wrote its output through a junctioned folder: ") +
+                        throughFolder.blockers.join(QStringLiteral("; "))));
+    QVERIFY2(canaryAlone(), qPrintable(name + QStringLiteral(": the canary folder changed")));
+
+    const QString atName = dir.filePath(QStringLiteral("nf-out.apfs"));
+    QVERIFY(sak::test::createJunction(atName, canary));
+    const FlushCaseOutcome throughName = flushCase.run(atName);
+    QVERIFY2(!throughName.ok,
+             qPrintable(name + QStringLiteral(" wrote its output through a junction at its name")));
+    QVERIFY2(no_follow::entryKind(atName) == no_follow::EntryKind::Link,
+             qPrintable(name + QStringLiteral(" replaced the junction at its name")));
+    QVERIFY2(canaryAlone(), qPrintable(name + QStringLiteral(": the canary folder changed")));
+    QVERIFY2(capfixStagingLeftovers(dir).isEmpty(),
+             qPrintable(name + QStringLiteral(" left a staging file")));
+}
+
+// A working run counts the durable flushes and checks the last one is the staged file's own,
+// just before its rename; a second run fails exactly that flush: no output, no staging file.
+void verifyFlushCaseFlushesBeforePublish(const FlushCase& flushCase, const QDir& dir) {
+    const QString name = QString::fromLatin1(flushCase.name);
+    int flushes = 0;
+    int failAt = 0;
+    QString lastFlushed;
+    PartitionApfsWriter::setDurableFlushHookForTesting(
+        [&flushes, &failAt, &lastFlushed](QIODevice* device, QString* error) {
+            ++flushes;
+            const auto* file = qobject_cast<QFileDevice*>(device);
+            lastFlushed = file != nullptr ? file->fileName() : QString();
+            if (flushes == failAt) {
+                *error = QStringLiteral("injected publish flush failure");
+                return false;
+            }
+            return flushDeviceBuffers(device, error);
+        });
+    const auto unhook = qScopeGuard([] { PartitionApfsWriter::setDurableFlushHookForTesting({}); });
+
+    const QString control = dir.filePath(QStringLiteral("pf-control.apfs"));
+    const FlushCaseOutcome working = flushCase.run(control);
+    QVERIFY2(working.ok,
+             qPrintable(name + QStringLiteral(": ") + working.blockers.join(QStringLiteral("; "))));
+    QVERIFY2(lastFlushed.endsWith(QStringLiteral(".sakpart")),
+             qPrintable(name + QStringLiteral(": last flush was ") + lastFlushed));
+    QVERIFY2(no_follow::entryKind(control) == no_follow::EntryKind::File, qPrintable(name));
+    QVERIFY(QFile::remove(control));
+
+    failAt = flushes;
+    flushes = 0;
+    const QString output = dir.filePath(QStringLiteral("pf-output.apfs"));
+    const FlushCaseOutcome failing = flushCase.run(output);
+    const QString blockers = failing.blockers.join(QStringLiteral("; "));
+    QVERIFY2(!failing.ok, qPrintable(name + QStringLiteral(" published after a failed flush")));
+    QVERIFY2(blockers.contains(QStringLiteral("durable flush before its rename failed")),
+             qPrintable(name + QStringLiteral(": ") + blockers));
+    QVERIFY2(!QFileInfo::exists(output), qPrintable(name + QStringLiteral(" left its output")));
+    QVERIFY2(capfixStagingLeftovers(dir).isEmpty(),
+             qPrintable(name + QStringLiteral(" left a staging file")));
+}
+
+QVector<FlushCase> allFlushCases(const FlushCaseSources& sources,
+                                 const PartitionApfsWriteOptions& options) {
+    QVector<FlushCase> cases = flushBuildCases(sources, options);
+    cases += flushFileCases(sources, options);
+    cases += flushNameCases(sources, options);
+    cases += flushDirectoryCases(sources, options);
+    cases += flushSnapshotCases(sources, options);
+    return cases;
+}
+
+}  // namespace
+
+void PartitionManagerCoreTests::apfsWriter_imageOutputsNeverFollowALink() {
+    // Owner ruling 2026-11-11: elevated code never follows a link. Every image an APFS image
+    // build or image-only commit creates is built under a staging name in its folder, held
+    // without following a link, and published by a rename relative to it. Each of the 23 public
+    // image paths refuses a junction as the output's folder and at its name; the canary the
+    // junction points at stays byte-identical and alone.
+    const PartitionApfsWriteOptions options = certifiedApfsImageOnlyOptions();
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    FlushCaseSources sources;
+    QVERIFY(buildFlushCaseSources(dir, options, &sources));
+    const QVector<FlushCase> cases = allFlushCases(sources, options);
+    QCOMPARE(cases.size(), 23);
+    for (const FlushCase& flushCase : cases) {
+        verifyFlushCaseRefusesLinks(flushCase, dir);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+    }
+}
+
+void PartitionManagerCoreTests::apfsWriter_imageOutputsAreFlushedBeforeTheirRename() {
+    // Lane BARRIER's leftover: a publish that renames a staged file into place must flush it
+    // (checked) first. For each of the 23 image paths the last durable flush is the staged file's,
+    // and a failure of exactly that flush leaves neither the output nor the staging file.
+    const PartitionApfsWriteOptions options = certifiedApfsImageOnlyOptions();
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    FlushCaseSources sources;
+    QVERIFY(buildFlushCaseSources(dir, options, &sources));
+    const QVector<FlushCase> cases = allFlushCases(sources, options);
+    QCOMPARE(cases.size(), 23);
+    for (const FlushCase& flushCase : cases) {
+        verifyFlushCaseFlushesBeforePublish(flushCase, dir);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+    }
+}
+
+namespace {
+
+// Removes the APFS writer's flush hook on scope exit.
+struct ApfsFlushHookGuard {
+    ApfsFlushHookGuard(const ApfsFlushHookGuard&) = delete;
+    ApfsFlushHookGuard& operator=(const ApfsFlushHookGuard&) = delete;
+    explicit ApfsFlushHookGuard(BarrierFlushRecorder* recorder) {
+        PartitionApfsWriter::setDurableFlushHookForTesting(
+            [recorder](QIODevice* device, QString* error) {
+                return recorder->flush(device, error);
+            });
+    }
+    ~ApfsFlushHookGuard() { PartitionApfsWriter::setDurableFlushHookForTesting({}); }
+};
+
+constexpr qsizetype kBarrierApfsBlockBytes = 4096;
+constexpr uint64_t kBarrierApfsContainerBytes = 64ULL * 1024ULL * 1024ULL;
+
+// The 4 KiB blocks at which two images differ (every block when the sizes differ).
+QVector<quint64> differingApfsBlocks(const QByteArray& a, const QByteArray& b) {
+    QVector<quint64> blocks;
+    const qsizetype size = std::max(a.size(), b.size());
+    for (qsizetype offset = 0; offset < size; offset += kBarrierApfsBlockBytes) {
+        if (a.mid(offset, kBarrierApfsBlockBytes) != b.mid(offset, kBarrierApfsBlockBytes)) {
+            blocks.append(static_cast<quint64>(offset / kBarrierApfsBlockBytes));
+        }
+    }
+    return blocks;
+}
+
+QByteArray apfsBlockOf(const QByteArray& image, quint64 block) {
+    return image.mid(static_cast<qsizetype>(block) * kBarrierApfsBlockBytes,
+                     kBarrierApfsBlockBytes);
+}
+
+QString apfsBlockList(const QVector<quint64>& blocks) {
+    QStringList names;
+    for (const quint64 block : blocks) {
+        names.append(QString::number(block));
+    }
+    return names.join(QStringLiteral(","));
+}
+
+// The container superblocks of a generated image: block 0, then every NXSB object in the
+// checkpoint-descriptor ring block 0 names (nx_xp_desc_base 0x70, nx_xp_desc_blocks 0x68).
+QVector<quint64> apfsContainerSuperblocks(const QByteArray& image) {
+    const QByteArray anchor = apfsBlockOf(image, 0);
+    QVector<quint64> blocks{0};
+    const quint64 descBase = apfsLe64(anchor, 0x70);
+    const quint32 descBlocks = apfsLe32(anchor, 0x68);
+    for (quint64 block = descBase; block < descBase + descBlocks; ++block) {
+        if (apfsBlockOf(image, block).mid(0x20, 4) == QByteArrayLiteral("NXSB")) {
+            blocks.append(block);
+        }
+    }
+    return blocks;
+}
+
+PartitionApfsWriteOptions generatedOnlyApfsBarrierOptions() {
+    PartitionApfsWriteOptions options = certifiedApfsImageOnlyOptions();
+    options.allow_encrypted_or_protected_volume = false;
+    options.allow_compressed_file_mutation = false;
+    options.allow_snapshots = false;
+    options.allow_multi_volume_container = false;
+    return options;
+}
+
+bool buildBarrierApfsImage(const QString& path) {
+    return PartitionApfsWriter::buildImageOnlyFormatImage(
+               {.image_path = path,
+                .target_container_bytes = kBarrierApfsContainerBytes,
+                .block_size_bytes = 4096,
+                .volume_name = QStringLiteral("Barrier"),
+                .options = generatedOnlyApfsBarrierOptions()})
+        .ok;
+}
+
+PartitionApfsImageCheckpointCommitResult commitBarrierRawFileWrite(const QString& container) {
+    return PartitionApfsWriter::commitRawFileWrite(
+        {.target_path = container,
+         .target_container_bytes = kBarrierApfsContainerBytes,
+         .file_name = QStringLiteral("barrier.txt"),
+         .file_data = QByteArrayLiteral("written behind a write barrier"),
+         .target_mutation_confirmed = true,
+         .allow_raw_device_target = true,
+         .options = certifiedApfsRawCommitOptions()});
+}
+
+// Flip the first checksum byte of each block, breaking its object checksum.
+bool breakApfsChecksums(const QString& path, const QVector<quint64>& blocks) {
+    QByteArray image = readBytes(path);
+    for (const quint64 block : blocks) {
+        const qsizetype offset = static_cast<qsizetype>(block) * kBarrierApfsBlockBytes;
+        image[offset] = static_cast<char>(image.at(offset) ^ 0x5A);
+    }
+    return writeBytes(path, image);
+}
+
+}  // namespace
+
+void PartitionManagerCoreTests::apfsWriter_commitFlushesAroundTheContainerSuperblock() {
+    // Issue #9: a commit writes its copy-on-write blocks and checkpoint map, then the container
+    // superblock (the descriptor-ring slot, then block 0). A raw whole-disk handle or an image
+    // file has no write-through, so a durable flush must stand between the two (power loss or a
+    // pulled disk could otherwise leave a superblock naming blocks that were never written), and
+    // another must follow the superblock before the commit returns. Driven through the raw
+    // in-place path so the recorded target is the container itself.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString container = temp.filePath(QStringLiteral("barrier-commit.apfs"));
+    QVERIFY(buildBarrierApfsImage(container));
+    const QByteArray before = readBytes(container);
+    ApfsRawTargetPredicateGuard predicateGuard;
+    PartitionApfsWriter::setRawDeviceTargetPredicateForTesting(
+        [container](const QString& path) { return path == container; });
+
+    BarrierFlushRecorder recorder;
+    PartitionApfsImageCheckpointCommitResult commit;
+    {
+        const ApfsFlushHookGuard hook(&recorder);
+        commit = commitBarrierRawFileWrite(container);
+    }
+    QVERIFY2(commit.ok, qPrintable(commit.blockers.join(QStringLiteral("; "))));
+    const QByteArray after = readBytes(container);
+    const quint64 ringSlot = commit.superblock_block;
+    const QVector<quint64> superblocks{0, ringSlot};
+    QVERIFY(ringSlot != 0);
+    QVERIFY(apfsBlockOf(after, 0) != apfsBlockOf(before, 0));
+    // The barrier before the superblock, the barrier after it, and the flush at close.
+    const QVector<QByteArray>& flushes = recorder.snapshots();
+    QCOMPARE(flushes.size(), 3);
+    const QVector<quint64> pendingAtFirst = differingApfsBlocks(flushes.at(0), after);
+    QVERIFY2(pendingAtFirst == superblocks,
+             qPrintable(QStringLiteral("blocks still unwritten at the first flush: ") +
+                        apfsBlockList(pendingAtFirst)));
+    QVERIFY2(apfsBlockOf(flushes.at(0), 0) == apfsBlockOf(before, 0) &&
+                 apfsBlockOf(flushes.at(0), ringSlot) == apfsBlockOf(before, ringSlot),
+             "a superblock block changed before the first flush");
+    const QVector<quint64> pendingAtSecond = differingApfsBlocks(flushes.at(1), after);
+    QVERIFY2(pendingAtSecond.isEmpty(),
+             qPrintable(QStringLiteral("blocks still unwritten at the second flush: ") +
+                        apfsBlockList(pendingAtSecond)));
+
+    // A failed first flush fails the commit, and neither superblock block is ever written.
+    QVERIFY(writeBytes(container, before));
+    BarrierFlushRecorder failing(0);
+    PartitionApfsImageCheckpointCommitResult failed;
+    {
+        const ApfsFlushHookGuard hook(&failing);
+        failed = commitBarrierRawFileWrite(container);
+    }
+    QVERIFY(!failed.ok);
+    QVERIFY2(failed.blockers.join(' ').contains(
+                 QStringLiteral("durable flush before the container superblock write failed")),
+             qPrintable(failed.blockers.join(QStringLiteral("; "))));
+    const QByteArray afterFailure = readBytes(container);
+    for (const quint64 block : superblocks) {
+        QVERIFY2(
+            apfsBlockOf(afterFailure, block) == apfsBlockOf(before, block),
+            qPrintable(
+                QStringLiteral("superblock block %1 written after a failed barrier").arg(block)));
+    }
+}
+
+void PartitionManagerCoreTests::apfsWriter_formatWritesSuperblocksAfterAFlush() {
+    // Issue #9 for Format: every block except the container superblocks first, a durable flush,
+    // then the descriptor-ring superblock copies and block 0, then the format's own checked
+    // flush. Run against an existing target, the path a raw-device format takes.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString target = temp.filePath(QStringLiteral("barrier-format.apfs"));
+    const auto makeTarget = [&target]() {
+        QFile file(target);
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+               file.resize(static_cast<qint64>(kBarrierApfsContainerBytes));
+    };
+    const auto format = [&target]() {
+        return PartitionApfsWriter::formatExistingImageOnlyContainer(
+            {.image_path = target,
+             .target_container_bytes = kBarrierApfsContainerBytes,
+             .block_size_bytes = 4096,
+             .volume_name = QStringLiteral("Barrier"),
+             .target_wipe_confirmed = true,
+             .options = generatedOnlyApfsBarrierOptions()});
+    };
+    QVERIFY(makeTarget());
+    BarrierFlushRecorder recorder;
+    PartitionApfsImageBuildResult formatted;
+    {
+        const ApfsFlushHookGuard hook(&recorder);
+        formatted = format();
+    }
+    QVERIFY2(formatted.ok, qPrintable(formatted.blockers.join(QStringLiteral("; "))));
+    const QByteArray after = readBytes(target);
+    const QVector<quint64> superblocks = apfsContainerSuperblocks(after);
+    QVERIFY2(superblocks.size() >= 2, qPrintable(apfsBlockList(superblocks)));
+    QVector<quint64> expectedPending = superblocks;
+    std::sort(expectedPending.begin(), expectedPending.end());
+    const QVector<QByteArray>& flushes = recorder.snapshots();
+    QVERIFY2(flushes.size() >= 2, qPrintable(QStringLiteral("%1 flushes").arg(flushes.size())));
+    const QVector<quint64> pendingAtFirst = differingApfsBlocks(flushes.at(0), after);
+    QVERIFY2(pendingAtFirst == expectedPending,
+             qPrintable(QStringLiteral("blocks still unwritten at the first flush: ") +
+                        apfsBlockList(pendingAtFirst)));
+    QVERIFY2(differingApfsBlocks(flushes.at(1), after).isEmpty(),
+             "no flush follows the superblock writes");
+
+    // A failed first flush fails the format, and no superblock is ever written.
+    QVERIFY(makeTarget());
+    BarrierFlushRecorder failing(0);
+    PartitionApfsImageBuildResult failed;
+    {
+        const ApfsFlushHookGuard hook(&failing);
+        failed = format();
+    }
+    QVERIFY(!failed.ok);
+    QVERIFY2(failed.blockers.join(' ').contains(
+                 QStringLiteral("durable flush before the container superblock write failed")),
+             qPrintable(failed.blockers.join(QStringLiteral("; "))));
+    const QByteArray afterFailure = readBytes(target);
+    for (const quint64 block : superblocks) {
+        QVERIFY2(
+            apfsBlockOf(afterFailure, block) == QByteArray(kBarrierApfsBlockBytes, '\0'),
+            qPrintable(
+                QStringLiteral("superblock block %1 written after a failed barrier").arg(block)));
+    }
+}
+
+void PartitionManagerCoreTests::apfsWriter_repairWritesSuperblocksAfterAFlush() {
+    // Issue #9 for checksum repair: every other repaired block is flushed before a container
+    // superblock is rewritten. The generated layout requires the ring copy (block 4) to match
+    // block 0 byte for byte, so both carry the same broken checksum, with the root tree (197).
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString source = temp.filePath(QStringLiteral("barrier-repair-source.apfs"));
+    QVERIFY(buildBarrierApfsImage(source));
+    const QVector<quint64> superblocks{0, 4};
+    QVERIFY(breakApfsChecksums(source, {0, 4, 197}));
+    const QByteArray broken = readBytes(source);
+    const auto repair = [&source, &temp](const QString& name) {
+        return PartitionApfsWriter::repairImageOnlyObjectChecksums(
+            {.source_image_path = source,
+             .repaired_image_path = temp.filePath(name),
+             .options = generatedOnlyApfsBarrierOptions()});
+    };
+
+    BarrierFlushRecorder recorder;
+    PartitionApfsImageRepairResult repaired;
+    {
+        const ApfsFlushHookGuard hook(&recorder);
+        repaired = repair(QStringLiteral("barrier-repaired.apfs"));
+    }
+    QVERIFY2(repaired.ok, qPrintable(repaired.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(repaired.repaired_checksum_blocks, 3ULL);
+    const QByteArray after = readBytes(repaired.repaired_image_path);
+    // The barrier before the superblocks, the repair's flush at close, then the checked flush of
+    // the staged output before its publishing rename (lane CAPFIX).
+    const QVector<QByteArray>& flushes = recorder.snapshots();
+    QCOMPARE(flushes.size(), 3);
+    const QVector<quint64> pendingAtFirst = differingApfsBlocks(flushes.at(0), after);
+    QVERIFY2(pendingAtFirst == superblocks,
+             qPrintable(QStringLiteral("blocks still unwritten at the first flush: ") +
+                        apfsBlockList(pendingAtFirst)));
+    QVERIFY2(differingApfsBlocks(flushes.at(1), after).isEmpty(),
+             "no flush follows the superblock writes");
+
+    // A failed first flush fails the repair; at its close the superblocks are still the broken
+    // source's (the output is then removed).
+    BarrierFlushRecorder failing(0);
+    PartitionApfsImageRepairResult failed;
+    {
+        const ApfsFlushHookGuard hook(&failing);
+        failed = repair(QStringLiteral("barrier-repair-failed.apfs"));
+    }
+    QVERIFY(!failed.ok);
+    QVERIFY2(failed.blockers.join(' ').contains(
+                 QStringLiteral("durable flush before the container superblock write failed")),
+             qPrintable(failed.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(failing.snapshots().size(), 2);
+    for (const quint64 block : superblocks) {
+        QVERIFY2(
+            apfsBlockOf(failing.snapshots().at(1), block) == apfsBlockOf(broken, block),
+            qPrintable(
+                QStringLiteral("superblock block %1 written after a failed barrier").arg(block)));
     }
 }
 
@@ -19330,6 +20939,497 @@ void formatOmapStressContainer(const QString& img, uint64_t bytes, const QString
             .ok);
 }
 
+}  // namespace
+
+namespace {
+
+// --- Lane CAPFIX tests: the APFS folder limit (plan item A1) and link-safe writer outputs ---
+
+constexpr uint64_t kCapfixContainerBytes = 64ULL * 1024ULL * 1024ULL;
+
+QByteArray capfixFileBytes(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// The raw request that inserts one empty file named @p name into @p parent ("" = the top folder).
+PartitionApfsRawFileInsertCommitRequest capfixInsert(const QString& img,
+                                                     const QString& parent,
+                                                     const QString& name) {
+    return {.target_path = img,
+            .target_container_bytes = kCapfixContainerBytes,
+            .file_name = name,
+            .parent_directory_path = parent,
+            .target_mutation_confirmed = true,
+            .allow_raw_device_target = true,
+            .options = certifiedApfsRawCommitOptions()};
+}
+
+// Insert @p count empty files f<first>..f<first+count-1> into @p parent. Empty files carry no
+// extents, so each commit stays small.
+bool capfixFillFolder(
+    const QString& img, const QString& parent, int first, int count, QString* error) {
+    constexpr int kNameDigits = 4;
+    constexpr int kDecimal = 10;
+    for (int index = first; index < first + count; ++index) {
+        const auto commit = PartitionApfsWriter::commitRawFileInsert(capfixInsert(
+            img,
+            parent,
+            QStringLiteral("f%1.txt").arg(index, kNameDigits, kDecimal, QLatin1Char('0'))));
+        if (!commit.ok) {
+            *error = QStringLiteral("insert %1: %2")
+                         .arg(index)
+                         .arg(commit.blockers.join(QStringLiteral("; ")));
+            return false;
+        }
+    }
+    return true;
+}
+
+bool capfixMakeFolder(const QString& img, const QString& name, QString* error) {
+    const auto made = PartitionApfsWriter::commitRawDirectoryCreate(
+        {.target_path = img,
+         .target_container_bytes = kCapfixContainerBytes,
+         .directory_name = name,
+         .target_mutation_confirmed = true,
+         .allow_raw_device_target = true,
+         .options = certifiedApfsRawCommitOptions()});
+    *error = made.blockers.join(QStringLiteral("; "));
+    return made.ok;
+}
+
+// The person-facing refusal names the folder, its item count, the limit, that nothing changed
+// and that the limit is lifted later.
+void verifyFolderLimitMessage(const QStringList& blockers, const QString& folder, int items) {
+    constexpr int kLimit = 999;  // pins kApfsWriteMaxFolderItems (partition_apfs_writer.cpp)
+    const QString message = blockers.join(QStringLiteral("; "));
+    const QLocale locale;
+    QVERIFY2(message.contains(QStringLiteral("\"%1\"").arg(folder)), qPrintable(message));
+    QVERIFY2(message.contains(QStringLiteral("holds %1 items").arg(locale.toString(items))),
+             qPrintable(message));
+    QVERIFY2(message.contains(QStringLiteral("%1 items or fewer").arg(locale.toString(kLimit))),
+             qPrintable(message));
+    QVERIFY2(message.contains(QStringLiteral("Nothing was changed")), qPrintable(message));
+    QVERIFY2(message.contains(QStringLiteral("lifted in a coming update")), qPrintable(message));
+}
+
+// The after-the-change refusal (coordinator ruling, round 2): the folder, the count it would
+// hold after the change, the limit, and that nothing changed.
+bool folderGainMessageMatches(const QStringList& blockers,
+                              const QString& folder,
+                              int items_after,
+                              int limit) {
+    const QString message = blockers.join(QStringLiteral("; "));
+    const QLocale locale;
+    return message.contains(QStringLiteral("\"%1\"").arg(folder)) &&
+           message.contains(QStringLiteral("would hold %1 items after this change")
+                                .arg(locale.toString(items_after))) &&
+           message.contains(QStringLiteral("%1 items or fewer").arg(locale.toString(limit))) &&
+           message.contains(QStringLiteral("Nothing was changed"));
+}
+
+// Restores the product folder-item limit on scope exit.
+struct ApfsFolderItemLimitGuard {
+    ApfsFolderItemLimitGuard(const ApfsFolderItemLimitGuard&) = delete;
+    ApfsFolderItemLimitGuard& operator=(const ApfsFolderItemLimitGuard&) = delete;
+    explicit ApfsFolderItemLimitGuard(int limit) {
+        PartitionApfsWriter::setFolderItemLimitForTesting(limit);
+    }
+    ~ApfsFolderItemLimitGuard() { PartitionApfsWriter::setFolderItemLimitForTesting(std::nullopt); }
+};
+
+// One commit that would add an entry to a full folder, and the folder its refusal must name.
+struct CapfixGainCase {
+    QString label;
+    QString folder;
+    PartitionApfsImageCheckpointCommitResult (*commit)(const QString& img,
+                                                       const QString& out){nullptr};
+};
+
+constexpr auto kCapfixTopFolder = "/ (the top folder of the disk)";
+
+// The raw commits that add an entry: into the full /Photos (insert, create-or-replace write of a
+// new name, nested folder, directory-child write, a move in from /Other) and into the full top
+// folder (top-level folder, clone, hard link).
+QVector<CapfixGainCase> capfixRawGainCasesIntoPhotos() {
+    const QString photos = QStringLiteral("/Photos");
+    return {
+        {QStringLiteral("raw insert"),
+         photos,
+         [](const QString& img, const QString& /*out*/) {
+             return PartitionApfsWriter::commitRawFileInsert(
+                 capfixInsert(img, QStringLiteral("/Photos"), QStringLiteral("new.txt")));
+         }},
+        {QStringLiteral("raw write of a new name"),
+         photos,
+         [](const QString& img, const QString& /*out*/) {
+             return PartitionApfsWriter::commitRawFileWrite(
+                 capfixInsert(img, QStringLiteral("/Photos"), QStringLiteral("new.txt")));
+         }},
+        {QStringLiteral("raw nested folder"),
+         photos,
+         [](const QString& img, const QString& /*out*/) {
+             return PartitionApfsWriter::commitRawDirectoryCreate(
+                 {.target_path = img,
+                  .target_container_bytes = kCapfixContainerBytes,
+                  .directory_name = QStringLiteral("Sub"),
+                  .parent_directory_path = QStringLiteral("/Photos"),
+                  .target_mutation_confirmed = true,
+                  .allow_raw_device_target = true,
+                  .options = certifiedApfsRawCommitOptions()});
+         }},
+        {QStringLiteral("raw directory-child write"),
+         photos,
+         [](const QString& img, const QString& /*out*/) {
+             return PartitionApfsWriter::commitRawDirectoryChildWrite(
+                 {.target_path = img,
+                  .target_container_bytes = kCapfixContainerBytes,
+                  .directory_name = QStringLiteral("Photos"),
+                  .file_name = QStringLiteral("new.txt"),
+                  .file_data = QByteArrayLiteral("x"),
+                  .target_mutation_confirmed = true,
+                  .allow_raw_device_target = true,
+                  .options = certifiedApfsRawCommitOptions()});
+         }},
+        {QStringLiteral("raw move in"),
+         photos,
+         [](const QString& img, const QString& /*out*/) {
+             return PartitionApfsWriter::commitRawFileMove(
+                 {.target_path = img,
+                  .target_container_bytes = kCapfixContainerBytes,
+                  .source_directory_name = QStringLiteral("Other"),
+                  .file_name = QStringLiteral("f0000.txt"),
+                  .destination_directory_name = QStringLiteral("Photos"),
+                  .new_file_name = QStringLiteral("moved.txt"),
+                  .target_mutation_confirmed = true,
+                  .allow_raw_device_target = true,
+                  .options = certifiedApfsRawCommitOptions()});
+         }},
+    };
+}
+
+QVector<CapfixGainCase> capfixRawGainCasesIntoTop() {
+    const QString top = QString::fromLatin1(kCapfixTopFolder);
+    return {
+        {QStringLiteral("raw top-level folder"),
+         top,
+         [](const QString& img, const QString& /*out*/) {
+             return PartitionApfsWriter::commitRawDirectoryCreate(
+                 {.target_path = img,
+                  .target_container_bytes = kCapfixContainerBytes,
+                  .directory_name = QStringLiteral("Third"),
+                  .target_mutation_confirmed = true,
+                  .allow_raw_device_target = true,
+                  .options = certifiedApfsRawCommitOptions()});
+         }},
+        {QStringLiteral("raw clone"),
+         top,
+         [](const QString& img, const QString& /*out*/) {
+             return PartitionApfsWriter::commitRawFileClone(
+                 {.target_path = img,
+                  .target_container_bytes = kCapfixContainerBytes,
+                  .source_file_name = QStringLiteral("top.txt"),
+                  .clone_file_name = QStringLiteral("clone.txt"),
+                  .target_mutation_confirmed = true,
+                  .allow_raw_device_target = true,
+                  .options = certifiedApfsRawCommitOptions()});
+         }},
+        {QStringLiteral("raw hard link"),
+         top,
+         [](const QString& img, const QString& /*out*/) {
+             return PartitionApfsWriter::commitRawFileHardlink(
+                 {.target_path = img,
+                  .target_container_bytes = kCapfixContainerBytes,
+                  .source_file_name = QStringLiteral("top.txt"),
+                  .link_file_name = QStringLiteral("link.txt"),
+                  .target_mutation_confirmed = true,
+                  .allow_raw_device_target = true,
+                  .options = certifiedApfsRawCommitOptions()});
+         }},
+    };
+}
+
+QVector<CapfixGainCase> capfixRawGainCases() {
+    return capfixRawGainCasesIntoPhotos() + capfixRawGainCasesIntoTop();
+}
+
+// The image-only commits that add an entry, with the same targets; each writes to @p out.
+QVector<CapfixGainCase> capfixImageGainCasesIntoPhotos() {
+    const QString photos = QStringLiteral("/Photos");
+    return {
+        {QStringLiteral("image insert"),
+         photos,
+         [](const QString& img, const QString& out) {
+             return PartitionApfsWriter::commitImageOnlyFileInsert(
+                 {.source_image_path = img,
+                  .written_image_path = out,
+                  .file_name = QStringLiteral("new.txt"),
+                  .file_data = QByteArrayLiteral("x"),
+                  .parent_directory_path = QStringLiteral("/Photos"),
+                  .options = certifiedApfsImageOnlyOptions()});
+         }},
+        {QStringLiteral("image nested folder"),
+         photos,
+         [](const QString& img, const QString& out) {
+             return PartitionApfsWriter::commitImageOnlyDirectoryCreate(
+                 {.source_image_path = img,
+                  .written_image_path = out,
+                  .directory_name = QStringLiteral("Sub"),
+                  .parent_directory_path = QStringLiteral("/Photos"),
+                  .options = certifiedApfsImageOnlyOptions()});
+         }},
+        {QStringLiteral("image directory-child write"),
+         photos,
+         [](const QString& img, const QString& out) {
+             return PartitionApfsWriter::commitImageOnlyDirectoryChildWrite(
+                 {.source_image_path = img,
+                  .written_image_path = out,
+                  .directory_name = QStringLiteral("Photos"),
+                  .file_name = QStringLiteral("new.txt"),
+                  .file_data = QByteArrayLiteral("x"),
+                  .options = certifiedApfsImageOnlyOptions()});
+         }},
+        {QStringLiteral("image move in"),
+         photos,
+         [](const QString& img, const QString& out) {
+             return PartitionApfsWriter::commitImageOnlyFileMove(
+                 {.source_image_path = img,
+                  .written_image_path = out,
+                  .source_directory_name = QStringLiteral("Other"),
+                  .file_name = QStringLiteral("f0000.txt"),
+                  .destination_directory_name = QStringLiteral("Photos"),
+                  .new_file_name = QStringLiteral("moved.txt"),
+                  .options = certifiedApfsImageOnlyOptions()});
+         }},
+    };
+}
+
+QVector<CapfixGainCase> capfixImageGainCasesIntoTop() {
+    const QString top = QString::fromLatin1(kCapfixTopFolder);
+    return {
+        {QStringLiteral("image write of a new name"),
+         top,
+         [](const QString& img, const QString& out) {
+             return PartitionApfsWriter::commitImageOnlyFileWrite(
+                 {.source_image_path = img,
+                  .written_image_path = out,
+                  .file_name = QStringLiteral("new.txt"),
+                  .file_data = QByteArrayLiteral("x"),
+                  .options = certifiedApfsImageOnlyOptions()});
+         }},
+        {QStringLiteral("image top-level folder"),
+         top,
+         [](const QString& img, const QString& out) {
+             return PartitionApfsWriter::commitImageOnlyDirectoryCreate(
+                 {.source_image_path = img,
+                  .written_image_path = out,
+                  .directory_name = QStringLiteral("Third"),
+                  .options = certifiedApfsImageOnlyOptions()});
+         }},
+        {QStringLiteral("image clone"),
+         top,
+         [](const QString& img, const QString& out) {
+             return PartitionApfsWriter::commitImageOnlyFileClone(
+                 {.source_image_path = img,
+                  .written_image_path = out,
+                  .source_file_name = QStringLiteral("top.txt"),
+                  .clone_file_name = QStringLiteral("clone.txt"),
+                  .options = certifiedApfsImageOnlyOptions()});
+         }},
+        {QStringLiteral("image hard link"),
+         top,
+         [](const QString& img, const QString& out) {
+             return PartitionApfsWriter::commitImageOnlyFileHardlink(
+                 {.source_image_path = img,
+                  .written_image_path = out,
+                  .source_file_name = QStringLiteral("top.txt"),
+                  .link_file_name = QStringLiteral("link.txt"),
+                  .options = certifiedApfsImageOnlyOptions()});
+         }},
+    };
+}
+
+QVector<CapfixGainCase> capfixImageGainCases() {
+    return capfixImageGainCasesIntoPhotos() + capfixImageGainCasesIntoTop();
+}
+
+// Run each case: refused with the after-the-change message, the source byte-identical, and (for
+// an image-only commit) no output and no staging file left beside it.
+void verifyCapfixGainCases(const QVector<CapfixGainCase>& cases,
+                           const QString& img,
+                           const QString& out,
+                           int limit) {
+    const QByteArray before = capfixFileBytes(img);
+    QVERIFY(!before.isEmpty());
+    for (const CapfixGainCase& gain : cases) {
+        const auto result = gain.commit(img, out);
+        QVERIFY2(!result.ok, qPrintable(gain.label + QStringLiteral(": not refused")));
+        QVERIFY2(folderGainMessageMatches(result.blockers, gain.folder, limit + 1, limit),
+                 qPrintable(gain.label + QStringLiteral(": ") +
+                            result.blockers.join(QStringLiteral("; "))));
+        QVERIFY2(capfixFileBytes(img) == before,
+                 qPrintable(gain.label + QStringLiteral(": the source changed")));
+        QVERIFY2(!QFileInfo::exists(out),
+                 qPrintable(gain.label + QStringLiteral(": an output was left")));
+        QVERIFY2(capfixStagingLeftovers(QFileInfo(out).dir()).isEmpty(),
+                 qPrintable(gain.label + QStringLiteral(": a staging file was left")));
+    }
+}
+
+}  // namespace
+
+void PartitionManagerCoreTests::apfsReader_countsEveryFolderOverALimit() {
+    // The writer's folder-size preflight counts every folder in one scan: /a holds 3 items, /b 1,
+    // the top folder 2 (a and b). Over 2 only /a; over 1 /a then the top folder, fullest first.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString img = QDir(temp.path()).filePath(QStringLiteral("count.img"));
+    formatOmapStressContainer(img, kCapfixContainerBytes, QStringLiteral("COUNT"));
+    ApfsRawTargetPredicateGuard guard;
+    PartitionApfsWriter::setRawDeviceTargetPredicateForTesting(
+        [img](const QString& path) { return path == img; });
+    QString error;
+    QVERIFY2(capfixMakeFolder(img, QStringLiteral("a"), &error), qPrintable(error));
+    QVERIFY2(capfixMakeFolder(img, QStringLiteral("b"), &error), qPrintable(error));
+    QVERIFY2(capfixFillFolder(img, QStringLiteral("/a"), 0, 3, &error), qPrintable(error));
+    QVERIFY2(capfixFillFolder(img, QStringLiteral("/b"), 0, 1, &error), qPrintable(error));
+
+    const auto overTwo = PartitionApfsFileSystemReader::foldersOverLimitFromImage(img, 2);
+    QVERIFY2(overTwo.ok, qPrintable(overTwo.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(overTwo.folders.size(), 1);
+    QCOMPARE(overTwo.folders.at(0).path, QStringLiteral("/a"));
+    QCOMPARE(overTwo.folders.at(0).items, 3);
+
+    const auto overOne = PartitionApfsFileSystemReader::foldersOverLimitFromImage(img, 1);
+    QVERIFY(overOne.ok);
+    QCOMPARE(overOne.folders.size(), 2);
+    QCOMPARE(overOne.folders.at(0).path, QStringLiteral("/a"));
+    QCOMPARE(overOne.folders.at(1).path, QStringLiteral("/"));
+    QCOMPARE(overOne.folders.at(1).items, 2);
+
+    const auto overThree = PartitionApfsFileSystemReader::foldersOverLimitFromImage(img, 3);
+    QVERIFY(overThree.ok);
+    QVERIFY(overThree.folders.isEmpty());
+}
+
+void PartitionManagerCoreTests::apfsWriter_folderOverTheLimitIsRefusedBeforeAnyWrite() {
+    // Plan item A1, at the product limit. Every in-place commit rebuilds the whole tree and can
+    // preserve a folder only up to 999 items, and the limit holds after the change (coordinator
+    // ruling, round 2): a folder holding 999 still lets every commit through, and the insert that
+    // would make it 1000 is refused before anything is copied or written, with a message that
+    // names the folder and its count after the change. Building the 999-item fixture takes about
+    // 1000 raw commits (several minutes), past the default per-function time budget, so it opts
+    // in; apfsWriter_folderLimitHoldsAfterTheChange proves every check on a small limit.
+    if (qEnvironmentVariable("SAK_APFS_FOLDER_LIMIT").isEmpty()) {
+        QSKIP("1000-commit folder-limit fixture is slow; set SAK_APFS_FOLDER_LIMIT=1 to run");
+    }
+    constexpr int kLimit = 999;
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString img = dir.filePath(QStringLiteral("folder-limit.img"));
+    formatOmapStressContainer(img, kCapfixContainerBytes, QStringLiteral("FLIMIT"));
+    ApfsRawTargetPredicateGuard guard;
+    PartitionApfsWriter::setRawDeviceTargetPredicateForTesting(
+        [img](const QString& path) { return path == img; });
+    QString error;
+    QVERIFY2(capfixMakeFolder(img, QStringLiteral("Photos"), &error), qPrintable(error));
+    QVERIFY2(capfixFillFolder(img, QStringLiteral("/Photos"), 0, kLimit, &error),
+             qPrintable(error));
+
+    // At the limit: an image-only commit and a raw commit both still work.
+    const auto label = PartitionApfsWriter::changeImageOnlyVolumeLabel(
+        {.source_image_path = img,
+         .written_image_path = dir.filePath(QStringLiteral("at-limit.img")),
+         .volume_name = QStringLiteral("ATLIMIT"),
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(label.ok, qPrintable(label.blockers.join(QStringLiteral("; "))));
+
+    // 999 plus one insert: refused, and the raw device is byte-identical after the refusal.
+    const QByteArray before = capfixFileBytes(img);
+    QVERIFY(!before.isEmpty());
+    const auto raw = PartitionApfsWriter::commitRawFileInsert(
+        capfixInsert(img, QStringLiteral("/Photos"), QStringLiteral("late.txt")));
+    QVERIFY2(!raw.ok, "a commit made a folder hold more than the limit");
+    QVERIFY2(folderGainMessageMatches(raw.blockers, QStringLiteral("/Photos"), kLimit + 1, kLimit),
+             qPrintable(raw.blockers.join(QStringLiteral("; "))));
+    QVERIFY2(capfixFileBytes(img) == before, "the refused raw commit changed the device");
+
+    // An image-only commit refuses the same way and leaves no output and no staging file.
+    const QString out = dir.filePath(QStringLiteral("over-limit.img"));
+    const auto imageOnly = PartitionApfsWriter::commitImageOnlyFileInsert(
+        {.source_image_path = img,
+         .written_image_path = out,
+         .file_name = QStringLiteral("late.txt"),
+         .file_data = QByteArrayLiteral("late"),
+         .parent_directory_path = QStringLiteral("/Photos"),
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY(!imageOnly.ok);
+    QVERIFY2(
+        folderGainMessageMatches(imageOnly.blockers, QStringLiteral("/Photos"), kLimit + 1, kLimit),
+        qPrintable(imageOnly.blockers.join(QStringLiteral("; "))));
+    QVERIFY(!QFileInfo::exists(out));
+    QVERIFY2(capfixStagingLeftovers(dir).isEmpty(),
+             qPrintable(capfixStagingLeftovers(dir).join(QStringLiteral(", "))));
+    QVERIFY(capfixFileBytes(img) == before);
+}
+
+void PartitionManagerCoreTests::apfsWriter_folderLimitHoldsAfterTheChange() {
+    // Coordinator ruling (round 2 of plan item A1): the folder limit must hold AFTER the change.
+    // Every commit that adds an entry to a folder (insert, create-or-replace write of a new name,
+    // folder create, directory-child write, move in, clone, hard link; raw and image-only) is
+    // refused up front when that folder would then hold more than the limit, naming the folder
+    // and its count after the change; nothing is written. Replacing an existing name adds no
+    // entry and still works. The preflight still refuses a folder already over the limit. The
+    // limit seam (3, then 2) stands in for 999 so the fixture takes a few commits.
+    constexpr int kSmallLimit = 3;
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString img = dir.filePath(QStringLiteral("folder-gain.img"));
+    const QString out = dir.filePath(QStringLiteral("folder-gain-out.img"));
+    formatOmapStressContainer(img, kCapfixContainerBytes, QStringLiteral("FGAIN"));
+    ApfsRawTargetPredicateGuard guard;
+    PartitionApfsWriter::setRawDeviceTargetPredicateForTesting(
+        [img](const QString& path) { return path == img; });
+    std::optional<ApfsFolderItemLimitGuard> limit;
+    limit.emplace(kSmallLimit);
+    // The top folder holds Photos, Other and top.txt; /Photos holds 3 files; /Other holds 1.
+    QString error;
+    QVERIFY2(capfixMakeFolder(img, QStringLiteral("Photos"), &error), qPrintable(error));
+    QVERIFY2(capfixMakeFolder(img, QStringLiteral("Other"), &error), qPrintable(error));
+    QVERIFY2(capfixFillFolder(img, QStringLiteral("/Photos"), 0, kSmallLimit, &error),
+             qPrintable(error));
+    QVERIFY2(capfixFillFolder(img, QStringLiteral("/Other"), 0, 1, &error), qPrintable(error));
+    const auto topFile = PartitionApfsWriter::commitRawFileInsert(
+        capfixInsert(img, QString(), QStringLiteral("top.txt")));
+    QVERIFY2(topFile.ok, qPrintable(topFile.blockers.join(QStringLiteral("; "))));
+
+    verifyCapfixGainCases(capfixRawGainCases(), img, out, kSmallLimit);
+    verifyCapfixGainCases(capfixImageGainCases(), img, out, kSmallLimit);
+
+    // Replacing an existing name in a full folder adds no entry: allowed.
+    const auto replaced = PartitionApfsWriter::commitRawFileWrite(
+        capfixInsert(img, QStringLiteral("/Photos"), QStringLiteral("f0000.txt")));
+    QVERIFY2(replaced.ok, qPrintable(replaced.blockers.join(QStringLiteral("; "))));
+
+    // A folder already over the limit (3 items, limit 2) is refused by the preflight, even for a
+    // commit that would add nothing to it.
+    limit.reset();
+    limit.emplace(kSmallLimit - 1);
+    const QByteArray before = capfixFileBytes(img);
+    const auto over = PartitionApfsWriter::commitRawFileInsert(
+        capfixInsert(img, QStringLiteral("/Other"), QStringLiteral("late.txt")));
+    QVERIFY(!over.ok);
+    const QString message = over.blockers.join(QStringLiteral("; "));
+    QVERIFY2(message.contains(QStringLiteral("holds 3 items")), qPrintable(message));
+    QVERIFY2(message.contains(QStringLiteral("2 items or fewer")), qPrintable(message));
+    QVERIFY2(message.contains(QStringLiteral("One other folder")), qPrintable(message));
+    QVERIFY2(capfixFileBytes(img) == before, "the refused raw commit changed the device");
+}
+
+namespace {
+
 // A3 multi-level lift: snapshot DELETE + REVERT ride the same shared-omap-header path as
 // create (no guard, constant alloc delta), so both succeed whatever the omap depth. Image
 // path clones (img untouched): delete returns num_snapshots to 0; revert writes the deferred
@@ -21089,6 +23189,736 @@ void PartitionManagerCoreTests::apfsWriter_foreignMultiChunkCowInsertRoundTrips(
     QCOMPARE(original.data, QByteArrayLiteral("foreign-multichunk-original-2026-08-31\n"));
 }
 
+void PartitionManagerCoreTests::apfsWriter_inPlaceCommitsPreserveAppleDirectoryMetadata() {
+    // L7 WS1 (2026-11-16, macOS 15.7.9): every in-place commit rebuilt each existing directory
+    // inode as root:wheel 040000 with generated times and no attributes. On a genuine Apple
+    // container a 0700 directory came back world-readable 0755, a 1777 hidden directory lost its
+    // sticky bit, hidden flag and xattr, and Apple fsck_apfs still called the volume OK.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString source = dir.filePath(QStringLiteral("dirmeta-source.dmg"));
+    QString expandError;
+    QVERIFY2(expandGzipFixture(appleDirectoryMetadataFixturePath(), source, &expandError),
+             qPrintable(expandError));
+    QCOMPARE(QFileInfo(source).size(), kAppleDirectoryMetadataFixtureBytes);
+    QCOMPARE(sha256File(source), QString(kAppleDirectoryMetadataFixtureSha256));
+
+    const QMap<QString, QString> before = appleDirectoryIdentities(source);
+    QCOMPARE(before.size(), 5);  // "/", .fseventsd, priv, priv/inner, shared
+    checkAppleDirectoryMetadataBaseline(source);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    // Three different rebuild sites: file insert, directory create (with a NEW directory that
+    // must keep the generated inode), and file delete.
+    const QString inserted = dir.filePath(QStringLiteral("dirmeta-inserted.dmg"));
+    const auto insert = PartitionApfsWriter::commitImageOnlyFileInsert(
+        {.source_image_path = source,
+         .written_image_path = inserted,
+         .file_name = QStringLiteral("added.txt"),
+         .file_data = QByteArrayLiteral("dirmeta insert payload\n"),
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(insert.ok, qPrintable(insert.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(appleDirectoryIdentities(inserted), before);
+    // Finder's Date Added of an untouched file survives too (it was re-stamped on every rebuild).
+    const uint64_t rootFileAdded = rootEntryDateAdded(source, QStringLiteral("root.txt"));
+    QVERIFY(rootFileAdded != 0);
+    QCOMPARE(rootEntryDateAdded(inserted, QStringLiteral("root.txt")), rootFileAdded);
+
+    const QString created = dir.filePath(QStringLiteral("dirmeta-created.dmg"));
+    const auto create = PartitionApfsWriter::commitImageOnlyDirectoryCreate(
+        {.source_image_path = inserted,
+         .written_image_path = created,
+         .directory_name = QStringLiteral("made"),
+         .parent_directory_path = QStringLiteral("/priv"),
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(create.ok, qPrintable(create.blockers.join(QStringLiteral("; "))));
+    QMap<QString, QString> afterCreate = appleDirectoryIdentities(created);
+    QVERIFY(afterCreate.contains(QStringLiteral("/priv/made")));
+    afterCreate.remove(QStringLiteral("/priv/made"));
+    // The root and /priv gained a child, so only their link counts moved; identity is equal.
+    QCOMPARE(afterCreate, before);
+
+    const QString deleted = dir.filePath(QStringLiteral("dirmeta-deleted.dmg"));
+    const auto erase = PartitionApfsWriter::commitImageOnlyFileDelete(
+        {.source_image_path = created,
+         .written_image_path = deleted,
+         .file_name = QStringLiteral("root.txt"),
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(erase.ok, qPrintable(erase.blockers.join(QStringLiteral("; "))));
+    QMap<QString, QString> afterDelete = appleDirectoryIdentities(deleted);
+    afterDelete.remove(QStringLiteral("/priv/made"));
+    QCOMPARE(afterDelete, before);
+}
+
+void PartitionManagerCoreTests::apfsImport_rebuildsAppleTreeWithIdentityAndAttributes() {
+    // L7 WS2 (2026-11-16): import refused every volume macOS had mounted (.fseventsd is a
+    // directory), dropped every attribute, kept UF_COMPRESSED on files it re-emitted plain, and
+    // could not carry a symlink, a hard link or the root's identity. Every entry of a genuine
+    // Apple volume must now come back with its type, identity, attributes and content.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString source = dir.filePath(QStringLiteral("import-source.dmg"));
+    QString expandError;
+    QVERIFY2(expandGzipFixture(appleImportFixturePath(), source, &expandError),
+             qPrintable(expandError));
+    QCOMPARE(sha256File(source), QString(kAppleImportFixtureSha256));
+    const QString output = dir.filePath(QStringLiteral("import-output.dmg"));
+    const auto imported =
+        PartitionApfsImporter::importImage({.source_image_path = source,
+                                            .output_image_path = output,
+                                            .target_container_bytes = 64ULL * 1024ULL * 1024ULL,
+                                            .block_size_bytes = kTestApfsBlockSize,
+                                            .added_file_name = QString(),
+                                            .added_file_data = QByteArray(),
+                                            .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(imported.ok, qPrintable(imported.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(imported.imported_symlink_count, 2);
+    QCOMPARE(imported.imported_hardlink_count, 1);
+    QCOMPARE(imported.decompressed_file_count, 1);
+    QVERIFY(imported.imported_directory_count >= 3);  // docs, docs/deep, .fseventsd
+
+    const QMap<QString, QString> before = apfsTreeFingerprint(source);
+    const QMap<QString, QString> after = apfsTreeFingerprint(output);
+    QVERIFY(before.contains(QStringLiteral("/docs/deep/link-deep")));
+    QVERIFY(
+        before.value(QStringLiteral("/hard2.txt")).contains(QStringLiteral("inode-of=/hard1.txt")));
+    for (auto it = before.cbegin(); it != before.cend(); ++it) {
+        QCOMPARE(after.value(it.key()), it.value());
+    }
+    QCOMPARE(after.size(), before.size());
+}
+
+namespace {
+
+// After an insert into the import fixture: patch a hard-linked and a single-name file, rename a
+// hard-link name and delete two files; every surviving name keeps its own Finder Date Added.
+void checkHardLinkNameDatesThroughEdits(const QDir& dir,
+                                        QString current,
+                                        QMap<QString, uint64_t> expected) {
+    const auto options = certifiedApfsImageOnlyOptions();
+    for (const QString& name : {QStringLiteral("hard2.txt"), QStringLiteral("owned.txt")}) {
+        const QString patched = dir.filePath(QStringLiteral("hl-patched-%1.dmg").arg(name));
+        const auto patch =
+            PartitionApfsWriter::commitImageOnlyFilePatch({.source_image_path = current,
+                                                           .written_image_path = patched,
+                                                           .file_name = name,
+                                                           .patch_offset_bytes = 0,
+                                                           .patch_data = QByteArrayLiteral("P"),
+                                                           .options = options});
+        QVERIFY2(patch.ok, qPrintable(patch.blockers.join(QStringLiteral("; "))));
+        QCOMPARE(rootDatesAdded(patched), expected);
+        current = patched;
+    }
+    // hard1.txt holds the inode's lowest sibling id, so it is the primary name. Renamed to
+    // primary.txt, whose directory-key hash sorts after hard3.txt's, the next rebuild's walk meets
+    // the second name first: the primary must take its own date, not the first-walked entry's.
+    const QList<QPair<QString, QString>> renames{
+        {QStringLiteral("hard2.txt"), QStringLiteral("hard3.txt")},
+        {QStringLiteral("hard1.txt"), QStringLiteral("primary.txt")}};
+    for (const auto& [from, to] : renames) {
+        const QString renamed = dir.filePath(QStringLiteral("hl-renamed-%1.dmg").arg(to));
+        const auto rename =
+            PartitionApfsWriter::commitImageOnlyFileRename({.source_image_path = current,
+                                                            .written_image_path = renamed,
+                                                            .file_name = from,
+                                                            .new_file_name = to,
+                                                            .options = options});
+        QVERIFY2(rename.ok, qPrintable(rename.blockers.join(QStringLiteral("; "))));
+        expected.insert(to, expected.take(from));
+        QCOMPARE(rootDatesAdded(renamed), expected);
+        current = renamed;
+    }
+    for (const QString& name : {QStringLiteral("unrelated.txt"), QStringLiteral("hard3.txt")}) {
+        const QString deleted = dir.filePath(QStringLiteral("hl-deleted-%1.dmg").arg(name));
+        const auto erase =
+            PartitionApfsWriter::commitImageOnlyFileDelete({.source_image_path = current,
+                                                            .written_image_path = deleted,
+                                                            .file_name = name,
+                                                            .options = options});
+        QVERIFY2(erase.ok, qPrintable(erase.blockers.join(QStringLiteral("; "))));
+        expected.remove(name);
+        QCOMPARE(rootDatesAdded(deleted), expected);
+        current = deleted;
+    }
+}
+
+}  // namespace
+
+void PartitionManagerCoreTests::apfsWriter_inPlaceCommitsKeepEachHardLinkNamesDateAdded() {
+    // L7 (2026-11-17): APFS keeps Finder's Date Added in each NAME's directory record; a hard
+    // link's sibling record holds no date. Every in-place rebuild re-stamped a hard link's second
+    // name with the commit's time, and a patch re-stamped the patched name. On the genuine Apple
+    // fixture every existing name must keep its own date through an unrelated insert, a patch of
+    // a hard-linked and of a single-name file, renames of both hard-link names and deletes.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString source = dir.filePath(QStringLiteral("hl-source.dmg"));
+    QString expandError;
+    QVERIFY2(expandGzipFixture(appleImportFixturePath(), source, &expandError),
+             qPrintable(expandError));
+    QCOMPARE(sha256File(source), QString(kAppleImportFixtureSha256));
+    const QMap<QString, uint64_t> before = rootDatesAdded(source);
+    QVERIFY(before.value(QStringLiteral("hard1.txt")) != 0);
+    QVERIFY(before.value(QStringLiteral("hard2.txt")) != 0);
+
+    const QString inserted = dir.filePath(QStringLiteral("hl-inserted.dmg"));
+    const auto insert = PartitionApfsWriter::commitImageOnlyFileInsert(
+        {.source_image_path = source,
+         .written_image_path = inserted,
+         .file_name = QStringLiteral("unrelated.txt"),
+         .file_data = QByteArrayLiteral("hard-link date added\n"),
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(insert.ok, qPrintable(insert.blockers.join(QStringLiteral("; "))));
+    QMap<QString, uint64_t> afterInsert = rootDatesAdded(inserted);
+    QVERIFY(afterInsert.take(QStringLiteral("unrelated.txt")) != 0);
+    QCOMPARE(afterInsert, before);
+    checkHardLinkNameDatesThroughEdits(dir, inserted, rootDatesAdded(inserted));
+}
+
+void PartitionManagerCoreTests::apfsImport_refusesWhatItCannotReproduce() {
+    // A source the rebuild cannot reproduce is refused, never imported partly: a second volume,
+    // a case-sensitive volume, or snapshots would otherwise be dropped without a word.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const auto importOf = [&](const QString& source) {
+        return PartitionApfsImporter::importImage(
+            {.source_image_path = source,
+             .output_image_path = dir.filePath(QStringLiteral("refused-output.dmg")),
+             .target_container_bytes = 64ULL * 1024ULL * 1024ULL,
+             .block_size_bytes = kTestApfsBlockSize,
+             .added_file_name = QString(),
+             .added_file_data = QByteArray(),
+             .options = certifiedApfsImageOnlyOptions()});
+    };
+
+    const QString caseSensitive = dir.filePath(QStringLiteral("case.dmg"));
+    QString expandError;
+    QVERIFY2(expandGzipFixture(appleCaseSensitiveFixturePath(), caseSensitive, &expandError),
+             qPrintable(expandError));
+    const auto caseResult = importOf(caseSensitive);
+    QVERIFY(!caseResult.ok);
+    QVERIFY2(caseResult.blockers.join(QLatin1Char(' ')).contains(QStringLiteral("case-sensitive")),
+             qPrintable(caseResult.blockers.join(QStringLiteral("; "))));
+
+    const QString twoVolumes = dir.filePath(QStringLiteral("two-volumes.dmg"));
+    const auto formatted = PartitionApfsWriter::buildImageOnlyFormatImage(
+        {.image_path = twoVolumes,
+         .target_container_bytes = 1024ULL * 1024ULL * 1024ULL,
+         .block_size_bytes = kTestApfsBlockSize,
+         .volume_name = QStringLiteral("FIRST"),
+         .additional_volume_names = {QStringLiteral("SECOND")},
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(formatted.ok, qPrintable(formatted.blockers.join(QStringLiteral("; "))));
+    const auto volumesResult = importOf(twoVolumes);
+    QVERIFY(!volumesResult.ok);
+    QVERIFY2(volumesResult.blockers.join(QLatin1Char(' ')).contains(QStringLiteral("2 volumes")),
+             qPrintable(volumesResult.blockers.join(QStringLiteral("; "))));
+
+    const QString plain = dir.filePath(QStringLiteral("plain.dmg"));
+    QVERIFY(PartitionApfsWriter::buildImageOnlyFormatImage(
+                {.image_path = plain,
+                 .target_container_bytes = 64ULL * 1024ULL * 1024ULL,
+                 .block_size_bytes = kTestApfsBlockSize,
+                 .volume_name = QStringLiteral("SNAPPED"),
+                 .seed_file_name = QStringLiteral("seed.txt"),
+                 .seed_file_data = QByteArrayLiteral("snapshot seed"),
+                 .options = certifiedApfsImageOnlyOptions()})
+                .ok);
+    const QString snapped = dir.filePath(QStringLiteral("snapped.dmg"));
+    const auto snapshot = PartitionApfsWriter::commitImageOnlySnapshotCreate(
+        {.source_image_path = plain,
+         .written_image_path = snapped,
+         .snapshot_name = QStringLiteral("keep"),
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(snapshot.ok, qPrintable(snapshot.blockers.join(QStringLiteral("; "))));
+    const auto snapResult = importOf(snapped);
+    QVERIFY(!snapResult.ok);
+    QVERIFY2(snapResult.blockers.join(QLatin1Char(' ')).contains(QStringLiteral("snapshot")),
+             qPrintable(snapResult.blockers.join(QStringLiteral("; "))));
+}
+
+namespace {
+
+// TMP and TEMP (so QDir::tempPath(), where the import makes its scratch folder) pointed at
+// @p folder for one test, and put back afterwards.
+class ScopedTempVariables {
+public:
+    explicit ScopedTempVariables(const QString& folder)
+        : m_tmp(qgetenv("TMP")), m_temp(qgetenv("TEMP")) {
+        const QByteArray native = QDir::toNativeSeparators(folder).toLocal8Bit();
+        qputenv("TMP", native);
+        qputenv("TEMP", native);
+    }
+    ~ScopedTempVariables() {
+        qputenv("TMP", m_tmp);
+        qputenv("TEMP", m_temp);
+    }
+    ScopedTempVariables(const ScopedTempVariables&) = delete;
+    ScopedTempVariables& operator=(const ScopedTempVariables&) = delete;
+
+private:
+    QByteArray m_tmp;
+    QByteArray m_temp;
+};
+
+// Every name in @p folder, hidden and system ones included (a staged ".<name>.<hex>.sakpart" is
+// hidden by its dot only to people, not to this).
+QStringList allEntries(const QString& folder) {
+    return QDir(folder).entryList(
+        QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::Name);
+}
+
+// A small S.A.K.-formatted source volume holding one file.
+bool buildPlainImportSource(const QString& path) {
+    return PartitionApfsWriter::buildImageOnlyFormatImage(
+               {.image_path = path,
+                .target_container_bytes = 64ULL * 1024ULL * 1024ULL,
+                .block_size_bytes = kTestApfsBlockSize,
+                .volume_name = QStringLiteral("PLAIN"),
+                .seed_file_name = QStringLiteral("seed.txt"),
+                .seed_file_data = QByteArrayLiteral("import publish seed"),
+                .options = certifiedApfsImageOnlyOptions()})
+        .ok;
+}
+
+PartitionApfsImportResult importInto(const QString& source, const QString& output) {
+    return PartitionApfsImporter::importImage({.source_image_path = source,
+                                               .output_image_path = output,
+                                               .target_container_bytes = 64ULL * 1024ULL * 1024ULL,
+                                               .block_size_bytes = kTestApfsBlockSize,
+                                               .options = certifiedApfsImageOnlyOptions()});
+}
+
+bool writeWholeFile(const QString& path, const QByteArray& bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+           file.write(bytes) == bytes.size();
+}
+
+QByteArray readWholeFile(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// The publish-chunk seam for one test, removed again however the test ends.
+class ScopedPublishChunkWriter {
+public:
+    explicit ScopedPublishChunkWriter(std::function<bool(QIODevice*, const QByteArray&)> writer) {
+        PartitionApfsImporter::setPublishChunkWriterForTesting(std::move(writer));
+    }
+    ~ScopedPublishChunkWriter() { PartitionApfsImporter::setPublishChunkWriterForTesting({}); }
+    ScopedPublishChunkWriter(const ScopedPublishChunkWriter&) = delete;
+    ScopedPublishChunkWriter& operator=(const ScopedPublishChunkWriter&) = delete;
+};
+
+constexpr QLatin1StringView kImportCanaryName("canary.txt");
+constexpr QLatin1StringView kImportCanaryBytes("the canary behind the link must survive");
+
+// True when the canary folder still holds exactly its one canary file with its bytes.
+bool importCanaryUntouched(const QString& folder) {
+    return allEntries(folder) == QStringList{QString(kImportCanaryName)} &&
+           sak::test::canaryIntact(folder,
+                                   QString(kImportCanaryName),
+                                   QByteArray(kImportCanaryBytes));
+}
+
+}  // namespace
+
+void PartitionManagerCoreTests::apfsImport_publishesTheStagedContainerAndLeavesNoScratch() {
+    // APFSNF (2026-11-22): the import's output is published through a no_follow::StagedFile in
+    // the held output folder instead of QSaveFile (F-L4-3). It must still be exactly the finished
+    // container, replacing an earlier output as QSaveFile::commit() did, with no staged file left
+    // beside it and no scratch folder left in the temporary folder.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    QVERIFY(dir.mkpath(QStringLiteral("run-temp")));
+    QVERIFY(dir.mkpath(QStringLiteral("out")));
+    const QString source = dir.filePath(QStringLiteral("import-source.dmg"));
+    QString expandError;
+    QVERIFY2(expandGzipFixture(appleImportFixturePath(), source, &expandError),
+             qPrintable(expandError));
+    QCOMPARE(sha256File(source), QString(kAppleImportFixtureSha256));
+    const QString output = dir.filePath(QStringLiteral("out/imported.dmg"));
+    QVERIFY(writeWholeFile(output, QByteArrayLiteral("an earlier output")));
+
+    const ScopedTempVariables runTemp(dir.filePath(QStringLiteral("run-temp")));
+    // The bytes copied into the staged output, as the copy read them from the finished container.
+    QCryptographicHash copiedHash(QCryptographicHash::Sha256);
+    qint64 copiedBytes = 0;
+    const ScopedPublishChunkWriter writer([&](QIODevice* sink, const QByteArray& chunk) {
+        copiedHash.addData(chunk);
+        copiedBytes += chunk.size();
+        return sink->write(chunk) == chunk.size();
+    });
+    const auto imported = importInto(source, output);
+    QVERIFY2(imported.ok, qPrintable(imported.blockers.join(QStringLiteral("; "))));
+    QVERIFY(copiedBytes > 0);
+    QCOMPARE(QFileInfo(output).size(), copiedBytes);
+    QCOMPARE(sha256File(output), QString::fromLatin1(copiedHash.result().toHex()));
+    const QMap<QString, QString> before = apfsTreeFingerprint(source);
+    const QMap<QString, QString> after = apfsTreeFingerprint(output);
+    for (auto it = before.cbegin(); it != before.cend(); ++it) {
+        QCOMPARE(after.value(it.key()), it.value());
+    }
+    QCOMPARE(after.size(), before.size());
+    QCOMPARE(allEntries(dir.filePath(QStringLiteral("out"))),
+             QStringList{QStringLiteral("imported.dmg")});
+    QCOMPARE(allEntries(dir.filePath(QStringLiteral("run-temp"))), QStringList{});
+}
+
+void PartitionManagerCoreTests::apfsImport_neverPublishesThroughALink() {
+    // APFSNF (2026-11-22): QSaveFile wrote the imported container through a junction planted as
+    // the output's folder (and through a file symbolic link at its name). A junction above the
+    // output refuses, a junction at its name refuses, a file link at its name is replaced by the
+    // container; what any of them points at is never written.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString source = dir.filePath(QStringLiteral("plain-source.dmg"));
+    QVERIFY(buildPlainImportSource(source));
+    const QString canary = dir.filePath(QStringLiteral("canary"));
+    QVERIFY(sak::test::createCanary(
+        canary, QString(kImportCanaryName), QByteArray(kImportCanaryBytes)));
+    const QString linkedFolder = dir.filePath(QStringLiteral("linked"));
+    const QString linkedName = dir.filePath(QStringLiteral("named.dmg"));
+    // Never leave a junction behind: QTemporaryDir's cleanup would walk into the canary folder.
+    const auto unlink = qScopeGuard([&] {
+        QDir().rmdir(linkedFolder);
+        QDir().rmdir(linkedName);
+    });
+    QVERIFY(sak::test::createJunction(linkedFolder, canary));
+    QVERIFY(sak::test::createJunction(linkedName, canary));
+
+    const auto viaFolder = importInto(source, dir.filePath(QStringLiteral("linked/imported.dmg")));
+    QVERIFY2(!viaFolder.ok, "the import published through a junction planted as its folder");
+    QVERIFY2(viaFolder.blockers.join(QLatin1Char(' '))
+                 .contains(QStringLiteral("Unable to write imported container")),
+             qPrintable(viaFolder.blockers.join(QStringLiteral("; "))));
+    QVERIFY2(importCanaryUntouched(canary),
+             qPrintable(allEntries(canary).join(QStringLiteral(", "))));
+
+    const auto atName = importInto(source, linkedName);
+    QVERIFY2(!atName.ok, "the import published over a junction planted at its name");
+    QVERIFY2(atName.blockers.join(QLatin1Char(' '))
+                 .contains(QStringLiteral("Unable to write imported container")),
+             qPrintable(atName.blockers.join(QStringLiteral("; "))));
+    QVERIFY(no_follow::entryKind(linkedName) == no_follow::EntryKind::Link);
+    QVERIFY2(importCanaryUntouched(canary),
+             qPrintable(allEntries(canary).join(QStringLiteral(", "))));
+    // The refused copy's staged file went with it.
+    for (const QString& name : allEntries(temp.path())) {
+        QVERIFY2(!name.endsWith(QStringLiteral(".sakpart")), qPrintable(name));
+    }
+
+    const QString symlinked = dir.filePath(QStringLiteral("symlinked.dmg"));
+    if (!sak::test::createFileSymlink(symlinked,
+                                      QDir(canary).filePath(QString(kImportCanaryName)))) {
+        qInfo(
+            "This account cannot create a file symbolic link (it needs Developer Mode or "
+            "elevation), so the file-link-at-the-name case did not run; the junction cases did");
+        return;
+    }
+    const auto atFileLink = importInto(source, symlinked);
+    QVERIFY2(atFileLink.ok, qPrintable(atFileLink.blockers.join(QStringLiteral("; "))));
+    QVERIFY(no_follow::entryKind(symlinked) == no_follow::EntryKind::File);
+    const auto published =
+        PartitionApfsFileSystemReader::listDirectoryFromImage(symlinked, QStringLiteral("/"));
+    QVERIFY2(published.ok, qPrintable(published.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(published.volume_name, QStringLiteral("PLAIN"));
+    QVERIFY2(importCanaryUntouched(canary),
+             qPrintable(allEntries(canary).join(QStringLiteral(", "))));
+}
+
+void PartitionManagerCoreTests::apfsImport_refusesAScratchFolderReachedThroughALink() {
+    // APFSNF (2026-11-22): the scratch images went into a QTemporaryDir under QDir::tempPath()
+    // whatever links that path crossed. With the temporary folder reached through a junction the
+    // import refuses before it writes anything, and the folder behind the junction is untouched.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString source = dir.filePath(QStringLiteral("plain-source.dmg"));
+    QVERIFY(buildPlainImportSource(source));
+    const QString canary = dir.filePath(QStringLiteral("canary"));
+    QVERIFY(sak::test::createCanary(
+        canary, QString(kImportCanaryName), QByteArray(kImportCanaryBytes)));
+    const QString linkedTemp = dir.filePath(QStringLiteral("linked-temp"));
+    const auto unlink = qScopeGuard([&] { QDir().rmdir(linkedTemp); });
+    QVERIFY(sak::test::createJunction(linkedTemp, canary));
+    const QString output = dir.filePath(QStringLiteral("imported.dmg"));
+
+    PartitionApfsImportResult imported;
+    {
+        const ScopedTempVariables runTemp(linkedTemp);
+        imported = importInto(source, output);
+    }
+    QVERIFY2(!imported.ok, "the import made its scratch folder through a junction");
+    QVERIFY2(imported.blockers.join(QLatin1Char(' '))
+                 .contains(QStringLiteral("Unable to create scratch directory for APFS import")),
+             qPrintable(imported.blockers.join(QStringLiteral("; "))));
+    QVERIFY2(importCanaryUntouched(canary),
+             qPrintable(allEntries(canary).join(QStringLiteral(", "))));
+    QVERIFY(!QFileInfo::exists(output));
+}
+
+void PartitionManagerCoreTests::apfsImport_aFailedPublishLeavesNoPartialOutput() {
+    // APFSNF (2026-11-22): a copy that fails part-way (a short write) must leave an earlier
+    // output exactly as it was, put nothing under a new output's name, and leave no staged file
+    // or scratch folder behind, as QSaveFile's discard did.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    QVERIFY(dir.mkpath(QStringLiteral("run-temp")));
+    QVERIFY(dir.mkpath(QStringLiteral("out")));
+    const QString source = dir.filePath(QStringLiteral("plain-source.dmg"));
+    QVERIFY(buildPlainImportSource(source));
+    const QString earlier = dir.filePath(QStringLiteral("out/earlier.dmg"));
+    const QByteArray earlierBytes = QByteArrayLiteral("an earlier output that must survive");
+    QVERIFY(writeWholeFile(earlier, earlierBytes));
+
+    const ScopedTempVariables runTemp(dir.filePath(QStringLiteral("run-temp")));
+    int chunkWrites = 0;
+    const ScopedPublishChunkWriter writer([&](QIODevice* sink, const QByteArray& chunk) {
+        ++chunkWrites;  // the first chunk is written, then the copy fails
+        return chunkWrites == 1 && sink->write(chunk) == chunk.size();
+    });
+    const auto overEarlier = importInto(source, earlier);
+    QVERIFY2(!overEarlier.ok, "a failed copy was reported as a published container");
+    QCOMPARE(chunkWrites, 2);
+    QVERIFY2(overEarlier.blockers.join(QLatin1Char(' '))
+                 .contains(QStringLiteral("Unable to write imported container")),
+             qPrintable(overEarlier.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(readWholeFile(earlier), earlierBytes);
+
+    const QString fresh = dir.filePath(QStringLiteral("out/fresh.dmg"));
+    const auto overNothing = importInto(source, fresh);
+    QVERIFY(!overNothing.ok);
+    QVERIFY(!QFileInfo::exists(fresh));
+    QCOMPARE(allEntries(dir.filePath(QStringLiteral("out"))),
+             QStringList{QStringLiteral("earlier.dmg")});
+    QCOMPARE(allEntries(dir.filePath(QStringLiteral("run-temp"))), QStringList{});
+}
+
+void PartitionManagerCoreTests::apfsWriter_fileWriteAndInsertRefuseWhatTheyCannotCarry() {
+    // file-write used to ignore attributes, a sparse size and a parent directory without a word
+    // (writing a plain root file); an insert must not write an inode whose adopted identity
+    // contradicts it (a regular file with a symlink mode, or UF_COMPRESSED without decmpfs).
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString source = dir.filePath(QStringLiteral("refuse-source.dmg"));
+    QVERIFY(PartitionApfsWriter::buildImageOnlyFormatImage(
+                {.image_path = source,
+                 .target_container_bytes = 64ULL * 1024ULL * 1024ULL,
+                 .block_size_bytes = kTestApfsBlockSize,
+                 .volume_name = QStringLiteral("REFUSE"),
+                 .options = certifiedApfsImageOnlyOptions()})
+                .ok);
+    const QString written = dir.filePath(QStringLiteral("refuse-written.dmg"));
+    const auto refusedWrite = [&](PartitionApfsImageFileInsertCommitRequest request) {
+        request.source_image_path = source;
+        request.written_image_path = written;
+        request.file_name = QStringLiteral("f.txt");
+        request.file_data = QByteArrayLiteral("data");
+        request.options = certifiedApfsImageOnlyOptions();
+        const auto result = PartitionApfsWriter::commitImageOnlyFileWrite(request);
+        return !result.ok && result.blockers.join(QLatin1Char(' '))
+                                 .contains(QStringLiteral("use file-insert-commit"));
+    };
+    QVERIFY(refusedWrite({.xattrs = {{QByteArrayLiteral("user.a"), QByteArrayLiteral("v")}}}));
+    QVERIFY(refusedWrite({.sparse_logical_size = 8192}));
+    QVERIFY(refusedWrite({.parent_directory_path = QStringLiteral("/d")}));
+
+    const auto insert = [&](PartitionApfsImageFileInsertCommitRequest request) {
+        request.source_image_path = source;
+        request.written_image_path = written;
+        request.file_name = QStringLiteral("g.txt");
+        request.options = certifiedApfsImageOnlyOptions();
+        return PartitionApfsWriter::commitImageOnlyFileInsert(request);
+    };
+    const auto wrongType = insert({.file_data = QByteArrayLiteral("x"),
+                                   .preserve_inode_metadata = true,
+                                   .inode_mode = 0120755});
+    QVERIFY(!wrongType.ok);
+    QVERIFY(wrongType.blockers.join(QLatin1Char(' ')).contains(QStringLiteral("does not match")));
+    const auto compressedFlag = insert({.file_data = QByteArrayLiteral("x"),
+                                        .preserve_inode_metadata = true,
+                                        .inode_mode = 0100644,
+                                        .inode_bsd_flags = 0x20});
+    QVERIFY(!compressedFlag.ok);
+    QVERIFY(compressedFlag.blockers.join(QLatin1Char(' ')).contains(QStringLiteral("compressed")));
+    const auto symlinkWithData =
+        insert({.file_data = QByteArrayLiteral("x"), .symlink_target = QStringLiteral("t")});
+    QVERIFY(!symlinkWithData.ok);
+
+    // And the supported shapes land: a symlink and a regular file with adopted identity.
+    const auto link = insert({.preserve_inode_metadata = true,
+                              .inode_owner = 501,
+                              .inode_mode = 0120700,
+                              .symlink_target = QStringLiteral("target.txt")});
+    QVERIFY2(link.ok, qPrintable(link.blockers.join(QStringLiteral("; "))));
+    const auto attrs =
+        PartitionApfsFileSystemReader::readAttributesFromImage(written, QStringLiteral("/g.txt"));
+    QVERIFY2(attrs.ok, qPrintable(attrs.blockers.join(QStringLiteral("; "))));
+    QVERIFY(attrs.entries.constFirst().symlink);
+    QCOMPARE(attrs.entries.constFirst().mode, static_cast<uint16_t>(0120700));
+    QCOMPARE(attrs.entries.constFirst().uid, 501U);
+    QCOMPARE(attrs.xattrs.size(), 1);
+    QCOMPARE(attrs.xattrs.constFirst().second, QByteArray("target.txt", 11));
+}
+
+void PartitionManagerCoreTests::apfsWriter_growKeepsFarChunkFreeQueueRunsQueued() {
+    // L7 WS3 (2026-11-16, macOS 15.7.9): a genuine multi-CIB container whose main free queue held
+    // aged runs outside chunk 0 refused every grow ("a reclaimed block outside chunk 0 is not
+    // supported"). A grow now leaves those runs queued -- their blocks stay marked used in their
+    // own chunks -- and reclaims only chunk-0 runs.
+    const QString scratchRoot = qEnvironmentVariable("SAK_TEST_IMAGE_SCRATCH_ROOT");
+    QTemporaryDir temp(QDir(scratchRoot.isEmpty() ? QDir::tempPath() : scratchRoot)
+                           .filePath(QStringLiteral("sak-apfs-farfq-XXXXXX")));
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    QString expandError;
+    const QString source = dir.filePath(QStringLiteral("farfq-source.dmg"));
+    QVERIFY2(expandApfsBlockMap(appleFarFreeQueueBlockMapPath(), source, &expandError),
+             qPrintable(expandError));
+    QCOMPARE(QFileInfo(source).size(), static_cast<qint64>(18'253'611'008LL));
+    const auto sourceProbe = PartitionApfsWriter::probeLiveLayout(source);
+    QVERIFY2(sourceProbe.ok, qPrintable(sourceProbe.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(sourceProbe.sm_main_cib_count, static_cast<uint32_t>(2));
+
+    const QString grown = dir.filePath(QStringLiteral("farfq-grown.dmg"));
+    const uint64_t newSize = 18ULL * 1024ULL * 1024ULL * 1024ULL;
+    const auto grow =
+        PartitionApfsWriter::commitImageOnlyResize({.source_image_path = source,
+                                                    .written_image_path = grown,
+                                                    .new_size_bytes = newSize,
+                                                    .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(grow.ok, qPrintable(grow.blockers.join(QStringLiteral("; "))));
+    const auto grownProbe = PartitionApfsWriter::probeLiveLayout(grown);
+    QVERIFY2(grownProbe.ok, qPrintable(grownProbe.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(grownProbe.block_count * grownProbe.block_size, newSize);
+    // The far runs stayed queued, so those blocks are still counted used: the grow added exactly
+    // the new chunks' blocks to the free count, minus at most the relocated pool.
+    QVERIFY(grownProbe.sm_main_free_count > sourceProbe.sm_main_free_count);
+
+    const auto original = PartitionApfsFileSystemReader::readFileFromImage(
+        grown, QStringLiteral("/original.txt"), 64);
+    QVERIFY2(original.ok, qPrintable(original.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(original.data, QByteArrayLiteral("farfq-original\n"));
+    // A second commit on the grown container: a foreign in-place insert.
+    const QString inserted = dir.filePath(QStringLiteral("farfq-inserted.dmg"));
+    const auto insert = PartitionApfsWriter::commitImageOnlyFileInsert(
+        {.source_image_path = grown,
+         .written_image_path = inserted,
+         .file_name = QStringLiteral("after-grow.txt"),
+         .file_data = QByteArrayLiteral("after grow"),
+         .options = certifiedApfsImageOnlyOptions()});
+    QVERIFY2(insert.ok, qPrintable(insert.blockers.join(QStringLiteral("; "))));
+}
+
+void PartitionManagerCoreTests::apfsWriter_growBelowPoolMinimumRefusesAndRemovesItsOutput() {
+    // L7 WS3 (2026-11-16): a +1-block grow of a genuine 2-chunk Apple container refused with a
+    // bare "would overrun", and the failed commit left a full-size copy of the source at the
+    // output path. The refusal now names the smallest size that works, that size commits, one
+    // block less refuses, and a refused commit leaves no output behind.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString source = dir.filePath(QStringLiteral("min-source.dmg"));
+    QString expandError;
+    QVERIFY2(expandGzipFixture(foreignAppleFixturePath(), source, &expandError),
+             qPrintable(expandError));
+    const QString output = dir.filePath(QStringLiteral("min-output.dmg"));
+    const auto growTo = [&](uint64_t bytes) {
+        return PartitionApfsWriter::commitImageOnlyResize(
+            {.source_image_path = source,
+             .written_image_path = output,
+             .new_size_bytes = bytes,
+             .options = certifiedApfsImageOnlyOptions()});
+    };
+    const auto tiny = growTo(static_cast<uint64_t>(kForeignAppleFixtureBytes) + kTestApfsBlockSize);
+    QVERIFY(!tiny.ok);
+    QVERIFY2(!QFileInfo::exists(output), "a refused grow left its output image behind");
+    const QString message = tiny.blockers.join(QLatin1Char(' '));
+    const QRegularExpressionMatch match =
+        QRegularExpression(QStringLiteral("no less than (\\d+) bytes")).match(message);
+    QVERIFY2(match.hasMatch(), qPrintable(message));
+    const uint64_t minimum = match.captured(1).toULongLong();
+    QVERIFY(minimum > static_cast<uint64_t>(kForeignAppleFixtureBytes) + kTestApfsBlockSize);
+    QCOMPARE(minimum % kTestApfsBlockSize, 0ULL);
+
+    const auto justBelow = growTo(minimum - kTestApfsBlockSize);
+    QVERIFY(!justBelow.ok);
+    QVERIFY(!QFileInfo::exists(output));
+    const auto atMinimum = growTo(minimum);
+    QVERIFY2(atMinimum.ok, qPrintable(atMinimum.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(static_cast<uint64_t>(QFileInfo(output).size()), minimum);
+    const auto original = PartitionApfsFileSystemReader::readFileFromImage(
+        output, QStringLiteral("/original.txt"), 128);
+    QVERIFY2(original.ok, qPrintable(original.blockers.join(QStringLiteral("; "))));
+}
+
+void PartitionManagerCoreTests::apfsWriter_createdEntriesCarryTheClockTime() {
+    // Entries S.A.K. creates used to carry one fixed 2026-06-11 time. They now carry the clock:
+    // the real time in the product, a pinned time only where a test pins it.
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    const QString source = dir.filePath(QStringLiteral("clock-source.dmg"));
+    QVERIFY(PartitionApfsWriter::buildImageOnlyFormatImage(
+                {.image_path = source,
+                 .target_container_bytes = 64ULL * 1024ULL * 1024ULL,
+                 .block_size_bytes = kTestApfsBlockSize,
+                 .volume_name = QStringLiteral("CLOCK"),
+                 .options = certifiedApfsImageOnlyOptions()})
+                .ok);
+    const auto insertAt = [&](const QString& name, const QString& written) {
+        return PartitionApfsWriter::commitImageOnlyFileInsert(
+            {.source_image_path = source,
+             .written_image_path = written,
+             .file_name = name,
+             .file_data = QByteArrayLiteral("clock"),
+             .options = certifiedApfsImageOnlyOptions()});
+    };
+    const auto entryTimes = [](const QString& image, const QString& name) {
+        const auto listing =
+            PartitionApfsFileSystemReader::listDirectoryFromImage(image, QStringLiteral("/"));
+        for (const auto& entry : listing.entries) {
+            if (entry.name == name) {
+                return QVector<uint64_t>{
+                    entry.create_time, entry.mod_time, entry.change_time, entry.access_time};
+            }
+        }
+        return QVector<uint64_t>{};
+    };
+    constexpr uint64_t kPinned = 1'700'000'000'123'456'789ULL;
+    PartitionApfsWriter::setClockForTesting(kPinned);
+    const QString pinned = dir.filePath(QStringLiteral("clock-pinned.dmg"));
+    const auto pinnedInsert = insertAt(QStringLiteral("pinned.txt"), pinned);
+    PartitionApfsWriter::setClockForTesting(std::nullopt);
+    QVERIFY2(pinnedInsert.ok, qPrintable(pinnedInsert.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(entryTimes(pinned, QStringLiteral("pinned.txt")),
+             (QVector<uint64_t>{kPinned, kPinned, kPinned, kPinned}));
+
+    const uint64_t before = static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch()) *
+                            1'000'000ULL;
+    const QString real = dir.filePath(QStringLiteral("clock-real.dmg"));
+    QVERIFY(insertAt(QStringLiteral("real.txt"), real).ok);
+    const uint64_t after = static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch()) *
+                           1'000'000ULL;
+    const QVector<uint64_t> times = entryTimes(real, QStringLiteral("real.txt"));
+    QCOMPARE(times.size(), 4);
+    for (const uint64_t time : times) {
+        QVERIFY2(time >= before && time <= after, "a created entry did not carry the real time");
+    }
+}
+
 void PartitionManagerCoreTests::apfsWriter_foreignMultiChunkCowPatchWriteDeleteRoundTrips() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
@@ -21482,7 +24312,9 @@ void PartitionManagerCoreTests::fileSystemToolRunner_blocksUnapprovedOrUnsupport
     PartitionFileSystemReadOnlyCheckRequest request{.manifest_path = manifestPath,
                                                     .tools_root = root.path(),
                                                     .file_system = QStringLiteral("ext4"),
-                                                    .target_path = QStringLiteral("target.img")};
+                                                    .target_path = QStringLiteral("target.img"),
+                                                    .helper_operation = std::nullopt,
+                                                    .helper_blockers = QStringList()};
     auto result = PartitionFileSystemToolRunner::runReadOnlyCheck(request);
     QVERIFY(result.blocked);
     QVERIFY(!result.success);
@@ -21600,7 +24432,7 @@ void PartitionManagerCoreTests::inventoryParser_offlineStateIsStrict() {
 
 void PartitionManagerCoreTests::inventoryParser_offlineStateChangesLayoutHash() {
     QSet<QString> hashes;
-    for (const QJsonValue value : {QJsonValue(), QJsonValue(false), QJsonValue(true)}) {
+    for (const QJsonValue& value : {QJsonValue(), QJsonValue(false), QJsonValue(true)}) {
         QJsonArray disks = QJsonDocument::fromJson(fixtureJson()).array();
         QJsonObject disk = disks.first().toObject();
         disk.insert(QStringLiteral("IsOffline"), value);
@@ -21747,7 +24579,9 @@ void PartitionManagerCoreTests::inventoryParser_blocksFailedVolumeLookup() {
     PartitionTarget target{.kind = PartitionTargetKind::Partition,
                            .disk_number = DiskNumber{0},
                            .partition_number = PartitionNumber{2},
-                           .size_bytes = partition.size_bytes};
+                           .size_bytes = partition.size_bytes,
+                           .disk_unique_id = QString(),
+                           .disk_serial_number = QString()};
     const auto operation = PartitionOperationPlanner::makeOperation(PartitionOperationType::Delete,
                                                                     target);
     const auto validation = PartitionSafetyValidator::validate(inventory, operation);
@@ -21780,7 +24614,9 @@ void PartitionManagerCoreTests::inventoryParser_blocksUnknownBitLockerState() {
     PartitionTarget target{.kind = PartitionTargetKind::Partition,
                            .disk_number = DiskNumber{0},
                            .partition_number = PartitionNumber{2},
-                           .size_bytes = partition.size_bytes};
+                           .size_bytes = partition.size_bytes,
+                           .disk_unique_id = QString(),
+                           .disk_serial_number = QString()};
     const auto operation = PartitionOperationPlanner::makeOperation(PartitionOperationType::Delete,
                                                                     target);
     const auto validation = PartitionSafetyValidator::validate(inventory, operation);
@@ -21811,7 +24647,9 @@ void PartitionManagerCoreTests::safetyValidator_identifiedNonWindowsVolumeIsNotU
                            .disk_number = DiskNumber{4},
                            .partition_number = PartitionNumber{2},
                            .offset_bytes = partition.offset_bytes,
-                           .size_bytes = partition.size_bytes};
+                           .size_bytes = partition.size_bytes,
+                           .disk_unique_id = QString(),
+                           .disk_serial_number = QString()};
     const auto operation = PartitionOperationPlanner::makeOperation(PartitionOperationType::Delete,
                                                                     target);
     const auto validate = [&](const QString& file_system, const QString& source) {
@@ -21857,7 +24695,9 @@ void PartitionManagerCoreTests::safetyValidator_apfsFormatNeedsAVolumeName() {
                            .disk_number = DiskNumber{4},
                            .partition_number = PartitionNumber{3},
                            .offset_bytes = partition.offset_bytes,
-                           .size_bytes = partition.size_bytes};
+                           .size_bytes = partition.size_bytes,
+                           .disk_unique_id = QString(),
+                           .disk_serial_number = QString()};
     const auto blockersFor = [&](const QString& label) {
         QJsonObject payload;
         payload[QStringLiteral("file_system")] = QStringLiteral("APFS");
@@ -28380,19 +31220,21 @@ QString boundedStandIn(const QString& body) {
 
 // A call that takes longer than the quiet limit, and says every second that it is still waiting,
 // is a slow call, not a scan that stopped: each kind of bounded call, a storage job, a runspace
-// call and a program, gets its answer.
+// call and a program, gets its answer. The quiet limit is 15 s, not the 8 s it was: a loaded PC
+// (testpc2, a whole suite beside it) went 8 s with no line while it started a job's or a
+// program's PowerShell. Each call still outlasts the limit, by 3 s.
 void PartitionManagerCoreTests::inventoryScan_aSlowCallThatSaysItIsWaitingFinishes() {
     QElapsedTimer took;
     took.start();
     const auto scan = StorageInventoryWorker::runBrowsingScanScript(
         boundedStandIn(QStringLiteral(
-            "$job = Invoke-SakBoundedQuery -Step 'slow job' -Seconds 30 "
-            "-Start { Start-Job { Start-Sleep -Seconds 10; 'job answered' } }\n"
-            "$call = Invoke-SakBoundedCall -Step 'slow call' -Seconds 30 "
-            "-Script { Start-Sleep -Seconds 10; 'call answered' }\n"
+            "$job = Invoke-SakBoundedQuery -Step 'slow job' -Seconds 60 "
+            "-Start { Start-Job { Start-Sleep -Seconds 18; 'job answered' } }\n"
+            "$call = Invoke-SakBoundedCall -Step 'slow call' -Seconds 60 "
+            "-Script { Start-Sleep -Seconds 18; 'call answered' }\n"
             "$program = Invoke-SakBoundedProgram "
             "-Path \"$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" "
-            "-Arguments '-NoProfile -Command Start-Sleep -Seconds 10' -Seconds 30 -WaitSeconds 1 "
+            "-Arguments '-NoProfile -Command Start-Sleep -Seconds 18' -Seconds 60 -WaitSeconds 1 "
             "-OnWait { param($seconds) Write-SakScanWaiting -Step 'slow program' -Seconds $seconds "
             "}\n"
             "if (\"$($job.Items)\" -ne 'job answered' -or \"$($call.Items)\" -ne 'call answered' "
@@ -28401,12 +31243,12 @@ void PartitionManagerCoreTests::inventoryScan_aSlowCallThatSaysItIsWaitingFinish
             "program $($program.Finished)\"\n"
             "}\n"
             "'[]'\n")),
-        {.idle_ms = 8000, .ceiling_ms = 120'000},
+        {.idle_ms = 15'000, .ceiling_ms = 240'000},
         {},
         {});
     QVERIFY2(!scan.inventory.scan_did_not_finish, qPrintable(scan.inventory.warnings.join('|')));
     QVERIFY2(scan.inventory.warnings.isEmpty(), qPrintable(scan.inventory.warnings.join('|')));
-    QVERIFY2(took.elapsed() >= 3 * 10'000, "each stand-in must outlast the quiet limit");
+    QVERIFY2(took.elapsed() >= 3 * 18'000, "each stand-in must outlast the quiet limit");
 }
 
 // A call that reaches its own limit ends the scan, which says it did not finish and at which step,
@@ -28432,10 +31274,18 @@ void PartitionManagerCoreTests::inventoryScan_aCallPastItsOwnLimitSaysWhichStep(
             {.idle_ms = 6000, .ceiling_ms = 120'000},
             {},
             {});
-        QCOMPARE(scan.inventory.warnings,
-                 QStringList{QStringLiteral("The disk scan did not finish (%1): it did not answer "
-                                            "within 3 s")
-                                 .arg(step)});
+        // The stuck job's own PowerShell can still be running when the scan's process ends (a
+        // loaded PC, T2 r7): the process runner then adds its cleanup sentence, true either way,
+        // and the job object ends that process. The warning is exactly one of those two.
+        const QString expected =
+            QStringLiteral("The disk scan did not finish (%1): it did not answer within 3 s")
+                .arg(step);
+        const QString with_cleanup =
+            expected + QStringLiteral(" Contained process descendants remained after primary exit");
+        QVERIFY2(scan.inventory.warnings.size() == 1 &&
+                     (scan.inventory.warnings.first() == expected ||
+                      scan.inventory.warnings.first() == with_cleanup),
+                 qPrintable(scan.inventory.warnings.join(QStringLiteral(" | "))));
         QVERIFY2(scan.inventory.scan_did_not_finish, qPrintable(step));
         QVERIFY(scan.inventory.disks.isEmpty());
         QVERIFY2(took.elapsed() < 20'000, qPrintable(step + QStringLiteral(" kept the scan open")));
@@ -29208,8 +32058,8 @@ void PartitionManagerCoreTests::fileRecoveryEngine_scansAndRestoresOfflineImage(
 
     // B8-13: every restored file must hold its candidate's COMPLETE bytes. A matching
     // content hash proves byte-completeness, so a truncated (short-write / disk-full)
-    // restore -- writeRecoveredFile now writes atomically via QSaveFile+writeFully+
-    // commit -- could never be reported as a success.
+    // restore -- writeRecoveredFile writes a staged file with writeFully and publishes
+    // it only when whole -- could never be reported as a success.
     QSet<QByteArray> candidateHashes;
     for (const auto& candidate : scan.candidates) {
         candidateHashes.insert(candidate.sha256);
@@ -29223,6 +32073,47 @@ void PartitionManagerCoreTests::fileRecoveryEngine_scansAndRestoresOfflineImage(
         QVERIFY2(candidateHashes.contains(gotHash),
                  qPrintable(
                      QStringLiteral("restored file %1 is not byte-complete").arg(restoredPath)));
+    }
+}
+
+// F-L4-3: a restore folder planted as a junction received the recovered files (QSaveFile, and the
+// exclusive QFile NewOnly, both followed the link). Each file is now staged inside the folder held
+// without following a link, so nothing is restored, in either overwrite mode, and the junction's
+// target is untouched (writeRecoveredFile and writeRecoveredExclusive).
+void PartitionManagerCoreTests::fileRecoveryEngine_neverRestoresThroughAJunctionedFolder() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    QVERIFY(root.mkpath(QStringLiteral("source")));
+    const QString image_path = root.filePath(QStringLiteral("source/recovery-image.bin"));
+    {
+        QFile image(image_path);
+        QVERIFY(image.open(QIODevice::WriteOnly));
+        image.write(QByteArrayLiteral("padding-before"));
+        image.write(QByteArray::fromHex("ffd8ffe000104a46494600010100000100010000ffd9"));
+        image.write(QByteArrayLiteral("padding-after"));
+    }
+    FileRecoveryScanOptions scan_options;
+    scan_options.image_path = image_path;
+    const auto scan = FileRecoveryEngine::scanOfflineImage(scan_options);
+    QVERIFY(!scan.candidates.isEmpty());
+
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString link = root.filePath(QStringLiteral("restore"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes("the canary must survive");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    QVERIFY(sak::test::createJunction(link, canary));
+    for (const bool overwrite : {false, true}) {
+        FileRecoveryRestoreOptions restore_options;
+        restore_options.image_path = image_path;
+        restore_options.destination_directory = link;
+        restore_options.candidates = scan.candidates;
+        restore_options.overwrite_existing = overwrite;
+        const auto restore = FileRecoveryEngine::restoreCandidates(restore_options);
+        QVERIFY(restore.restored_paths.isEmpty());
+        QVERIFY(sak::test::canaryIntact(canary, canary_name, canary_bytes));
+        QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System).size(), 1);
     }
 }
 
@@ -30151,19 +33042,436 @@ PartitionExecutionResult runWithScriptOutput(const PartitionOperation& operation
 
 }  // namespace
 
-void PartitionManagerCoreTests::windowsContinued_markerRoundTripsAndTracksTheOpenPhase() {
-    const QString statement = windowsContinuedStatement(WindowsContinuedWork::FullFormat,
-                                                        QStringLiteral("$p.Size"),
-                                                        QStringLiteral("Do-It"));
-    QCOMPARE(statement,
-             QStringLiteral(
-                 "[Console]::Out.WriteLine(('SAK-WINDOWS-CONTINUES|BEGIN|full-format|{0}' -f "
-                 "[uint64]($p.Size))); [Console]::Out.Flush(); try { Do-It } finally { "
-                 "[Console]::Out.WriteLine('SAK-WINDOWS-CONTINUES|END|full-format'); "
-                 "[Console]::Out.Flush() }"));
-    QVERIFY2(!statement.contains(QLatin1Char('\n')),
-             "one line, so a disk guard put in front of it goes in front of its Begin marker");
+namespace {
 
+// PowerShell for Sanitize Disk's tests: fabricated drive answers (the Identify Controller data and
+// the Sanitize Status log page, read by the real Sak.NvmeSanitize parsers) and stand-ins for the
+// four functions that talk to the drive, for Get-Disk and Get-Partition, and a Start-Sleep that
+// does not wait. $script:testLogs holds the log pages the drive gives, one per reading, the last
+// one kept; $script:testSamples what reads back, before and after.
+QString sanitizeStandIns() {
+    return QStringLiteral(R"PS(
+function New-SakTestLog { param([int]$Sprog, [int]$Sstat, [long]$BlockEraseSeconds = -1)
+  $b = New-Object byte[] 512
+  [BitConverter]::GetBytes([uint16]$Sprog).CopyTo($b, 0)
+  [BitConverter]::GetBytes([uint16]$Sstat).CopyTo($b, 2)
+  foreach ($o in 8, 16) { [BitConverter]::GetBytes([uint32]4294967295).CopyTo($b, $o) }
+  $block = if ($BlockEraseSeconds -lt 0) { [uint32]4294967295 } else { [uint32]$BlockEraseSeconds }
+  [BitConverter]::GetBytes($block).CopyTo($b, 12)
+  , $b
+}
+function New-SakTestIdentify { param([uint32]$Sanicap)
+  $b = New-Object byte[] 4096
+  [BitConverter]::GetBytes($Sanicap).CopyTo($b, 328)
+  , $b
+}
+$script:sakSanitizePollSeconds = 0
+$script:sakSanitizeLimitSeconds = 3600
+$script:sakSanitizeLogEverySeconds = 0
+$script:sakSanitizeMeasureSeconds = 15
+$script:testSanicap = 2
+$script:testFacts = @{ BusType = 'NVMe'; IsBoot = $false; IsSystem = $false; PartitionStyle = 'GPT'; Size = [uint64]512110190592 }
+$script:testPaths = @()
+$script:testLogs = New-Object System.Collections.Queue
+$script:testSamples = New-Object System.Collections.Queue
+$script:testRun = New-Object 'Sak.NvmeSanitize+Run'
+$script:testRun.Done = $true
+function Read-SakNvmeIdentify { param([int]$DiskNumber) , (New-SakTestIdentify $script:testSanicap) }
+function Read-SakNvmeSanitizeLog { param([int]$DiskNumber)
+  if ($script:testLogs.Count -gt 1) { , $script:testLogs.Dequeue() } else { , $script:testLogs.Peek() }
+}
+function Start-SakNvmeSanitizeCommand { param([int]$DiskNumber, [int]$MethodCode)
+  [Console]::Out.WriteLine("STARTED $DiskNumber $MethodCode")
+  $script:testRun
+}
+function Read-SakDiskSample { param([int]$DiskNumber, [uint64]$Size) $script:testSamples.Dequeue() }
+function Get-Disk { param($Number, $ErrorAction) [pscustomobject]$script:testFacts }
+function Get-Partition { param($DiskNumber, $ErrorAction)
+  [pscustomobject]@{ AccessPaths = @('\\?\Volume{FIXTURE}\') + @($script:testPaths) }
+}
+function Start-Sleep { param($Seconds) }
+)PS");
+}
+
+/// Runs Sanitize Disk's own functions against the stand-ins, after @p setup, and returns what
+/// the script wrote.
+QString runSanitizeScript(const QString& setup, const QString& call) {
+    PartitionScriptBuilder builder;
+    const auto script = builder.buildScript(
+        PartitionOperationPlanner::makeOperation(PartitionOperationType::SanitizeDisk,
+                                                 sanitizeDiskTarget(),
+                                                 sanitizePayload(QStringLiteral("block-erase"))));
+    if (!script.valid()) {
+        return QStringLiteral("NO SCRIPT: ") + script.blockers.join(QStringLiteral("; "));
+    }
+    int exit_code = -1;
+    return runWithScriptFunctions(script.script,
+                                  sanitizeStandIns() + setup + QStringLiteral("\ntry {\n") + call +
+                                      QStringLiteral(
+                                          "\n} catch { 'REFUSED ' + $_.Exception.Message }\n"),
+                                  &exit_code);
+}
+
+}  // namespace
+
+// The drive's answers are read by Sak.NvmeSanitize: SANICAP's three bits, and the Sanitize Status
+// log page's progress (SPROG over 65536), its state, the global-data-erased bit and the drive's
+// own estimates (FFFFFFFFh: none).
+void PartitionManagerCoreTests::sanitize_scriptTypesReadTheDrivesAnswers() {
+    int exit_code = -1;
+    const QString out = runWithScriptFunctions(QString(),
+                                               sanitizeStandIns() + QStringLiteral(R"PS(
+'METHODS ' + [Sak.NvmeSanitize]::MethodsText((New-SakTestIdentify 7))
+'NONE <' + [Sak.NvmeSanitize]::MethodsText((New-SakTestIdentify 0)) + '>'
+'ONE ' + (@(1, 2, 4 | ForEach-Object { [Sak.NvmeSanitize]::MethodsText((New-SakTestIdentify $_)) }) -join ' ')
+$s = [Sak.NvmeSanitize]::ReadStatus((New-SakTestLog -Sprog 32768 -Sstat 2 -BlockEraseSeconds 600))
+'RUNNING ' + $s.InProgress + ' ' + $s.Percent + ' ' + $s.EstimateBlockErase + ' ' + $s.EstimateCryptoErase
+$s = [Sak.NvmeSanitize]::ReadStatus((New-SakTestLog -Sprog 65535 -Sstat 0x101))
+'DONE ' + $s.Completed + ' ' + $s.GlobalDataErased + ' ' + $s.Percent
+$s = [Sak.NvmeSanitize]::ReadStatus((New-SakTestLog -Sprog 65535 -Sstat 4))
+'NODEALLOC ' + $s.Completed
+$s = [Sak.NvmeSanitize]::ReadStatus((New-SakTestLog -Sprog 65535 -Sstat 3))
+'FAILED ' + $s.Failed + ' ' + $s.Completed
+try { [void][Sak.NvmeSanitize]::ReadStatus((New-Object byte[] 4)) } catch { 'SHORT ' + $_.Exception.InnerException.Message }
+)PS"),
+                                               &exit_code);
+    for (const QString& expected :
+         {QStringLiteral("METHODS block-erase,crypto-erase,overwrite"),
+          QStringLiteral("NONE <>"),
+          QStringLiteral("ONE crypto-erase block-erase overwrite"),
+          QStringLiteral("RUNNING True 50 600 -1"),
+          QStringLiteral("DONE True True 100"),
+          QStringLiteral("NODEALLOC True"),
+          QStringLiteral("FAILED True False"),
+          QStringLiteral("SHORT The Sanitize Status log page is too short")}) {
+        QVERIFY2(out.contains(expected), qPrintable(expected + QStringLiteral("\n") + out));
+    }
+}
+
+// The script pins the disk by its identity before anything is asked of it, and is not built
+// without a method Windows can send or without the typed confirmation.
+void PartitionManagerCoreTests::sanitize_builderPinsTheDiskAndNeedsMethodAndConfirmation() {
+    PartitionScriptBuilder builder;
+    const auto build = [&builder](const PartitionTarget& target, const QJsonObject& payload) {
+        return builder.buildScript(PartitionOperationPlanner::makeOperation(
+            PartitionOperationType::SanitizeDisk, target, payload));
+    };
+    const auto script = build(sanitizeDiskTarget(),
+                              sanitizePayload(QStringLiteral("crypto-erase")));
+    QVERIFY2(script.valid(), qPrintable(script.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(script.preview, QStringLiteral("Sanitize Disk 5 (Crypto Erase)"));
+    const qsizetype identity =
+        script.script.indexOf(QStringLiteral("Disk identity mismatch (serial)"));
+    const qsizetype call = script.script.indexOf(
+        QStringLiteral("Invoke-SakNvmeSanitize -DiskNumber 5 -Method 'crypto-erase'"));
+    QVERIFY(identity > 0 && call > identity);
+    QVERIFY(script.timeout_seconds >= kPartitionLongTaskTimeoutSeconds);
+
+    for (const QString& method : {QStringLiteral("overwrite"), QString()}) {
+        QVERIFY(!build(sanitizeDiskTarget(), sanitizePayload(method)).valid());
+    }
+    QJsonObject unconfirmed = sanitizePayload(QStringLiteral("block-erase"));
+    unconfirmed.remove(QStringLiteral("sanitize_confirmed"));
+    QVERIFY(!build(sanitizeDiskTarget(), unconfirmed).valid());
+    PartitionTarget unpinned = sanitizeDiskTarget();
+    unpinned.disk_unique_id.clear();
+    QCOMPARE(build(unpinned, sanitizePayload(QStringLiteral("block-erase"))).blockers,
+             QStringList{QStringLiteral("Destructive disk identity was not pinned")});
+}
+
+// Each reason the drive may not be sanitized stops the script before the command is sent, saying
+// so: not NVMe, the running Windows' disk (boot or system), a volume mounted at a letter or a
+// folder, a method the drive does not offer or Windows cannot send, a drive already sanitizing.
+void PartitionManagerCoreTests::sanitize_scriptRefusesBeforeSendingAnything() {
+    const QString idle =
+        QStringLiteral("$script:testLogs.Enqueue((New-SakTestLog -Sprog 65535 -Sstat 0))\n");
+    struct Case {
+        const char* setup;
+        const char* method;
+        const char* refusal;
+    };
+    const Case cases[] = {
+        {"$script:testFacts.BusType = 'SATA'",
+         "block-erase",
+         "is not an NVMe drive (Windows says 'SATA')"},
+        {"$script:testFacts.IsBoot = $true", "block-erase", "holds the running Windows"},
+        {"$script:testFacts.IsSystem = $true", "block-erase", "holds the running Windows"},
+        {"$script:testPaths = @('T:\\')", "block-erase", "has mounted volumes (T:\\)"},
+        {"$script:testPaths = @('C:\\mnt\\data\\')",
+         "block-erase",
+         "has mounted volumes (C:\\mnt\\data\\)"},
+        {"$script:testSanicap = 1",
+         "block-erase",
+         "does not offer Block Erase (it offers: Crypto Erase)"},
+        {"$script:testSanicap = 0",
+         "crypto-erase",
+         "does not offer Crypto Erase (it offers: none)"},
+        {"$script:testSanicap = 7", "overwrite", "is not one Windows can send"},
+        {"$script:testLogs.Clear(); $script:testLogs.Enqueue((New-SakTestLog -Sprog 16384 -Sstat "
+         "2))",
+         "block-erase",
+         "is already sanitizing (25% done)"},
+    };
+    for (const Case& item : cases) {
+        const QString out =
+            runSanitizeScript(idle + QString::fromLatin1(item.setup),
+                              QStringLiteral("Invoke-SakNvmeSanitize -DiskNumber 5 -Method '%1'")
+                                  .arg(QString::fromLatin1(item.method)));
+        QVERIFY2(out.contains(QStringLiteral("REFUSED ")) &&
+                     out.contains(QString::fromLatin1(item.refusal)),
+                 qPrintable(QString::fromLatin1(item.setup) + QStringLiteral("\n") + out));
+        QVERIFY2(!out.contains(QStringLiteral("STARTED")) &&
+                     !out.contains(QStringLiteral("SAK-WINDOWS-CONTINUES|BEGIN")),
+                 qPrintable(out));
+    }
+}
+
+// The drive is followed through its log page, a Progress marker for each reading and a sentence
+// for the Log, inside the Begin and End markers; the result says what the drive reported and what
+// reads back. The command is sent once, with Windows' code for the method.
+void PartitionManagerCoreTests::sanitize_scriptFollowsTheDriveToItsResult() {
+    const QString out = runSanitizeScript(
+        QStringLiteral("foreach ($log in @((New-SakTestLog -Sprog 65535 -Sstat 1), (New-SakTestLog "
+                       "-Sprog 16384 -Sstat 2 -BlockEraseSeconds 600), "
+                       "(New-SakTestLog -Sprog 39321 -Sstat 2 -BlockEraseSeconds 600), "
+                       "(New-SakTestLog -Sprog 65535 -Sstat 0x101))) { "
+                       "$script:testLogs.Enqueue($log) }\n"
+                       "$script:testSamples.Enqueue('AA01,BB02,CC03'); "
+                       "$script:testSamples.Enqueue('5A5A,5A5A,5A5A')\n"),
+        QStringLiteral("Invoke-SakNvmeSanitize -DiskNumber 5 -Method 'block-erase'"));
+    const QStringList expected = {
+        QStringLiteral("sending Block Erase to the drive"),
+        QStringLiteral("SAK-WINDOWS-CONTINUES|BEGIN|sanitize|512110190592"),
+        QStringLiteral("STARTED 5 1"),
+        QStringLiteral("SAK-WINDOWS-CONTINUES|PROGRESS|sanitize|25"),
+        QStringLiteral("Sanitizing Disk 5: 25% done, about 10 minutes left."),
+        QStringLiteral("SAK-WINDOWS-CONTINUES|PROGRESS|sanitize|59"),
+        QStringLiteral("SAK-WINDOWS-CONTINUES|END|sanitize"),
+        QStringLiteral(
+            "Disk 5 sanitized by the drive (Block Erase): the drive reports the sanitize "
+            "completed and that no user data has been written since. What was at its "
+            "start, middle and end reads back differently from before."),
+    };
+    qsizetype at = 0;
+    for (const QString& line : expected) {
+        const qsizetype found = out.indexOf(line, at);
+        QVERIFY2(found >= 0, qPrintable(line + QStringLiteral("\n") + out));
+        at = found + line.size();
+    }
+    QVERIFY2(!out.contains(QStringLiteral("REFUSED")), qPrintable(out));
+    QCOMPARE(out.count(QStringLiteral("STARTED")), 1);
+}
+
+// What the drive or Windows says decides the result: Windows' request failing, a drive that reports
+// the sanitize failed or not completed, and data that reads back as it was (unless it was one value
+// throughout, which a blank drive reads as before and after) are each a failure.
+void PartitionManagerCoreTests::sanitize_scriptSaysWhenTheDriveDidNotErase() {
+    const QString logs = QStringLiteral(
+        "$script:testLogs.Enqueue((New-SakTestLog -Sprog 65535 -Sstat 0)); "
+        "$script:testLogs.Enqueue((New-SakTestLog -Sprog 65535 -Sstat %1))\n");
+    struct Case {
+        QString setup;
+        QString expected;
+        bool refused{false};
+    };
+    const QVector<Case> cases = {
+        {logs.arg(1) +
+             QStringLiteral("$script:testRun.Error = 'The request is not supported'; "
+                            "$script:testSamples.Enqueue('AA'); $script:testSamples.Enqueue('BB')"),
+         QStringLiteral("Windows did not sanitize Disk 5: The request is not supported"),
+         true},
+        {logs.arg(3) +
+             QStringLiteral("$script:testSamples.Enqueue('AA'); $script:testSamples.Enqueue('BB')"),
+         QStringLiteral("reports that the sanitize failed"),
+         true},
+        {logs.arg(0) +
+             QStringLiteral("$script:testSamples.Enqueue('AA'); $script:testSamples.Enqueue('BB')"),
+         QStringLiteral("does not report the sanitize as completed (Sanitize Status 0)"),
+         true},
+        {logs.arg(1) + QStringLiteral("$script:testSamples.Enqueue('AA01,BB02'); "
+                                      "$script:testSamples.Enqueue('AA01,BB02')"),
+         QStringLiteral("is what was there before. Treat the drive as not erased"),
+         true},
+        {logs.arg(1) + QStringLiteral("$script:testSamples.Enqueue('0000,0000'); "
+                                      "$script:testSamples.Enqueue('0000,0000')"),
+         QStringLiteral("reads back as it did before (one value throughout)"),
+         false},
+    };
+    for (const Case& item : cases) {
+        const QString out = runSanitizeScript(
+            item.setup,
+            QStringLiteral("Invoke-SakNvmeSanitize -DiskNumber 5 -Method 'block-erase'"));
+        QVERIFY2(out.contains(item.expected), qPrintable(item.setup + QStringLiteral("\n") + out));
+        QCOMPARE(out.contains(QStringLiteral("REFUSED")), item.refused);
+        // The phase closes whatever the drive said.
+        QVERIFY2(out.contains(QStringLiteral("SAK-WINDOWS-CONTINUES|END|sanitize")),
+                 qPrintable(out));
+    }
+}
+
+// The drive's log page saying the sanitize is over is not the end: the script waits until
+// Windows' request has returned too. And a drive that is still sanitizing at the limit ends the
+// operation with that said, without a result read from the disk.
+void PartitionManagerCoreTests::sanitize_scriptWaitsForWindowsAndStopsAtItsLimit() {
+    const QString waited = runSanitizeScript(
+        QStringLiteral("$script:testLogs.Enqueue((New-SakTestLog -Sprog 65535 -Sstat 0)); "
+                       "$script:testLogs.Enqueue((New-SakTestLog -Sprog 65535 -Sstat 1))\n"
+                       "$script:testSamples.Enqueue('AA01'); $script:testSamples.Enqueue('BB02')\n"
+                       "$script:testRun.Done = $false; $script:testSleeps = 0\n"
+                       "function Start-Sleep { param($Seconds) $script:testSleeps++\n"
+                       "  if ($script:testSleeps -ge 3) { $script:testRun.Done = $true } }\n"),
+        QStringLiteral("Invoke-SakNvmeSanitize -DiskNumber 5 -Method 'block-erase'\n"
+                       "'SLEEPS ' + $script:testSleeps"));
+    QVERIFY2(waited.contains(QStringLiteral("SLEEPS 3")), qPrintable(waited));
+    QVERIFY2(waited.contains(QStringLiteral("Disk 5 sanitized by the drive (Block Erase)")),
+             qPrintable(waited));
+    QVERIFY2(!waited.contains(QStringLiteral("REFUSED")), qPrintable(waited));
+
+    const QString limited = runSanitizeScript(
+        QStringLiteral("$script:testLogs.Enqueue((New-SakTestLog -Sprog 65535 -Sstat 0)); "
+                       "$script:testLogs.Enqueue((New-SakTestLog -Sprog 1000 -Sstat 2))\n"
+                       "$script:testSamples.Enqueue('AA01'); $script:testSamples.Enqueue('BB02')\n"
+                       "$script:sakSanitizeLimitSeconds = 0\n"),
+        QStringLiteral("Invoke-SakNvmeSanitize -DiskNumber 5 -Method 'block-erase'"));
+    QVERIFY2(limited.contains(QStringLiteral("REFUSED Disk 5 was still sanitizing after")),
+             qPrintable(limited));
+    QVERIFY2(limited.contains(QStringLiteral("SAK-WINDOWS-CONTINUES|END|sanitize")),
+             qPrintable(limited));
+    QVERIFY2(!limited.contains(QStringLiteral("sanitized by the drive")), qPrintable(limited));
+}
+
+// The time left is the drive's own estimate less the time gone while it gives one and has not
+// run past it; else the rate measured so far, once 15 s have passed; before that, nothing. The
+// drive's estimate is the one for the method sent.
+void PartitionManagerCoreTests::sanitize_progressSaysTheTimeLeft() {
+    const QString out = runSanitizeScript(
+        QString(),
+        QStringLiteral("'A ' + (Get-SakSanitizeProgressText -DiskNumber 5 -Percent 25 "
+                       "-ElapsedSeconds 60 -DriveEstimateSeconds 600)\n"
+                       "'B ' + (Get-SakSanitizeProgressText -DiskNumber 5 -Percent 40 "
+                       "-ElapsedSeconds 120 -DriveEstimateSeconds -1)\n"
+                       "'C ' + (Get-SakSanitizeProgressText -DiskNumber 5 -Percent 2 "
+                       "-ElapsedSeconds 10 -DriveEstimateSeconds -1)\n"
+                       "'D ' + (Get-SakSanitizeProgressText -DiskNumber 5 -Percent 50 "
+                       "-ElapsedSeconds 900 -DriveEstimateSeconds 600)\n"
+                       "'E ' + (Get-SakSanitizeProgressText -DiskNumber 5 -Percent 1 "
+                       "-ElapsedSeconds 60 -DriveEstimateSeconds -1)\n"
+                       "'F ' + (Get-SakSanitizeProgressText -DiskNumber 5 -Percent 99 "
+                       "-ElapsedSeconds 3000 -DriveEstimateSeconds -1)\n"
+                       "$log = [Sak.NvmeSanitize]::ReadStatus((New-SakTestLog -Sprog 1 -Sstat 2 "
+                       "-BlockEraseSeconds 600))\n"
+                       "'G ' + (Get-SakSanitizeDriveEstimate -Method 'block-erase' -Status $log) + "
+                       "' ' + (Get-SakSanitizeDriveEstimate -Method 'crypto-erase' -Status $log)"));
+    for (const QString& expected :
+         {QStringLiteral("A Sanitizing Disk 5: 25% done, about 9 minutes left."),
+          QStringLiteral("B Sanitizing Disk 5: 40% done, about 3 minutes left."),
+          QStringLiteral("C Sanitizing Disk 5: 2% done; the time left is being worked out."),
+          QStringLiteral("D Sanitizing Disk 5: 50% done, about 15 minutes left."),
+          QStringLiteral("E Sanitizing Disk 5: 1% done, about 1 hour 39 minutes left."),
+          QStringLiteral("F Sanitizing Disk 5: 99% done, less than a minute left."),
+          QStringLiteral("G 600 -1")}) {
+        QVERIFY2(out.contains(expected), qPrintable(expected + QStringLiteral("\n") + out));
+    }
+}
+
+// The queue refuses what the scan already knows, and the running Windows' disks with every
+// destructive disk operation; the review says what a sanitize is.
+void PartitionManagerCoreTests::sanitize_queueRefusesWhatTheScanKnows() {
+    PartitionDiskInfo disk;
+    disk.disk_number = DiskNumber{5};
+    disk.bus_type = QStringLiteral("NVMe");
+    disk.unique_id = QStringLiteral("sanitize-fixture-disk");
+    disk.serial_number = QStringLiteral("SANITIZE-FIXTURE");
+    disk.size_bytes = 512'110'190'592ULL;
+    disk.partition_style = QStringLiteral("GPT");
+    disk.nvme_sanitize_methods = {QStringLiteral("block-erase"), QStringLiteral("overwrite")};
+    PartitionInventory inventory;
+    inventory.disks.append(disk);
+    inventory.layout_hash = QStringLiteral("sanitize-layout");
+    const auto operation =
+        PartitionOperationPlanner::makeOperation(PartitionOperationType::SanitizeDisk,
+                                                 sanitizeDiskTarget(),
+                                                 sanitizePayload(QStringLiteral("block-erase")));
+    const auto blockers = [&inventory, &operation]() {
+        return PartitionSafetyValidator::validate(inventory, operation)
+            .blockers.join(QStringLiteral(" | "));
+    };
+    const auto result = PartitionSafetyValidator::validate(inventory, operation);
+    QVERIFY2(result.blockers.isEmpty(), qPrintable(result.blockers.join(QStringLiteral(" | "))));
+    QVERIFY(result.warnings.join(QLatin1Char(' '))
+                .contains(QStringLiteral("once it has started it cannot be cancelled")));
+
+    auto& scanned = inventory.disks[0];
+    scanned.bus_type = QStringLiteral("SATA");
+    QVERIFY(blockers().contains(QStringLiteral("is not an NVMe drive (Windows says SATA)")));
+    scanned.bus_type = QStringLiteral("NVMe");
+    scanned.is_boot = true;
+    QVERIFY(!blockers().isEmpty());
+    scanned.is_boot = false;
+    PartitionInfoEx partition;
+    partition.disk_number = DiskNumber{5};
+    partition.partition_number = PartitionNumber{1};
+    partition.size_bytes = 1'048'576;
+    partition.volume = PartitionVolumeInfo{};
+    partition.volume->drive_letter = QStringLiteral("t");
+    scanned.partitions.append(partition);
+    QVERIFY(blockers().contains(QStringLiteral("has mounted volumes (T:)")));
+    scanned.partitions.clear();
+    scanned.nvme_sanitize_pending = true;
+    QVERIFY(blockers().contains(QStringLiteral("without administrator rights")));
+    scanned.nvme_sanitize_pending = false;
+    scanned.nvme_sanitize_error = QStringLiteral("Access is denied");
+    QVERIFY(blockers().contains(
+        QStringLiteral("did not say which sanitize methods it offers: Access is denied")));
+    scanned.nvme_sanitize_error.clear();
+    scanned.nvme_sanitize_methods = {QStringLiteral("crypto-erase")};
+    QVERIFY(blockers().contains(
+        QStringLiteral("does not offer Block Erase (it offers: Crypto Erase)")));
+    scanned.nvme_sanitize_methods = {QStringLiteral("block-erase")};
+    auto unconfirmed = operation;
+    unconfirmed.payload.remove(QStringLiteral("sanitize_confirmed"));
+    QVERIFY(PartitionSafetyValidator::validate(inventory, unconfirmed)
+                .blockers.contains(QStringLiteral("Sanitize needs its typed confirmation")));
+    auto overwrite = operation;
+    overwrite.payload[QStringLiteral("sanitize_method")] = QStringLiteral("overwrite");
+    QVERIFY(PartitionSafetyValidator::validate(inventory, overwrite)
+                .blockers.join(QLatin1Char(' '))
+                .contains(QStringLiteral("Windows' request has no other method")));
+}
+
+// The scan asks an NVMe drive which methods it offers only with administrator rights, in a bounded
+// call; a scan without them marks every NVMe drive pending, and the answer is read from the JSON.
+void PartitionManagerCoreTests::sanitize_scanAsksTheDriveOnlyAsAdministrator() {
+    const QString script = StorageInventoryWorker::inventoryPowerShellScript(true);
+    QVERIFY(script.contains(
+        QStringLiteral("if ($sakReadAdministratorState -and \"$($disk.BusType)\" -ceq 'NVMe') {")));
+    QVERIFY(script.contains(QStringLiteral("[Sak.NvmeSanitize]::MethodsText(")));
+    QVERIFY(script.contains(QStringLiteral("NvmeSanitizeMethods = $nvmeSanitizeMethods")));
+
+    auto disk = standardUserInventoryDisk();
+    disk[QStringLiteral("BusType")] = QStringLiteral("NVMe");
+    disk[QStringLiteral("NvmeSanitizeMethods")] = QStringLiteral("block-erase,crypto-erase");
+    const QByteArray json = QJsonDocument(QJsonArray{disk}).toJson();
+    const auto apply = StorageInventoryWorker::parseInventoryJson(json).disks.first();
+    QCOMPARE(apply.nvme_sanitize_methods,
+             (QStringList{QStringLiteral("block-erase"), QStringLiteral("crypto-erase")}));
+    QVERIFY(!apply.nvme_sanitize_pending);
+    QVERIFY(StorageInventoryWorker::parseStandardUserInventoryJson(json)
+                .disks.first()
+                .nvme_sanitize_pending);
+    disk[QStringLiteral("BusType")] = QStringLiteral("SATA");
+    QVERIFY(!StorageInventoryWorker::parseStandardUserInventoryJson(
+                 QJsonDocument(QJsonArray{disk}).toJson())
+                 .disks.first()
+                 .nvme_sanitize_pending);
+    disk[QStringLiteral("NvmeSanitizeError")] = QStringLiteral("Access is denied");
+    QCOMPARE(StorageInventoryWorker::parseInventoryJson(QJsonDocument(QJsonArray{disk}).toJson())
+                 .disks.first()
+                 .nvme_sanitize_error,
+             QStringLiteral("Access is denied"));
+}
+
+void PartitionManagerCoreTests::windowsContinued_markerRoundTripsAndTracksTheOpenPhase() {
     const auto begin = parseWindowsContinuedMarker(
         QStringLiteral(" SAK-WINDOWS-CONTINUES|BEGIN|defragment|1024\r"));
     QVERIFY(begin.has_value());
@@ -30221,6 +33529,61 @@ void PartitionManagerCoreTests::windowsContinued_markerRoundTripsAndTracksTheOpe
     QCOMPARE(open->size_bytes, uint64_t{2048});
 }
 
+
+// The statement around a step Windows continues: a shrink's markers wrap the cmdlet alone; a full
+// format's also start a watch of its storage job, whose Progress markers read back as the share
+// done and neither open nor close a phase.
+void PartitionManagerCoreTests::windowsContinued_watchedStatementWritesProgressMarkers() {
+    // A shrink has no storage job to watch: its markers wrap the cmdlet and nothing else.
+    const QString shrink = windowsContinuedStatement(WindowsContinuedWork::PartitionShrink,
+                                                     QStringLiteral("$p.Size"),
+                                                     QStringLiteral("Do-It"));
+    QCOMPARE(shrink,
+             QStringLiteral(
+                 "[Console]::Out.WriteLine(('SAK-WINDOWS-CONTINUES|BEGIN|partition-shrink|{0}' -f "
+                 "[uint64]($p.Size))); [Console]::Out.Flush(); try { Do-It } finally { "
+                 "[Console]::Out.WriteLine('SAK-WINDOWS-CONTINUES|END|partition-shrink'); "
+                 "[Console]::Out.Flush() }"));
+    // A full format's is watched through Get-StorageJob's "Format Volume" job, the watch stopped
+    // before the End marker.
+    const QString statement = windowsContinuedStatement(WindowsContinuedWork::FullFormat,
+                                                        QStringLiteral("$p.Size"),
+                                                        QStringLiteral("Do-It"));
+    QVERIFY2(!statement.contains(QLatin1Char('\n')),
+             "one line, so a disk guard put in front of it goes in front of its Begin marker");
+    for (const QString& part :
+         {QStringLiteral("'SAK-WINDOWS-CONTINUES|BEGIN|full-format|{0}' -f [uint64]($p.Size)"),
+          QStringLiteral(".AddArgument('Get-StorageJob').AddArgument('Format Volume')"),
+          QStringLiteral(".AddArgument('SAK-WINDOWS-CONTINUES|PROGRESS|full-format|')"),
+          QStringLiteral("try { Do-It } finally { $sakJobWatch.Stop(); $sakJobWatch.Dispose(); "
+                         "[Console]::Out.WriteLine('SAK-WINDOWS-CONTINUES|END|full-format')")}) {
+        QVERIFY2(statement.contains(part), qPrintable(part));
+    }
+    QVERIFY(statement.indexOf(QStringLiteral("BeginInvoke()")) <
+            statement.indexOf(QStringLiteral("try { Do-It }")));
+
+    const auto progress = parseWindowsContinuedMarker(
+        QStringLiteral("SAK-WINDOWS-CONTINUES|PROGRESS|full-format|37"));
+    QVERIFY(progress.has_value());
+    QVERIFY(!progress->begin);
+    QCOMPARE(progress->work, WindowsContinuedWork::FullFormat);
+    QCOMPARE(progress->percent, std::optional<int>(37));
+    for (const QString& not_progress :
+         {QStringLiteral("SAK-WINDOWS-CONTINUES|PROGRESS|full-format|101"),
+          QStringLiteral("SAK-WINDOWS-CONTINUES|PROGRESS|full-format|-1"),
+          QStringLiteral("SAK-WINDOWS-CONTINUES|PROGRESS|full-format|half"),
+          QStringLiteral("SAK-WINDOWS-CONTINUES|PROGRESS|full-format")}) {
+        QVERIFY2(!parseWindowsContinuedMarker(not_progress).has_value(), qPrintable(not_progress));
+    }
+    // A Progress line neither opens nor closes a phase.
+    QVERIFY(
+        openWindowsContinuedPhase(QStringLiteral("SAK-WINDOWS-CONTINUES|BEGIN|full-format|9\n"
+                                                 "SAK-WINDOWS-CONTINUES|PROGRESS|full-format|40\n"))
+            .has_value());
+    QVERIFY(!openWindowsContinuedPhase(
+                 QStringLiteral("SAK-WINDOWS-CONTINUES|PROGRESS|full-format|40\n"))
+                 .has_value());
+}
 void PartitionManagerCoreTests::windowsContinued_textSaysItCannotBeStopped() {
     const WindowsContinuedPhase phase{.step_summary = QStringLiteral("Wipe Disk - Disk 4"),
                                       .marker = {.begin = true,
@@ -30236,8 +33599,8 @@ void PartitionManagerCoreTests::windowsContinued_textSaysItCannotBeStopped() {
     QCOMPARE(windowsContinuedPhaseNotice(phase),
              QStringLiteral("Wipe Disk - Disk 4: Windows is carrying out a full format (%1). This "
                             "step cannot be stopped once it has started, and Windows continues it "
-                            "even if S.A.K. Utility is closed. Started at %2. No time estimate is "
-                            "available.")
+                            "even if S.A.K. Utility is closed. Started at %2. Windows has not "
+                            "reported its progress yet.")
                  .arg(size, QLocale().toString(QTime(14, 2), QLocale::ShortFormat)));
     QCOMPARE(windowsContinuedExitNote(phase),
              QStringLiteral("Wipe Disk - Disk 4: Windows is carrying out a full format (%1). "
@@ -30250,6 +33613,398 @@ void PartitionManagerCoreTests::windowsContinued_textSaysItCannotBeStopped() {
                             "stopped while Windows was carrying out a full format (%1), which "
                             "Windows finishes on its own. The rest of this step did not run.")
                  .arg(size));
+}
+
+// Wipe Disk's full format said "No time estimate is available" for as long as it ran (the VM's
+// 48 GiB format, 2026-11-09). Windows' storage job reports its share done, so the notice says how
+// far it is and, once the share has grown over three readings or more, the time left at the rate
+// measured so far. A defragmentation's share starts again each pass, so it gives the pass's share
+// and no time; a shrink has no job, and says so.
+void PartitionManagerCoreTests::windowsContinued_noticeSaysHowFarWindowsIs() {
+    const QDateTime start(QDate(2026, 11, 16), QTime(9, 0));
+    WindowsContinuedPhase phase{.step_summary = QStringLiteral("Wipe Disk - Disk 4"),
+                                .marker = {.begin = true,
+                                           .work = WindowsContinuedWork::FullFormat,
+                                           .size_bytes = kOneGibibyte},
+                                .started_at = start};
+    const auto ends = [&phase](const QString& sentence) {
+        return windowsContinuedPhaseNotice(phase).endsWith(QStringLiteral(". ") + sentence);
+    };
+    QVERIFY(ends(QStringLiteral("Windows has not reported its progress yet.")));
+    noteWindowsContinuedProgress(phase, 10, start.addSecs(5));
+    QVERIFY(!windowsContinuedSecondsLeft(phase).has_value());
+    QVERIFY(ends(QStringLiteral("10% done; the time left is being worked out.")));
+    // The measure starts at the share's first change, 11% at 20 s, and waits for five points.
+    noteWindowsContinuedProgress(phase, 11, start.addSecs(20));
+    noteWindowsContinuedProgress(phase, 15, start.addSecs(68));
+    QVERIFY2(!windowsContinuedSecondsLeft(phase).has_value(), "four points measured");
+    QVERIFY(ends(QStringLiteral("15% done; the time left is being worked out.")));
+    // 11% to 16% in 60 s, 12 s a point: 84 points more is 1008 s.
+    noteWindowsContinuedProgress(phase, 16, start.addSecs(80));
+    QCOMPARE(windowsContinuedSecondsLeft(phase), std::optional<qint64>(1008));
+    QVERIFY2(ends(QStringLiteral("16% done, about 17 minutes left.")),
+             qPrintable(windowsContinuedPhaseNotice(phase)));
+    // A reading with no change counts the current point down.
+    noteWindowsContinuedProgress(phase, 16, start.addSecs(86));
+    QCOMPARE(windowsContinuedSecondsLeft(phase), std::optional<qint64>(1002));
+    noteWindowsContinuedProgress(phase, 99, start.addSecs(1076));
+    QVERIFY2(ends(QStringLiteral("99% done, less than a minute left.")),
+             qPrintable(windowsContinuedPhaseNotice(phase)));
+
+    WindowsContinuedPhase slow = phase;
+    slow.percent.reset();
+    noteWindowsContinuedProgress(slow, 1, start);
+    noteWindowsContinuedProgress(slow, 2, start.addSecs(60));
+    noteWindowsContinuedProgress(slow, 7, start.addSecs(360));
+    QVERIFY2(windowsContinuedPhaseNotice(slow).endsWith(
+                 QStringLiteral("7% done, about 1 hour 33 minutes left.")),
+             qPrintable(windowsContinuedPhaseNotice(slow)));
+
+    WindowsContinuedPhase defrag{
+        .step_summary = QStringLiteral("Defragment T:"),
+        .marker = {.begin = true, .work = WindowsContinuedWork::Defragment, .size_bytes = 0},
+        .started_at = start};
+    noteWindowsContinuedProgress(defrag, 60, start.addSecs(30));
+    noteWindowsContinuedProgress(defrag, 61, start.addSecs(40));
+    noteWindowsContinuedProgress(defrag, 5, start.addSecs(60));
+    QVERIFY2(!defrag.baseline_at.isValid(), "a new pass starts the measure again");
+    QVERIFY(!windowsContinuedSecondsLeft(defrag).has_value());
+    QVERIFY(windowsContinuedPhaseNotice(defrag).endsWith(
+        QStringLiteral(". 5% of this pass done. Windows makes several passes and does not say "
+                       "how many, so no time estimate is available.")));
+
+    const WindowsContinuedPhase shrink{
+        .step_summary = QStringLiteral("Resize C:"),
+        .marker = {.begin = true, .work = WindowsContinuedWork::PartitionShrink, .size_bytes = 0},
+        .started_at = start};
+    QVERIFY(windowsContinuedPhaseNotice(shrink).endsWith(
+        QStringLiteral(". No time estimate is available: Windows does not report the progress of "
+                       "a partition shrink.")));
+}
+
+// A sanitize runs no storage job, but its script writes the drive's own share done (SPROG, from the
+// Sanitize Status log page) as Progress markers, so its notice says how far the drive is and the
+// time left at the rate measured, where a shrink's says no estimate is available.
+void PartitionManagerCoreTests::windowsContinued_sanitizeNoticeSaysHowFarTheDriveIs() {
+    const QDateTime start(QDate(2026, 11, 17), QTime(3, 0));
+    WindowsContinuedPhase phase{
+        .step_summary = QStringLiteral("Sanitize Disk 5"),
+        .marker = {.begin = true, .work = WindowsContinuedWork::Sanitize, .size_bytes = 0},
+        .started_at = start};
+    QVERIFY2(windowsContinuedPhaseNotice(phase).endsWith(
+                 QStringLiteral(". The drive has not reported its progress yet.")),
+             qPrintable(windowsContinuedPhaseNotice(phase)));
+    noteWindowsContinuedProgress(phase, 25, start.addSecs(10));
+    // 26% to 31% in 300 s, 60 s a point: 69 points more is 4140 s.
+    noteWindowsContinuedProgress(phase, 26, start.addSecs(40));
+    noteWindowsContinuedProgress(phase, 31, start.addSecs(340));
+    QCOMPARE(windowsContinuedSecondsLeft(phase), std::optional<qint64>(4140));
+    QVERIFY2(windowsContinuedPhaseNotice(phase).endsWith(
+                 QStringLiteral(". 31% done, about 1 hour 9 minutes left.")),
+             qPrintable(windowsContinuedPhaseNotice(phase)));
+}
+
+namespace {
+
+/// One reading of a storage job's share: milliseconds after the phase's first notice, and the
+/// share.
+struct ShareReading {
+    qint64 at_ms{0};
+    int percent{0};
+};
+
+/// Every Progress reading of a real full format through the app (testpc1, 2026-11-17: a 31 GB USB
+/// stick, exFAT, 61 minutes; E:\SAK-Utility-Test-Scratch\v094-live\l1-fullformat), and when its
+/// phase really ended.
+constexpr qint64 kFullFormatEndMs = 3'645'078;
+constexpr auto kFullFormatReadings = std::to_array<ShareReading>(
+    {{884, 0},        {5832, 0},       {10'844, 0},     {15'851, 0},     {20'916, 0},
+     {25'928, 0},     {31'000, 0},     {36'012, 0},     {41'026, 1},     {47'496, 1},
+     {56'114, 1},     {62'182, 1},     {68'528, 1},     {83'659, 2},     {88'995, 2},
+     {94'747, 2},     {99'645, 2},     {104'714, 2},    {109'719, 2},    {114'791, 3},
+     {119'824, 3},    {124'893, 3},    {129'869, 3},    {134'935, 3},    {140'226, 3},
+     {145'326, 3},    {150'492, 3},    {157'489, 4},    {163'657, 4},    {171'175, 4},
+     {176'335, 4},    {181'316, 4},    {188'559, 4},    {218'380, 5},    {233'374, 6},
+     {254'040, 6},    {259'541, 7},    {264'558, 7},    {269'663, 7},    {274'768, 7},
+     {279'818, 7},    {284'760, 7},    {289'870, 7},    {294'890, 7},    {299'983, 8},
+     {304'919, 8},    {310'643, 8},    {315'840, 8},    {320'859, 8},    {325'893, 8},
+     {330'970, 8},    {335'984, 9},    {342'003, 9},    {347'091, 9},    {352'104, 9},
+     {357'186, 9},    {362'286, 9},    {367'292, 9},    {372'497, 10},   {378'534, 10},
+     {382'558, 10},   {387'523, 10},   {392'653, 10},   {397'565, 10},   {402'954, 10},
+     {407'971, 11},   {412'978, 11},   {418'059, 11},   {423'094, 11},   {428'534, 11},
+     {433'628, 11},   {448'029, 12},   {468'838, 12},   {478'811, 12},   {499'345, 13},
+     {518'569, 14},   {523'284, 14},   {528'382, 14},   {533'871, 14},   {538'529, 14},
+     {543'485, 14},   {548'549, 15},   {553'626, 15},   {560'522, 15},   {566'047, 15},
+     {573'226, 15},   {578'336, 15},   {595'450, 16},   {604'547, 16},   {612'362, 16},
+     {622'606, 16},   {625'790, 17},   {628'162, 17},   {633'356, 17},   {641'585, 17},
+     {647'362, 17},   {652'779, 17},   {658'477, 18},   {663'575, 18},   {668'561, 18},
+     {673'628, 18},   {678'700, 18},   {685'490, 18},   {691'033, 18},   {696'762, 19},
+     {701'766, 19},   {707'601, 19},   {712'621, 19},   {717'762, 19},   {722'831, 19},
+     {728'350, 19},   {742'774, 20},   {763'814, 20},   {769'216, 21},   {793'750, 21},
+     {809'053, 21},   {816'792, 22},   {821'803, 22},   {826'792, 22},   {831'869, 22},
+     {840'447, 23},   {845'401, 23},   {850'444, 23},   {855'531, 23},   {875'777, 24},
+     {880'484, 24},   {885'543, 24},   {890'506, 24},   {896'731, 24},   {901'900, 24},
+     {908'224, 24},   {913'317, 25},   {918'373, 25},   {923'265, 25},   {939'724, 25},
+     {944'655, 25},   {950'166, 26},   {955'131, 26},   {960'094, 26},   {965'227, 26},
+     {974'248, 26},   {979'197, 26},   {984'309, 27},   {989'374, 27},   {994'354, 27},
+     {1'007'949, 27}, {1'017'407, 27}, {1'037'106, 28}, {1'059'011, 28}, {1'079'591, 29},
+     {1'084'692, 29}, {1'089'636, 29}, {1'099'043, 30}, {1'104'065, 30}, {1'112'490, 30},
+     {1'117'594, 30}, {1'124'583, 30}, {1'129'573, 30}, {1'134'612, 31}, {1'139'713, 31},
+     {1'144'690, 31}, {1'149'843, 31}, {1'157'453, 31}, {1'163'776, 32}, {1'168'815, 32},
+     {1'176'265, 32}, {1'181'296, 32}, {1'186'422, 32}, {1'191'328, 32}, {1'200'683, 32},
+     {1'210'014, 33}, {1'222'745, 33}, {1'233'427, 33}, {1'245'117, 34}, {1'250'600, 34},
+     {1'255'622, 34}, {1'260'630, 34}, {1'265'715, 34}, {1'270'793, 34}, {1'275'873, 35},
+     {1'280'954, 35}, {1'285'933, 35}, {1'291'151, 35}, {1'296'241, 35}, {1'301'263, 35},
+     {1'306'227, 35}, {1'311'321, 36}, {1'316'464, 36}, {1'321'440, 36}, {1'326'536, 36},
+     {1'331'638, 36}, {1'336'685, 36}, {1'341'794, 36}, {1'346'766, 37}, {1'351'799, 37},
+     {1'356'892, 37}, {1'361'923, 37}, {1'367'148, 37}, {1'372'174, 37}, {1'377'273, 37},
+     {1'382'306, 38}, {1'387'406, 38}, {1'392'372, 38}, {1'397'431, 38}, {1'402'453, 38},
+     {1'407'406, 38}, {1'412'547, 38}, {1'417'555, 38}, {1'422'504, 39}, {1'427'641, 39},
+     {1'432'653, 39}, {1'437'603, 39}, {1'442'744, 39}, {1'447'675, 39}, {1'452'809, 39},
+     {1'457'829, 40}, {1'462'779, 40}, {1'467'922, 40}, {1'472'930, 40}, {1'477'881, 40},
+     {1'482'917, 40}, {1'487'974, 40}, {1'493'000, 41}, {1'498'103, 41}, {1'503'131, 41},
+     {1'508'233, 41}, {1'513'321, 41}, {1'518'344, 41}, {1'523'441, 41}, {1'528'538, 42},
+     {1'533'571, 42}, {1'538'544, 42}, {1'543'639, 42}, {1'548'602, 42}, {1'553'699, 42},
+     {1'558'779, 42}, {1'563'822, 42}, {1'568'790, 43}, {1'573'795, 43}, {1'578'806, 43},
+     {1'583'862, 43}, {1'588'875, 43}, {1'593'944, 43}, {1'598'925, 43}, {1'603'971, 44},
+     {1'609'047, 44}, {1'614'061, 44}, {1'619'135, 44}, {1'624'145, 44}, {1'629'173, 44},
+     {1'634'208, 44}, {1'639'200, 45}, {1'644'233, 45}, {1'649'310, 45}, {1'654'313, 45},
+     {1'659'330, 45}, {1'664'422, 45}, {1'670'153, 45}, {1'675'199, 46}, {1'680'210, 46},
+     {1'685'220, 46}, {1'690'167, 46}, {1'695'237, 46}, {1'700'284, 46}, {1'705'321, 46},
+     {1'710'437, 47}, {1'715'479, 47}, {1'720'495, 47}, {1'725'516, 47}, {1'730'592, 47},
+     {1'735'600, 47}, {1'740'569, 47}, {1'745'543, 47}, {1'750'683, 48}, {1'755'738, 48},
+     {1'760'698, 48}, {1'765'722, 48}, {1'770'743, 48}, {1'775'834, 48}, {1'780'760, 48},
+     {1'785'848, 49}, {1'790'945, 49}, {1'795'961, 49}, {1'800'980, 49}, {1'806'057, 49},
+     {1'811'058, 49}, {1'816'926, 49}, {1'821'602, 50}, {1'826'555, 50}, {1'831'568, 50},
+     {1'836'583, 50}, {1'841'668, 50}, {1'846'665, 50}, {1'851'679, 50}, {1'856'735, 51},
+     {1'861'756, 51}, {1'866'827, 51}, {1'871'832, 51}, {1'876'856, 51}, {1'881'913, 51},
+     {1'886'947, 51}, {1'891'894, 52}, {1'896'902, 52}, {1'901'973, 52}, {1'906'989, 52},
+     {1'913'133, 52}, {1'917'760, 52}, {1'922'766, 52}, {1'927'840, 52}, {1'932'860, 53},
+     {1'937'915, 53}, {1'942'926, 53}, {1'947'935, 53}, {1'953'008, 53}, {1'958'020, 53},
+     {1'963'027, 53}, {1'968'101, 54}, {1'973'088, 54}, {1'978'207, 54}, {1'983'148, 54},
+     {1'988'155, 54}, {1'993'290, 54}, {1'998'226, 54}, {2'003'235, 55}, {2'008'366, 55},
+     {2'013'305, 55}, {2'018'437, 55}, {2'023'383, 55}, {2'028'398, 55}, {2'033'528, 55},
+     {2'038'505, 56}, {2'043'596, 56}, {2'048'556, 56}, {2'053'504, 56}, {2'058'645, 56},
+     {2'063'598, 56}, {2'068'618, 56}, {2'073'727, 56}, {2'078'737, 57}, {2'083'808, 57},
+     {2'088'817, 57}, {2'093'816, 57}, {2'098'868, 57}, {2'103'877, 57}, {2'108'890, 57},
+     {2'113'967, 58}, {2'118'967, 58}, {2'124'027, 58}, {2'129'017, 58}, {2'134'017, 58},
+     {2'139'086, 58}, {2'144'090, 59}, {2'149'157, 59}, {2'154'168, 59}, {2'159'165, 59},
+     {2'164'244, 59}, {2'169'248, 59}, {2'174'325, 59}, {2'179'337, 59}, {2'184'289, 60},
+     {2'189'336, 60}, {2'194'466, 60}, {2'199'418, 60}, {2'204'423, 60}, {2'209'554, 60},
+     {2'215'267, 60}, {2'220'157, 61}, {2'225'164, 61}, {2'230'111, 61}, {2'235'179, 61},
+     {2'240'193, 61}, {2'245'269, 61}, {2'250'211, 61}, {2'255'342, 61}, {2'260'287, 62},
+     {2'265'426, 62}, {2'270'489, 62}, {2'275'582, 62}, {2'280'532, 62}, {2'285'534, 62},
+     {2'290'598, 62}, {2'295'621, 63}, {2'300'857, 63}, {2'305'699, 63}, {2'310'813, 63},
+     {2'315'823, 63}, {2'320'774, 63}, {2'325'911, 64}, {2'330'840, 64}, {2'335'961, 64},
+     {2'340'948, 64}, {2'345'959, 64}, {2'350'911, 64}, {2'356'047, 64}, {2'361'022, 64},
+     {2'366'182, 65}, {2'371'195, 65}, {2'376'150, 65}, {2'381'155, 65}, {2'386'232, 65},
+     {2'391'345, 65}, {2'396'264, 65}, {2'401'409, 66}, {2'406'368, 66}, {2'411'388, 66},
+     {2'416'504, 66}, {2'421'521, 66}, {2'426'535, 66}, {2'431'612, 66}, {2'436'573, 66},
+     {2'441'613, 67}, {2'446'715, 67}, {2'451'665, 67}, {2'456'684, 67}, {2'461'823, 67},
+     {2'467'122, 67}, {2'472'266, 68}, {2'477'217, 68}, {2'482'229, 68}, {2'487'307, 68},
+     {2'492'298, 68}, {2'497'387, 68}, {2'502'402, 68}, {2'507'350, 68}, {2'512'369, 69},
+     {2'517'387, 69}, {2'522'531, 69}, {2'527'542, 69}, {2'532'557, 69}, {2'537'510, 69},
+     {2'542'661, 69}, {2'547'612, 70}, {2'552'733, 70}, {2'557'731, 70}, {2'562'747, 70},
+     {2'567'697, 70}, {2'572'836, 70}, {2'577'781, 70}, {2'582'935, 70}, {2'587'993, 71},
+     {2'593'013, 71}, {2'597'967, 71}, {2'603'102, 71}, {2'608'050, 71}, {2'613'165, 71},
+     {2'618'176, 72}, {2'623'126, 72}, {2'628'134, 72}, {2'633'266, 72}, {2'638'210, 72},
+     {2'643'327, 72}, {2'648'352, 72}, {2'653'423, 73}, {2'658'432, 73}, {2'663'436, 73},
+     {2'668'494, 73}, {2'673'482, 73}, {2'678'553, 73}, {2'683'564, 73}, {2'688'513, 73},
+     {2'693'648, 74}, {2'698'763, 74}, {2'703'743, 74}, {2'708'695, 74}, {2'713'842, 74},
+     {2'718'802, 74}, {2'723'810, 74}, {2'730'493, 75}, {2'735'365, 75}, {2'740'318, 75},
+     {2'745'332, 75}, {2'750'415, 75}, {2'755'440, 75}, {2'761'038, 75}, {2'766'065, 76},
+     {2'771'072, 76}, {2'776'145, 76}, {2'781'161, 76}, {2'786'183, 76}, {2'791'294, 76},
+     {2'796'238, 76}, {2'801'371, 77}, {2'806'392, 77}, {2'811'337, 77}, {2'816'490, 77},
+     {2'822'669, 77}, {2'827'683, 77}, {2'832'694, 77}, {2'837'634, 78}, {2'842'776, 78},
+     {2'847'705, 78}, {2'852'767, 78}, {2'857'907, 78}, {2'862'915, 78}, {2'867'870, 78},
+     {2'872'888, 79}, {2'877'955, 79}, {2'882'986, 79}, {2'888'031, 79}, {2'893'119, 79},
+     {2'898'077, 79}, {2'903'213, 79}, {2'908'210, 79}, {2'913'153, 80}, {2'918'294, 80},
+     {2'923'241, 80}, {2'928'260, 80}, {2'933'332, 80}, {2'938'337, 80}, {2'943'352, 80},
+     {2'948'411, 81}, {2'953'526, 81}, {2'958'465, 81}, {2'963'462, 81}, {2'968'509, 81},
+     {2'973'595, 81}, {2'978'652, 81}, {2'983'604, 82}, {2'988'610, 82}, {2'993'683, 82},
+     {2'998'686, 82}, {3'003'814, 82}, {3'008'873, 82}, {3'013'859, 82}, {3'018'863, 83},
+     {3'023'935, 83}, {3'028'945, 83}, {3'034'022, 83}, {3'039'021, 83}, {3'044'158, 83},
+     {3'049'206, 83}, {3'054'153, 83}, {3'059'225, 84}, {3'064'227, 84}, {3'069'306, 84},
+     {3'074'290, 84}, {3'079'440, 84}, {3'084'457, 84}, {3'089'467, 84}, {3'094'537, 85},
+     {3'099'554, 85}, {3'104'605, 85}, {3'110'351, 85}, {3'115'383, 85}, {3'120'332, 85},
+     {3'125'458, 86}, {3'130'395, 86}, {3'135'530, 86}, {3'140'468, 86}, {3'145'605, 86},
+     {3'150'608, 86}, {3'155'671, 86}, {3'160'624, 86}, {3'165'758, 87}, {3'170'766, 87},
+     {3'175'814, 87}, {3'180'816, 87}, {3'185'867, 87}, {3'190'862, 87}, {3'195'859, 87},
+     {3'200'936, 88}, {3'205'943, 88}, {3'211'001, 88}, {3'216'008, 88}, {3'221'035, 88},
+     {3'226'098, 88}, {3'231'090, 88}, {3'236'144, 88}, {3'241'148, 89}, {3'246'090, 89},
+     {3'251'214, 89}, {3'256'206, 89}, {3'261'255, 89}, {3'266'266, 89}, {3'271'871, 90},
+     {3'276'888, 90}, {3'281'923, 90}, {3'286'865, 90}, {3'291'882, 90}, {3'296'945, 90},
+     {3'301'969, 90}, {3'306'982, 91}, {3'312'039, 91}, {3'317'042, 91}, {3'322'122, 91},
+     {3'327'619, 91}, {3'332'647, 91}, {3'337'596, 91}, {3'342'750, 91}, {3'347'756, 92},
+     {3'352'835, 92}, {3'357'852, 92}, {3'362'916, 92}, {3'367'977, 92}, {3'372'941, 92},
+     {3'377'971, 92}, {3'382'968, 93}, {3'388'071, 93}, {3'393'217, 93}, {3'398'185, 93},
+     {3'403'283, 93}, {3'408'307, 93}, {3'413'395, 93}, {3'418'356, 93}, {3'423'490, 94},
+     {3'428'441, 94}, {3'433'577, 94}, {3'438'539, 94}, {3'443'556, 94}, {3'448'635, 94},
+     {3'453'652, 95}, {3'458'668, 95}, {3'463'615, 95}, {3'468'758, 95}, {3'478'095, 95},
+     {3'483'190, 95}, {3'488'183, 95}, {3'493'251, 96}, {3'498'259, 96}, {3'503'258, 96},
+     {3'508'325, 96}, {3'513'339, 96}, {3'518'360, 96}, {3'523'429, 96}, {3'528'444, 97},
+     {3'533'452, 97}, {3'538'531, 97}, {3'543'550, 97}, {3'548'565, 97}, {3'553'573, 97},
+     {3'558'654, 97}, {3'563'676, 97}, {3'568'690, 98}, {3'573'647, 98}, {3'578'795, 98},
+     {3'583'748, 98}, {3'588'758, 98}, {3'593'826, 98}, {3'598'848, 99}, {3'604'002, 99},
+     {3'608'946, 99}, {3'613'959, 99}, {3'619'047, 99}, {3'624'068, 99}, {3'629'088, 99},
+     {3'634'163, 99}, {3'639'178, 99}});
+
+}  // namespace
+
+// The time left against that run's real end: the notice says none until the share has grown five
+// points from its first change; from then on every estimate is within 4 minutes of the real end
+// (the rule before was off by up to 52 minutes in the first minutes), and at 10%, 25%, 50% and 75%
+// within a minute.
+void PartitionManagerCoreTests::windowsContinued_fullFormatEstimateHoldsToTheRealEnd() {
+    const QDateTime start(QDate(2026, 11, 17), QTime(15, 26, 59), QTimeZone::UTC);
+    WindowsContinuedPhase phase{
+        .step_summary = QStringLiteral("Format Partition - Disk 2 Partition 1"),
+        .marker = {.begin = true, .work = WindowsContinuedWork::FullFormat, .size_bytes = 0},
+        .started_at = start};
+    constexpr qint64 kAnyEstimateMs = 240'000;
+    constexpr qint64 kAtQuartersMs = 60'000;
+    QList<int> quarters{10, 25, 50, 75};
+    std::optional<int> first_estimate_at;
+    for (const ShareReading& reading : kFullFormatReadings) {
+        noteWindowsContinuedProgress(phase, reading.percent, start.addMSecs(reading.at_ms));
+        const auto left = windowsContinuedSecondsLeft(phase);
+        if (!left) {
+            continue;
+        }
+        first_estimate_at = first_estimate_at.value_or(reading.percent);
+        const qint64 off_ms = reading.at_ms + *left * 1000 - kFullFormatEndMs;
+        QVERIFY2(qAbs(off_ms) <= kAnyEstimateMs,
+                 qPrintable(QStringLiteral("%1 ms in, %2%: off by %3 s")
+                                .arg(reading.at_ms)
+                                .arg(reading.percent)
+                                .arg(off_ms / 1000)));
+        if (!quarters.isEmpty() && reading.percent >= quarters.constFirst()) {
+            QVERIFY2(qAbs(off_ms) <= kAtQuartersMs,
+                     qPrintable(QStringLiteral("at %1%: off by %2 s")
+                                    .arg(quarters.constFirst())
+                                    .arg(off_ms / 1000)));
+            quarters.removeFirst();
+        }
+    }
+    QVERIFY2(quarters.isEmpty(), "every quarter was read");
+    // The first change was to 1%; five points on is 6%.
+    QCOMPARE(first_estimate_at, std::optional<int>(6));
+}
+
+// A share that stops growing is late, not nearly done: the time since its last change takes off
+// at most one point's time, so the estimate holds there instead of running down to nothing.
+void PartitionManagerCoreTests::windowsContinued_stalledShareIsLateNotDone() {
+    const QDateTime start(QDate(2026, 11, 17), QTime(9, 0));
+    WindowsContinuedPhase phase{
+        .step_summary = QStringLiteral("Format E:"),
+        .marker = {.begin = true, .work = WindowsContinuedWork::FullFormat, .size_bytes = 0},
+        .started_at = start};
+    noteWindowsContinuedProgress(phase, 24, start);
+    noteWindowsContinuedProgress(phase, 25, start.addSecs(30));
+    // 25% to 30% in 300 s, 60 s a point: 70 points more is 4200 s at 30%'s change.
+    noteWindowsContinuedProgress(phase, 30, start.addSecs(330));
+    QCOMPARE(windowsContinuedSecondsLeft(phase), std::optional<qint64>(4200));
+    noteWindowsContinuedProgress(phase, 30, start.addSecs(350));
+    QCOMPARE(windowsContinuedSecondsLeft(phase), std::optional<qint64>(4180));
+    noteWindowsContinuedProgress(phase, 30, start.addSecs(930));
+    QCOMPARE(windowsContinuedSecondsLeft(phase), std::optional<qint64>(4140));
+}
+
+// The watch runs the statement as a script does, in Windows PowerShell, with a stand-in for
+// Get-StorageJob (no test may start a real format): a running "Format Volume" job whose share
+// grows each time it is read, beside a running job of another kind and a finished format. Each
+// reading writes the format's share as a Progress marker, between the Begin and End markers.
+void PartitionManagerCoreTests::windowsContinued_watchReportsTheStorageJobsProgress() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString counter = QDir::toNativeSeparators(dir.filePath(QStringLiteral("readings.txt")));
+    const QString stand_in = QDir::toNativeSeparators(dir.filePath(QStringLiteral("jobs.ps1")));
+    QFile file(stand_in);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QStringLiteral(
+                   "$counter = %1\r\n"
+                   "$n = 0; if (Test-Path -LiteralPath $counter) { $n = [int](Get-Content "
+                   "-LiteralPath $counter) }; $n++; Set-Content -LiteralPath $counter -Value $n\r\n"
+                   "[pscustomobject]@{ Name = 'Optimize Volume'; JobState = 'Running'; "
+                   "PercentComplete = 99 }\r\n"
+                   "[pscustomobject]@{ Name = 'Format Volume'; JobState = 'Completed'; "
+                   "PercentComplete = 100 }\r\n"
+                   "[pscustomobject]@{ Name = 'Format Volume'; JobState = 'Running'; "
+                   "PercentComplete = (10 * $n) }\r\n")
+                   .arg(PartitionScriptBuilder::quotePowerShell(counter))
+                   .toUtf8());
+    file.close();
+    const QString statement = windowsContinuedStatementWatchingJobs(
+        WindowsContinuedWork::FullFormat,
+        QStringLiteral("4096"),
+        QStringLiteral("Start-Sleep -Seconds %1").arg(kStorageJobPollSeconds * 2 + 2),
+        stand_in);
+    const ProcessResult proc = sak::runPowerShell(statement, 120'000);
+    const QStringList lines = proc.std_out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    QStringList markers;
+    for (const QString& line : lines) {
+        if (isWindowsContinuedMarkerLine(line)) {
+            markers << line.trimmed();
+        }
+    }
+    const QString seen = markers.join(QStringLiteral(" / "));
+    QVERIFY2(markers.size() >= 4, qPrintable(seen + proc.std_err));
+    QCOMPARE(markers.first(), QStringLiteral("SAK-WINDOWS-CONTINUES|BEGIN|full-format|4096"));
+    QCOMPARE(markers.last(), QStringLiteral("SAK-WINDOWS-CONTINUES|END|full-format"));
+    int last_percent = 0;
+    for (qsizetype index = 1; index + 1 < markers.size(); ++index) {
+        const auto marker = parseWindowsContinuedMarker(markers.at(index));
+        QVERIFY2(marker && marker->percent && marker->work == WindowsContinuedWork::FullFormat,
+                 qPrintable(seen));
+        QVERIFY2(*marker->percent > last_percent && *marker->percent % 10 == 0, qPrintable(seen));
+        last_percent = *marker->percent;
+    }
+}
+
+// A Progress marker streamed by the helper updates the open phase it names, and only that one.
+void PartitionManagerCoreTests::partitionExecutor_progressMarkerUpdatesThePhase() {
+    PartitionExecutor executor;
+    QSignalSpy started(&executor, &PartitionExecutor::windowsPhaseStarted);
+    QSignalSpy progressed(&executor, &PartitionExecutor::windowsPhaseProgressed);
+    QSignalSpy logged(&executor, &PartitionExecutor::logMessage);
+    const auto resetObserver =
+        qScopeGuard([]() { PartitionExecutor::setBrokerRegisteredObserverForTesting({}); });
+    PartitionExecutor::setBrokerRegisteredObserverForTesting(
+        [](const std::shared_ptr<ElevationBroker>& broker) {
+            Q_EMIT broker->progressUpdated(
+                50, QStringLiteral("STDOUT|SAK-WINDOWS-CONTINUES|PROGRESS|full-format|5\r\n"));
+            Q_EMIT broker->progressUpdated(
+                50,
+                QStringLiteral("STDOUT|SAK-WINDOWS-CONTINUES|BEGIN|full-format|1073741824\r\n"));
+            Q_EMIT broker->progressUpdated(
+                50, QStringLiteral("STDOUT|SAK-WINDOWS-CONTINUES|PROGRESS|retrim|50\r\n"));
+            Q_EMIT broker->progressUpdated(
+                50, QStringLiteral("STDOUT|SAK-WINDOWS-CONTINUES|PROGRESS|full-format|20\r\n"));
+            Q_EMIT broker->progressUpdated(
+                50, QStringLiteral("STDOUT|SAK-WINDOWS-CONTINUES|END|full-format\r\n"));
+            Q_EMIT broker->progressUpdated(
+                50, QStringLiteral("STDOUT|SAK-WINDOWS-CONTINUES|PROGRESS|full-format|30\r\n"));
+            throw std::runtime_error("stop before the helper");
+        });
+    PartitionOperation operation;
+    operation.id = QStringLiteral("progress-route");
+    operation.summary = QStringLiteral("Wipe Disk - Disk 4");
+    PartitionScript script;
+    script.script = QStringLiteral("Write-Output 'not reached'");
+    try {
+        std::ignore = executor.executeElevatedScript(operation, script);
+    } catch (const std::runtime_error&) {}
+
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(progressed.count(), 1);
+    const auto phase = progressed.first().first().value<WindowsContinuedPhase>();
+    QCOMPARE(phase.step_summary, operation.summary);
+    QCOMPARE(phase.percent, std::optional<int>(20));
+    QVERIFY(phase.progress_at.isValid());
+    for (const QList<QVariant>& line : logged) {
+        QVERIFY2(!line.first().toString().contains(QStringLiteral("PROGRESS")),
+                 "a Progress marker is not a log line");
+    }
 }
 
 // The VM run killed each of these mid-way and Windows went on with it, so each marks its phase.

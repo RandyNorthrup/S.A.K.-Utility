@@ -6,12 +6,16 @@
 
 #include "sak/uninstall_worker.h"
 
+#include "sak/hive_lease.h"
+#include "sak/install_footprint.h"
 #include "sak/layout_constants.h"
 #include "sak/leftover_scanner.h"
 #include "sak/logger.h"
 #include "sak/process_runner.h"
 #include "sak/registry_snapshot_engine.h"
 #include "sak/restore_point_manager.h"
+#include "sak/system_records.h"
+#include "sak/user_accounts.h"
 #include "sak/windows_path_policy.h"
 
 #include <QDir>
@@ -210,6 +214,7 @@ UninstallWorker::UninstallWorker(const ProgramInfo& program,
 auto UninstallWorker::executeStandardMode(UninstallReport& report)
     -> std::expected<void, sak::error_code> {
     locateWindowsInstallerFiles();
+    captureInstallFootprint(report);
     reportProgress(kProgressSnapshot, sak::kPercentMax, "Capturing registry snapshot...");
     captureSnapshotOrWarn(report);
 
@@ -287,6 +292,14 @@ auto UninstallWorker::runRestorePointPhase(UninstallReport& report)
 
 void UninstallWorker::captureSnapshotOrWarn(UninstallReport& report) {
     if (captureRegistrySnapshot()) {
+        // A key the before-snapshot could not read cannot be told apart afterwards from one the
+        // uninstaller left: say which, plainly.
+        if (!m_registry_snapshot_before_gap.isEmpty()) {
+            report.errorLog.append(
+                QStringLiteral("Registry snapshot before the uninstall could not read %1; "
+                               "a leftover there may be undetected.")
+                    .arg(m_registry_snapshot_before_gap));
+        }
         Q_EMIT registrySnapshotCaptured();
         return;
     }
@@ -318,8 +331,9 @@ auto UninstallWorker::runLeftoverPhase(UninstallReport& report)
     // evidence is incomplete instead of letting the terminal completion imply a full scan.
     if (!reliability.allOk()) {
         report.errorLog.append(
-            QStringLiteral("Leftover scan incomplete: one or more system-object or registry "
-                           "phases failed to enumerate; some leftovers may be undetected."));
+            QStringLiteral("Leftover scan incomplete: %1 could not be read completely; some "
+                           "leftovers may be undetected.")
+                .arg(reliability.failedPhases().join(QStringLiteral(", "))));
     }
 
     Q_EMIT leftoverScanFinished(leftovers);
@@ -335,6 +349,12 @@ auto UninstallWorker::execute() -> std::expected<void, sak::error_code> {
     report.programPublisher = m_program.publisher;
     report.startTime = QDateTime::currentDateTime();
     report.scanLevel = m_scanLevel;
+
+    const std::unique_ptr<HiveLoader> loader = makeLiveHiveLoader();
+    auto account_hive = beginAccountRun(*loader, report);
+    if (!account_hive) {
+        return std::unexpected(account_hive.error());
+    }
 
     // Phase 1: Create restore point (if requested) -- fails closed if it cannot be created.
     if (auto rp = runRestorePointPhase(report); !rp) {
@@ -356,6 +376,7 @@ auto UninstallWorker::execute() -> std::expected<void, sak::error_code> {
     }
     case Mode::ForcedUninstall: {
         locateWindowsInstallerFiles();
+        captureInstallFootprint(report);
         report.uninstallResult = UninstallReport::UninstallResult::Skipped;
         reportProgress(kProgressSnapshot, sak::kPercentMax, "Capturing registry snapshot...");
         captureSnapshotOrWarn(report);
@@ -375,11 +396,76 @@ auto UninstallWorker::execute() -> std::expected<void, sak::error_code> {
     return runLeftoverPhase(report);
 }
 
+auto UninstallWorker::beginAccountRun(HiveLoader& loader, UninstallReport& report)
+    -> std::expected<std::unique_ptr<HiveLease>, sak::error_code> {
+    // Every run starts by unloading any hive lease a crashed run left (hive_lease.h).
+    for (const QString& left : sweepLeftoverLeases(loader).unloaded) {
+        report.errorLog.append(
+            QStringLiteral("Unloaded %1, a registry hive an earlier run left loaded.").arg(left));
+    }
+    // Another account's program (owner ruling 2026-11-17): its uninstaller would run as this
+    // account and remove nothing of theirs, so it is never run; Forced mode lists the program's
+    // leftovers for that account, deletable only once the technician confirms the account.
+    const QString account = accountSidOfRegistryPath(m_program.registryKeyPath);
+    if (!account.isEmpty() && m_mode == Mode::Standard) {
+        sak::logWarning(
+            "[UninstallWorker] {} is installed for account {}: its uninstaller would "
+            "run as this account; refused (Forced mode lists its leftovers)",
+            m_program.displayName.toStdString(),
+            account.toStdString());
+        return std::unexpected(sak::error_code::permission_denied);
+    }
+    return leaseAccountHive(loader, account, report);
+}
+
+std::unique_ptr<HiveLease> UninstallWorker::leaseAccountHive(HiveLoader& loader,
+                                                             const QString& account_sid,
+                                                             UninstallReport& report) {
+    if (account_sid.isEmpty()) {
+        return {};
+    }
+    report.errorLog.append(
+        QStringLiteral("Uninstaller not run: %1 is installed for account %2, and its uninstaller "
+                       "would run as this one. Its leftovers are listed for that account.")
+            .arg(m_program.displayName, accountDisplayName(account_sid)));
+    const LiveSystemRecords records;
+    for (const UnloadedAccount& unloaded : unloadedUserHives(records)) {
+        if (unloaded.sid.compare(account_sid, Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        auto lease = HiveLease::acquire(loader, unloaded.hive_file, unloaded.sid);
+        if (!lease) {
+            report.errorLog.append(QStringLiteral("The registry of account %1 could not be loaded "
+                                                  "(%2); what is in it is not read.")
+                                       .arg(accountDisplayName(account_sid), lease.error()));
+            return {};
+        }
+        return std::move(*lease);
+    }
+    return {};  // Windows has it loaded: someone is signed in to it
+}
+
 void UninstallWorker::locateWindowsInstallerFiles() {
     // An MSI product often records no InstallLocation. Ask Windows Installer where it put the
     // files now, while it still knows the product, so the leftover scan after the uninstall can
     // name what the product left behind.
     m_program = LeftoverScanner::withWindowsInstallerLocation(m_program);
+}
+
+void UninstallWorker::captureInstallFootprint(UninstallReport& report) {
+    reportProgress(kProgressSnapshot, sak::kPercentMax, "Reading what the installer recorded...");
+    m_scanStopFlag.store(stopRequested());
+    const LiveSystemRecords records;
+    m_footprint = sak::captureInstallFootprint(m_program, records, m_scanStopFlag);
+    InstallFootprintStore::instance().remember(m_footprint);
+    report.footprint_sources = m_footprint.sources;
+    report.footprint_refused = m_footprint.refused;
+    report.footprint_recorded_items = static_cast<int>(m_footprint.roots.folders.size() +
+                                                       m_footprint.roots.loose_files.size() +
+                                                       m_footprint.registry.size());
+    for (const QString& refused : m_footprint.refused) {
+        report.errorLog.append(QStringLiteral("Install record not used: ") + refused);
+    }
 }
 
 RestorePointManager::Outcome UninstallWorker::createRestorePoint() {
@@ -390,7 +476,10 @@ RestorePointManager::Outcome UninstallWorker::createRestorePoint() {
 }
 
 bool UninstallWorker::captureRegistrySnapshot() {
-    m_registrySnapshotBefore = RegistrySnapshotEngine::captureSnapshot();
+    bool complete = true;
+    RegistrySnapshotGaps gaps;
+    m_registrySnapshotBefore = RegistrySnapshotEngine::captureSnapshot(&complete, &gaps);
+    m_registry_snapshot_before_gap = complete ? QString() : gaps.summary();
     return !m_registrySnapshotBefore.isEmpty();
 }
 
@@ -493,6 +582,7 @@ bool UninstallWorker::runNativeUninstaller(int& exitCode) {
 
 QVector<LeftoverItem> UninstallWorker::scanLeftovers(LeftoverScanReliability& reliabilityOut) {
     LeftoverScanner scanner(m_program, m_scanLevel, m_registrySnapshotBefore);
+    scanner.setInstallFootprint(m_footprint);
 
     m_scanStopFlag.store(stopRequested());
 

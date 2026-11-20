@@ -115,19 +115,23 @@ bool cancellationRequested(const CancellationToken& token) {
 }
 
 QString requiredPhaseRecordTypeError(const QJsonObject& object) {
-    const QStringList string_keys{QStringLiteral("phase_id"),
-                                  QStringLiteral("phase_type"),
-                                  QStringLiteral("agent_id"),
-                                  QStringLiteral("skip_reason"),
-                                  QStringLiteral("error_message")};
+    const QStringList string_keys{
+        QStringLiteral("phase_id"),
+        QStringLiteral("phase_type"),
+        QStringLiteral("agent_id"),
+        QStringLiteral("skip_reason"),
+        QStringLiteral("error_message"),
+    };
     for (const auto& key : string_keys) {
         if (!object.value(key).isString()) {
             return QStringLiteral("phase record '%1' must be a string").arg(key);
         }
     }
-    const QStringList bool_keys{QStringLiteral("ran"),
-                                QStringLiteral("skipped"),
-                                QStringLiteral("success")};
+    const QStringList bool_keys{
+        QStringLiteral("ran"),
+        QStringLiteral("skipped"),
+        QStringLiteral("success"),
+    };
     for (const auto& key : bool_keys) {
         if (!object.value(key).isBool()) {
             return QStringLiteral("phase record '%1' must be a boolean").arg(key);
@@ -753,7 +757,7 @@ QVector<AiOrchestrator::PhaseGroup> AiOrchestrator::planGroups(
     PhaseGroup current_group;
     current_group.parallel = true;
 
-    const auto flush = [&]() {
+    const auto flush = [&] {
         if (!current_group.phase_indices.isEmpty()) {
             groups.append(current_group);
             current_group = PhaseGroup{};
@@ -873,8 +877,8 @@ std::expected<AiSubagentTask, QString> AiOrchestrator::buildDelegateTask(
     task.user_message = context.user_message;
     task.tool_policy = policyForAgent(workflow, phase.agent);
     task.expected_output_schema = phase.expected_output;
+    task.vendor_id = m_options.default_vendor_id;
     task.model = m_options.default_model;
-    task.api_key = m_options.api_key;
     task.instructions_refs = workflow.instructions;
     const auto untrusted_context = untrustedWorkflowContextMessage(context);
     if (!untrusted_context) {
@@ -1085,8 +1089,10 @@ AiPhaseExecution AiOrchestrator::executeWithRecovery(const WorkflowTemplate& wor
     if (decision.action == AiRecoveryAction::Reassign) {
         return executeReassignmentRecovery(workflow,
                                            phase,
-                                           {.execution = std::move(execution),
-                                            .decision = decision},
+                                           {
+                                               .execution = std::move(execution),
+                                               .decision = decision,
+                                           },
                                            state,
                                            root_token);
     }
@@ -1206,8 +1212,8 @@ void AiOrchestrator::executeParallelGroup(const WorkflowTemplate& workflow,
         const int phase_index = work->group->phase_indices.at(slot);
         const WorkflowPhase phase = workflow.phases.at(phase_index);
         futures.emplace_back(
-            std::async(std::launch::async, [this, &workflow, phase, state, &root_token]() {
-                return executePhaseSafely(phase, [this, &workflow, &phase, state, &root_token]() {
+            std::async(std::launch::async, [this, &workflow, phase, state, &root_token] {
+                return executePhaseSafely(phase, [this, &workflow, &phase, state, &root_token] {
                     return executeDelegatePhase(
                         workflow, phase, state->result.run_id, state->context, root_token);
                 });
@@ -1219,7 +1225,7 @@ void AiOrchestrator::executeParallelGroup(const WorkflowTemplate& workflow,
         const WorkflowPhase phase = workflow.phases.at(phase_index);
         AiPhaseExecution initial = futures[i].get();
         work->executions[slot] =
-            executePhaseSafely(phase, [this, &workflow, &phase, &initial, state, &root_token]() {
+            executePhaseSafely(phase, [this, &workflow, &phase, &initial, state, &root_token] {
                 return executeWithRecovery(workflow, phase, std::move(initial), *state, root_token);
             });
     }
@@ -1243,7 +1249,7 @@ void AiOrchestrator::executeSerialGroup(const WorkflowTemplate& workflow,
             continue;
         }
         work->executions[slot] =
-            executePhaseSafely(phase, [this, &workflow, &phase, &state, &root_token]() {
+            executePhaseSafely(phase, [this, &workflow, &phase, &state, &root_token] {
                 return executeWithRecovery(workflow,
                                            phase,
                                            executeWorkflowPhase(workflow, phase, state, root_token),
@@ -1399,7 +1405,7 @@ void AiOrchestrator::runAlwaysRunRecoveryPhases(const WorkflowTemplate& workflow
         AiPhaseExecution recovery =
             callback_error.isEmpty()
                 ? executePhaseSafely(phase,
-                                     [this, &workflow, &phase, state, &root_token]() {
+                                     [this, &workflow, &phase, state, &root_token] {
                                          return executeWorkflowPhase(
                                              workflow, phase, *state, root_token);
                                      })

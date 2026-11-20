@@ -91,20 +91,21 @@ QString DecompressorFactory::detectByExtension(const QString& filePath) {
     }
 
     // Handle compound extensions like .tar.gz
-    QString completeSuffix = fileInfo.completeSuffix().toLower();
+    QString complete_suffix = fileInfo.completeSuffix().toLower();
     static constexpr ExtEntry kCompound[] = {
         {.ext = ".gz", .format = "gzip"},
         {.ext = ".bz2", .format = "bzip2"},
         {.ext = ".xz", .format = "xz"},
     };
-    const auto* compound_it = std::ranges::find_if(kCompound, [&completeSuffix](const auto& entry) {
-        return completeSuffix.endsWith(QLatin1String(entry.ext));
-    });
+    const auto* compound_it =
+        std::ranges::find_if(kCompound, [&complete_suffix](const auto& entry) {
+            return complete_suffix.endsWith(QLatin1String(entry.ext));
+        });
     if (compound_it != std::end(kCompound)) {
         return QLatin1String(compound_it->format);
     }
 
-    return QString();
+    return {};
 }
 
 QString DecompressorFactory::detectByMagicNumber(const QString& filePath) {
@@ -112,9 +113,9 @@ QString DecompressorFactory::detectByMagicNumber(const QString& filePath) {
     // negative count and this reports the empty "unknown format" result. The buffer is
     // zero-initialised so a signature is only ever matched against bytes actually read.
     unsigned char magic[kMagicHeaderProbeBytes] = {};
-    const int bytesRead = readMagicNumber(filePath, magic, sizeof(magic));
-    if (bytesRead <= 0) {
-        return QString();
+    const int bytes_read = readMagicNumber(filePath, magic, sizeof(magic));
+    if (bytes_read <= 0) {
+        return {};
     }
 
     struct MagicEntry {
@@ -134,7 +135,7 @@ QString DecompressorFactory::detectByMagicNumber(const QString& filePath) {
     for (const auto& entry : kMagicTable) {
         // Not enough bytes were read to confirm this signature; never let the
         // zero-filled tail complete a match on a short file.
-        if (entry.length > bytesRead) {
+        if (entry.length > bytes_read) {
             continue;
         }
         bool match = true;
@@ -149,7 +150,7 @@ QString DecompressorFactory::detectByMagicNumber(const QString& filePath) {
         }
     }
 
-    return QString();
+    return {};
 }
 
 int DecompressorFactory::readMagicNumber(const QString& filePath, unsigned char* buffer, int size) {
@@ -158,16 +159,16 @@ int DecompressorFactory::readMagicNumber(const QString& filePath, unsigned char*
         return -1;
     }
 
-    const qint64 bytesRead = file.read(reinterpret_cast<char*>(buffer), size);
+    const qint64 bytes_read = file.read(reinterpret_cast<char*>(buffer), size);
     file.close();
 
     // A read fault reports -1; a short read reports the count actually delivered so the
     // caller matches signatures only against real bytes (size <= kMagicHeaderProbeBytes,
     // so the value always fits in int).
-    if (bytesRead < 0) {
+    if (bytes_read < 0) {
         return -1;
     }
-    return static_cast<int>(bytesRead);
+    return static_cast<int>(bytes_read);
 }
 
 }  // namespace sak

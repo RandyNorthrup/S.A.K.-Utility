@@ -12,7 +12,12 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QSignalBlocker>
+#include <QtConcurrent>
+#include <QTimer>
 #include <QVBoxLayout>
+
+#include <cstdint>
 
 namespace sak {
 
@@ -44,6 +49,43 @@ QString restoreWelcomeInfoHtml() {
                 "<b>Wi-Fi & Network Adapters</b>: Restore Wi-Fi profiles and "
                 "adapter settings (optional)"));
 }
+/// How long typing in the backup location has to pause before the path is checked: a path to
+/// a server that is not there can take seconds to answer, and each keystroke used to ask.
+constexpr int kBackupPathSettleMs = 300;
+}  // namespace
+
+/// What checking a typed backup location found, read on a worker thread.
+struct BackupLocationProbe {
+    enum class Kind : std::uint8_t {
+        Folder,        ///< A folder: its manifest.json was read
+        ManifestFile,  ///< manifest.json itself: read, and the location becomes its folder
+        Invalid,       ///< Neither
+    };
+    QString path;
+    Kind kind{Kind::Invalid};
+    QString folder;
+    BackupManifest manifest;
+};
+
+namespace {
+BackupLocationProbe probeBackupLocation(const QString& path) {
+    BackupLocationProbe probe;
+    probe.path = path;
+    const QFileInfo file_info(path);
+    QString manifest_path;
+    if (file_info.isDir()) {
+        probe.kind = BackupLocationProbe::Kind::Folder;
+        manifest_path = path + "/manifest.json";
+    } else if (file_info.fileName() == "manifest.json") {
+        probe.kind = BackupLocationProbe::Kind::ManifestFile;
+        probe.folder = file_info.absolutePath();
+        manifest_path = path;
+    } else {
+        return probe;
+    }
+    probe.manifest = BackupManifest::loadFromFile(manifest_path);
+    return probe;
+}
 }  // namespace
 
 // ============================================================================
@@ -51,13 +93,33 @@ QString restoreWelcomeInfoHtml() {
 // ============================================================================
 
 UserProfileRestoreWelcomePage::UserProfileRestoreWelcomePage(QWidget* parent)
-    : QWizardPage(parent) {
+    : QWizardPage(parent)
+    , m_path_settle(new QTimer(this))
+    , m_probe_watcher(new QFutureWatcher<BackupLocationProbe>(this)) {
     setTitle(tr("Restore User Profiles"));
     setSubTitle(tr("Select a backup to restore user profile data"));
 
     setupUi();
 
     registerField("backupPath*", m_backupPathEdit);
+
+    m_path_settle->setSingleShot(true);
+    m_path_settle->setInterval(kBackupPathSettleMs);
+    connect(m_path_settle, &QTimer::timeout, this, &UserProfileRestoreWelcomePage::checkBackupPath);
+    connect(m_probe_watcher,
+            &QFutureWatcherBase::finished,
+            this,
+            &UserProfileRestoreWelcomePage::onBackupPathChecked);
+}
+
+UserProfileRestoreWelcomePage::~UserProfileRestoreWelcomePage() {
+    // A check in flight holds only its copy of the path; it is not waited for.
+    m_probe_watcher->disconnect(this);
+}
+
+bool UserProfileRestoreWelcomePage::isComplete() const {
+    // Next waits for the location being checked, so the later pages never see a half-read backup.
+    return !m_checking_path && QWizardPage::isComplete();
 }
 
 void UserProfileRestoreWelcomePage::setupUi() {
@@ -126,60 +188,67 @@ void UserProfileRestoreWelcomePage::onBrowseBackup() {
     }
 }
 
-void UserProfileRestoreWelcomePage::onBackupPathChanged() {
-    Q_ASSERT(m_backupPathEdit);
-    Q_ASSERT(m_manifestInfoLabel);
-    const QString path = m_backupPathEdit->text();
-
+void UserProfileRestoreWelcomePage::clearStoredBackup() {
     // Drop any backup/manifest previously stored in the wizard. A path that is empty,
     // invalid, or fails to load must not leave a stale valid manifest from an earlier
     // selection behind for the later pages to restore.
-    auto clear_stored_backup = [this]() {
-        if (auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard())) {
-            wiz->setBackupPath(QString());
-            wiz->setManifest(BackupManifest{});
-        }
-    };
+    if (auto* wiz = qobject_cast<UserProfileRestoreWizard*>(wizard())) {
+        wiz->setBackupPath(QString());
+        wiz->setManifest(BackupManifest{});
+    }
+}
 
-    if (path.isEmpty()) {
-        clear_stored_backup();
+void UserProfileRestoreWelcomePage::onBackupPathChanged() {
+    Q_ASSERT(m_backupPathEdit);
+    Q_ASSERT(m_manifestInfoLabel);
+    clearStoredBackup();
+    if (m_backupPathEdit->text().isEmpty()) {
+        m_path_settle->stop();
+        m_checking_path = false;
         m_manifestInfoLabel->hide();
         Q_EMIT completeChanged();
         return;
     }
+    // The location is checked once typing pauses, on a worker thread: on a path to a server
+    // that is not there, each check can take seconds.
+    m_checking_path = true;
+    m_manifestInfoLabel->setText(tr("Checking the backup location..."));
+    m_manifestInfoLabel->show();
+    m_path_settle->start();
+    Q_EMIT completeChanged();
+}
 
-    // Try to load manifest
-    const QFileInfo file_info(path);
-    QString manifest_path;
+void UserProfileRestoreWelcomePage::checkBackupPath() {
+    const QString path = m_backupPathEdit->text();
+    m_probe_watcher->setFuture(QtConcurrent::run(&probeBackupLocation, path));
+}
 
-    if (file_info.isDir()) {
-        manifest_path = path + "/manifest.json";
-    } else if (file_info.fileName() == "manifest.json") {
-        manifest_path = path;
-        m_backupPathEdit->setText(file_info.absolutePath());
-    } else {
-        clear_stored_backup();
+void UserProfileRestoreWelcomePage::onBackupPathChecked() {
+    const BackupLocationProbe probe = m_probe_watcher->result();
+    if (probe.path != m_backupPathEdit->text() || m_path_settle->isActive()) {
+        return;  // The location changed while it was checked; its own check follows.
+    }
+    m_checking_path = false;
+    if (probe.kind == BackupLocationProbe::Kind::Invalid) {
         m_manifestInfoLabel->setText(
             tr("[X] Invalid backup path. Please select a backup directory "
                "or manifest.json file."));
-        m_manifestInfoLabel->show();
         Q_EMIT completeChanged();
         return;
     }
-
-    // Load manifest
-    const BackupManifest manifest = BackupManifest::loadFromFile(manifest_path);
-    if (manifest.version.isEmpty()) {
-        clear_stored_backup();
+    if (probe.kind == BackupLocationProbe::Kind::ManifestFile) {
+        // The location is the backup's folder; this check already read its manifest.
+        const QSignalBlocker blocker(m_backupPathEdit);
+        m_backupPathEdit->setText(probe.folder);
+    }
+    if (probe.manifest.version.isEmpty()) {
         m_manifestInfoLabel->setText(
             tr("[X] Failed to load backup manifest. The backup may be "
                "corrupted."));
-        m_manifestInfoLabel->show();
         Q_EMIT completeChanged();
         return;
     }
-
-    showLoadedManifest(manifest);
+    showLoadedManifest(probe.manifest);
 }
 
 void UserProfileRestoreWelcomePage::showLoadedManifest(const BackupManifest& manifest) {
@@ -224,6 +293,10 @@ UserProfileRestoreWizard::UserProfileRestoreWizard(QWidget* parent)
     , m_createBackup(false) {
     setWindowTitle(tr("Restore User Profiles"));
     useAppWizardStyle(this);
+    // Plain "Back" and "Next", with no arrows (owner ruling 2026-11-20); Qt's own read "< Back" and
+    // "Next >".
+    setButtonText(QWizard::BackButton, tr("Back"));
+    setButtonText(QWizard::NextButton, tr("Next"));
     setOption(QWizard::HaveHelpButton, false);
     setOption(QWizard::NoCancelButton, false);
 

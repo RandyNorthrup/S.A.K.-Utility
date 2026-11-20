@@ -35,8 +35,8 @@ constexpr int kFirstPrintableAscii = 0x20;  // bytes below space are C0 controls
 // hijack: a malicious powershell.exe/netsh.exe dropped in the script's working directory
 // or earlier on %PATH% would otherwise run with the administrator rights of the script.
 constexpr const char* kPowershellExe =
-    "\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\"";
-constexpr const char* kNetshExe = "\"%SystemRoot%\\System32\\netsh.exe\"";
+    R"("%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe")";
+constexpr const char* kNetshExe = R"("%SystemRoot%\System32\netsh.exe")";
 
 // True if the SSID fits the 802.11 32-octet limit. Uses UTF-8 byte length, not
 // QString character count: a multi-byte SSID can be <=32 chars yet >32 bytes.
@@ -355,11 +355,13 @@ WifiConnectResult addWifiProfileWindows(const QString& ssid,
     };
     const ProcessResult add =
         runProcess(netsh_exe,
-                   {QStringLiteral("wlan"),
-                    QStringLiteral("add"),
-                    QStringLiteral("profile"),
-                    QStringLiteral("filename=") + QDir::toNativeSeparators(staged->second),
-                    QStringLiteral("user=all")},
+                   {
+                       QStringLiteral("wlan"),
+                       QStringLiteral("add"),
+                       QStringLiteral("profile"),
+                       QStringLiteral("filename=") + QDir::toNativeSeparators(staged->second),
+                       QStringLiteral("user=all"),
+                   },
                    kNetshTimeoutMs);
     if (!add.succeeded()) {
         result.error =

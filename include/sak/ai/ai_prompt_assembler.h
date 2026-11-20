@@ -25,6 +25,9 @@ struct AiPromptAssemblyInput {
     QString context_notes;
     QString session_memory;
     QStringList pending_steering_messages;
+    /// The chat offers the workflow engine's flow_step tool beside run_workflow (the chat session;
+    /// the old panel does not), so the prompt says how to continue a run that waits.
+    bool offers_flow_step{false};
 };
 
 /// Trusted policy text and untrusted reference text are separate values so a caller cannot

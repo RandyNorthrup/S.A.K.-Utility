@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "files": [
+    {
+      "path": "app.js",
+      "bytes": 1487,
+      "sha256": "521dcde892147bbe3d6db7d70050fd396b64d03192f96c3b2478b6dfafd223d1"
+    },
+    {
+      "path": "index.html",
+      "bytes": 700,
+      "sha256": "98a842a5fb89db260ee2b41fd46b277a9a4eb34cc26db214b07f200e37ccfa27"
+    },
+    {
+      "path": "inline-script.html",
+      "bytes": 560,
+      "sha256": "30d276229f57890c8e8fda4da93c46f79df9579963988e8afd96b363d19450f6"
+    },
+    {
+      "path": "no-markers.html",
+      "bytes": 144,
+      "sha256": "9632f4366e1e7810897cf5ff95ee40d48ff12886b969e5a48b23b4e9786d9d53"
+    },
+    {
+      "path": "styles/site.css",
+      "bytes": 116,
+      "sha256": "57cbcbf31e2b703e4334512eae9922054796d4008d0684819ac3a44a36bdf570"
+    }
+  ],
+  "scripts": [
+    "app.js"
+  ],
+  "csp": "default-src 'none'; script-src 'sha256-Uh3N6JIUe749bbfXAFD9OWtk0DGS+Ww7JHi236/SI9E='; style-src qrc:; img-src qrc: data:; font-src qrc:; connect-src 'none'; frame-src 'none'; worker-src 'none'; media-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types sak-highlight"
+}

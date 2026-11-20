@@ -4,8 +4,11 @@
 #include "sak/ai/ai_run_state.h"
 #include "sak/ai/ai_run_state_store.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QBuffer>
 #include <QFile>
+#include <QFileInfo>
 #include <QIODevice>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -50,6 +53,7 @@ class AiRunStateStoreTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void saveAndClearNeverGoThroughAJunctionedSessionFolder();
     void emptySessionDirectoryReportsError();
     void saveAndLoadRoundTrips();
     void clearRemovesSnapshot();
@@ -186,7 +190,12 @@ void AiRunStateStoreTests::saveReportsDirectoryCreationFailure() {
 
     QString error;
     QVERIFY(!store.saveSnapshot({}, &error));
-    QCOMPARE(error, QStringLiteral("Could not create run-state directory: %1").arg(session_dir));
+    // The folder is created through sak::no_follow now (F-L4-1), which also says why it could not
+    // be: here the file standing where a folder must go.
+    QVERIFY2(error.startsWith(
+                 QStringLiteral("Could not create run-state directory: %1 (").arg(session_dir)) &&
+                 error.contains(QStringLiteral("is not a folder")),
+             qPrintable(error));
 }
 
 void AiRunStateStoreTests::loadRejectsOversizedFile() {
@@ -286,6 +295,57 @@ void AiRunStateStoreTests::loadReportsJsonParseError() {
     QCOMPARE(error,
              QStringLiteral("Run-state snapshot JSON parse failed: %1")
                  .arg(expected_parse_error.errorString()));
+}
+
+
+namespace {
+
+/// A session folder that is a junction to a canary folder holding one file.
+struct JunctionedSession {
+    QTemporaryDir temp;
+    QString session;
+    QString canary;
+};
+
+bool makeJunctionedSession(JunctionedSession& fixture) {
+    if (!fixture.temp.isValid()) {
+        return false;
+    }
+    fixture.canary = fixture.temp.filePath(QStringLiteral("canary"));
+    fixture.session = fixture.temp.filePath(QStringLiteral("session"));
+    return sak::test::createCanary(fixture.canary,
+                                   QStringLiteral("keep.txt"),
+                                   QByteArrayLiteral("survive")) &&
+           sak::test::createJunction(fixture.session, fixture.canary);
+}
+
+bool canaryUntouched(const JunctionedSession& fixture) {
+    return sak::test::canaryIntact(fixture.canary,
+                                   QStringLiteral("keep.txt"),
+                                   QByteArrayLiteral("survive")) &&
+           QDir(fixture.canary)
+                   .entryList(QDir::Files | QDir::Hidden | QDir::Dirs | QDir::NoDotAndDotDot) ==
+               QStringList{QStringLiteral("keep.txt")};
+}
+
+}  // namespace
+
+// F-L4-1 (owner ruling 2026-11-11). The session folder lives in the data folder, which on a flash
+// drive other accounts may write to. When it is a junction, the store's write is refused and
+// nothing lands where the junction points.
+void AiRunStateStoreTests::saveAndClearNeverGoThroughAJunctionedSessionFolder() {
+    JunctionedSession fixture;
+    QVERIFY(makeJunctionedSession(fixture));
+    sak::ai::AiRunStateStore store(fixture.session);
+    QString error;
+    QVERIFY(!store.saveSnapshot(sak::ai::AiRunState{}, &error));
+    QVERIFY(!error.isEmpty());
+    // A snapshot-named file in the canary must survive a clear made through the junction.
+    QVERIFY(sak::test::createCanary(
+        fixture.canary, QFileInfo(store.runStatePath()).fileName(), QByteArrayLiteral("{}")));
+    QVERIFY(!store.clearSnapshot(&error));
+    QVERIFY(QFileInfo::exists(
+        QDir(fixture.canary).filePath(QFileInfo(store.runStatePath()).fileName())));
 }
 
 QTEST_GUILESS_MAIN(AiRunStateStoreTests)

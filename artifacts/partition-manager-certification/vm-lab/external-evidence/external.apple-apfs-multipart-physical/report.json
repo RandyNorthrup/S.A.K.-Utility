@@ -30,7 +30,7 @@
     "disk":  {
                  "number":  3,
                  "friendly_name":  "JMicron Tech",
-                 "serial_number":  "DD56419883A5B",
+                 "serial_sha256":  "6556f6f2cea007c1f40685768b66c1f17d8f8d83d6f716483677b239a76a99d1",
                  "bus_type":  "USB",
                  "partition_style":  "GPT",
                  "size_bytes":  "256060514304",

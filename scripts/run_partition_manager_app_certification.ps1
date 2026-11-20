@@ -57,7 +57,10 @@ $ProgressPreference = 'SilentlyContinue'
 
 Assert-RbDisposableMachine -ApprovalPath $ApprovalPath
 $Script:InVirtualBox = Test-RbInVirtualBox -Facts (Get-RbMachineFacts)
-$Script:VhdKind = if ($Script:InVirtualBox) { 'VHDX in a VM' } else { 'VHDX on a physical PC' }
+# The rig's own VM, VirtualBox or (v0.9.4) Hyper-V: where boot rows may run and where devices are passed through.
+$Script:InRigVm = Test-RbInRigVm -Facts (Get-RbMachineFacts)
+$Script:VmDiskKind = if ($Script:InVirtualBox) { 'VirtualBox VDI' } else { 'Hyper-V VHDX' }
+$Script:VhdKind = if ($Script:InRigVm) { 'VHDX in a VM' } else { 'VHDX on a physical PC' }
 $identity = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'This arranges fixtures and reads raw disks, so it runs as administrator.'
@@ -117,7 +120,7 @@ function Get-CertRig {
 function Get-CertDeviceKind {
     # How a real device reaches this Windows, from where it is running and what Windows says now.
     param([Parameter(Mandatory = $true)] [string]$BusType)
-    if ($Script:InVirtualBox) { return "$BusType device passed through to a VM" }
+    if ($Script:InRigVm) { return "$BusType device passed through to a VM" }
     if ($BusType -ceq 'USB') { return 'USB on a physical PC' }
     return "$BusType inside a physical PC"
 }
@@ -125,7 +128,7 @@ function Get-CertDeviceKind {
 function Assert-CertBootRowInVm {
     # A boot row changes the Windows it boots from, and proves itself by starting that disk in a VM
     # of its own. On a physical PC nothing here could prove that, or put the machine back.
-    if (-not $Script:InVirtualBox) { throw 'Boot rows run on the VM rig. No chain here proves a boot on a physical PC' }
+    if (-not $Script:InRigVm) { throw 'Boot rows run on the VM rig. No chain here proves a boot on a physical PC' }
 }
 
 function Get-CertPin {

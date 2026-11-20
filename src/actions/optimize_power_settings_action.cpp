@@ -34,9 +34,9 @@ constexpr auto kPowerPlanListPattern =
 // re-activate on every run. Anchored on the GUID for the same reason as the list pattern -- the
 // English label is the only part that translates.
 constexpr auto kPowerPlanNamePattern =
-    "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\s*\\(([^\\)]+)\\)";
+    R"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\(([^\)]+)\))";
 constexpr auto kActivePowerPlanPattern =
-    "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\s*\\(([^\\)]+)\\)";
+    R"(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*\(([^\)]+)\))";
 constexpr int kPowerPlanGuidCaptureGroup = 1;
 constexpr int kPowerPlanNameCaptureGroup = 2;
 constexpr int kPowerPlanActiveMarkerCaptureGroup = 3;
@@ -393,13 +393,15 @@ void OptimizePowerSettingsAction::finalizeDiscoveryFailure(const QDateTime& star
     report +=
         reportRow(QStringLiteral("Error:        Could not enumerate power plans; not mutating"));
     report += reportRule();
-    finalizePowerOptimizationResult({.start_time = start_time,
-                                     .report = report,
-                                     .previous_plan_name = previous_plan_name,
-                                     .high_perf_guid = QString(),
-                                     .effective_timeouts = PowerTimeouts(),
-                                     .outcome = Outcome::DiscoveryFailed,
-                                     .failure_reason = reason});
+    finalizePowerOptimizationResult({
+        .start_time = start_time,
+        .report = report,
+        .previous_plan_name = previous_plan_name,
+        .high_perf_guid = QString(),
+        .effective_timeouts = PowerTimeouts(),
+        .outcome = Outcome::DiscoveryFailed,
+        .failure_reason = reason,
+    });
 }
 
 std::optional<OptimizePowerSettingsAction::PowerPlan>
@@ -681,13 +683,15 @@ void OptimizePowerSettingsAction::execute() {
     const PowerTimeouts effective_timeouts = applied ? readEffectiveTimeouts(high_perf_plan->guid)
                                                      : PowerTimeouts{};
 
-    finalizePowerOptimizationResult({.start_time = start_time,
-                                     .report = report,
-                                     .previous_plan_name = current_name,
-                                     .high_perf_guid = high_perf_plan->guid,
-                                     .effective_timeouts = effective_timeouts,
-                                     .outcome = outcome,
-                                     .failure_reason = failure_reason});
+    finalizePowerOptimizationResult({
+        .start_time = start_time,
+        .report = report,
+        .previous_plan_name = current_name,
+        .high_perf_guid = high_perf_plan->guid,
+        .effective_timeouts = effective_timeouts,
+        .outcome = outcome,
+        .failure_reason = failure_reason,
+    });
 }
 
 }  // namespace sak

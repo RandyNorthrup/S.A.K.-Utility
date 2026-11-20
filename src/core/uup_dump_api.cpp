@@ -131,7 +131,15 @@ void UupDumpApi::getFiles(const QString& updateId, const QString& lang, const QS
     QMap<QString, QString> params;
     params["id"] = updateId;
     params["lang"] = lang;
-    params["edition"] = edition;
+    // Several editions (joined with ';') go as UUP dump's edition array: edition[0], edition[1].
+    const QStringList editions = edition.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    if (editions.size() > 1) {
+        for (qsizetype i = 0; i < editions.size(); ++i) {
+            params.insert(QStringLiteral("edition[%1]").arg(i), editions.at(i));
+        }
+    } else {
+        params["edition"] = edition;
+    }
     const bool same_request = m_filesRequest.update_id == updateId && m_filesRequest.lang == lang &&
                               m_filesRequest.edition == edition;
     m_filesRequest = {.update_id = updateId,
@@ -532,6 +540,7 @@ void UupDumpApi::onFilesReply() {
     }
 
     const QString updateName = response["updateName"].toString();
+    m_fetched_build = response.value(QLatin1String("build")).toString();
 
     QList<FileInfo> files;
     if (!collectValidFiles(response["files"].toObject(), files)) {

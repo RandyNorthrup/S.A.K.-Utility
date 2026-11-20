@@ -6,7 +6,10 @@
 
 #include "sak/advanced_uninstall_types.h"
 #include "sak/cleanup_worker.h"
+#include "sak/leftover_cleanup_item_guard.h"
 #include "sak/process_runner.h"
+
+#include "../support/shell_shortcut_fixture.h"
 
 #include <QDir>
 #include <QFile>
@@ -18,7 +21,10 @@
 
 #include <windows.h>
 
+#include <winioctl.h>
+
 using namespace sak;
+using sak::test::saveShellShortcut;
 
 class TestCleanupWorker : public QObject {
     Q_OBJECT
@@ -34,6 +40,8 @@ private Q_SLOTS:
     // Recycle-fallback surfacing (B10-23)
     void permanentMode_deletesAndEmitsNoRecycleFallback();
     void permanentMode_deletesNestedFolderTree();
+    void permanentMode_shortcutsAreFilesNotLinks();
+    void deletionScreen_refusesEveryReparseLeafButNotAShortcut();
     void permanentMode_lockedFileFailsClosedWithReason();
     void verifiedDelete_rejectsTargetKindSwap();
     void verifiedDelete_unlinksJunctionOnly();
@@ -54,6 +62,8 @@ private Q_SLOTS:
     // Defense-in-depth: worker re-screens each item against the cleanup denylist (Codex-3)
     void deniedTargets_refusedWithoutDeletion();
     void itemCleanupRefusal_screensEachType();
+    void anotherAccountsLeftoverWaitsForItsAccount();
+    void anotherAccountsKeyIsJudgedAsItsOwnHkcuKey();
 
     // One identity-bound removal seam; every historical weaker fallback stays absent.
     void verifiedDelete_hasNoLegacyDispositionFallback();
@@ -63,6 +73,14 @@ private Q_SLOTS:
     void verifiedDelete_hasNoRebootPathFallback();
     void verifiedDelete_requiresSameHandleIdentityAndType();
     void verifiedDelete_failureIsSurfacedToCallers();
+
+    // Shared items: what another installed program still uses is kept, by name or by record.
+    void sharedItems_installerFileKeptByWorker();
+    void sharedItems_incompleteEvidenceKeepsEveryFile();
+    void sharedItems_uninstallKeyInBatchIsTheProgramItself();
+    // Record before every change: what cannot be journaled first is left in place.
+    void journal_unopenableJournalLeavesEveryItem();
+    void journal_recordsEachChangeBeforeIt();
 
 private:
     // One row of the exhaustive recycle-decision property test. Nested inside the test class
@@ -135,11 +153,52 @@ ProcessResult createJunction(const QString& junction, const QString& target) {
                       10'000);
 }
 
+// Evidence that nothing else installed uses anything: complete, and empty.
+SharedItemEvidence nothingShared(const SharedEvidenceExclusions& /*exclusions*/,
+                                 const std::atomic<bool>& /*stop*/) {
+    SharedItemEvidence evidence;
+    evidence.installer_records_complete = true;
+    evidence.shared_dlls_complete = true;
+    evidence.programs_complete = true;
+    return evidence;
+}
+
+// A journal folder for this suite's runs (a worker refuses every change it cannot record first).
+const QString& journalParent() {
+    static QTemporaryDir dir;
+    static const QString path = QFileInfo(dir.path()).canonicalFilePath();
+    return path;
+}
+
+// Fixed evidence and a journal in the suite's own folder: a run here depends on nothing installed.
+void prepareWorker(CleanupWorker& worker) {
+    worker.setSharedEvidenceProvider(nothingShared);
+    worker.setJournalFolder(journalParent());
+}
+
+// Run @p worker to its end and return the reasons it gave for each item it left in place.
+QStringList runAndCollectErrors(CleanupWorker& worker) {
+    QStringList reasons;
+    QObject::connect(
+        &worker,
+        &CleanupWorker::itemCleanupError,
+        &worker,
+        [&reasons](const QString&, const QString& reason) { reasons.append(reason); },
+        Qt::DirectConnection);
+    QSignalSpy completeSpy(&worker, &CleanupWorker::cleanupComplete);
+    worker.start();
+    [&completeSpy] {
+        QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 10'000);
+    }();
+    return reasons;
+}
+
 }  // namespace
 
 void TestCleanupWorker::construction_emptyItems() {
     QVector<LeftoverItem> empty_items;
     CleanupWorker worker(empty_items, false);
+    prepareWorker(worker);
     // The dynamic_cast to a compile-time base was a tautology; pin the observable construction
     // state: useRecycleBin=false means recoverable-only is OFF.
     QCOMPARE(worker.requireRecoverable(), false);
@@ -153,6 +212,7 @@ void TestCleanupWorker::construction_nonCopyable() {
 void TestCleanupWorker::construction_isWorkerBase() {
     QVector<LeftoverItem> empty_items;
     CleanupWorker worker(empty_items);
+    prepareWorker(worker);
     // Single-arg ctor defaults useRecycleBin=false -> recoverable-only OFF. The cast was a
     // tautology.
     QCOMPARE(worker.requireRecoverable(), false);
@@ -166,6 +226,7 @@ void TestCleanupWorker::construction_withRecycleBin() {
     items.append(item);
 
     CleanupWorker worker(items, true);
+    prepareWorker(worker);
     // useRecycleBin=true turns recoverable-only ON; the cast asserted nothing about that path.
     QVERIFY(worker.requireRecoverable());
 }
@@ -212,6 +273,7 @@ void TestCleanupWorker::permanentMode_deletesAndEmitsNoRecycleFallback() {
     items.append(item);
 
     CleanupWorker worker(items, /*useRecycleBin=*/false);
+    prepareWorker(worker);
     QSignalSpy completeSpy(&worker, &CleanupWorker::cleanupComplete);
     QSignalSpy fallbackSpy(&worker, &CleanupWorker::recycleFallbackItems);
 
@@ -256,6 +318,7 @@ void TestCleanupWorker::permanentMode_deletesNestedFolderTree() {
     items.append(item);
 
     CleanupWorker worker(items, /*useRecycleBin=*/false);
+    prepareWorker(worker);
     QSignalSpy completeSpy(&worker, &CleanupWorker::cleanupComplete);
     worker.start();
     QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, 5000);
@@ -264,6 +327,199 @@ void TestCleanupWorker::permanentMode_deletesNestedFolderTree() {
     const auto args = completeSpy.takeFirst();
     QCOMPARE(args.at(0).toInt(), 1);  // one folder item succeeded
     QCOMPARE(args.at(1).toInt(), 0);  // zero failed
+}
+
+void TestCleanupWorker::permanentMode_shortcutsAreFilesNotLinks() {
+    // A Start Menu folder of .lnk shortcuts (found live: VS Code's, whose program was already
+    // removed). Qt takes a shortcut's type and existence from its TARGET and calls it a symlink;
+    // a shortcut is an ordinary file. Judged as a link its delete was refused ("target type
+    // changed"), and one whose program is gone looked "already gone", so it stayed.
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString base = QDir::toNativeSeparators(QFileInfo(tmp.path()).canonicalFilePath());
+    QVERIFY(!base.isEmpty());
+    const QString kept = base + QStringLiteral("\\acme.exe");
+    const QString gone = base + QStringLiteral("\\acme-removed.exe");
+    for (const QString& f : {kept, gone}) {
+        QFile fh(f);
+        QVERIFY(fh.open(QIODevice::WriteOnly));
+        fh.write("MZ");
+    }
+    const QString folder = base + QStringLiteral("\\AcmeMenu");
+    QVERIFY(QDir().mkpath(folder));
+    const QString toKept = folder + QStringLiteral("\\Acme.lnk");
+    const QString toGone = folder + QStringLiteral("\\Acme Removed.lnk");
+    const QString alone = base + QStringLiteral("\\Acme Help.lnk");
+    QVERIFY(saveShellShortcut(toKept, kept));
+    QVERIFY(saveShellShortcut(toGone, gone));
+    QVERIFY(saveShellShortcut(alone, gone));
+    QVERIFY(QFile::remove(gone));  // the uninstaller removed the program the shortcuts open
+    QVERIFY(QFileInfo(toKept).isShortcut());
+
+    QVector<LeftoverItem> items;
+    LeftoverItem folderItem;
+    folderItem.type = LeftoverItem::Type::Folder;
+    folderItem.path = folder;
+    folderItem.selected = true;
+    items.append(folderItem);
+    LeftoverItem fileItem;
+    fileItem.type = LeftoverItem::Type::File;
+    fileItem.path = alone;
+    fileItem.selected = true;
+    items.append(fileItem);
+
+    CleanupWorker worker(items, /*useRecycleBin=*/false);
+    prepareWorker(worker);
+    const QStringList reasons = runAndCollectErrors(worker);
+    const QByteArray why = reasons.join(QStringLiteral(" | ")).toUtf8();
+    const auto present = [](const QString& path) {
+        return GetFileAttributesW(reinterpret_cast<LPCWSTR>(path.utf16())) !=
+               INVALID_FILE_ATTRIBUTES;
+    };
+    QVERIFY2(!present(folder), why.constData());
+    QVERIFY2(!present(alone), why.constData());
+    QVERIFY2(reasons.isEmpty(), why.constData());
+    QVERIFY(present(kept));  // a shortcut's program is never touched through it
+}
+
+// The first app execution alias (an IO_REPARSE_TAG_APPEXECLINK reparse point, neither a symbolic
+// link nor a junction) in the account's WindowsApps folder, or empty when it has none.
+QString findAppExecutionAlias() {
+    const QString folder = QDir::toNativeSeparators(qEnvironmentVariable("LOCALAPPDATA")) +
+                           QStringLiteral("\\Microsoft\\WindowsApps");
+    WIN32_FIND_DATAW data{};
+    const QString pattern = folder + QStringLiteral("\\*.exe");
+    HANDLE find = FindFirstFileW(reinterpret_cast<LPCWSTR>(pattern.utf16()), &data);
+    if (find == INVALID_HANDLE_VALUE) {
+        return {};
+    }
+    QString found;
+    do {
+        if ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+            data.dwReserved0 == IO_REPARSE_TAG_APPEXECLINK) {
+            found = folder + QLatin1Char('\\') + QString::fromWCharArray(data.cFileName);
+        }
+    } while (found.isEmpty() && FindNextFileW(find, &data) != 0);
+    FindClose(find);
+    return found;
+}
+
+// Set a reparse point on the existing file @p path: @p header is the buffer up to its data (a
+// REPARSE_DATA_BUFFER's tag, length and reserved word, or a REPARSE_GUID_DATA_BUFFER's with its
+// GUID), @p data what follows. Empty on success, otherwise the Win32 error.
+QString setReparsePoint(const QString& path, const QByteArray& header, const QByteArray& data) {
+    HANDLE file = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()),
+                              GENERIC_READ | GENERIC_WRITE,
+                              0,
+                              nullptr,
+                              OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                              nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return QStringLiteral("open: Win32 error %1").arg(GetLastError());
+    }
+    QByteArray buffer = header;
+    buffer.append(data);
+    DWORD returned = 0;
+    const BOOL set = DeviceIoControl(file,
+                                     FSCTL_SET_REPARSE_POINT,
+                                     buffer.data(),
+                                     static_cast<DWORD>(buffer.size()),
+                                     nullptr,
+                                     0,
+                                     &returned,
+                                     nullptr);
+    const DWORD error = set != 0 ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    return set != 0 ? QString()
+                    : QStringLiteral("FSCTL_SET_REPARSE_POINT: Win32 error %1").arg(error);
+}
+
+template <typename T>
+void appendRaw(QByteArray& out, const T& value) {
+    out.append(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
+// An app execution alias reparse point (IO_REPARSE_TAG_APPEXECLINK, a Microsoft tag: a version
+// and three strings) on @p path. Empty on success, otherwise why not.
+QString makeAppExecutionAlias(const QString& path) {
+    QByteArray data;
+    appendRaw(data, DWORD{3});
+    const wchar_t strings[] = L"a\0b\0c\0";
+    data.append(reinterpret_cast<const char*>(strings), sizeof(strings));
+    QByteArray header;
+    appendRaw(header, DWORD{IO_REPARSE_TAG_APPEXECLINK});
+    appendRaw(header, static_cast<WORD>(data.size()));
+    appendRaw(header, WORD{0});
+    return setReparsePoint(path, header, data);
+}
+
+// A third-party reparse point (a non-Microsoft tag with its GUID, REPARSE_GUID_DATA_BUFFER) on
+// @p path. Empty on success, otherwise why not.
+QString makeThirdPartyReparsePoint(const QString& path) {
+    constexpr DWORD kThirdPartyTag = 0x00'00'1A'10;  // no Microsoft bit, not a name surrogate
+    constexpr GUID kGuid = {
+        0x6b'1f'4a'5e, 0x2c3d, 0x4e8f, {0x9a, 0x10, 0x5d, 0x7c, 0x3b, 0x2e, 0x1f, 0x04}};
+    const QByteArray data("S.A.K. test reparse point");
+    QByteArray header;
+    appendRaw(header, kThirdPartyTag);
+    appendRaw(header, static_cast<WORD>(data.size()));
+    appendRaw(header, WORD{0});
+    appendRaw(header, kGuid);
+    return setReparsePoint(path, header, data);
+}
+
+void TestCleanupWorker::deletionScreen_refusesEveryReparseLeafButNotAShortcut() {
+    // Every reparse point is refused as a leaf, whatever its tag (coordinator, 2026-11-17): a
+    // junction and an app execution alias. A volume mount point would need administrator. A .lnk
+    // shortcut carries no reparse point and is screened as the ordinary file it is. Nothing here
+    // is deleted.
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString base = QDir::toNativeSeparators(QFileInfo(tmp.path()).canonicalFilePath());
+    const QString target = base + QStringLiteral("\\target");
+    QVERIFY(QDir().mkpath(target));
+    const QString junction = base + QStringLiteral("\\junction");
+    const ProcessResult linked = createJunction(junction, target);
+    QVERIFY2(linked.succeeded(), qPrintable(linked.std_err));
+    QVERIFY(!filePathDeletionRefusal(junction).isEmpty());
+
+    const QString program = base + QStringLiteral("\\acme.exe");
+    QVERIFY(writeTestFile(program, QByteArrayLiteral("MZ")));
+    const QString shortcut = base + QStringLiteral("\\Acme.lnk");
+    QVERIFY(saveShellShortcut(shortcut, program));
+    const QString shortcutRefusal = filePathDeletionRefusal(shortcut);
+    QVERIFY2(shortcutRefusal.isEmpty(), qPrintable(shortcutRefusal));
+
+    // A non-link reparse point the test makes itself, required: an app execution alias, or where
+    // NTFS wants privilege for a Microsoft tag, a third-party tag with its GUID. The log names the
+    // kind made and why the other was not; with neither, the test fails.
+    const QString made = base + QStringLiteral("\\reparse-made-here.exe");
+    QVERIFY(writeTestFile(made, QByteArrayLiteral("MZ")));
+    const QString aliasError = makeAppExecutionAlias(made);
+    QString madeKind = QStringLiteral("app execution alias");
+    QString guidError;
+    if (!aliasError.isEmpty()) {
+        guidError = makeThirdPartyReparsePoint(made);
+        madeKind = QStringLiteral("third-party tag with a GUID");
+    }
+    QVERIFY2(aliasError.isEmpty() || guidError.isEmpty(),
+             qPrintable(QStringLiteral("no reparse point could be made: alias (%1), GUID tag (%2)")
+                            .arg(aliasError, guidError)));
+    QVERIFY(ownEntryIsReparsePoint(made));
+    QVERIFY2(!filePathDeletionRefusal(made).isEmpty(), qPrintable(made));
+    qInfo("made and refused: %s%s",
+          qPrintable(madeKind),
+          qPrintable(aliasError.isEmpty()
+                         ? QString()
+                         : QStringLiteral(" (the alias tag: %1)").arg(aliasError)));
+
+    // An extra case where the account has them: Windows' own aliases are refused too.
+    const QString found = findAppExecutionAlias();
+    if (!found.isEmpty()) {
+        QVERIFY2(!filePathDeletionRefusal(found).isEmpty(), qPrintable(found));
+        qInfo("the account's alias %s refused too", qPrintable(QFileInfo(found).fileName()));
+    }
 }
 
 void TestCleanupWorker::permanentMode_lockedFileFailsClosedWithReason() {
@@ -291,6 +547,7 @@ void TestCleanupWorker::permanentMode_lockedFileFailsClosedWithReason() {
     item.path = path;
     item.selected = true;
     CleanupWorker worker({item}, /*useRecycleBin=*/false);
+    prepareWorker(worker);
     QSignalSpy errorSpy(&worker, &CleanupWorker::itemCleanupError);
     QSignalSpy itemSpy(&worker, &CleanupWorker::itemCleaned);
     QSignalSpy completeSpy(&worker, &CleanupWorker::cleanupComplete);
@@ -318,6 +575,7 @@ void TestCleanupWorker::verifiedDelete_rejectsTargetKindSwap() {
     QVERIFY(QDir().mkpath(path));
 
     CleanupWorker worker({});
+    prepareWorker(worker);
     QVERIFY(
         !worker.deletePathByVerifiedHandle(path, CleanupWorker::VerifiedDeleteKind::RegularFile));
     QVERIFY(QDir(path).exists());
@@ -360,6 +618,7 @@ void TestCleanupWorker::verifiedDelete_preservesHardLinkPeer() {
              "failed to create disposable hard-link fixture");
 
     CleanupWorker worker({});
+    prepareWorker(worker);
     QVERIFY(worker.deletePathByVerifiedHandle(selected,
                                               CleanupWorker::VerifiedDeleteKind::RegularFile));
     QVERIFY(!QFileInfo::exists(selected));
@@ -395,6 +654,7 @@ void TestCleanupWorker::requireRecoverable_neverPermanentlyDeletes() {
     items.append(item);
 
     CleanupWorker worker(items, /*useRecycleBin=*/false);
+    prepareWorker(worker);
     worker.setRequireRecoverable(true);
     QSignalSpy completeSpy(&worker, &CleanupWorker::cleanupComplete);
     worker.start();
@@ -550,6 +810,7 @@ void TestCleanupWorker::cancelledBeforeStart_emitsCancelledNotComplete() {
     items.append(item);
 
     CleanupWorker worker(items, /*useRecycleBin=*/false);
+    prepareWorker(worker);
     QSignalSpy completeSpy(&worker, &CleanupWorker::cleanupComplete);
     QSignalSpy cancelledSpy(&worker, &WorkerBase::cancelled);
 
@@ -656,6 +917,7 @@ void TestCleanupWorker::deniedTargets_refusedWithoutDeletion() {
     items.append(sys);
 
     CleanupWorker worker(items, /*useRecycleBin=*/false);
+    prepareWorker(worker);
     QSignalSpy completeSpy(&worker, &CleanupWorker::cleanupComplete);
     QSignalSpy itemSpy(&worker, &CleanupWorker::itemCleaned);
     worker.start();
@@ -834,6 +1096,180 @@ void TestCleanupWorker::verifiedDelete_failureIsSurfacedToCallers() {
     QVERIFY(action.contains(QStringLiteral("QStringLiteral(\"error_count\")")));
     QVERIFY(action.contains(QStringLiteral("QStringLiteral(\"errors\")")));
     QVERIFY(action.contains(QStringLiteral("&CleanupWorker::itemCleanupError")));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared items
+// ---------------------------------------------------------------------------------------------
+
+void TestCleanupWorker::sharedItems_installerFileKeptByWorker() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    const QString path = QDir::toNativeSeparators(QDir(base).filePath("shared.dll"));
+    QVERIFY(writeTestFile(path));
+
+    LeftoverItem item;
+    item.type = LeftoverItem::Type::File;
+    item.path = path;
+    item.selected = true;
+    CleanupWorker worker({item}, /*useRecycleBin=*/false);
+    worker.setJournalFolder(journalParent());
+    // Windows Installer lists the very file for a product that is still installed.
+    worker.setSharedEvidenceProvider(
+        [path](const SharedEvidenceExclusions& exclusions, const std::atomic<bool>& stop) {
+            SharedItemEvidence evidence = nothingShared(exclusions, stop);
+            evidence.files_of_other_products = {comparableRecordPath(path)};
+            return evidence;
+        });
+    const QStringList reasons = runAndCollectErrors(worker);
+
+    QVERIFY(QFile::exists(path));
+    QCOMPARE(reasons.size(), 1);
+    QVERIFY2(reasons.first().contains(QStringLiteral("Windows Installer")),
+             qPrintable(reasons.first()));
+}
+
+void TestCleanupWorker::sharedItems_incompleteEvidenceKeepsEveryFile() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    const QString path = QDir::toNativeSeparators(QDir(base).filePath("plain.txt"));
+    QVERIFY(writeTestFile(path));
+
+    LeftoverItem item;
+    item.type = LeftoverItem::Type::File;
+    item.path = path;
+    item.selected = true;
+    CleanupWorker worker({item}, /*useRecycleBin=*/false);
+    worker.setJournalFolder(journalParent());
+    // A component record could not be read: nothing can prove the file is no one else's.
+    worker.setSharedEvidenceProvider(
+        [](const SharedEvidenceExclusions& exclusions, const std::atomic<bool>& stop) {
+            SharedItemEvidence evidence = nothingShared(exclusions, stop);
+            evidence.installer_records_complete = false;
+            return evidence;
+        });
+    const QStringList reasons = runAndCollectErrors(worker);
+
+    QVERIFY(QFile::exists(path));
+    QCOMPARE(reasons.size(), 1);
+    QVERIFY2(reasons.first().contains(QStringLiteral("could be read")),
+             qPrintable(reasons.first()));
+}
+
+void TestCleanupWorker::sharedItems_uninstallKeyInBatchIsTheProgramItself() {
+    // A batch that deletes an Uninstall entry is removing that program: its own entry and product
+    // code are not "another program's", or its leftover folder could never be cleaned.
+    LeftoverItem entry;
+    entry.type = LeftoverItem::Type::RegistryKey;
+    entry.path = QStringLiteral(
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+        "{23170F69-40C1-2701-0920-000001000000}");
+    LeftoverItem folder;
+    folder.type = LeftoverItem::Type::Folder;
+    folder.path = QStringLiteral("C:\\Program Files\\7-Zip");
+    const SharedEvidenceExclusions exclusions = exclusionsFromItems({entry, folder});
+    QCOMPARE(exclusions.uninstall_key_paths, QStringList{entry.path});
+    QCOMPARE(exclusions.product_codes,
+             QStringList{QStringLiteral("{23170F69-40C1-2701-0920-000001000000}")});
+}
+
+void TestCleanupWorker::journal_unopenableJournalLeavesEveryItem() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    const QString path = QDir::toNativeSeparators(QDir(base).filePath("leftover.txt"));
+    QVERIFY(writeTestFile(path));
+    LeftoverItem item;
+    item.type = LeftoverItem::Type::File;
+    item.path = path;
+    item.selected = true;
+    CleanupWorker worker({item}, /*useRecycleBin=*/false);
+    worker.setSharedEvidenceProvider(nothingShared);
+    worker.setJournalFolder(QDir(base).filePath(QStringLiteral("no-such-folder")));
+    const QStringList reasons = runAndCollectErrors(worker);
+    QVERIFY(QFile::exists(path));
+    QCOMPARE(reasons.size(), 1);
+    QVERIFY2(reasons.first().contains(QStringLiteral("change journal could not be opened")),
+             qPrintable(reasons.first()));
+}
+
+void TestCleanupWorker::journal_recordsEachChangeBeforeIt() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    const QString path = QDir::toNativeSeparators(QDir(base).filePath("leftover.txt"));
+    QVERIFY(writeTestFile(path));
+    LeftoverItem item;
+    item.type = LeftoverItem::Type::File;
+    item.path = path;
+    item.selected = true;
+    CleanupWorker worker({item}, /*useRecycleBin=*/false);
+    prepareWorker(worker);
+    QString journal_file;
+    QObject::connect(
+        &worker,
+        &CleanupWorker::journalWritten,
+        &worker,
+        [&journal_file](const QString& file) { journal_file = file; },
+        Qt::DirectConnection);
+    const QStringList reasons = runAndCollectErrors(worker);
+    QVERIFY2(reasons.isEmpty(), qPrintable(reasons.join(QLatin1Char('\n'))));
+    QVERIFY(!QFile::exists(path));
+    QFile journal(journal_file);
+    QVERIFY(journal.open(QIODevice::ReadOnly));
+    const QByteArray text = journal.readAll();
+    QVERIFY(text.contains("\"state\": \"done\""));
+    QVERIFY(text.contains("leftover.txt"));
+}
+
+// Owner ruling 2026-11-17: another account's leftover is deleted only when the technician
+// confirmed that account. The worker tells whose it is from the path, not from the item.
+void TestCleanupWorker::anotherAccountsLeftoverWaitsForItsAccount() {
+    const QString sam = QStringLiteral("S-1-5-21-9-9-9-1005");
+    LeftoverItem item;
+    item.type = LeftoverItem::Type::RegistryKey;
+    item.path = QStringLiteral("HKU\\") + sam + QStringLiteral("\\Software\\AcmeL10Test");
+    item.selected = true;
+    item.deletable = true;
+    item.account_sid.clear();  // a caller that leaves it out does not get past the check
+    {
+        CleanupWorker worker({item}, false);
+        prepareWorker(worker);
+        const QStringList reasons = runAndCollectErrors(worker);
+        QCOMPARE(reasons.size(), 1);
+        QVERIFY2(reasons.first().contains(QStringLiteral("not confirmed")),
+                 qPrintable(reasons.first()));
+    }
+    {
+        CleanupWorker worker({item}, false);
+        prepareWorker(worker);
+        worker.setConfirmedAccounts({sam});
+        const QStringList reasons = runAndCollectErrors(worker);
+        for (const QString& reason : reasons) {
+            QVERIFY2(!reason.contains(QStringLiteral("not confirmed")), qPrintable(reason));
+        }
+    }
+}
+
+void TestCleanupWorker::anotherAccountsKeyIsJudgedAsItsOwnHkcuKey() {
+    const QString account = QStringLiteral("HKU\\S-1-5-21-9-9-9-1005");
+    LeftoverItem own;
+    own.type = LeftoverItem::Type::RegistryKey;
+    own.path = account + QStringLiteral("\\Software\\AcmeL10Test");
+    QVERIFY2(sak::cleanupItemRefusal(own).isEmpty(), qPrintable(sak::cleanupItemRefusal(own)));
+    LeftoverItem shared = own;
+    shared.path = account + QStringLiteral("\\Software");  // every program's, as HKCU\Software
+    QVERIFY(!sak::cleanupItemRefusal(shared).isEmpty());
+    for (const QString& path : {account,
+                                account + QStringLiteral("_Classes\\Acme"),
+                                QStringLiteral("HKU\\S-1-5-18\\Software\\Acme"),
+                                QStringLiteral("HKU\\.DEFAULT\\Software\\Acme")}) {
+        LeftoverItem other = own;
+        other.path = path;
+        QVERIFY2(!sak::cleanupItemRefusal(other).isEmpty(), qPrintable(path));
+    }
 }
 
 QTEST_MAIN(TestCleanupWorker)

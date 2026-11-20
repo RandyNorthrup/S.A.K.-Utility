@@ -83,7 +83,7 @@ QList<DerField> derParse(const QByteArray& buf) {
     QList<DerField> out;
     qsizetype i = 0;
     while (i + 2 <= buf.size()) {
-        const uint8_t tag = static_cast<uint8_t>(buf.at(i++));
+        const auto tag = static_cast<uint8_t>(buf.at(i++));
         qint64 len = static_cast<uint8_t>(buf.at(i++));
         if ((len & 0x80) != 0) {
             const int n = static_cast<int>(len & 0x7f);
@@ -160,9 +160,11 @@ QList<KeybagEntry> parseKeybagBlock(const QByteArray& block, bool align16) {
         if (p + 0x18 + klen > block.size()) {
             break;
         }
-        out.append({.uuid = block.mid(p, 16),
-                    .tag = getLe16(block, p + 0x10),
-                    .keydata = block.mid(p + 0x18, klen)});
+        out.append({
+            .uuid = block.mid(p, 16),
+            .tag = getLe16(block, p + 0x10),
+            .keydata = block.mid(p + 0x18, klen),
+        });
         p += align16 ? ((0x18 + klen + 15) & ~15) : (0x18 + klen);
     }
     return out;
@@ -219,9 +221,9 @@ namespace {
 /// authenticates the keyblob ([0xA3] TLV) under the key SHA256(magic || outerSalt).
 QByteArray wrapBlob(const KeyBlobParams& p, const QByteArray& inner) {
     const QByteArray keyblob = derTlv(0xA3, inner);
-    QByteArray hmacInput(kApfsKeyBlobHmacMagic, kApfsKeyBlobHmacMagicLen);
-    hmacInput.append(p.outerSalt);
-    const QByteArray hmac = sak::apfs_crypto::hmacSha256(sak::apfs_crypto::sha256(hmacInput),
+    QByteArray hmac_input(kApfsKeyBlobHmacMagic, kApfsKeyBlobHmacMagicLen);
+    hmac_input.append(p.outerSalt);
+    const QByteArray hmac = sak::apfs_crypto::hmacSha256(sak::apfs_crypto::sha256(hmac_input),
                                                          keyblob);
     QByteArray outer;
     outer.append(derTlv(0x80, QByteArray(1, '\0')));

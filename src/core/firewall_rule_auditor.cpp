@@ -39,10 +39,10 @@ constexpr int kMaxPortValue = 65'535;
 // fail SAFE (assume overlap/coverage) past the cap instead of expanding it, so a hostile
 // rule cannot amplify the O(n^2) rule-pair scan into a CPU/memory exhaustion.
 constexpr int kMaxPortTokens = 256;
-constexpr long kProtocolTcp = 6;
-constexpr long kProtocolUdp = 17;
-constexpr long kProtocolIcmpV6 = 58;
-constexpr long kProtocolAny = 256;  // Windows firewall "Any" protocol sentinel
+constexpr LONG kProtocolTcp = 6;
+constexpr LONG kProtocolUdp = 17;
+constexpr LONG kProtocolIcmpV6 = 58;
+constexpr LONG kProtocolAny = 256;  // Windows firewall "Any" protocol sentinel
 constexpr int kPortRangePartCount = 2;
 constexpr int kHResultHexWidth = 8;
 constexpr uint16_t kRdpPort = 3389;
@@ -98,11 +98,11 @@ struct ComPtr {
         return *this;
     }
 
-    void reset(T* newPtr = nullptr) {
+    void reset(T* new_ptr = nullptr) {
         if (ptr != nullptr) {
             ptr->Release();
         }
-        ptr = newPtr;
+        ptr = new_ptr;
     }
 
     [[nodiscard]] T* get() const { return ptr; }
@@ -125,12 +125,12 @@ struct VariantHolder {
     }
 };
 
-void populateRuleIdentity(INetFwRule* pRule, FirewallRule& rule) {
+void populateRuleIdentity(INetFwRule* p_rule, FirewallRule& rule) {
     // Name and description identify the rule in conflict/gap reports. A failed getter leaves
     // them blank, which would present the rule as unnamed fact, so flag the rule incomplete
     // like every other populate helper (B9-10) rather than silently trusting the blank.
     BSTR name = nullptr;
-    if (SUCCEEDED(pRule->get_Name(&name))) {
+    if (SUCCEEDED(p_rule->get_Name(&name))) {
         rule.name = bstrToQString(name);
         SysFreeString(name);
     } else {
@@ -138,7 +138,7 @@ void populateRuleIdentity(INetFwRule* pRule, FirewallRule& rule) {
     }
 
     BSTR desc = nullptr;
-    if (SUCCEEDED(pRule->get_Description(&desc))) {
+    if (SUCCEEDED(p_rule->get_Description(&desc))) {
         rule.description = bstrToQString(desc);
         SysFreeString(desc);
     } else {
@@ -146,7 +146,7 @@ void populateRuleIdentity(INetFwRule* pRule, FirewallRule& rule) {
     }
 }
 
-FirewallRule::Protocol protocolFromNumber(long proto) {
+FirewallRule::Protocol protocolFromNumber(LONG proto) {
     switch (proto) {
     case kProtocolTcp:
         return FirewallRule::Protocol::TCP;
@@ -165,15 +165,15 @@ FirewallRule::Protocol protocolFromNumber(long proto) {
     }
 }
 
-void populateRuleDirectionActionAndProtocol(INetFwRule* pRule, FirewallRule& rule) {
+void populateRuleDirectionActionAndProtocol(INetFwRule* p_rule, FirewallRule& rule) {
     // tryExtractFirewallRuleFromVariant is the only caller and returns before this
     // when QueryInterface fails or yields a null INetFwRule.
-    Q_ASSERT(pRule);
+    Q_ASSERT(p_rule);
     // Any getter that fails leaves a DEFAULT (Allow/Inbound/Any) that would
     // misrepresent the rule's posture in a security audit, so flag the rule as
     // incomplete rather than silently trusting the default (B9-10).
     VARIANT_BOOL enabled = VARIANT_FALSE;
-    if (SUCCEEDED(pRule->get_Enabled(&enabled))) {
+    if (SUCCEEDED(p_rule->get_Enabled(&enabled))) {
         // Fail SAFE for a security audit: treat any non-FALSE VARIANT_BOOL as enabled, so a
         // noncanonical TRUE (anything other than VARIANT_TRUE == -1) is still analyzed rather
         // than silently coerced to disabled -- which would hide an active rule from the
@@ -184,7 +184,7 @@ void populateRuleDirectionActionAndProtocol(INetFwRule* pRule, FirewallRule& rul
     }
 
     NET_FW_RULE_DIRECTION dir = NET_FW_RULE_DIR_IN;
-    if (SUCCEEDED(pRule->get_Direction(&dir))) {
+    if (SUCCEEDED(p_rule->get_Direction(&dir))) {
         rule.direction = (dir == NET_FW_RULE_DIR_IN) ? FirewallRule::Direction::Inbound
                                                      : FirewallRule::Direction::Outbound;
     } else {
@@ -192,116 +192,116 @@ void populateRuleDirectionActionAndProtocol(INetFwRule* pRule, FirewallRule& rul
     }
 
     NET_FW_ACTION action = NET_FW_ACTION_ALLOW;
-    if (SUCCEEDED(pRule->get_Action(&action))) {
+    if (SUCCEEDED(p_rule->get_Action(&action))) {
         rule.action = (action == NET_FW_ACTION_ALLOW) ? FirewallRule::Action::Allow
                                                       : FirewallRule::Action::Block;
     } else {
         rule.complete = false;
     }
 
-    long proto = 0;
-    if (SUCCEEDED(pRule->get_Protocol(&proto))) {
+    LONG proto = 0;
+    if (SUCCEEDED(p_rule->get_Protocol(&proto))) {
         rule.protocol = protocolFromNumber(proto);
     } else {
         rule.complete = false;
     }
 }
 
-void populateRulePortsAndAddresses(INetFwRule* pRule, FirewallRule& rule) {
+void populateRulePortsAndAddresses(INetFwRule* p_rule, FirewallRule& rule) {
     // Same guarantor as populateRuleDirectionActionAndProtocol: the sole caller
     // rejects a null INetFwRule first.
-    Q_ASSERT(pRule);
+    Q_ASSERT(p_rule);
     // Ports and addresses define the rule's scope; a failed getter leaves it
     // empty, which the conflict/gap logic would read as a different scope, so a
     // failure flags the rule incomplete (B9-10).
-    BSTR localPorts = nullptr;
-    if (SUCCEEDED(pRule->get_LocalPorts(&localPorts))) {
-        rule.localPorts = bstrToQString(localPorts);
-        SysFreeString(localPorts);
+    BSTR local_ports = nullptr;
+    if (SUCCEEDED(p_rule->get_LocalPorts(&local_ports))) {
+        rule.localPorts = bstrToQString(local_ports);
+        SysFreeString(local_ports);
     } else {
         rule.complete = false;
     }
 
-    BSTR remotePorts = nullptr;
-    if (SUCCEEDED(pRule->get_RemotePorts(&remotePorts))) {
-        rule.remotePorts = bstrToQString(remotePorts);
-        SysFreeString(remotePorts);
+    BSTR remote_ports = nullptr;
+    if (SUCCEEDED(p_rule->get_RemotePorts(&remote_ports))) {
+        rule.remotePorts = bstrToQString(remote_ports);
+        SysFreeString(remote_ports);
     } else {
         rule.complete = false;
     }
 
-    BSTR localAddrs = nullptr;
-    if (SUCCEEDED(pRule->get_LocalAddresses(&localAddrs))) {
-        rule.localAddresses = bstrToQString(localAddrs);
-        SysFreeString(localAddrs);
+    BSTR local_addrs = nullptr;
+    if (SUCCEEDED(p_rule->get_LocalAddresses(&local_addrs))) {
+        rule.localAddresses = bstrToQString(local_addrs);
+        SysFreeString(local_addrs);
     } else {
         rule.complete = false;
     }
 
-    BSTR remoteAddrs = nullptr;
-    if (SUCCEEDED(pRule->get_RemoteAddresses(&remoteAddrs))) {
-        rule.remoteAddresses = bstrToQString(remoteAddrs);
-        SysFreeString(remoteAddrs);
+    BSTR remote_addrs = nullptr;
+    if (SUCCEEDED(p_rule->get_RemoteAddresses(&remote_addrs))) {
+        rule.remoteAddresses = bstrToQString(remote_addrs);
+        SysFreeString(remote_addrs);
     } else {
         rule.complete = false;
     }
 }
 
-void populateRuleAppAndProfileInfo(INetFwRule* pRule, FirewallRule& rule) {
+void populateRuleAppAndProfileInfo(INetFwRule* p_rule, FirewallRule& rule) {
     // Same guarantor as populateRuleDirectionActionAndProtocol: the sole caller
     // rejects a null INetFwRule first.
-    Q_ASSERT(pRule);
+    Q_ASSERT(p_rule);
     // Application, service, and profile scope which program/service/network the
     // rule applies to; a failed getter leaves the scope unknown, so flag the rule
     // incomplete (B9-10). Grouping is a display label and is not flagged.
-    BSTR appPath = nullptr;
-    if (SUCCEEDED(pRule->get_ApplicationName(&appPath))) {
-        rule.applicationPath = bstrToQString(appPath);
-        SysFreeString(appPath);
+    BSTR app_path = nullptr;
+    if (SUCCEEDED(p_rule->get_ApplicationName(&app_path))) {
+        rule.applicationPath = bstrToQString(app_path);
+        SysFreeString(app_path);
     } else {
         rule.complete = false;
     }
 
-    BSTR svcName = nullptr;
-    if (SUCCEEDED(pRule->get_ServiceName(&svcName))) {
-        rule.serviceName = bstrToQString(svcName);
-        SysFreeString(svcName);
+    BSTR svc_name = nullptr;
+    if (SUCCEEDED(p_rule->get_ServiceName(&svc_name))) {
+        rule.serviceName = bstrToQString(svc_name);
+        SysFreeString(svc_name);
     } else {
         rule.complete = false;
     }
 
-    long profiles = 0;
-    if (SUCCEEDED(pRule->get_Profiles(&profiles))) {
+    LONG profiles = 0;
+    if (SUCCEEDED(p_rule->get_Profiles(&profiles))) {
         rule.profiles = static_cast<int>(profiles);
     } else {
         rule.complete = false;
     }
 
     BSTR grouping = nullptr;
-    if (SUCCEEDED(pRule->get_Grouping(&grouping))) {
+    if (SUCCEEDED(p_rule->get_Grouping(&grouping))) {
         rule.grouping = bstrToQString(grouping);
         SysFreeString(grouping);
     }
 }
 
-bool tryExtractFirewallRuleFromVariant(const VARIANT& var, FirewallRule& outRule) {
+bool tryExtractFirewallRuleFromVariant(const VARIANT& var, FirewallRule& out_rule) {
     if (var.vt != VT_DISPATCH || var.pdispVal == nullptr) {
         return false;
     }
 
-    ComPtr<INetFwRule> pRule;
+    ComPtr<INetFwRule> p_rule;
     const HRESULT hr = var.pdispVal->QueryInterface(__uuidof(INetFwRule),
-                                                    reinterpret_cast<void**>(pRule.put()));
-    if (FAILED(hr) || !pRule) {
+                                                    reinterpret_cast<void**>(p_rule.put()));
+    if (FAILED(hr) || !p_rule) {
         return false;
     }
 
     FirewallRule rule;
-    populateRuleIdentity(pRule.get(), rule);
-    populateRuleDirectionActionAndProtocol(pRule.get(), rule);
-    populateRulePortsAndAddresses(pRule.get(), rule);
-    populateRuleAppAndProfileInfo(pRule.get(), rule);
-    outRule = rule;
+    populateRuleIdentity(p_rule.get(), rule);
+    populateRuleDirectionActionAndProtocol(p_rule.get(), rule);
+    populateRulePortsAndAddresses(p_rule.get(), rule);
+    populateRuleAppAndProfileInfo(p_rule.get(), rule);
+    out_rule = std::move(rule);
     return true;
 }
 
@@ -353,8 +353,8 @@ void markPortRange(std::bitset<kMaxPortValue + 1>& seen, int start, int end) {
 // parsePorts silently drops. portsOverlap needs this because "80,RPC" and
 // "443,RPC" parse to [80] vs [443] (disjoint) yet share the named RPC scope, so
 // the pair cannot be proven disjoint and must be treated as overlapping (B9-11).
-[[nodiscard]] bool portExprHasUnknownToken(const QString& portStr) {
-    const auto parts = portStr.split(QLatin1Char(','), Qt::SkipEmptyParts);
+[[nodiscard]] bool portExprHasUnknownToken(const QString& port_str) {
+    const auto parts = port_str.split(QLatin1Char(','), Qt::SkipEmptyParts);
     return std::ranges::any_of(parts, [](const QString& part) {
         const auto trimmed = part.trimmed();
         if (trimmed.isEmpty()) {
@@ -415,7 +415,7 @@ void FirewallRuleAuditor::enumerateRules() {
     // Do not emit a clean result over a failed enumeration: errorOccurred already
     // fired, and emitting an empty rulesEnumerated would let a broken audit read
     // as "no rules" (B9-09). An empty-but-successful enumeration still emits.
-    if (!m_cancelled.load() && m_enumerationOk) {
+    if (!m_cancelled.load() && m_enumeration_ok) {
         Q_EMIT rulesEnumerated(m_rules);
     }
 }
@@ -424,13 +424,13 @@ void FirewallRuleAuditor::detectConflicts() {
     // Standalone analysis must not emit a clean result over a rule set that came
     // from a FAILED enumeration -- that would look like "no conflicts" on a broken
     // audit (fail-open). fullAudit gates on this too (B9-09).
-    if (!m_enumerationOk) {
+    if (!m_enumeration_ok) {
         Q_EMIT errorOccurred(
             QStringLiteral("Cannot detect conflicts: the last firewall enumeration failed."));
         return;
     }
     m_cancelled.store(false);
-    auto conflicts = findConflicts(m_rules);
+    const auto conflicts = findConflicts(m_rules);
     if (m_cancelled.load()) {
         // findConflicts breaks on cancel with PARTIAL results; do not emit them as
         // a complete analysis. Surface the cancellation instead.
@@ -443,13 +443,13 @@ void FirewallRuleAuditor::detectConflicts() {
 void FirewallRuleAuditor::analyzeGaps() {
     // Same fail-closed gate as detectConflicts: never emit a clean gap result over
     // a failed enumeration's (stale/empty) rule set.
-    if (!m_enumerationOk) {
+    if (!m_enumeration_ok) {
         Q_EMIT errorOccurred(
             QStringLiteral("Cannot analyze gaps: the last firewall enumeration failed."));
         return;
     }
     m_cancelled.store(false);
-    auto gaps = findGaps(m_rules);
+    const auto gaps = findGaps(m_rules);
     Q_EMIT gapsAnalyzed(gaps);
 }
 
@@ -465,15 +465,15 @@ void FirewallRuleAuditor::fullAudit() {
         Q_EMIT errorOccurred(QStringLiteral("Firewall audit was cancelled before completion."));
         return;
     }
-    if (!m_enumerationOk) {
+    if (!m_enumeration_ok) {
         // Enumeration failed (errorOccurred already fired). Do NOT emit a clean
         // empty auditComplete -- a failed security audit must not look clean
         // (B9-09).
         return;
     }
 
-    auto conflicts = findConflicts(m_rules);
-    auto gaps = findGaps(m_rules);
+    const auto conflicts = findConflicts(m_rules);
+    const auto gaps = findGaps(m_rules);
 
     if (m_cancelled.load()) {
         // Cancelled DURING conflict/gap analysis -> conflicts/gaps are partial.
@@ -505,20 +505,20 @@ QVector<FirewallRule> FirewallRuleAuditor::findRulesByPort(
     return matching;
 }
 
-QVector<FirewallRule> FirewallRuleAuditor::findRulesByApplication(const QString& appPath) const {
+QVector<FirewallRule> FirewallRuleAuditor::findRulesByApplication(const QString& app_path) const {
     QVector<FirewallRule> matching;
     for (const auto& rule : m_rules) {
-        if (rule.applicationPath.contains(appPath, Qt::CaseInsensitive)) {
+        if (rule.applicationPath.contains(app_path, Qt::CaseInsensitive)) {
             matching.append(rule);
         }
     }
     return matching;
 }
 
-QVector<FirewallRule> FirewallRuleAuditor::findRulesByName(const QString& nameFilter) const {
+QVector<FirewallRule> FirewallRuleAuditor::findRulesByName(const QString& name_filter) const {
     QVector<FirewallRule> matching;
     for (const auto& rule : m_rules) {
-        if (rule.name.contains(nameFilter, Qt::CaseInsensitive)) {
+        if (rule.name.contains(name_filter, Qt::CaseInsensitive)) {
             matching.append(rule);
         }
     }
@@ -537,73 +537,70 @@ std::optional<ComPtr<IEnumVARIANT>> initFirewallRuleEnumerator(
         return std::nullopt;
     }
 
-    ComPtr<INetFwPolicy2> pPolicy;
+    ComPtr<INetFwPolicy2> p_policy;
     HRESULT hr = CoCreateInstance(__uuidof(NetFwPolicy2),
                                   nullptr,
                                   CLSCTX_INPROC_SERVER,
                                   __uuidof(INetFwPolicy2),
-                                  reinterpret_cast<void**>(pPolicy.put()));
-    if (FAILED(hr) || !pPolicy) {
+                                  reinterpret_cast<void**>(p_policy.put()));
+    if (FAILED(hr) || !p_policy) {
         error_out =
             QStringLiteral("Failed to access firewall policy (HRESULT 0x%1)")
-                .arg(static_cast<unsigned long>(hr), kHResultHexWidth, kHexBase, QLatin1Char('0'));
+                .arg(static_cast<quint32>(hr), kHResultHexWidth, kHexBase, QLatin1Char('0'));
         return std::nullopt;
     }
 
-    ComPtr<INetFwRules> pRules;
-    hr = pPolicy->get_Rules(pRules.put());
-    if (FAILED(hr) || !pRules) {
+    ComPtr<INetFwRules> p_rules;
+    hr = p_policy->get_Rules(p_rules.put());
+    if (FAILED(hr) || !p_rules) {
         error_out = QStringLiteral("Failed to enumerate firewall rules");
         return std::nullopt;
     }
 
-    ComPtr<IUnknown> pEnumerator;
-    hr = pRules->get__NewEnum(pEnumerator.put());
-    if (FAILED(hr) || !pEnumerator) {
+    ComPtr<IUnknown> p_enumerator;
+    hr = p_rules->get__NewEnum(p_enumerator.put());
+    if (FAILED(hr) || !p_enumerator) {
         // Fail CLOSED: set error_out so enumerateViaCOM emits errorOccurred. Reporting an
         // empty rule set as a successful "clean" audit here would be a dangerous fail-open for
         // a security audit (mirrors the CoCreateInstance/get_Rules failures above, which also
         // set error_out).
         error_out =
             QStringLiteral("Failed to acquire firewall rule enumerator (HRESULT 0x%1)")
-                .arg(static_cast<unsigned long>(hr), kHResultHexWidth, kHexBase, QLatin1Char('0'));
+                .arg(static_cast<quint32>(hr), kHResultHexWidth, kHexBase, QLatin1Char('0'));
         return std::nullopt;
     }
 
-    ComPtr<IEnumVARIANT> pVariant;
-    hr = pEnumerator->QueryInterface(__uuidof(IEnumVARIANT),
-                                     reinterpret_cast<void**>(pVariant.put()));
-    if (FAILED(hr) || !pVariant) {
+    ComPtr<IEnumVARIANT> p_variant;
+    hr = p_enumerator->QueryInterface(__uuidof(IEnumVARIANT),
+                                      reinterpret_cast<void**>(p_variant.put()));
+    if (FAILED(hr) || !p_variant) {
         error_out =
             QStringLiteral("Failed to acquire firewall rule iterator (HRESULT 0x%1)")
-                .arg(static_cast<unsigned long>(hr), kHResultHexWidth, kHexBase, QLatin1Char('0'));
+                .arg(static_cast<quint32>(hr), kHResultHexWidth, kHexBase, QLatin1Char('0'));
         return std::nullopt;
     }
-    return pVariant;
+    return p_variant;
 }
 
 }  // namespace
 
-bool FirewallRuleAuditor::handleEnumerationBreak(long next_hr, int dropped) {
+bool FirewallRuleAuditor::handleEnumerationBreak(HRESULT next_hr, int dropped) {
     // A clean end is SUCCEEDED (S_OK/S_FALSE) with fetched == 0. A FAILED Next means the
     // enumeration broke partway: fail CLOSED (return true -> caller returns empty) rather than
     // silently reporting a TRUNCATED rule set as a complete audit. A cooperative cancel leaves
     // next_hr SUCCEEDED and is handled by fullAudit's separate m_cancelled check.
     if (FAILED(next_hr)) {
-        m_enumerationOk = false;
+        m_enumeration_ok = false;
         Q_EMIT errorOccurred(
             QStringLiteral("Firewall rule enumeration failed partway (HRESULT 0x%1)")
-                .arg(static_cast<unsigned long>(next_hr),
-                     kHResultHexWidth,
-                     kHexBase,
-                     QLatin1Char('0')));
+                .arg(static_cast<quint32>(next_hr), kHResultHexWidth, kHexBase, QLatin1Char('0')));
         return true;
     }
     // A dropped rule (COM object entirely unreadable) silently shrinks the audit, so fail
     // CLOSED exactly like a partway break: mark the enumeration not-OK so no clean result is
     // emitted over a truncated rule set (B9-12).
     if (dropped > 0) {
-        m_enumerationOk = false;
+        m_enumeration_ok = false;
         Q_EMIT errorOccurred(QStringLiteral("Dropped %1 that could not be read at all; the "
                                             "audit is incomplete.")
                                  .arg(firewallRulesCount(dropped)));
@@ -614,13 +611,13 @@ bool FirewallRuleAuditor::handleEnumerationBreak(long next_hr, int dropped) {
 
 QVector<FirewallRule> FirewallRuleAuditor::enumerateViaCOM() {
     QVector<FirewallRule> rules;
-    m_enumerationOk = true;
+    m_enumeration_ok = true;
 
     ComInitializer com;
     QString error_msg;
     auto enumerator = initFirewallRuleEnumerator(std::ref(com), error_msg);
     if (!enumerator) {
-        m_enumerationOk = false;
+        m_enumeration_ok = false;
         if (!error_msg.isEmpty()) {
             Q_EMIT errorOccurred(error_msg);
         }
@@ -657,7 +654,7 @@ QVector<FirewallRule> FirewallRuleAuditor::enumerateViaCOM() {
         // on m_enumerationOk) would analyze this TRUNCATED rule set as a complete audit
         // (fail-open). enumerateRules()/fullAudit() already suppress their own emit on cancel;
         // this closes the separate standalone-analysis path.
-        m_enumerationOk = false;
+        m_enumeration_ok = false;
         return {};
     }
 
@@ -748,14 +745,14 @@ static FirewallConflict buildConflict(const FirewallRule& a, const FirewallRule&
     conflict.ruleA = a;
     conflict.ruleB = b;
 
-    const auto actionA = (a.action == FirewallRule::Action::Allow) ? QStringLiteral("ALLOW")
-                                                                   : QStringLiteral("BLOCK");
-    const auto actionB = (b.action == FirewallRule::Action::Allow) ? QStringLiteral("ALLOW")
-                                                                   : QStringLiteral("BLOCK");
+    const auto action_a = (a.action == FirewallRule::Action::Allow) ? QStringLiteral("ALLOW")
+                                                                    : QStringLiteral("BLOCK");
+    const auto action_b = (b.action == FirewallRule::Action::Allow) ? QStringLiteral("ALLOW")
+                                                                    : QStringLiteral("BLOCK");
 
     conflict.conflictDescription =
         QStringLiteral("\"%1\" (%2) conflicts with \"%3\" (%4) on ports %5/%6")
-            .arg(a.name, actionA, b.name, actionB, a.localPorts, b.localPorts);
+            .arg(a.name, action_a, b.name, action_b, a.localPorts, b.localPorts);
 
     if (!a.applicationPath.isEmpty() &&
         a.applicationPath.compare(b.applicationPath, Qt::CaseInsensitive) == 0) {
@@ -845,7 +842,7 @@ void FirewallRuleAuditor::checkIcmpGap(const QVector<FirewallRule>& rules,
 
 void FirewallRuleAuditor::checkWildcardGap(const QVector<FirewallRule>& rules,
                                            QVector<FirewallGap>& gaps) const {
-    int wildcardRules = 0;
+    int wildcard_rules = 0;
     for (const auto& rule : rules) {
         if (!rule.enabled || rule.action != FirewallRule::Action::Allow) {
             continue;
@@ -855,15 +852,15 @@ void FirewallRuleAuditor::checkWildcardGap(const QVector<FirewallRule>& rules,
         // the equally-permissive empty-all-ports rules (B9-12).
         if (rule.applicationPath.isEmpty() &&
             (rule.localPorts.isEmpty() || rule.localPorts == QStringLiteral("*"))) {
-            wildcardRules++;
+            wildcard_rules++;
         }
     }
-    if (wildcardRules <= kWildcardRuleWarningThreshold) {
+    if (wildcard_rules <= kWildcardRuleWarningThreshold) {
         return;
     }
     FirewallGap gap;
     gap.description = QStringLiteral("%1 rules allow all ports without application restrictions")
-                          .arg(wildcardRules);
+                          .arg(wildcard_rules);
     gap.recommendation =
         QStringLiteral("Review and restrict overly permissive rules to specific applications");
     gap.severity = FirewallGap::Severity::Warning;
@@ -899,27 +896,27 @@ void FirewallRuleAuditor::checkSmbGap(const QVector<FirewallRule>& rules,
 
 void FirewallRuleAuditor::checkDisabledBlockGap(const QVector<FirewallRule>& rules,
                                                 QVector<FirewallGap>& gaps) const {
-    int disabledBlockRules = 0;
+    int disabled_block_rules = 0;
     for (const auto& rule : rules) {
         if (rule.enabled) {
             continue;
         }
         if (rule.action == FirewallRule::Action::Block) {
-            disabledBlockRules++;
+            disabled_block_rules++;
         }
     }
-    if (disabledBlockRules <= kDisabledBlockRuleWarningThreshold) {
+    if (disabled_block_rules <= kDisabledBlockRuleWarningThreshold) {
         return;
     }
     FirewallGap gap;
-    gap.description = QStringLiteral("%1 block rules are disabled").arg(disabledBlockRules);
+    gap.description = QStringLiteral("%1 block rules are disabled").arg(disabled_block_rules);
     gap.recommendation = QStringLiteral(
         "Review disabled block rules -- they may have been turned off inadvertently");
     gap.severity = FirewallGap::Severity::Info;
     gaps.append(gap);
 }
 
-QVector<uint16_t> FirewallRuleAuditor::parsePorts(const QString& portStr) {
+QVector<uint16_t> FirewallRuleAuditor::parsePorts(const QString& port_str) {
     QVector<uint16_t> ports;
 
     // An empty port string is LEGITIMATE input, not a precondition violation: most Windows firewall
@@ -927,7 +924,7 @@ QVector<uint16_t> FirewallRuleAuditor::parsePorts(const QString& portStr) {
     // this unconditionally. (A prior Q_ASSERT(!isEmpty()) here fired abort() -> __fastfail
     // 0xC0000409 in Debug on any host whose enumerated rules include an enabled inbound-allow rule
     // with no ports.)
-    if (portStr.isEmpty() || portStr == QStringLiteral("*")) {
+    if (port_str.isEmpty() || port_str == QStringLiteral("*")) {
         return ports;
     }
 
@@ -936,7 +933,7 @@ QVector<uint16_t> FirewallRuleAuditor::parsePorts(const QString& portStr) {
     // KB regardless of the expression's size. Callers (portsOverlap/localPortsCoverPort) apply
     // the kMaxPortTokens cap that bounds the CPU of the range loops feeding this.
     std::bitset<kMaxPortValue + 1> seen;
-    const auto parts = portStr.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    const auto parts = port_str.split(QLatin1Char(','), Qt::SkipEmptyParts);
     for (const auto& part : parts) {
         const auto trimmed = part.trimmed();
         if (trimmed.isEmpty()) {
@@ -964,20 +961,20 @@ QVector<uint16_t> FirewallRuleAuditor::parsePorts(const QString& portStr) {
     return ports;
 }
 
-bool FirewallRuleAuditor::localPortsCoverPort(const QString& localPorts, uint16_t port) {
+bool FirewallRuleAuditor::localPortsCoverPort(const QString& local_ports, uint16_t port) {
     // An empty LocalPorts is the Windows default "no port restriction" == ALL
     // ports, which includes `port`; treat it as a wildcard exactly like "*"
     // (mirrors portsOverlap). Missing the empty case made an all-ports RDP/SMB
     // allow rule skip its gap check and silently hide the exposure (B9-12).
-    if (localPorts.isEmpty() || localPorts == QStringLiteral("*")) {
+    if (local_ports.isEmpty() || local_ports == QStringLiteral("*")) {
         return true;
     }
     // Fail SAFE past the token cap: for a gap check, assume a pathologically long expression
     // DOES cover the port (flag the exposure) rather than expanding it into a DoS (B9-12).
-    if (localPorts.count(QLatin1Char(',')) >= kMaxPortTokens) {
+    if (local_ports.count(QLatin1Char(',')) >= kMaxPortTokens) {
         return true;
     }
-    return parsePorts(localPorts).contains(port);
+    return parsePorts(local_ports).contains(port);
 }
 
 bool FirewallRuleAuditor::portsOverlap(const QString& a, const QString& b) {
@@ -993,19 +990,19 @@ bool FirewallRuleAuditor::portsOverlap(const QString& a, const QString& b) {
         return true;
     }
 
-    const auto portsA = parsePorts(a);
-    const auto portsB = parsePorts(b);
+    const auto ports_a = parsePorts(a);
+    const auto ports_b = parsePorts(b);
 
     // A non-empty, non-wildcard expression that parsed to NO ports is an
     // unrecognized form (e.g. a named service like "RPC"/"RPC-EPMap"). We cannot
     // prove it disjoint, so treat it as overlapping rather than hiding a possible
     // conflict -- a conflict detector must fail SAFE, not fail-open to no-overlap
     // (B9-11).
-    if (portsA.isEmpty() || portsB.isEmpty()) {
+    if (ports_a.isEmpty() || ports_b.isEmpty()) {
         return true;
     }
 
-    return portVectorsIntersect(portsA, portsB);
+    return portVectorsIntersect(ports_a, ports_b);
 }
 
 }  // namespace sak

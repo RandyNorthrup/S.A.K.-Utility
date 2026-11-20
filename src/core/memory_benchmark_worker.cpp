@@ -358,7 +358,7 @@ double MemoryBenchmarkWorker::runRandomLatency() {
         idx = arr[idx];
     }
 
-    const double elapsed_ns = static_cast<double>(timer.nsecsElapsed());
+    const auto elapsed_ns = static_cast<double>(timer.nsecsElapsed());
     const double latency_ns = elapsed_ns / static_cast<double>(kLatencyChases);
 
     // Prevent optimization

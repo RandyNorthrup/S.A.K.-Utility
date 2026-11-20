@@ -67,6 +67,21 @@ public:
     /// Load items (messages, contacts, etc.) for a specific folder
     void loadFolderItems(uint64_t folder_node_id, int offset, int limit);
 
+    /// One page of a folder's items as loadFolderItems hands it out (senders filled in), with the
+    /// rows the folder's contents table really holds.
+    struct FolderPage {
+        QVector<sak::PstItemSummary> items;
+        int total{0};
+    };
+
+    /// loadFolderItems' read, returned instead of emitted (synchronous, for worker threads).
+    [[nodiscard]] std::expected<FolderPage, sak::error_code> readFolderPage(uint64_t folder_node_id,
+                                                                            int offset,
+                                                                            int limit);
+
+    /// What loadFolderItems reports when a folder's items cannot be read.
+    [[nodiscard]] static QString folderItemsError(sak::error_code error);
+
     /// Load full detail for a specific item
     void loadItemDetail(uint64_t item_node_id);
 
@@ -148,7 +163,8 @@ private:
     sak::PstHeader m_header;
     sak::PstFileInfo m_file_info;
     sak::PstFolderTree m_folder_tree;
-    bool m_is_open = false;
+    /// Read on the GUI thread (isOpen) while open() runs on a worker thread.
+    std::atomic<bool> m_is_open{false};
     bool m_is_unicode = false;
     bool m_is_4k = false;
     uint8_t m_encryption_type = 0;
@@ -222,6 +238,8 @@ private:
 
     /// Load header, BTree caches, and folder hierarchy
     [[nodiscard]] bool loadPstStructure();
+    /// True when a Stop came during open(): the store is closed again and open() returns quietly.
+    bool openCancelled();
 
     /// Report an open-stage failure and optionally close parser state
     [[nodiscard]] bool failOpen(const QString& message, bool close_parser);

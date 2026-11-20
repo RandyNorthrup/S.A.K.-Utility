@@ -5,6 +5,7 @@
 
 #include "sak/follow_scroll_controller.h"
 #include "sak/layout_constants.h"
+#include "sak/panel_chrome.h"
 #include "sak/rich_text_safety.h"
 #include "sak/style_constants.h"
 
@@ -259,7 +260,7 @@ void DetachableLogWindow::moveEvent(QMoveEvent* event) {
     }
 
     // If user drags window, check whether it's still close to main window
-    auto* main_win = findMainWindow();
+    const auto* main_win = findMainWindow();
     if (main_win == nullptr) {
         return;
     }
@@ -305,7 +306,7 @@ int DetachableLogWindow::mainWindowShiftForLog(const QRect& main_frame,
 }
 
 void DetachableLogWindow::snapToMainWindow() {
-    auto* main_win = findMainWindow();
+    const auto* main_win = findMainWindow();
     if (main_win == nullptr) {
         return;
     }
@@ -457,7 +458,7 @@ LogToggleSwitch::LogToggleSwitch(const QString& label, QWidget* parent)
     : QWidget(parent), m_label(label) {
     static std::once_flag factory_installed;
     std::call_once(factory_installed,
-                   []() { QAccessible::installFactory(logToggleAccessibleFactory); });
+                   [] { QAccessible::installFactory(logToggleAccessibleFactory); });
     setAccessibleName(label);
     setAccessibleDescription(tr("Shows or hides the log window"));
     setMinimumSize(LogToggleSwitch::minimumSizeHint());
@@ -483,6 +484,9 @@ QHBoxLayout* addLogFooter(QVBoxLayout* page_layout, LogToggleSwitch* toggle) {
     row->setSpacing(ui::kSpacingMedium);
     row->addWidget(toggle);
     row->addStretch();
+    // The page's panel actions, right-aligned: those of the deepest panel or sub-tab shown under
+    // the page that has no footer row of its own (sak::PanelChrome).
+    row->addWidget(new PanelFooterHost(page_layout->parentWidget()));
     page_layout->addLayout(row);
     return row;
 }

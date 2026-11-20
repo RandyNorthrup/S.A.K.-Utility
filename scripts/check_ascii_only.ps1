@@ -56,6 +56,8 @@ $BinaryExtensions = @(
     ".pdf", ".crx", ".nupkg",
     ".zip", ".7z", ".gz", ".xz", ".tar",
     ".ttf", ".otf", ".woff", ".woff2",
+    # OpenPGP signatures: a vendor publishes them armored or binary under the same extensions.
+    ".gpg", ".sig", ".sign",
     ".qm", ".mo"
 )
 
@@ -65,6 +67,17 @@ $ExcludedPrefixes = @(
     "tools/uup/",
     "tools/iperf3/",
     "tools/smartmontools/",
+    "third_party/monocypher/",
+    # Chromium's notices, generated from the licence files in Qt's qtwebengine source package
+    # (scripts/generate_chromium_notices.py): the licence texts and the authors' names as they wrote them.
+    "third_party/qtwebengine/",
+    # chrome-control-mcp's extension, vendored byte for byte and pinned by SHA-256
+    # (browser/shared-extension.lock.json): upstream bytes, like the tool bundles above.
+    "browser/shared-extension/",
+    # The chat UI bundle: built by its own repository, copied byte for byte and pinned by SHA-256
+    # in its manifest.json and bundle script; its translation tables are not English. Only that
+    # bundle: the Workflows canvas (resources/web/flows/) is S.A.K.'s own and stays ASCII.
+    "resources/web/chat/",
     "artifacts/"
 )
 

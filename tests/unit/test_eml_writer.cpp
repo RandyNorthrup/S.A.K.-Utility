@@ -9,6 +9,7 @@
 #include "sak/eml_writer.h"
 #include "sak/error_codes.h"
 
+#include "../support/junction_fixture.h"
 #include "../support/mime_tree.h"
 
 #include <QDir>
@@ -753,6 +754,31 @@ private Q_SLOTS:
             !QFileInfo::exists(QFileInfo(temp_dir.path()).path() + QStringLiteral("/") + sibling));
         QCOMPARE(QDir(temp_dir.path()).entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot),
                  QStringList());
+    }
+
+    // F-L4-3: an output folder planted as a junction received the .eml (the folder was created
+    // with mkpath and the file written with QSaveFile, both following the link). The folder is now
+    // held without following a link and the file staged inside it, so the write is refused and
+    // the junction's target is untouched (EmlWriter::writeMessage).
+    void emlIsNeverWrittenThroughAJunctionedFolder() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString canary = root.filePath(QStringLiteral("canary"));
+        const QString link = root.filePath(QStringLiteral("picked"));
+        const QByteArray canary_bytes("the canary must survive");
+        QVERIFY(sak::test::createCanary(canary, QStringLiteral("canary.txt"), canary_bytes));
+        QVERIFY(sak::test::createJunction(link, canary));
+        sak::EmlWriter writer(link, false, false);
+
+        sak::PstItemDetail item;
+        item.subject = QStringLiteral("x");
+        item.sender_email = QStringLiteral("s@example.com");
+        item.body_plain = QStringLiteral("b");
+        item.date = QDateTime(QDate(2025, 1, 1), QTime(0, 0, 0), QTimeZone::utc());
+        const auto result = writer.writeMessage(item, {}, {});
+        QVERIFY(!result.has_value());
+        QVERIFY(sak::test::canaryIntact(canary, QStringLiteral("canary.txt"), canary_bytes));
+        QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System).size(), 1);
     }
 };
 

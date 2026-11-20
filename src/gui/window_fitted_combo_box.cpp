@@ -27,7 +27,7 @@ void WindowFittedComboBox::showPopup() {
 }
 
 int WindowFittedComboBox::entriesWidth() const {
-    QAbstractItemView* list = view();
+    const QAbstractItemView* list = view();
     list->ensurePolished();  // the theme's item padding is part of each entry's width
     const int frames = list->frameWidth() + list->frameWidth();
     int width = list->sizeHintForColumn(modelColumn()) + frames;

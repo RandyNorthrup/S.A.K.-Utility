@@ -49,8 +49,17 @@ bool isRunWorkflowTool(const QString& tool_name) {
     return norm(tool_name) == QLatin1String("run_workflow");
 }
 
+/// flow_step answers the step a workflow run waits on; the run's own actions are judged apart.
+bool isFlowStepTool(const QString& tool_name) {
+    return norm(tool_name) == QLatin1String("flow_step");
+}
+
 bool isAppActionTool(const QString& tool_name) {
     return norm(tool_name) == QLatin1String("sak_app_action");
+}
+
+bool isWebFetchTool(const QString& tool_name) {
+    return norm(tool_name) == QLatin1String("web_fetch");
 }
 
 bool isReadOnlyProviderOperation(const AiToolCallRequest& request) {
@@ -104,18 +113,20 @@ bool hasScanIntent(const QString& user_message) {
         return false;
     }
     return textMatchesAny(text,
-                          {QStringLiteral("quick scan"),
-                           QStringLiteral("full scan"),
-                           QStringLiteral("malware scan"),
-                           QStringLiteral("virus scan"),
-                           QStringLiteral("spyware scan"),
-                           QStringLiteral("defender scan"),
-                           QStringLiteral("run a scan"),
-                           QStringLiteral("do a scan"),
-                           QStringLiteral("start a scan"),
-                           QStringLiteral("scan my"),
-                           QStringLiteral("scan with"),
-                           QStringLiteral("scan using")});
+                          {
+                              QStringLiteral("quick scan"),
+                              QStringLiteral("full scan"),
+                              QStringLiteral("malware scan"),
+                              QStringLiteral("virus scan"),
+                              QStringLiteral("spyware scan"),
+                              QStringLiteral("defender scan"),
+                              QStringLiteral("run a scan"),
+                              QStringLiteral("do a scan"),
+                              QStringLiteral("start a scan"),
+                              QStringLiteral("scan my"),
+                              QStringLiteral("scan with"),
+                              QStringLiteral("scan using"),
+                          });
 }
 
 bool hasNegatedActionIntent(const QString& text) {
@@ -123,21 +134,23 @@ bool hasNegatedActionIntent(const QString& text) {
     // If the message forbids or disclaims the action, do not treat it as explicit
     // affirmative intent; the caller then falls through to the stricter gate.
     return textMatchesAny(text,
-                          {QStringLiteral("do not "),
-                           // Bare " not " / "n't " catch the forms the phrase list missed --
-                           // "can you not install Foo?", "I can't install Foo" -- which
-                           // carry a request marker and the verb and were therefore read as
-                           // consent. No consent here means the stricter gate blocks.
-                           QStringLiteral(" not "),
-                           QStringLiteral("n't "),
-                           QStringLiteral("don't "),
-                           QStringLiteral("dont "),
-                           QStringLiteral("never "),
-                           QStringLiteral("instead of "),
-                           QStringLiteral("rather than "),
-                           QStringLiteral("without "),
-                           QStringLiteral("no need to "),
-                           QStringLiteral("avoid ")});
+                          {
+                              QStringLiteral("do not "),
+                              // Bare " not " / "n't " catch the forms the phrase list missed --
+                              // "can you not install Foo?", "I can't install Foo" -- which
+                              // carry a request marker and the verb and were therefore read as
+                              // consent. No consent here means the stricter gate blocks.
+                              QStringLiteral(" not "),
+                              QStringLiteral("n't "),
+                              QStringLiteral("don't "),
+                              QStringLiteral("dont "),
+                              QStringLiteral("never "),
+                              QStringLiteral("instead of "),
+                              QStringLiteral("rather than "),
+                              QStringLiteral("without "),
+                              QStringLiteral("no need to "),
+                              QStringLiteral("avoid "),
+                          });
 }
 
 bool startsWithAny(const QString& text, const QStringList& prefixes) {
@@ -152,23 +165,25 @@ bool hasDirectedRequestMarker(const QString& text) {
     // explicit affirmative ("yes, install it") from a bare topical mention or a question
     // ("how do I install X"), which substring matching cannot tell apart on its own.
     return textMatchesAny(text,
-                          {QStringLiteral("please "),
-                           QStringLiteral("can you "),
-                           QStringLiteral("could you "),
-                           QStringLiteral("would you "),
-                           QStringLiteral("will you "),
-                           QStringLiteral("go ahead"),
-                           QStringLiteral("i want you"),
-                           QStringLiteral("i need you"),
-                           QStringLiteral("i would like you"),
-                           QStringLiteral("i'd like you"),
-                           QStringLiteral("id like you"),
-                           QStringLiteral("you should "),
-                           QStringLiteral("you can "),
-                           QStringLiteral("let's "),
-                           QStringLiteral("lets "),
-                           QStringLiteral("yes, "),
-                           QStringLiteral("yes ")});
+                          {
+                              QStringLiteral("please "),
+                              QStringLiteral("can you "),
+                              QStringLiteral("could you "),
+                              QStringLiteral("would you "),
+                              QStringLiteral("will you "),
+                              QStringLiteral("go ahead"),
+                              QStringLiteral("i want you"),
+                              QStringLiteral("i need you"),
+                              QStringLiteral("i would like you"),
+                              QStringLiteral("i'd like you"),
+                              QStringLiteral("id like you"),
+                              QStringLiteral("you should "),
+                              QStringLiteral("you can "),
+                              QStringLiteral("let's "),
+                              QStringLiteral("lets "),
+                              QStringLiteral("yes, "),
+                              QStringLiteral("yes "),
+                          });
 }
 
 bool hasExplanatoryFraming(const QString& text) {
@@ -178,20 +193,22 @@ bool hasExplanatoryFraming(const QString& text) {
     // "explain"/"how to"/"what happens" framing is interrogative. Treat it as no consent so
     // the caller falls through to the stricter gate instead of authorizing the mutation.
     return textMatchesAny(text,
-                          {QStringLiteral("how to "),
-                           QStringLiteral("how do i"),
-                           QStringLiteral("how do you"),
-                           QStringLiteral("how can i"),
-                           QStringLiteral("how would i"),
-                           QStringLiteral("how does "),
-                           QStringLiteral("explain "),
-                           QStringLiteral("what does "),
-                           QStringLiteral("what happens"),
-                           QStringLiteral("what would happen"),
-                           QStringLiteral("tell me about"),
-                           QStringLiteral("tell me how"),
-                           QStringLiteral("walk me through"),
-                           QStringLiteral("is it safe")});
+                          {
+                              QStringLiteral("how to "),
+                              QStringLiteral("how do i"),
+                              QStringLiteral("how do you"),
+                              QStringLiteral("how can i"),
+                              QStringLiteral("how would i"),
+                              QStringLiteral("how does "),
+                              QStringLiteral("explain "),
+                              QStringLiteral("what does "),
+                              QStringLiteral("what happens"),
+                              QStringLiteral("what would happen"),
+                              QStringLiteral("tell me about"),
+                              QStringLiteral("tell me how"),
+                              QStringLiteral("walk me through"),
+                              QStringLiteral("is it safe"),
+                          });
 }
 
 bool hasDirectedIntentFor(const QString& text,
@@ -217,42 +234,54 @@ bool hasExplicitPackageMutationIntent(const AiToolCallRequest& request) {
     const QString op = norm(request.operation);
     if (op == QLatin1String("install") || op == QLatin1String("install_bundle")) {
         return hasDirectedIntentFor(text,
-                                    {QStringLiteral("install"),
-                                     QStringLiteral("reinstall"),
-                                     QStringLiteral("set up"),
-                                     QStringLiteral("setup"),
-                                     QStringLiteral("repair install")},
-                                    {QStringLiteral("install"),
-                                     QStringLiteral("reinstall"),
-                                     QStringLiteral("set up"),
-                                     QStringLiteral("setup")});
+                                    {
+                                        QStringLiteral("install"),
+                                        QStringLiteral("reinstall"),
+                                        QStringLiteral("set up"),
+                                        QStringLiteral("setup"),
+                                        QStringLiteral("repair install"),
+                                    },
+                                    {
+                                        QStringLiteral("install"),
+                                        QStringLiteral("reinstall"),
+                                        QStringLiteral("set up"),
+                                        QStringLiteral("setup"),
+                                    });
     }
     if (op == QLatin1String("upgrade")) {
         return hasDirectedIntentFor(
             text,
-            {QStringLiteral("upgrade"),
-             QStringLiteral("update "),
-             QStringLiteral("bring up to date")},
+            {
+                QStringLiteral("upgrade"),
+                QStringLiteral("update "),
+                QStringLiteral("bring up to date"),
+            },
             {QStringLiteral("upgrade"), QStringLiteral("update"), QStringLiteral("bring")});
     }
     if (op == QLatin1String("uninstall")) {
         return hasDirectedIntentFor(text,
-                                    {QStringLiteral("uninstall"),
-                                     QStringLiteral("remove "),
-                                     QStringLiteral(" remove"),
-                                     QStringLiteral("delete app"),
-                                     QStringLiteral("get rid of")},
-                                    {QStringLiteral("uninstall"),
-                                     QStringLiteral("remove"),
-                                     QStringLiteral("delete"),
-                                     QStringLiteral("get rid")});
+                                    {
+                                        QStringLiteral("uninstall"),
+                                        QStringLiteral("remove "),
+                                        QStringLiteral(" remove"),
+                                        QStringLiteral("delete app"),
+                                        QStringLiteral("get rid of"),
+                                    },
+                                    {
+                                        QStringLiteral("uninstall"),
+                                        QStringLiteral("remove"),
+                                        QStringLiteral("delete"),
+                                        QStringLiteral("get rid"),
+                                    });
     }
     if (op == QLatin1String("build_bundle")) {
         return hasDirectedIntentFor(
             text,
-            {QStringLiteral("build bundle"),
-             QStringLiteral("create bundle"),
-             QStringLiteral("offline bundle")},
+            {
+                QStringLiteral("build bundle"),
+                QStringLiteral("create bundle"),
+                QStringLiteral("offline bundle"),
+            },
             {QStringLiteral("build"), QStringLiteral("create"), QStringLiteral("make")});
     }
     return false;
@@ -333,11 +362,68 @@ AiToolPolicyDecision allow(const QString& reason) {
     return decision;
 }
 
+/// The commands that launch whatever their own text names: Start-Process and Invoke-Item
+/// anywhere, and their aliases (start, saps; ii) at command position -- the start of the
+/// preview or right after `;`, `|`, `&`, a newline, `(`, `{` or `=`, with nothing but spaces
+/// between. An alias must end there (not `start-service`, not `iisreset`), and "start" inside
+/// an argument or a quoted string is not at command position, so it never matches.
+const QRegularExpression& launchCommandPattern() {
+    static const QRegularExpression kLaunch(
+        QStringLiteral(
+            R"((\bstart-process\b|\binvoke-item\b|(?:^|[;|&\r\n({=])\s*(?:start|saps|ii)(?![\w-])))"),
+        QRegularExpression::CaseInsensitiveOption);
+    return kLaunch;
+}
+
+/// True when the rest of a launch statement (@p rest, up to its end: a newline, `;` or `|`
+/// outside single quotes) computes any of what it launches at run time: a variable or
+/// subexpression ($), a grouping or method call ((), a splat (@), a script block ({), a
+/// concatenation (+) or an escape (`). Single-quoted text is literal in PowerShell, so it is
+/// skipped; double-quoted text expands, so a `$` inside it counts.
+bool launchStatementIsComputed(QStringView rest) {
+    static constexpr QStringView kComputedMarks = u"$(@{+`";
+    bool single_quoted = false;
+    for (const QChar character : rest) {
+        if (character == u'\'') {
+            single_quoted = !single_quoted;  // '' inside a literal toggles twice: still literal
+            continue;
+        }
+        if (single_quoted) {
+            continue;
+        }
+        if (character == u'\n' || character == u';' || character == u'|') {
+            return false;
+        }
+        if (kComputedMarks.contains(character)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// A launch command (launchCommandPattern) hides what runs only when its text is computed
+/// (launchStatementIsComputed): `Start-Process 'C:/x/setup.exe' -Wait` names its program right
+/// there and stays inspectable; `Start-Process $p`, `start $p`, `ii $path` and
+/// `Start-Process ('set'+'up.exe')` do not.
+bool launchComputesWhatItRuns(const QString& preview) {
+    QRegularExpressionMatchIterator matches = launchCommandPattern().globalMatch(preview);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        if (launchStatementIsComputed(QStringView(preview).mid(match.capturedEnd()))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool commandUsesResolutionIndirection(const QString& preview) {
     // Command-name indirection and string obfuscation that assemble/resolve a command
     // token the contiguous-substring risk/catastrophic regexes never see:
-    //   * Get-Command / Invoke-Command / Start-Process / Start-Job / New-Object and the
-    //     "&" call operator resolve and invoke an arbitrary command by name/expression;
+    //   * Get-Command / Invoke-Command / Start-Job / New-Object and the "&" call operator
+    //     resolve and invoke an arbitrary command by name/expression; Start-Process, its
+    //     aliases and Invoke-Item only when what they launch is computed
+    //     (launchComputesWhatItRuns) -- with a literal program it is an ordinary, inspectable
+    //     launch, still risky (commandLooksRiskyChange);
     //   * quote-adjacent "+" concatenation ('For'+'mat-Volume') splices a dangerous verb
     //     out of harmless-looking fragments so 'format-volume' is never contiguous.
     // Any of these forfeits the read-only allowlist and is classified risky so a hidden
@@ -350,9 +436,9 @@ bool commandUsesResolutionIndirection(const QString& preview) {
     // the build if this ever regresses, so the escape cannot be quietly undone.
     static const QRegularExpression kIndirection(
         QStringLiteral(
-            R"RX((\bget-command\b|\binvoke-command\b|\bstart-process\b|\bstart-job\b|\bnew-object\b|&\s*[('\x22$@{]|['\x22]\s*\+|\+\s*['\x22]))RX"),
+            R"RX((\bget-command\b|\binvoke-command\b|\bstart-job\b|\bnew-object\b|&\s*[('\x22$@{]|['\x22]\s*\+|\+\s*['\x22]))RX"),
         QRegularExpression::CaseInsensitiveOption);
-    return kIndirection.match(preview).hasMatch();
+    return kIndirection.match(preview).hasMatch() || launchComputesWhatItRuns(preview);
 }
 
 bool commandHasUnsafeConstruct(const QString& preview) {
@@ -574,6 +660,11 @@ AiToolPolicyDecision evaluatePackageOnlyPolicy(bool package_tool, bool mutating_
 }
 
 AiToolPolicyDecision evaluateDownloadOnlyPolicy(const AiToolCallRequest& request) {
+    // web_fetch reads one public page and writes nothing on the PC: the same network read a
+    // download is, so the network-read tier allows it.
+    if (isWebFetchTool(request.tool_name)) {
+        return allow(QStringLiteral("Web fetch allowed (a network read that writes nothing)"));
+    }
     if (!isDownloadTool(request)) {
         return block(QStringLiteral("Download-only policy blocked non-download tool"));
     }
@@ -688,12 +779,22 @@ QString toolPolicyToString(AiToolPolicy policy) {
     return QStringLiteral("no_local_execution");
 }
 
+namespace {
+
+/// The tools that read the network or the screen into the session.
+bool isFetchOrCaptureTool(const QString& name) {
+    return name == QLatin1String("take_screenshot") || name == QLatin1String("download_file") ||
+           isWebFetchTool(name);
+}
+
+}  // namespace
+
 bool isKnownLocalTool(const QString& tool_name) {
     const QString name = norm(tool_name);
-    return isShellTool(name) || name == QLatin1String("take_screenshot") ||
-           name == QLatin1String("download_file") || isPackageTool(name) ||
+    return isShellTool(name) || isFetchOrCaptureTool(name) || isPackageTool(name) ||
            isProviderGatewayTool(name) || isSessionSearchTool(name) || isSkillTool(name) ||
-           isDelegateSubagentTool(name) || isRunWorkflowTool(name) || isAppActionTool(name);
+           isDelegateSubagentTool(name) || isRunWorkflowTool(name) || isFlowStepTool(name) ||
+           isAppActionTool(name);
 }
 
 bool isMutatingPackageOperation(const QString& operation) {
@@ -771,6 +872,24 @@ bool commandLooksObfuscated(const QString& preview) {
            commandUsesResolutionIndirection(preview) || commandUsesResolutionIndirection(stripped);
 }
 
+bool commandLooksUninspectable(const QString& preview) {
+    // What a script file or a downloaded program does is not in the command's text, so nothing
+    // here can tell a cleanup from a wipe: a script run by file (-File, a .ps1/.bat/.cmd/.vbs/.js/
+    // .wsf/.hta path, a script host), and a download followed by anything else in one command.
+    static const QRegularExpression kScriptFile(
+        QStringLiteral(
+            R"((\s-file\s+\S|\.(ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|wsh|hta)\b|\b(wscript|cscript|mshta)\b))"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression kDownloadThenRun(
+        QStringLiteral(
+            R"(\b(invoke-webrequest|iwr|invoke-restmethod|irm|curl|wget|start-bitstransfer|bitsadmin)\b[^\n]*[;|&]\s*\S)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QString stripped = shellEscapeStrippedPreview(preview);
+    return commandLooksObfuscated(preview) || kScriptFile.match(preview).hasMatch() ||
+           kScriptFile.match(stripped).hasMatch() || kDownloadThenRun.match(preview).hasMatch() ||
+           kDownloadThenRun.match(stripped).hasMatch();
+}
+
 bool commandLooksCatastrophic(const QString& preview) {
     // Irreversible, system/data-destroying operations. These must never run
     // ungated; callers force an explicit human confirmation even in unattended
@@ -804,8 +923,11 @@ bool commandLooksRiskyChange(const QString& preview) {
         QStringLiteral(
             R"((\bremove-\w+|\bclear-\w+|\bset-\w+|\bnew-\w+|\brename-\w+|\bmove-\w+|\bcopy-\w+|\badd-content\b|\bout-file\b|\btee-object\b|\bdelete\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\bmkdir\b|\bmd\b|\bmove\b|\bren\b|\brename\b|\bcopy\b|\bxcopy\b|\brobocopy\b|\bformat\b|\bclean\b|\breset\b|\brepair\b|\brestorehealth\b|\bchkdsk\b.*\s/[frx]|\bsfc\b|\bdism\b|\bmsiexec\b|\bwinget\s+(install|uninstall|upgrade)|\bchoco\s+(install|uninstall|upgrade)|\buninstall\b|\binstall\b|\bdisable-\w+|\benable-\w+|\bstop-service\b|\bstart-service\b|\brestart-service\b|\bstop-process\b|\bkill\b|\brestart-computer\b|\bstop-computer\b|(?:^|[|;&\r\n]\s*)r[im]\b|\]\s*::|\.\w+\s*\(|\bset-itemproperty\b|\bnew-itemproperty\b|\bremove-item\b|\breg\b\s+add\b|\bsc(\.exe)?\b\s+(stop|start|config|delete|create|failure|pause|continue)\b|\bnet\b\s+(stop|start)\b|\btaskkill\b|\bshutdown\b|\bschtasks\b\s*/(create|delete|change|run|end)|\bpowercfg\b\s*/(setactive|s\b|import|delete|x\b)|\s\d*>>?\s*(?!&|nul\b|\$null\b|/dev/null\b)[^\s>&|]))"),
         QRegularExpression::CaseInsensitiveOption);
-    return kRisky.match(preview).hasMatch() ||
-           kRisky.match(shellEscapeStrippedPreview(preview)).hasMatch() ||
+    // A launch command (Start-Process, Invoke-Item and their aliases) runs a program: a change
+    // whether or not what it runs is computed.
+    const QString stripped = shellEscapeStrippedPreview(preview);
+    return kRisky.match(preview).hasMatch() || launchCommandPattern().match(preview).hasMatch() ||
+           launchCommandPattern().match(stripped).hasMatch() || kRisky.match(stripped).hasMatch() ||
            kRisky.match(shellCommandNormalizedPreview(preview)).hasMatch() ||
            commandLooksObfuscated(preview) || commandLooksCatastrophic(preview);
 }
@@ -832,6 +954,11 @@ std::optional<AiToolPolicyDecision> universallyAllowedToolDecision(
     // the launch itself grants no capability beyond the session.
     if (isRunWorkflowTool(request.tool_name)) {
         return allow(QStringLiteral("Workflow launch allowed (per-phase gates apply)"));
+    }
+    // Answering the step a run waits on grants nothing either: the run goes on, and each action
+    // it then takes is judged as it runs.
+    if (isFlowStepTool(request.tool_name)) {
+        return allow(QStringLiteral("Workflow step answer allowed (per-phase gates apply)"));
     }
     // Enumerating the app's own technician actions (operation=list) is a read-only
     // catalog lookup allowed under every mode. RUNNING an action is gated against the
@@ -903,7 +1030,10 @@ AiToolPolicyDecision evaluateToolPolicy(AiToolPolicy policy, const AiToolCallReq
     AiToolPolicyDecision decision = evaluateKnownPolicy(policy, request, context);
     if (context.m_catastrophic && decision.allowed) {
         escalateCatastrophicDecision(decision, request);
+        decision.catastrophic_from_indirection_only =
+            !commandLooksCatastrophic(request.command_preview);
     }
+    decision.uninspectable = context.m_shell && commandLooksUninspectable(request.command_preview);
     return decision;
 }
 

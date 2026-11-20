@@ -16,8 +16,8 @@
     {
       "id": "wrapper-embedded-extent-bound-off-by-one",
       "file": "include/sak/partition_hfs_internal.h",
-      "find": "return volumeEnd > extentEnd;",
-      "replace": "return volumeEnd >= extentEnd;",
+      "find": "return volume_end > extent_end;",
+      "replace": "return volume_end >= extent_end;",
       "expect": "killed",
       "why": "volumeExceedsEmbeddedExtent() bounds a WRAPPED (HFS-inside-HFS-wrapper) volume by its embedded extent, not the whole device; a volume exactly filling the extent is legal. Relaxing > to >= rejects the exact-fit wrapped volume. hfsFileSystemReader_rejectsWrappedVolumePastEmbeddedExtent loads the exact-fit 64-blocks-in-64-block-extent fixture and asserts it still loads (QVERIFY2(ok.ok) after the over-claim rejection block)."
     },

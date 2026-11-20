@@ -37,20 +37,20 @@ public:
     /// @brief Query a hostname (blocking)
     void query(const QString& hostname,
                const QString& recordType = "A",
-               const QString& dnsServer = "");
+               const QString& dns_server = "");
 
     /// @brief Reverse lookup -- IP to hostname (blocking)
-    void reverseLookup(const QString& ipAddress, const QString& dnsServer = "");
+    void reverseLookup(const QString& ip_address, const QString& dns_server = "");
 
     /// @brief Compare same query across multiple DNS servers (blocking)
     void compareServers(const QString& hostname,
                         const QString& recordType,
-                        const QStringList& dnsServers);
+                        const QStringList& dns_servers);
 
     /// @brief Update comparison state with a single query result
     void updateComparisonWithResult(const DnsQueryResult& result,
                                     DnsServerComparison& comparison,
-                                    QVector<QString>& firstAnswers) const;
+                                    QVector<QString>& first_answers) const;
 
     /// @brief Inspect the local DNS cache (blocking)
     void inspectDnsCache();
@@ -72,7 +72,7 @@ public:
 
     /// @brief True if @p ipAddress is a dotted-quad IPv4 with four 0..255 numeric octets.
     /// Reverse lookup must reject non-numeric octets rather than build a bogus PTR name.
-    [[nodiscard]] static bool isNumericIpv4(const QString& ipAddress);
+    [[nodiscard]] static bool isNumericIpv4(const QString& ip_address);
 
     /// @brief Order-insensitive comparison of two DNS answer sets. DNS servers may
     /// return the same records in different order (round-robin), so an ordered
@@ -106,7 +106,7 @@ private:
 
     [[nodiscard]] DnsQueryResult performQuery(const QString& hostname,
                                               const QString& recordType,
-                                              const QString& dnsServer);
+                                              const QString& dns_server);
 };
 
 }  // namespace sak

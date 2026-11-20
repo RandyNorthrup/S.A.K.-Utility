@@ -61,6 +61,11 @@ public:
     void jumpToNewest();
     void renderMessages(bool scroll_to_bottom = true);
 
+    /// @p markdown (an assistant reply) as the rich text its bubble shows: headings, emphasis,
+    /// lists, links, inline code and fenced code blocks. Raw HTML in it stays text, a picture it
+    /// names becomes "[image]", and links are drawn but not followed.
+    [[nodiscard]] static QString renderedMarkdown(const QString& markdown);
+
 protected:
     void resizeEvent(QResizeEvent* event) override;
 
@@ -83,8 +88,9 @@ private:
     void addTranscriptHeading(QVBoxLayout* bubble_layout, QFrame* bubble, const Message& message);
     void addTranscriptBody(QVBoxLayout* bubble_layout,
                            QFrame* bubble,
-                           const QString& body,
-                           bool user);
+                           const Message& message,
+                           const QString& body);
+    [[nodiscard]] QPushButton* createCopyButton(QFrame* bubble, const Message& message);
     void addTranscriptToggle(QVBoxLayout* bubble_layout,
                              QFrame* bubble,
                              const Message& message,

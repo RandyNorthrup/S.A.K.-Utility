@@ -16,6 +16,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "path_reparse_guard.ps1")
+. (Join-Path $PSScriptRoot "web_engine_package_files.ps1")
 
 function Get-ArchiveOutputState([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -347,11 +348,16 @@ if ($packagedLocalProviderFiles) {
     throw "Refusing to archive package with local provider config file: $($packagedLocalProviderFiles[0].FullName)"
 }
 
+# A release carries the web host (the AI chat, the workflow canvas, the email preview): the glue, Qt WebEngine's
+# runtime and Chromium's notices (web_engine_package_files.ps1, docs/WEB_HOST_PLAN.md W3).
 $requiredPackageFiles = @(
     "sak_utility.exe",
     "sak_elevated_helper.exe",
-    "sak_script_types.dll"
-)
+    "sak_script_types.dll",
+    "sak_web_host_policy.dll",
+    $SakWebHostGlue,
+    "CHROMIUM_NOTICES.txt"
+) + $WebEnginePackageFiles
 foreach ($relativePath in $requiredPackageFiles) {
     $fullPath = Join-Path $packageDir $relativePath
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {

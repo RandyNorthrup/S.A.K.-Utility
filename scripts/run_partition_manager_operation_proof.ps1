@@ -395,17 +395,7 @@ try {
     "JOB STOPPED: `$(`$_.Exception.Message) at `$(`$_.InvocationInfo.ScriptLineNumber)" | Add-Content -LiteralPath "`$r\runner-$RunId.log"
 } finally { 'done' | Set-Content -LiteralPath "`$r\runner-done.txt" }
 "@
-    $code = @"
-`$r = '$RemoteRoot\jobs'
-New-Item -ItemType Directory -Force -Path `$r, '$RemoteRoot\work', '$output' | Out-Null
-# A run that stopped (a crash, a restart) leaves its virtual disks behind, and a row refuses to reuse
-# one. Only this suite's own work folder is cleared.
-foreach (`$stale in @(Get-ChildItem -LiteralPath '$RemoteRoot\work' -File | Where-Object { `$_.Extension -in '.vhdx', '.vhd' })) {
-    if ((Get-DiskImage -ImagePath `$stale.FullName -ErrorAction Stop).Attached) { Dismount-DiskImage -ImagePath `$stale.FullName -ErrorAction Stop | Out-Null }
-    Remove-Item -LiteralPath `$stale.FullName -Force
-    "removed a stale virtual disk: `$(`$stale.Name)"
-}
-foreach (`$f in 'runner-started.txt', 'runner-done.txt') { if (Test-Path "`$r\`$f") { Remove-Item "`$r\`$f" } }
+    $code = (Get-OpsRunPrepareCode -Root $RemoteRoot -Output $output) + @"
 [IO.File]::WriteAllText("`$r\runner-job.ps1", @'
 $job
 '@)
@@ -421,6 +411,37 @@ Register-ScheduledTask -TaskName '$Script:RunnerTask' -Action `$action -Principa
 "@
     Invoke-OpsRemote -Code $code | Write-Host
     return Wait-OpsRows -RunId $RunId
+}
+
+function Get-OpsRunPrepareCode {
+    <#
+    .SYNOPSIS
+        PowerShell for the PC, run before a run's rows: its folders, an evidence folder of its own, and
+        the stale virtual disks a stopped run left in the work folder.
+    .DESCRIPTION
+        A run's evidence folder is new: one that exists holds another run's evidence, and writing into
+        it would mix the two (it was created with -Force and used as it was). A run that stopped (a
+        crash, a restart) leaves its virtual disks behind, and a row refuses to reuse one; only this
+        suite's own work folder is cleared. A virtual disk Windows cannot read (a bugcheck can leave
+        one half written) stopped the whole run at Get-DiskImage: it cannot be attached, so it is
+        named and removed with the rest. One that is attached and cannot be detached still stops it.
+    #>
+    param([string]$Root, [string]$Output)
+    return @"
+`$r = '$Root\jobs'
+if (Test-Path -LiteralPath '$Output') { throw 'The evidence folder $Output exists already: it holds another run''s evidence, and a run writes to a folder of its own' }
+New-Item -ItemType Directory -Force -Path `$r, '$Root\work' | Out-Null
+New-Item -ItemType Directory -Path '$Output' | Out-Null
+foreach (`$stale in @(Get-ChildItem -LiteralPath '$Root\work' -File | Where-Object { `$_.Extension -in '.vhdx', '.vhd' })) {
+    `$image = `$null
+    try { `$image = Get-DiskImage -ImagePath `$stale.FullName -ErrorAction Stop } catch { "a stale virtual disk Windows cannot read: `$(`$stale.Name) (`$(`$_.Exception.Message))" }
+    if (`$null -ne `$image -and `$image.Attached) { Dismount-DiskImage -ImagePath `$stale.FullName -ErrorAction Stop | Out-Null }
+    Remove-Item -LiteralPath `$stale.FullName -Force
+    "removed a stale virtual disk: `$(`$stale.Name)"
+}
+foreach (`$f in 'runner-started.txt', 'runner-done.txt') { if (Test-Path "`$r\`$f") { Remove-Item "`$r\`$f" } }
+
+"@
 }
 
 function Wait-OpsRows {

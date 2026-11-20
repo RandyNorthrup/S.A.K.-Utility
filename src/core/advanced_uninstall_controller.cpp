@@ -15,6 +15,7 @@
 #include "sak/program_enumerator.h"
 #include "sak/restore_point_manager.h"
 #include "sak/uninstall_worker.h"
+#include "sak/user_accounts.h"
 
 #include <QFutureWatcher>
 #include <QMetaType>
@@ -119,6 +120,11 @@ UninstallWorker::Mode uninstallModeForProgram(const ProgramInfo& program) {
     if (program.source == ProgramInfo::Source::UWP ||
         program.source == ProgramInfo::Source::Provisioned) {
         return UninstallWorker::Mode::UwpRemove;
+    }
+    // Another account's program: its own uninstaller would run as this account and remove nothing
+    // of theirs, so its leftovers are listed instead, for that account (owner ruling 2026-11-17).
+    if (!accountSidOfRegistryPath(program.registryKeyPath).isEmpty()) {
+        return UninstallWorker::Mode::ForcedUninstall;
     }
     return UninstallWorker::Mode::Standard;
 }
@@ -423,7 +429,8 @@ AdvancedUninstallController::CleanupScreenResult AdvancedUninstallController::sc
     return result;
 }
 
-void AdvancedUninstallController::cleanLeftovers(const QVector<LeftoverItem>& selected_items) {
+void AdvancedUninstallController::cleanLeftovers(const QVector<LeftoverItem>& selected_items,
+                                                 const QStringList& confirmed_accounts) {
     if (refuseWhileEnumerationStopping(QStringLiteral("clean leftovers"))) {
         return;
     }
@@ -482,10 +489,12 @@ void AdvancedUninstallController::cleanLeftovers(const QVector<LeftoverItem>& se
     // through to a permanent delete, turning the recoverable removal the user asked for into an
     // irreversible one behind their back. A user who chose permanent deletion (m_useRecycleBin
     // false) reviewed the items and gets exactly that.
+    m_confirmed_accounts = confirmed_accounts;
     startCleanupWorker(screen.allowed,
                        screen.refused,
                        m_useRecycleBin,
                        /*require_recoverable=*/m_useRecycleBin);
+    m_confirmed_accounts.clear();  // a confirmation is for this one clean
 }
 
 void AdvancedUninstallController::startCleanupWorker(const QVector<LeftoverItem>& screened_items,
@@ -504,6 +513,7 @@ void AdvancedUninstallController::startCleanupWorker(const QVector<LeftoverItem>
     retireWorker(m_cleanupWorker, this);
     m_cleanupWorker = makeWorker<CleanupWorker>(screened_items, use_recycle_bin, this);
     m_cleanupWorker->setRequireRecoverable(require_recoverable);
+    m_cleanupWorker->setConfirmedAccounts(m_confirmed_accounts);
     connectCleanupWorkerSignals(m_cleanupWorker.get(), screened_items, generation);
     m_cleanupWorker->start();
 }

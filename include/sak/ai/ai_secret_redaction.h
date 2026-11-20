@@ -59,7 +59,10 @@ namespace sak::ai {
 
 /// @brief Replace anything that looks like a credential in @p text.
 ///
-/// Covers vendor-prefixed keys (OpenAI, Context7, GitHub, Slack, AWS, Google, Stripe), bearer
+/// Covers every secret registered with registerSecretValue(), vendor-prefixed keys (OpenAI and
+/// the other `sk-` vendors, xAI, Groq, Fireworks, Z.ai, Meta, Context7, GitHub, Slack, AWS,
+/// Google (AIza... and the newer AQ....), Stripe),
+/// JSON Web Tokens wherever they appear, bearer
 /// tokens across the whole base64/base64url/opaque alphabet, a `Cookie:` header line, the Wi-Fi
 /// passphrase `netsh wlan show profile ... key=clear` prints as `Key Content : ...`, and any
 /// `name=value` / `name: value` assignment whose name keyNamesASecret() accepts -- environment
@@ -87,5 +90,18 @@ namespace sak::ai {
 
 /// @brief redactSecretsInJson for a document whose root is an array.
 [[nodiscard]] QJsonArray redactSecretsInJson(const QJsonArray& array);
+
+/// @brief Remember @p value as a secret this process holds (an API key or sign-in token it
+/// loaded or was given), so redactSecrets() replaces it wherever it appears, whatever its shape.
+///
+/// WHY: a key with no vendor prefix -- Mistral's and Azure's are plain random strings -- matches
+/// no pattern, so it was redacted only when the field holding it was named like a secret (F-L4-2).
+/// The credential store registers every key it loads or saves; whoever holds a secret in memory
+/// for a request registers it the same way. A value shorter than kMinRegisteredSecretChars is not
+/// registered: it would match ordinary text. Thread-safe.
+inline constexpr qsizetype kMinRegisteredSecretChars = 12;
+void registerSecretValue(const QString& value);
+/// @brief Stop redacting @p value as a known secret (it was cleared or signed out).
+void forgetSecretValue(const QString& value);
 
 }  // namespace sak::ai

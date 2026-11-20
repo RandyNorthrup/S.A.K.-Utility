@@ -8,6 +8,7 @@
 
 #include "sak/app_paths.h"
 #include "sak/bundled_tools_manager.h"
+#include "sak/chocolatey_layout.h"
 #include "sak/format_utils.h"
 #include "sak/logger.h"
 #include "sak/no_follow_fs.h"
@@ -27,7 +28,6 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QProcessEnvironment>
-#include <QSaveFile>
 #include <QScopeGuard>
 #include <QSet>
 #include <QtConcurrent>
@@ -168,20 +168,25 @@ ProcessRunOptions packageFamilyOptions() {
 }
 
 /// Runs one choco install from @p held, choco.exe held since its check, by the real path the hold
-/// names, and lets the file go once choco has started.
-ProcessResult runHeldChoco(no_follow::HeldFile& held,
-                           const QStringList& args,
-                           const CancelCheck& should_cancel) {
-    // Point the child at the bundled portable Chocolatey root (the dir holding
-    // choco.exe), matching the search side. Without ChocolateyInstall a portable
-    // choco would fall back to %ProgramData%\chocolatey -- i.e. try to install
-    // onto the target machine's system location, which a portable tool must not
-    // do (and which does not exist on a clean target).
-    // A portable temp for this child only (the app itself keeps the normal %TEMP%).
-    QProcessEnvironment env =
-        sak::app_paths::withSessionTemp(QProcessEnvironment::systemEnvironment());
-    env.insert(QStringLiteral("ChocolateyInstall"), QFileInfo(held.path).absolutePath());
-
+/// names, and lets the file go once choco has started. The error, when choco could not be started,
+/// is the package's outcome text.
+std::expected<ProcessResult, QString> runHeldChoco(no_follow::HeldFile& held,
+                                                   const QStringList& args,
+                                                   const CancelCheck& should_cancel) {
+    // ChocolateyInstall is S.A.K.'s data\chocolatey, as for Application Management's installs:
+    // set to the bundle (tools\chocolatey), the package's shims landed among S.A.K.'s program
+    // files and every later elevated start was refused (L5, v0.9.3). Without it a portable choco
+    // would install into %ProgramData%\chocolatey. A portable temp for this child only.
+    const auto env = chocolatey_layout::chocoRunEnvironment(
+        QFileInfo(held.path).absolutePath(),
+        app_paths::dataRoot(),
+        app_paths::withSessionTemp(QProcessEnvironment::systemEnvironment()));
+    if (!env) {
+        return std::unexpected(
+            QStringLiteral("Not installed: Chocolatey's install folder in the data folder could "
+                           "not be prepared: %1")
+                .arg(env.error()));
+    }
     ProcessStreamingRequest request;
     request.program = held.path;
     request.on_started = [&held](qint64) {
@@ -191,7 +196,7 @@ ProcessResult runHeldChoco(no_follow::HeldFile& held,
     request.timeout_ms = offline::kInstallTimeoutPerPackageMs;
     request.should_cancel = should_cancel;
     request.options = packageFamilyOptions();
-    request.environment = env;
+    request.environment = *env;
     return runProcessStreaming(request);
 }
 
@@ -360,25 +365,10 @@ QString OfflineDeploymentWorker::newWorkDirPath(const QString& purpose) {
 
 std::expected<void, QString> OfflineDeploymentWorker::placeVerifiedCopy(
     const QString& source, const QString& target, const QByteArray& expected_sha256) {
-    const auto copied = no_follow::copyFileTo(source, target, no_follow::Publish::NoReplace);
-    if (!copied) {
-        return std::unexpected(copied.error());
-    }
-    QFile placed(target);
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    const bool read_back = placed.open(QIODevice::ReadOnly) && hash.addData(&placed);
-    placed.close();
-    if (read_back && hash.result() == expected_sha256) {
-        return {};
-    }
-    const auto removed = no_follow::removeTree(target);
-    return std::unexpected(
-        QStringLiteral("the copy at %1 does not read back as the original, so it was %2")
-            .arg(QDir::toNativeSeparators(target),
-                 removed ? QStringLiteral("removed")
-                         : QStringLiteral("left (it could not be "
-                                          "removed: ") +
-                               removed.error() + QLatin1Char(')')));
+    // The staged copy is read back before it gets its name, so a copy that does not match never
+    // appears at @p target at all (no_follow::copyFileToVerified).
+    return no_follow::copyFileToVerified(
+        source, target, no_follow::Publish::NoReplace, expected_sha256);
 }
 
 QString OfflineDeploymentWorker::safeInstallerFilename(const QString& raw_name,
@@ -424,16 +414,24 @@ bool OfflineDeploymentWorker::prepareOwnedWorkDir(const QString& work_dir, QStri
         error_out = workDirRefusal(WorkDirRefusal::Link, drive);
         return false;
     }
-    if (!QDir().mkpath(work_dir)) {
+    // Created and held without following a link anywhere on the way (owner ruling 2026-11-11).
+    const auto held = app_paths::holdFolder(work_dir, true);
+    if (!held) {
+        sak::logWarning("[OfflineDeployment] Work directory refused: {}",
+                        held.error().toStdString());
         error_out = workDirRefusal(WorkDirRefusal::CannotCreate, drive);
         return false;
     }
     // Stamp ownership (fail closed) so a later removeOwnedWorkDir() only ever deletes our tree. If
     // the marker cannot be written, the tree would be indistinguishable from a foreign dir at
-    // cleanup and never deleted -- so refuse the build rather than proceed unmarked.
-    QSaveFile stamp(marker);
+    // cleanup and never deleted -- so refuse the build rather than proceed unmarked. It is
+    // written in the held folder and published by name, so a link at the name is replaced.
     const QByteArray body = QByteArrayLiteral("S.A.K. Utility offline-deployment work directory\n");
-    if (!stamp.open(QIODevice::WriteOnly) || stamp.write(body) != body.size() || !stamp.commit()) {
+    const auto stamped =
+        no_follow::replaceFile(*held, QString::fromLatin1(offline::kWorkDirOwnershipMarker), body);
+    if (!stamped) {
+        sak::logWarning("[OfflineDeployment] Ownership marker not written: {}",
+                        stamped.error().toStdString());
         error_out = workDirRefusal(WorkDirRefusal::CannotWrite, drive);
         return false;
     }
@@ -463,7 +461,10 @@ OfflineDeploymentWorker::~OfflineDeploymentWorker() {
     if (m_operation_future.isRunning()) {
         // SAK-ALLOW-BLOCKING: cancel() above is cooperative and the pool task dereferences
         // this worker's members, which die when this body returns. Abandoning the wait would
-        // leave the task writing into freed state.
+        // leave the task writing into freed state. Owners on the GUI thread never get here
+        // with a task running: App Installation hands a running worker to sak::ThreadCustody
+        // (operationFuture()), which destroys it only once the task has returned; the
+        // assistant's offline downloads create and destroy theirs on a hosted job thread.
         m_operation_future.waitForFinished();
     }
 }
@@ -630,8 +631,9 @@ void OfflineDeploymentWorker::executeBuildListManifest(const QString& output_dir
         manifest.packages.append(entry);
     }
 
-    QDir(output_dir).mkpath(QStringLiteral("."));
-    if (manifest.packages.isEmpty() || !writeManifest(manifest, output_dir)) {
+    // The output folder is created and checked without following a link before anything lands.
+    if (manifest.packages.isEmpty() || !app_paths::holdFolder(output_dir, true) ||
+        !writeManifest(manifest, output_dir)) {
         m_running = false;
         QMetaObject::invokeMethod(
             this,
@@ -1405,13 +1407,17 @@ bool OfflineDeploymentWorker::installBundlePackage(const DeploymentManifestEntry
             entry, false, QStringLiteral("Bundled Chocolatey refused: %1").arg(choco_hold.error()));
         return false;
     }
-    const auto process = runHeldChoco(*choco_hold, chocoInstallArgs(entry, install_ctx), [this]() {
+    const auto process = runHeldChoco(*choco_hold, chocoInstallArgs(entry, install_ctx), [this] {
         return m_cancelled.load();
     });
+    if (!process) {
+        emitPackageOutcome(entry, false, process.error());
+        return false;
+    }
 
-    const bool success = !process.timed_out && !process.cancelled &&
-                         isSuccessInstallExitCode(process.exit_code);
-    emitPackageOutcome(entry, success, installOutcomeText(process, success));
+    const bool success = !process->timed_out && !process->cancelled &&
+                         isSuccessInstallExitCode(process->exit_code);
+    emitPackageOutcome(entry, success, installOutcomeText(*process, success));
     return success;
 }
 
@@ -1939,19 +1945,23 @@ bool OfflineDeploymentWorker::writeManifest(const DeploymentManifest& manifest,
     root["packages"] = packages_arr;
 
     const QString manifest_path = output_dir + "/" + offline::kManifestFilename;
-    // QSaveFile: write to a temp file and atomically rename on commit(), so a
-    // crash or short write never truncates a previously-good manifest (which
-    // installFromBundle would then reject as "empty or unreadable").
-    QSaveFile file(manifest_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        sak::logError("[OfflineDeploymentWorker] Cannot write manifest: {}",
-                      manifest_path.toStdString());
+    // Staged under a random name in the held output folder and published by name, so a crash or
+    // short write never truncates a previously-good manifest (which installFromBundle would then
+    // reject as "empty or unreadable"), and a link there is replaced, never written through.
+    auto file = app_paths::stageFile(manifest_path);
+    if (!file) {
+        sak::logError("[OfflineDeploymentWorker] Cannot write manifest: {}: {}",
+                      manifest_path.toStdString(),
+                      file.error().toStdString());
         return false;
     }
 
     const QJsonDocument doc(root);
-    const QByteArray json = doc.toJson(QJsonDocument::Indented);
-    if (file.write(json) != json.size() || !file.commit()) {
+    // CRLF line ends, as the text-mode write this replaced produced.
+    const QByteArray json =
+        doc.toJson(QJsonDocument::Indented).replace('\n', QByteArrayLiteral("\r\n"));
+    if (file->device().write(json) != json.size() ||
+        !file->publish(no_follow::Publish::ReplaceName)) {
         sak::logError("[OfflineDeploymentWorker] Failed to write manifest (original intact): {}",
                       manifest_path.toStdString());
         return false;

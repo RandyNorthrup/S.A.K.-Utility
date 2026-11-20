@@ -15,16 +15,16 @@
     {
       "id": "directory-reparse-refusal-disabled",
       "file": "src/ai/ai_store_file_loader.cpp",
-      "find": "    if (handleIsReparsePoint(directory_handle.get())) {",
-      "replace": "    if (directory.isEmpty() && handleIsReparsePoint(directory_handle.get())) {",
+      "find": "    if (handleIsLink(directory_handle.get())) {",
+      "replace": "    if (directory.isEmpty() && handleIsLink(directory_handle.get())) {",
       "expect": "killed",
       "why": "store_refusesReparseSkillDirectory loads an empty junction target, isolating the opened-root reparse guard from every per-file guard."
     },
     {
       "id": "file-parent-identity-refusal-weakened",
       "file": "src/ai/ai_store_file_loader.cpp",
-      "find": "    if (handleIsReparsePoint(file.get()) ||",
-      "replace": "    if (handleIsReparsePoint(file.get()) &&",
+      "find": "    if (handleIsLink(file.get()) ||",
+      "replace": "    if (handleIsLink(file.get()) &&",
       "expect": "killed",
       "why": "store_refusesDirectorySwapBeforeFileOpen replaces the enumerated directory with a junction immediately before CreateFileW; only the opened file parent identity check keeps the replacement outside the pinned root."
     },

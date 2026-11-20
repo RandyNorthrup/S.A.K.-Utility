@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "name": "Customer intake",
+  "group": "Reporting",
+  "icon": "clipboard",
+  "summary": "Record what the customer says is wrong and what they agreed to, then take a baseline report, back up BitLocker keys and make a restore point before any work.",
+  "order": 100,
+  "inputs": [
+    {
+      "id": "symptoms",
+      "label": "What the customer says is wrong",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "consent",
+      "label": "Has the customer agreed to the work, the restore point and the key backup?",
+      "type": "choice",
+      "required": true,
+      "choices": [
+        "yes",
+        "no"
+      ]
+    }
+  ],
+  "guidance": [
+    "instruction:evidence_policy",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin customer intake",
+      "sub": "Before any tool changes the PC",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "record-intake",
+      "kind": "step",
+      "title": "Record the symptoms and consent",
+      "body": "Write down, in the customer's words, what is wrong, when it started and what changed just before: an update, new software, a drop, a power cut. Note what matters most to them: which files, which apps, any deadline. Read back the work you plan, including a restore point and a BitLocker key backup, and record whether they agreed.",
+      "checks": [
+        "The symptoms are in the customer's words",
+        "The data the customer cares most about is named",
+        "Consent is recorded as given or refused"
+      ],
+      "evidence": "The symptoms, the priority data and the consent answer as recorded.",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "consent-given",
+      "kind": "decision",
+      "title": "Did the customer consent to the work?",
+      "body": "Use the consent answer recorded above. Without consent, nothing on the PC is changed.",
+      "decide": "technician",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "stop-no-consent",
+      "kind": "output",
+      "title": "Stop: no consent",
+      "body": "Change nothing on the PC. Record that the customer declined, what they were told about the risk of leaving the fault, and hand the PC back as it came in.",
+      "evidence": "The note that consent was refused and the PC was returned unchanged.",
+      "x": -300,
+      "y": 300
+    },
+    {
+      "id": "baseline",
+      "part": "part-baseline-report",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "bitlocker-keys",
+      "part": "part-bitlocker-key",
+      "x": 0,
+      "y": 400
+    },
+    {
+      "id": "restore-point",
+      "part": "part-restore-point",
+      "x": 0,
+      "y": 500
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 600
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "record-intake",
+      "type": "flow"
+    },
+    {
+      "from": "record-intake",
+      "to": "consent-given",
+      "type": "flow"
+    },
+    {
+      "from": "consent-given",
+      "to": "baseline",
+      "type": "flow",
+      "label": "yes"
+    },
+    {
+      "from": "consent-given",
+      "to": "stop-no-consent",
+      "type": "flow",
+      "label": "no"
+    },
+    {
+      "from": "baseline",
+      "to": "bitlocker-keys",
+      "type": "flow"
+    },
+    {
+      "from": "bitlocker-keys",
+      "to": "restore-point",
+      "type": "flow"
+    },
+    {
+      "from": "restore-point",
+      "to": "report",
+      "type": "flow"
+    }
+  ]
+}

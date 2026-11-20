@@ -6,6 +6,7 @@
 
 #include "sak/bandwidth_tester.h"
 
+#include "sak/app_paths.h"
 #include "sak/elevation_manager.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -45,20 +46,6 @@ QString ownedFirewallRuleName(uint16_t port) {
             .arg(QCoreApplication::applicationPid())
             .arg(QUuid::createUuid().toString(QUuid::Id128)));
 }
-
-/// Keeps the iPerf3 server's kill-on-close Job alive exactly as long as its QProcess (its parent).
-class ServerJobHolder final : public QObject {
-public:
-    ServerJobHolder(std::unique_ptr<WindowsProcessJob> job, QObject* parent)
-        : QObject(parent), m_job(std::move(job)) {
-        setObjectName(QStringLiteral("iperf3ServerJob"));
-    }
-
-    [[nodiscard]] WindowsProcessJob& job() const { return *m_job; }
-
-private:
-    std::unique_ptr<WindowsProcessJob> m_job;
-};
 
 constexpr int kProcessTimeout = 120'000;      // 2 minutes max for iPerf3
 constexpr int kServerStartTimeout = 3000;
@@ -350,28 +337,21 @@ QProcess* BandwidthTester::containedServerProcess(uint16_t port,
                                                   const QString& ruleName) {
     // The server runs inside a kill-on-close Job: if this app crashes, closing the Job ends the
     // server too, instead of leaving it listening (and its inbound rule allowing) for good.
-    auto created_job = WindowsProcessJob::create();
-    if (!created_job) {
-        Q_EMIT errorOccurred(
-            QStringLiteral("Cannot contain the iPerf3 server: %1").arg(created_job.error()));
-        return nullptr;
-    }
-    std::unique_ptr<WindowsProcessJob> job = std::move(*created_job);
     m_serverProcess = new QProcess(this);
     QProcess* const server = m_serverProcess;  // a FailedToStart handler nulls the member
     server->setProgram(m_iperf3Path);
     server->setArguments(iperfServerArguments(port, bind_address));
+    // W-D9: every child here starts in the working directory captured at start, never this
+    // process's own of the moment (data\webwd while the web host makes a page's objects, W-D7).
+    server->setWorkingDirectory(sak::app_paths::childWorkingDirectory());
     connectServerProcessSignals(ruleName, port);
-    if (const auto installed = job->installOn(*server); !installed) {
+    if (const auto contained = ContainedProcessJob::containBeforeStart(*server); !contained) {
         Q_EMIT errorOccurred(
-            QStringLiteral("Cannot contain the iPerf3 server: %1").arg(installed.error()));
+            QStringLiteral("Cannot contain the iPerf3 server: %1").arg(contained.error()));
         m_serverProcess = nullptr;
         server->deleteLater();
         return nullptr;
     }
-    // The Job lives exactly as long as the server's QProcess: ~QProcess stops and reaps the
-    // server first, then this child closes the emptied Job.
-    new ServerJobHolder(std::move(job), server);
     return server;
 }
 
@@ -472,23 +452,18 @@ void BandwidthTester::onServerFirewallRule(QProcess* server, bool added, const Q
 }
 
 void BandwidthTester::launchServer(QProcess* server) {
-    // The one child by that name is the ServerJobHolder containedServerProcess attached (no
-    // Q_OBJECT, so it is found by name rather than by type).
-    const auto* holder = static_cast<const ServerJobHolder*>(
-        server->findChild<QObject*>(QStringLiteral("iperf3ServerJob"), Qt::FindDirectChildrenOnly));
-    Q_ASSERT(holder != nullptr);
     server->start();
     const bool started = server->waitForStarted(sak::kTimeoutProcessStartMs);
-    if (const auto completed = holder->job().completeLaunch(*server, started); !completed) {
-        // Fail closed: a server the Job did not capture must not keep running.
+    // Fail closed: completeAfterStart kills a server the Job did not capture.
+    if (const auto completed = ContainedProcessJob::completeAfterStart(*server, started);
+        !completed) {
         Q_EMIT errorOccurred(
             QStringLiteral("iPerf3 server was not contained: %1").arg(completed.error()));
-        server->kill();
     }
 }
 
-void BandwidthTester::connectServerProcessSignals(const QString& ruleName, uint16_t port) {
-    connect(m_serverProcess, &QProcess::readyReadStandardOutput, this, [this]() {
+void BandwidthTester::connectServerOutput(const std::shared_ptr<QByteArray>& report) {
+    connect(m_serverProcess, &QProcess::readyReadStandardOutput, this, [this, report] {
         // Read from the process that actually emitted the signal, not the mutable
         // m_serverProcess member: after a stop (member nulled, deleteLater queued) a
         // still-queued readyRead would otherwise dereference a null or superseded pointer.
@@ -496,17 +471,41 @@ void BandwidthTester::connectServerProcessSignals(const QString& ruleName, uint1
         if (process == nullptr) {
             return;
         }
-        const auto data = process->readAllStandardOutput();
+        const auto data = takeServerOutput(*process, *report);
         for (const auto& line : extractAcceptedClientLines(QString::fromUtf8(data))) {
             Q_EMIT serverClientConnected(line);
         }
     });
+}
+
+QByteArray BandwidthTester::takeServerOutput(QProcess& process, QByteArray& report) {
+    // With -J the server writes one JSON report, at the end of the test it served. Bounded like a
+    // client's report; past the bound it is not a report worth reading.
+    const QByteArray data = process.readAllStandardOutput();
+    if (report.size() <= kMaxIperfJsonBytes) {
+        report.append(data);
+    }
+    return data;
+}
+
+void BandwidthTester::connectServerProcessSignals(const QString& ruleName, uint16_t port) {
+    const auto report = std::make_shared<QByteArray>();
+    connectServerOutput(report);
 
     connect(m_serverProcess,
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this,
-            [this, ruleName](int, QProcess::ExitStatus) {
+            [this, ruleName, report](int, QProcess::ExitStatus) {
                 auto* process = qobject_cast<QProcess*>(sender());
+                if (process != nullptr) {
+                    // The report's tail may still be unread when the process ends.
+                    takeServerOutput(*process, *report);
+                }
+                // The server served a test: show what it measured. A server stopped before any
+                // test ran wrote no report, and nothing is shown for it.
+                if (const auto served = parseIperfServerJson(*report); served.has_value()) {
+                    Q_EMIT serverTestServed(*served);
+                }
                 if (process != nullptr && m_serverProcess == process) {
                     m_serverProcess = nullptr;
                     process->deleteLater();
@@ -740,6 +739,60 @@ std::optional<BandwidthTestResult> BandwidthTester::parseIperfJson(const QByteAr
     return result;
 }
 
+namespace {
+
+// The client's address as a dual-stack listener reports it, with an IPv4-mapped prefix removed.
+QString servedClientAddress(const QJsonObject& start) {
+    const QString client = start.value(QStringLiteral("accepted_connection"))
+                               .toObject()
+                               .value(QStringLiteral("host"))
+                               .toString();
+    const QString mapped = QStringLiteral("::ffff:");
+    return client.startsWith(mapped, Qt::CaseInsensitive) ? client.mid(mapped.size()) : client;
+}
+
+void readServedThroughput(const QJsonObject& end, bool udp, IperfServedTest& served) {
+    if (udp) {
+        const auto sum = end.value(QStringLiteral("sum")).toObject();
+        served.received_mbps = sum.value(QStringLiteral("bits_per_second")).toDouble() / kMegabit;
+        served.duration_sec = sum.value(QStringLiteral("seconds")).toDouble();
+        return;
+    }
+    const auto received = end.value(QStringLiteral("sum_received")).toObject();
+    const auto sent = end.value(QStringLiteral("sum_sent")).toObject();
+    served.received_mbps = received.value(QStringLiteral("bits_per_second")).toDouble() / kMegabit;
+    served.sent_mbps = sent.value(QStringLiteral("bits_per_second")).toDouble() / kMegabit;
+    served.duration_sec = std::max(received.value(QStringLiteral("seconds")).toDouble(),
+                                   sent.value(QStringLiteral("seconds")).toDouble());
+}
+
+}  // namespace
+
+std::optional<IperfServedTest> BandwidthTester::parseIperfServerJson(const QByteArray& json) {
+    if (json.isEmpty() || json.size() > kMaxIperfJsonBytes) {
+        return std::nullopt;
+    }
+    const auto doc = QJsonDocument::fromJson(json);
+    if (!doc.isObject()) {
+        return std::nullopt;
+    }
+    const auto root = doc.object();
+    const auto end = root.value(QStringLiteral("end")).toObject();
+    IperfServedTest served;
+    served.client_address = servedClientAddress(root.value(QStringLiteral("start")).toObject());
+    // A served test names its client and ends with a throughput summary; anything else (an
+    // idle-timeout exit, an error object) is not a test that happened.
+    const bool udp = end.contains(QStringLiteral("sum"));
+    const bool tcp = end.contains(QStringLiteral("sum_received")) ||
+                     end.contains(QStringLiteral("sum_sent"));
+    if (served.client_address.isEmpty() || (!udp && !tcp)) {
+        return std::nullopt;
+    }
+    served.protocol = udp ? QStringLiteral("UDP") : QStringLiteral("TCP");
+    readServedThroughput(end, udp, served);
+    return served;
+}
+
 void BandwidthTester::runHttpSpeedTest() {
     m_cancelled.store(false);
 
@@ -863,6 +916,7 @@ void BandwidthTester::removeStaleFirewallRules() {
         return;
     }
     auto* lister = new QProcess(this);
+    lister->setWorkingDirectory(sak::app_paths::childWorkingDirectory());
     connect(lister,
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this,
@@ -937,6 +991,7 @@ void BandwidthTester::createFirewallRule(const QString& ruleName,
         return;
     }
     auto* proc = new QProcess(this);
+    proc->setWorkingDirectory(sak::app_paths::childWorkingDirectory());
     // Track the in-flight add so a remove requested before it finishes serializes
     // behind it (see removeFirewallRule) instead of racing and leaking a rule.
     m_firewallAddProcess = proc;
@@ -1019,6 +1074,7 @@ void BandwidthTester::executeFirewallDelete(const QString& ruleName) {
         return;
     }
     auto* proc = new QProcess(this);
+    proc->setWorkingDirectory(sak::app_paths::childWorkingDirectory());
     connect(proc, &QProcess::errorOccurred, proc, [proc](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             sak::logWarning("Failed to start netsh for firewall rule removal: {}",

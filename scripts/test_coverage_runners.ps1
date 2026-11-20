@@ -3,21 +3,17 @@
 
 <#
 .SYNOPSIS
-    Hermetic fail-closed tests for line- and branch-coverage runners.
+    Hermetic fail-closed tests for the branch-coverage runner (scripts/run_branch_coverage.ps1).
 #>
 
 [CmdletBinding()]
 param(
-    [string]$LineCoverageScript = '',
     [string]$BranchCoverageScript = '',
     [string]$Case = 'all'
 )
 
 $ErrorActionPreference = 'Stop'
 $ScriptRoot = Split-Path -Parent $PSCommandPath
-if ([string]::IsNullOrWhiteSpace($LineCoverageScript)) {
-    $LineCoverageScript = Join-Path $ScriptRoot 'run_coverage.ps1'
-}
 if ([string]::IsNullOrWhiteSpace($BranchCoverageScript)) {
     $BranchCoverageScript = Join-Path $ScriptRoot 'run_branch_coverage.ps1'
 }
@@ -36,32 +32,26 @@ function Should-Run([string]$Name) {
 
 function Set-FakeMode {
     param(
-        [int]$OccExit = 0,
         [int]$CtestExit = 0,
         [int]$ProfdataExit = 0,
         [int]$CovReportExit = 0,
         [int]$CovShowExit = 0,
-        [int]$LineReportMode = 1,
+        [int]$CovExportExit = 0,
         [bool]$WriteProfile = $false,
         [bool]$WriteSummary = $true,
         [bool]$WriteShow = $true,
-        [string]$LineXml = '',
-        [string]$LineHtml = '',
         [string]$Merged = '',
         [string]$CovLog = '',
         [string]$ProfilePath = ''
     )
-    $env:SAK_FAKE_OCC_EXIT = [string]$OccExit
     $env:SAK_FAKE_CTEST_EXIT = [string]$CtestExit
     $env:SAK_FAKE_PROFDATA_EXIT = [string]$ProfdataExit
     $env:SAK_FAKE_COV_REPORT_EXIT = [string]$CovReportExit
     $env:SAK_FAKE_COV_SHOW_EXIT = [string]$CovShowExit
-    $env:SAK_FAKE_LINE_REPORT_MODE = [string]$LineReportMode
+    $env:SAK_FAKE_COV_EXPORT_EXIT = [string]$CovExportExit
     $env:SAK_FAKE_WRITE_PROFILE = if ($WriteProfile) { '1' } else { '0' }
     $env:SAK_FAKE_WRITE_SUMMARY = if ($WriteSummary) { '1' } else { '0' }
     $env:SAK_FAKE_WRITE_SHOW = if ($WriteShow) { '1' } else { '0' }
-    $env:SAK_FAKE_LINE_XML = $LineXml
-    $env:SAK_FAKE_LINE_HTML = $LineHtml
     $env:SAK_FAKE_MERGED = $Merged
     $env:SAK_FAKE_COV_LOG = $CovLog
     $env:SAK_FAKE_PROFILE_PATH = $ProfilePath
@@ -81,13 +71,6 @@ function Assert-Failed([object]$Result, [string]$Pattern, [string]$Message) {
     Assert-True ($diagnostic -match $Pattern) "$Message (diagnostic: $diagnostic)"
 }
 
-function Initialize-LineBuild([string]$Root) {
-    $build = Join-Path $Root 'line-build'
-    New-Item -ItemType Directory -Force -Path (Join-Path $build 'tests\RelWithDebInfo') |
-        Out-Null
-    return $build
-}
-
 function Initialize-BranchBuild([string]$Root, [string]$FakeExe) {
     $build = Join-Path $Root 'branch-build'
     $tests = Join-Path $build 'tests'
@@ -99,14 +82,6 @@ function Initialize-BranchBuild([string]$Root, [string]$FakeExe) {
     return $build
 }
 
-function Invoke-LineCase([string]$Build, [string]$Out, [string]$Occ, [string]$FakeTools) {
-    $arguments = @(
-        '-TestRegex', '^test_fake$', '-BuildDir', $Build, '-OutDir', $Out,
-        '-QtBin', $FakeTools, '-OpenCppCoveragePath', $Occ
-    )
-    return Invoke-Runner -Script $LineCoverageScript -Arguments $arguments
-}
-
 function Invoke-BranchCase {
     param(
         [string]$Build,
@@ -114,13 +89,16 @@ function Invoke-BranchCase {
         [string]$Ctest,
         [string]$Profdata,
         [string]$Cov,
-        [string]$FakeTools
+        [string]$FakeTools,
+        [string]$SummaryJson = ''
     )
     $arguments = @(
         '-TestRegex', '^test_fake$', '-BuildDir', $Build, '-OutDir', $Out,
-        '-QtBin', $FakeTools, '-CtestPath', $Ctest,
-        '-LlvmProfdataPath', $Profdata, '-LlvmCovPath', $Cov
+        '-QtBin', $FakeTools, '-LlvmProfdataPath', $Profdata, '-LlvmCovPath', $Cov
     )
+    # An empty -Ctest leaves ctest to the runner's PATH lookup.
+    if ($Ctest) { $arguments += @('-CtestPath', $Ctest) }
+    if ($SummaryJson) { $arguments += @('-SummaryJson', $SummaryJson) }
     return Invoke-Runner -Script $BranchCoverageScript -Arguments $arguments
 }
 
@@ -135,10 +113,10 @@ $testRoot = Join-Path $ProjectRoot "build\coverage-runner-tests-$PID"
 $outsideRoot = Join-Path ([System.IO.Path]::GetTempPath()) "sak-coverage-outside-$PID"
 $junctions = [System.Collections.Generic.List[string]]::new()
 $fakeVariables = @(
-    'SAK_FAKE_OCC_EXIT', 'SAK_FAKE_CTEST_EXIT', 'SAK_FAKE_PROFDATA_EXIT',
-    'SAK_FAKE_COV_REPORT_EXIT', 'SAK_FAKE_COV_SHOW_EXIT', 'SAK_FAKE_LINE_REPORT_MODE',
+    'SAK_FAKE_CTEST_EXIT', 'SAK_FAKE_PROFDATA_EXIT',
+    'SAK_FAKE_COV_REPORT_EXIT', 'SAK_FAKE_COV_SHOW_EXIT',
     'SAK_FAKE_WRITE_PROFILE', 'SAK_FAKE_WRITE_SUMMARY', 'SAK_FAKE_WRITE_SHOW',
-    'SAK_FAKE_LINE_XML', 'SAK_FAKE_LINE_HTML', 'SAK_FAKE_MERGED', 'SAK_FAKE_COV_LOG',
+    'SAK_FAKE_MERGED', 'SAK_FAKE_COV_LOG',
     'SAK_FAKE_PROFILE_PATH', 'SAK_FAKE_CTEST_PATH'
 )
 
@@ -163,35 +141,19 @@ public static class FakeCoverageTool {
         int value;
         return Int32.TryParse(Environment.GetEnvironmentVariable(name), out value) ? value : 0;
     }
-    static void WriteLineReport() {
-        string path = Environment.GetEnvironmentVariable("SAK_FAKE_LINE_XML");
-        int mode = ExitValue("SAK_FAKE_LINE_REPORT_MODE");
-        if (mode == 0 || String.IsNullOrEmpty(path)) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(path));
-        string xml = mode == 2
-            ? "<coverage><packages /></coverage>"
-            : "<coverage><packages><package><classes><class filename=\"C:\\repo\\src\\core\\fake.cpp\"><lines><line hits=\"1\" /></lines></class></classes></package></packages></coverage>";
-        File.WriteAllText(path, xml);
-        string html = Environment.GetEnvironmentVariable("SAK_FAKE_LINE_HTML");
-        if (!String.IsNullOrEmpty(html) && mode != 3) {
-            Directory.CreateDirectory(html);
-            File.WriteAllText(Path.Combine(html, "index.html"), "fresh");
-        }
-    }
     static int RunCtest() {
+        string covLog = Environment.GetEnvironmentVariable("SAK_FAKE_COV_LOG");
+        if (!String.IsNullOrEmpty(covLog)) {
+            File.AppendAllText(covLog, "LLVM_PROFILE_FILE=" +
+                Environment.GetEnvironmentVariable("LLVM_PROFILE_FILE") + Environment.NewLine);
+            File.AppendAllText(covLog, "CTEST|" + String.Join("|", Environment.GetCommandLineArgs()) +
+                Environment.NewLine);
+        }
         if (Environment.GetEnvironmentVariable("SAK_FAKE_WRITE_PROFILE") == "1") {
             File.WriteAllText(Environment.GetEnvironmentVariable("SAK_FAKE_PROFILE_PATH"), "raw");
         }
         Console.WriteLine("fake ctest");
         return ExitValue("SAK_FAKE_CTEST_EXIT");
-    }
-    static int RunOcc() {
-        WriteLineReport();
-        int ownExit = ExitValue("SAK_FAKE_OCC_EXIT");
-        if (ownExit != 0) return ownExit;
-        Process child = Process.Start(Environment.GetEnvironmentVariable("SAK_FAKE_CTEST_PATH"));
-        child.WaitForExit();
-        return child.ExitCode;
     }
     static int RunProfdata() {
         int result = ExitValue("SAK_FAKE_PROFDATA_EXIT");
@@ -202,22 +164,33 @@ public static class FakeCoverageTool {
         string log = Environment.GetEnvironmentVariable("SAK_FAKE_COV_LOG");
         File.AppendAllText(log, String.Join("|", args) + Environment.NewLine);
         bool report = args.Length > 0 && args[0] == "report";
-        int result = ExitValue(report ? "SAK_FAKE_COV_REPORT_EXIT" : "SAK_FAKE_COV_SHOW_EXIT");
+        bool export = args.Length > 0 && args[0] == "export";
+        int result = ExitValue(report ? "SAK_FAKE_COV_REPORT_EXIT" :
+            (export ? "SAK_FAKE_COV_EXPORT_EXIT" : "SAK_FAKE_COV_SHOW_EXIT"));
         if (result != 0) return result;
+        if (export) {
+            Console.WriteLine("{\"data\":[{\"files\":[]}]}");
+            return 0;
+        }
         if (report && Environment.GetEnvironmentVariable("SAK_FAKE_WRITE_SUMMARY") == "1") {
             Console.WriteLine("Filename Regions Missed Regions Cover");
         }
         if (!report && Environment.GetEnvironmentVariable("SAK_FAKE_WRITE_SHOW") == "1") {
-            Console.WriteLine("C:\\repo\\src\\core\\fake.cpp:");
-            Console.WriteLine("   10|      1|if (value) {");
-            Console.WriteLine("     |       |  Branch (10:5): [True: 0, False: 1]");
+            int dirAt = Array.IndexOf(args, "-output-dir");
+            if (dirAt < 0 || dirAt + 1 >= args.Length) return 96;
+            string dir = Path.Combine(args[dirAt + 1], "coverage", "C", "repo", "src", "core");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(args[dirAt + 1], "index.txt"), "Filename Regions");
+            File.WriteAllText(Path.Combine(dir, "fake.cpp.txt"),
+                "C:\\repo\\src\\core\\fake.cpp:\r\n" +
+                "   10|      1|if (value) {\r\n" +
+                "     |       |  Branch (10:5): [True: 0, False: 1]\r\n");
         }
         return 0;
     }
     public static int Main(string[] args) {
         string name = Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location);
         name = name.ToLowerInvariant();
-        if (name == "opencppcoverage") return RunOcc();
         if (name == "ctest") return RunCtest();
         if (name == "llvm-profdata") return RunProfdata();
         if (name == "llvm-cov") return RunCov(args);
@@ -238,76 +211,13 @@ public static class FakeCoverageTool {
     if ($compile.exit_code -ne 0 -or -not (Test-Path -LiteralPath $baseExe -PathType Leaf)) {
         throw "Could not compile fake coverage tool: $($compile.stderr)"
     }
-    foreach ($name in @('OpenCppCoverage.exe', 'ctest.exe', 'llvm-profdata.exe', 'llvm-cov.exe')) {
+    foreach ($name in @('ctest.exe', 'llvm-profdata.exe', 'llvm-cov.exe')) {
         Copy-Item -LiteralPath $baseExe -Destination (Join-Path $fakeTools $name) -Force
     }
-    $occ = Join-Path $fakeTools 'OpenCppCoverage.exe'
     $ctest = Join-Path $fakeTools 'ctest.exe'
     $profdata = Join-Path $fakeTools 'llvm-profdata.exe'
     $cov = Join-Path $fakeTools 'llvm-cov.exe'
     $env:SAK_FAKE_CTEST_PATH = $ctest
-
-    $lineBuild = Initialize-LineBuild -Root $testRoot
-    if (Should-Run 'line_stale') {
-        $out = Join-Path $lineBuild 'line-stale'
-        New-Item -ItemType Directory -Force -Path (Join-Path $out 'html') | Out-Null
-        $staleXml = '<coverage><packages><package><classes><class filename="C:\repo\src\core\' +
-            'stale.cpp"><lines><line hits="1" /></lines></class></classes></package></packages>' +
-            '</coverage>'
-        Set-Content -LiteralPath (Join-Path $out 'coverage.xml') -Value $staleXml
-        Set-Content -LiteralPath (Join-Path $out 'html\index.html') -Value 'stale'
-        Set-FakeMode -LineReportMode 0 -LineXml (Join-Path $out 'coverage.xml') -LineHtml (
-            Join-Path $out 'html'
-        )
-        $result = Invoke-LineCase $lineBuild $out $occ $fakeTools
-        Assert-Failed $result 'produced no report' 'Stale line report was accepted'
-        Assert-True (-not (Test-Path (Join-Path $out 'coverage.xml'))) 'Stale XML survived'
-        Assert-True (-not (Test-Path (Join-Path $out 'html'))) 'Stale HTML survived'
-    }
-    if (Should-Run 'line_child_failure') {
-        $out = Join-Path $lineBuild 'line-child-failure'
-        Set-FakeMode -CtestExit 23 -LineReportMode 1 -LineXml (
-            Join-Path $out 'coverage.xml'
-        ) -LineHtml (Join-Path $out 'html')
-        $result = Invoke-LineCase $lineBuild $out $occ $fakeTools
-        Assert-Failed $result 'exit code 23' 'Child CTest failure was not propagated through OCC'
-        Assert-True (-not (Test-Path (Join-Path $out 'coverage.xml'))) 'Failed run kept XML'
-    }
-    if (Should-Run 'line_tool_failure') {
-        $out = Join-Path $lineBuild 'line-tool-failure'
-        Set-FakeMode -OccExit 19 -LineReportMode 1 -LineXml (
-            Join-Path $out 'coverage.xml'
-        ) -LineHtml (Join-Path $out 'html')
-        $result = Invoke-LineCase $lineBuild $out $occ $fakeTools
-        Assert-Failed $result 'exit code 19' 'OpenCppCoverage failure was not propagated'
-        Assert-True (-not (Test-Path (Join-Path $out 'coverage.xml'))) 'Failed OCC kept XML'
-    }
-    if (Should-Run 'line_empty') {
-        $out = Join-Path $lineBuild 'line-empty'
-        Set-FakeMode -LineReportMode 2 -LineXml (Join-Path $out 'coverage.xml') -LineHtml (
-            Join-Path $out 'html'
-        )
-        $result = Invoke-LineCase $lineBuild $out $occ $fakeTools
-        Assert-Failed $result 'zero measured' 'Empty line report was accepted'
-    }
-    if (Should-Run 'line_missing_html') {
-        $out = Join-Path $lineBuild 'line-missing-html'
-        Set-FakeMode -LineReportMode 3 -LineXml (Join-Path $out 'coverage.xml') -LineHtml (
-            Join-Path $out 'html'
-        )
-        $result = Invoke-LineCase $lineBuild $out $occ $fakeTools
-        Assert-Failed $result 'HTML report' 'Missing line-coverage HTML was accepted'
-    }
-    if (Should-Run 'line_positive') {
-        $out = Join-Path $lineBuild 'line-positive'
-        Set-FakeMode -LineReportMode 1 -LineXml (Join-Path $out 'coverage.xml') -LineHtml (
-            Join-Path $out 'html'
-        )
-        $result = Invoke-LineCase $lineBuild $out $occ $fakeTools
-        Assert-True ($result.exit_code -eq 0) "Valid line coverage failed: $($result.stderr)"
-        Assert-True (Test-Path (Join-Path $out 'coverage.xml')) 'Fresh line XML missing'
-        Assert-True (Test-Path (Join-Path $out 'html\index.html')) 'Fresh line HTML missing'
-    }
 
     $branchBuild = Initialize-BranchBuild -Root $testRoot -FakeExe $env:ComSpec
     function Set-BranchMode {
@@ -317,6 +227,7 @@ public static class FakeCoverageTool {
             [int]$ProfdataExit = 0,
             [int]$ReportExit = 0,
             [int]$ShowExit = 0,
+            [int]$ExportExit = 0,
             [bool]$Profile = $true,
             [bool]$Summary = $true,
             [bool]$Show = $true
@@ -326,6 +237,7 @@ public static class FakeCoverageTool {
             ProfdataExit = $ProfdataExit
             CovReportExit = $ReportExit
             CovShowExit = $ShowExit
+            CovExportExit = $ExportExit
             WriteProfile = $Profile
             WriteSummary = $Summary
             WriteShow = $Show
@@ -407,49 +319,113 @@ public static class FakeCoverageTool {
             "First-party coverage filter was not preserved for report and show: " +
             "count=$filterCount expected=$expectedFilter actual=$covArgs"
         )
+        Assert-True ($covArgs -match 'LLVM_PROFILE_FILE=.*sak-%p-%m\.profraw') (
+            "Test processes do not get a profile per process ID and binary: $covArgs"
+        )
+        Assert-True ($covArgs -match 'show\|.*-output-dir\|') (
+            "llvm-cov show did not write per-file output: $covArgs"
+        )
+        Assert-True (@(Get-ChildItem -LiteralPath $out -Directory -Filter 'annotated-*').Count -eq 0) (
+            'The annotated-source scratch directory was left behind'
+        )
     }
 
-    foreach ($runner in @('line', 'branch')) {
-        $isLine = $runner -eq 'line'
-        $build = if ($isLine) { $lineBuild } else { $branchBuild }
+    # A RelWithDebInfo test now sits beside the program (the build folder under Ninja); a copy left
+    # under tests/ by an older layout loses to it, so llvm-cov reads the binary that ran.
+    if (Should-Run 'branch_exe_beside_program') {
+        $besideBuild = Initialize-BranchBuild -Root (Join-Path $testRoot 'beside') -FakeExe $env:ComSpec
+        $besideExe = Join-Path $besideBuild 'test_fake.exe'
+        Copy-Item -LiteralPath $env:ComSpec -Destination $besideExe -Force
+        $out = Join-Path $besideBuild 'branch-beside'
+        Set-BranchMode $out
+        $result = Invoke-BranchCase $besideBuild $out $ctest $profdata $cov $fakeTools
+        Assert-True ($result.exit_code -eq 0) "Coverage with a test beside the program failed: $($result.stderr)"
+        $reportLine = @(Get-Content (Join-Path $out 'cov-args.log') | Where-Object { $_ -like 'report|*' })[0]
+        Assert-True ($reportLine.StartsWith("report|$besideExe|") -and $reportLine -notmatch '-object') (
+            "llvm-cov did not read the executable beside the program alone: $reportLine"
+        )
+    }
+
+    # ctest found on PATH twice (a developer environment adds Visual Studio's CMake): the runner
+    # takes the first, as PATH order says, instead of stopping on an array of both.
+    if (Should-Run 'branch_ctest_on_path_twice') {
+        $out = Join-Path $branchBuild 'branch-ctest-on-path-twice'
+        Set-BranchMode $out
+        $first = Join-Path $testRoot 'ctest-first'
+        $second = Join-Path $testRoot 'ctest-second'
+        foreach ($dir in @($first, $second)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Copy-Item -LiteralPath $ctest -Destination (Join-Path $dir 'ctest.exe') -Force
+        }
+        $savedPath = $env:PATH
+        try {
+            $env:PATH = "$first;$second;$savedPath"
+            $result = Invoke-BranchCase $branchBuild $out '' $profdata $cov $fakeTools
+        } finally {
+            $env:PATH = $savedPath
+        }
+        Assert-True ($result.exit_code -eq 0) (
+            "Two ctest.exe on PATH stopped the run: $($result.stdout) $($result.stderr)"
+        )
+    }
+
+    # -SummaryJson: the per-file export the coverage ledger reads is written beside the reports,
+    # through the same first-party filter, and a failed export leaves no report at all.
+    if (Should-Run 'branch_summary_json') {
+        $out = Join-Path $branchBuild 'branch-summary-json'
+        Set-BranchMode $out
+        $json = Join-Path $out 'coverage-summary.json'
+        $result = Invoke-BranchCase $branchBuild $out $ctest $profdata $cov $fakeTools -SummaryJson $json
+        Assert-True ($result.exit_code -eq 0) "Branch coverage with a summary failed: $($result.stderr)"
+        Assert-True (Test-Path $json) 'The per-file summary JSON was not written'
+        $parsed = Get-Content -Raw $json | ConvertFrom-Json
+        Assert-True ($null -ne $parsed.data) 'The per-file summary is not the export JSON'
+        $covArgs = Get-Content -Raw (Join-Path $out 'cov-args.log')
+        $expectedFilter = '(Qt[\\/]|vcpkg[\\/]|tests[\\/]|third_party[\\/])'
+        $filterCount = ([regex]::Matches($covArgs, [regex]::Escape($expectedFilter))).Count
+        Assert-True ($filterCount -eq 3) "The export did not use the first-party filter: $covArgs"
+        Assert-True ($covArgs -match 'export\|.*-summary-only') 'The export was not summary-only'
+        $junit = Join-Path $out 'ctest-junit.xml'
+        Assert-True ($covArgs -match ('CTEST\|.*\|--output-junit\|' + [regex]::Escape($junit))) (
+            "CTest was not asked for its JUnit report beside the summary: $covArgs"
+        )
+    }
+    if (Should-Run 'branch_export_failure') {
+        $out = Join-Path $branchBuild 'branch-export-failure'
+        Set-BranchMode $out -ExportExit 21
+        $json = Join-Path $out 'coverage-summary.json'
+        $result = Invoke-BranchCase $branchBuild $out $ctest $profdata $cov $fakeTools -SummaryJson $json
+        Assert-Failed $result 'export failed.*21' 'A failed llvm-cov export was accepted'
+        Assert-True (-not (Test-Path $json)) 'A failed export left a summary JSON'
+        Assert-True (-not (Test-Path (Join-Path $out 'BRANCH-SUMMARY.txt'))) (
+            'A failed export left the branch summary')
+    }
+
+    foreach ($runner in @('branch')) {
+        $build = $branchBuild
         if (Should-Run ($runner + '_outside')) {
             $outside = Join-Path $outsideRoot ($runner + '-outside')
             New-Item -ItemType Directory -Force -Path $outside | Out-Null
             $sentinel = Join-Path $outside 'sentinel.txt'
             Set-Content -LiteralPath $sentinel -Value 'keep' -Encoding ascii
-            Set-FakeMode -LineReportMode 0
-            if (-not $isLine) { Set-BranchMode $outside }
-            $result = if ($isLine) {
-                Invoke-LineCase $build $outside $occ $fakeTools
-            } else {
-                Invoke-BranchCase $build $outside $ctest $profdata $cov $fakeTools
-            }
+            Set-BranchMode $outside
+            $result = Invoke-BranchCase $build $outside $ctest $profdata $cov $fakeTools
             Assert-Failed $result 'strict descendant' "Outside $runner output was accepted"
             Assert-True ((Get-Content -Raw $sentinel).Trim() -eq 'keep') (
                 "Outside $runner output was modified"
             )
         }
         if (Should-Run ($runner + '_root')) {
-            Set-FakeMode -LineReportMode 0
-            if (-not $isLine) { Set-BranchMode $build }
-            $result = if ($isLine) {
-                Invoke-LineCase $build $build $occ $fakeTools
-            } else {
-                Invoke-BranchCase $build $build $ctest $profdata $cov $fakeTools
-            }
+            Set-BranchMode $build
+            $result = Invoke-BranchCase $build $build $ctest $profdata $cov $fakeTools
             Assert-Failed $result 'strict descendant' "Build-root $runner output was accepted"
         }
         if (Should-Run ($runner + '_file_parent')) {
             $fileParent = Join-Path $build ($runner + '-file-parent')
             Set-Content -LiteralPath $fileParent -Value 'not a directory' -Encoding ascii
             $fileOutput = Join-Path $fileParent 'coverage'
-            Set-FakeMode -LineReportMode 0
-            if (-not $isLine) { Set-BranchMode $fileOutput }
-            $result = if ($isLine) {
-                Invoke-LineCase $build $fileOutput $occ $fakeTools
-            } else {
-                Invoke-BranchCase $build $fileOutput $ctest $profdata $cov $fakeTools
-            }
+            Set-BranchMode $fileOutput
+            $result = Invoke-BranchCase $build $fileOutput $ctest $profdata $cov $fakeTools
             Assert-Failed $result 'component is not a directory' (
                 "File-parent $runner output was accepted"
             )
@@ -457,22 +433,13 @@ public static class FakeCoverageTool {
         if (Should-Run ($runner + '_build_reparse')) {
             $outsideBuildParent = Join-Path $outsideRoot ($runner + '-build-parent')
             New-Item -ItemType Directory -Force -Path $outsideBuildParent | Out-Null
-            $outsideBuild = if ($isLine) {
-                Initialize-LineBuild -Root $outsideBuildParent
-            } else {
-                Initialize-BranchBuild -Root $outsideBuildParent -FakeExe $env:ComSpec
-            }
+            $outsideBuild = Initialize-BranchBuild -Root $outsideBuildParent -FakeExe $env:ComSpec
             $buildJunction = Join-Path $testRoot ($runner + '-build-reparse')
             New-DirectoryJunction $buildJunction $outsideBuild
             $junctions.Add($buildJunction)
             $reparseOutput = Join-Path $buildJunction 'coverage'
-            Set-FakeMode -LineReportMode 0
-            if (-not $isLine) { Set-BranchMode $reparseOutput }
-            $result = if ($isLine) {
-                Invoke-LineCase $buildJunction $reparseOutput $occ $fakeTools
-            } else {
-                Invoke-BranchCase $buildJunction $reparseOutput $ctest $profdata $cov $fakeTools
-            }
+            Set-BranchMode $reparseOutput
+            $result = Invoke-BranchCase $buildJunction $reparseOutput $ctest $profdata $cov $fakeTools
             Assert-Failed $result 'build directory is not a direct, non-reparse directory' (
                 "Reparse BuildDir for $runner was accepted"
             )
@@ -485,13 +452,8 @@ public static class FakeCoverageTool {
             $junction = Join-Path $build ($runner + '-reparse-output')
             New-DirectoryJunction $junction $target
             $junctions.Add($junction)
-            Set-FakeMode -LineReportMode 0
-            if (-not $isLine) { Set-BranchMode $junction }
-            $result = if ($isLine) {
-                Invoke-LineCase $build $junction $occ $fakeTools
-            } else {
-                Invoke-BranchCase $build $junction $ctest $profdata $cov $fakeTools
-            }
+            Set-BranchMode $junction
+            $result = Invoke-BranchCase $build $junction $ctest $profdata $cov $fakeTools
             Assert-Failed $result 'crosses a reparse point' "Reparse $runner output was accepted"
             Assert-True ((Get-Content -Raw $sentinel).Trim() -eq 'keep') (
                 "Reparse $runner output touched outside target"

@@ -17,6 +17,7 @@ private Q_SLOTS:
     void reset_clearsUsage();
     void fromJson_clampsOutOfRangeAndNegative();
     void addTurn_saturatesInsteadOfOverflowing();
+    void cacheWrites_areSummedAndReadBack();
 };
 
 void AiTokenUsageTrackerTests::fromJson_parsesNestedUsage() {
@@ -95,6 +96,30 @@ void AiTokenUsageTrackerTests::addTurn_saturatesInsteadOfOverflowing() {
 
     QCOMPARE(tracker.sessionTotal().input_tokens, std::numeric_limits<qint64>::max());
     QCOMPARE(tracker.sessionTotal().total_tokens, std::numeric_limits<qint64>::max());
+}
+
+// Anthropic's cache writes (P2b): summed into the session like every other count, and read back
+// from the flat key the trace store and usage.json write.
+void AiTokenUsageTrackerTests::cacheWrites_areSummedAndReadBack() {
+    sak::ai::TokenUsageTracker tracker;
+    tracker.addTurn({.input_tokens = 1941,
+                     .output_tokens = 4,
+                     .total_tokens = 1945,
+                     .cache_write_tokens = 1925});
+    tracker.addTurn({.input_tokens = 1941,
+                     .cached_input_tokens = 1925,
+                     .output_tokens = 4,
+                     .total_tokens = 1945,
+                     .cache_write_tokens = 0});
+    QCOMPARE(tracker.lastTurn().cache_write_tokens, qint64{0});
+    QCOMPARE(tracker.sessionTotal().cache_write_tokens, qint64{1925});
+    QCOMPARE(tracker.sessionTotal().cached_input_tokens, qint64{1925});
+    QJsonObject usage_json;
+    usage_json["input_tokens"] = 1941;
+    usage_json["cache_write_tokens"] = 1925;
+    QCOMPARE(sak::ai::TokenUsageTracker::fromJson(usage_json).cache_write_tokens, qint64{1925});
+    tracker.reset();
+    QCOMPARE(tracker.sessionTotal().cache_write_tokens, qint64{0});
 }
 
 QTEST_GUILESS_MAIN(AiTokenUsageTrackerTests)

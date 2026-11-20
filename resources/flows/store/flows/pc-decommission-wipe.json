@@ -1,0 +1,40 @@
+{
+ "schema": 1,
+ "name": "PC decommission wipe",
+ "group": "Data",
+ "icon": "eraser",
+ "summary": "Erase one data disk completely before a PC is sold, recycled or returned, with the disk pinned by number, model and size at every step.",
+ "order": 190,
+ "inputs": [
+  {"id": "disk_number", "label": "Disk number to erase (from the storage inventory)", "type": "number", "required": true},
+  {"id": "disk_model", "label": "That disk's model, exactly as the inventory shows it", "type": "text", "required": true},
+  {"id": "disk_size_bytes", "label": "That disk's size in bytes, exactly as the inventory shows it", "type": "number", "required": true}
+ ],
+ "guidance": ["instruction:windows_repair_safety", "instruction:reporting_standard"],
+ "origin": "Built-in workflow written for S.A.K. 0.10.0. The erase is catastrophic: Unattended refuses it, and Step by step asks before it with S.A.K.'s own disk confirmation as well.",
+ "nodes": [
+  {"id": "start", "kind": "start", "title": "Start", "body": "This erases every byte of one data disk and cannot be undone. Use it only when the customer has signed off that nothing on the disk is needed. S.A.K. refuses the system or boot disk.", "x": 0, "y": 0},
+  {"id": "signed-off", "kind": "check", "title": "The customer signed off the erase", "body": "Confirm the customer agreed in writing that everything on this disk will be destroyed, and that any data they want was copied off and checked.", "evidence": "Where the signed authorisation is kept and who signed it.", "x": 0, "y": 100},
+  {"id": "inventory", "kind": "step", "title": "List the disks", "body": "Read every disk, partition and volume so the disk number, model and size can be checked against what the technician typed.", "action": {"tool": "sak_app_action", "operation": "run", "args": {"id": "partition.list_inventory"}}, "risk": "read_only", "evidence": "The inventory, with the target disk's number, model and size.", "x": 0, "y": 200},
+  {"id": "confirm-target", "kind": "check", "title": "The inventory shows the disk you mean", "body": "In the inventory, the disk number you entered must show the model and size you entered, and must not be the system or boot disk. If anything differs, fail this check and stop.", "evidence": "Disk number, model and size as the inventory shows them.", "x": 0, "y": 300},
+  {"id": "preview", "kind": "step", "title": "Preview exactly what would be erased", "body": "Plan the erase without running it. The preview lists every partition and volume on the disk and any blocker the safety validator finds.", "action": {"tool": "sak_app_action", "operation": "run", "args": {"id": "partition.preview_operation", "args": {"operation": "wipe_disk", "disk_number": "${disk_number}"}}}, "risk": "read_only", "evidence": "The preview's list of partitions and volumes, and its verdict.", "x": 0, "y": 400},
+  {"id": "preview-reviewed", "kind": "check", "title": "The preview lists only what may be destroyed", "body": "Read the preview line by line. Every partition and volume it lists is about to be destroyed. Fail this check if it names anything the customer still needs, or if it reports a blocker.", "evidence": "The partitions and volumes the preview listed.", "x": 0, "y": 500},
+  {"id": "reconfirm", "kind": "check", "title": "Confirm the disk once more", "body": "Look at the physical drive or its serial label one last time. The next step erases the disk number you entered, with the model and size you entered.", "evidence": "What was checked on the drive itself.", "x": 0, "y": 600},
+  {"id": "erase", "kind": "step", "title": "Erase the disk", "body": "Erase every byte of the pinned disk. S.A.K. checks the disk against the pin before it starts, refuses a disk whose layout changed since the preview, and asks for its own confirmation.", "action": {"tool": "sak_app_action", "operation": "run", "args": {"id": "partition.apply_operation", "args": {"operation": "wipe_disk", "disk_number": "${disk_number}", "confirm_layout_hash": "${result_preview_before_layout_hash}"}}}, "risk": "catastrophic", "pin": {"disk_number": "${disk_number}", "model": "${disk_model}", "size_bytes": "${disk_size_bytes}"}, "evidence": "The erase result and its exit code.", "x": 0, "y": 700},
+  {"id": "verify", "kind": "step", "title": "Read the disk again", "body": "List the disks again: the erased disk should show no partitions.", "action": {"tool": "sak_app_action", "operation": "run", "args": {"id": "partition.list_inventory"}}, "risk": "read_only", "evidence": "The inventory line for the erased disk.", "x": 0, "y": 800},
+  {"id": "report", "part": "part-customer-report", "x": 0, "y": 900},
+  {"id": "never-system-disk", "kind": "rule", "title": "Never the system or boot disk", "body": "S.A.K. refuses to erase the disk Windows runs from. Remove the drive and erase it from another PC instead.", "x": 300, "y": 700}
+ ],
+ "edges": [
+  {"from": "start", "to": "signed-off", "type": "flow"},
+  {"from": "signed-off", "to": "inventory", "type": "flow"},
+  {"from": "inventory", "to": "confirm-target", "type": "flow"},
+  {"from": "confirm-target", "to": "preview", "type": "flow"},
+  {"from": "preview", "to": "preview-reviewed", "type": "flow"},
+  {"from": "preview-reviewed", "to": "reconfirm", "type": "flow"},
+  {"from": "reconfirm", "to": "erase", "type": "flow"},
+  {"from": "erase", "to": "verify", "type": "flow"},
+  {"from": "verify", "to": "report", "type": "flow"},
+  {"from": "erase", "to": "never-system-disk", "type": "attach"}
+ ]
+}

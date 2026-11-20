@@ -108,6 +108,34 @@ class DialogButtonsDeferredTests(unittest.TestCase):
             [],
         )
 
+    def test_a_dialog_in_a_subfolder_is_named(self) -> None:
+        # src/gui/ai_chat and src/gui/web_host hold dialogs too: the walk goes into every subfolder,
+        # and a press handler there is followed into a function defined in another folder.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            chat = root / "src" / "gui" / "ai_chat"
+            chat.mkdir(parents=True)
+            (chat / "settings.cpp").write_text(
+                "void Settings::setup() {\n"
+                "    connect(m_gear, &QToolButton::clicked, this, &Settings::onGear);\n"
+                "}\n"
+                "void Settings::onGear() {\n"
+                "    openChatSettings();\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "src" / "gui" / "panel.cpp").write_text(
+                "void openChatSettings() {\n"
+                "    QDialog dialog;\n"
+                "    dialog.exec();\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            found = GATE.scan(root)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(Path(found[0]["path"]).name, "settings.cpp")
+        self.assertEqual(found[0]["sender"], "m_gear")
+
     def test_this_tree_has_none(self) -> None:
         self.assertEqual(GATE.scan(SCRIPT.parents[1]), [])
 

@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <array>
 
 namespace sak::win32mcp {
 
@@ -26,7 +27,7 @@ namespace {
 
 // Affirmative captions, best-first. Only safe "acknowledge / proceed" verbs -- never Cancel / No /
 // Quit / Delete, which change meaning; a caller that must press one of those names it explicitly.
-const char* const kAffirmativeCaptions[] = {
+constexpr std::array kAffirmativeCaptions = {
     "ok",
     "okay",
     "close",
@@ -46,7 +47,7 @@ const char* const kAffirmativeCaptions[] = {
 // so "Yes, delete all", "OK, format drive", and "Yes, cancel" are refused rather than auto-pressed
 // just because they also contain "yes"/"ok". The negative words (cancel/no/abort/...) stop a
 // caption that pairs an affirmative token with a cancellation from being clicked.
-const char* const kDestructiveWords[] = {
+constexpr std::array kDestructiveWords = {
     "delete",
     "remove",
     "discard",

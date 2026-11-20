@@ -45,6 +45,11 @@
 #
 # USAGE
 #   scripts/run_branch_coverage.ps1 -TestRegex 'test_fuzz_' -OutDir build-cov/coverage
+#   scripts/run_branch_coverage.ps1 -LabelRegex '^product$' -SummaryJson build-cov/coverage/coverage-summary.json
+#
+# -LabelRegex selects tests by CTest label (ctest -L) as well as -TestRegex. -SummaryJson also writes
+# llvm-cov's per-file summary (export -summary-only: lines, branches, functions, regions), which
+# scripts/coverage_ledger.py folds into the per-subsystem ledger the nightly ratchets.
 #
 # It writes merged profile data and, more usefully, MISSED-BRANCH-REPORT.txt: every branch in
 # src/ and include/ that the selected tests never took, as file:line:col with the source text.
@@ -54,6 +59,11 @@
 [CmdletBinding()]
 param(
     [string]$TestRegex = '.',
+    [string]$LabelRegex = '',
+    # Tests run at once (ctest -j). Each test process writes its own profile (%p below), and
+    # CTest's RESOURCE_LOCK groups still keep the tests that share a resource apart.
+    [ValidateRange(1, 64)] [int]$Jobs = 1,
+    [string]$SummaryJson = '',
     [string]$BuildDir = 'build-cov',
     [string]$OutDir = 'build-cov/coverage',
     [string]$QtBin = 'C:\Qt\6.12.0\msvc2022_64\bin',
@@ -77,7 +87,9 @@ function Resolve-LlvmTool {
         }
         return (Resolve-Path -LiteralPath $ExplicitPath).Path
     }
-    $onPath = Get-Command $Name -ErrorAction SilentlyContinue
+    # The first match in PATH order: a developer environment (vcvars) puts a second copy of some
+    # tools on PATH, and every match at once is an array no caller can run.
+    $onPath = Get-Command $Name -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($onPath) { return $onPath.Source }
     $fixed = Join-Path $LlvmBin "$Name.exe"
     if (Test-Path -LiteralPath $fixed) { return $fixed }
@@ -130,8 +142,19 @@ function Resolve-Ctest([string]$ExplicitPath) {
         }
         return (Resolve-Path -LiteralPath $ExplicitPath).Path
     }
-    $resolved = Get-Command ctest.exe -CommandType Application -ErrorAction Stop
+    # First in PATH order: with vcvars imported, Visual Studio's CMake puts a second ctest.exe on
+    # PATH (testpc2, 2026-11-17: the run stopped on "Cannot convert value to type System.String").
+    $resolved = Get-Command ctest.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
     return $resolved.Source
+}
+
+function Remove-BranchCoverageDirectory([string]$Path) {
+    if (Test-Path -LiteralPath $Path) {
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+    }
+    if (Test-Path -LiteralPath $Path) {
+        throw "Coverage output cleanup did not remove: $Path"
+    }
 }
 
 function Remove-BranchCoverageFile([string]$Path) {
@@ -168,15 +191,28 @@ $merged = Join-Path $outPath 'merged.profdata'
 $summary = Join-Path $outPath 'BRANCH-SUMMARY.txt'
 $report = Join-Path $outPath 'MISSED-BRANCH-REPORT.txt'
 $summaryTemp = "$summary.tmp-$PID"
+$exportPath = ''
+if (-not [string]::IsNullOrWhiteSpace($SummaryJson)) {
+    $exportPath = Resolve-ProjectPath -Path $SummaryJson
+    Assert-SafeCoverageOutputDirectory -Path (Split-Path -Parent $exportPath) -RootPath $buildPath
+}
+$exportTemp = if ($exportPath) { "$exportPath.tmp-$PID" } else { '' }
+# With -SummaryJson, CTest's JUnit report goes beside it: the coverage ledger checks that every
+# suite it records ran and passed, which a subsystem's rate alone cannot show.
+$junitPath = if ($exportPath) { Join-Path (Split-Path -Parent $exportPath) 'ctest-junit.xml' } else { '' }
 $reportTemp = "$report.tmp-$PID"
+$showDir = Join-Path $outPath "annotated-$PID"
+$finalOutputs = @($merged, $summary, $report, $summaryTemp, $reportTemp) +
+    @(@($exportPath, $exportTemp, $junitPath) | Where-Object { $_ })
 $previousPath = $env:PATH
 $previousProfile = $env:LLVM_PROFILE_FILE
 
 try {
     Assert-SafeCoverageOutputDirectory -Path $outPath -RootPath $buildPath
-    foreach ($path in @($merged, $summary, $report, $summaryTemp, $reportTemp)) {
+    foreach ($path in $finalOutputs) {
         Remove-BranchCoverageFile -Path $path
     }
+    Remove-BranchCoverageDirectory -Path $showDir
     Get-ChildItem -LiteralPath $outPath -Filter '*.profraw' -File -ErrorAction Stop |
         Remove-Item -Force -ErrorAction Stop
 
@@ -184,12 +220,20 @@ try {
         $env:PATH = "$QtBin;$env:PATH"
     }
     # %p keeps each test process in its own file: a single fixed path would have every executable
-    # overwrite the previous one and the merge would cover only the last test that ran.
-    $env:LLVM_PROFILE_FILE = (Join-Path $outPath 'sak-%p.profraw')
+    # overwrite the previous one and the merge would cover only the last test that ran. %p alone
+    # is not enough: Windows reuses a process ID within one run, and the later process silently
+    # overwrote the earlier one's profile (two identical runs on 2026-11-17 differed by 7 points in
+    # one subsystem, a whole test's worth of lines). %m (the binary's signature) separates
+    # different executables that share an ID; the same executable under a reused ID merges online.
+    $env:LLVM_PROFILE_FILE = (Join-Path $outPath 'sak-%p-%m.profraw')
 
-    Write-Host "Running instrumented tests (regex: $TestRegex) ..."
+    Write-Host "Running instrumented tests (regex: $TestRegex, label: $LabelRegex) ..."
+    $ctestExtraArguments = @()
+    if (-not [string]::IsNullOrWhiteSpace($LabelRegex)) { $ctestExtraArguments = @('-L', $LabelRegex) }
+    if ($junitPath) { $ctestExtraArguments += @('--output-junit', $junitPath) }
     $ctestResult = Invoke-CapturedProcess -FilePath $ctest -WorkingDirectory $buildPath `
-        -Arguments @('--interactive-debug-mode', '0', '-R', $TestRegex, '--output-on-failure')
+        -Arguments (@('--interactive-debug-mode', '0', '-R', $TestRegex, '--output-on-failure',
+            '--no-tests=error', '-j', [string]$Jobs) + $ctestExtraArguments)
     @($ctestResult.stdout, $ctestResult.stderr) | Where-Object {
         -not [string]::IsNullOrWhiteSpace($_)
     } | ForEach-Object { $_ -split "`r?`n" } | Select-Object -Last 12 | Write-Host
@@ -213,9 +257,20 @@ try {
 
     # Every instrumented test executable contributes its own coverage mapping, so they all have
     # to be named -- llvm-cov reads mappings from binaries, not the profile.
-    $exes = @(Get-ChildItem -LiteralPath (Join-Path $buildPath 'tests') `
-        -Filter 'test_*.exe' -File -Recurse -ErrorAction Stop)
-    if ($exes.Count -eq 0) { throw "No test executables found under $buildPath/tests." }
+    # A RelWithDebInfo test sits beside the program (tests/CMakeLists.txt); an older tree has it
+    # under tests/. By file name, the copy beside the program wins.
+    $byName = @{}
+    $testsPath = Join-Path $buildPath 'tests'
+    if (Test-Path -LiteralPath $testsPath -PathType Container) {
+        foreach ($exe in @(Get-ChildItem -LiteralPath $testsPath -Filter 'test_*.exe' -File -Recurse -ErrorAction Stop)) {
+            $byName[$exe.Name] = $exe
+        }
+    }
+    foreach ($exe in @(Get-ChildItem -LiteralPath $buildPath -Filter 'test_*.exe' -File -ErrorAction Stop)) {
+        $byName[$exe.Name] = $exe
+    }
+    $exes = @($byName.Values | Sort-Object Name)
+    if ($exes.Count -eq 0) { throw "No test executables found in $buildPath or under its tests folder." }
     $objArgs = @()
     foreach ($exe in ($exes | Select-Object -Skip 1)) {
         $objArgs += @('-object', $exe.FullName)
@@ -235,57 +290,91 @@ try {
 
     # The actionable artifact: every branch in first-party code that was never taken in one
     # direction. `--show-branches count` prints each untaken arm under its source line.
+    # The annotated source goes to one file per source (-output-dir): over every first-party file
+    # it is far past what a captured stdout may hold (measured 2026-11-17: over 16M characters).
     Write-Host "Extracting missed branches ..."
     $showArgs = @('show', $exes[0].FullName) + $objArgs +
-        @('--instr-profile', $merged, '--show-branches', 'count') + $filterArgs
+        @('--instr-profile', $merged, '--show-branches', 'count', '-format=text',
+            '-output-dir', $showDir) + $filterArgs
     $showResult = Invoke-CapturedProcess -FilePath $cov -Arguments $showArgs
     if ($showResult.exit_code -ne 0) {
         throw "llvm-cov show failed with exit code $($showResult.exit_code)."
     }
-    if ([string]::IsNullOrWhiteSpace($showResult.stdout)) {
+    $showIndex = Join-Path $showDir 'index.txt'
+    $showFiles = @()
+    if (Test-Path -LiteralPath $showDir -PathType Container) {
+        $showFiles = @(Get-ChildItem -LiteralPath $showDir -Filter '*.txt' -File -Recurse -ErrorAction Stop |
+            Where-Object { $_.FullName -ne $showIndex -and $_.Length -gt 0 } | Sort-Object FullName)
+    }
+    if ($showFiles.Count -eq 0) {
         throw 'llvm-cov show returned no annotated source output.'
     }
 
-    $lines = $showResult.stdout -split "`r?`n"
-    $currentFile = ''
     $missed = 0
     $out = New-Object System.Collections.Generic.List[string]
     $out.Add("Branches never taken in one direction, over tests matching: $TestRegex")
     $out.Add("A 'True: 0' arm is a condition no test ever satisfied; 'False: 0' is one no test ever")
     $out.Add("falsified. Both are guards the suite cannot distinguish from their own absence.")
     $out.Add('')
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        $line = $lines[$i]
-        if ($line -match '^([A-Za-z]:[\\/].+?):$') {
-            $currentFile = $Matches[1]
-            continue
-        }
-        if ($line -match 'Branch\s+\((\d+):(\d+)\):\s+\[True:\s*(\S+?),\s*False:\s*(\S+?)\]') {
-            $srcLine = $Matches[1]
-            $srcCol = $Matches[2]
-            $trueCount = $Matches[3]
-            $falseCount = $Matches[4]
-            if ($trueCount -eq '0' -or $falseCount -eq '0') {
-                $missed++
-                $arm = if ($trueCount -eq '0') { 'never TRUE ' } else { 'never FALSE' }
-                $context = ''
-                for ($j = $i - 1; $j -ge 0 -and $j -gt $i - 12; $j--) {
-                    if ($lines[$j] -match '^\s*\d+\|\s*[\d\.kMG]*\|(.*)$') {
-                        $context = $Matches[1].Trim()
-                        break
+    foreach ($showFile in $showFiles) {
+        # llvm-cov names the source on the first line of each file; the path under -output-dir
+        # (coverage\<drive>\<path>.txt) stands in if a version leaves the name out.
+        $lines = [System.IO.File]::ReadAllLines($showFile.FullName)
+        $relative = $showFile.FullName.Substring($showDir.Length).TrimStart('\', '/')
+        $relative = ($relative -replace '^coverage[\\/]', '') -replace '\.txt$', ''
+        $currentFile = $relative
+        if ($relative -match '^([A-Za-z])[\\/](.*)$') { $currentFile = "$($Matches[1]):\$($Matches[2])" }
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $line = $lines[$i]
+            if ($line -match '^([A-Za-z]:[\\/].+?):$') {
+                $currentFile = $Matches[1]
+                continue
+            }
+            if ($line -match 'Branch\s+\((\d+):(\d+)\):\s+\[True:\s*(\S+?),\s*False:\s*(\S+?)\]') {
+                $srcLine = $Matches[1]
+                $srcCol = $Matches[2]
+                $trueCount = $Matches[3]
+                $falseCount = $Matches[4]
+                if ($trueCount -eq '0' -or $falseCount -eq '0') {
+                    $missed++
+                    $arm = if ($trueCount -eq '0') { 'never TRUE ' } else { 'never FALSE' }
+                    $context = ''
+                    for ($j = $i - 1; $j -ge 0 -and $j -gt $i - 12; $j--) {
+                        if ($lines[$j] -match '^\s*\d+\|\s*[\d\.kMG]*\|(.*)$') {
+                            $context = $Matches[1].Trim()
+                            break
+                        }
                     }
+                    $out.Add(("{0}:{1}:{2}  {3}  {4}" -f
+                        $currentFile, $srcLine, $srcCol, $arm, $context))
                 }
-                $out.Add(("{0}:{1}:{2}  {3}  {4}" -f
-                    $currentFile, $srcLine, $srcCol, $arm, $context))
             }
         }
     }
+    Remove-BranchCoverageDirectory -Path $showDir
     $out.Insert(3, "TOTAL MISSED BRANCHES: $missed")
     [System.IO.File]::WriteAllText($summaryTemp, $summaryResult.stdout + "`r`n",
         [System.Text.Encoding]::ASCII)
     $out | Out-File -LiteralPath $reportTemp -Encoding ascii
     Move-Item -LiteralPath $summaryTemp -Destination $summary -Force -ErrorAction Stop
     Move-Item -LiteralPath $reportTemp -Destination $report -Force -ErrorAction Stop
+    if ($exportPath) {
+        # Per-file line and branch totals for the coverage ledger. Same binaries, profile and
+        # first-party filter as the report above, so the two cannot describe different runs.
+        $exportArgs = @('export', $exes[0].FullName) + $objArgs +
+            @('--instr-profile', $merged, '-summary-only', '-format=text') + $filterArgs
+        $exportResult = Invoke-CapturedProcess -FilePath $cov -Arguments $exportArgs
+        if ($exportResult.exit_code -ne 0) {
+            throw "llvm-cov export failed with exit code $($exportResult.exit_code)."
+        }
+        if ([string]::IsNullOrWhiteSpace($exportResult.stdout)) {
+            throw 'llvm-cov export returned no summary.'
+        }
+        [System.IO.File]::WriteAllText($exportTemp, $exportResult.stdout,
+            [System.Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $exportTemp -Destination $exportPath -Force -ErrorAction Stop
+        Write-Host "Wrote $exportPath"
+    }
     Write-Host "Wrote $summary"
     Write-Host ""
     Write-Host "TOTAL MISSED BRANCHES: $missed"
@@ -293,9 +382,10 @@ try {
 }
 catch {
     $failure = $_
-    foreach ($path in @($merged, $summary, $report, $summaryTemp, $reportTemp)) {
+    foreach ($path in $finalOutputs) {
         Remove-BranchCoverageFile -Path $path
     }
+    Remove-BranchCoverageDirectory -Path $showDir
     Get-ChildItem -LiteralPath $outPath -Filter '*.profraw' -File -ErrorAction Stop |
         Remove-Item -Force -ErrorAction Stop
     throw $failure

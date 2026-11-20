@@ -6,7 +6,7 @@
     "partition_number":  2,
     "target_path":  "\\\\?\\GLOBALROOT\\Device\\Harddisk3\\Partition2",
     "disk_friendly_name":  "JMicron Tech",
-    "disk_serial_number":  "DD56419883A5B",
+    "disk_serial_sha256":  "6556f6f2cea007c1f40685768b66c1f17d8f8d83d6f716483677b239a76a99d1",
     "partition_size_bytes":  "51170148352",
     "volume_name":  "SAK APFS Raw Proof",
     "relabeled_volume_name":  "SAK APFS Raw Relabeled",

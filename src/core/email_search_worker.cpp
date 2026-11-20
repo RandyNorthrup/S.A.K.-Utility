@@ -494,10 +494,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstSubject
         !matchesQuery(item.subject, criteria.query_text, criteria.case_sensitive)) {
         return std::nullopt;
     }
-    return MatchResult{.field = QStringLiteral("subject"),
-                       .context = extractContextSnippet(item.subject,
-                                                        criteria.query_text,
-                                                        sak::email::kSearchContextSnippetChars)};
+    return MatchResult{
+        .field = QStringLiteral("subject"),
+        .context = extractContextSnippet(
+            item.subject, criteria.query_text, sak::email::kSearchContextSnippetChars),
+    };
 }
 
 std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstSender(
@@ -509,9 +510,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstSender(
         !matchesQuery(item.sender_email, criteria.query_text, criteria.case_sensitive)) {
         return std::nullopt;
     }
-    return MatchResult{.field = QStringLiteral("sender"),
-                       .context = item.sender_name + QStringLiteral(" <") + item.sender_email +
-                                  QStringLiteral(">")};
+    return MatchResult{
+        .field = QStringLiteral("sender"),
+        .context = item.sender_name + QStringLiteral(" <") + item.sender_email +
+                   QStringLiteral(">"),
+    };
 }
 
 std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstItemRecipients(
@@ -551,8 +554,10 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstItemMap
         if (criteria.mapi_property_value.isEmpty() || matchesQuery(prop.display_value,
                                                                    criteria.mapi_property_value,
                                                                    criteria.case_sensitive)) {
-            return MatchResult{.field = QStringLiteral("mapi_property"),
-                               .context = prop.display_value};
+            return MatchResult{
+                .field = QStringLiteral("mapi_property"),
+                .context = prop.display_value,
+            };
         }
     }
     return std::nullopt;
@@ -567,9 +572,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstItemBod
     if (!matchesQuery(body, criteria.query_text, criteria.case_sensitive)) {
         return std::nullopt;
     }
-    return MatchResult{.field = QStringLiteral("body"),
-                       .context = extractContextSnippet(
-                           body, criteria.query_text, sak::email::kSearchContextSnippetChars)};
+    return MatchResult{
+        .field = QStringLiteral("body"),
+        .context = extractContextSnippet(
+            body, criteria.query_text, sak::email::kSearchContextSnippetChars),
+    };
 }
 
 std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstItemAttachments(
@@ -603,11 +610,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchMboxHeader
     const sak::MboxMessage& msg, const sak::EmailSearchCriteria& criteria) const {
     if (criteria.search_subject &&
         matchesQuery(msg.subject, criteria.query_text, criteria.case_sensitive)) {
-        return MatchResult{.field = QStringLiteral("subject"),
-                           .context =
-                               extractContextSnippet(msg.subject,
-                                                     criteria.query_text,
-                                                     sak::email::kSearchContextSnippetChars)};
+        return MatchResult{
+            .field = QStringLiteral("subject"),
+            .context = extractContextSnippet(
+                msg.subject, criteria.query_text, sak::email::kSearchContextSnippetChars),
+        };
     }
 
     if (criteria.search_sender &&
@@ -660,9 +667,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchMboxBody(
     if (!matchesQuery(body, criteria.query_text, criteria.case_sensitive)) {
         return std::nullopt;
     }
-    return MatchResult{.field = QStringLiteral("body"),
-                       .context = extractContextSnippet(
-                           body, criteria.query_text, sak::email::kSearchContextSnippetChars)};
+    return MatchResult{
+        .field = QStringLiteral("body"),
+        .context = extractContextSnippet(
+            body, criteria.query_text, sak::email::kSearchContextSnippetChars),
+    };
 }
 
 std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchMboxRecipients(

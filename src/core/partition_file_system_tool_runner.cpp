@@ -125,9 +125,9 @@ std::optional<PartitionFileSystemToolSpec> findTool(
     return std::nullopt;
 }
 
-int effectiveTimeoutMs(int requestedTimeoutMs) {
-    if (requestedTimeoutMs > 0) {
-        return requestedTimeoutMs;
+int effectiveTimeoutMs(int requested_timeout_ms) {
+    if (requested_timeout_ms > 0) {
+        return requested_timeout_ms;
     }
     return kPartitionMediumTaskTimeoutSeconds * kMillisecondsPerSecond;
 }
@@ -201,16 +201,19 @@ PartitionFileSystemToolCommand PartitionFileSystemToolRunner::buildReadOnlyCheck
             .operation = readOnlyCheckOperation(),
             .file_system = fileSystem,
             .arguments = {QStringLiteral("-n"), QStringLiteral("-f"), targetPath},
-            .blockers = {}};
+            .blockers = {},
+        };
         appendTargetBlockers(target_path, &command.blockers);
         return command;
     }
     if (fileSystem == QString::fromLatin1(kXfsFileSystem)) {
-        PartitionFileSystemToolCommand command{.tool_id = QString::fromLatin1(kXfsRepairToolId),
-                                               .operation = readOnlyCheckOperation(),
-                                               .file_system = fileSystem,
-                                               .arguments = {QStringLiteral("-n"), targetPath},
-                                               .blockers = {}};
+        PartitionFileSystemToolCommand command{
+            .tool_id = QString::fromLatin1(kXfsRepairToolId),
+            .operation = readOnlyCheckOperation(),
+            .file_system = fileSystem,
+            .arguments = {QStringLiteral("-n"), targetPath},
+            .blockers = {},
+        };
         appendTargetBlockers(target_path, &command.blockers);
         return command;
     }
@@ -220,18 +223,20 @@ PartitionFileSystemToolCommand PartitionFileSystemToolRunner::buildReadOnlyCheck
             .operation = readOnlyCheckOperation(),
             .file_system = fileSystem,
             .arguments = {QStringLiteral("check"), QStringLiteral("--readonly"), targetPath},
-            .blockers = {}};
+            .blockers = {},
+        };
         appendTargetBlockers(target_path, &command.blockers);
         return command;
     }
     if (isHfsFileSystem(fileSystem)) {
-        const QString hfsTargetPath = hfsToolTargetPath(targetPath);
+        const QString hfs_target_path = hfsToolTargetPath(targetPath);
         PartitionFileSystemToolCommand command{
             .tool_id = QString::fromLatin1(kFsckHfsToolId),
             .operation = readOnlyCheckOperation(),
             .file_system = normalizedHfsToolFileSystem(fileSystem),
-            .arguments = {QStringLiteral("-n"), QStringLiteral("-f"), hfsTargetPath},
-            .blockers = {}};
+            .arguments = {QStringLiteral("-n"), QStringLiteral("-f"), hfs_target_path},
+            .blockers = {},
+        };
         appendTargetBlockers(target_path, &command.blockers);
         return command;
     }
@@ -251,22 +256,23 @@ PartitionFileSystemToolCommand PartitionFileSystemToolRunner::buildFormatCommand
     const QString fileSystem = normalizedToken(file_system);
     const QString targetPath = target_path.trimmed();
     if (isHfsFileSystem(fileSystem)) {
-        const QString hfsTargetPath = hfsToolTargetPath(targetPath);
-        PartitionFileSystemToolCommand command{.tool_id = QString::fromLatin1(kNewfsHfsToolId),
-                                               .operation = formatOperation(),
-                                               .file_system =
-                                                   normalizedHfsToolFileSystem(fileSystem),
-                                               .arguments = {},
-                                               .blockers = {}};
+        const QString hfs_target_path = hfsToolTargetPath(targetPath);
+        PartitionFileSystemToolCommand command{
+            .tool_id = QString::fromLatin1(kNewfsHfsToolId),
+            .operation = formatOperation(),
+            .file_system = normalizedHfsToolFileSystem(fileSystem),
+            .arguments = {},
+            .blockers = {},
+        };
         if (fileSystem == QString::fromLatin1(kHfsxFileSystem)) {
             command.arguments.append(QStringLiteral("-s"));
         }
-        const QString trimmedLabel = label.trimmed();
-        if (!trimmedLabel.isEmpty()) {
+        const QString trimmed_label = label.trimmed();
+        if (!trimmed_label.isEmpty()) {
             command.arguments.append(QStringLiteral("-v"));
-            command.arguments.append(trimmedLabel.left(kHfsVolumeLabelMaxChars));
+            command.arguments.append(trimmed_label.left(kHfsVolumeLabelMaxChars));
         }
-        command.arguments.append(hfsTargetPath);
+        command.arguments.append(hfs_target_path);
         appendTargetBlockers(target_path, &command.blockers);
         appendDestructiveConfirmationBlocker(destructive_confirmed, &command.blockers);
         return command;
@@ -286,11 +292,12 @@ PartitionFileSystemToolCommand PartitionFileSystemToolRunner::buildFormatCommand
         .operation = formatOperation(),
         .file_system = fileSystem,
         .arguments = {QStringLiteral("-t"), fileSystem, QStringLiteral("-F")},
-        .blockers = {}};
-    const QString trimmedLabel = label.trimmed();
-    if (!trimmedLabel.isEmpty()) {
+        .blockers = {},
+    };
+    const QString trimmed_label = label.trimmed();
+    if (!trimmed_label.isEmpty()) {
         command.arguments.append(QStringLiteral("-L"));
-        command.arguments.append(trimmedLabel.left(kExtVolumeLabelMaxChars));
+        command.arguments.append(trimmed_label.left(kExtVolumeLabelMaxChars));
     }
     command.arguments.append(targetPath);
     appendTargetBlockers(target_path, &command.blockers);
@@ -303,13 +310,14 @@ PartitionFileSystemToolCommand PartitionFileSystemToolRunner::buildRepairCommand
     const QString fileSystem = normalizedToken(file_system);
     const QString targetPath = target_path.trimmed();
     if (isHfsFileSystem(fileSystem)) {
-        const QString hfsTargetPath = hfsToolTargetPath(targetPath);
+        const QString hfs_target_path = hfsToolTargetPath(targetPath);
         PartitionFileSystemToolCommand command{
             .tool_id = QString::fromLatin1(kFsckHfsToolId),
             .operation = repairOperation(),
             .file_system = normalizedHfsToolFileSystem(fileSystem),
-            .arguments = {QStringLiteral("-p"), QStringLiteral("-f"), hfsTargetPath},
-            .blockers = {}};
+            .arguments = {QStringLiteral("-p"), QStringLiteral("-f"), hfs_target_path},
+            .blockers = {},
+        };
         appendTargetBlockers(target_path, &command.blockers);
         appendDestructiveConfirmationBlocker(destructive_confirmed, &command.blockers);
         return command;
@@ -329,7 +337,8 @@ PartitionFileSystemToolCommand PartitionFileSystemToolRunner::buildRepairCommand
         .operation = repairOperation(),
         .file_system = fileSystem,
         .arguments = {QStringLiteral("-p"), QStringLiteral("-f"), targetPath},
-        .blockers = {}};
+        .blockers = {},
+    };
     appendTargetBlockers(target_path, &command.blockers);
     appendDestructiveConfirmationBlocker(destructive_confirmed, &command.blockers);
     return command;
@@ -351,14 +360,16 @@ PartitionFileSystemToolCommand PartitionFileSystemToolRunner::buildResizeCommand
                                                             : fileSystem));
     }
 
-    PartitionFileSystemToolCommand command{.tool_id = QString::fromLatin1(kResize2fsToolId),
-                                           .operation = resizeOperation(),
-                                           .file_system = fileSystem,
-                                           .arguments = {targetPath},
-                                           .blockers = {}};
-    const QString sizeArgument = new_size_argument.trimmed();
-    if (!sizeArgument.isEmpty()) {
-        command.arguments.append(sizeArgument);
+    PartitionFileSystemToolCommand command{
+        .tool_id = QString::fromLatin1(kResize2fsToolId),
+        .operation = resizeOperation(),
+        .file_system = fileSystem,
+        .arguments = {targetPath},
+        .blockers = {},
+    };
+    const QString size_argument = new_size_argument.trimmed();
+    if (!size_argument.isEmpty()) {
+        command.arguments.append(size_argument);
     }
     appendTargetBlockers(target_path, &command.blockers);
     appendDestructiveConfirmationBlocker(destructive_confirmed, &command.blockers);

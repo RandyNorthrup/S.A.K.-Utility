@@ -8,10 +8,38 @@
 #include "sak/email_types.h"
 #include "sak/ost_converter_types.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
+
+namespace {
+
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+
+// A canary folder in @p root and a junction to it named "out", where the output folder would be.
+// Returns the junction's path, or empty when it could not be made.
+QString junctionedOutputFolder(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString link = root.filePath(QStringLiteral("out"));
+    if (!sak::test::createCanary(canary, kCanaryName, kCanaryBytes) ||
+        !sak::test::createJunction(link, canary)) {
+        return {};
+    }
+    return link;
+}
+
+// True when the canary behind the junction still holds only its own file, unchanged.
+bool canaryUntouched(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    return sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes) &&
+           QDir(canary).entryList(QDir::Files | QDir::Hidden).size() == 1;
+}
+
+}  // namespace
 
 class TestConversionReportGenerator : public QObject {
     Q_OBJECT
@@ -264,6 +292,34 @@ private Q_SLOTS:
         // quote-doubling regression in this manifest-writer path.
         QVERIFY(csv.contains("\"'=HYPERLINK(\"\"http://evil\"\")\""));
         QVERIFY(!csv.contains(",=HYPERLINK"));
+    }
+
+    // ====================================================================
+    // Owner ruling 2026-11-11: a junction where the output folder is never
+    // redirects a write
+    // ====================================================================
+
+    void htmlReportIsNeverWrittenThroughAJunction() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString link = junctionedOutputFolder(root);
+        QVERIFY(!link.isEmpty());
+        sak::OstConversionBatchResult batch;
+        QVERIFY(sak::ConversionReportGenerator::generateHtmlReport(batch, link).isEmpty());
+        QVERIFY(canaryUntouched(root));
+    }
+
+    void csvManifestIsNeverWrittenThroughAJunction() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString link = junctionedOutputFolder(root);
+        QVERIFY(!link.isEmpty());
+        sak::PstItemDetail item;
+        item.subject = QStringLiteral("Subject");
+        const QVector<sak::PstItemDetail> items = {item};
+        const QVector<QVector<sak::MapiProperty>> props = {{}};
+        QVERIFY(sak::ConversionReportGenerator::generateCsvManifest(items, props, link).isEmpty());
+        QVERIFY(canaryUntouched(root));
     }
 };
 

@@ -103,28 +103,33 @@ void UserMigrationPanel::createMigrationCards(QWidget* parent, QVBoxLayout* layo
 
     row->addWidget(
         createMigrationCard(parent,
-                            {.icon = QStringLiteral(":/icons/icons/backup.svg"),
-                             .title = tr("Backup User Profiles"),
-                             .desc = tr("Scan and select users, choose folders, configure"
-                                        " filters, and create backup packages."),
-                             .btn_text = tr("Start Backup Wizard..."),
-                             .btn_style = sak::ui::kSecondaryButtonStyle,
-                             .tip = tr("Step-by-step wizard to select apps, configure"
-                                       " options, and create backups"),
-                             .acc = QStringLiteral("Start Backup Wizard")},
-                            m_backupButton));
+                            {
+                                .icon = QStringLiteral(":/icons/icons/backup.svg"),
+                                .title = tr("Backup User Profiles"),
+                                .desc = tr("Scan and select users, choose folders, configure"
+                                           " filters, and create backup packages."),
+                                .btn_text = tr("Start Backup Wizard..."),
+                                .btn_style = sak::ui::kSecondaryButtonStyle,
+                                .tip = tr("Step-by-step wizard to select apps, configure"
+                                          " options, and create backups"),
+                                .acc = QStringLiteral("Start Backup Wizard"),
+                            },
+                            m_backup_button));
 
-    row->addWidget(createMigrationCard(parent,
-                                       {.icon = QStringLiteral(":/icons/icons/restore.svg"),
-                                        .title = tr("Restore User Profiles"),
-                                        .desc = tr("Select backup, map users, configure merge"
-                                                   " options, and restore data with permissions."),
-                                        .btn_text = tr("Start Restore Wizard..."),
-                                        .btn_style = sak::ui::kSecondaryButtonStyle,
-                                        .tip = tr("Step-by-step wizard to select backups, map"
-                                                  " users, and restore data"),
-                                        .acc = QStringLiteral("Start Restore Wizard")},
-                                       m_restoreButton));
+    row->addWidget(
+        createMigrationCard(parent,
+                            {
+                                .icon = QStringLiteral(":/icons/icons/restore.svg"),
+                                .title = tr("Restore User Profiles"),
+                                .desc = tr("Select backup, map users, configure merge"
+                                           " options, and restore data with permissions."),
+                                .btn_text = tr("Start Restore Wizard..."),
+                                .btn_style = sak::ui::kSecondaryButtonStyle,
+                                .tip = tr("Step-by-step wizard to select backups, map"
+                                          " users, and restore data"),
+                                .acc = QStringLiteral("Start Restore Wizard"),
+                            },
+                            m_restore_button));
 
     layout->addLayout(row);
 }
@@ -143,8 +148,8 @@ QFrame* UserMigrationPanel::createMigrationCard(QWidget* parent,
 }
 
 void UserMigrationPanel::setupConnections() {
-    connect(m_backupButton, &QPushButton::clicked, this, &UserMigrationPanel::onBackupSelected);
-    connect(m_restoreButton, &QPushButton::clicked, this, &UserMigrationPanel::onRestoreBackup);
+    connect(m_backup_button, &QPushButton::clicked, this, &UserMigrationPanel::onBackupSelected);
+    connect(m_restore_button, &QPushButton::clicked, this, &UserMigrationPanel::onRestoreBackup);
 }
 
 void UserMigrationPanel::onBackupSelected() {
@@ -208,6 +213,9 @@ void UserMigrationPanel::appendLog(const QString& message) {
 QGroupBox* UserMigrationPanel::createQuickToolsSection(QWidget* parent) {
     auto* group = new QGroupBox(tr("Quick Tools"), parent);
     auto* layout = new QVBoxLayout(group);
+    // The theme pads a group box (UI standard section 2).
+    layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     layout->setSpacing(sak::ui::kSpacingDefault);
 
     auto* desc = new QLabel(tr("One-click system protection and documentation tools"), group);
@@ -219,17 +227,18 @@ QGroupBox* UserMigrationPanel::createQuickToolsSection(QWidget* parent) {
     auto* btn_layout = new QHBoxLayout();
     btn_layout->setSpacing(sak::ui::kSpacingDefault);
 
-    auto make_action_button = [&](const QString& text, const QString& tooltip, const QString& key) {
-        auto* btn = new QPushButton(text, group);
-        btn->setMinimumHeight(sak::ui::kUiButtonHeightDialog);
-        btn->setMaximumHeight(sak::ui::kUiButtonHeightDialog);
-        btn->setToolTip(tooltip);
-        btn->setAccessibleName(text);
-        btn->setStyleSheet(sak::ui::kCompactPrimaryButtonStyle);
-        m_action_buttons.insert(key, btn);
-        btn_layout->addWidget(btn);
-        return btn;
-    };
+    const auto make_action_button =
+        [&](const QString& text, const QString& tooltip, const QString& key) {
+            auto* btn = new QPushButton(text, group);
+            btn->setMinimumHeight(sak::ui::kUiButtonHeightDialog);
+            btn->setMaximumHeight(sak::ui::kUiButtonHeightDialog);
+            btn->setToolTip(tooltip);
+            btn->setAccessibleName(text);
+            btn->setStyleSheet(sak::ui::kCompactPrimaryButtonStyle);
+            m_action_buttons.insert(key, btn);
+            btn_layout->addWidget(btn);
+            return btn;
+        };
 
     make_action_button(tr("Screenshot Settings"),
                        tr("Capture screenshots of all Windows Settings pages"),
@@ -258,31 +267,34 @@ void UserMigrationPanel::createQuickActions() {
     RunningOperations::add(
         this,
         tr("Quick action"),
-        [this, owner]() { return m_quick_actions.hasRunsOf(owner); },
-        [this, owner]() { m_quick_actions.cancelRunsOf(owner); });
+        [this, owner] { return m_quick_actions.hasRunsOf(owner); },
+        [this, owner] { m_quick_actions.cancelRunsOf(owner); });
 
     connectRunsOf(m_quick_actions,
                   owner,
                   this,
-                  {.queued =
-                       [this](const QuickActionRun& run, const QString& running_action) {
-                           const QString text = quickActionQueuedText(run, running_action);
-                           appendLog(text);
-                           Q_EMIT statusMessage(text, sak::kTimerStatusDefaultMs);
-                       },
-                   .started = {},
-                   .progress =
-                       [this](const QuickActionRun&, const QString& message, int percent) {
-                           Q_EMIT statusMessage(message, sak::kTimerStatusMessageMs);
-                           m_action_progress_bar->setValue(percent);
-                       },
-                   .log = [this](const QuickActionRun&, const QString& line) { appendLog(line); },
-                   .finished =
-                       [this](const QuickActionRun& run,
-                              const QuickAction::ExecutionResult& result,
-                              QuickAction::ActionStatus status) {
-                           onQuickActionFinished(run, result, status);
-                       }});
+                  {
+                      .queued =
+                          [this](const QuickActionRun& run, const QString& running_action) {
+                              const QString text = quickActionQueuedText(run, running_action);
+                              appendLog(text);
+                              Q_EMIT statusMessage(text, sak::kTimerStatusDefaultMs);
+                          },
+                      .started = {},
+                      .progress =
+                          [this](const QuickActionRun&, const QString& message, int percent) {
+                              Q_EMIT statusMessage(message, sak::kTimerStatusMessageMs);
+                              m_action_progress_bar->setValue(percent);
+                          },
+                      .log = [this](const QuickActionRun&,
+                                    const QString& line) { appendLog(line); },
+                      .finished =
+                          [this](const QuickActionRun& run,
+                                 const QuickAction::ExecutionResult& result,
+                                 QuickAction::ActionStatus status) {
+                              onQuickActionFinished(run, result, status);
+                          },
+                  });
 
     for (auto it = m_action_buttons.constBegin(); it != m_action_buttons.constEnd(); ++it) {
         const QString action_name = it.key();
@@ -291,7 +303,7 @@ void UserMigrationPanel::createQuickActions() {
                 it.value(),
                 &QPushButton::clicked,
                 this,
-                [this, action_name]() { onQuickActionClicked(action_name); },
+                [this, action_name] { onQuickActionClicked(action_name); },
                 Qt::QueuedConnection);
         }
     }
@@ -373,8 +385,12 @@ void UserMigrationPanel::onQuickActionClicked(const QString& action_name) {
     m_action_progress_bar->setValue(0);
     m_action_progress_bar->setVisible(true);
     // The folder travels with this run: one queued behind another caller's still writes here.
-    m_quick_actions.requestRun(
-        {action_name, QString::fromLatin1(kQuickActionOwner), folder, !warning.isEmpty()});
+    m_quick_actions.requestRun({
+        .action_name = action_name,
+        .owner = QString::fromLatin1(kQuickActionOwner),
+        .output_folder = folder,
+        .output_folder_warning_accepted = !warning.isEmpty(),
+    });
 }
 
 void UserMigrationPanel::onQuickActionFinished(const QuickActionRun& run,

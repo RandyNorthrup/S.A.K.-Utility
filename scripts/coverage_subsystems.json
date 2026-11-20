@@ -1,0 +1,47 @@
+{
+  "schema": "sak-coverage-subsystems 1",
+  "comment": [
+    "Read by scripts/coverage_ledger.py. Each first-party file belongs to the first subsystem whose",
+    "pattern matches its classification path: a header under include/sak takes the path of the",
+    "src/ source with the same name when one exists, so a panel's header counts with the panel.",
+    "Patterns are Python regular expressions matched against the repository-relative path.",
+    "floor_line and floor_branch are the percentages a NEW file in that subsystem must meet (a file",
+    "the committed baseline does not list). They are set per subsystem because a GUI or",
+    "hardware-boundary file cannot reach from a headless test what a parser can; see the exclusion",
+    "inventory in docs/COVERAGE_BASELINE.md."
+  ],
+  "excluded_targets": {
+    "comment": "Test targets the clang-cl coverage tree cannot compile (measured 2026-11-16 on testpc2, LLVM 23.1.3). Each is a test-source defect clang reports and MSVC accepts; the coverage tree keeps the project's -Werror diagnostics (check_build_system_lint.ps1 refuses a coverage warning silence), so the fix is in the test, phase B of docs/QUALITY_BURNDOWN.md. A target leaves this list when it compiles. Empty since 2026-11-22: the 20 listed on 2026-11-16 were fixed in their tests, and the keep-going coverage build of every target at 2a13d63b on testpc2 exited 0 with 0 errors."
+  },
+  "excluded_tests": {
+    "comment": "Tests that build in the coverage tree and fail there (measured 2026-11-16 on testpc2). Most check the staged Release program folder: test executables, sak_utility.exe, sak_script_types.dll, the Qt runtime and the bundled tools in one folder, which a single-configuration clang-cl tree that builds only tests does not lay out; they failed in every run. Two assert a time bound that the instrumented build overran on a loaded PC. Each still runs in T2 and the Debug + ASan nightly; phase B of docs/QUALITY_BURNDOWN.md stages the coverage tree like Release, makes the time-bound ones independent of machine speed, and removes each from this list.",
+    "test_program_integrity": "pins and opens the Qt and program files of the staged Release folder",
+    "test_script_types": "loads sak_script_types.dll from beside the program",
+    "test_elevation_hardening": "the helper's folder check reads a staged program folder (error 1 where 415 is expected)",
+    "test_partition_manager_panel": "the non-native filesystem actions read the bundled tool manifest beside the program",
+    "test_app_installation_panel": "Chocolatey is not staged beside the program",
+    "test_bandwidth_tester": "runs the staged iperf3 and its firewall rule",
+    "test_quick_action_panels": "registering the panels' fake actions fails outside the staged folder",
+    "test_partition_manager_controller": "the staged HFS+ check script reads the bundled tool manifest beside the program (hfsReadOnlyCheckRunsTheStagedScript, two runs)",
+    "test_process_runner": "time-bound: its cancellation and relaunched-child cases missed their waits instrumented on a loaded PC (Release passes)",
+    "test_user_profile_round_trip": "time-bound: an encrypted restore missed the test's own deadline in two instrumented runs on a loaded PC (Release passes)",
+    "test_quick_action_controller": "time-bound: asserts a one-second fake run prints (1s); instrumented under load it printed (2s)"
+  },
+  "subsystems": [
+    {"name": "partition-safety", "pattern": "^src/core/(partition_(safety|stop|operation|executor|script|manager|os_migration|raw_device|report|file_system|ext)|storage_inventory|volume_check|windows_continued)", "floor_line": 70, "floor_branch": 55},
+    {"name": "apple-filesystems", "pattern": "^(src/core/(partition_(apfs|hfs)|apfs_|sak_lzvn)|include/sak/(apfs|partition_hfs_internal|partition_apfs|hfs))", "floor_line": 70, "floor_branch": 55},
+    {"name": "email", "pattern": "^(src/core|include/sak)/(pst_|mbox_|eml_|msg_|dbx_|imap_|email_|html_email|pdf_email|ost_|conversion_report)", "floor_line": 70, "floor_branch": 55},
+    {"name": "ai", "pattern": "^(src/ai|include/sak/ai)/", "floor_line": 70, "floor_branch": 55},
+    {"name": "browser-and-desktop-mcp", "pattern": "^(src/win32mcp|include/sak/win32mcp)/", "floor_line": 60, "floor_branch": 45},
+    {"name": "elevation-and-process-containment", "pattern": "^(src/elevated/|src/core/(elevat|process_runner|windows_process_job|contained_process|program_integrity|no_follow_fs|app_paths|running_operations)|include/sak/(elevat|process_runner|windows_process_job|contained_process|program_integrity|no_follow|app_paths))", "floor_line": 60, "floor_branch": 45},
+    {"name": "cleanup-and-uninstall", "pattern": "^(src/core|include/sak)/(cleanup_|leftover_|advanced_uninstall|uninstall_|app_installation|app_scanner|program_enumerator|registry_snapshot|chocolatey|package_|nuget_|install_script|offline_deployment)", "floor_line": 65, "floor_branch": 50},
+    {"name": "network", "pattern": "^(src/core|include/sak)/(network_|wifi_|ethernet_|connectivity|dns_|port_scanner|bandwidth|firewall_|active_connections)", "floor_line": 55, "floor_branch": 40},
+    {"name": "downloads-and-media", "pattern": "^(src/core|include/sak)/(uup_|linux_iso|linux_distro|windows_iso|windows_usb|iso_analyzer|flash_|image_source|media_read_back|bzip2_|gzip_|xz_|streaming_decompressor|bounded_inflate|decompressor_factory|drive_)", "floor_line": 65, "floor_branch": 50},
+    {"name": "gui", "pattern": "^src/gui/", "floor_line": 40, "floor_branch": 25},
+    {"name": "actions", "pattern": "^src/actions/", "floor_line": 50, "floor_branch": 35},
+    {"name": "threading", "pattern": "^src/threading/", "floor_line": 55, "floor_branch": 40},
+    {"name": "tools", "pattern": "^src/tools/", "floor_line": 50, "floor_branch": 35},
+    {"name": "core-other", "pattern": "^(src/core|include/sak)/", "floor_line": 60, "floor_branch": 45},
+    {"name": "main", "pattern": "^src/main\\.cpp$", "floor_line": 0, "floor_branch": 0}
+  ]
+}

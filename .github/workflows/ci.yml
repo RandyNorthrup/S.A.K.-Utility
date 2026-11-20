@@ -2,8 +2,10 @@ name: CI (T2)
 
 # Tier T2 (AGENTS.md, "The gate"): every push to dev or main and every pull request to them.
 # Build every target, run the T2 CTest labels in parallel, the whole-tree static gates, and the
-# post-build gates against the built Release app. T3 (package, sign, release) is release.yml;
-# T4 (ASan, coverage, whole-tree cppcheck, dead code, clang-tidy, T4 labels) is nightly.yml.
+# post-build gates against the built Release app, and the clang-tidy ratchet over the
+# translation units the push changes. T3 (package, sign, release) is release.yml; T4 (ASan,
+# coverage ledger, whole-tree cppcheck, dead code, the full clang-tidy ratchet, T4 labels) is
+# nightly.yml.
 
 on:
   push:
@@ -136,6 +138,11 @@ jobs:
       shell: pwsh
       run: '& scripts/check_gui_stylesheet_literals.ps1'
 
+    - name: Child working directory (W-D9)
+      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      shell: pwsh
+      run: '& scripts/check_child_working_directory.ps1'
+
     - name: Magic numbers
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       shell: pwsh
@@ -146,6 +153,11 @@ jobs:
       shell: pwsh
       run: python scripts/check_dialog_buttons_deferred.py
 
+    - name: Web bundles match their manifests
+      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      shell: pwsh
+      run: python scripts/web_bundle_manifest.py --check-all resources/web
+
     - name: Logged message boxes
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       shell: pwsh
@@ -155,6 +167,11 @@ jobs:
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       shell: pwsh
       run: '& scripts/check_error_message_uniqueness.ps1'
+
+    - name: Branding (no harness product name, no repository path citations)
+      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      shell: pwsh
+      run: '& scripts/check_branding.ps1'
 
     - name: Build-system lint
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -167,24 +184,98 @@ jobs:
       run: '& scripts/check_ctest_error_mode.ps1'
 
   # ==========================================================================================
+  # The clang-tidy ratchet over the translation units this push or pull request changes: a
+  # changed .cpp is analyzed itself, a changed header through one translation unit that
+  # includes it. No finding may be added (even when a fixed one keeps the total equal), and a
+  # fixed one fails until scripts/clang_tidy_baseline.txt is lowered in the same change. The
+  # nightly (tidy-ratchet) runs it over every translation unit.
+  # ==========================================================================================
+  tidy-changed:
+    name: T2 clang-tidy ratchet (changed translation units)
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+
+    # The base is the pull request's base, or the commit this push moved the branch from. A new
+    # branch (an all-zero "before") or a manual run compares with where it left main. A push that
+    # changes no C or C++ source and nothing the ratchet reads has nothing to check.
+    - name: What this push changes
+      id: scope
+      shell: pwsh
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        $base = $env:BASE_SHA
+        if (-not $base -or $base -match '^0+$') { $base = (git merge-base HEAD origin/main).Trim() }
+        git cat-file -e "$base^{commit}"
+        if ($LASTEXITCODE -ne 0) { throw "base commit $base is not in this clone" }
+        $files = @(git diff --name-only --diff-filter=ACMR "$base...HEAD")
+        if ($LASTEXITCODE -ne 0) { throw "git diff against $base failed" }
+        $ratchetInputs = '^(\.clang-tidy|scripts/(clang_tidy_ratchet\.py|clang_tidy_baseline\.txt|ratchet_history\.py|run_clang_tidy\.ps1|generate_compile_commands\.ps1))$'
+        $relevant = @($files | Where-Object {
+          $_ -match '^(src|include)/.*\.(c|cc|cpp|cxx|h|hpp|hxx)$' -or $_ -match $ratchetInputs })
+        "Base: $base; $($files.Count) changed file(s), $($relevant.Count) the ratchet reads"
+        "base=$base" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+        "any=$(if ($relevant.Count -gt 0) { 'true' } else { 'false' })" |
+          Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+    - name: Toolchain
+      if: ${{ steps.scope.outputs.any == 'true' }}
+      uses: ./.github/actions/windows-build-env
+      with:
+        llvm: 'true'
+
+    # The ratchet's compile database mirrors this cache (scripts/generate_compile_commands.ps1).
+    - name: Configure
+      if: ${{ steps.scope.outputs.any == 'true' }}
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        $configureExit = $LASTEXITCODE
+        "CONFIGURE EXIT: $configureExit"
+        exit $configureExit
+
+    - name: clang-tidy ratchet (changed)
+      if: ${{ steps.scope.outputs.any == 'true' }}
+      shell: pwsh
+      env:
+        BASE: ${{ steps.scope.outputs.base }}
+      run: |
+        python scripts/clang_tidy_ratchet.py --mode changed --base-ref $env:BASE --vs-build-dir build `
+          --jobs $env:NUMBER_OF_PROCESSORS
+        $ratchetExit = $LASTEXITCODE
+        "RATCHET EXIT: $ratchetExit"
+        exit $ratchetExit
+
+  # ==========================================================================================
   # Build every target and run the T2 labels, spread over several runners.
   #
   # One hosted runner needs well over an hour for the whole tree (each test executable compiles
-  # its own copy of the first-party sources and links with LTCG). Each shard configures the same
-  # tree and runs scripts/plan_ci_build_shards.ps1, which gives every shard the base set
-  # (sak_utility and what it stages into build/Release) plus a share of the other targets, and
-  # each T2 test to the shard that builds the executables it runs. The plan refuses to leave a
-  # default-build target unbuilt or a T2 test unassigned; the T2 result job checks that every
-  # shard computed the same plan and that every T2 test was registered on some shard.
+  # its own copy of the first-party sources and links with LTCG), so the build is shared out.
+  # scripts/plan_ci_build_shards.ps1 gives every shard the base set (sak_utility, the libraries
+  # and helpers it builds, and what it stages into build/Release) plus a share of the other
+  # targets, and each T2 test to the shard that builds the executables it runs. The base set is
+  # about 70 percent of a shard's build (plan cost 750 against a share's 315 at twelve shards),
+  # so build-base compiles it once and hands the configured, built tree to every shard, which
+  # builds only its share on top. The plan refuses to leave a default-build target unbuilt or a
+  # T2 test unassigned; the T2 result job checks that every shard computed the same plan, with
+  # the base set build-base built, and that every T2 test was registered on some shard.
   # ==========================================================================================
-  build-test:
-    name: T2 build + test (shard ${{ matrix.shard }})
+  build-base:
+    name: T2 build (base set, once)
     runs-on: windows-2022
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
 
     steps:
     - name: Checkout code
@@ -209,6 +300,109 @@ jobs:
         $configureExit = $LASTEXITCODE
         "CONFIGURE EXIT: $configureExit"
         exit $configureExit
+
+    # The base set does not depend on the shard count; a one-shard plan names it.
+    - name: Plan the base set
+      shell: pwsh
+      run: |
+        & scripts/plan_ci_build_shards.ps1 -BuildDir build -ShardCount 1 -ShardIndex 0 `
+          -LabelRegex $env:T2_LABELS -OutFile build/ci-base-plan.json
+        $base = @((Get-Content -Raw build/ci-base-plan.json | ConvertFrom-Json).base_targets)
+        if ($base.Count -eq 0) { throw "The plan names no base set" }
+        Write-Host "Base set: $($base -join ' ')"
+
+    - name: Build the base set
+      shell: pwsh
+      run: |
+        $base = @((Get-Content -Raw build/ci-base-plan.json | ConvertFrom-Json).base_targets) -join ';'
+        msbuild build/SAK_Utility.sln /m /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 "/t:$base"
+        $buildExit = $LASTEXITCODE
+        "BUILD EXIT: $buildExit"
+        exit $buildExit
+
+    # One tar of the whole configured tree (System32's bsdtar), so a shard gets its CMake cache,
+    # the vcpkg libraries configure installed, every base project's objects and build logs, and
+    # build/Release as staged. Uncompressed here; the upload compresses it.
+    - name: Pack the built tree
+      shell: pwsh
+      run: |
+        $tar = Join-Path $env:RUNNER_TEMP 't2-base-build.tar'
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        & "$env:SystemRoot\System32\tar.exe" -cf $tar build
+        if ($LASTEXITCODE -ne 0) { throw "tar exited $LASTEXITCODE" }
+        "Packed $([math]::Round((Get-Item $tar).Length / 1GB, 2)) GB in $([int]$sw.Elapsed.TotalSeconds) s"
+
+    - name: Upload the built tree
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: t2-base-build
+        path: ${{ runner.temp }}/t2-base-build.tar
+        compression-level: 1
+        retention-days: 1
+        if-no-files-found: error
+
+  build-test:
+    name: T2 build + test (shard ${{ matrix.shard }})
+    needs: [build-base]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Twelve: at eight, when every shard still built the base set itself, the longest shard
+        # took 59:14 of its 60 minutes (run 46100719389, 2026-11-28).
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
+      with:
+        cppcheck: 'true'
+
+    # build-base's configured, built tree, extracted after the checkout and the toolchain. Two
+    # things about its file times, both learned from a run:
+    #  - Stored times would be older than this checkout's sources, and every shard would rebuild
+    #    the base set (the tar-mtime trap, 2026-11-25). So tar -m: no stored time is kept.
+    #  - -m alone gives each file the moment it was extracted, in archive order, and a folder's
+    #    files come before its subfolders': build/CMakeFiles/<version>/CMakeCCompiler.cmake came
+    #    out newer than build/CMakeFiles/generate.stamp.depend, so every shard's build said "CMake
+    #    is re-running because ... generate.stamp is out-of-date", configured again, ran moc again
+    #    and linked sak_utility and the helpers again (run 46291614542; found by the lane proof
+    #    kit, where one test on top of the base took 484 s, and 55 s without the re-run). So every
+    #    file under build/ then gets ONE time: nothing in the tree is newer than anything else in
+    #    it, and all of it is newer than the sources, Qt and vcpkg.
+    - name: Download the base build
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      with:
+        name: t2-base-build
+        path: ${{ runner.temp }}
+
+    - name: Unpack the base build
+      shell: pwsh
+      run: |
+        $tar = Join-Path $env:RUNNER_TEMP 't2-base-build.tar'
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        & "$env:SystemRoot\System32\tar.exe" -xmf $tar
+        if ($LASTEXITCODE -ne 0) { throw "tar exited $LASTEXITCODE" }
+        Remove-Item -LiteralPath $tar
+        if (-not (Test-Path build/CMakeCache.txt)) { throw "The base build has no CMakeCache.txt" }
+        "Unpacked in $([int]$sw.Elapsed.TotalSeconds) s"
+        $sw.Restart()
+        $now = [DateTime]::UtcNow
+        $files = 0
+        $failed = 0
+        $root = Join-Path (Get-Location).ProviderPath 'build'
+        foreach ($file in [IO.Directory]::EnumerateFiles($root, '*', [IO.SearchOption]::AllDirectories)) {
+          try { [IO.File]::SetLastWriteTimeUtc($file, $now); $files++ }
+          catch { $failed++; if ($failed -le 5) { "could not set the time of ${file}: $($_.Exception.Message)" } }
+        }
+        "One time ($($now.ToString('s'))Z) on $files file(s) under build/ in $([int]$sw.Elapsed.TotalSeconds) s; $failed could not be set"
+        if ($failed -gt 0) { Write-Host "::warning::$failed file(s) under build/ kept their extraction time; the build may configure again" }
 
     - name: Plan this shard
       id: plan
@@ -284,6 +478,13 @@ jobs:
       shell: pwsh
       run: '& scripts/check_program_imports.ps1 -Directory build/Release'
 
+    # The branding check over what this job built: every program and DLL, as ASCII and UTF-16
+    # string runs (scripts/check_branding.ps1; a third-party hit needs its listed SHA-256).
+    - name: Branding in the built programs
+      if: ${{ !cancelled() && steps.grant.outcome == 'success' }}
+      shell: pwsh
+      run: '& scripts/check_branding.ps1 -BinaryRoot build/Release'
+
     - name: Test (T2 labels, this shard)
       if: ${{ !cancelled() && steps.grant.outcome == 'success' }}
       shell: pwsh
@@ -339,7 +540,9 @@ jobs:
         $test = Start-Process -FilePath build/Release/test_fat_volumes.exe -ArgumentList '-o', "$log,txt" -NoNewWindow -Wait -PassThru
         Get-Content -LiteralPath $log
         if ($test.ExitCode -ne 0) { exit $test.ExitCode }
-        foreach ($case in 'heldFoldersAndStagedFiles', 'heldReadOnlyFileRefusesWriters', 'programFolderOnTheVolume', 'scriptSafeFilesWithTempOnTheVolume') {
+        foreach ($case in 'heldFoldersAndStagedFiles', 'heldReadOnlyFileRefusesWriters', 'programFolderOnTheVolume', 'scriptSafeFilesWithTempOnTheVolume',
+                         'aiCredentialStoreSavesAndLoadsOnTheVolume', 'aiConversationStoreSavesAndLoadsOnTheVolume',
+                         'aiRunStateStoreSavesAndLoadsOnTheVolume') {
           foreach ($row in 'FAT32', 'exFAT') {
             if (-not (Select-String -LiteralPath $log -Quiet -Pattern "^PASS\s+: FatVolumeTests::$case\($row\)")) {
               throw "test_fat_volumes did not pass $case($row): a skip exits 0 too"
@@ -411,6 +614,49 @@ jobs:
         Select-String -LiteralPath $log -Pattern '^PASS\s+:' | ForEach-Object { $_.Line } |
           Set-Content -LiteralPath build/elevated-proof/test_process_runner.txt -Encoding ascii
 
+    # A file symbolic link at an output name (F-L4-3): QSaveFile resolved it and wrote the link's
+    # target; the staged write renames over the link's name and leaves the target alone. Making a
+    # file symlink needs Developer Mode or an elevated token, and the T2 tests run with a
+    # standard-user token and Developer Mode off, so these cases skip there; this step runs them
+    # with the runner's elevated token and needs each PASS line. Each test binary is in one shard.
+    - name: File links at an output name (elevated)
+      if: ${{ !cancelled() && steps.grant.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $plan = Get-Content -Raw build/ci-plan.json | ConvertFrom-Json
+        $env:QT_QPA_PLATFORM = 'offscreen'
+        $cases = [ordered]@{
+          test_email_export_worker = @('TestEmailExportWorker',
+                                       'csvExportReplacesAFileLinkAtItsNameNeverWritingThroughIt',
+                                       'icsExportReplacesAFileLinkAtItsNameNeverWritingThroughIt',
+                                       'plainTextExportSkipsANameADanglingFileLinkHolds')
+          test_email_attachment_saver = @('TestEmailAttachmentSaver',
+                                          'saveToPathReplacesAFileLinkAtTheNameNeverWritingThroughIt',
+                                          'saveToDirectorySkipsANameADanglingFileLinkHolds')
+          test_no_follow_fs = @('NoFollowFsTests', 'saveFileReplacesAFileLinkAtTheNameNotItsTarget')
+          test_ai_conversation_store = @('AiConversationStoreTests', 'copyArtifactFile_refusesALinkedSource')
+        }
+        foreach ($name in $cases.Keys) {
+          if (@($plan.tests) -notcontains $name) {
+            "$name is not in this shard"
+            continue
+          }
+          $class = $cases[$name][0]
+          $functions = @($cases[$name] | Select-Object -Skip 1)
+          $log = Join-Path $env:RUNNER_TEMP "${name}_elevated.txt"
+          $test = Start-Process -FilePath "build/Release/$name.exe" -ArgumentList ($functions + '-o', "$log,txt") -NoNewWindow -Wait -PassThru
+          Get-Content -LiteralPath $log
+          if ($test.ExitCode -ne 0) { exit $test.ExitCode }
+          foreach ($case in $functions) {
+            if (-not (Select-String -LiteralPath $log -Quiet -Pattern ('^PASS\s+: ' + [regex]::Escape("${class}::${case}()")))) {
+              throw "$name $case did not run: a skip exits 0 too"
+            }
+          }
+          New-Item -ItemType Directory -Force -Path build/elevated-proof | Out-Null
+          Select-String -LiteralPath $log -Pattern '^PASS\s+:' | ForEach-Object { $_.Line } |
+            Set-Content -LiteralPath "build/elevated-proof/$name.txt" -Encoding ascii
+        }
+
     # The skip audit runs once over every shard's logs in the T2 result job. It needs each
     # shard's registration: a test's command resolves only where its executable was built.
     - name: Record this shard's test registration
@@ -430,6 +676,7 @@ jobs:
         name: t2-shard-${{ matrix.shard }}
         path: |
           build/ci-plan.json
+          build/ci-base-plan.json
           build/ci-registration.json
           build/test_results/*.txt
           build/Testing/Temporary/LastTest.log
@@ -443,7 +690,7 @@ jobs:
   # ==========================================================================================
   t2-result:
     name: T2 result
-    needs: [static-gates, build-test]
+    needs: [static-gates, build-base, build-test, tidy-changed]
     if: ${{ always() }}
     runs-on: windows-2022
     timeout-minutes: 15
@@ -473,6 +720,13 @@ jobs:
         if ($plans.Count -ne $count) { throw "Expected $count shard plans, found $($plans.Count)" }
         $digests = @($plans | ForEach-Object { $_.digest } | Sort-Object -Unique)
         if ($digests.Count -ne 1) { throw "Shards computed different build plans: $($digests -join ', ')" }
+        $baseSets = @($plans | ForEach-Object { @($_.base_targets) -join ',' } | Sort-Object -Unique)
+        if ($baseSets.Count -ne 1 -or -not $baseSets[0]) { throw "Shards planned different base sets" }
+        $built = Get-ChildItem shards -Recurse -Filter ci-base-plan.json | Select-Object -First 1
+        if (-not $built) { throw "No shard uploaded build-base's plan" }
+        if ((@((Get-Content -Raw $built.FullName | ConvertFrom-Json).base_targets) -join ',') -ne $baseSets[0]) {
+          throw "The shards' base set is not the one build-base built"
+        }
         $planned = @($plans | ForEach-Object { @($_.tests) } | Sort-Object)
         $tests = [System.Collections.Generic.List[object]]::new()
         foreach ($file in Get-ChildItem shards -Recurse -Filter ci-registration.json) {
@@ -501,7 +755,10 @@ jobs:
       shell: pwsh
       run: |
         $fatCases = foreach ($case in 'heldFoldersAndStagedFiles', 'heldReadOnlyFileRefusesWriters',
-                                      'programFolderOnTheVolume', 'scriptSafeFilesWithTempOnTheVolume') {
+                                      'programFolderOnTheVolume', 'scriptSafeFilesWithTempOnTheVolume',
+                                      'aiCredentialStoreSavesAndLoadsOnTheVolume',
+                                      'aiConversationStoreSavesAndLoadsOnTheVolume',
+                                      'aiRunStateStoreSavesAndLoadsOnTheVolume') {
           foreach ($row in 'FAT32', 'exFAT') { "FatVolumeTests::$case($row)" }
         }
         $rawCases = @(foreach ($case in 'refusedWhileSomethingHasItOpen', 'nativeWriterReachesTheWholePartition',
@@ -518,6 +775,15 @@ jobs:
           test_fat_volumes = @($fatCases)
           test_raw_partition_write = @($rawCases)
           test_process_runner = @('ProcessRunnerTests::runPowerShell_longScriptRunsAndKeepsItsExitCode()')
+          test_email_export_worker = @(
+            'TestEmailExportWorker::csvExportReplacesAFileLinkAtItsNameNeverWritingThroughIt()',
+            'TestEmailExportWorker::icsExportReplacesAFileLinkAtItsNameNeverWritingThroughIt()',
+            'TestEmailExportWorker::plainTextExportSkipsANameADanglingFileLinkHolds()')
+          test_email_attachment_saver = @(
+            'TestEmailAttachmentSaver::saveToPathReplacesAFileLinkAtTheNameNeverWritingThroughIt()',
+            'TestEmailAttachmentSaver::saveToDirectorySkipsANameADanglingFileLinkHolds()')
+          test_no_follow_fs = @('NoFollowFsTests::saveFileReplacesAFileLinkAtTheNameNotItsTarget()')
+          test_ai_conversation_store = @('AiConversationStoreTests::copyArtifactFile_refusesALinkedSource()')
         }
         $shards = @(Get-ChildItem -LiteralPath shards -Directory)
         $problems = [System.Collections.Generic.List[string]]::new()
@@ -565,10 +831,16 @@ jobs:
       shell: pwsh
       env:
         STATIC_GATES_RESULT: ${{ needs.static-gates.result }}
+        BUILD_BASE_RESULT: ${{ needs.build-base.result }}
         BUILD_TEST_RESULT: ${{ needs.build-test.result }}
+        TIDY_CHANGED_RESULT: ${{ needs.tidy-changed.result }}
       run: |
         Write-Host "static-gates: $env:STATIC_GATES_RESULT"
+        Write-Host "build-base:   $env:BUILD_BASE_RESULT"
         Write-Host "build-test:   $env:BUILD_TEST_RESULT"
-        if ($env:STATIC_GATES_RESULT -ne 'success' -or $env:BUILD_TEST_RESULT -ne 'success') {
+        Write-Host "tidy-changed: $env:TIDY_CHANGED_RESULT"
+        if ($env:STATIC_GATES_RESULT -ne 'success' -or $env:BUILD_BASE_RESULT -ne 'success' -or
+            $env:BUILD_TEST_RESULT -ne 'success' -or
+            $env:TIDY_CHANGED_RESULT -ne 'success') {
           exit 1
         }

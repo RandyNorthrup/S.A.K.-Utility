@@ -452,12 +452,15 @@ inline void addStaffMeetingSeries(BuilderMessage& meeting, const QDateTime& star
                                 sak::email::kPropTypeUnicode,
                                 builderUnicode(QStringLiteral("Harbor Lane time"))});
 
-    BuilderRecipient organizer{kOwnerName, kOwnerAddress};
+    BuilderRecipient organizer{kOwnerName, kOwnerAddress, QString()};
     organizer.organizer = true;
     BuilderRecipient baker{QStringLiteral("Marisol Quint"),
-                           QStringLiteral("marisol@harborlane.example")};
+                           QStringLiteral("marisol@harborlane.example"),
+                           QString()};
     baker.track_status = 3;
-    BuilderRecipient driver{QStringLiteral("Owen Lark"), QStringLiteral("owen@harborlane.example")};
+    BuilderRecipient driver{QStringLiteral("Owen Lark"),
+                            QStringLiteral("owen@harborlane.example"),
+                            QString()};
     driver.recipient_type = 2;
     driver.track_status = 2;
     meeting.recipients = {organizer, baker, driver};

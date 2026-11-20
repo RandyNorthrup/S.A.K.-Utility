@@ -5,19 +5,29 @@
 /// @brief The main window's appearance: the theme follows Windows (Light / Dark / System), every
 /// tab renders in both, and surfaces are flat with 1px borders instead of drop shadows.
 
+#include "sak/button_label_layout.h"
 #include "sak/config_manager.h"
 #include "sak/detachable_log_window.h"
+#include "sak/field_height_policy.h"
+#include "sak/file_explorer_details_view.h"
+#include "sak/file_explorer_item_model.h"
+#include "sak/file_explorer_style_constants.h"
 #include "sak/info_button.h"
 #include "sak/layout_constants.h"
 #include "sak/main_window.h"
+#include "sak/panel_chrome.h"
+#include "sak/path_view_policy.h"
+#include "sak/portable_settings.h"
 #include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
 #include "sak/windows11_theme.h"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
+#include <QCalendarWidget>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -28,6 +38,8 @@
 #include <QGraphicsEffect>
 #include <QGroupBox>
 #include <QHash>
+#include <QHBoxLayout>
+#include <QIcon>
 #include <QImage>
 #include <QInputDialog>
 #include <QLabel>
@@ -35,7 +47,9 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPixmap>
 #include <QProgressBar>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
@@ -47,6 +61,7 @@
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QTextBrowser>
+#include <QToolButton>
 #include <QtTest/QtTest>
 #include <QVBoxLayout>
 #include <QWizard>
@@ -58,8 +73,24 @@
 namespace {
 
 constexpr int kBorderProbeInsetPx = 4;
+// How long a test waits for something the GUI is expected to do on its own, such as a status
+// message's own timeout. A passing run returns as soon as it happens, so the bound has room for a
+// loaded runner (tests/README.md, "Fixed waits under 10 s").
+constexpr int kSettleWaitMs = 30'000;
 constexpr int kReviewWindowWidth = 1280;
 constexpr int kReviewWindowHeight = 860;
+
+// The File Explorer details view's saved columns (FileExplorerDetailsView::saveColumnState) live in
+// the portable data tree this suite shares with the explorer panel suites under ctest's
+// portable_data_root lock: whatever layout the last of them left was restored into this suite's
+// 560 px view, and its Path column came out under its minimum (run 46836191596, shard 11).
+void forgetExplorerColumnState() {
+    sak::PortableSettings settings;
+    settings.beginGroup(QStringLiteral("FileExplorerDetailsView"));
+    settings.remove(QString());
+    settings.endGroup();
+    settings.sync();
+}
 
 /// Shows every tab and inner tab of the real main window once (each tool panel is built when
 /// its tab is first shown), so the widget tree a user can reach exists and is polished.
@@ -235,6 +266,8 @@ private Q_SLOTS:
     void noPerPanelDarkSwitchRemains();
     void everyTabRendersInTheTheme_data();
     void everyTabRendersInTheTheme();
+    void fileExplorerPathColumnRendersInTheTheme_data();
+    void fileExplorerPathColumnRendersInTheTheme();
     void mutedTextAndDisabledButtonsSuitTheTheme_data();
     void mutedTextAndDisabledButtonsSuitTheTheme();
     void plainButtonsShowWhetherTheyAreEnabled_data();
@@ -268,6 +301,17 @@ private Q_SLOTS:
     void cellWidgetRowsAreAsTallAsTheirCombos();
     void wizardsDrawNoAeroBackArrowOverTheTitle();
     void framesSitOneInsetInsideTheirPanes();
+    void everyMenuButtonDrawsTheOutlinedChevron();
+    void everySingleLineFieldIsOneHeight();
+    void fieldRowButtonsShareTheFieldsCentre();
+    void fieldRowIconOnlyButtonsAreSquare();
+    void wizardButtonsSayTheirWordsPlainly();
+    void explorerNewTabSitsRightAfterTheLastTab();
+    void aPanelsStatusTakesThePlaceOfReady();
+    void panelStatusFitsTheStatusBarAtTheMinimumWidth();
+    void noPanelShowsAnIdleStatusLabel();
+    void noPanelShowsACountLabel();
+    void everyFooterRowFollowsRoleOrder();
 
 private:
     std::unique_ptr<sak::MainWindow> m_window;
@@ -453,6 +497,60 @@ void AppThemeTests::infoPopupIsOutlinedNotShadowed() {
     QVERIFY(popup->graphicsEffect() == nullptr);
     QVERIFY(popup->styleSheet().contains(QStringLiteral("border: 1px solid")));
     popup->close();
+}
+
+void AppThemeTests::fileExplorerPathColumnRendersInTheTheme_data() {
+    everyTabRendersInTheTheme_data();
+}
+
+// File Explorer's Path column, shown and narrower than its paths, in the theme: one line each,
+// shortened in the middle by its PathItemDelegate (path_view_policy.h) under the app's style sheet.
+// With SAK_THEME_SCREENSHOT_DIR set it is saved as <theme>-explorer-path-column.png for review.
+void AppThemeTests::fileExplorerPathColumnRendersInTheTheme() {
+    QFETCH(ThemePreference, preference);
+    QFETCH(AppThemeMode, mode);
+    sak::ui::setThemePreference(*qApp, preference);
+    QCOMPARE(sak::ui::currentThemeMode(*qApp), mode);
+
+    using Model = sak::FileExplorerItemModel;
+    QList<sak::FileManagementEntry> entries;
+    for (const QString& name : {QStringLiteral("Northwind invoice.pdf"),
+                                QStringLiteral("Contoso statement March.xlsx")}) {
+        sak::FileManagementEntry entry;
+        entry.name = name;
+        entry.path = QStringLiteral("D:\\Archive 2019\\Customer mail\\Quarterly reports\\") + name;
+        entry.type = QStringLiteral("file");
+        entry.regular_file = true;
+        entries.append(entry);
+    }
+    Model model;
+    model.setEntries(entries);
+    // This view's first-run layout, not one another suite saved, and none left for the next.
+    forgetExplorerColumnState();
+    const auto forget_columns = qScopeGuard(&forgetExplorerColumnState);
+    sak::FileExplorerDetailsView view;
+    view.setModel(&model);
+    view.resize(560, 140);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    for (const int column :
+         {Model::TypeColumn, Model::SizeColumn, Model::ModifiedColumn, Model::TagsColumn}) {
+        view.setColumnHidden(column, true);
+    }
+    view.setColumnHidden(Model::PathColumn, false);
+
+    QVERIFY(!view.isColumnHidden(Model::PathColumn));
+    QTRY_VERIFY(view.columnWidth(Model::PathColumn) >= sak::ui::kExplorerPathColumnMinWidthPx);
+    QVERIFY(sak::isPathItemDelegate(view.itemDelegateForColumn(Model::PathColumn)));
+    QVERIFY2(view.columnWidth(Model::PathColumn) <
+                 view.fontMetrics().horizontalAdvance(entries.constFirst().path),
+             "the Path column shows its paths whole without shortening them");
+    const QString shots = qEnvironmentVariable("SAK_THEME_SCREENSHOT_DIR");
+    if (!shots.isEmpty()) {
+        view.grab().save(
+            QDir(shots).filePath(QStringLiteral("%1-explorer-path-column.png")
+                                     .arg(QString::fromLatin1(QTest::currentDataTag()))));
+    }
 }
 
 void AppThemeTests::cardsAndGroupsDrawAOnePixelBorder_data() {
@@ -842,8 +940,8 @@ void AppThemeTests::everyPageHasAtMostOnePrimaryButton() {
 }
 
 // UI re-check R1: the shared Log footer took the disk map's height at the window's default size,
-// and the last disk's tile was cut through its name. The legend now shares the Log switch's row,
-// and the map keeps room for three whole disks.
+// and the last disk's tile was cut through its name. The legend is now in the status bar, and the
+// map keeps room for three whole disks.
 void AppThemeTests::partitionManagerKeepsItsDiskMapHeight() {
     sak::ui::setThemePreference(*qApp, ThemePreference::Light);
     m_window->resize(kReviewWindowWidth, kReviewWindowHeight);
@@ -867,17 +965,18 @@ void AppThemeTests::partitionManagerKeepsItsDiskMapHeight() {
     QVERIFY2(map->height() >= kThreeWholeDisks,
              qPrintable(QStringLiteral("disk map %1 px tall").arg(map->height())));
 
-    const auto toggles = visibleLogSwitches(*page);
-    QCOMPARE(toggles.size(), 1);
-    const QRect toggle(toggles.first()->mapTo(page, QPoint(0, 0)), toggles.first()->size());
-    auto* swatch = page->findChild<QFrame*>(QStringLiteral("partitionLegendSwatch"));
-    QVERIFY(swatch != nullptr && swatch->isVisible());
-    const QPoint swatch_centre = swatch->mapTo(page, swatch->rect().center());
-    QVERIFY2(swatch_centre.y() >= toggle.top() && swatch_centre.y() <= toggle.bottom(),
-             qPrintable(QStringLiteral("legend at y=%1, Log switch %2-%3")
-                            .arg(swatch_centre.y())
-                            .arg(toggle.top())
-                            .arg(toggle.bottom())));
+    QCOMPARE(visibleLogSwitches(*page).size(), 1);
+    // The colour key is the panel's status legend, in the main window's status bar
+    // (sak::PanelChrome), so it costs the map no height at all.
+    const sak::PanelChrome* chrome = sak::activePanelChrome(page);
+    QVERIFY(chrome != nullptr);
+    QStringList legend;
+    for (const sak::StatusLegendEntry& entry : chrome->legend()) {
+        legend << entry.label;
+    }
+    QVERIFY2(legend.contains(QStringLiteral("GPT/Primary")) &&
+                 legend.contains(QStringLiteral("Unallocated")),
+             qPrintable(legend.join(QStringLiteral(", "))));
 }
 
 // UI review F22 and F44: an input prompt was 202 px wide for an API key or a GUID, and the boot
@@ -1068,15 +1167,23 @@ void AppThemeTests::windowTextUsesOneDashStyle() {
 }
 
 // UI review F9: a selector-less white background on the chat workspace cascaded to every label
-// in it, which drew white blocks on the grey panes.
+// in it, which drew white blocks on the grey panes. The rule holds for the Chat page that is
+// shown: the old workspace, or, in a build with the web host, the chat mount that replaced it
+// (the old workspace is still built there, hidden and never mounted).
 void AppThemeTests::aiWorkspaceLabelsTakeTheirPanesFill() {
     sak::ui::setThemePreference(*qApp, ThemePreference::Light);
     auto* workspace = m_window->findChild<QWidget*>(QStringLiteral("aiChatWorkspace"));
     QVERIFY(workspace != nullptr);
-    QTabWidget* tabs = mainTabs(*m_window);
-    for (int index = 0; index < tabs->count(); ++index) {
-        if (tabs->widget(index)->isAncestorOf(workspace)) {
-            tabs->setCurrentIndex(index);
+    if (auto* mount = m_window->findChild<QWidget*>(QStringLiteral("aiChatMount"))) {
+        workspace = mount;
+    }
+    // Open the main tab and the AI panel's Chat sub-tab that hold it, wherever an earlier walk of
+    // every view left them (the workspace is the Chat page itself).
+    for (QTabWidget* tabs : m_window->findChildren<QTabWidget*>()) {
+        for (int index = 0; index < tabs->count(); ++index) {
+            if (tabs->widget(index) == workspace || tabs->widget(index)->isAncestorOf(workspace)) {
+                tabs->setCurrentIndex(index);
+            }
         }
     }
     QCoreApplication::processEvents();
@@ -1086,8 +1193,15 @@ void AppThemeTests::aiWorkspaceLabelsTakeTheirPanesFill() {
     for (const QLabel* label : workspace->findChildren<QLabel*>()) {
         if (labelPaintsItsOwnFill(label, workspace, image)) {
             const QPoint corner = label->mapTo(workspace, QPoint(1, 1));
-            painted << QStringLiteral("\"%1\" %2")
-                           .arg(label->text().left(30), QColor(image.pixel(corner)).name());
+            const QPoint outside = label->mapTo(workspace, QPoint(-2, 1));
+            // Where the label sits and what is beside it, so a failure says which fill differs.
+            painted << QStringLiteral("\"%1\" %2 beside %3 at (%4,%5) in %6")
+                           .arg(label->text().left(30),
+                                QColor(image.pixel(corner)).name(),
+                                QColor(image.pixel(outside)).name())
+                           .arg(corner.x())
+                           .arg(corner.y())
+                           .arg(label->parentWidget()->metaObject()->className());
         }
     }
     QVERIFY2(painted.isEmpty(), qPrintable(painted.join(QStringLiteral("\n"))));
@@ -1136,6 +1250,28 @@ void AppThemeTests::dialogButtonsTakeTheToneOfTheirRole() {
     QCOMPARE(wizard.button(QWizard::CancelButton)->styleSheet(), sak::ui::kSecondaryButtonStyle);
     QVERIFY(wizard.button(QWizard::NextButton)->styleSheet().isEmpty());
     QVERIFY(wizard.button(QWizard::FinishButton)->styleSheet().isEmpty());
+}
+
+// The owner (2026-11-19): wizard buttons say Back, Next and Finish, with no "<" or ">" for
+// arrows. Every wizard takes useAppWizardStyle, so Partition Manager's three wizards and both
+// profile wizards get the words from it; a page that renames Next (Skip, Start Restore) is its own.
+void AppThemeTests::wizardButtonsSayTheirWordsPlainly() {
+    for (const auto preference : {ThemePreference::Light, ThemePreference::Dark}) {
+        sak::ui::setThemePreference(*qApp, preference);
+        QWizard wizard;
+        sak::useAppWizardStyle(&wizard);
+        const QList<std::pair<QWizard::WizardButton, QString>> expected{
+            {QWizard::BackButton, QStringLiteral("Back")},
+            {QWizard::NextButton, QStringLiteral("Next")},
+            {QWizard::FinishButton, QStringLiteral("Finish")},
+            {QWizard::CancelButton, QStringLiteral("Cancel")}};
+        for (const auto& [which, word] : expected) {
+            const QString text = wizard.button(which)->text();
+            QVERIFY2(QString(text).remove(QLatin1Char('&')) == word,
+                     qPrintable(QStringLiteral("\"%1\", not \"%2\"").arg(text, word)));
+        }
+    }
+    sak::ui::setThemePreference(*qApp, ThemePreference::Light);
 }
 
 namespace {
@@ -1637,8 +1773,8 @@ void AppThemeTests::headerIconsReadOnThePageInBothThemes() {
     QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("; "))));
 }
 
-// UI review DN5: the Linux ISO card's penguin is black, and its body and outline all but vanished
-// on the dark card. In dark it is drawn in a light grey, switched with the theme.
+// UI review DN5: the Linux & Boot Tools card's penguin is black, and its body and outline all but
+// vanished on the dark card. In dark it is drawn in a light grey, switched with the theme.
 void AppThemeTests::theLinuxCardsPenguinReadsInDark() {
     constexpr double kLegibleShare = 0.5;
     const auto penguin = [this]() -> QLabel* {
@@ -1649,7 +1785,7 @@ void AppThemeTests::theLinuxCardsPenguinReadsInDark() {
             QLabel* logo = nullptr;
             bool linux_card = false;
             for (auto* label : card->findChildren<QLabel*>(Qt::FindDirectChildrenOnly)) {
-                linux_card = linux_card || label->text() == QStringLiteral("Linux ISO");
+                linux_card = linux_card || label->text() == QStringLiteral("Linux & Boot Tools");
                 logo = label->pixmap().isNull() ? logo : label;
             }
             if (linux_card) {
@@ -1713,7 +1849,7 @@ void AppThemeTests::everyActionCardHasOneLayout() {
     }
     // Two on Backup and Restore, three on the Image Flasher, four on Help.
     for (const char* expected :
-         {"Backup User Profiles", "Restore User Profiles", "Linux ISO", "Report a Bug"}) {
+         {"Backup User Profiles", "Restore User Profiles", "Linux & Boot Tools", "Report a Bug"}) {
         QVERIFY2(cards.contains(QString::fromLatin1(expected)),
                  qPrintable(expected + QStringLiteral(" not among ") + cards.join(", ")));
     }
@@ -1739,7 +1875,13 @@ void AppThemeTests::aTabsStatusMessageLeavesWithIt() {
     }
     QVERIFY2(!shown.contains(QStringLiteral("Explorer loaded 6 items")),
              qPrintable(shown.join(QStringLiteral(" | "))));
-    QVERIFY(shown.contains(QStringLiteral("Ready")));
+    // The new tab's own status, when it has some, stands in for "Ready" (sak::PanelChrome).
+    const sak::PanelChrome* chrome = sak::activePanelChrome(tabs->currentWidget());
+    if (chrome != nullptr && chrome->hasStatus()) {
+        QVERIFY(m_window->statusBar()->findChild<sak::PanelStatusStrip*>()->chrome() == chrome);
+    } else {
+        QVERIFY(shown.contains(QStringLiteral("Ready")));
+    }
 }
 
 // Review 2: a recovery scan's "Running Partition Recovery Scan" ran out after 5 s, and the bar
@@ -1755,7 +1897,7 @@ void AppThemeTests::aRunningJobsMessageStaysUntilItEnds() {
     m_window->updateStatus(QStringLiteral("Partition operation complete"), 40);
     QCOMPARE(m_window->statusBar()->currentMessage(),
              QStringLiteral("Partition operation complete"));
-    QTRY_VERIFY_WITH_TIMEOUT(m_window->statusBar()->currentMessage().isEmpty(), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(m_window->statusBar()->currentMessage().isEmpty(), kSettleWaitMs);
 }
 
 // UI re-check S22: a sub-tab's message stayed when another sub-tab of the same tab was opened,
@@ -1868,13 +2010,41 @@ void AppThemeTests::cellWidgetRowsAreAsTallAsTheirCombos() {
 }
 
 
+#if QT_VERSION < QT_VERSION_CHECK(6, 12, 0)
+namespace {
+
+/// Qt 6.12's Windows style in light Windows: a wizard starts in AeroStyle (SH_WizardStyle).
+class LightWindowsWizardStyle : public QProxyStyle {
+public:
+    using QProxyStyle::QProxyStyle;
+    int styleHint(StyleHint hint,
+                  const QStyleOption* option,
+                  const QWidget* widget,
+                  QStyleHintReturn* returned) const override {
+        if (hint == QStyle::SH_WizardStyle) {
+            return QWizard::AeroStyle;
+        }
+        return QProxyStyle::styleHint(hint, option, widget, returned);
+    }
+};
+
+}  // namespace
+#endif
+
 void AppThemeTests::wizardsDrawNoAeroBackArrowOverTheTitle() {
     // In light Windows, Qt starts a wizard in AeroStyle (QWindowsStyle's SH_WizardStyle) and marks
     // its private QVistaBackButton to be shown before the app picks ModernStyle, so the arrow came
     // up over every page title (review 3, testpc1). The Windows style gives AeroStyle here too.
     QStyle* const previous_style = QApplication::style();
     const QString previous_name = previous_style->name();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Windows")));
+#else
+    // Before 6.12 Qt's Windows style started every wizard in ModernStyle; 6.12 gives AeroStyle in
+    // light Windows. Give the wizard 6.12's start state so the arrow is proved hidden here too.
+    QApplication::setStyle(
+        new LightWindowsWizardStyle(QStyleFactory::create(QStringLiteral("Windows"))));
+#endif
     const auto restore_style = qScopeGuard(
         [&previous_name]() { QApplication::setStyle(QStyleFactory::create(previous_name)); });
     QVERIFY2(
@@ -1901,6 +2071,618 @@ void AppThemeTests::wizardsDrawNoAeroBackArrowOverTheTitle() {
     QCOMPARE(wizard.wizardStyle(), QWizard::ModernStyle);
     QVERIFY2(!arrow->isVisible(), "The Aero back arrow is drawn over the page title");
     wizard.close();
+}
+
+namespace {
+
+/// A button that opens a menu and shows a chevron for it.
+bool showsAMenuChevron(const QAbstractButton* button) {
+    if (button->property(sak::ui::kNoMenuChevronProperty).toBool()) {
+        return false;
+    }
+    if (const auto* push = qobject_cast<const QPushButton*>(button); push != nullptr) {
+        return push->menu() != nullptr || push->property(sak::ui::kOpensMenuProperty).toBool();
+    }
+    const auto* tool = qobject_cast<const QToolButton*>(button);
+    return tool != nullptr && tool->menu() != nullptr &&
+           tool->popupMode() != QToolButton::MenuButtonPopup;
+}
+
+}  // namespace
+
+// The owner (2026-11-19): "these chevrons on the buttons need to match the other outlined ones" --
+// a filled triangle beside a menu button's text. Every menu button a tab shows is drawn by the
+// button label layout, which draws the one outlined chevron (test_button_label_layout checks it).
+void AppThemeTests::everyMenuButtonDrawsTheOutlinedChevron() {
+    sak::ui::setThemePreference(*qApp, ThemePreference::Light);
+    QTabWidget* tabs = mainTabs(*m_window);
+    QStringList qt_drawn;
+    int menus = 0;
+    for (int index = 0; index < tabs->count(); ++index) {
+        tabs->setCurrentIndex(index);
+        QCoreApplication::processEvents();
+        for (const QAbstractButton* button :
+             tabs->widget(index)->findChildren<QAbstractButton*>()) {
+            if (!showsAMenuChevron(button)) {
+                continue;
+            }
+            ++menus;
+            if (sak::ui::buttonLabelKind(button) == sak::ui::ButtonLabelKind::Untouched) {
+                qt_drawn << QStringLiteral("%1: %2 '%3'")
+                                .arg(tabs->tabText(index),
+                                     QString::fromLatin1(button->metaObject()->className()),
+                                     button->objectName().isEmpty() ? button->text()
+                                                                    : button->objectName());
+            }
+        }
+    }
+    QVERIFY2(menus > 0, "no menu button found on any tab");
+    QVERIFY2(qt_drawn.isEmpty(),
+             qPrintable(QStringLiteral("menu buttons left to the style's own arrow:\n  %1")
+                            .arg(qt_drawn.join(QStringLiteral("\n  ")))));
+}
+
+namespace {
+
+/// Fields the policy leaves alone on purpose, by object name, each with its reason. A field not
+/// listed here and not inside something that sizes it must be kUiFieldHeight tall. The AI
+/// Assistant tab is left out whole: its combos set their own readable height
+/// (kReadableComboMinHeight, 28 px), the file is lane L4c's, and the v0.9.5 chat lane replaces it.
+const QHash<QString, QString>& fieldHeightExceptions() {
+    static const QHash<QString, QString> kExceptions{};
+    return kExceptions;
+}
+
+/// A single-line field, or File Explorer's address bar (a stack of the breadcrumb and the path
+/// box), which the owner compared with the search box beside it.
+bool isFieldWidget(const QWidget* widget) {
+    return widget->objectName() == QLatin1String("fileExplorerAddressStack") ||
+           qobject_cast<const QLineEdit*>(widget) != nullptr ||
+           qobject_cast<const QComboBox*>(widget) != nullptr ||
+           qobject_cast<const QAbstractSpinBox*>(widget) != nullptr;
+}
+
+/// A combo's or spin box's own line edit, a cell editor or cell widget, the calendar popup's
+/// controls: what sizes these is their container, not the field rule.
+bool sizedByContainer(const QWidget* widget) {
+    const QWidget* parent = widget->parentWidget();
+    if (qobject_cast<const QLineEdit*>(widget) != nullptr &&
+        (qobject_cast<const QComboBox*>(parent) != nullptr ||
+         qobject_cast<const QAbstractSpinBox*>(parent) != nullptr)) {
+        return true;
+    }
+    for (const QWidget* up = parent; up != nullptr; up = up->parentWidget()) {
+        if (qobject_cast<const QAbstractItemView*>(up) != nullptr ||
+            qobject_cast<const QCalendarWidget*>(up) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString describe(const QWidget* widget, const QString& where) {
+    return QStringLiteral("%1 %2 '%3' (%4 px)")
+        .arg(where,
+             QString::fromLatin1(widget->metaObject()->className()),
+             widget->objectName().isEmpty() ? widget->accessibleName() : widget->objectName())
+        .arg(widget->height());
+}
+
+/// A row's first visible single-line field and the push and tool buttons beside it.
+struct FieldRow {
+    const QWidget* field = nullptr;
+    QList<const QAbstractButton*> buttons;
+};
+
+FieldRow fieldRowOf(const QHBoxLayout* row) {
+    FieldRow found;
+    for (int i = 0; i < row->count(); ++i) {
+        const QWidget* item = row->itemAt(i)->widget();
+        if (item == nullptr || !item->isVisible()) {
+            continue;
+        }
+        if (found.field == nullptr && isFieldWidget(item) && !sizedByContainer(item)) {
+            found.field = item;
+        } else if (qobject_cast<const QPushButton*>(item) != nullptr ||
+                   qobject_cast<const QToolButton*>(item) != nullptr) {
+            found.buttons.append(qobject_cast<const QAbstractButton*>(item));
+        }
+    }
+    return found;
+}
+
+/// Each button off its field's centre line, or of another height without a fixed size of its own
+/// (a square icon button keeps its square).
+QStringList misalignedButtons(const FieldRow& row, const QWidget* window, const QString& where) {
+    QStringList wrong;
+    const int field_center = row.field->mapTo(window, row.field->rect().center()).y();
+    for (const QAbstractButton* button : row.buttons) {
+        const int center = button->mapTo(window, button->rect().center()).y();
+        if (std::abs(center - field_center) > 1) {
+            wrong.append(describe(button, where) +
+                         QStringLiteral(": centre %1, field's %2").arg(center).arg(field_center));
+        }
+        const bool own_fixed_size = button->minimumHeight() == button->maximumHeight() &&
+                                    button->height() != sak::ui::kUiFieldHeight;
+        if (!own_fixed_size && button->height() != row.field->height()) {
+            wrong.append(describe(button, where) +
+                         QStringLiteral(": %1 px tall beside a %2 px field")
+                             .arg(button->height())
+                             .arg(row.field->height()));
+        }
+    }
+    return wrong;
+}
+
+/// Every page and sub-page view of every main tab, shown in turn; @p visit sees each one.
+template <typename Visit>
+void visitEveryView(QMainWindow& window, Visit visit) {
+    QTabWidget* tabs = mainTabs(window);
+    for (int index = 0; index < tabs->count(); ++index) {
+        tabs->setCurrentIndex(index);
+        QCoreApplication::processEvents();
+        QWidget* page = tabs->widget(index);
+        for (const auto& [sub, sub_index] : pageViews(*page)) {
+            if (sub != nullptr) {
+                revealTabWidget(sub);
+                sub->setCurrentIndex(sub_index);
+                QCoreApplication::processEvents();
+            }
+            const QString where = sub == nullptr ? tabs->tabText(index)
+                                                 : tabs->tabText(index) + QStringLiteral(" > ") +
+                                                       sub->tabText(sub_index);
+            visit(page, where);
+        }
+    }
+}
+
+}  // namespace
+
+// The owner (2026-11-19): File Explorer's address bar stood twice the height of the search box
+// beside it, "and all of the fields like this across the entire app need to be unified". Every
+// single-line field a tab shows is kUiFieldHeight tall, at scale 1.0 and (the _scaled
+// registration) 1.5, in logical pixels.
+void AppThemeTests::everySingleLineFieldIsOneHeight() {
+    sak::ui::setThemePreference(*qApp, ThemePreference::Light);
+    QStringList wrong;
+    QSet<const QWidget*> seen;
+    visitEveryView(*m_window, [&](QWidget* page, const QString& where) {
+        for (const QWidget* widget : page->findChildren<QWidget*>()) {
+            if (!widget->isVisible() || seen.contains(widget) || !isFieldWidget(widget) ||
+                sizedByContainer(widget) ||
+                fieldHeightExceptions().contains(widget->objectName()) ||
+                where.startsWith(QLatin1String("AI Assistant"))) {
+                continue;
+            }
+            seen.insert(widget);
+            if (widget->height() != sak::ui::kUiFieldHeight) {
+                wrong.append(describe(widget, where));
+            }
+        }
+    });
+    QVERIFY2(!seen.isEmpty(), "no field found on any tab");
+    QVERIFY2(wrong.isEmpty(),
+             qPrintable(QStringLiteral("%1 field(s) not %2 px tall:\n  %3")
+                            .arg(wrong.size())
+                            .arg(sak::ui::kUiFieldHeight)
+                            .arg(wrong.join(QStringLiteral("\n  ")))));
+}
+
+// The same owner item: a button on a field's row (Refresh, Browse) shares the field's centre line.
+void AppThemeTests::fieldRowButtonsShareTheFieldsCentre() {
+    sak::ui::setThemePreference(*qApp, ThemePreference::Light);
+    QStringList wrong;
+    int rows = 0;
+    visitEveryView(*m_window, [&](QWidget* page, const QString& where) {
+        for (const QHBoxLayout* row : page->findChildren<QHBoxLayout*>()) {
+            const FieldRow found = fieldRowOf(row);
+            if (found.field == nullptr || found.buttons.isEmpty()) {
+                continue;
+            }
+            ++rows;
+            wrong += misalignedButtons(found, m_window.get(), where);
+        }
+    });
+    QVERIFY2(rows > 0, "no row with a field and a button found");
+    QVERIFY2(wrong.isEmpty(),
+             qPrintable(QStringLiteral("%1 button(s) off their field's centre line:\n  %2")
+                            .arg(wrong.size())
+                            .arg(wrong.join(QStringLiteral("\n  ")))));
+}
+
+// Owner (2026-11-21, lane L14b's icon-button report): an icon-only button on a single-line
+// field's row is the kUiFieldHeight square; the policy gave such a button only the field's height,
+// and Wi-Fi Manager's previous, next and show-password buttons were 49 x 32. Under the theme in
+// both themes: an icon-only push button and an icon-only tool button (its text not shown) beside a
+// field are the field height square with a kUiIconSmall icon and the theme's padding rule; a text
+// button there keeps the field height and its own width; an icon-only menu button (a flyout, its
+// icon and chevron side by side) and an icon-only button on a row with no field are not squared.
+void AppThemeTests::fieldRowIconOnlyButtonsAreSquare() {
+    const auto restore =
+        qScopeGuard([] { sak::ui::setThemePreference(*qApp, ThemePreference::Light); });
+    QPixmap drawing(sak::ui::kUiIconSmall, sak::ui::kUiIconSmall);
+    drawing.fill(Qt::black);
+    const QIcon icon(drawing);
+    const QSize square(sak::ui::kUiFieldHeight, sak::ui::kUiFieldHeight);
+    const QSize small_icon(sak::ui::kUiIconSmall, sak::ui::kUiIconSmall);
+    for (const auto preference : {ThemePreference::Light, ThemePreference::Dark}) {
+        sak::ui::setThemePreference(*qApp, preference);
+        const QString which = preference == ThemePreference::Light ? QStringLiteral("light: ")
+                                                                   : QStringLiteral("dark: ");
+        QVERIFY2(qApp->styleSheet().contains(sak::ui::fieldRowIconOnlyButtonStyles()),
+                 qPrintable(which + QStringLiteral("the theme has no field-row icon button rule")));
+        QWidget owner;
+        auto* column = new QVBoxLayout(&owner);
+        auto* field_row = new QHBoxLayout;
+        auto* bare_row = new QHBoxLayout;
+        column->addLayout(field_row);
+        column->addLayout(bare_row);
+        auto* field = new QLineEdit(&owner);
+        auto* icon_push = new QPushButton(&owner);
+        icon_push->setIcon(icon);
+        icon_push->setIconSize(small_icon * 2);
+        auto* icon_tool = new QToolButton(&owner);
+        icon_tool->setIcon(icon);
+        icon_tool->setText(QStringLiteral("Next match"));
+        icon_tool->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        // With an icon as well: its text, not the icon, decides its width.
+        auto* text_button = new QPushButton(QStringLiteral("Browse for another folder"), &owner);
+        text_button->setIcon(icon);
+        auto* flyout = new QToolButton(&owner);
+        flyout->setIcon(icon);
+        flyout->setMenu(new QMenu(flyout));
+        flyout->setPopupMode(QToolButton::InstantPopup);
+        auto* lone = new QPushButton(&owner);
+        lone->setIcon(icon);
+        field_row->addWidget(field, 1);
+        field_row->addWidget(icon_push);
+        field_row->addWidget(icon_tool);
+        field_row->addWidget(text_button);
+        field_row->addWidget(flyout);
+        bare_row->addWidget(lone);
+        owner.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&owner));
+
+        for (QAbstractButton* button :
+             {static_cast<QAbstractButton*>(icon_push), static_cast<QAbstractButton*>(icon_tool)}) {
+            const QString name = which + button->metaObject()->className();
+            QVERIFY2(sak::ui::isFieldRowIconOnlyButton(button), qPrintable(name));
+            QCOMPARE(button->size(), square);
+            QCOMPARE(button->iconSize(), small_icon);
+            QVERIFY2(button->property(sak::ui::kFieldRowIconOnlyButtonProperty).toBool(),
+                     qPrintable(name));
+        }
+        QCOMPARE(text_button->height(), sak::ui::kUiFieldHeight);
+        QVERIFY2(!sak::ui::isFieldRowIconOnlyButton(text_button) &&
+                     text_button->width() > sak::ui::kUiFieldHeight,
+                 qPrintable(
+                     which +
+                     QStringLiteral("the text button is %1 px wide").arg(text_button->width())));
+        QVERIFY2(!sak::ui::isFieldRowIconOnlyButton(flyout) &&
+                     !flyout->property(sak::ui::kFieldRowIconOnlyButtonProperty).toBool(),
+                 qPrintable(which + QStringLiteral("the flyout was squared")));
+        QVERIFY2(!sak::ui::isFieldRowIconOnlyButton(lone) &&
+                     !lone->property(sak::ui::kFieldRowIconOnlyButtonProperty).toBool(),
+                 qPrintable(which + QStringLiteral("a button with no field was squared")));
+    }
+}
+
+// The owner (2026-11-19): in the main window, File Explorer's "+" sat about 70 px after the only
+// tab, while in the panel on its own it sat right after it. A tab bar with scroll buttons asked
+// for a minimum of two scroll buttons plus 75 px, wider than one short tab, and the row gave it
+// that. In the real window, both themes, at 1.0 and (the _scaled registration) 1.5: the "+"
+// starts where the last tab's box ends. The tab is titled "C:", a drive's short title: shorter
+// than that minimum with any font, as "technician" was with Windows' fonts (the offscreen
+// platform without them draws wider boxes, and a longer title hid the fault).
+void AppThemeTests::explorerNewTabSitsRightAfterTheLastTab() {
+    const auto restore =
+        qScopeGuard([] { sak::ui::setThemePreference(*qApp, ThemePreference::Light); });
+    auto* tabs = m_window->findChild<QTabBar*>(QStringLiteral("fileExplorerTabBar"));
+    auto* plus = m_window->findChild<QPushButton*>(QStringLiteral("fileExplorerNewTabButton"));
+    QVERIFY(tabs != nullptr && plus != nullptr);
+    // Show the File Explorer sub-tab and every page above it.
+    for (QWidget* up = tabs->parentWidget(); up != nullptr; up = up->parentWidget()) {
+        if (auto* page_tabs = qobject_cast<QTabWidget*>(up)) {
+            revealTabWidget(page_tabs);
+            for (int index = 0; index < page_tabs->count(); ++index) {
+                if (page_tabs->widget(index)->isAncestorOf(tabs)) {
+                    page_tabs->setCurrentIndex(index);
+                }
+            }
+            break;
+        }
+    }
+    const int last_index = tabs->count() - 1;
+    const QString title = tabs->tabText(last_index);
+    const auto restore_title =
+        qScopeGuard([tabs, last_index, title] { tabs->setTabText(last_index, title); });
+    tabs->setTabText(last_index, QStringLiteral("C:"));
+    for (const auto preference : {ThemePreference::Light, ThemePreference::Dark}) {
+        sak::ui::setThemePreference(*qApp, preference);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(tabs->isVisible() && plus->isVisible());
+        QCOMPARE(tabs->parentWidget(), plus->parentWidget());
+        const QRect bar = tabs->geometry();
+        const QRect last = tabs->tabRect(tabs->count() - 1);
+        const int expected_left = bar.left() + last.right() + 1;
+        QVERIFY2(plus->geometry().left() == expected_left,
+                 qPrintable(QStringLiteral("%1 theme: \"+\" at x %2, the last tab's box ends at "
+                                           "x %3 (bar x %4 width %5, size hint %6, minimum "
+                                           "%7; %8 tab(s), last tab %9 px)")
+                                .arg(preference == ThemePreference::Light ? QStringLiteral("light")
+                                                                          : QStringLiteral("dark"))
+                                .arg(plus->geometry().left())
+                                .arg(expected_left - 1)
+                                .arg(bar.left())
+                                .arg(bar.width())
+                                .arg(tabs->sizeHint().width())
+                                .arg(tabs->minimumSizeHint().width())
+                                .arg(tabs->count())
+                                .arg(last.width())));
+    }
+}
+
+namespace {
+
+sak::PanelStatusStrip* panelStatusStrip(const QMainWindow& window) {
+    return window.statusBar()->findChild<sak::PanelStatusStrip*>();
+}
+
+/// The texts of the status bar's visible labels.
+QStringList shownStatusLabels(const QMainWindow& window) {
+    QStringList shown;
+    for (const QLabel* label : window.statusBar()->findChildren<QLabel*>()) {
+        if (label->isVisible()) {
+            shown << label->text();
+        }
+    }
+    return shown;
+}
+
+/// Shows the sub-tab of @p sub_tabs_name titled @p title; false when there is none.
+bool showSubTab(const QMainWindow& window, const QString& sub_tabs_name, const QString& title) {
+    for (QTabWidget* sub : window.findChildren<QTabWidget*>()) {
+        for (int index = 0; sub->accessibleName() == sub_tabs_name && index < sub->count();
+             ++index) {
+            if (sub->tabText(index) == title) {
+                revealTabWidget(sub);
+                sub->setCurrentIndex(index);
+                QCoreApplication::processEvents();
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// The class names of the status bar's other visible items that @p strip overlaps.
+QStringList itemsUnder(const QStatusBar& bar, const sak::PanelStatusStrip& strip) {
+    QStringList under;
+    for (const QObject* child : bar.children()) {
+        const auto* widget = qobject_cast<const QWidget*>(child);
+        if (widget != nullptr && widget != &strip && widget->isVisible() && !widget->isWindow() &&
+            widget->geometry().intersects(strip.geometry())) {
+            under << QString::fromLatin1(widget->metaObject()->className());
+        }
+    }
+    return under;
+}
+
+/// What is wrong with how the status bar shows @p chrome's status.
+QStringList stripProblems(const QStatusBar& bar,
+                          const sak::PanelStatusStrip& strip,
+                          const sak::PanelChrome& chrome,
+                          const QString& where) {
+    if (!strip.isVisible() || strip.chrome() != &chrome) {
+        return {where + QStringLiteral(": the status bar does not show the panel's status")};
+    }
+    QStringList wrong;
+    const QRect area = strip.geometry();
+    if (!bar.rect().contains(area)) {
+        wrong << where + QStringLiteral(": the status runs out of the bar, x %1-%2 of %3")
+                             .arg(area.left())
+                             .arg(area.right())
+                             .arg(bar.width());
+    }
+    for (const QString& item : itemsUnder(bar, strip)) {
+        wrong << where + QStringLiteral(": the status overlaps a ") + item;
+    }
+    if (!chrome.primary().isEmpty() && strip.displayedPrimary().isEmpty()) {
+        wrong << where + QStringLiteral(": the status's primary is not shown");
+    }
+    return wrong;
+}
+
+/// The text a label shows, without markup.
+QString shownText(const QLabel* label) {
+    static const QRegularExpression kTag(QStringLiteral("<[^>]*>"));
+    QString text = label->text();
+    text.remove(kTag);
+    return text.simplified();
+}
+
+/// True when @p widget, or a widget it sits in below @p page, is marked part of a control
+/// (sak::kCountInControlProperty).
+bool partOfAControl(const QWidget* widget, const QWidget* page) {
+    for (const QWidget* up = widget; up != nullptr && up != page; up = up->parentWidget()) {
+        if (up->property(sak::kCountInControlProperty).toBool()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Each visible label on @p page in its own window (not a dialog's) whose text @p pattern
+/// matches and that is not part of a control.
+QStringList pageLabelsMatching(const QWidget* page,
+                               const QWidget* window,
+                               const QRegularExpression& pattern,
+                               const QString& where) {
+    QStringList found;
+    for (const QLabel* label : page->findChildren<QLabel*>()) {
+        const QString text = shownText(label);
+        if (label->isVisible() && label->window() == window && pattern.match(text).hasMatch() &&
+            !partOfAControl(label, page)) {
+            found << where + QStringLiteral(": \"") + text + QLatin1Char('"');
+        }
+    }
+    return found;
+}
+
+/// The Log footer row @p host sits in.
+const QHBoxLayout* footerRowOf(const sak::PanelFooterHost* host) {
+    for (const QHBoxLayout* row : host->parentWidget()->findChildren<QHBoxLayout*>()) {
+        if (row->indexOf(host) >= 0) {
+            return row;
+        }
+    }
+    return nullptr;
+}
+
+/// The footer widgets @p host shows, in the row's order, by their FooterRole.
+QStringList footerRoleProblems(const sak::PanelFooterHost* host, const QString& where) {
+    QStringList wrong;
+    const QWidget* container =
+        host->shownChrome() == nullptr ? nullptr : host->shownChrome()->footerActions();
+    if (container == nullptr || !host->isVisible()) {
+        return wrong;
+    }
+    int last_role = -1;
+    for (int index = 0; index < container->layout()->count(); ++index) {
+        const QWidget* widget = container->layout()->itemAt(index)->widget();
+        const QVariant role = widget->property(sak::kFooterRoleProperty);
+        if (!widget->isVisible()) {
+            continue;
+        }
+        if (!role.isValid() || role.toInt() < last_role) {
+            wrong << where + QStringLiteral(": %1 out of role order")
+                                 .arg(QString::fromLatin1(widget->metaObject()->className()));
+        }
+        last_role = std::max(last_role, role.toInt());
+    }
+    return wrong;
+}
+
+/// What is wrong with one Log footer row: a widget put in by hand, not through PanelChrome, or
+/// the actions out of FooterRole order.
+QStringList footerRowProblems(const sak::PanelFooterHost* host, const QString& where) {
+    QStringList wrong = footerRoleProblems(host, where);
+    const QHBoxLayout* row = footerRowOf(host);
+    for (int index = 0; row != nullptr && index < row->count(); ++index) {
+        const QWidget* widget = row->itemAt(index)->widget();
+        if (widget != nullptr && widget != host && widget->isVisible() &&
+            qobject_cast<const sak::LogToggleSwitch*>(widget) == nullptr) {
+            wrong << where + QStringLiteral(": %1 put in the footer row by hand")
+                                 .arg(QString::fromLatin1(widget->metaObject()->className()));
+        }
+    }
+    return wrong;
+}
+
+QString listed(QStringList found) {
+    found.removeDuplicates();
+    return QStringLiteral("%1:\n  %2").arg(found.size()).arg(found.join(QStringLiteral("\n  ")));
+}
+
+}  // namespace
+
+// The owner (2026-11-19): a panel's status goes in the main window's status bar while it is
+// shown, in place of "Ready". The Vulnerability Scanner's scan summary had a status-bar label of
+// its own; it is now the panel's status section, and another tab brings "Ready" back.
+void AppThemeTests::aPanelsStatusTakesThePlaceOfReady() {
+    QVERIFY(showSubTab(*m_window,
+                       QStringLiteral("Application management tabs"),
+                       QStringLiteral("Vulnerability Scanner")));
+    m_window->statusBar()->clearMessage();
+    QCoreApplication::processEvents();
+    const sak::PanelStatusStrip* strip = panelStatusStrip(*m_window);
+    QVERIFY(strip != nullptr && strip->isVisible() && strip->chrome() != nullptr);
+    QVERIFY2(strip->chrome()->primary().contains(QStringLiteral("critical")),
+             qPrintable(strip->chrome()->primary()));
+    QVERIFY2(!shownStatusLabels(*m_window).contains(QStringLiteral("Ready")),
+             "\"Ready\" beside the panel's status");
+    QTabWidget* tabs = mainTabs(*m_window);
+    for (int index = 0; index < tabs->count(); ++index) {
+        if (tabs->tabText(index) == QStringLiteral("Help and Support")) {
+            tabs->setCurrentIndex(index);
+        }
+    }
+    QCoreApplication::processEvents();
+    QVERIFY(!strip->isVisible());
+    QVERIFY(shownStatusLabels(*m_window).contains(QStringLiteral("Ready")));
+}
+
+// The owner's budget, at the narrowest the window goes: each view's status sits inside the
+// status bar, clear of the permanent items (theme, elevation), with its primary still showing.
+void AppThemeTests::panelStatusFitsTheStatusBarAtTheMinimumWidth() {
+    const auto restore = qScopeGuard([this] {
+        m_window->resize(kReviewWindowWidth, kReviewWindowHeight);
+        QCoreApplication::processEvents();
+    });
+    sak::ui::setThemePreference(*qApp, ThemePreference::Light);
+    m_window->resize(m_window->minimumSize());
+    QCoreApplication::processEvents();
+    const sak::PanelStatusStrip* strip = panelStatusStrip(*m_window);
+    QVERIFY(strip != nullptr);
+    QStringList wrong;
+    int checked = 0;
+    visitEveryView(*m_window, [&](QWidget* page, const QString& where) {
+        m_window->statusBar()->clearMessage();
+        QCoreApplication::processEvents();
+        const sak::PanelChrome* chrome = sak::activePanelChrome(page);
+        if (chrome != nullptr && chrome->hasStatus()) {
+            ++checked;
+            wrong += stripProblems(*m_window->statusBar(), *strip, *chrome, where);
+        }
+    });
+    QVERIFY2(checked > 0, "no view has a status section");
+    QVERIFY2(wrong.isEmpty(), qPrintable(listed(wrong)));
+}
+
+// The owner (2026-11-19): no panel draws a status row or a "Ready" label of its own.
+void AppThemeTests::noPanelShowsAnIdleStatusLabel() {
+    static const QRegularExpression kIdle(QStringLiteral(R"(^(Ready|Idle)\.?$)"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    QStringList wrong;
+    visitEveryView(*m_window, [&](QWidget* page, const QString& where) {
+        wrong += pageLabelsMatching(page, m_window.get(), kIdle, where);
+    });
+    QVERIFY2(wrong.isEmpty(), qPrintable(listed(wrong)));
+}
+
+// The owner (2026-11-19): counts and summaries ("N items", "N selected", "Found N files") go in
+// the status bar, never in a label inside a panel. A count that is part of a control, such as a
+// paging row's "1 of 5", carries sak::kCountInControlProperty.
+void AppThemeTests::noPanelShowsACountLabel() {
+    static const QRegularExpression kCount(
+        QStringLiteral(R"(^(found\s+)?\d[\d,]*\s+(items?|selected|found|programs?|files?|)"
+                       R"(matches|results?|drives?|apps?|findings?)\b|)"
+                       R"(^\d[\d,]* files? \(.*\) \| \d[\d,]* subdirector)"),
+        QRegularExpression::CaseInsensitiveOption);
+    QStringList wrong;
+    visitEveryView(*m_window, [&](QWidget* page, const QString& where) {
+        wrong += pageLabelsMatching(page, m_window.get(), kCount, where);
+    });
+    QVERIFY2(wrong.isEmpty(), qPrintable(listed(wrong)));
+}
+
+// The owner (2026-11-19): one Log footer row per page, the panel's actions right-aligned as
+// [options and actions] [Back] [Next] [primary] [Cancel], all put there through sak::PanelChrome.
+void AppThemeTests::everyFooterRowFollowsRoleOrder() {
+    sak::ui::setThemePreference(*qApp, ThemePreference::Light);
+    m_window->resize(kReviewWindowWidth, kReviewWindowHeight);
+    QStringList wrong;
+    int rows = 0;
+    visitEveryView(*m_window, [&](QWidget* page, const QString& where) {
+        for (const sak::PanelFooterHost* host : page->findChildren<sak::PanelFooterHost*>()) {
+            if (host->parentWidget()->isVisible()) {
+                ++rows;
+                wrong += footerRowProblems(host, where);
+            }
+        }
+    });
+    QVERIFY2(rows > 0, "no Log footer row found");
+    QVERIFY2(wrong.isEmpty(), qPrintable(listed(wrong)));
 }
 
 QTEST_MAIN(AppThemeTests)

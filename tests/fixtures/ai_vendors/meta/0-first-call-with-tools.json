@@ -1,0 +1,52 @@
+{
+ "provider": "meta",
+ "step": "0-first-call-with-tools",
+ "capturedAt": "2026-10-12",
+ "billed": false,
+ "source": "prior research's Meta tool-round capture 0-first-call-with-tools (MIT, same owner, f3941b85), converted to this schema; no headers were recorded",
+ "request": {
+  "method": "POST",
+  "url": "https://api.meta.ai/v1/responses",
+  "body": {
+   "model": "muse-spark-1.3-contributor",
+   "max_output_tokens": 400,
+   "store": false,
+   "tools": [
+    {
+     "type": "function",
+     "name": "read_file",
+     "description": "Read a file.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path"
+      ]
+     }
+    }
+   ],
+   "tool_choice": "required",
+   "input": [
+    {
+     "role": "user",
+     "content": "Read the file a.txt with the tool, then tell me what it says."
+    }
+   ]
+  }
+ },
+ "response": {
+  "status": 400,
+  "body": {
+   "error": {
+    "code": null,
+    "message": "only `\"auto\"` is supported for `tool_choice`. `\"none\"`, `\"required\"`, and named function choices are not currently supported",
+    "param": "tool_choice",
+    "type": "invalid_request_error"
+   }
+  }
+ }
+}

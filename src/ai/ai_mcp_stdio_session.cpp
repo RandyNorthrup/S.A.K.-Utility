@@ -4,6 +4,7 @@
 #include "sak/ai/ai_mcp_stdio_session.h"
 
 #include "sak/ai/ai_mcp_jsonrpc.h"
+#include "sak/app_paths.h"
 #include "sak/contained_process_quarantine.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -160,6 +161,36 @@ std::expected<std::optional<QJsonObject>, QString> parseLineWithinDeadline(
     return matched;
 }
 
+// What the assistant and the log are told when a server's Job is ended for a process limit.
+QString processLimitStopMessage(const QString& server,
+                                const AiMcpProcessLimits& limits,
+                                sak::WindowsJobLimit limit) {
+    if (limit == sak::WindowsJobLimit::ActiveProcesses) {
+        return QStringLiteral(
+                   "MCP tool server %1 was stopped for exceeding its process limit: active "
+                   "processes (at most %2 at once)")
+            .arg(server)
+            .arg(limits.active_processes);
+    }
+    if (limit == sak::WindowsJobLimit::SpawnRate) {
+        return QStringLiteral(
+                   "MCP tool server %1 was stopped for exceeding its process limit: spawn rate "
+                   "(more than %2 process starts within %3 ms)")
+            .arg(server)
+            .arg(limits.spawn_limit)
+            .arg(limits.spawn_window.count());
+    }
+    return QStringLiteral(
+               "MCP tool server %1 was stopped: its process limits could no longer be watched")
+        .arg(server);
+}
+
+// Zero and negative values stay invalid as DWORDs (zero), so the Job refuses them; there is no
+// path to an uncapped Job.
+DWORD jobLimitValue(int value) {
+    return static_cast<DWORD>(std::max(value, 0));
+}
+
 }  // namespace
 
 // Owns the server QProcess and performs all I/O. Lives on the session's dedicated
@@ -203,9 +234,11 @@ std::expected<std::optional<QJsonObject>, QString> AiMcpStdioSession::drainMatch
 class AiMcpStdioSession::Worker : public QObject {
 public:
     Worker(std::shared_ptr<std::atomic_bool> open_state,
+           std::shared_ptr<ProcessLimitStop> limit_stop,
            int initial_request_id,
            JobFactory job_factory)
         : m_open_state(std::move(open_state))
+        , m_limit_stop(std::move(limit_stop))
         , m_next_id(initial_request_id)
         , m_job_factory(std::move(job_factory)) {}
 
@@ -243,8 +276,8 @@ public:
         return {};
     }
 
-    std::expected<void, QString> startContainedProcess(const AiMcpSessionConfig& config,
-                                                       const QString& command) {
+    std::expected<void, QString> createLimitedJob(const AiMcpSessionConfig& config,
+                                                  const QString& command) {
         auto job = m_job_factory();
         if (!job) {
             return std::unexpected(job.error());
@@ -252,6 +285,40 @@ public:
         m_job = std::move(*job);
         if (!m_job) {
             return std::unexpected(QStringLiteral("MCP containment factory returned no Job"));
+        }
+        // Fail closed: a server whose Job cannot be capped and watched is never started.
+        return m_job->limitProcesses(jobLimitsFor(config, command));
+    }
+
+    // The Job's watch thread calls on_limit, so it holds only shared state: never this Worker.
+    [[nodiscard]] sak::WindowsJobProcessLimits jobLimitsFor(const AiMcpSessionConfig& config,
+                                                            const QString& command) const {
+        const AiMcpProcessLimits limits = config.process_limits;
+        const QString named = config.server_name.trimmed();
+        const QString server = named.isEmpty() ? QFileInfo(command).fileName() : named;
+        auto on_limit =
+            [stop = m_limit_stop, open = m_open_state, server, limits](sak::WindowsJobLimit limit) {
+                const QString reason = processLimitStopMessage(server, limits, limit);
+                {
+                    const QMutexLocker lock(&stop->mutex);
+                    stop->reason = reason;
+                }
+                open->store(false, std::memory_order_release);
+                sak::logWarning("{}", reason.toStdString());
+            };
+        return {
+            .active_processes = jobLimitValue(limits.active_processes),
+            .spawn_limit = jobLimitValue(limits.spawn_limit),
+            .spawn_window = limits.spawn_window,
+            .on_limit = std::move(on_limit),
+        };
+    }
+
+    std::expected<void, QString> startContainedProcess(const AiMcpSessionConfig& config,
+                                                       const QString& command) {
+        const auto limited = createLimitedJob(config, command);
+        if (!limited) {
+            return std::unexpected(limited.error());
         }
         // Hold the server's file until it has started (lane SEC2): nobody can replace or rename it,
         // or a folder above it, between this check and the start, which uses the real path.
@@ -264,6 +331,8 @@ public:
         }
         m_process = new QProcess(this);
         m_process->setProgram(held->path);
+        // W-D9: never this process's working directory of the moment (data\webwd, W-D7).
+        m_process->setWorkingDirectory(sak::app_paths::childWorkingDirectory());
         m_process->setProcessEnvironment(config.environment);
         m_process->setProcessChannelMode(QProcess::SeparateChannels);
         m_process->setReadChannel(QProcess::StandardOutput);
@@ -566,6 +635,7 @@ private:
     std::unique_ptr<BoundedPipeDevice> m_stdout_device;
     std::unique_ptr<BoundedPipeDevice> m_stderr_device;
     std::shared_ptr<std::atomic_bool> m_open_state;
+    std::shared_ptr<ProcessLimitStop> m_limit_stop;
     QByteArray m_stderr_tail;
     int m_next_id{0};
     int m_timeout_ms{kMinimumRequestTimeoutMs};
@@ -618,6 +688,8 @@ std::unique_ptr<AiMcpStdioSession> AiMcpStdioSession::takeRetainedOwnership() {
     retained->m_pending_cleanup = std::exchange(m_pending_cleanup, nullptr);
     // The Worker keeps writing liveness through this exact flag from its own thread.
     retained->m_open = std::exchange(m_open, std::make_shared<std::atomic_bool>(false));
+    // So does the retained Job's watch thread, through the stop record.
+    retained->m_limit_stop = std::exchange(m_limit_stop, std::make_shared<ProcessLimitStop>());
     return retained;
 }
 
@@ -647,7 +719,7 @@ std::expected<void, QString> AiMcpStdioSession::startWorker() {
     if (!m_thread->isRunning()) {
         return std::unexpected(QStringLiteral("Could not start MCP session worker thread"));
     }
-    m_worker = new Worker(m_open, m_initial_request_id_for_testing, m_job_factory);
+    m_worker = new Worker(m_open, m_limit_stop, m_initial_request_id_for_testing, m_job_factory);
     m_worker_liveness = m_worker;
     m_worker->moveToThread(m_thread);
     // Check affinity instead of moveToThread's return type, which was void in Qt 6.5.
@@ -665,6 +737,8 @@ std::expected<void, QString> AiMcpStdioSession::open(const AiMcpSessionConfig& c
     if (!previous) {
         return std::unexpected(previous.error());
     }
+    // The previous server's Worker is joined, so no watch thread still writes the old record.
+    m_limit_stop = std::make_shared<ProcessLimitStop>();
     const auto started = startWorker();
     if (!started) {
         return std::unexpected(closeAfterFailure(started.error()));
@@ -681,9 +755,19 @@ std::expected<void, QString> AiMcpStdioSession::open(const AiMcpSessionConfig& c
             std::unexpected(QStringLiteral("Could not dispatch open to the MCP session worker"));
     }
     if (!result) {
-        return std::unexpected(closeAfterFailure(result.error()));
+        return std::unexpected(closeAfterFailure(stoppedForLimitOr(result.error())));
     }
     return result;
+}
+
+QString AiMcpStdioSession::processLimitStopReason() const {
+    const QMutexLocker lock(&m_limit_stop->mutex);
+    return m_limit_stop->reason;
+}
+
+QString AiMcpStdioSession::stoppedForLimitOr(const QString& error) const {
+    const QString stopped = processLimitStopReason();
+    return stopped.isEmpty() ? error : stopped;
 }
 
 bool AiMcpStdioSession::isOpen() const {
@@ -696,7 +780,7 @@ int AiMcpStdioSession::effectiveRequestTimeoutMs(int requested_ms) {
 
 std::expected<QVector<AiMcpToolDescriptor>, QString> AiMcpStdioSession::listTools() {
     if (!isOpen() || (m_worker == nullptr)) {
-        return std::unexpected(QStringLiteral("MCP session is not open"));
+        return std::unexpected(stoppedForLimitOr(QStringLiteral("MCP session is not open")));
     }
     std::expected<QVector<AiMcpToolDescriptor>, QString> result;
     const bool invoked = QMetaObject::invokeMethod(
@@ -707,13 +791,16 @@ std::expected<QVector<AiMcpToolDescriptor>, QString> AiMcpStdioSession::listTool
         return std::unexpected(
             QStringLiteral("Could not dispatch tools/list to the MCP session worker"));
     }
+    if (!result) {
+        return std::unexpected(stoppedForLimitOr(result.error()));
+    }
     return result;
 }
 
 std::expected<QJsonObject, QString> AiMcpStdioSession::callTool(
     const QString& tool_name, const QJsonObject& arguments, const AiMcpCancelCheck& should_cancel) {
     if (!isOpen() || (m_worker == nullptr)) {
-        return std::unexpected(QStringLiteral("MCP session is not open"));
+        return std::unexpected(stoppedForLimitOr(QStringLiteral("MCP session is not open")));
     }
     // Shared, not on this stack: an Abandoned call returns while the worker still runs it.
     auto result = std::make_shared<std::expected<QJsonObject, QString>>(
@@ -732,6 +819,9 @@ std::expected<QJsonObject, QString> AiMcpStdioSession::callTool(
         return std::unexpected(QStringLiteral("MCP tool call cancelled"));
     case CancellableDispatch::Completed:
         break;
+    }
+    if (!*result) {
+        return std::unexpected(stoppedForLimitOr(result->error()));
     }
     return *result;
 }

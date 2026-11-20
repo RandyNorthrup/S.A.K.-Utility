@@ -16,7 +16,7 @@ constexpr uint64_t kXzDecoderMemLimitBytes = 512ULL * 1024 * 1024;
 }  // namespace
 
 XzDecompressor::XzDecompressor(QObject* parent)
-    : StreamingDecompressor(parent), m_lzmaStream(LZMA_STREAM_INIT) {}
+    : StreamingDecompressor(parent), m_lzma_stream(LZMA_STREAM_INIT) {}
 
 XzDecompressor::~XzDecompressor() {
     close();
@@ -34,46 +34,47 @@ bool XzDecompressor::initStream() {
     // this build cannot verify, so an unverifiable stream fails closed instead of decoding
     // to a "successful" end with its integrity silently unchecked.
     const lzma_ret ret =
-        lzma_auto_decoder(&m_lzmaStream, kXzDecoderMemLimitBytes, LZMA_TELL_UNSUPPORTED_CHECK);
+        lzma_auto_decoder(&m_lzma_stream, kXzDecoderMemLimitBytes, LZMA_TELL_UNSUPPORTED_CHECK);
     if (ret != LZMA_OK) {
-        m_lastError =
+        m_last_error =
             QString("Failed to initialize lzma: error code %1").arg(static_cast<int>(ret));
         return false;
     }
-    m_lzmaStream.avail_in = 0;
-    m_lzmaStream.next_in = nullptr;
+    m_lzma_stream.avail_in = 0;
+    m_lzma_stream.next_in = nullptr;
     return true;
 }
 
 void XzDecompressor::cleanupStream() {
-    lzma_end(&m_lzmaStream);
+    lzma_end(&m_lzma_stream);
 }
 
 void XzDecompressor::setInputFromBuffer(size_t bytes) {
-    m_lzmaStream.next_in = m_inputBuffer;
-    m_lzmaStream.avail_in = bytes;
+    m_lzma_stream.next_in = m_inputBuffer;
+    m_lzma_stream.avail_in = bytes;
 }
 
 void XzDecompressor::setOutput(char* data, size_t max_size) {
-    m_lzmaStream.next_out = reinterpret_cast<uint8_t*>(data);
-    m_lzmaStream.avail_out = max_size;
+    m_lzma_stream.next_out = reinterpret_cast<uint8_t*>(data);
+    m_lzma_stream.avail_out = max_size;
 }
 
 size_t XzDecompressor::outputRemaining() const {
-    return m_lzmaStream.avail_out;
+    return m_lzma_stream.avail_out;
 }
 
 bool XzDecompressor::inputEmpty() const {
-    return m_lzmaStream.avail_in == 0;
+    return m_lzma_stream.avail_in == 0;
 }
 
 XzDecompressor::StepResult XzDecompressor::decompressStep() {
-    const lzma_ret ret = lzma_code(&m_lzmaStream, LZMA_RUN);
+    const lzma_ret ret = lzma_code(&m_lzma_stream, LZMA_RUN);
     if (ret == LZMA_STREAM_END) {
         return StepResult::stream_end;
     }
     if (ret != LZMA_OK) {
-        m_lastError = QString("Decompression error: lzma error code %1").arg(static_cast<int>(ret));
+        m_last_error =
+            QString("Decompression error: lzma error code %1").arg(static_cast<int>(ret));
         return StepResult::error;
     }
     return StepResult::ok;
@@ -84,12 +85,12 @@ bool XzDecompressor::resetStreamForNextMember() {
     // only the internal coder state, leaving next_in/avail_in/next_out/avail_out
     // untouched, so the bytes after the previous stream feed the next one. The memory
     // limit is re-applied so a later concatenated member is bounded too (B8-12).
-    lzma_end(&m_lzmaStream);
+    lzma_end(&m_lzma_stream);
     const lzma_ret ret =
-        lzma_auto_decoder(&m_lzmaStream, kXzDecoderMemLimitBytes, LZMA_TELL_UNSUPPORTED_CHECK);
+        lzma_auto_decoder(&m_lzma_stream, kXzDecoderMemLimitBytes, LZMA_TELL_UNSUPPORTED_CHECK);
     if (ret != LZMA_OK) {
-        m_lastError = QString("Failed to reset lzma for the next member: error code %1")
-                          .arg(static_cast<int>(ret));
+        m_last_error = QString("Failed to reset lzma for the next member: error code %1")
+                           .arg(static_cast<int>(ret));
         return false;
     }
     return true;

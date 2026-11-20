@@ -131,7 +131,7 @@ void VerifySystemFilesAction::noteStepOutcome(const ProcessResult& proc,
 ProcessResult VerifySystemFilesAction::runStep(const QString& script,
                                                int timeout_ms,
                                                const ProcessOutputCallback& on_output) {
-    const CancelCheck cancelled = [this]() {
+    const CancelCheck cancelled = [this] {
         return isCancelled();
     };
     if (!on_output) {
@@ -146,13 +146,15 @@ ProcessResult VerifySystemFilesAction::runStep(const QString& script,
         return refused;
     }
     PowerShellInvocation invocation = powerShellInvocation(script, true, true);
-    return runProcessStreaming({.program = powershell,
-                                .args = std::move(invocation.args),
-                                .timeout_ms = timeout_ms,
-                                .on_output = on_output,
-                                .on_started = {},
-                                .should_cancel = cancelled,
-                                .std_in = std::move(invocation.std_in)});
+    return runProcessStreaming({
+        .program = powershell,
+        .args = std::move(invocation.args),
+        .timeout_ms = timeout_ms,
+        .on_output = on_output,
+        .on_started = {},
+        .should_cancel = cancelled,
+        .std_in = std::move(invocation.std_in),
+    });
 }
 
 std::optional<double> VerifySystemFilesAction::lastDismProgressPercent(const QString& chunk) {
@@ -180,8 +182,8 @@ void VerifySystemFilesAction::runSFC() {
     // redirect target name cannot be predicted -- a predictable pid/time/counter name could be
     // pre-empted by a reparse point planted at the guessed path to hijack the elevated write. The
     // monotonic counter still guarantees two runs in the same millisecond never collide.
-    const qint64 entropy = static_cast<qint64>(QRandomGenerator::system()->generate64() &
-                                               0x7F'FF'FF'FF'FF'FF'FF'FFULL);
+    const auto entropy = static_cast<qint64>(QRandomGenerator::system()->generate64() &
+                                             0x7F'FF'FF'FF'FF'FF'FF'FFULL);
     const QString sfc_out_name =
         makeUniqueSfcOutputName(entropy,
                                 QDateTime::currentMSecsSinceEpoch(),
@@ -501,7 +503,7 @@ VerifySystemFilesAction::ExecutionResult VerifySystemFilesAction::buildVerificat
     ExecutionResult result;
     result.success = verificationSucceeded();
     result.inconclusive = resultIsInconclusive();
-    result.message = message;
+    result.message = std::move(message);
     result.duration_ms = start_time.msecsTo(QDateTime::currentDateTime());
     result.log = QString(
                      "SFC issues: %1, repaired: %2\n"

@@ -65,7 +65,7 @@ tool, so they hold only if a human notices.
 | Cyclomatic complexity | CCN <=10 in C++ and JavaScript | `lizard-complexity` -- T1 changed files, T2 whole tree (`MAX_CCN`) |
 | Magic numbers | Named `constexpr` constants | `magic-numbers` -- T2 whole tree (`scripts/check_magic_numbers.py`); `0`, `1`, `-1` stay bare |
 | Line length | <=100 columns | `clang-format` -- T1 changed files, T2 whole tree |
-| Single-letter variables | Avoid, except tiny lambda predicates | `readability-identifier-naming` via `clang-tidy-naming` -- T4 |
+| Single-letter variables | Avoid, except tiny lambda predicates | `readability-identifier-naming`, held by the clang-tidy ratchet -- T2 / T4 |
 | cppcheck findings | Zero across `src/`, `include/`, and `tests/` | `cppcheck` -- T1 on the files YOUR commit changed; `cppcheck-whole-project` -- T4 whole tree |
 | Dead source functions | Zero high-confidence unreferenced definitions in `src/*.cpp` | `dead-code` (`scripts/check_dead_code.ps1`) -- T4 whole tree |
 | Dead analysis suppressions | A `// cppcheck-suppress` must actually suppress something | `cppcheck-whole-project` reveal pass -- T4 (`scripts/cppcheck_whole_project_gate.ps1`) |
@@ -102,6 +102,14 @@ cannot check. And a suppression that stops matching is worse than none: it silen
 that is not firing today and will keep silencing it the day an edit makes it fire again.
 The whole-project gate's second pass exists to find exactly those, and found two on its
 first run.
+
+clang-tidy takes the same rule and the same form: `// NOLINTNEXTLINE(<check>) ; <the fact>` on the
+line before the finding, or `// NOLINTBEGIN(<check>) ; <the fact>` and `// NOLINTEND(<check>)` on
+lines of their own around a declaration, always naming the check, never a bare `NOLINT`. The fact is
+a tool limit no code change removes: `google-runtime-int` on a Windows type (`DWORD`, `LONG`) spelled
+in a header that deliberately does not include `windows.h`. Where `windows.h` is in scope, the
+Windows typedef is the fix, not a suppression. A suppression comment never goes inside a parameter
+list: clang-format rewraps the declaration around it, which changes the lines other findings sit on.
 
 `unusedFunction` is a special case. The normal parallel cppcheck run suppresses it because raw
 results misclassify Qt meta-object callbacks and public/header APIs. The dead-code gate runs that
@@ -311,8 +319,9 @@ cmake/                -- CMake modules and build config
   libraries in the root `CMakeLists.txt`: `sak_foundation` (logging, paths, ProcessRunner and
   its Job, elevation queries, hashing, WorkerBase), `sak_partition_fs` (filesystem drivers,
   raw I/O, decompressors), `sak_core`, `sak_secret_redaction` (the one secret catalogue and its
-  redactors, shared by `sak_ai_core` and `sak_win32mcp`), `sak_win32mcp`, `sak_ai_core` and
-  `sak_gui`. A new source goes into its library's list; the app, the helpers and the tests link
+  redactors, shared by `sak_ai_core` and `sak_win32mcp`), `sak_html_scanner` (the one tag
+  scanner for untrusted html, QtCore only, shared by the web host and `sak_core`), `sak_win32mcp`,
+  `sak_ai_core` and `sak_gui`. A new source goes into its library's list; the app, the helpers and the tests link
   the library, so no test target needs editing. `sak_utility` itself is only `main.cpp` and its
   resources.
 

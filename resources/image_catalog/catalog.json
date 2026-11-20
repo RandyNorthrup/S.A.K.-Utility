@@ -1,0 +1,2051 @@
+{
+  "schema": 1,
+  "comment": "S.A.K. Utility's download library. Each entry resolves its vendor's current release at run time from the listing in 'discovery'; 'pinned' is the fallback offered, and labeled as such, only when that listing cannot be read. Keys are pinned by fingerprint. The schema is documented in include/sak/image_catalog.h.",
+  "keys": {
+    "ubuntu-cdimage-2012": {
+      "fingerprint": "843938DF228D22F7B3742BC0D94AA3F0EFE21092",
+      "source": "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x843938DF228D22F7B3742BC0D94AA3F0EFE21092",
+      "published": "https://ubuntu.com/tutorials/how-to-verify-ubuntu",
+      "kind": "openpgp",
+      "file": "keys/ubuntu-cdimage-2012.asc"
+    },
+    "debian-cd": {
+      "fingerprint": "DF9B9C49EAA9298432589D76DA87E80D6294BE9B",
+      "source": "https://www.debian.org/CD/key-DA87E80D6294BE9B.txt",
+      "published": "https://www.debian.org/CD/verify",
+      "kind": "openpgp",
+      "file": "keys/debian-cd.asc"
+    },
+    "linuxmint-iso": {
+      "fingerprint": "27DEB15644C6B3CF3BD7D291300F846BA25BAE09",
+      "source": "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x27DEB15644C6B3CF3BD7D291300F846BA25BAE09",
+      "published": "https://linuxmint-installation-guide.readthedocs.io/en/latest/verify.html",
+      "kind": "openpgp",
+      "file": "keys/linuxmint-iso.asc"
+    },
+    "fedora-44": {
+      "fingerprint": "36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6",
+      "source": "https://fedoraproject.org/fedora.gpg",
+      "published": "https://fedoraproject.org/security/",
+      "kind": "openpgp",
+      "file": "keys/fedora-44.asc"
+    },
+    "fedora-45": {
+      "fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E",
+      "source": "https://fedoraproject.org/fedora.gpg",
+      "published": "https://fedoraproject.org/security/",
+      "kind": "openpgp",
+      "file": "keys/fedora-45.asc"
+    },
+    "fedora-46": {
+      "fingerprint": "D924B10D3E810DABDD8B56B596E7E91491211FCE",
+      "source": "https://fedoraproject.org/fedora.gpg",
+      "published": "https://fedoraproject.org/security/",
+      "kind": "openpgp",
+      "file": "keys/fedora-46.asc"
+    },
+    "kali-2025": {
+      "fingerprint": "827C8569F2518CC677FECA1AED65462EC8D5E4C5",
+      "source": "https://archive.kali.org/archive-key.asc",
+      "published": "https://www.kali.org/docs/introduction/download-official-kali-linux-images/",
+      "kind": "openpgp",
+      "file": "keys/kali-2025.asc"
+    },
+    "popos-iso": {
+      "fingerprint": "63C46DF0140D738961429F4E204DD8AEC33A7AFF",
+      "source": "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x63C46DF0140D738961429F4E204DD8AEC33A7AFF",
+      "published": "https://apt.pop-os.org/",
+      "kind": "openpgp",
+      "file": "keys/popos-iso.asc"
+    },
+    "opensuse": {
+      "fingerprint": "AD485664E901B867051AB15F35A2F86E29B700A4",
+      "source": "https://download.opensuse.org/tumbleweed/repo/oss/repodata/repomd.xml.key",
+      "published": "https://get.opensuse.org/leap/16.1/",
+      "kind": "openpgp",
+      "file": "keys/opensuse.asc"
+    },
+    "arch-pierre-schmitz": {
+      "fingerprint": "3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C",
+      "source": "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C",
+      "published": "https://archlinux.org/download/",
+      "kind": "openpgp",
+      "file": "keys/arch-pierre-schmitz.asc"
+    },
+    "tails": {
+      "fingerprint": "A490D0F4D311A4153E2BB7CADBB802B258ACD84F",
+      "source": "https://tails.net/tails-signing.key",
+      "published": "https://tails.net/install/expert/",
+      "kind": "openpgp",
+      "file": "keys/tails.asc"
+    },
+    "systemrescue-fdupoux": {
+      "fingerprint": "0FF11AF081E98345594812037091115F8320B897",
+      "source": "https://www.system-rescue.org/security/signing-keys/gnupg-pubkey-fdupoux-20210704-v001.pem",
+      "published": "https://www.system-rescue.org/Downloads/",
+      "note": "The vendor links the key file but prints no fingerprint; the fingerprint is the key file's own.",
+      "kind": "openpgp",
+      "file": "keys/systemrescue-fdupoux.asc"
+    },
+    "steven-shiau": {
+      "fingerprint": "EB1DD5BF6F88820BBCF5356C8E94C9CD163E3FB0",
+      "source": "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xEB1DD5BF6F88820BBCF5356C8E94C9CD163E3FB0",
+      "published": "https://gparted.org/gpg-verify.php",
+      "kind": "openpgp",
+      "file": "keys/steven-shiau.asc"
+    },
+    "drbl-project": {
+      "fingerprint": "54C0821A48715DAFD61BFCAF667857D045599AFD",
+      "source": "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x54C0821A48715DAFD61BFCAF667857D045599AFD",
+      "published": "https://clonezilla.org/downloads.php",
+      "kind": "openpgp",
+      "file": "keys/drbl-project.asc"
+    },
+    "proxmox-trixie": {
+      "fingerprint": "24B30F06ECC1836A4E5EFECBA7BCD1420BFE778E",
+      "source": "https://enterprise.proxmox.com/debian/proxmox-release-trixie.gpg",
+      "published": "https://enterprise.proxmox.com/iso/",
+      "kind": "openpgp",
+      "file": "keys/proxmox-trixie.asc"
+    },
+    "proxmox-bookworm": {
+      "fingerprint": "F4E136C67CDCE41AE6DE6FC81140AF8F639E0C39",
+      "source": "https://enterprise.proxmox.com/debian/proxmox-release-bookworm.gpg",
+      "published": "https://enterprise.proxmox.com/iso/",
+      "kind": "openpgp",
+      "file": "keys/proxmox-bookworm.asc"
+    },
+    "truenas-ix-secteam": {
+      "fingerprint": "C8D62DEF767C1DB0DFF4E6EC358EAA9112CF7946",
+      "source": "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xC8D62DEF767C1DB0DFF4E6EC358EAA9112CF7946",
+      "published": "https://www.truenas.com/docs/scale/25.10/gettingstarted/install/installingscale/",
+      "kind": "openpgp",
+      "file": "keys/truenas-ix-secteam.asc"
+    },
+    "raspberrypi-downloads": {
+      "fingerprint": "F4AADD86C4687D69AE04543E796C114AD12B2292",
+      "source": "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xF4AADD86C4687D69AE04543E796C114AD12B2292",
+      "published": "https://downloads.raspberrypi.com/",
+      "note": "The issuer fingerprint every current .sig names; raspberrypi.com refuses non-browser clients, so the key comes from keyserver.ubuntu.com.",
+      "kind": "openpgp",
+      "file": "keys/raspberrypi-downloads.asc"
+    },
+    "opnsense-26.7": {
+      "kind": "pem-rsa",
+      "file": "keys/opnsense-26.7.pem",
+      "spki_sha256": "1c940b2feb8e8c78ba7348a50b11f476929ddca1794ceaa89446be7d515e0d02",
+      "source": "https://pkg.opnsense.org/releases/mirror/OPNsense-26.7.pub",
+      "published": "https://raw.githubusercontent.com/opnsense/changelog/master/community/26.7/26.7",
+      "note": "OPNsense signs with a new key each major release and publishes it beside the images and in its changelog repository."
+    }
+  },
+  "entries": [
+    {
+      "id": "ubuntu-desktop",
+      "name": "Ubuntu Desktop LTS",
+      "category": "general",
+      "description": "The most widely used Linux desktop, long-term-support release. Full graphical environment with office suite and web browser; a good choice for setting up client workstations.",
+      "homepage": "https://ubuntu.com/desktop",
+      "approximate_size_mib": 6200,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "26.04.1",
+        "date": "2026-08-26"
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://releases.ubuntu.com/",
+            "https://mirrors.edge.kernel.org/ubuntu-releases/"
+          ],
+          "pattern": "href=\"(?<version>\\d\\d\\.04(?:\\.\\d+)*)/\""
+        }
+      ],
+      "file": "ubuntu-{version}-desktop-amd64.iso",
+      "mirrors": [
+        "https://releases.ubuntu.com/{version}/{file}",
+        "https://mirrors.edge.kernel.org/ubuntu-releases/{version}/{file}",
+        "https://mirrors.mit.edu/ubuntu-releases/{version}/{file}",
+        "https://mirror.us.leaseweb.net/ubuntu-releases/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://releases.ubuntu.com/{version}/SHA256SUMS",
+            "signature": "https://releases.ubuntu.com/{version}/SHA256SUMS.gpg"
+          },
+          {
+            "url": "https://mirrors.edge.kernel.org/ubuntu-releases/{version}/SHA256SUMS",
+            "signature": "https://mirrors.edge.kernel.org/ubuntu-releases/{version}/SHA256SUMS.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "ubuntu-cdimage-2012"
+        ]
+      }
+    },
+    {
+      "id": "ubuntu-server",
+      "name": "Ubuntu Server LTS",
+      "category": "servers",
+      "description": "Minimal server installer with no desktop, long-term-support release. For headless servers, virtual machines and containers; includes OpenSSH, LVM and cloud-init.",
+      "homepage": "https://ubuntu.com/server",
+      "approximate_size_mib": 2800,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "26.04.1",
+        "date": "2026-08-26"
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://releases.ubuntu.com/",
+            "https://mirrors.edge.kernel.org/ubuntu-releases/"
+          ],
+          "pattern": "href=\"(?<version>\\d\\d\\.04(?:\\.\\d+)*)/\""
+        }
+      ],
+      "file": "ubuntu-{version}-live-server-amd64.iso",
+      "mirrors": [
+        "https://releases.ubuntu.com/{version}/{file}",
+        "https://mirrors.edge.kernel.org/ubuntu-releases/{version}/{file}",
+        "https://mirrors.mit.edu/ubuntu-releases/{version}/{file}",
+        "https://mirror.us.leaseweb.net/ubuntu-releases/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://releases.ubuntu.com/{version}/SHA256SUMS",
+            "signature": "https://releases.ubuntu.com/{version}/SHA256SUMS.gpg"
+          },
+          {
+            "url": "https://mirrors.edge.kernel.org/ubuntu-releases/{version}/SHA256SUMS",
+            "signature": "https://mirrors.edge.kernel.org/ubuntu-releases/{version}/SHA256SUMS.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "ubuntu-cdimage-2012"
+        ]
+      }
+    },
+    {
+      "id": "kubuntu",
+      "name": "Kubuntu LTS",
+      "category": "general",
+      "description": "Ubuntu with the KDE Plasma desktop, long-term-support release. Familiar to Windows users, with a taskbar and start menu.",
+      "homepage": "https://kubuntu.org",
+      "approximate_size_mib": 4900,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "26.04.1",
+        "date": "2026-08-26"
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://cdimage.ubuntu.com/kubuntu/releases/",
+            "https://mirror.us.leaseweb.net/ubuntu-cdimage/kubuntu/releases/"
+          ],
+          "pattern": "href=\"(?<version>\\d\\d\\.04(?:\\.\\d+)*)/\""
+        }
+      ],
+      "file": "kubuntu-{version}-desktop-amd64.iso",
+      "mirrors": [
+        "https://cdimage.ubuntu.com/kubuntu/releases/{version}/release/{file}",
+        "https://mirror.us.leaseweb.net/ubuntu-cdimage/kubuntu/releases/{version}/release/{file}",
+        "https://mirrors.mit.edu/ubuntu-cdimage/kubuntu/releases/{version}/release/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://cdimage.ubuntu.com/kubuntu/releases/{version}/release/SHA256SUMS",
+            "signature": "https://cdimage.ubuntu.com/kubuntu/releases/{version}/release/SHA256SUMS.gpg"
+          },
+          {
+            "url": "https://mirror.us.leaseweb.net/ubuntu-cdimage/kubuntu/releases/{version}/release/SHA256SUMS",
+            "signature": "https://mirror.us.leaseweb.net/ubuntu-cdimage/kubuntu/releases/{version}/release/SHA256SUMS.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "ubuntu-cdimage-2012"
+        ]
+      }
+    },
+    {
+      "id": "linuxmint-cinnamon",
+      "name": "Linux Mint Cinnamon",
+      "category": "general",
+      "description": "A sleek desktop based on Ubuntu LTS with a Windows-like layout and multimedia codecs; well suited to moving users off Windows.",
+      "homepage": "https://linuxmint.com",
+      "approximate_size_mib": 2950,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "22.3",
+        "date": "2026-01-08"
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://pub.linuxmint.io/stable/",
+            "https://mirrors.edge.kernel.org/linuxmint/stable/"
+          ],
+          "pattern": "href=\"(?<version>\\d+(?:\\.\\d+)?)/\""
+        }
+      ],
+      "file": "linuxmint-{version}-cinnamon-64bit.iso",
+      "mirrors": [
+        "https://pub.linuxmint.io/stable/{version}/{file}",
+        "https://mirrors.edge.kernel.org/linuxmint/stable/{version}/{file}",
+        "https://mirror.csclub.uwaterloo.ca/linuxmint/stable/{version}/{file}",
+        "https://mirrors.seas.harvard.edu/linuxmint/stable/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://pub.linuxmint.io/stable/{version}/sha256sum.txt",
+            "signature": "https://pub.linuxmint.io/stable/{version}/sha256sum.txt.gpg"
+          },
+          {
+            "url": "https://mirrors.edge.kernel.org/linuxmint/stable/{version}/sha256sum.txt",
+            "signature": "https://mirrors.edge.kernel.org/linuxmint/stable/{version}/sha256sum.txt.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "linuxmint-iso"
+        ]
+      }
+    },
+    {
+      "id": "fedora-workstation",
+      "name": "Fedora Workstation",
+      "category": "general",
+      "description": "A modern GNOME desktop from the Fedora Project, with current kernels and drivers; good for testing new hardware support.",
+      "homepage": "https://fedoraproject.org/workstation/",
+      "approximate_size_mib": 2800,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "45",
+        "date": "2026-10-28",
+        "vars": {
+          "compose": "1.4",
+          "file": "Fedora-Workstation-Live-45-1.4.x86_64.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://fedoraproject.org/releases.json"
+          ],
+          "items": "[]",
+          "match": {
+            "variant": "^Workstation$",
+            "arch": "^x86_64$",
+            "version": "^(?<version>\\d+)$",
+            "link": "/(?<file>Fedora-Workstation-Live-\\d+-(?<compose>[\\d.]+)\\.x86_64\\.iso)$"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://dl.fedoraproject.org/pub/fedora/linux/releases/{version}/Workstation/x86_64/iso/{file}",
+        "https://mirrors.kernel.org/fedora/releases/{version}/Workstation/x86_64/iso/{file}",
+        "https://ftp.fau.de/fedora/linux/releases/{version}/Workstation/x86_64/iso/{file}",
+        "https://mirrors.mit.edu/fedora/linux/releases/{version}/Workstation/x86_64/iso/{file}",
+        "https://download.fedoraproject.org/pub/fedora/linux/releases/{version}/Workstation/x86_64/iso/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "clearsigned",
+        "sources": [
+          {
+            "url": "https://dl.fedoraproject.org/pub/fedora/linux/releases/{version}/Workstation/x86_64/iso/Fedora-Workstation-{version}-{compose}-x86_64-CHECKSUM"
+          },
+          {
+            "url": "https://mirrors.kernel.org/fedora/releases/{version}/Workstation/x86_64/iso/Fedora-Workstation-{version}-{compose}-x86_64-CHECKSUM"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "fedora-44",
+          "fedora-45",
+          "fedora-46"
+        ]
+      }
+    },
+    {
+      "id": "debian-live-gnome",
+      "name": "Debian Live GNOME",
+      "category": "general",
+      "description": "Official Debian live desktop with GNOME and the Calamares installer. Useful for troubleshooting and installs from USB.",
+      "homepage": "https://www.debian.org/distrib/",
+      "approximate_size_mib": 3650,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "13.7.0",
+        "date": "2026-09-12",
+        "vars": {
+          "file": "debian-live-13.7.0-amd64-gnome.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS",
+            "https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+          ],
+          "pattern": "(?m)(?<file>debian-live-(?<version>\\d+\\.\\d+\\.\\d+)-amd64-gnome\\.iso)$"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/{file}",
+        "https://ftp.acc.umu.se/debian-cd/current-live/amd64/iso-hybrid/{file}",
+        "https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/{file}",
+        "https://mirror.csclub.uwaterloo.ca/debian-cd/current-live/amd64/iso-hybrid/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS",
+            "signature": "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS.sign"
+          },
+          {
+            "url": "https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS",
+            "signature": "https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS.sign"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "debian-cd"
+        ]
+      }
+    },
+    {
+      "id": "debian-netinst",
+      "name": "Debian netinst",
+      "category": "servers",
+      "description": "Debian's small network installer: boots, then fetches the packages it needs. The standard way to install a Debian server.",
+      "homepage": "https://www.debian.org/distrib/",
+      "approximate_size_mib": 760,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "13.7.0",
+        "date": "2026-09-12",
+        "vars": {
+          "file": "debian-13.7.0-amd64-netinst.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA256SUMS",
+            "https://mirrors.edge.kernel.org/debian-cd/current/amd64/iso-cd/SHA256SUMS"
+          ],
+          "pattern": "(?m)(?<file>debian-(?<version>\\d+\\.\\d+\\.\\d+)-amd64-netinst\\.iso)$"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/{file}",
+        "https://ftp.acc.umu.se/debian-cd/current/amd64/iso-cd/{file}",
+        "https://mirrors.edge.kernel.org/debian-cd/current/amd64/iso-cd/{file}",
+        "https://mirror.csclub.uwaterloo.ca/debian-cd/current/amd64/iso-cd/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA256SUMS",
+            "signature": "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA256SUMS.sign"
+          },
+          {
+            "url": "https://mirrors.edge.kernel.org/debian-cd/current/amd64/iso-cd/SHA256SUMS",
+            "signature": "https://mirrors.edge.kernel.org/debian-cd/current/amd64/iso-cd/SHA256SUMS.sign"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "debian-cd"
+        ]
+      }
+    },
+    {
+      "id": "arch-linux",
+      "name": "Arch Linux",
+      "category": "general",
+      "description": "Rolling-release install image for technicians who want a minimal, current base system.",
+      "homepage": "https://archlinux.org/download/",
+      "notes": "Arch's install image does not support Secure Boot: turn it off in the firmware to boot it.",
+      "approximate_size_mib": 1260,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "2026.11.01",
+        "date": "2026-11-01"
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://archlinux.org/releng/releases/json/"
+          ],
+          "items": "releases[]",
+          "match": {
+            "available": "^true$",
+            "version": "^(?<version>\\d{4}\\.\\d\\d\\.\\d\\d)$"
+          },
+          "vars": {
+            "date": "release_date"
+          }
+        }
+      ],
+      "file": "archlinux-{version}-x86_64.iso",
+      "mirrors": [
+        "https://geo.mirror.pkgbuild.com/iso/{version}/{file}",
+        "https://mirrors.edge.kernel.org/archlinux/iso/{version}/{file}",
+        "https://mirror.rackspace.com/archlinux/iso/{version}/{file}",
+        "https://ftp.halifax.rwth-aachen.de/archlinux/iso/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://geo.mirror.pkgbuild.com/iso/{version}/sha256sums.txt"
+          },
+          {
+            "url": "https://mirrors.edge.kernel.org/archlinux/iso/{version}/sha256sums.txt"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "image",
+        "keys": [
+          "arch-pierre-schmitz"
+        ],
+        "urls": [
+          "https://geo.mirror.pkgbuild.com/iso/{version}/{file}.sig",
+          "https://mirrors.edge.kernel.org/archlinux/iso/{version}/{file}.sig"
+        ]
+      }
+    },
+    {
+      "id": "kali-linux",
+      "name": "Kali Linux",
+      "category": "security",
+      "description": "Penetration-testing distribution with hundreds of security tools for network analysis, vulnerability assessment and forensics. The full offline installer.",
+      "homepage": "https://www.kali.org",
+      "notes": "Kali's installer may need Secure Boot turned off.",
+      "approximate_size_mib": 4800,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "2026.3",
+        "date": "2026-10-20",
+        "vars": {
+          "file": "kali-linux-2026.3-installer-amd64.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://cdimage.kali.org/current/SHA256SUMS",
+            "https://kali.download/base-images/current/SHA256SUMS"
+          ],
+          "pattern": "(?m)(?<file>kali-linux-(?<version>\\d{4}\\.\\d+)-installer-amd64\\.iso)$"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://kali.download/base-images/kali-{version}/{file}",
+        "https://mirrors.ocf.berkeley.edu/kali-images/kali-{version}/{file}",
+        "https://ftp.halifax.rwth-aachen.de/kali-images/kali-{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://kali.download/base-images/kali-{version}/SHA256SUMS",
+            "signature": "https://kali.download/base-images/kali-{version}/SHA256SUMS.gpg"
+          },
+          {
+            "url": "https://cdimage.kali.org/kali-{version}/SHA256SUMS",
+            "signature": "https://cdimage.kali.org/kali-{version}/SHA256SUMS.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "kali-2025"
+        ]
+      }
+    },
+    {
+      "id": "tails",
+      "name": "Tails",
+      "category": "security",
+      "description": "A portable, amnesic system that routes everything through Tor and leaves nothing on the PC it runs on. This is the USB image.",
+      "homepage": "https://tails.net",
+      "approximate_size_mib": 1820,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "7.17.1",
+        "date": "2026-11-12",
+        "vars": {
+          "file": "tails-amd64-7.17.1.img",
+          "sha256": "2dc53d11973626533379680d3cfedca91d0bbd66fe244eb1d9ee667a5ee2637a"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://tails.net/install/v2/Tails/amd64/stable/latest.json"
+          ],
+          "items": "installations[].installation-paths[]",
+          "match": {
+            "type": "^img$",
+            "target-files[0].url": "/(?<file>tails-amd64-(?<version>[^/]+)\\.img)$"
+          },
+          "vars": {
+            "sha256": "target-files[0].sha256",
+            "size": "target-files[0].size"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://download.tails.net/tails/stable/tails-amd64-{version}/{file}",
+        "https://mirror.clarkson.edu/tailsos/tails/stable/tails-amd64-{version}/{file}",
+        "https://ftp.halifax.rwth-aachen.de/tails/stable/tails-amd64-{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "var",
+        "var": "sha256"
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "image",
+        "keys": [
+          "tails"
+        ],
+        "urls": [
+          "https://tails.net/torrents/files/{file}.sig",
+          "https://download.tails.net/tails/stable/tails-amd64-{version}/{file}.sig"
+        ]
+      }
+    },
+    {
+      "id": "opensuse-tumbleweed",
+      "name": "openSUSE Tumbleweed",
+      "category": "general",
+      "description": "openSUSE's tested rolling release: always current packages, with a full offline installer.",
+      "homepage": "https://get.opensuse.org/tumbleweed/",
+      "approximate_size_mib": 4440,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "display_version": "Snapshot {version}",
+      "pinned": {
+        "version": "20261116",
+        "date": "2026-11-16",
+        "vars": {
+          "file": "openSUSE-Tumbleweed-DVD-x86_64-Snapshot20261116-Media.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-DVD-x86_64-Current.iso.sha256",
+            "https://ftp.fau.de/opensuse/tumbleweed/iso/openSUSE-Tumbleweed-DVD-x86_64-Current.iso.sha256"
+          ],
+          "pattern": "(?<file>openSUSE-Tumbleweed-DVD-x86_64-Snapshot(?<version>\\d{8})-Media\\.iso)"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://download.opensuse.org/tumbleweed/iso/{file}",
+        "https://ftp.fau.de/opensuse/tumbleweed/iso/{file}",
+        "https://slc-mirror.opensuse.org/tumbleweed/iso/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://download.opensuse.org/tumbleweed/iso/{file}.sha256",
+            "signature": "https://download.opensuse.org/tumbleweed/iso/{file}.sha256.asc"
+          },
+          {
+            "url": "https://ftp.fau.de/opensuse/tumbleweed/iso/{file}.sha256",
+            "signature": "https://ftp.fau.de/opensuse/tumbleweed/iso/{file}.sha256.asc"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "opensuse"
+        ]
+      }
+    },
+    {
+      "id": "opensuse-leap",
+      "name": "openSUSE Leap",
+      "category": "servers",
+      "description": "openSUSE's stable release, built from the SUSE Linux Enterprise sources: a dependable choice for servers and workstations. The offline installer.",
+      "homepage": "https://get.opensuse.org/leap/",
+      "approximate_size_mib": 4310,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "16.1",
+        "date": "2026-10-28"
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://download.opensuse.org/distribution/leap/",
+            "https://ftp.fau.de/opensuse/distribution/leap/"
+          ],
+          "pattern": "href=\"(?:\\./)?(?<version>(?:1[6-9]|[23]\\d)\\.\\d+)/\""
+        }
+      ],
+      "file": "Leap-{version}-offline-installer-x86_64.install.iso",
+      "mirrors": [
+        "https://download.opensuse.org/distribution/leap/{version}/offline/{file}",
+        "https://ftp.fau.de/opensuse/distribution/leap/{version}/offline/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha512",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://download.opensuse.org/distribution/leap/{version}/offline/{file}.sha512",
+            "signature": "https://download.opensuse.org/distribution/leap/{version}/offline/{file}.sha512.asc"
+          },
+          {
+            "url": "https://ftp.fau.de/opensuse/distribution/leap/{version}/offline/{file}.sha512",
+            "signature": "https://ftp.fau.de/opensuse/distribution/leap/{version}/offline/{file}.sha512.asc"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "opensuse"
+        ]
+      }
+    },
+    {
+      "id": "popos-intel",
+      "name": "Pop!_OS (Intel/AMD graphics)",
+      "category": "general",
+      "description": "System76's Ubuntu-based desktop with the COSMIC environment. This build is for PCs without an NVIDIA graphics card.",
+      "homepage": "https://system76.com/pop/",
+      "notes": "Pop!_OS does not support Secure Boot: turn it off in the firmware to install it.",
+      "approximate_size_mib": 2820,
+      "boot": {
+        "firmware": "uefi",
+        "secure_boot": false
+      },
+      "display_version": "{version} (build {build})",
+      "pinned": {
+        "version": "24.04",
+        "date": "2025-10-01",
+        "vars": {
+          "build": "20",
+          "file": "pop-os_24.04_amd64_intel_20.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://api.pop-os.org/builds/24.04/intel"
+          ],
+          "items": "",
+          "match": {
+            "version": "^(?<version>\\d\\d\\.\\d\\d)$",
+            "url": "/(?<build>\\d+)/(?<file>pop-os_[^/]+\\.iso)$"
+          },
+          "vars": {
+            "size": "size"
+          }
+        }
+      ],
+      "line_watch": {
+        "url": "https://api.pop-os.org/builds/26.04/intel",
+        "means": "System76 has published a Pop!_OS 26.04 intel build: move this entry to the 26.04 line"
+      },
+      "file": "{file}",
+      "mirrors": [
+        "https://iso.pop-os.org/{version}/amd64/intel/{build}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://iso.pop-os.org/{version}/amd64/intel/{build}/SHA256SUMS",
+            "signature": "https://iso.pop-os.org/{version}/amd64/intel/{build}/SHA256SUMS.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "popos-iso"
+        ]
+      }
+    },
+    {
+      "id": "popos-nvidia",
+      "name": "Pop!_OS (NVIDIA graphics)",
+      "category": "general",
+      "description": "System76's Ubuntu-based desktop with the COSMIC environment. The NVIDIA build includes NVIDIA's own driver.",
+      "homepage": "https://system76.com/pop/",
+      "notes": "Pop!_OS does not support Secure Boot: turn it off in the firmware to install it.",
+      "approximate_size_mib": 3660,
+      "boot": {
+        "firmware": "uefi",
+        "secure_boot": false
+      },
+      "display_version": "{version} (build {build})",
+      "pinned": {
+        "version": "26.04",
+        "date": "2026-11-12",
+        "vars": {
+          "build": "6",
+          "file": "pop-os_26.04_amd64_nvidia_6.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://api.pop-os.org/builds/26.04/nvidia"
+          ],
+          "items": "",
+          "match": {
+            "version": "^(?<version>\\d\\d\\.\\d\\d)$",
+            "url": "/(?<build>\\d+)/(?<file>pop-os_[^/]+\\.iso)$"
+          },
+          "vars": {
+            "size": "size"
+          }
+        }
+      ],
+      "line_watch": {
+        "url": "https://api.pop-os.org/builds/28.04/nvidia",
+        "means": "System76 has published a Pop!_OS 28.04 nvidia build: move this entry to the 28.04 line"
+      },
+      "file": "{file}",
+      "mirrors": [
+        "https://iso.pop-os.org/{version}/amd64/nvidia/{build}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://iso.pop-os.org/{version}/amd64/nvidia/{build}/SHA256SUMS",
+            "signature": "https://iso.pop-os.org/{version}/amd64/nvidia/{build}/SHA256SUMS.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "popos-iso"
+        ]
+      }
+    },
+    {
+      "id": "zorin-core",
+      "name": "Zorin OS Core",
+      "category": "general",
+      "description": "An Ubuntu-based desktop designed to look and feel familiar to Windows users. The free Core edition.",
+      "homepage": "https://zorin.com/os/",
+      "notes": "Zorin OS publishes checksums but no signature; S.A.K. requires two of its mirrors to agree on the checksum.",
+      "approximate_size_mib": 3730,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "18.1",
+        "date": "2026-04-14",
+        "vars": {
+          "major": "18",
+          "rank": "",
+          "file": "Zorin-OS-18.1-Core-64-bit.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://mirrors.edge.kernel.org/zorinos-isos/",
+            "https://distro.ibiblio.org/zorinos/"
+          ],
+          "pattern": "href=\"(?<major>\\d+)/\"",
+          "order_by": [
+            "major"
+          ]
+        },
+        {
+          "type": "regex",
+          "urls": [
+            "https://mirrors.edge.kernel.org/zorinos-isos/{major}/SHA256SUMS.txt",
+            "https://distro.ibiblio.org/zorinos/{major}/SHA256SUMS.txt"
+          ],
+          "pattern": "(?m)(?<file>Zorin-OS-(?<version>\\d+(?:\\.\\d+)?)-Core-64-bit(?<rank>-r\\d+)?\\.iso)$"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://mirrors.edge.kernel.org/zorinos-isos/{major}/{file}",
+        "https://distro.ibiblio.org/zorinos/{major}/{file}",
+        "https://ftp.halifax.rwth-aachen.de/zorinos/{major}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://mirrors.edge.kernel.org/zorinos-isos/{major}/SHA256SUMS.txt"
+          },
+          {
+            "url": "https://distro.ibiblio.org/zorinos/{major}/SHA256SUMS.txt"
+          }
+        ],
+        "quorum": 2
+      }
+    },
+    {
+      "id": "systemrescue",
+      "name": "SystemRescue",
+      "category": "recovery",
+      "description": "Bootable Linux rescue environment for repairing unbootable systems: filesystem tools (fsck, ntfsfix), partition editors, network tools and data recovery utilities.",
+      "homepage": "https://www.system-rescue.org",
+      "notes": "SystemRescue does not support Secure Boot: turn it off in the firmware to boot it.",
+      "approximate_size_mib": 1370,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "13.03",
+        "date": "2026-11-07",
+        "vars": {
+          "file": "systemrescue-13.03-amd64.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://sourceforge.net/projects/systemrescuecd/best_release.json"
+          ],
+          "items": "release",
+          "match": {
+            "filename": "^/sysresccd-x86/(?<version>[\\d.]+)/(?<file>systemrescue-[\\d.]+-amd64\\.iso)$"
+          },
+          "vars": {
+            "date": "date"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://fastly-cdn.system-rescue.org/releases/{version}/{file}",
+        "https://downloads.sourceforge.net/project/systemrescuecd/sysresccd-x86/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://www.system-rescue.org/releases/{version}/{file}.sha256"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "image",
+        "keys": [
+          "systemrescue-fdupoux"
+        ],
+        "urls": [
+          "https://www.system-rescue.org/releases/{version}/{file}.asc"
+        ]
+      }
+    },
+    {
+      "id": "hirens-bootcd-pe",
+      "name": "Hiren's BootCD PE",
+      "category": "recovery",
+      "description": "A Windows 11 PE rescue desktop for PCs that will not start: backup and imaging, data recovery, password reset, partitioning, malware removal and hardware diagnostics.",
+      "homepage": "https://www.hirensbootcd.org",
+      "notes": "Verified against the vendor's published SHA-256 (no vendor signature). Secure Boot must be turned off to start Hiren's BootCD PE. S.A.K. adds it to a Ventoy USB drive; it is never written to a drive raw.",
+      "approximate_size_mib": 3140,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "1.0.8",
+        "date": "2024-03-06",
+        "vars": {
+          "sha256": "8c4c670c9c84d6c4b5a9c32e0aa5a55d8c23de851d259207d54679ea774c2498",
+          "size": "3291686912"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://www.hirensbootcd.org/download/"
+          ],
+          "pattern": "(?s)\"dateModified\":\"(?<date>\\d{4}-\\d\\d-\\d\\d)T.*?Hiren(?:'|&#0?39;|&#8217;|\\x{2019})s BootCD PE x64 \\(v(?<version>\\d+(?:\\.\\d+)+)\\).*?<strong>Filesize</strong></td>\\s*<td[^>]*>[^<]*?\\((?<size>\\d+) bytes\\).*?<strong>ISO SHA-256</strong></td>\\s*<td[^>]*>\\s*(?<sha256>[0-9a-fA-F]{64})\\s*<"
+        }
+      ],
+      "file": "HBCD_PE_x64.iso",
+      "save_as": "HBCD_PE_x64-v{version}.iso",
+      "mirrors": [
+        "https://www.hirensbootcd.org/files/HBCD_PE_x64.iso"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "var",
+        "var": "sha256"
+      },
+      "flash": {
+        "method": "ventoy",
+        "volume_label": "^HBCD_PE_"
+      }
+    },
+    {
+      "id": "rescuezilla",
+      "name": "Rescuezilla",
+      "category": "recovery",
+      "description": "Point-and-click disk imaging and recovery, compatible with Clonezilla images. Backs up, restores and clones drives, and can browse files on an unbootable PC.",
+      "homepage": "https://rescuezilla.com",
+      "notes": "Rescuezilla publishes checksums but no signature.",
+      "approximate_size_mib": 1650,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "2.6.2",
+        "date": "2026-05-16",
+        "vars": {
+          "tag": "2.6.2",
+          "rank": "resolute",
+          "file": "rescuezilla-2.6.2-64bit.resolute.iso",
+          "url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/rescuezilla-2.6.2-64bit.resolute.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://api.github.com/repos/rescuezilla/rescuezilla/releases/latest"
+          ],
+          "items": "",
+          "match": {
+            "tag_name": "^v?(?<version>\\d+(?:\\.\\d+)+)$"
+          },
+          "vars": {
+            "tag": "tag_name",
+            "date": "published_at"
+          }
+        },
+        {
+          "type": "json",
+          "urls": [
+            "https://api.github.com/repos/rescuezilla/rescuezilla/releases/latest"
+          ],
+          "items": "assets[]",
+          "match": {
+            "name": "^(?<file>rescuezilla-[\\d.]+-64bit\\.(?<rank>[a-z]+)\\.iso)$"
+          },
+          "vars": {
+            "url": "browser_download_url",
+            "size": "size"
+          },
+          "order_by": [
+            "rank"
+          ]
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "{url}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://github.com/rescuezilla/rescuezilla/releases/download/{tag}/SHA256SUM"
+          }
+        ]
+      }
+    },
+    {
+      "id": "drweb-livedisk",
+      "name": "Dr.Web LiveDisk",
+      "category": "antivirus",
+      "description": "Bootable antivirus scanner from Doctor Web: scans and cleans a PC that malware keeps from starting. Rebuilt daily with current virus databases.",
+      "homepage": "https://free.drweb.com/aid_admin/",
+      "notes": "Doctor Web publishes only an MD5 checksum for this image. S.A.K. checks it, but MD5 cannot prove the image was not tampered with; the download itself comes over HTTPS from Doctor Web's own server.",
+      "approximate_size_mib": 860,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "display_version": "{version} (virus databases of {date})",
+      "rolling_file": true,
+      "pinned": {
+        "version": "9.0",
+        "date": "2026-11-16"
+      },
+      "discovery": [],
+      "file": "drweb-livedisk-900-cd.iso",
+      "mirrors": [
+        "https://cdn-download.drweb.com/pub/drweb/livedisk/{file}"
+      ],
+      "checksum": {
+        "algorithm": "md5",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://cdn-download.drweb.com/pub/drweb/livedisk/{file}.md5"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clonezilla",
+      "name": "Clonezilla Live",
+      "category": "disk",
+      "description": "Disk imaging and cloning: clone whole drives or partitions for backup, migration or mass deployment, including multicast to many machines.",
+      "homepage": "https://clonezilla.org",
+      "approximate_size_mib": 480,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "3.3.3-37",
+        "date": "2026-09-13",
+        "vars": {
+          "file": "clonezilla-live-3.3.3-37-amd64.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://free.nchc.org.tw/clonezilla-live/stable/SHA256SUMS",
+            "https://clonezilla.org/downloads/stable/data/CHECKSUMS.TXT"
+          ],
+          "pattern": "(?m)(?<file>clonezilla-live-(?<version>\\d+\\.\\d+\\.\\d+-\\d+)-amd64\\.iso)$"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://free.nchc.org.tw/clonezilla-live/stable/{file}",
+        "https://downloads.sourceforge.net/project/clonezilla/clonezilla_live_stable/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://free.nchc.org.tw/clonezilla-live/stable/SHA256SUMS",
+            "signature": "https://free.nchc.org.tw/clonezilla-live/stable/SHA256SUMS.gpg"
+          },
+          {
+            "url": "https://clonezilla.org/downloads/stable/data/CHECKSUMS.TXT",
+            "signature": "https://clonezilla.org/downloads/stable/data/CHECKSUMS.TXT.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "drbl-project",
+          "steven-shiau"
+        ]
+      }
+    },
+    {
+      "id": "gparted-live",
+      "name": "GParted Live",
+      "category": "disk",
+      "description": "Bootable partition editor: create, resize, move and copy partitions on ext2/3/4, NTFS, FAT16/32, HFS+, XFS and more.",
+      "homepage": "https://gparted.org",
+      "approximate_size_mib": 690,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "1.8.1-6",
+        "date": "2026-08-30",
+        "vars": {
+          "file": "gparted-live-1.8.1-6-amd64.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://gparted.org/gparted-live/stable/CHECKSUMS.TXT"
+          ],
+          "pattern": "(?m)(?<file>gparted-live-(?<version>\\d+\\.\\d+\\.\\d+-\\d+)-amd64\\.iso)$"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://downloads.sourceforge.net/project/gparted/gparted-live-stable/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://gparted.org/gparted-live/stable/CHECKSUMS.TXT",
+            "signature": "https://gparted.org/gparted-live/stable/CHECKSUMS.TXT.gpg"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "steven-shiau",
+          "drbl-project"
+        ]
+      }
+    },
+    {
+      "id": "shredos",
+      "name": "ShredOS",
+      "category": "disk",
+      "description": "Bootable secure disk erasure powered by nwipe: wipes drives with DoD 5220.22-M, Gutmann and other methods, and writes PDF certificates for IT asset disposal.",
+      "homepage": "https://github.com/PartialVolume/shredos.x86_64",
+      "notes": "ShredOS publishes only a SHA-1 checksum and no signature.",
+      "approximate_size_mib": 360,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "v2025.11_32_x86-64_0.43.1",
+        "date": "2026-10-11",
+        "vars": {
+          "tag": "v2025.11_32_x86-64_0.43.1",
+          "file": "shredos-2025.11_32_x86-64_v0.43.1_20261010.img",
+          "url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/v2025.11_32_x86-64_0.43.1/shredos-2025.11_32_x86-64_v0.43.1_20261010.img"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://api.github.com/repos/PartialVolume/shredos.x86_64/releases/latest"
+          ],
+          "items": "",
+          "match": {
+            "tag_name": "^(?<version>v[\\w.]+_x86-64_[\\d.]+)$"
+          },
+          "vars": {
+            "tag": "tag_name",
+            "date": "published_at"
+          }
+        },
+        {
+          "type": "json",
+          "urls": [
+            "https://api.github.com/repos/PartialVolume/shredos.x86_64/releases/latest"
+          ],
+          "items": "assets[]",
+          "match": {
+            "name": "^(?<file>shredos-[\\w.]+_x86-64_v[\\d.]+_\\d{8}\\.img)$"
+          },
+          "vars": {
+            "url": "browser_download_url",
+            "size": "size"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "{url}"
+      ],
+      "checksum": {
+        "algorithm": "sha1",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://github.com/PartialVolume/shredos.x86_64/releases/download/{tag}/{file}.sha1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "memtest86plus",
+      "name": "Memtest86+",
+      "category": "diagnostics",
+      "description": "The open-source memory tester: boots on its own and checks every byte of RAM for faults. Free for any use.",
+      "homepage": "https://www.memtest.org",
+      "notes": "Memtest86+ publishes checksums but no signature. Its Secure Boot support needs its own certificate enrolled in the firmware; otherwise turn Secure Boot off.",
+      "approximate_size_mib": 6,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "9.00",
+        "date": "2026-10-15"
+      },
+      "discovery": [
+        {
+          "any_of": [
+            {
+              "type": "json",
+              "urls": [
+                "https://api.github.com/repos/memtest86plus/memtest86plus/releases/latest"
+              ],
+              "items": "",
+              "match": {
+                "tag_name": "^v(?<version>\\d+\\.\\d+)$"
+              },
+              "vars": {
+                "date": "published_at"
+              }
+            },
+            {
+              "type": "regex",
+              "urls": [
+                "https://www.memtest.org/"
+              ],
+              "pattern": "download/v(?<version>\\d+\\.\\d+)/mt86plus_[\\d.]+_x86_64\\.iso\\.zip"
+            }
+          ]
+        }
+      ],
+      "file": "mt86plus_{version}_x86_64.iso.zip",
+      "mirrors": [
+        "https://www.memtest.org/download/v{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://www.memtest.org/download/v{version}/sha256sum.txt"
+          }
+        ],
+        "entry": "v{version}/{file}"
+      },
+      "container": {
+        "format": "zip",
+        "member": "memtest.iso",
+        "save_as": "mt86plus_{version}_x86_64.iso"
+      }
+    },
+    {
+      "id": "freedos",
+      "name": "FreeDOS",
+      "category": "utilities",
+      "description": "A free DOS-compatible operating system, for BIOS and firmware updaters and older tools that need DOS. The full USB image.",
+      "homepage": "https://www.freedos.org",
+      "notes": "FreeDOS boots only on BIOS, or on UEFI with legacy (CSM) boot turned on. It publishes checksums but no signature; S.A.K. requires two of its servers to agree on the checksum.",
+      "approximate_size_mib": 640,
+      "boot": {
+        "firmware": "bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "1.4",
+        "date": "2025-04-05",
+        "vars": {
+          "major": "1",
+          "minor": "4"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/"
+          ],
+          "pattern": "href=\"(?<version>\\d+\\.\\d+)/\""
+        },
+        {
+          "type": "derive",
+          "value": "{version}",
+          "pattern": "^(?<major>\\d+)\\.(?<minor>\\d+)$"
+        }
+      ],
+      "file": "FD{major}{minor}-FullUSB.zip",
+      "mirrors": [
+        "https://download.freedos.org/{version}/{file}",
+        "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://download.freedos.org/{version}/verify.txt"
+          },
+          {
+            "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/{version}/verify.txt"
+          }
+        ],
+        "quorum": 2
+      },
+      "container": {
+        "format": "zip",
+        "member": "FD{major}{minor}FULL.IMG",
+        "save_as": "FD{major}{minor}FULL.img"
+      }
+    },
+    {
+      "id": "ventoy",
+      "name": "Ventoy LiveCD",
+      "category": "utilities",
+      "description": "Boots Ventoy's installer, which turns a USB drive into a multi-boot drive: copy ISO files onto it and pick one at boot, with no reformatting. Use it when Ventoy2Disk cannot run on the PC.",
+      "homepage": "https://www.ventoy.net",
+      "notes": "Ventoy publishes checksums but no signature.",
+      "approximate_size_mib": 190,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "1.1.18",
+        "date": "2026-10-09",
+        "vars": {
+          "tag": "v1.1.18",
+          "file": "ventoy-1.1.18-livecd.iso",
+          "url": "https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-livecd.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://api.github.com/repos/ventoy/Ventoy/releases/latest"
+          ],
+          "items": "",
+          "match": {
+            "tag_name": "^v(?<version>\\d+(?:\\.\\d+)+)$"
+          },
+          "vars": {
+            "tag": "tag_name",
+            "date": "published_at"
+          }
+        },
+        {
+          "type": "json",
+          "urls": [
+            "https://api.github.com/repos/ventoy/Ventoy/releases/latest"
+          ],
+          "items": "assets[]",
+          "match": {
+            "name": "^(?<file>ventoy-[\\d.]+-livecd\\.iso)$"
+          },
+          "vars": {
+            "url": "browser_download_url",
+            "size": "size"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "{url}",
+        "https://sourceforge.net/projects/ventoy/files/{tag}/{file}/download"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://github.com/ventoy/Ventoy/releases/download/{tag}/sha256.txt"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ventoy-windows",
+      "name": "Ventoy for Windows",
+      "category": "utilities",
+      "sak_tool": true,
+      "description": "Ventoy's Windows installer (Ventoy2Disk). S.A.K. runs it to make a Ventoy USB drive, for images that start only from one, such as Hiren's BootCD PE.",
+      "homepage": "https://www.ventoy.net",
+      "notes": "Ventoy publishes checksums but no signature.",
+      "approximate_size_mib": 16,
+      "boot": {
+        "firmware": "none",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "1.1.18",
+        "date": "2026-10-09",
+        "vars": {
+          "tag": "v1.1.18",
+          "file": "ventoy-1.1.18-windows.zip",
+          "url": "https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-windows.zip"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://api.github.com/repos/ventoy/Ventoy/releases/latest"
+          ],
+          "items": "",
+          "match": {
+            "tag_name": "^v(?<version>\\d+(?:\\.\\d+)+)$"
+          },
+          "vars": {
+            "tag": "tag_name",
+            "date": "published_at"
+          }
+        },
+        {
+          "type": "json",
+          "urls": [
+            "https://api.github.com/repos/ventoy/Ventoy/releases/latest"
+          ],
+          "items": "assets[]",
+          "match": {
+            "name": "^(?<file>ventoy-[\\d.]+-windows\\.zip)$"
+          },
+          "vars": {
+            "url": "browser_download_url",
+            "size": "size"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "{url}",
+        "https://sourceforge.net/projects/ventoy/files/{tag}/{file}/download"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://github.com/ventoy/Ventoy/releases/download/{tag}/sha256.txt"
+          }
+        ]
+      }
+    },
+    {
+      "id": "proxmox-ve",
+      "name": "Proxmox VE",
+      "category": "servers",
+      "description": "Open-source virtualization platform: KVM virtual machines and LXC containers with a web console, clustering and backups.",
+      "homepage": "https://www.proxmox.com",
+      "approximate_size_mib": 1630,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "9.2-1",
+        "date": "2026-05-21",
+        "vars": {
+          "file": "proxmox-ve_9.2-1.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://enterprise.proxmox.com/iso/SHA256SUMS"
+          ],
+          "pattern": "(?m)(?<file>proxmox-ve_(?<version>\\d+\\.\\d+-\\d+)\\.iso)$"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://enterprise.proxmox.com/iso/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://enterprise.proxmox.com/iso/SHA256SUMS",
+            "signature": "https://enterprise.proxmox.com/iso/SHA256SUMS.asc"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "proxmox-trixie",
+          "proxmox-bookworm"
+        ]
+      }
+    },
+    {
+      "id": "proxmox-backup-server",
+      "name": "Proxmox Backup Server",
+      "category": "servers",
+      "description": "Proxmox's backup server for virtual machines, containers and hosts, with deduplication, encryption and verification.",
+      "homepage": "https://www.proxmox.com",
+      "approximate_size_mib": 1340,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "4.2-1",
+        "date": "2026-04-28",
+        "vars": {
+          "file": "proxmox-backup-server_4.2-1.iso"
+        }
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://enterprise.proxmox.com/iso/SHA256SUMS"
+          ],
+          "pattern": "(?m)(?<file>proxmox-backup-server_(?<version>\\d+\\.\\d+-\\d+)\\.iso)$"
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "https://enterprise.proxmox.com/iso/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://enterprise.proxmox.com/iso/SHA256SUMS",
+            "signature": "https://enterprise.proxmox.com/iso/SHA256SUMS.asc"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "checksum",
+        "keys": [
+          "proxmox-trixie",
+          "proxmox-bookworm"
+        ]
+      }
+    },
+    {
+      "id": "truenas-ce",
+      "name": "TrueNAS Community Edition",
+      "category": "servers",
+      "description": "Network storage on ZFS: file shares, snapshots, replication, apps and virtual machines. Formerly TrueNAS SCALE.",
+      "homepage": "https://www.truenas.com/truenas-community-edition/",
+      "notes": "TrueNAS needs Secure Boot turned off, or set to allow other operating systems.",
+      "approximate_size_mib": 2230,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "25.10.8",
+        "date": "2026-11-03",
+        "vars": {
+          "train": "TrueNAS-SCALE-Goldeye"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://update.sys.truenas.net/scale/trains.json"
+          ],
+          "items": "trains.*",
+          "match": {
+            "description": "^TrueNAS SCALE \\w+ (?<rank>\\d+\\.\\d+)(?: \\[release\\])?$"
+          },
+          "vars": {
+            "train": "{key}"
+          },
+          "order_by": [
+            "rank"
+          ]
+        },
+        {
+          "type": "json",
+          "urls": [
+            "https://update.sys.truenas.net/scale/{train}/manifest.json"
+          ],
+          "items": "",
+          "match": {
+            "version": "^(?<version>\\d+(?:\\.\\d+)+)$"
+          },
+          "vars": {
+            "date": "date"
+          }
+        }
+      ],
+      "file": "TrueNAS-SCALE-{version}.iso",
+      "mirrors": [
+        "https://download.sys.truenas.net/{train}/{version}/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "bare",
+        "sources": [
+          {
+            "url": "https://download.sys.truenas.net/{train}/{version}/{file}.sha256"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "image",
+        "keys": [
+          "truenas-ix-secteam"
+        ],
+        "urls": [
+          "https://download.sys.truenas.net/{train}/{version}/{file}.gpg"
+        ]
+      }
+    },
+    {
+      "id": "opnsense",
+      "name": "OPNsense",
+      "category": "servers",
+      "description": "Open-source firewall and router for a spare PC: stateful firewall, VPN, intrusion detection and traffic shaping. The VGA USB image.",
+      "homepage": "https://opnsense.org",
+      "notes": "OPNsense signs with a new key each major release; S.A.K. checks the signature with the key pinned for that release.",
+      "approximate_size_mib": 450,
+      "boot": {
+        "firmware": "uefi+bios",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "26.7",
+        "date": "2026-07-15"
+      },
+      "discovery": [
+        {
+          "type": "regex",
+          "urls": [
+            "https://pkg.opnsense.org/releases/mirror/",
+            "https://mirror.ams1.nl.leaseweb.net/opnsense/releases/mirror/"
+          ],
+          "pattern": "OPNsense-(?<version>\\d+\\.\\d+(?:\\.\\d+)?)-checksums-amd64\\.sha256\""
+        }
+      ],
+      "file": "OPNsense-{version}-vga-amd64.img.bz2",
+      "mirrors": [
+        "https://pkg.opnsense.org/releases/mirror/{file}",
+        "https://mirror.ams1.nl.leaseweb.net/opnsense/releases/mirror/{file}",
+        "https://mirrors.ocf.berkeley.edu/opnsense/releases/mirror/{file}",
+        "https://mirror.init7.net/opnsense/releases/mirror/{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "https://pkg.opnsense.org/releases/mirror/OPNsense-{version}-checksums-amd64.sha256",
+            "signature": "https://pkg.opnsense.org/releases/mirror/OPNsense-{version}-checksums-amd64.sha256.sig"
+          },
+          {
+            "url": "https://mirror.ams1.nl.leaseweb.net/opnsense/releases/mirror/OPNsense-{version}-checksums-amd64.sha256",
+            "signature": "https://mirror.ams1.nl.leaseweb.net/opnsense/releases/mirror/OPNsense-{version}-checksums-amd64.sha256.sig"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openssl-rsa-sha256",
+        "over": "checksum",
+        "keys": [
+          "opnsense-{version}"
+        ]
+      }
+    },
+    {
+      "id": "raspberrypi-os",
+      "name": "Raspberry Pi OS (64-bit)",
+      "category": "devices",
+      "description": "The official Raspberry Pi desktop for Pi 3, 4 and 5. For a Raspberry Pi's microSD card or USB drive, not for a PC.",
+      "homepage": "https://www.raspberrypi.com/software/",
+      "notes": "This image boots only on a Raspberry Pi, not on a PC.",
+      "approximate_size_mib": 1300,
+      "boot": {
+        "firmware": "arm",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "2026-10-06",
+        "date": "2026-10-06",
+        "vars": {
+          "dir": "https://downloads.raspberrypi.com/raspios_arm64/images/raspios_arm64-2026-10-06/",
+          "file": "2026-10-06-raspios-trixie-arm64.img.xz"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://downloads.raspberrypi.com/os_list_imagingutility_v4.json"
+          ],
+          "items": "**",
+          "match": {
+            "name": "^Raspberry Pi OS \\(64-bit\\)$",
+            "release_date": "^(?<version>\\d{4}-\\d\\d-\\d\\d)$",
+            "url": "^(?<dir>https://downloads\\.raspberrypi\\.com/\\S+/)(?<file>[^/]+\\.img\\.xz)$"
+          },
+          "vars": {
+            "date": "release_date",
+            "size": "image_download_size"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "{dir}{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "{dir}{file}.sha256"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "image",
+        "keys": [
+          "raspberrypi-downloads"
+        ],
+        "urls": [
+          "{dir}{file}.sig"
+        ]
+      }
+    },
+    {
+      "id": "raspberrypi-os-lite",
+      "name": "Raspberry Pi OS Lite (64-bit)",
+      "category": "devices",
+      "description": "The official Raspberry Pi system without a desktop, for headless projects on Pi 3, 4 and 5. For a Raspberry Pi's microSD card or USB drive, not for a PC.",
+      "homepage": "https://www.raspberrypi.com/software/",
+      "notes": "This image boots only on a Raspberry Pi, not on a PC.",
+      "approximate_size_mib": 525,
+      "boot": {
+        "firmware": "arm",
+        "secure_boot": false
+      },
+      "pinned": {
+        "version": "2026-10-06",
+        "date": "2026-10-06",
+        "vars": {
+          "dir": "https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2026-10-06/",
+          "file": "2026-10-06-raspios-trixie-arm64-lite.img.xz"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://downloads.raspberrypi.com/os_list_imagingutility_v4.json"
+          ],
+          "items": "**",
+          "match": {
+            "name": "^Raspberry Pi OS Lite \\(64-bit\\)$",
+            "release_date": "^(?<version>\\d{4}-\\d\\d-\\d\\d)$",
+            "url": "^(?<dir>https://downloads\\.raspberrypi\\.com/\\S+/)(?<file>[^/]+\\.img\\.xz)$"
+          },
+          "vars": {
+            "date": "release_date",
+            "size": "image_download_size"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "{dir}{file}"
+      ],
+      "checksum": {
+        "algorithm": "sha256",
+        "format": "sums",
+        "sources": [
+          {
+            "url": "{dir}{file}.sha256"
+          }
+        ]
+      },
+      "signature": {
+        "kind": "openpgp",
+        "over": "image",
+        "keys": [
+          "raspberrypi-downloads"
+        ],
+        "urls": [
+          "{dir}{file}.sig"
+        ]
+      }
+    },
+    {
+      "id": "chromeos-flex",
+      "name": "ChromeOS Flex",
+      "category": "devices",
+      "description": "Google's ChromeOS for ordinary PCs and Macs: turns an older computer into a fast, cloud-first machine.",
+      "homepage": "https://chromeos.google/products/chromeos-flex/",
+      "notes": "Google publishes only a SHA-1 checksum of the download, in its recovery list; S.A.K. checks the download against it before unpacking. Use a USB drive of 16 GB or more.",
+      "approximate_size_mib": 1313,
+      "boot": {
+        "firmware": "uefi",
+        "secure_boot": true
+      },
+      "pinned": {
+        "version": "16836.32.0",
+        "date": "2026-11-10",
+        "vars": {
+          "dir": "https://dl.google.com/dl/edgedl/chromeos/recovery/",
+          "file": "chromeos_16836.32.0_reven_recovery_stable-channel_RevenMPKeys-v11.bin.zip",
+          "member": "chromeos_16836.32.0_reven_recovery_stable-channel_RevenMPKeys-v11.bin",
+          "zip_sha1": "c9aee70432d3915064a412cfa0086404969be7c4"
+        }
+      },
+      "discovery": [
+        {
+          "type": "json",
+          "urls": [
+            "https://dl.google.com/dl/edgedl/chromeos/recovery/cloudready_recovery2.json"
+          ],
+          "items": "[]",
+          "match": {
+            "channel": "^STABLE$",
+            "version": "^(?<version>\\d+(?:\\.\\d+)+)$",
+            "url": "^(?<dir>https://dl\\.google\\.com/\\S+/)(?<file>[^/]+\\.bin\\.zip)$",
+            "file": "^(?<member>[^/\\\\]+\\.bin)$",
+            "sha1": "^(?<zip_sha1>[0-9a-fA-F]{40})$"
+          },
+          "vars": {
+            "size": "zipfilesize"
+          }
+        }
+      ],
+      "file": "{file}",
+      "mirrors": [
+        "{dir}{file}"
+      ],
+      "container": {
+        "format": "zip",
+        "member": "{member}",
+        "save_as": "{member}"
+      },
+      "checksum": {
+        "algorithm": "sha1",
+        "format": "var",
+        "var": "zip_sha1"
+      }
+    }
+  ]
+}

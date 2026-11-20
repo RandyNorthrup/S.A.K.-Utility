@@ -16,6 +16,8 @@
 #include <QMap>
 #include <QVector>
 
+#include <expected>
+
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -27,7 +29,6 @@ class QScrollArea;
 class QSplitter;
 class QStackedWidget;
 class QTableWidget;
-class QTextBrowser;
 class QTimer;
 class QToolButton;
 class QVBoxLayout;
@@ -35,6 +36,9 @@ class QVBoxLayout;
 class EmailToolsViewsTests;
 
 namespace sak {
+
+class BusyStrip;
+class EmailPreviewPane;
 
 // ============================================================================
 // CalendarEvent -- enriched event for display
@@ -103,6 +107,11 @@ public:
                                  QWidget* parent = nullptr);
     ~EmailCalendarDialog() override;
 
+    EmailCalendarDialog(const EmailCalendarDialog&) = delete;
+    EmailCalendarDialog& operator=(const EmailCalendarDialog&) = delete;
+    EmailCalendarDialog(EmailCalendarDialog&&) = delete;
+    EmailCalendarDialog& operator=(EmailCalendarDialog&&) = delete;
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -136,6 +145,8 @@ private Q_SLOTS:
     // Data loading
     void onItemsLoaded(uint64_t folder_id, QVector<sak::PstItemSummary> items, int total);
     void onDetailLoaded(sak::PstItemDetail detail);
+    void onFoldersRead(const EmailFolderReadResult& result);
+    void onFoldersReadProgress(int done, int total);
 
 private:
     // UI setup helpers -- each builds one section of the dialog
@@ -167,11 +178,18 @@ private:
 
     // Event display
     void displayEventSummary(const CalendarEvent& evt);
+    /// Tells the person what an exported event left out (its subject shown as written).
+    void reportExportNotes(const sak::PstItemDetail& detail);
     void populateDayEventList(const QDate& date);
 
     // Context menu helpers
     void showEventContextMenu(const QPoint& global_pos, uint64_t node_id);
     void exportSingleEventIcs(const CalendarEvent& evt);
+    /// The write half of exportSingleEventIcs: @p evt as an .ics file at @p file_path, staged in
+    /// its held folder and published by name (a link at the folder or the name is never written
+    /// through). The error is the sentence the technician is shown.
+    [[nodiscard]] static std::expected<void, QString> writeEventIcs(const CalendarEvent& evt,
+                                                                    const QString& file_path);
     void copyEventDetailsToClipboard(const CalendarEvent& evt);
 
     // Data queries
@@ -196,7 +214,6 @@ private:
     static void appendHtmlField(QString& html, const QString& label, const QString& value);
     [[nodiscard]] static QString buildDateHtml(const CalendarEvent& evt);
     [[nodiscard]] static QString buildAttendeesHtml(const CalendarEvent& evt);
-    [[nodiscard]] static QString buildBodyHtml(const CalendarEvent& evt);
 
     // ================================================================
     // Member data
@@ -239,13 +256,18 @@ private:
     CalendarWeekDayView* m_day_view{nullptr};
 
     // Detail panel
-    QTextBrowser* m_detail_browser{nullptr};
+    EmailPreviewPane* m_detail_pane{nullptr};
 
     // Footer
     QPushButton* m_export_ics_button{nullptr};
     QPushButton* m_export_csv_button{nullptr};
     QPushButton* m_close_button{nullptr};
     QLabel* m_status_label{nullptr};
+    /// Says the calendar is being read, with a count and Stop (L15).
+    BusyStrip* m_read_strip{nullptr};
+    /// Every event's record, read with the folders on a worker thread.
+    QHash<uint64_t, sak::PstItemDetail> m_prefetched_details;
+    bool m_reading{false};
 
     // Event data
     QVector<CalendarEvent> m_all_events;

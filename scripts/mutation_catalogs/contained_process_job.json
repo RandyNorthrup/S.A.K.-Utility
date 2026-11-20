@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11: a program started through ContainedProcessJob (the iPerf3 server, aria2c, UUPMediaConverter) is ended when its Job closes, and one started without the Job is killed. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/contained_process_job.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_process_job",
+  "ctest_regex": "^test_windows_process_job$",
+  "mutants": [
+    {
+      "id": "Job not owned by the process",
+      "file": "src/core/windows_process_job.cpp",
+      "find": "    : QObject(&process), m_job(std::move(job)) {",
+      "replace": "    : QObject(process.parent()), m_job(std::move(job)) {",
+      "expect": "killed",
+      "why": "The Job would belong to the QProcess's parent, not to it: completeAfterStart would not find it and containedProcessEndsWhenItsJobCloses fails. (QObject(nullptr) left the parameter unused: C4100 under /WX.)"
+    },
+    {
+      "id": "uncontained program left running",
+      "file": "src/core/windows_process_job.cpp",
+      "find": "        process.kill();\n        return std::unexpected(QStringLiteral(\"the process was started without its Job\"));",
+      "replace": "        return std::unexpected(QStringLiteral(\"the process was started without its Job\"));",
+      "expect": "killed",
+      "why": "A program started without its Job would keep running: uncontainedStartIsRefusedAndKilled fails."
+    }
+  ]
+}

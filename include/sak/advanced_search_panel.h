@@ -31,10 +31,12 @@
 
 class QVBoxLayout;
 class QHBoxLayout;
+class AdvancedSearchPanelTests;  // unit-test friend (global namespace)
 
 namespace sak {
 
 class AdvancedSearchController;
+class LocationPicker;
 class LogToggleSwitch;
 
 namespace ui {
@@ -50,6 +52,7 @@ class ViewEmptyState;
 /// match highlighting in the preview pane.
 class AdvancedSearchPanel : public QWidget {
     Q_OBJECT
+    friend class ::AdvancedSearchPanelTests;
 
 public:
     explicit AdvancedSearchPanel(QWidget* parent = nullptr);
@@ -62,7 +65,7 @@ public:
     AdvancedSearchPanel& operator=(AdvancedSearchPanel&&) = delete;
 
     /// @brief Access the log toggle switch for MainWindow connection
-    LogToggleSwitch* logToggle() const { return m_log_toggle; }
+    [[nodiscard]] LogToggleSwitch* logToggle() const { return m_log_toggle; }
 
     /// @brief How a match is marked in the preview: a yellow or, for the current one, orange
     ///        fill, with dark text on it in either theme.
@@ -80,7 +83,6 @@ private Q_SLOTS:
     // Search controls
     void onSearchClicked();
     void onStopClicked();
-    void onRegexPatternsClicked();
     void onPreferencesClicked();
 
     // Controller signals
@@ -120,12 +122,11 @@ private:
     void createFileExplorer();
     void createResultsTree();
     void createPreviewPane();
-    void createStatusBar(QVBoxLayout* layout);
+    void createFooterActions();
     void createRegexPatternMenu();
 
     // -- File Explorer Helpers --
-    void populateSearchTargets(QVector<FileManagementTarget> targets);
-    void addManualSearchTarget();
+    /// The target the location row names (sak::LocationPicker), or an empty target.
     [[nodiscard]] FileManagementTarget currentSearchTarget() const;
     void populateFileExplorerRoot();
     void populateDirectoryChildren(QTreeWidgetItem* parent_item, const QString& dir_path);
@@ -164,7 +165,6 @@ private:
     // -- Utility --
     void setSearchRunning(bool running);
     void logMessage(const QString& message);
-    void updateRegexPatternsButton();
     [[nodiscard]] SearchConfig buildSearchConfig() const;
 
     // -- Controller --
@@ -185,12 +185,10 @@ private:
     QCheckBox* m_file_metadata_check{nullptr};
     QCheckBox* m_archive_search_check{nullptr};
     QCheckBox* m_binary_hex_check{nullptr};
+    /// A multi-select menu (sak::MultiSelectMenu): its button reads "Regex Patterns (N)".
     QMenu* m_regex_menu{nullptr};
-    QComboBox* m_target_combo{nullptr};
-    QPushButton* m_target_refresh_button{nullptr};
-    QPushButton* m_target_scan_button{nullptr};
-    QPushButton* m_target_manual_button{nullptr};
-    QVector<FileManagementTarget> m_search_targets;
+    /// Where to search: a folder, or a mounted volume or raw/image target, and Browse.
+    LocationPicker* m_location{nullptr};
 
     // -- Three-Panel Splitter --
     QSplitter* m_splitter{nullptr};
@@ -204,7 +202,6 @@ private:
     // -- Results Tree (Middle Panel) --
     QTreeWidget* m_results_tree{nullptr};
     QComboBox* m_sort_combo{nullptr};
-    QLabel* m_results_count_label{nullptr};
     // Shared empty/loading overlay for the results tree (R5-G20-7).
     ui::ViewEmptyState* m_results_empty{nullptr};
 

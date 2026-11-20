@@ -44,6 +44,7 @@
 
 #include <array>
 #include <iterator>
+#include <utility>
 
 namespace sak {
 
@@ -161,14 +162,18 @@ void DiagnosticBenchmarkPanel::setupUi() {
             const char* subtitle;
         };
         static constexpr auto kTabs = std::to_array<TabMeta>({
-            {.icon = ":/icons/icons/panel_diagnostic.svg",
-             .title = "Diagnostics",
-             .subtitle = "Hardware inventory, SMART analysis, and thermal monitoring"},
-            {.icon = ":/icons/icons/icons8-benchmark.svg",
-             .title = "Benchmarks",
-             .subtitle = "CPU, disk, and memory benchmarks with stress testing"},
+            {
+                .icon = ":/icons/icons/panel_diagnostic.svg",
+                .title = "Diagnostics",
+                .subtitle = "Hardware inventory, SMART analysis, and thermal monitoring",
+            },
+            {
+                .icon = ":/icons/icons/icons8-benchmark.svg",
+                .title = "Benchmarks",
+                .subtitle = "CPU, disk, and memory benchmarks with stress testing",
+            },
         });
-        if (index >= 0 && index < static_cast<int>(std::size(kTabs))) {
+        if (index >= 0 && std::cmp_less(index, std::size(kTabs))) {
             const auto& meta = kTabs[index];
             sak::updatePanelHeader(
                 m_headerWidgets, QString::fromUtf8(meta.icon), tr(meta.title), tr(meta.subtitle));
@@ -247,9 +252,14 @@ void DiagnosticBenchmarkPanel::createBenchmarkTab() {
 QGroupBox* DiagnosticBenchmarkPanel::createHardwareSection() {
     auto* group = new QGroupBox(tr("Hardware Inventory"), this);
     auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     // Key/value labels
-    auto add_info_row = [&](const QString& label_text, QLabel*& value_label) {
+    const auto add_info_row = [&](const QString& label_text, QLabel*& value_label) {
         auto* row = new QHBoxLayout();
         auto* key_label = new QLabel(label_text, this);
         key_label->setMinimumWidth(kDiagnosticLabelColumnWidth);
@@ -312,6 +322,11 @@ QGroupBox* DiagnosticBenchmarkPanel::createHardwareSection() {
 QGroupBox* DiagnosticBenchmarkPanel::createSmartSection() {
     auto* group = new QGroupBox("Storage Health (S.M.A.R.T.)", this);
     auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     // Table
     m_smart_table = new QTableWidget(0, SmartColCount, this);
@@ -366,6 +381,11 @@ QGroupBox* DiagnosticBenchmarkPanel::createSmartSection() {
 QGroupBox* DiagnosticBenchmarkPanel::createBenchmarkSection() {
     auto* group = new QGroupBox("Benchmarks", this);
     auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     layout->addWidget(createCpuBenchmarkGroup());
     layout->addWidget(createDiskBenchmarkGroup());
@@ -420,6 +440,11 @@ void useResultLinePitch(QVBoxLayout* results) {
 QGroupBox* DiagnosticBenchmarkPanel::createCpuBenchmarkGroup() {
     auto* cpu_group = new QGroupBox("CPU Benchmark", this);
     auto* cpu_layout = new QVBoxLayout(cpu_group);
+    cpu_layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     // One result a line, as Disk and Memory list theirs (review 4, Y26).
     auto* cpu_scores = new QVBoxLayout();
@@ -485,6 +510,11 @@ QGroupBox* DiagnosticBenchmarkPanel::createCpuBenchmarkGroup() {
 QGroupBox* DiagnosticBenchmarkPanel::createDiskBenchmarkGroup() {
     auto* disk_group = new QGroupBox("Disk I/O Benchmark", this);
     auto* disk_layout = new QVBoxLayout(disk_group);
+    disk_layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     auto* drive_row = new QHBoxLayout();
     drive_row->addWidget(new QLabel("Drive:", this));
@@ -544,6 +574,11 @@ QGroupBox* DiagnosticBenchmarkPanel::createDiskBenchmarkGroup() {
 QGroupBox* DiagnosticBenchmarkPanel::createMemoryBenchmarkGroup() {
     auto* mem_group = new QGroupBox("Memory Benchmark", this);
     auto* mem_layout = new QVBoxLayout(mem_group);
+    mem_layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     auto* mem_results = new QVBoxLayout();
     m_mem_bandwidth_label = new QLabel("Bandwidth: --", this);
@@ -591,14 +626,22 @@ QGroupBox* DiagnosticBenchmarkPanel::createMemoryBenchmarkGroup() {
 QGroupBox* DiagnosticBenchmarkPanel::createStressTestSection() {
     auto* group = new QGroupBox("Stress Testing", this);
     auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     // Configuration row
     layout->addLayout(createStressConfigRow());
 
-    // Status
-    m_stress_status_label = new QLabel("Status: Not Running", this);
+    // Status: hidden until a stress test starts, then the run's state and, once it ends, its
+    // result. No idle "Not Running" line (owner, 2026-11-19).
+    m_stress_status_label = new QLabel(this);
+    m_stress_status_label->setObjectName(QStringLiteral("diagnosticStressStatusLabel"));
     m_stress_status_label->setStyleSheet(
         sak::ui::fontWeightAndColorStyle(kFontWeightSemibold, sak::ui::kColorTextHeading));
+    m_stress_status_label->setVisible(false);
     layout->addWidget(m_stress_status_label);
 
     // Live stats row
@@ -710,8 +753,13 @@ QHBoxLayout* DiagnosticBenchmarkPanel::createStressButtonRow() {
 QGroupBox* DiagnosticBenchmarkPanel::createThermalSection() {
     auto* group = new QGroupBox(tr("Thermal Monitor"), this);
     auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
-    auto add_thermal_row =
+    const auto add_thermal_row =
         [&](const QString& name, QLabel*& label, QProgressBar*& bar, int max_temp) {
             auto* row = new QHBoxLayout();
             auto* name_label = new QLabel(name, this);
@@ -849,12 +897,21 @@ void DiagnosticBenchmarkPanel::connectSuiteButtons() {
 QGroupBox* DiagnosticBenchmarkPanel::createSuiteSection() {
     auto* group = new QGroupBox("Full Diagnostic Suite", this);
     auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     createSuiteStepLabels(layout);
 
-    m_suite_status_label = new QLabel("Suite not started", this);
+    // Hidden until the suite starts, then its progress and, once it ends, how it ended. No idle
+    // "Suite not started" line (owner, 2026-11-19).
+    m_suite_status_label = new QLabel(this);
+    m_suite_status_label->setObjectName(QStringLiteral("diagnosticSuiteStatusLabel"));
     m_suite_status_label->setStyleSheet(
         sak::ui::fontWeightAndColorStyle(kFontWeightSemibold, sak::ui::kColorTextHeading));
+    m_suite_status_label->setVisible(false);
     layout->addWidget(m_suite_status_label);
 
     layout->addLayout(createSuiteButtonRow());
@@ -870,6 +927,11 @@ QGroupBox* DiagnosticBenchmarkPanel::createSuiteSection() {
 QGroupBox* DiagnosticBenchmarkPanel::createReportSection() {
     auto* group = new QGroupBox("Scan Report", this);
     auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
 
     createReportInfoFields(layout);
     createReportExportButtons(layout);
@@ -954,7 +1016,7 @@ void DiagnosticBenchmarkPanel::createReportExportButtons(QVBoxLayout* layout) {
         m_report_json_button,
         &QPushButton::clicked,
         this,
-        [this]() {
+        [this] {
             const auto dir = QFileDialog::getExistingDirectory(this, "Select Output Directory");
             if (!dir.isEmpty()) {
                 m_controller->generateReport(dir,
@@ -969,7 +1031,7 @@ void DiagnosticBenchmarkPanel::createReportExportButtons(QVBoxLayout* layout) {
         m_report_csv_button,
         &QPushButton::clicked,
         this,
-        [this]() {
+        [this] {
             const auto dir = QFileDialog::getExistingDirectory(this, "Select Output Directory");
             if (!dir.isEmpty()) {
                 m_controller->generateReport(dir,
@@ -1129,7 +1191,7 @@ QString DiagnosticBenchmarkPanel::formatBytes(uint64_t bytes) {
 
 QString DiagnosticBenchmarkPanel::formatUptime(uint64_t seconds) {
     if (seconds == 0) {
-        return QString("Unknown");  // the boot time could not be read
+        return {"Unknown"};  // the boot time could not be read
     }
     const uint64_t days = seconds / 86'400;
     const uint64_t hours = (seconds % 86'400) / 3600;
@@ -1155,6 +1217,11 @@ QString DiagnosticBenchmarkPanel::formatUptime(uint64_t seconds) {
 QGroupBox* DiagnosticBenchmarkPanel::createSystemMaintenanceSection() {
     auto* group = new QGroupBox(tr("System Maintenance"), this);
     auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone,
+        sak::ui::kMarginNone);  // the theme pads a group box (UI standard s2)
     layout->setSpacing(sak::ui::kSpacingDefault);
 
     auto* desc = new QLabel(tr("One-click system verification and optimization tools"), group);
@@ -1166,7 +1233,7 @@ QGroupBox* DiagnosticBenchmarkPanel::createSystemMaintenanceSection() {
     auto* btn_layout = new QHBoxLayout();
     btn_layout->setSpacing(sak::ui::kSpacingDefault);
 
-    auto make_button = [&](const QString& text, const QString& tooltip, const QString& key) {
+    const auto make_button = [&](const QString& text, const QString& tooltip, const QString& key) {
         auto* btn = new QPushButton(text, group);
         btn->setMinimumHeight(sak::ui::kUiButtonHeightDialog);
         btn->setMaximumHeight(sak::ui::kUiButtonHeightDialog);
@@ -1211,31 +1278,34 @@ void DiagnosticBenchmarkPanel::createQuickActions() {
     RunningOperations::add(
         this,
         tr("Quick action"),
-        [this, owner]() { return m_quick_actions.hasRunsOf(owner); },
-        [this, owner]() { m_quick_actions.cancelRunsOf(owner); });
+        [this, owner] { return m_quick_actions.hasRunsOf(owner); },
+        [this, owner] { m_quick_actions.cancelRunsOf(owner); });
 
     connectRunsOf(m_quick_actions,
                   owner,
                   this,
-                  {.queued =
-                       [this](const QuickActionRun& run, const QString& running_action) {
-                           const QString text = quickActionQueuedText(run, running_action);
-                           logMessage(text);
-                           Q_EMIT statusMessage(text, sak::kTimerStatusDefaultMs);
-                       },
-                   .started = {},
-                   .progress =
-                       [this](const QuickActionRun&, const QString& message, int percent) {
-                           Q_EMIT statusMessage(message, sak::kTimerStatusMessageMs);
-                           m_qa_progress_bar->setValue(percent);
-                       },
-                   .log = [this](const QuickActionRun&, const QString& line) { logMessage(line); },
-                   .finished =
-                       [this](const QuickActionRun& run,
-                              const QuickAction::ExecutionResult& result,
-                              QuickAction::ActionStatus status) {
-                           onQuickActionFinished(run, result, status);
-                       }});
+                  {
+                      .queued =
+                          [this](const QuickActionRun& run, const QString& running_action) {
+                              const QString text = quickActionQueuedText(run, running_action);
+                              logMessage(text);
+                              Q_EMIT statusMessage(text, sak::kTimerStatusDefaultMs);
+                          },
+                      .started = {},
+                      .progress =
+                          [this](const QuickActionRun&, const QString& message, int percent) {
+                              Q_EMIT statusMessage(message, sak::kTimerStatusMessageMs);
+                              m_qa_progress_bar->setValue(percent);
+                          },
+                      .log = [this](const QuickActionRun&,
+                                    const QString& line) { logMessage(line); },
+                      .finished =
+                          [this](const QuickActionRun& run,
+                                 const QuickAction::ExecutionResult& result,
+                                 QuickAction::ActionStatus status) {
+                              onQuickActionFinished(run, result, status);
+                          },
+                  });
 
     for (auto it = m_qa_buttons.constBegin(); it != m_qa_buttons.constEnd(); ++it) {
         const QString action_name = it.key();
@@ -1244,7 +1314,7 @@ void DiagnosticBenchmarkPanel::createQuickActions() {
                 it.value(),
                 &QPushButton::clicked,
                 this,
-                [this, action_name]() { onQuickActionClicked(action_name); },
+                [this, action_name] { onQuickActionClicked(action_name); },
                 Qt::QueuedConnection);
         }
     }
@@ -1277,7 +1347,7 @@ void DiagnosticBenchmarkPanel::onQuickActionClicked(const QString& action_name) 
     // be confirmed rather than firing from a single click as if they were a read-only
     // scan (the controller has no confirmation channel of its own).
     if (action_name == QLatin1String(quick_action_elevation::kVerifySystemFilesName)) {
-        auto confirm = sak::showQuestionLogged(
+        const auto confirm = sak::showQuestionLogged(
             this,
             action_name,
             tr("\"%1\" runs system repair operations (SFC /scannow and, if corruption is "
@@ -1300,7 +1370,11 @@ void DiagnosticBenchmarkPanel::onQuickActionClicked(const QString& action_name) 
     m_qa_running = true;
     refreshPrimaryControls();  // lock out overlapping diagnostic/suite/stress work
     // The folder travels with this run: one queued behind another caller's still writes here.
-    m_quick_actions.requestRun({action_name, QString::fromLatin1(kQuickActionOwner), folder});
+    m_quick_actions.requestRun({
+        .action_name = action_name,
+        .owner = QString::fromLatin1(kQuickActionOwner),
+        .output_folder = folder,
+    });
 }
 
 void DiagnosticBenchmarkPanel::onQuickActionFinished(const QuickActionRun& run,

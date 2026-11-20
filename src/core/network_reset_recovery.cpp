@@ -108,10 +108,12 @@ void addGatewaySteps(QList<ReapplyStep>& steps,
                      const QString& adapter,
                      const QList<StaticGateway>& gateways) {
     for (const StaticGateway& gateway : gateways) {
-        steps.append(
-            {adapter,
-             QStringLiteral("gateway %1").arg(gateway.next_hop),
-             adapterDefaultGatewayArgs(family, adapter, gateway.next_hop, gatewayMetric(gateway))});
+        steps.append({
+            .adapter = adapter,
+            .description = QStringLiteral("gateway %1").arg(gateway.next_hop),
+            .netsh_args = adapterDefaultGatewayArgs(
+                family, adapter, gateway.next_hop, gatewayMetric(gateway)),
+        });
     }
 }
 
@@ -119,14 +121,18 @@ void addDnsSteps(QList<ReapplyStep>& steps,
                  IpFamily family,
                  const QString& adapter,
                  const QStringList& servers) {
-    steps.append({adapter,
-                  QStringLiteral("DNS %1").arg(servers.join(QStringLiteral(", "))),
-                  adapterFamilyPrimaryDnsArgs(family, adapter, servers.first())});
+    steps.append({
+        .adapter = adapter,
+        .description = QStringLiteral("DNS %1").arg(servers.join(QStringLiteral(", "))),
+        .netsh_args = adapterFamilyPrimaryDnsArgs(family, adapter, servers.first()),
+    });
     for (qsizetype i = 1; i < servers.size(); ++i) {
-        steps.append({adapter,
-                      QStringLiteral("DNS %1").arg(servers.at(i)),
-                      adapterFamilyAdditionalDnsArgs(
-                          family, adapter, servers.at(i), static_cast<int>(i) + 1)});
+        steps.append({
+            .adapter = adapter,
+            .description = QStringLiteral("DNS %1").arg(servers.at(i)),
+            .netsh_args = adapterFamilyAdditionalDnsArgs(
+                family, adapter, servers.at(i), static_cast<int>(i) + 1),
+        });
     }
 }
 
@@ -147,10 +153,12 @@ void planIpv4Addresses(QList<ReapplyStep>& steps,
     QStringList addresses_left = missing;
     if (redo_first) {
         const auto [address, prefix] = splitPrefix(before.static_addresses.first());
-        steps.append({adapter,
-                      QStringLiteral("IPv4 %1").arg(before.static_addresses.first()),
-                      adapterStaticIpv4Args(
-                          adapter, address, EthernetConfigInfo::prefixLengthToSubnetMask(prefix))});
+        steps.append({
+            .adapter = adapter,
+            .description = QStringLiteral("IPv4 %1").arg(before.static_addresses.first()),
+            .netsh_args = adapterStaticIpv4Args(
+                adapter, address, EthernetConfigInfo::prefixLengthToSubnetMask(prefix)),
+        });
         addresses_left = before.static_addresses.mid(1);
     } else {
         gateways_left.clear();
@@ -162,10 +170,12 @@ void planIpv4Addresses(QList<ReapplyStep>& steps,
     }
     for (const QString& extra : addresses_left) {
         const auto [address, prefix] = splitPrefix(extra);
-        steps.append({adapter,
-                      QStringLiteral("IPv4 %1").arg(extra),
-                      adapterAdditionalIpv4AddressArgs(
-                          adapter, address, EthernetConfigInfo::prefixLengthToSubnetMask(prefix))});
+        steps.append({
+            .adapter = adapter,
+            .description = QStringLiteral("IPv4 %1").arg(extra),
+            .netsh_args = adapterAdditionalIpv4AddressArgs(
+                adapter, address, EthernetConfigInfo::prefixLengthToSubnetMask(prefix)),
+        });
     }
     addGatewaySteps(steps, IpFamily::V4, adapter, gateways_left);
 }
@@ -203,9 +213,11 @@ void planIpv4(QList<ReapplyStep>& steps,
     if (before.ipv4.dhcp) {
         // Only when Windows was read: netsh refuses "turn DHCP on" where it is already on.
         if (now_known && current != nullptr && current->present && !current->dhcp) {
-            steps.append({before.name,
-                          QStringLiteral("IPv4 address from DHCP"),
-                          adapterDhcpAddressArgs(before.name)});
+            steps.append({
+                .adapter = before.name,
+                .description = QStringLiteral("IPv4 address from DHCP"),
+                .netsh_args = adapterDhcpAddressArgs(before.name),
+            });
         }
     } else if (has_static_addresses) {
         // Its gateways go back with its addresses (planIpv4Addresses).
@@ -228,9 +240,11 @@ void planIpv6(QList<ReapplyStep>& steps,
                                                    : missingFrom(before.ipv6.static_addresses,
                                                                  current->static_addresses);
     for (const QString& address : missing) {
-        steps.append({before.name,
-                      QStringLiteral("IPv6 %1").arg(address),
-                      adapterIpv6AddressArgs(before.name, address)});
+        steps.append({
+            .adapter = before.name,
+            .description = QStringLiteral("IPv6 %1").arg(address),
+            .netsh_args = adapterIpv6AddressArgs(before.name, address),
+        });
     }
     addGatewaySteps(
         steps, IpFamily::V6, before.name, missingGateways(before.ipv6.static_gateways, current));
@@ -289,7 +303,11 @@ QString unusableDetail(const QStringList& usable,
 
 AdapterCheck checkOne(const AdapterSettings& before, const AdapterSettings* now) {
     if (now == nullptr) {
-        return {before.name, false, QStringLiteral("not found after the reset")};
+        return {
+            .adapter = before.name,
+            .usable = false,
+            .detail = QStringLiteral("not found after the reset"),
+        };
     }
     QStringList usable;
     QStringList self_assigned;
@@ -298,24 +316,36 @@ AdapterCheck checkOne(const AdapterSettings& before, const AdapterSettings* now)
     }
     if (before.ipv4.dhcp) {
         if (!now->ipv4.dhcp) {
-            return {before.name, false, QStringLiteral("DHCP is off now; it was on before")};
+            return {
+                .adapter = before.name,
+                .usable = false,
+                .detail = QStringLiteral("DHCP is off now; it was on before"),
+            };
         }
-        return {before.name,
-                true,
-                usable.isEmpty()
-                    ? QStringLiteral("DHCP on, waiting for an address")
-                    : QStringLiteral("DHCP on, %1").arg(usable.join(QStringLiteral(", ")))};
+        return {
+            .adapter = before.name,
+            .usable = true,
+            .detail = usable.isEmpty()
+                          ? QStringLiteral("DHCP on, waiting for an address")
+                          : QStringLiteral("DHCP on, %1").arg(usable.join(QStringLiteral(", "))),
+        };
     }
     const QStringList missing = missingFrom(before.ipv4.static_addresses,
                                             now->ipv4.static_addresses);
     // Both halves are needed: every address typed in by hand back in the store, and one in use that
     // is not self-assigned. Either alone has been seen to be false while the other holds.
     if (!missing.isEmpty() || usable.isEmpty()) {
-        return {before.name, false, unusableDetail(usable, self_assigned, missing)};
+        return {
+            .adapter = before.name,
+            .usable = false,
+            .detail = unusableDetail(usable, self_assigned, missing),
+        };
     }
-    return {before.name,
-            true,
-            QStringLiteral("%1, typed in by hand").arg(usable.join(QStringLiteral(", ")))};
+    return {
+        .adapter = before.name,
+        .usable = true,
+        .detail = QStringLiteral("%1, typed in by hand").arg(usable.join(QStringLiteral(", "))),
+    };
 }
 
 }  // namespace

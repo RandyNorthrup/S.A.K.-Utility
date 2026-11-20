@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "name": "Move email data",
+  "group": "Data",
+  "icon": "mail",
+  "summary": "Find the PC's mail profiles and data files, export or convert them with S.A.K.'s Email tool, save the attachments the customer needs, and record SHA-256 hashes of every exported file.",
+  "order": 170,
+  "guidance": [
+    "instruction:evidence_policy",
+    "skill:artifact-verification",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin the email data move",
+      "sub": "Close the mail client first",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "list-email",
+      "kind": "step",
+      "title": "List the email profiles",
+      "body": "Find each mail client, its profiles and the data files they use. Local stores (PST, Thunderbird profiles) hold the only copy of some mail; OST files are caches of a server mailbox.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "email.list_profiles",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The mail clients, profiles and data-file paths, each marked local store or server cache.",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "export-mail",
+      "kind": "step",
+      "title": "Export or convert the mail with the Email tool",
+      "body": "In S.A.K.'s Email tool, export each mailbox the customer needs: an Outlook PST as it is, an OST converted to PST (an OST will not open on another PC), and Thunderbird or other MBOX stores exported in a format the new mail client reads. Close the mail client first so its files are not locked. Save the output to the job's backup location, not to a failing disk.",
+      "checks": [
+        "Every local mailbox has an exported file",
+        "Item counts in the tool's summary look right for each mailbox"
+      ],
+      "evidence": "Each output file's path, format, size and item count as the tool reported.",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "save-attachments",
+      "kind": "step",
+      "title": "Save the attachments the customer needs",
+      "body": "If the customer wants attachments as plain files (invoices, photos, scans), save them from the Email tool into the backup location, one folder per mailbox. Skip this when the customer only needs the mail itself.",
+      "evidence": "The attachment folder path and file count, or a note that the customer did not need them.",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "record-hashes",
+      "kind": "step",
+      "title": "Record the hashes of the exported files",
+      "body": "Compute the SHA-256 of each exported mail file and attachment folder archive, with S.A.K.'s file hashing or Get-FileHash, and list each one with its path and size. Anyone can hash the copies later and compare.",
+      "evidence": "The SHA-256 value, path and size of each exported file.",
+      "x": 0,
+      "y": 400
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 500
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "list-email",
+      "type": "flow"
+    },
+    {
+      "from": "list-email",
+      "to": "export-mail",
+      "type": "flow"
+    },
+    {
+      "from": "export-mail",
+      "to": "save-attachments",
+      "type": "flow"
+    },
+    {
+      "from": "save-attachments",
+      "to": "record-hashes",
+      "type": "flow"
+    },
+    {
+      "from": "record-hashes",
+      "to": "report",
+      "type": "flow"
+    }
+  ]
+}

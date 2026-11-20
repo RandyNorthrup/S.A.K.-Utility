@@ -405,6 +405,24 @@ function Test-PmMedia {
     } elseif ($model.ToUpperInvariant() -notmatch $Script:PmVirtualDeviceNames) {
         return "a device called $model was reported as $class"
     }
+    # A supplementary row (v0.9.4) narrows the emulated device it ran on, e.g. VirtualBox's AHCI disk.
+    $device = Get-PmProperty $Spec.ran_on 'device_requirement'
+    if ($null -ne $device) {
+        foreach ($field in $device.PSObject.Properties) {
+            $have = "$(Get-PmProperty $Media $field.Name)"
+            if (@($field.Value) -cnotcontains $have) { return "the matrix wants $($field.Name) to be $(@($field.Value) -join ' or '), and this device reports '$have'" }
+        }
+    }
+    return ''
+}
+
+function Test-PmGuest {
+    # A supplementary row may name the guest Windows build it covers (v0.9.4: Windows 10, 19045).
+    param([Parameter(Mandatory = $true)] [object]$Spec, [AllowNull()] [object]$Rig)
+    $builds = Get-PmProperty $Spec.ran_on 'guest_os_build'
+    if ($null -eq $builds) { return '' }
+    $have = "$(Get-PmProperty $Rig 'os_build')"
+    if (@($builds) -cnotcontains $have) { return "the matrix wants a guest on Windows build $(@($builds) -join ' or '), and this row ran on build '$have'" }
     return ''
 }
 
@@ -456,6 +474,8 @@ function Test-PmRowEvidence {
 
     $mediaReason = Test-PmMedia -Spec $Spec -Media (Get-PmProperty $report 'media')
     if ($mediaReason) { $reasons += $mediaReason }
+    $guestReason = Test-PmGuest -Spec $Spec -Rig (Get-PmProperty $report 'rig')
+    if ($guestReason) { $reasons += $guestReason }
 
     $steps = @(Get-PmProperty $report 'steps')
     $specSteps = @($Spec.steps)
@@ -498,7 +518,10 @@ function Test-PmEvidenceIndex {
     $reasons = @()
     if ("$(Get-PmProperty $Index 'code_digest')" -cnotmatch '^[0-9a-f]{64}$') { $reasons += 'the evidence index names no code digest' }
     if ("$(Get-PmProperty $Index 'code_commit')" -cnotmatch '^[0-9a-f]{40}$') { $reasons += 'the evidence index names no commit' }
-    $known = @(@($Matrix.vhd_scenarios) + @($Matrix.external_gates) | ForEach-Object { "$($_.id)" })
+    $supplementary = Get-PmProperty $Matrix 'supplementary_gates'
+    $specs = @($Matrix.vhd_scenarios) + @($Matrix.external_gates)
+    if ($null -ne $supplementary) { $specs += @($supplementary) }
+    $known = @($specs | ForEach-Object { "$($_.id)" })
     $seen = @{}
     foreach ($row in @(Get-PmProperty $Index 'rows')) {
         $id = "$(Get-PmProperty $row 'id')"
@@ -529,5 +552,6 @@ function Get-PmRanOn {
         bus_type = "$(Get-PmProperty $media 'bus_type')"
         media_type = "$(Get-PmProperty $media 'media_type')"
         size_bytes = "$(Get-PmProperty $media 'size_bytes')"
+        guest_os_build = "$(Get-PmProperty (Get-PmProperty $report 'rig') 'os_build')"
     }
 }

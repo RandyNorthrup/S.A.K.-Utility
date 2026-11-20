@@ -198,7 +198,7 @@ QVector<PstItemDetail> DeletedItemScanner::scanOrphanedNodes() {
         ++nodes_scanned;
 
         // Only look at NormalMessage type nodes (low 5 bits == 0x04)
-        auto nid_type = static_cast<PstNodeType>(nid & kPstNodeTypeMask);
+        const auto nid_type = static_cast<PstNodeType>(nid & kPstNodeTypeMask);
         if (nid_type != PstNodeType::NormalMessage) {
             continue;
         }
@@ -234,7 +234,7 @@ QVector<PstItemDetail> DeletedItemScanner::recoverAll() {
         return recoverable;
     }
 
-    auto orphaned = scanOrphanedNodes();
+    const auto orphaned = scanOrphanedNodes();
     recoverable.append(orphaned);
     return recoverable;
 }

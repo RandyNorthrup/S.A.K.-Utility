@@ -6,7 +6,9 @@
 #include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 
+#include <expected>
 #include <functional>
 #include <optional>
 
@@ -84,6 +86,10 @@ struct ProcessRunOptions {
     ChildProcessPolicy child_policy{ChildProcessPolicy::KillOnRootExit};
     /// WaitForJobEmpty: how long the family may run on after the program itself exits (> 0).
     int job_wait_ms{0};
+    /// The program stays in its kill-on-close Job, the processes it starts do not
+    /// (JobChildren::MayLeave). Set by windows_image servicing's DISM /Mount-Image runs alone:
+    /// wimserv.exe must outlive dism.exe until the unmount. Every other run leaves it false.
+    bool children_leave_job{false};
 };
 
 struct ProcessStreamingRequest {
@@ -98,6 +104,11 @@ struct ProcessStreamingRequest {
     std::optional<QProcessEnvironment> environment{};
     /// Written to the child's standard input, which then closes. Empty = closed at once.
     QByteArray std_in{};
+    /// The child's working directory, for a tool that reads its own files relative to it
+    /// (Ventoy2Disk). Empty = the default: app_paths::childWorkingDirectory() (W-D9; System32
+    /// when this process is elevated). When set it must be an absolute path to an existing
+    /// directory, or the run is refused before starting.
+    QString working_directory{};
 };
 
 /// The longest script PowerShell is given on its command line. Windows limits a whole command line
@@ -145,7 +156,8 @@ struct PowerShellInvocation {
 /// @brief Test-only fault-injection seam for the process launchers (R5-G14-17).
 ///
 /// When an injector is installed, EVERY process launch -- runProcess, runProcessWithEnvironment,
-/// runPowerShell, runProcessStreaming, and the two trusted detached-tool launchers -- consults it
+/// runPowerShell, runProcessStreaming, the detached launchers, and openWebUrlInShell (program: the
+/// address; args: the working directory the browser would get) -- consults it
 /// first. If the injector returns a ProcessResult, that result is returned WITHOUT launching any
 /// process; detached launchers map completedSuccessfully() to their bool result. Returning nullopt
 /// lets the real launch proceed (pass-through). The
@@ -266,7 +278,7 @@ struct ExecutableIdentity {
 /// is an interpreter. Returns false WITHOUT launching anything when the path cannot be
 /// resolved; there is deliberately no fall back to the bare name. A non-empty
 /// @p working_directory is forwarded as the child's initial directory without changing how the
-/// executable itself is resolved.
+/// executable itself is resolved; empty means app_paths::childWorkingDirectory() (W-D9).
 [[nodiscard]] bool startDetachedSystem32Tool(const QString& relativeExe,
                                              const QStringList& args = {},
                                              const QString& working_directory = {});
@@ -275,5 +287,105 @@ struct ExecutableIdentity {
 ///        directory (explorer.exe) instead of System32.
 [[nodiscard]] bool startDetachedWindowsTool(const QString& relativeExe,
                                             const QStringList& args = {});
+
+/// @brief Launch the program at the absolute path @p program DETACHED, in
+///        app_paths::childWorkingDirectory() (W-D9). A relative or bare name is refused (false,
+///        nothing started): it would be resolved through the search order.
+[[nodiscard]] bool startDetachedProgram(const QString& program, const QStringList& args = {});
+
+/// @brief What every open for the user (openLocalPathInShell, openWebUrlInShell,
+///        openMailtoInShell, openInExplorer) does, by S.A.K.'s elevation (owner ruling 2026-11-27):
+///        the file, folder, address or Explorer window always opens at the user's own level.
+///
+/// When S.A.K. is elevated, a program the shell started from this process would carry its
+/// administrator token: an elevated browser, mail program or editor (whose Open and Save dialogs
+/// reach everywhere). So it is opened by the desktop shell (desktop_shell.h), and when that fails
+/// it is refused, with a reason naming what was to open, and never opened directly instead. When
+/// S.A.K. is not elevated it is opened directly, as it always was, with the program the shell
+/// starts given app_paths::childWorkingDirectory() as its working directory (W-D9).
+///
+/// The three steps are seams, so a test proves which ran without opening anything.
+struct ShellOpenSeams {
+    std::function<bool()> is_elevated;
+    /// Opens @p target in this process: a file, folder or address with the shell's default
+    /// action (@p arguments empty, shown with @p show_command), or the program @p target started
+    /// detached with @p arguments. True when it was handed over.
+    std::function<bool(const QString& target, const QStringList& arguments, int show_command)>
+        open_direct;
+    /// desktopShellExecute(target, command_line).
+    std::function<std::expected<void, QString>(const QString& target, const QString& command_line)>
+        open_through_desktop_shell;
+};
+
+/// @brief The real ones: ElevationManager::isElevated, the shell's default action on its own
+///        thread or QProcess::startDetached (both in app_paths::childWorkingDirectory()), and
+///        desktopShellExecute.
+[[nodiscard]] ShellOpenSeams systemShellOpenSeams();
+
+/// @brief RAII installer of test seams for every open for the user; restores the real ones.
+class ScopedShellOpenSeams {
+public:
+    explicit ScopedShellOpenSeams(ShellOpenSeams seams);
+    ~ScopedShellOpenSeams();
+    ScopedShellOpenSeams(const ScopedShellOpenSeams&) = delete;
+    ScopedShellOpenSeams& operator=(const ScopedShellOpenSeams&) = delete;
+    ScopedShellOpenSeams(ScopedShellOpenSeams&&) = delete;
+    ScopedShellOpenSeams& operator=(ScopedShellOpenSeams&&) = delete;
+
+private:
+    std::optional<ShellOpenSeams> m_previous;
+};
+
+/// @brief The reason an elevated S.A.K. gives when the desktop shell could not open @p shown at
+///        the user's level (@p why: the shell's own reason).
+[[nodiscard]] QString elevatedOpenRefusal(const QString& shown, const QString& why);
+
+/// @brief Open the file or folder @p path with its default action, at the user's level (see
+///        ShellOpenSeams). A relative @p path is made absolute against this process's working
+///        directory first. The reason, naming the path, when it was refused or not opened; the
+///        caller shows it (showOpenFailureLogged). The second form takes the window's show
+///        command (SW_*), used when S.A.K. is not elevated.
+[[nodiscard]] std::expected<void, QString> openLocalPathInShell(const QString& path);
+[[nodiscard]] std::expected<void, QString> openLocalPathInShell(const QString& path,
+                                                                int show_command);
+
+/// @brief Open the web address @p url in the default browser, at the user's level (see
+///        ShellOpenSeams). Only an http or https address with a host is opened; any other (a
+///        file, mailto, a custom protocol handler, no scheme) is refused and logged, and nothing
+///        is started. The reason when it was refused or not opened; a refusal or a shell failure
+///        is logged without the address's query.
+[[nodiscard]] std::expected<void, QString> openWebUrlInShell(const QUrl& url);
+/// @brief openWebUrlInShell for an address that must reach the browser exactly as written (the
+///        chat page's link): it must parse strictly as http or https, with a host and no user
+///        name or password, and then @p exact_url itself, not a re-encoded form, is what the
+///        direct open or the desktop shell receives.
+[[nodiscard]] std::expected<void, QString> openWebUrlInShell(const QString& exact_url);
+
+/// @brief The longest mail address openMailtoInShell hands the shell, in characters of its encoded
+///        form: a mail link from an email with a body or headers past this is refused, not cut.
+inline constexpr qsizetype kMaxMailtoUrlChars = 2048;
+
+/// @brief Open the mail address @p url in the default mail program, at the user's level (see
+///        ShellOpenSeams). Only a mailto address (the scheme in any case) of at most
+///        kMaxMailtoUrlChars encoded characters, whose header fields are all to, cc, bcc,
+///        subject or body (in any case), is opened; any other scheme, a longer address, or one
+///        with any other header field (attach= and the like) is refused whole and logged by its
+///        scheme, length or number of refused fields alone, and nothing is started. The reason
+///        when it was refused or not opened.
+[[nodiscard]] std::expected<void, QString> openMailtoInShell(const QUrl& url);
+
+/// @brief Open an Explorer window with @p arguments (a folder or UNC path, "/select,<file>", an
+///        ms-settings: page), at the user's level (see ShellOpenSeams). explorer.exe is named by
+///        its absolute Windows-directory path, never resolved through the search order; unresolved,
+///        nothing is started. The reason, naming the arguments, when it was refused or not opened.
+[[nodiscard]] std::expected<void, QString> openInExplorer(const QStringList& arguments);
+
+/// @brief Start the program at the absolute path @p program with @p arguments for the user to
+///        work in (a browser on its own extensions page), at the user's level (see
+///        ShellOpenSeams): startDetachedProgram's rule when not elevated, the desktop shell when
+///        elevated. A relative or bare name is refused (it would be resolved through the search
+///        order), and nothing is started. The reason, naming the program, when it did not start.
+[[nodiscard]] std::expected<void, QString> openProgramForTheUser(const QString& program,
+                                                                 const QStringList& arguments);
 
 }  // namespace sak

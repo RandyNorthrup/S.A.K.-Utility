@@ -7,11 +7,15 @@
 ///        vectors. None of these touch an adapter, so they run identically on a machine with
 ///        no network hardware.
 
+#include "sak/ethernet_config_manager.h"
 #include "sak/network_adapter_admin.h"
 #include "sak/process_runner.h"
 
 #include <QFileInfo>
+#include <QList>
 #include <QtTest/QtTest>
+
+#include <optional>
 
 class TestNetworkAdapterAdmin : public QObject {
     Q_OBJECT
@@ -60,6 +64,14 @@ private Q_SLOTS:
     void ipv6Literal_refusesZonesPrefixesAndIpv4();
     void restoreGateway_pinsOnlyWhatWasPinned();
     void restoreBuilders_addAddressesGatewaysAndDnsPerFamily();
+
+    // L5 (v0.9.3): Enable DHCP from a static setup left no default gateway until a renew.
+    void enableDhcp_renewsAndReadsBackTheLease();
+    void enableDhcp_saysItIsWaitingWhenNoLeaseComes();
+    void restoreFromADhcpBackupRenewsTheLease();
+    // L5 (v0.9.3): Set Static IP left the adapter with no DNS server.
+    void staticSetup_keepsTheDnsServersItIsGiven();
+    void staticSetup_withNoDnsServersLeavesDnsAlone();
 };
 
 // ---------------------------------------------------------------------------
@@ -614,6 +626,146 @@ void TestNetworkAdapterAdmin::restoreBuilders_addAddressesGatewaysAndDnsPerFamil
                           QStringLiteral("address=10.0.2.4"),
                           QStringLiteral("index=2")}));
     QVERIFY(!sak::runAdapterCommand({}, QStringLiteral("nothing")).succeeded);
+}
+
+namespace {
+
+/// Records every netsh and ipconfig call and answers each with success.
+struct RecordedCommands {
+    QList<QStringList> calls;
+    sak::ScopedProcessFaultInjector injector{
+        [this](const QString& program,
+               const QStringList& args) -> std::optional<sak::ProcessResult> {
+            calls << (QStringList{QFileInfo(program).fileName().toLower()} + args);
+            sak::ProcessResult ok;
+            ok.exit_code = 0;
+            ok.std_out = QStringLiteral("Ok.");
+            return ok;
+        }};
+};
+
+sak::NetworkAdapterInfo fakeAdapter(const QString& address, const QString& gateway) {
+    sak::NetworkAdapterInfo adapter;
+    adapter.name = QStringLiteral("Ethernet");
+    adapter.ipv4Addresses = {address};
+    adapter.ipv4Gateway = gateway;
+    adapter.ipv4DnsServers = {QStringLiteral("192.168.1.1")};
+    return adapter;
+}
+
+}  // namespace
+
+// The switch, then a renew, then the read-back waits for the gateway the lease brings.
+void TestNetworkAdapterAdmin::enableDhcp_renewsAndReadsBackTheLease() {
+    constexpr int kLeaseWaitMs = 10'000;
+    const RecordedCommands commands;
+    int reads = 0;
+    const auto outcome = sak::enableAdapterDhcp(
+        QStringLiteral("Ethernet"),
+        [&reads](const QString&) -> std::optional<sak::NetworkAdapterInfo> {
+            // Two reads before the gateway arrives, as after a renew that has just returned.
+            ++reads;
+            return reads < 3
+                       ? fakeAdapter(QStringLiteral("192.168.1.50"), QString())
+                       : fakeAdapter(QStringLiteral("192.168.1.50"), QStringLiteral("192.168.1.1"));
+        },
+        kLeaseWaitMs);
+    QVERIFY2(outcome.succeeded, qPrintable(outcome.message));
+    QVERIFY(outcome.lease_obtained);
+    QCOMPARE(outcome.ipv4_address, QStringLiteral("192.168.1.50"));
+    QCOMPARE(outcome.ipv4_gateway, QStringLiteral("192.168.1.1"));
+    QVERIFY2(outcome.message.contains(QStringLiteral("gateway 192.168.1.1")),
+             qPrintable(outcome.message));
+    QVERIFY(commands.calls.contains(QStringList{
+        QStringLiteral("ipconfig.exe"), QStringLiteral("/renew"), QStringLiteral("Ethernet")}));
+    QCOMPARE(reads, 3);
+}
+
+// No DHCP server answers: the adapter is in DHCP mode with only a self-assigned address, and the
+// outcome says it is waiting rather than claiming a working setup.
+void TestNetworkAdapterAdmin::enableDhcp_saysItIsWaitingWhenNoLeaseComes() {
+    constexpr int kShortLeaseWaitMs = 300;
+    const RecordedCommands commands;
+    const auto outcome = sak::enableAdapterDhcp(
+        QStringLiteral("Ethernet"),
+        [](const QString&) -> std::optional<sak::NetworkAdapterInfo> {
+            return fakeAdapter(QStringLiteral("169.254.10.20"), QString());
+        },
+        kShortLeaseWaitMs);
+    QVERIFY2(outcome.succeeded, qPrintable(outcome.message));
+    QVERIFY(!outcome.lease_obtained);
+    QVERIFY(outcome.ipv4_address.isEmpty());
+    QVERIFY2(outcome.message.contains(QStringLiteral("DHCP enabled, waiting for an address")),
+             qPrintable(outcome.message));
+}
+
+// Restore Settings switched a static adapter back to DHCP without a renew, so it had no gateway
+// until Windows next asked for a lease. It takes the same switch as Enable DHCP now.
+void TestNetworkAdapterAdmin::restoreFromADhcpBackupRenewsTheLease() {
+    constexpr int kLeaseWaitMs = 10'000;
+    const RecordedCommands commands;
+    sak::EthernetConfigManager manager;
+    manager.setDhcpLeaseCheck(
+        [](const QString&) -> std::optional<sak::NetworkAdapterInfo> {
+            return fakeAdapter(QStringLiteral("192.168.1.50"), QStringLiteral("192.168.1.1"));
+        },
+        kLeaseWaitMs);
+    sak::EthernetConfigSnapshot snapshot;
+    snapshot.adapterName = QStringLiteral("Ethernet");
+    snapshot.dhcpEnabled = true;
+    snapshot.backupTimestamp = QDateTime::currentDateTime().toString(Qt::ISODate);
+    QVERIFY(manager.restoreSettings(snapshot, QStringLiteral("Ethernet")));
+    QVERIFY(commands.calls.contains(QStringList{
+        QStringLiteral("ipconfig.exe"), QStringLiteral("/renew"), QStringLiteral("Ethernet")}));
+}
+
+// The servers the dialog shows (the adapter's current ones unless changed) are set as static
+// servers after the address, and the read-back is reported.
+void TestNetworkAdapterAdmin::staticSetup_keepsTheDnsServersItIsGiven() {
+    const RecordedCommands commands;
+    const sak::StaticIpv4Setup setup{.address = QStringLiteral("10.0.3.50"),
+                                     .mask = QStringLiteral("255.255.255.0"),
+                                     .gateway = QStringLiteral("10.0.3.2"),
+                                     .dns_servers = {QStringLiteral("10.0.3.3"),
+                                                     QStringLiteral("8.8.8.8")}};
+    const auto outcome = sak::setAdapterStaticIpv4Setup(
+        QStringLiteral("Ethernet"),
+        setup,
+        sak::kTechnicianIpv4Dialect,
+        [](const QString&) -> std::optional<sak::NetworkAdapterInfo> {
+            sak::NetworkAdapterInfo adapter = fakeAdapter(QStringLiteral("10.0.3.50"),
+                                                          QStringLiteral("10.0.3.2"));
+            adapter.ipv4DnsServers = {QStringLiteral("10.0.3.3"), QStringLiteral("8.8.8.8")};
+            return adapter;
+        });
+    QVERIFY2(outcome.succeeded, qPrintable(outcome.message));
+    QStringList dns_calls;
+    for (const QStringList& call : commands.calls) {
+        if (call.join(QLatin1Char(' ')).contains(QStringLiteral("dns"), Qt::CaseInsensitive)) {
+            dns_calls << call.join(QLatin1Char(' '));
+        }
+    }
+    QCOMPARE(dns_calls.size(), 2);
+    QVERIFY2(dns_calls.at(0).contains(QStringLiteral("10.0.3.3")), qPrintable(dns_calls.at(0)));
+    QVERIFY2(dns_calls.at(1).contains(QStringLiteral("8.8.8.8")), qPrintable(dns_calls.at(1)));
+    QVERIFY2(outcome.message.contains(QStringLiteral("DNS 10.0.3.3, 8.8.8.8")),
+             qPrintable(outcome.message));
+}
+
+void TestNetworkAdapterAdmin::staticSetup_withNoDnsServersLeavesDnsAlone() {
+    const RecordedCommands commands;
+    const sak::StaticIpv4Setup setup{.address = QStringLiteral("10.0.3.50"),
+                                     .mask = QStringLiteral("255.255.255.0"),
+                                     .gateway = QString(),
+                                     .dns_servers = {}};
+    const auto outcome = sak::setAdapterStaticIpv4Setup(
+        QStringLiteral("Ethernet"),
+        setup,
+        sak::kTechnicianIpv4Dialect,
+        [](const QString&) -> std::optional<sak::NetworkAdapterInfo> { return std::nullopt; });
+    QVERIFY2(outcome.succeeded, qPrintable(outcome.message));
+    QCOMPARE(commands.calls.size(), 1);
+    QVERIFY(outcome.message.contains(QStringLiteral("could not read the adapter back")));
 }
 
 QTEST_MAIN(TestNetworkAdapterAdmin)

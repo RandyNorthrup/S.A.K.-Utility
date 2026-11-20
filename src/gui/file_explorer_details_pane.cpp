@@ -64,7 +64,7 @@ FileExplorerDetailsText::FileExplorerDetailsText(QWidget* parent) : QTextEdit(pa
     QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
-    connect(document(), &QTextDocument::contentsChanged, this, [this]() { updateGeometry(); });
+    connect(document(), &QTextDocument::contentsChanged, this, [this] { updateGeometry(); });
 }
 
 void FileExplorerDetailsText::setDetailsText(const QString& text) {
@@ -107,7 +107,7 @@ QSize FileExplorerDetailsText::sizeHint() const {
 
 QSize FileExplorerDetailsText::minimumSizeHint() const {
     const QSize chrome = chromeSize();
-    return {fontMetrics().averageCharWidth() * kDetailsTextMinimumChars + chrome.width(),
+    return {(fontMetrics().averageCharWidth() * kDetailsTextMinimumChars) + chrome.width(),
             fontMetrics().height() + chrome.height()};
 }
 
@@ -162,10 +162,10 @@ QWidget* FileExplorerDetailsPane::buildTabPill() {
     }
     m_details_tab_button->setAccessibleName(tr("Show item details"));
     m_preview_tab_button->setAccessibleName(tr("Show item preview"));
-    connect(m_details_tab_button, &QPushButton::clicked, this, [this]() {
+    connect(m_details_tab_button, &QPushButton::clicked, this, [this] {
         applySelectedTab(true, true);
     });
-    connect(m_preview_tab_button, &QPushButton::clicked, this, [this]() {
+    connect(m_preview_tab_button, &QPushButton::clicked, this, [this] {
         applySelectedTab(false, true);
     });
     return pill;

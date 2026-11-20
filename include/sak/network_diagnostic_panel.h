@@ -36,6 +36,7 @@ class QGroupBox;
 class QCheckBox;
 class QMenu;
 class QTreeWidget;
+class NetworkDiagnosticPanelTests;  // unit-test friend (global namespace)
 
 namespace sak {
 
@@ -63,6 +64,7 @@ struct AdapterDiagnosePlan {
 
 class NetworkDiagnosticPanel : public QWidget {
     Q_OBJECT
+    friend class ::NetworkDiagnosticPanelTests;
 
 public:
     /// @param quick_actions Runs Reset Network; it must outlive the panel
@@ -259,6 +261,7 @@ private:
     /// Start Server's tooltip and the stopped server's status say when the chosen listen address
     /// needs Run as Admin (BandwidthTester::serverNeedsElevation).
     void updateIperfServerAdminNote();
+    void onIperfServerTestServed(const IperfServedTest& test);
     /// The address chosen in @p combo, remembered under @p settings_key for the next run. Null
     /// when nothing is chosen, which the controller refuses with a message.
     [[nodiscard]] QString takeListenAddress(QComboBox* combo, QAnyStringView settings_key);
@@ -316,19 +319,13 @@ private:
     // Runs the modal static-IP entry dialog, prefilled from the adapter's current IPv4
     // configuration. On accept, hands back the trimmed field text and returns true;
     // returns false if the user cancelled.
-    bool promptStaticIpInput(const NetworkAdapterInfo& adapter,
-                             QString& ip,
-                             QString& mask,
-                             QString& gateway);
+    bool promptStaticIpInput(const NetworkAdapterInfo& adapter, sak::StaticIpv4Setup& setup);
     // Runs the modal rename dialog and VALIDATES the typed name with the same rule the headless
     // network.rename_adapter action uses. Returns true, with @p new_name set, only for a name
     // that is safe to hand to netsh; returns false on cancel, on an unchanged/empty name, and on
     // a rejected name (having already told the user why).
     bool promptForNewAdapterName(const QString& current_name, QString& new_name);
-    void applyStaticIp(const QString& adapter_name,
-                       const QString& ip,
-                       const QString& mask,
-                       const QString& gateway);
+    void applyStaticIp(const QString& adapter_name, const sak::StaticIpv4Setup& setup);
     void applyDnsServers(const QString& adapter_name,
                          const QString& primary,
                          const QString& secondary);
@@ -349,6 +346,9 @@ private:
     void copySelectedRows(QTableWidget* table);
     void copyAllRows(QTableWidget* table);
     void exportTableToCsv(QTableWidget* table, const QString& default_name);
+    /// The write half of exportTableToCsv: @p table as CSV at @p path, staged in its held folder
+    /// and published by name (a link at the folder or the name is never written through).
+    void writeTableCsv(QTableWidget* table, const QString& path);
     void copyTableCellValue(QTableWidget* table, int column);
 
     // -- Controller --
@@ -454,6 +454,8 @@ private:
     QPushButton* m_bwServerStartBtn = nullptr;
     QPushButton* m_bwServerStopBtn = nullptr;
     QLabel* m_bwServerStatus = nullptr;
+    /// What the server measured for the last test it served; hidden until one is served.
+    QLabel* m_bw_served_result = nullptr;
     QLabel* m_httpSpeedLabel = nullptr;
     QPushButton* m_httpSpeedBtn = nullptr;      ///< Owned by layout hierarchy
     QPushButton* m_httpSpeedStopBtn = nullptr;  ///< Cancels the HTTP speed test (R5-G20-2)

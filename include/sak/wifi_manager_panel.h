@@ -20,6 +20,8 @@
 #include <QWidget>
 
 #include <atomic>
+#include <expected>
+#include <memory>
 #include <utility>
 
 class QLabel;
@@ -28,10 +30,9 @@ class QStackedWidget;
 class QVBoxLayout;
 class QTextStream;
 class QFileDevice;
+class WifiManagerPanelTests;
 
 namespace sak {
-
-class LogToggleSwitch;
 
 /**
  * @brief WiFi Manager panel  --  generates scannable WiFi QR codes and network scripts
@@ -44,6 +45,7 @@ class LogToggleSwitch;
  */
 class WifiManagerPanel : public QWidget {
     Q_OBJECT
+    friend class ::WifiManagerPanelTests;
 
 public:
     explicit WifiManagerPanel(QWidget* parent = nullptr);
@@ -187,7 +189,7 @@ private:
         QCheckBox* chkPdf{};
         QCheckBox* chkJpg{};
         QCheckBox* chkBmp{};
-        LogToggleSwitch* headerToggle{};
+        QCheckBox* header_toggle{};
         QPushButton* btnCancel0{};
         QPushButton* btnNext{};
         QLineEdit* dirEdit{};
@@ -284,7 +286,6 @@ private:
     /** Returns WifiConfig for every checked table row; empty list if none checked */
     QList<WifiConfig> checkedConfigs() const;
     /** Set the header's tri-state box from the row totals (no rows / none / some / all checked) */
-    void updateHeaderTriState(int total, int checked);
     /** Enable and label the Save and Add-to-Windows buttons from the row totals */
     void updateSaveAndInstallButtons(int total, int checked);
     /**
@@ -296,7 +297,6 @@ private:
     void updateSearchMatches(const QString& text);
     void highlightSearchMatches();
     /** Set all table row checkboxes to the given state */
-    void setAllCheckStates(bool all_checked);
     /** Returns true if any visible column in the given row matches @p text */
     bool rowMatchesSearch(int row, const QString& text) const;
     // -------------------------------------------------------------------------
@@ -316,20 +316,27 @@ private:
     static QPair<int, int> installWlanProfiles(const QList<WifiConfig>& configs,
                                                const std::atomic<bool>* cancel);
 
-    // In-flight "add to Windows profiles" install (netsh wlan add profile). Tracked so the
-    // destructor can COOPERATIVELY cancel (via m_wlanInstallCancel, checked between profiles) and
-    // then bounded-wait it, instead of letting the mutation run detached past teardown or blocking
-    // teardown for one netsh call per selected network.
+    // In-flight "add to Windows profiles" install (netsh wlan add profile). The destructor sets
+    // its cancel flag (checked between profiles) and, if a netsh call is still in flight, hands the
+    // task with its flag to sak::ThreadCustody instead of waiting on the GUI thread: each call has
+    // its own process timeout, so the task ends within one call's bound, owned, not detached.
     QFuture<QPair<int, int>> m_wlanInstallFuture;
-    std::atomic<bool> m_wlanInstallCancel{false};
+    std::shared_ptr<std::atomic<bool>> m_wlan_install_cancel =
+        std::make_shared<std::atomic<bool>>();
 
     // -------------------------------------------------------------------------
     // Persistence
     // -------------------------------------------------------------------------
     void saveTableToJson(const QString& path);
-    /// Atomically (QSaveFile) write the checked-row subset to JSON; fail closed on a short write or
-    /// failed commit so a truncated credential table is never reported as saved.
+    /// Atomically write the checked-row subset to JSON (staged in the held folder, published by
+    /// name, never through a link); fail closed on a short write or failed publish so a truncated
+    /// credential table is never reported as saved.
     void saveCheckedRowsToJson(const QString& path, const QList<int>& checked_rows);
+    /// The write half of both saves: the table rows @p rows as JSON at @p path, staged in its held
+    /// folder and published by name (a link at the folder or the name is never written through);
+    /// a short write or a failed publish leaves the old file. The error is the sentence shown.
+    [[nodiscard]] std::expected<void, QString> writeNetworksJson(const QString& path,
+                                                                 const QList<int>& rows) const;
     void loadTableFromJson(const QString& path);
     /// Fail-closed finalize for a QTextStream-backed export: flush and verify no stream/device
     /// error before any success is reported (disk-full / IO failure must fail closed).

@@ -3,7 +3,9 @@
 
 #include "sak/app_scanner.h"
 
+#include "sak/app_paths.h"
 #include "sak/bundled_tools_manager.h"
+#include "sak/chocolatey_layout.h"
 #include "sak/chocolatey_manager.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -156,18 +158,17 @@ void AppScanner::enumerateHiveApps(
     wchar_t subKeyName[kRegistrySubKeyNameChars];
 
     while (true) {
-        DWORD subKeyNameSize = kRegistrySubKeyNameChars;
-        const LONG enumResult = RegEnumKeyExW(
-            hKey, index, subKeyName, &subKeyNameSize, nullptr, nullptr, nullptr, nullptr);
-        if (enumResult == ERROR_NO_MORE_ITEMS) {
+        DWORD sub_key_name_size = kRegistrySubKeyNameChars;
+        const LONG enum_result = RegEnumKeyExW(
+            hKey, index, subKeyName, &sub_key_name_size, nullptr, nullptr, nullptr, nullptr);
+        if (enum_result == ERROR_NO_MORE_ITEMS) {
             break;  // enumeration complete
         }
         ++index;
-        if (enumResult != ERROR_SUCCESS) {
+        if (enum_result != ERROR_SUCCESS) {
             // ERROR_MORE_DATA (name > buffer) or a transient error: skip this one
             // subkey and keep going so a single bad entry never truncates the scan.
-            sak::logWarning("AppScanner: skipping registry subkey (enum status {})",
-                            static_cast<long>(enumResult));
+            sak::logWarning("AppScanner: skipping registry subkey (enum status {})", enum_result);
             markSourceIncomplete(scanOk);
             continue;
         }
@@ -201,18 +202,18 @@ void AppScanner::enumerateHiveApps(
     }
 }
 
-QString AppScanner::readRegistryValue(void* key, const QString& valueName) {
+QString AppScanner::readRegistryValue(void* key, const QString& value_name) {
     // scanRegistryHive is the only caller; it passes a key from a RegOpenKeyExW that returned
     // ERROR_SUCCESS and a literal value name.
     Q_ASSERT(key);
-    Q_ASSERT(!valueName.isEmpty());
+    Q_ASSERT(!value_name.isEmpty());
     HKEY hKey = static_cast<HKEY>(key);
     wchar_t buffer[kRegistryValueBufferChars];
     DWORD bufferSize = sizeof(buffer);
     DWORD type;
 
     LONG const result = RegQueryValueExW(hKey,
-                                         valueName.toStdWString().c_str(),
+                                         value_name.toStdWString().c_str(),
                                          nullptr,
                                          &type,
                                          reinterpret_cast<LPBYTE>(buffer),
@@ -222,22 +223,22 @@ QString AppScanner::readRegistryValue(void* key, const QString& valueName) {
         return registryStringFromBuffer(buffer, bufferSize, kRegistryValueBufferChars);
     }
 
-    return QString();
+    return {};
 }
 
 QString AppScanner::registryStringFromBuffer(const wchar_t* data,
                                              unsigned long byteLength,
-                                             int capacityChars) {
-    if (data == nullptr || byteLength == 0 || capacityChars <= 0) {
-        return QString();
+                                             int capacity_chars) {
+    if (data == nullptr || byteLength == 0 || capacity_chars <= 0) {
+        return {};
     }
-    int lengthChars = static_cast<int>(byteLength / sizeof(wchar_t));
-    lengthChars = std::min(lengthChars, capacityChars);  // never read past the caller's buffer
+    int length_chars = static_cast<int>(byteLength / sizeof(wchar_t));
+    length_chars = std::min(length_chars, capacity_chars);  // never read past the caller's buffer
 
-    while (lengthChars > 0 && data[lengthChars - 1] == L'\0') {
-        --lengthChars;  // drop terminator(s); a full buffer may carry none
+    while (length_chars > 0 && data[length_chars - 1] == L'\0') {
+        --length_chars;  // drop terminator(s); a full buffer may carry none
     }
-    return QString::fromWCharArray(data, lengthChars);
+    return QString::fromWCharArray(data, length_chars);
 }
 
 bool AppScanner::isSystemComponent(const QString& name) {
@@ -285,14 +286,14 @@ QString AppScanner::authoritativeWindowsRoot() {
     return QString::fromWCharArray(buffer, static_cast<int>(len));
 }
 
-QString AppScanner::composePowerShellPath(const QString& systemRoot) {
+QString AppScanner::composePowerShellPath(const QString& system_root) {
     // Fail closed: with no known Windows root we cannot resolve a trusted
     // PowerShell, and invoking a bare "powershell.exe" would let a PATH/CWD-planted
     // binary run in our stead. Callers treat empty as "do not run".
-    if (systemRoot.isEmpty()) {
+    if (system_root.isEmpty()) {
         return {};
     }
-    return QDir::cleanPath(systemRoot +
+    return QDir::cleanPath(system_root +
                            QStringLiteral("/System32/WindowsPowerShell/v1.0/powershell.exe"));
 }
 
@@ -324,10 +325,12 @@ std::vector<AppScanner::AppInfo> AppScanner::scanAppX(bool* scanOk) {
 
     const auto result = sak::runProcess(
         powershell,
-        {QStringLiteral("-NoProfile"),
-         QStringLiteral("-Command"),
-         QStringLiteral("Get-AppxPackage | Select-Object Name,Version,Publisher,InstallLocation "
-                        "| ConvertTo-Json")},
+        {
+            QStringLiteral("-NoProfile"),
+            QStringLiteral("-Command"),
+            QStringLiteral("Get-AppxPackage | Select-Object Name,Version,Publisher,InstallLocation "
+                           "| ConvertTo-Json"),
+        },
         sak::kTimeoutProcessLongMs);
     if (!result.succeeded()) {
         sak::logWarning("AppScanner: PowerShell failed/timed out while scanning AppX packages");
@@ -424,16 +427,26 @@ std::vector<AppScanner::AppInfo> AppScanner::scanChocolatey(bool* scanOk) {
         return apps;
     }
 
-    // Pin ChocolateyInstall to the bundled portable root so `choco list` reads OUR
-    // store, not the system one (matches OfflineDeploymentWorker/ChocolateyManager).
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("ChocolateyInstall"), QFileInfo(choco_path).absolutePath());
+    // `choco list` reads S.A.K.'s own store, data\chocolatey, where Application Management and
+    // offline deployment install (chocolatey_layout.h), not the system one.
+    const auto env =
+        sak::chocolatey_layout::chocoRunEnvironment(QFileInfo(choco_path).absolutePath(),
+                                                    sak::app_paths::dataRoot(),
+                                                    QProcessEnvironment::systemEnvironment());
+    if (!env) {
+        sak::logWarning(
+            "Chocolatey package scan skipped: its install folder could not be "
+            "prepared: {}",
+            env.error().toStdString());
+        markSourceIncomplete(scanOk);
+        return apps;
+    }
 
     const auto result = sak::runProcessWithEnvironment(
         choco_path,
         {QStringLiteral("list"), QStringLiteral("--local-only"), QStringLiteral("--limit-output")},
         sak::kTimeoutProcessMediumMs,
-        env);
+        *env);
     if (!result.succeeded()) {
         sak::logWarning(
             "Chocolatey package scan failed/timed out after 10s -- choco may not be installed "

@@ -21,8 +21,8 @@ public:
     explicit XzDecompressor(QObject* parent = nullptr);
     ~XzDecompressor() override;
 
-    qint64 uncompressedSize() const override { return -1; }
-    QString formatName() const override { return "xz"; }
+    [[nodiscard]] qint64 uncompressedSize() const override { return -1; }
+    [[nodiscard]] QString formatName() const override { return "xz"; }
 
 protected:
     bool initStream() override;
@@ -35,7 +35,7 @@ protected:
     bool resetStreamForNextMember() override;
 
 private:
-    lzma_stream m_lzmaStream{};
+    lzma_stream m_lzma_stream{};
 };
 
 }  // namespace sak

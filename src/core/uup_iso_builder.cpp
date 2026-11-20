@@ -11,16 +11,25 @@
 #include "sak/logger.h"
 #include "sak/network_constants.h"
 #include "sak/no_follow_fs.h"
+#include "sak/offline_deployment_worker.h"
+#include "sak/process_runner.h"
+#include "sak/windows_image_servicer.h"
+#include "sak/windows_process_job.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QRegularExpression>
+#include <QStorageInfo>
 #include <QTextStream>
+#include <QThreadPool>
 
 #include <algorithm>
+#include <exception>
 #include <limits>
 
 #include <windows.h>
@@ -116,7 +125,15 @@ UupIsoBuilder::UupIsoBuilder(QObject* parent) : QObject(parent) {
 }
 
 UupIsoBuilder::~UupIsoBuilder() {
-    cancel();
+    // A destructor must not throw (only an allocation can fail here). What the build started runs
+    // in its own Job, which the program's end still closes.
+    try {
+        cancel();
+    } catch (const std::exception& error) {
+        sak::logError("Windows ISO build: cancelling at teardown failed: {}", error.what());
+    } catch (...) {
+        sak::logError("Windows ISO build: cancelling at teardown failed (non-standard exception)");
+    }
 }
 
 // ============================================================================
@@ -138,37 +155,75 @@ std::optional<qint64> UupIsoBuilder::computeTotalDownloadBytes(
     return total;
 }
 
-void UupIsoBuilder::startBuild(const QList<UupDumpApi::FileInfo>& files,
-                               const QString& outputIsoPath,
-                               const QString& edition,
-                               const QString& lang,
-                               const QString& updateId) {
+QString UupIsoBuilder::refusalToStart(const BuildRequest& request) {
+    return refusalToStart(request, sak::app_paths::sessionTempDirectory());
+}
+
+QString UupIsoBuilder::refusalToStart(const BuildRequest& request, const QString& run_folder) {
+    // The ISO destination and the converter's -l argument are both required: an empty
+    // path would promote the finished image onto a meaningless location and an empty
+    // language would hand the converter a blank -l value.
+    if (request.files.isEmpty()) {
+        return "No UUP files were provided; cannot start a build";
+    }
+    if (request.output_iso_path.isEmpty()) {
+        return "No output ISO path was provided; cannot start a build";
+    }
+    if (request.lang.isEmpty()) {
+        return "No language was provided; cannot start a build";
+    }
+    // The finished ISO is checked against the build that was chosen; without it there is nothing
+    // to check against, so nothing is downloaded.
+    const auto build = sak::windows_image::parseBuild(request.expected_build);
+    if (!build) {
+        return "UUP dump did not say which build this file set is (\"" + request.expected_build +
+               "\"), so the finished ISO could not be checked against it. Nothing was downloaded.";
+    }
+    // A host DISM older than the image (a Windows 10 host and a 24H2 image) is not refused here:
+    // servicing then runs the DISM of the build itself (windows_image::serviceIso).
+    // Everything a build makes is in this run's folder in the program's data folder
+    // (data\temp\run-*), never the PC's own temporary folder: without it, nothing starts.
+    if (run_folder.isEmpty()) {
+        return "S.A.K.'s run folder in its data folder is not set up, so nothing can be "
+               "downloaded or built.";
+    }
+    // The converter's virtual disk and the mounted images need NTFS (a flash drive is often FAT32
+    // or exFAT): refused here, not an hour into the build.
+    if (const QString refusal = sak::windows_image::fileSystemRefusal(
+            QString::fromLatin1(QStorageInfo(run_folder).fileSystemType()));
+        !refusal.isEmpty()) {
+        return refusal;
+    }
+    // A set with updates is serviced in a mounted image, which needs a short enough path: refused
+    // here, before an hour of download and conversion, when the program's folder is too deep.
+    const bool updates = std::ranges::any_of(request.files, [](const auto& f) {
+        return f.fileName.endsWith(QStringLiteral(".msu"), Qt::CaseInsensitive);
+    });
+    if (updates) {
+        // The image is mounted directly in data\temp (the run folder's parent), not inside it.
+        return sak::windows_image::mountPathRefusal(QFileInfo(run_folder).absolutePath());
+    }
+    return {};
+}
+
+void UupIsoBuilder::startBuild(const BuildRequest& request) {
     if (isRunning()) {
         Q_EMIT buildError("A build is already in progress");
         return;
     }
-    if (files.isEmpty()) {
-        Q_EMIT buildError("No UUP files were provided; cannot start a build");
+    if (const QString refusal = refusalToStart(request); !refusal.isEmpty()) {
+        Q_EMIT buildError(refusal);
         return;
     }
-    // The ISO destination and the converter's -l argument are both required: an empty
-    // path would promote the finished image onto a meaningless location and an empty
-    // language would hand the converter a blank -l value. Refuse both up front.
-    if (outputIsoPath.isEmpty()) {
-        Q_EMIT buildError("No output ISO path was provided; cannot start a build");
-        return;
-    }
-    if (lang.isEmpty()) {
-        Q_EMIT buildError("No language was provided; cannot start a build");
-        return;
-    }
+    m_expected_build = request.expected_build;
+    m_servicing_cancel = std::make_shared<std::atomic<bool>>(false);
 
     m_cancelled = false;
-    m_files = files;
-    m_outputIsoPath = outputIsoPath;
-    m_edition = edition;
-    m_lang = lang;
-    m_updateId = updateId;
+    m_files = request.files;
+    m_outputIsoPath = request.output_iso_path;
+    m_edition = request.edition;
+    m_lang = request.lang;
+    m_updateId = request.update_id;
     m_downloadPercent = 0;
     m_conversionPercent = 0;
     m_currentSpeedMBps = 0.0;
@@ -199,6 +254,7 @@ void UupIsoBuilder::cancel() {
     // m_updateId is empty until startBuild(); cancel() runs from the dtor of a never-started
     // builder, so asserting it non-empty is wrong. The rest of cancel() does not use m_updateId.
     m_cancelled = true;
+    m_servicing_cancel->store(true);
     m_progressPollTimer->stop();
 
     if (m_aria2Process && m_aria2Process->state() != QProcess::NotRunning) {
@@ -218,6 +274,10 @@ void UupIsoBuilder::cancel() {
     if (m_converterProcess) {
         m_converterProcess->disconnect(this);
     }
+    releaseConversionRecord();
+    // The half-written ISO goes with the build. A killed converter can hold it for a moment; then
+    // the next build, or the run folder's own removal at exit, takes it.
+    discardIsoWorkDir();
 
     if (m_phase != Phase::Idle && m_phase != Phase::Completed) {
         m_phase = Phase::Failed;
@@ -266,7 +326,7 @@ void UupIsoBuilder::executePreparation() {
     Q_EMIT progressUpdated(0, "Validating bundled tools...");
 
     prepareWorkspace();
-    if (m_phase == Phase::Failed || m_cancelled) {
+    if (m_phase == Phase::Failed || m_cancelled || !checkRoomForBuild()) {
         return;
     }
 
@@ -562,19 +622,18 @@ void UupIsoBuilder::executeDownload() {
 
     // Hold aria2c.exe from this check until this function returns, after it has started: nobody can
     // replace or rename it, or a folder above it, and it starts from the real path the hold names.
-    auto aria2Hold = sak::no_follow::holdFileWithinRoot(
+    auto aria2_hold = sak::no_follow::holdFileWithinRoot(
         findAria2Path(), sak::BundledToolsManager::instance().toolsPath());
-    if (!aria2Hold) {
+    if (!aria2_hold) {
         m_phase = Phase::Failed;
-        Q_EMIT buildError("aria2c.exe refused: " + aria2Hold.error());
+        Q_EMIT buildError("aria2c.exe refused: " + aria2_hold.error());
         return;
     }
-    const QString aria2Path = aria2Hold->path;
+    const QString aria2_path = aria2_hold->path;
     const QString inputFile = QDir(m_workDir).filePath("aria2_script.txt");
     const QString downloadDir = QDir(m_workDir).filePath("UUPs");
 
     m_aria2Process = std::make_unique<QProcess>(this);
-    m_aria2Process->setWorkingDirectory(m_workDir);
     m_aria2Process->setProcessChannelMode(QProcess::MergedChannels);
 
     connect(m_aria2Process.get(),
@@ -600,8 +659,35 @@ void UupIsoBuilder::executeDownload() {
 
     const QStringList args = buildAria2Arguments(inputFile, downloadDir);
 
-    sak::logInfo("Starting aria2c download: " + aria2Path.toStdString());
-    m_aria2Process->start(aria2Path, args);
+    sak::logInfo("Starting aria2c download: " + aria2_path.toStdString());
+    startContained(*m_aria2Process, aria2_path, args, m_workDir);
+}
+
+void UupIsoBuilder::startContained(QProcess& process,
+                                   const QString& program,
+                                   const QStringList& args,
+                                   const QString& working_directory) {
+    auto contained = sak::ContainedProcessJob::containBeforeStart(process);
+    if (contained) {
+        // W-D9: named here, never inherited (this process's own is data\webwd at times, W-D7).
+        process.setWorkingDirectory(working_directory);
+        process.start(program, args);
+        // A FailedToStart is reported by the process's own errorOccurred handler.
+        const bool started = process.waitForStarted(sak::kTimeoutProcessStartMs);
+        contained = sak::ContainedProcessJob::completeAfterStart(process, started);
+    }
+    if (contained) {
+        return;
+    }
+    // completeAfterStart has killed a program it could not prove contained: its late finished()
+    // must not be read as this build's result.
+    process.disconnect(this);
+    m_progressPollTimer->stop();
+    m_phase = Phase::Failed;
+    const QString message = QStringLiteral("%1 was not started inside its Job: %2")
+                                .arg(QFileInfo(program).fileName(), contained.error());
+    sak::logError(message.toStdString());
+    Q_EMIT buildError(message);
 }
 
 QStringList UupIsoBuilder::buildAria2Arguments(const QString& inputFile,
@@ -649,9 +735,10 @@ void UupIsoBuilder::onAria2ReadyRead() {
         return;
     }
 
-    const QByteArray data = m_aria2Process->readAllStandardOutput();
-    const QString output = QString::fromUtf8(data);
+    readAria2Output(QString::fromUtf8(m_aria2Process->readAllStandardOutput()));
+}
 
+void UupIsoBuilder::readAria2Output(const QString& output) {
     // aria2c uses \r for in-place progress updates
     const QStringList lines = output.split(QRegularExpression("[\\r\\n]+"), Qt::SkipEmptyParts);
     for (const QString& line : lines) {
@@ -759,11 +846,11 @@ void UupIsoBuilder::pollConversionProgress() {
         return;
     }
 
-    // During conversion, report output ISO growth at the destination path
-    // (UUPMediaConverter writes directly to m_outputIsoPath).
-    const QFileInfo outputIso(m_outputIsoPath);
-    if (outputIso.exists() && outputIso.size() > 0) {
-        const qint64 isoSize = outputIso.size();
+    // During conversion, report the growth of the work file the converter is writing (in the run
+    // folder; the user's chosen path gets the ISO only once it is finished and checked).
+    const QFileInfo output_iso(m_converter_output_path);
+    if (output_iso.exists() && output_iso.size() > 0) {
+        const qint64 iso_size = output_iso.size();
         int conversionProgress = m_conversionPercent;
         if (conversionProgress >= kPercentComplete) {
             conversionProgress = kPercentAlmostComplete;
@@ -771,7 +858,7 @@ void UupIsoBuilder::pollConversionProgress() {
         Q_EMIT progressUpdated(
             PHASE_PREPARE_WEIGHT + PHASE_DOWNLOAD_WEIGHT +
                 (conversionProgress * PHASE_CONVERT_WEIGHT / kPercentComplete),
-            QString("Building bootable ISO (%1 written)...").arg(sak::formatBytes(isoSize)));
+            QString("Building bootable ISO (%1 written)...").arg(sak::formatBytes(iso_size)));
     } else if (m_converterProcess && m_converterProcess->state() == QProcess::Running) {
         int conversionProgress = m_conversionPercent;
         if (conversionProgress >= kPercentComplete) {
@@ -861,6 +948,9 @@ bool UupIsoBuilder::prepareConversionEnvironment(QString& uupsDir,
     // Native-separator path to the UUPs download folder.
     uupsDir = QDir::toNativeSeparators(QDir(m_workDir).filePath("UUPs"));
     const QString conversionTempDir = QDir(m_workDir).filePath("c");
+    // A virtual disk the converter of a killed S.A.K. left attached holds its file in that folder,
+    // so the folder could not be cleared: detached first, only if its run is gone.
+    (void)sak::app_paths::detachStaleRunVirtualDisks();
     if (!ensureCleanConversionTempDir(conversionTempDir)) {
         return false;
     }
@@ -885,17 +975,7 @@ bool UupIsoBuilder::prepareConversionEnvironment(QString& uupsDir,
         return false;
     }
 
-    // Convert into a temporary sibling file and replace the final ISO only on
-    // success (see onConverterFinished). A failed or aborted conversion must NOT
-    // destroy a pre-existing good ISO -- so the final file is left untouched here.
-    const QString partialIso = finalIso + ".partial";
-    if (!clearStalePartialIso(partialIso)) {
-        return false;
-    }
-    outputIsoPath = QDir::toNativeSeparators(partialIso);
-    m_converterOutputPath = outputIsoPath;
-
-    return true;
+    return prepareIsoWorkFile(finalIso, outputIsoPath);
 }
 
 bool UupIsoBuilder::ensureCleanConversionTempDir(const QString& conversionTempDir) {
@@ -916,20 +996,45 @@ bool UupIsoBuilder::ensureCleanConversionTempDir(const QString& conversionTempDi
     return true;
 }
 
-bool UupIsoBuilder::clearStalePartialIso(const QString& partialIso) {
-    // Discard our own stale partial from a prior run, but never through a reparse
-    // point and never silently: a failed removal must not be reused as output.
-    if (sak::no_follow::entryKind(partialIso) == sak::no_follow::EntryKind::Link) {
+QString UupIsoBuilder::conversionWorkPath(const QString& final_iso_path) {
+    // A new folder in the run folder (data\temp\run-*), named for this build only: the converter
+    // never writes beside the user's file, so a failed or aborted conversion leaves nothing there.
+    return QDir(sak::OfflineDeploymentWorker::newWorkDirPath(QStringLiteral("uup-iso")))
+        .filePath(QFileInfo(final_iso_path).fileName());
+}
+
+bool UupIsoBuilder::prepareIsoWorkFile(const QString& final_iso, QString& output_iso_path) {
+    discardIsoWorkDir();  // a previous build's, if it was cancelled before it could clean up
+    const QString work_iso = conversionWorkPath(final_iso);
+    const QString work_dir = QFileInfo(work_iso).absolutePath();
+    if (!QDir().mkdir(work_dir)) {
         m_phase = Phase::Failed;
-        Q_EMIT buildError("Stale partial ISO is a reparse point; refusing to reuse: " + partialIso);
+        Q_EMIT buildError("Failed to create the ISO work folder: " +
+                          QDir::toNativeSeparators(work_dir));
         return false;
     }
-    if (QFile::exists(partialIso) && !QFile::remove(partialIso)) {
-        m_phase = Phase::Failed;
-        Q_EMIT buildError("Failed to remove stale partial ISO: " + partialIso);
-        return false;
-    }
+    m_iso_work_dir = work_dir;
+    output_iso_path = QDir::toNativeSeparators(work_iso);
+    m_converter_output_path = output_iso_path;
     return true;
+}
+
+void UupIsoBuilder::releaseConversionRecord() {
+    if (m_conversion_record.isEmpty()) {
+        return;
+    }
+    sak::app_paths::releaseRunVirtualDiskUse(m_conversion_record);
+    m_conversion_record.clear();
+}
+
+void UupIsoBuilder::discardIsoWorkDir() {
+    if (m_iso_work_dir.isEmpty()) {
+        return;
+    }
+    if (auto removed = sak::no_follow::removeTree(m_iso_work_dir); !removed) {
+        sak::logWarning("Could not remove the ISO work folder: " + removed.error().toStdString());
+    }
+    m_iso_work_dir.clear();
 }
 
 void UupIsoBuilder::connectConverterSignals() {
@@ -983,6 +1088,7 @@ void UupIsoBuilder::connectConverterSignals() {
                 if (error == QProcess::FailedToStart) {
                     // finished() will NOT fire when the process never starts, so we
                     // must emit a terminal failure here or the build hangs forever.
+                    releaseConversionRecord();
                     m_phase = Phase::Failed;
                     Q_EMIT buildError("UUP converter failed to start: " + errorText);
                     return;
@@ -1012,17 +1118,16 @@ void UupIsoBuilder::executeConversion() {
         return;
     }
     // Held until this function returns, after the converter has started (see executeDownload).
-    auto converterHold = sak::no_follow::holdFileWithinRoot(
+    auto converter_hold = sak::no_follow::holdFileWithinRoot(
         uupMediaConverter, sak::BundledToolsManager::instance().toolsPath());
-    if (!converterHold) {
+    if (!converter_hold) {
         m_phase = Phase::Failed;
-        Q_EMIT buildError("UUPMediaConverter.exe refused: " + converterHold.error());
+        Q_EMIT buildError("UUPMediaConverter.exe refused: " + converter_hold.error());
         return;
     }
-    uupMediaConverter = converterHold->path;
+    uupMediaConverter = converter_hold->path;
 
     m_converterProcess = std::make_unique<QProcess>(this);
-    m_converterProcess->setWorkingDirectory(QFileInfo(uupMediaConverter).absolutePath());
     m_converterProcess->setProcessChannelMode(QProcess::MergedChannels);
 
     connectConverterSignals();
@@ -1037,14 +1142,26 @@ void UupIsoBuilder::executeConversion() {
     args << "desktop-convert"
          << "-u" << uupsDir << "-i" << outputIsoPath << "-l" << m_lang << "-t"
          << nativeConversionTempDir << "--no-key-prompt";
-    if (!m_edition.isEmpty()) {
+    // One edition: the converter builds only it. Several (joined with ';'): it builds every edition
+    // it can, and servicing keeps only the chosen ones (windows_image::imagesToRemove).
+    if (!m_edition.isEmpty() && !m_edition.contains(QLatin1Char(';'))) {
         args << "-e" << m_edition;
     }
+
+    // Recorded before the converter can attach its disk, so a later start knows whose it is.
+    const QString workspace_name = QFileInfo(m_workDir).fileName();
+    if (auto recorded = sak::app_paths::recordRunVirtualDiskUse(workspace_name); !recorded) {
+        m_phase = Phase::Failed;
+        Q_EMIT buildError("Could not prepare the conversion: " + recorded.error());
+        return;
+    }
+    m_conversion_record = workspace_name;
 
     sak::logInfo("Starting UUPMediaConverter: " + uupMediaConverter.toStdString() +
                  " desktop-convert -u \"" + uupsDir.toStdString() + "\" -i \"" +
                  outputIsoPath.toStdString() + "\" -l " + m_lang.toStdString());
-    m_converterProcess->start(uupMediaConverter, args);
+    startContained(
+        *m_converterProcess, uupMediaConverter, args, QFileInfo(uupMediaConverter).absolutePath());
 }
 
 void UupIsoBuilder::onConverterReadyRead() {
@@ -1052,8 +1169,10 @@ void UupIsoBuilder::onConverterReadyRead() {
         return;
     }
 
-    const QByteArray data = m_converterProcess->readAllStandardOutput();
-    const QString output = QString::fromUtf8(data);
+    readConverterOutput(QString::fromUtf8(m_converterProcess->readAllStandardOutput()));
+}
+
+void UupIsoBuilder::readConverterOutput(const QString& output) {
     if (!output.isEmpty()) {
         m_converterOutputTail += output;
         constexpr int kMaxTailChars = 16'000;
@@ -1241,26 +1360,17 @@ static bool isoPromotionEndsAreRegularFiles(const QString& tempPath, const QStri
            (finalInfo.isFile() && !finalInfo.isSymLink() && !finalInfo.isJunction());
 }
 
-bool UupIsoBuilder::replaceFinalIso(const QString& tempPath, const QString& finalPath) {
-    if (!isoPromotionEndsAreRegularFiles(tempPath, finalPath)) {
-        return false;
+std::expected<void, QString> UupIsoBuilder::replaceFinalIso(const QString& temp_path,
+                                                            const QString& final_path) {
+    if (!isoPromotionEndsAreRegularFiles(temp_path, final_path)) {
+        return std::unexpected(
+            QStringLiteral("the built ISO or the chosen path is not a regular "
+                           "file (a link or a folder)"));
     }
-    if (!QFile::exists(finalPath)) {
-        return QFile::rename(tempPath, finalPath);
-    }
-    // Move the prior good ISO ASIDE by rename (not delete) so a failed swap can
-    // roll it back; the previous image is only dropped once the new one is in place.
-    const QString backupPath = finalPath + ".prev";
-    QFile::remove(backupPath);
-    if (!QFile::rename(finalPath, backupPath)) {
-        return false;
-    }
-    if (!QFile::rename(tempPath, finalPath)) {
-        QFile::rename(backupPath, finalPath);  // Roll back: restore the prior ISO.
-        return false;
-    }
-    QFile::remove(backupPath);
-    return true;
+    // One step, never a backup beside the user's file: moved by handle on the same drive (the
+    // rename replaces the prior ISO atomically), otherwise copied, read back, and only then given
+    // the name. A prior ISO at @p finalPath stays whole until the new one has been proved.
+    return sak::no_follow::placeFile(temp_path, final_path, sak::no_follow::Publish::ReplaceName);
 }
 
 bool UupIsoBuilder::hasIso9660Signature(const QString& isoPath) {
@@ -1279,6 +1389,14 @@ bool UupIsoBuilder::hasIso9660Signature(const QString& isoPath) {
 }
 
 void UupIsoBuilder::onConverterFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    releaseConversionRecord();
+    handleConverterExit(exitCode, exitStatus);
+    if (m_phase == Phase::Failed) {
+        discardIsoWorkDir();  // a failed build's half-written ISO is not kept in the run folder
+    }
+}
+
+void UupIsoBuilder::handleConverterExit(int exit_code, QProcess::ExitStatus exit_status) {
     // The constructor creates m_progressPollTimer and nothing ever resets it.
     Q_ASSERT(m_progressPollTimer);
     m_progressPollTimer->stop();
@@ -1297,13 +1415,13 @@ void UupIsoBuilder::onConverterFinished(int exitCode, QProcess::ExitStatus exitS
         return;
     }
 
-    if (exitStatus == QProcess::CrashExit) {
+    if (exit_status == QProcess::CrashExit) {
         m_phase = Phase::Failed;
         Q_EMIT buildError("Converter process crashed unexpectedly");
         return;
     }
 
-    if (exitCode != 0) {
+    if (exit_code != 0) {
         m_phase = Phase::Failed;
         QString errorDetail = m_converterOutputTail.trimmed();
         if (errorDetail.isEmpty() && m_converterProcess) {
@@ -1313,7 +1431,7 @@ void UupIsoBuilder::onConverterFinished(int exitCode, QProcess::ExitStatus exitS
             errorDetail = errorDetail.right(kConverterErrorPreviewChars);
         }
         Q_EMIT buildError(
-            QString("Converter failed with exit code %1. %2").arg(exitCode).arg(errorDetail));
+            QString("Converter failed with exit code %1. %2").arg(exit_code).arg(errorDetail));
         return;
     }
 
@@ -1437,33 +1555,32 @@ bool hasHardConverterFailure(const QString& log) {
 }  // namespace
 
 void UupIsoBuilder::finalizeSuccessfulConversion() {
-    const QFileInfo builtInfo(m_converterOutputPath);
-    if (!builtInfo.exists() || builtInfo.size() <= 0) {
+    const QFileInfo built_info(m_converter_output_path);
+    if (!built_info.exists() || built_info.size() <= 0) {
         m_phase = Phase::Failed;
         Q_EMIT buildError(classifyConverterFailure());
         return;
     }
 
-    // clearStalePartialIso() checked this path before the converter ran; re-check the
-    // settled output, because a link planted at the predictable .partial name while the
-    // converter worked would otherwise be promoted as the finished image.
-    if (!builtInfo.isFile() || builtInfo.isSymLink() || builtInfo.isJunction()) {
+    // The work file lives in a new folder of the run folder; re-check the settled output anyway,
+    // because a link in its place would otherwise be promoted as the finished image.
+    if (!built_info.isFile() || built_info.isSymLink() || built_info.isJunction()) {
         m_phase = Phase::Failed;
         Q_EMIT buildError(
             "The converter output is not a regular file (reparse point or "
             "directory); refusing to promote it: " +
-            m_converterOutputPath);
+            m_converter_output_path);
         return;
     }
 
     // A zero exit code is not proof of a bootable image: reject any output that
     // lacks a valid ISO 9660 volume descriptor signature (fail closed).
-    if (!hasIso9660Signature(m_converterOutputPath)) {
+    if (!hasIso9660Signature(m_converter_output_path)) {
         m_phase = Phase::Failed;
         Q_EMIT buildError(
             "The converter exited successfully but produced a file with no ISO 9660 "
             "volume descriptor signature (not a valid ISO): " +
-            m_converterOutputPath);
+            m_converter_output_path);
         return;
     }
 
@@ -1478,22 +1595,26 @@ void UupIsoBuilder::finalizeSuccessfulConversion() {
 
     // The image must actually boot: require a valid, bootable El Torito boot catalog,
     // not merely a CD001 signature (install.wim/esd lives in UDF; see R5-P5-13).
-    if (!hasBootableElToritoImage(m_converterOutputPath)) {
+    if (!hasBootableElToritoImage(m_converter_output_path)) {
         m_phase = Phase::Failed;
         Q_EMIT buildError(
             "The converter exited successfully but produced an ISO with no "
             "valid El Torito boot catalog (it would not boot): " +
-            m_converterOutputPath);
+            m_converter_output_path);
         return;
     }
 
+    // The converter built the base image only: install the set's updates, and check the build.
+    startServicing();
+}
+
+void UupIsoBuilder::placeFinishedIso(const QString& iso, const QString& summary) {
+    sak::logInfo("UUP ISO checked: " + summary.toStdString());
     // Success: only now replace any prior ISO with the freshly built one.
-    if (!replaceFinalIso(m_converterOutputPath, m_outputIsoPath)) {
+    if (auto placed = replaceFinalIso(iso, m_outputIsoPath); !placed) {
         m_phase = Phase::Failed;
-        Q_EMIT buildError(
-            "ISO conversion succeeded but the finished image could not be moved "
-            "into place: " +
-            m_outputIsoPath);
+        Q_EMIT buildError("ISO conversion succeeded but the finished image could not be put at " +
+                          m_outputIsoPath + ": " + placed.error());
         return;
     }
 
@@ -1511,9 +1632,216 @@ void UupIsoBuilder::finalizeSuccessfulConversion() {
 // Admin Check & Cleanup
 // ============================================================================
 
+qint64 UupIsoBuilder::requiredFreeBytes(qint64 set_bytes, qint64 present_bytes) {
+    const qint64 to_download = std::max<qint64>(set_bytes - std::max<qint64>(present_bytes, 0), 0);
+    return to_download + sak::windows_image::servicingScratchBytes(set_bytes);
+}
+
+QString UupIsoBuilder::roomRefusal(qint64 required_bytes, qint64 free_bytes, const QString& drive) {
+    if (free_bytes >= required_bytes) {
+        return {};
+    }
+    return QString(
+               "Building this ISO needs about %1 free on %2 (the download, the conversion and "
+               "installing the build's updates all happen in the program's folder), and %3 is "
+               "free. Free some space, or move S.A.K. Utility to a larger drive. Nothing was "
+               "downloaded.")
+        .arg(sak::formatBytes(required_bytes),
+             QDir::toNativeSeparators(drive),
+             sak::formatBytes(free_bytes));
+}
+
+bool UupIsoBuilder::checkRoomForBuild() {
+    qint64 present = 0;
+    QDirIterator it(QDir(m_workDir).filePath("UUPs"), QDir::Files);
+    while (it.hasNext()) {
+        it.next();
+        present += it.fileInfo().size();
+    }
+    const QStorageInfo volume(m_workDir);
+    const QString refusal = roomRefusal(requiredFreeBytes(m_totalDownloadBytes, present),
+                                        volume.bytesAvailable(),
+                                        volume.rootPath());
+    if (refusal.isEmpty()) {
+        return true;
+    }
+    m_phase = Phase::Failed;
+    Q_EMIT buildError(refusal);
+    return false;
+}
+
+namespace {
+
+/// The tools servicing runs, by full path; empty when one is missing.
+std::optional<sak::windows_image::Tools> servicingTools() {
+    const auto& tools = sak::BundledToolsManager::instance();
+    sak::windows_image::Tools found{
+        .dism = sak::system32Path(QStringLiteral("dism.exe")),
+        .expand = sak::system32Path(QStringLiteral("expand.exe")),
+        .seven_zip = tools.toolPath("chocolatey/tools", "7z.exe"),
+        .cdimage = tools.toolPath("uup/uupmc/CDImage", "cdimage.exe"),
+    };
+    for (const QString& path : {found.dism, found.expand}) {
+        if (path.isEmpty() || !QFileInfo(path).isFile()) {
+            return std::nullopt;
+        }
+    }
+    for (const QString& path : {found.seven_zip, found.cdimage}) {
+        if (!isTrustedBundledExe(path, tools.toolsPath())) {
+            return std::nullopt;
+        }
+    }
+    found.dism_build = sak::windows_image::executableBuild(found.dism);
+    return found;
+}
+
+QString servicingSummary(const sak::windows_image::ServicingReport& report) {
+    QStringList images;
+    for (const auto& image : report.images) {
+        images.append(QString("%1 (%2) %3.%4")
+                          .arg(image.name, image.edition, image.version)
+                          .arg(image.sp_build));
+    }
+    QString summary = QString("%1; updates installed: %2")
+                          .arg(images.join("; "),
+                               report.updated ? report.packages.join(", ")
+                                              : QStringLiteral("none in the set"));
+    if (!report.recovered_mounts.isEmpty()) {
+        summary += QStringLiteral("; discarded first, a mount an earlier S.A.K. run left: %1")
+                       .arg(report.recovered_mounts.join(QStringLiteral(", ")));
+    }
+    return summary;
+}
+
+/// The servicing run's callbacks: cancel, the mount folder's hold, and progress posted to the
+/// builder's own thread through @p reporter.
+sak::windows_image::ServicingCallbacks servicingCallbacks(
+    const QPointer<UupIsoBuilder>& guard,
+    QObject* reporter,
+    const std::shared_ptr<std::atomic<bool>>& cancel,
+    const std::shared_ptr<QString>& mount) {
+    sak::windows_image::ServicingCallbacks callbacks;
+    callbacks.cancelled = [cancel] {
+        return cancel->load();
+    };
+    // Held while empty, let go of while an image is mounted there (DISM cannot unmount from a
+    // folder S.A.K. holds open).
+    callbacks.before_mount = [](const QString& folder) {
+        return sak::app_paths::releaseRunMountFolder(folder);
+    };
+    callbacks.after_mount = [](const QString& folder) {
+        return sak::app_paths::checkRunMountFolder(folder);
+    };
+    // A new folder for every mount; @p mount follows it, so the last one is removed at the end.
+    callbacks.next_mount_folder = [mount](const QString& folder) {
+        auto next = sak::app_paths::replaceRunMountFolder(folder);
+        if (next) {
+            *mount = *next;
+        }
+        return next;
+    };
+    callbacks.progress = [guard, reporter](const QString& status, int /*percent*/) {
+        QMetaObject::invokeMethod(
+            reporter,
+            [guard, status] {
+                if (guard) {
+                    Q_EMIT guard->progressUpdated(kPercentAlmostComplete, status);
+                }
+            },
+            Qt::QueuedConnection);
+    };
+    return callbacks;
+}
+
+}  // namespace
+
+void UupIsoBuilder::startServicing() {
+    const auto tools = servicingTools();
+    if (!tools) {
+        m_phase = Phase::Failed;
+        Q_EMIT buildError(
+            "DISM, expand, or the bundled 7-Zip or cdimage was not found, so the "
+            "build's updates could not be installed.");
+        return;
+    }
+    // refusalToStart checked the build before the build started; refused again, not assumed.
+    const auto expected = sak::windows_image::parseBuild(m_expected_build);
+    if (!expected) {
+        m_phase = Phase::Failed;
+        Q_EMIT buildError(QStringLiteral("The build number \"%1\" could not be read again, so the "
+                                         "build's updates could not be installed.")
+                              .arg(m_expected_build));
+        return;
+    }
+    Q_EMIT phaseChanged(Phase::ConvertingToISO, "Installing the build's updates...");
+    sak::windows_image::ServicingJob job;
+    job.base_iso = m_converter_output_path;
+    job.uup_folder = QDir(m_workDir).filePath("UUPs");
+    // This run's folder in data\temp (startBuild refused to start without one).
+    job.work_folder =
+        sak::windows_image::newServicingFolder(sak::app_paths::sessionTempDirectory());
+    // data\temp\m<4 hex>, held and recorded by this run, removed when servicing ends.
+    const auto mount = sak::app_paths::createRunMountFolder();
+    if (!mount) {
+        m_phase = Phase::Failed;
+        Q_EMIT buildError(QStringLiteral("Could not make the folder the image is mounted at: %1")
+                              .arg(mount.error()));
+        return;
+    }
+    job.mount_folder = *mount;
+    job.serviced_iso =
+        QDir(m_iso_work_dir).filePath("serviced-" + QFileInfo(m_outputIsoPath).fileName());
+    job.expected = *expected;
+    job.editions = m_edition.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    job.temp_root = sak::app_paths::tempDirectory();
+    job.tools = *tools;
+    const QPointer<UupIsoBuilder> guard(this);
+    auto* reporter = new QObject();  // lives on this thread; outlives the task, deleted last
+    const auto cancel = m_servicing_cancel;
+    const auto current_mount = std::make_shared<QString>(job.mount_folder);
+    QThreadPool::globalInstance()->start([job, guard, reporter, cancel, current_mount] {
+        const auto report = sak::windows_image::serviceIso(
+            job, servicingCallbacks(guard, reporter, cancel, current_mount));
+        if (auto removed = sak::no_follow::removeTree(job.work_folder); !removed) {
+            sak::logWarning("Windows ISO servicing: could not remove the work folder {}: {}",
+                            job.work_folder.toStdString(),
+                            removed.error().toStdString());
+        }
+        sak::app_paths::removeRunMountFolder(*current_mount);
+        const QString error = report ? QString() : report.error();
+        const QString iso = report && report->remastered ? job.serviced_iso : job.base_iso;
+        const QString summary = report ? servicingSummary(*report) : QString();
+        QMetaObject::invokeMethod(
+            reporter,
+            [guard, reporter, error, iso, summary] {
+                if (guard) {
+                    guard->onServicingFinished(error, iso, summary);
+                }
+                reporter->deleteLater();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void UupIsoBuilder::onServicingFinished(const QString& error,
+                                        const QString& iso,
+                                        const QString& summary) {
+    if (m_cancelled || m_phase != Phase::ConvertingToISO) {
+        return;  // cancelled meanwhile: cancel() already failed the build
+    }
+    if (!error.isEmpty()) {
+        m_phase = Phase::Failed;
+        discardIsoWorkDir();
+        Q_EMIT buildError(error);
+        return;
+    }
+    placeFinishedIso(iso, summary);
+}
+
 void UupIsoBuilder::cleanupWorkDir() {
     // finalizeSuccessfulConversion, the only caller, runs while m_phase is ConvertingToISO.
     Q_ASSERT(m_phase != Phase::Idle);
+    discardIsoWorkDir();
     if (m_workDir.isEmpty()) {
         return;
     }

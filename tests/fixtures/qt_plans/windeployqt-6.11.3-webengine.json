@@ -1,0 +1,268 @@
+{
+    "files": [
+        {
+            "source": "<QT>\\bin\\Qt6Concurrent.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Core.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Gui.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Network.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6OpenGL.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Positioning.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6PrintSupport.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Qml.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6QmlMeta.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6QmlModels.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6QmlWorkerScript.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Quick.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6QuickWidgets.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Svg.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6WebChannel.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6WebEngineCore.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6WebEngineWidgets.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Widgets.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Xml.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\plugins\\iconengines\\qsvgicon.dll",
+            "target": "<APP>\\iconengines"
+        },
+        {
+            "source": "<QT>\\plugins\\imageformats\\qgif.dll",
+            "target": "<APP>\\imageformats"
+        },
+        {
+            "source": "<QT>\\plugins\\imageformats\\qico.dll",
+            "target": "<APP>\\imageformats"
+        },
+        {
+            "source": "<QT>\\plugins\\imageformats\\qjpeg.dll",
+            "target": "<APP>\\imageformats"
+        },
+        {
+            "source": "<QT>\\plugins\\imageformats\\qsvg.dll",
+            "target": "<APP>\\imageformats"
+        },
+        {
+            "source": "<QT>\\plugins\\platforms\\qwindows.dll",
+            "target": "<APP>\\platforms"
+        },
+        {
+            "source": "<QT>\\plugins\\position\\qtposition_positionpoll.dll",
+            "target": "<APP>\\position"
+        },
+        {
+            "source": "<QT>\\plugins\\position\\qtposition_winrt.dll",
+            "target": "<APP>\\position"
+        },
+        {
+            "source": "<QT>\\plugins\\styles\\qmodernwindowsstyle.dll",
+            "target": "<APP>\\styles"
+        },
+        {
+            "source": "<QT>\\plugins\\tls\\qschannelbackend.dll",
+            "target": "<APP>\\tls"
+        },
+        {
+            "source": "<QT>\\bin\\QtWebEngineProcess.exe",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Concurrent.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Core.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Gui.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Network.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6OpenGL.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Positioning.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6PrintSupport.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Qml.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6QmlMeta.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6QmlModels.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6QmlWorkerScript.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Quick.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6QuickWidgets.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Svg.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6WebChannel.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6WebEngineCore.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6WebEngineWidgets.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Widgets.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\bin\\Qt6Xml.dll",
+            "target": "<APP>"
+        },
+        {
+            "source": "<QT>\\plugins\\iconengines\\qsvgicon.dll",
+            "target": "<APP>\\iconengines"
+        },
+        {
+            "source": "<QT>\\plugins\\imageformats\\qgif.dll",
+            "target": "<APP>\\imageformats"
+        },
+        {
+            "source": "<QT>\\plugins\\imageformats\\qico.dll",
+            "target": "<APP>\\imageformats"
+        },
+        {
+            "source": "<QT>\\plugins\\imageformats\\qjpeg.dll",
+            "target": "<APP>\\imageformats"
+        },
+        {
+            "source": "<QT>\\plugins\\imageformats\\qsvg.dll",
+            "target": "<APP>\\imageformats"
+        },
+        {
+            "source": "<QT>\\plugins\\platforms\\qwindows.dll",
+            "target": "<APP>\\platforms"
+        },
+        {
+            "source": "<QT>\\plugins\\position\\qtposition_positionpoll.dll",
+            "target": "<APP>\\position"
+        },
+        {
+            "source": "<QT>\\plugins\\position\\qtposition_winrt.dll",
+            "target": "<APP>\\position"
+        },
+        {
+            "source": "<QT>\\plugins\\styles\\qmodernwindowsstyle.dll",
+            "target": "<APP>\\styles"
+        },
+        {
+            "source": "<QT>\\plugins\\tls\\qschannelbackend.dll",
+            "target": "<APP>\\tls"
+        },
+        {
+            "source": "<QT>\\resources\\icudtl.dat",
+            "target": "<APP>\\resources"
+        },
+        {
+            "source": "<QT>\\resources\\qtwebengine_devtools_resources.pak",
+            "target": "<APP>\\resources"
+        },
+        {
+            "source": "<QT>\\resources\\qtwebengine_resources.pak",
+            "target": "<APP>\\resources"
+        },
+        {
+            "source": "<QT>\\resources\\qtwebengine_resources_100p.pak",
+            "target": "<APP>\\resources"
+        },
+        {
+            "source": "<QT>\\resources\\qtwebengine_resources_200p.pak",
+            "target": "<APP>\\resources"
+        },
+        {
+            "source": "<QT>\\resources\\v8_context_snapshot.bin",
+            "target": "<APP>\\resources"
+        },
+        {
+            "source": "<QT>\\translations\\qtwebengine_locales\\en-US.pak",
+            "target": "<APP>\\translations\\qtwebengine_locales"
+        }
+    ]
+}

@@ -33,9 +33,9 @@ function Assert-That {
 function Write-StandIn {
     $path = Join-Path $Script:Root 'groups-standin.ps1'
     [IO.File]::WriteAllText($path, @'
-param([string]$Group, [string]$EvidenceDir, [string]$Rows = '', [string]$CredFile = '', [string]$StageDir = '', [string]$PinFile = '', [string]$PcFile = '')
-$mark = Join-Path $EvidenceDir "ran-$Group.txt"
-Set-Content -LiteralPath $mark -Value "start $([DateTime]::UtcNow.Ticks)", "pid $PID", "pin '$PinFile'", "pc '$PcFile'", "rows '$Rows'"
+param([string]$Group, [string]$EvidenceDir, [string]$Rows = '', [string]$CredFile = '', [string]$StageDir = '', [string]$PinFile = '', [string]$PcFile = '', [string]$RigFile = '', [string]$RowPrefix = '')
+$mark = Join-Path $EvidenceDir "ran-$RowPrefix$Group.txt"
+Set-Content -LiteralPath $mark -Value "start $([DateTime]::UtcNow.Ticks)", "pid $PID", "pin '$PinFile'", "pc '$PcFile'", "rows '$Rows'", "rig '$RigFile'", "prefix '$RowPrefix'"
 if ($env:SAK_TEST_SLOW -and (($env:SAK_TEST_SLOW -split ',') -contains $Group)) { Start-Sleep -Milliseconds 2500 }
 "group $Group says hello"
 Add-Content -LiteralPath $mark -Value "end $([DateTime]::UtcNow.Ticks)"
@@ -46,13 +46,16 @@ exit 0
 }
 
 function Invoke-Chains {
-    param([string]$Name, [hashtable]$Environment = @{})
+    param([string]$Name, [hashtable]$Environment = @{}, [switch]$Win10)
     $evidence = Join-Path $Script:Root $Name
     New-Item -ItemType Directory -Force -Path $evidence | Out-Null
     $plan = @(
         [ordered]@{ name = 'vm-rig'; steps = @($Script:VmGroups | ForEach-Object { [ordered]@{ group = $_ } }) },
         [ordered]@{ name = 'physical-pc'; steps = @($Script:PcGroups | ForEach-Object { [ordered]@{ group = $_; device = $true; rows = @('external.one', 'external.two') } }) }
     )
+    if ($Win10) {
+        $plan += [ordered]@{ name = 'win10-rig'; steps = @(@('vhd', 'data') | ForEach-Object { [ordered]@{ group = $_; rig_file = 'C:\rig-win10.json'; row_prefix = 'win10' } }) }
+    }
     $planFile = Join-Path $Script:Root "$Name.json"
     ConvertTo-Json -Depth 6 -InputObject $plan | Set-Content -LiteralPath $planFile
     foreach ($key in $Environment.Keys) { Set-Item -Path "env:$key" -Value $Environment[$key] }
@@ -72,7 +75,7 @@ function Get-Ran {
     if (-not (Test-Path -LiteralPath $mark)) { return $null }
     $lines = Get-Content -LiteralPath $mark
     $value = { param($key) (@($lines | Where-Object { $_ -like "$key *" })[0] -split ' ', 2)[1] }
-    return [pscustomobject]@{ start = [long](& $value 'start'); end = [long](& $value 'end'); pid = (& $value 'pid'); pin = (& $value 'pin'); pc = (& $value 'pc'); rows = (& $value 'rows') }
+    return [pscustomobject]@{ start = [long](& $value 'start'); end = [long](& $value 'end'); pid = (& $value 'pid'); pin = (& $value 'pin'); pc = (& $value 'pc'); rows = (& $value 'rows'); rig = (& $value 'rig'); prefix = (& $value 'prefix') }
 }
 
 # The final run's own launch. On 2026-11-09 it wrote its plan over the chains script's path ($chains is
@@ -85,9 +88,13 @@ $Script:LaunchCommit = '0123456789abcdef0123456789abcdef01234567'
 
 $Script:LaunchStandIns = @{
     'run_partition_manager_certification_rig.ps1'    = @'
-param([string]$Action, [string]$CredFile = '', [string]$ReleaseDir = '', [string]$StageDir = '', [string]$PcFile = '')
+param([string]$Action, [string]$CredFile = '', [string]$ReleaseDir = '', [string]$StageDir = '', [string]$PcFile = '', [string]$PinFile = '')
 $ErrorActionPreference = 'Stop'
 Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls.log') -Value "rig $Action pc='$PcFile'"
+if ($Action -eq 'PinIdentities') {
+    'reading the pinned drives'
+    'PIN-IDENTITIES ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('["LIVE-UID-123456","PIN-SERIAL-9999"]'))
+}
 if ($Action -eq 'Stage') {
     New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
     [IO.File]::WriteAllText((Join-Path $StageDir 'sak_utility.exe'), 'MZ step client built from DIGEST')
@@ -108,8 +115,8 @@ Add-Content -LiteralPath $log -Value "chains end $exitCode"
 exit $exitCode
 '@
     'select_partition_manager_evidence.ps1'          = @'
-param([string]$RunDir, [string[]]$DenyNames, [string]$CodeDigest)
-Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls.log') -Value "select run=$RunDir digest=$CodeDigest deny=$($DenyNames -join ',')"
+param([string]$RunDir, [string[]]$DenyNames, [string[]]$DenyIdentifiers, [string]$CodeDigest)
+Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls.log') -Value "select run=$RunDir digest=$CodeDigest deny=$($DenyNames -join ',') ids=$($DenyIdentifiers -join ',')"
 '@
     'check_partition_manager_release_claims.ps1'     = @'
 param([switch]$Update)
@@ -223,6 +230,14 @@ try {
     }
     Assert-That ($pcFails.text -match 'Chain physical-pc: FAILED, CHAIN FAILED AT ssd-device' -and $pcFails.text -match 'Chain vm-rig: passed') 'Both results are reported' $pcFails.text
 
+    # The Windows 10 rig's chain (v0.9.4): its steps name the Hyper-V rig file and the win10 prefix; the others name neither.
+    $three = Invoke-Chains -Name 'three' -Win10
+    Assert-That ($three.code -eq 0 -and $three.text -match 'Chain win10-rig: passed') 'A third chain, on the Windows 10 rig, runs and is reported' $three.text
+    $w = Get-Ran -Evidence $three.evidence -Group 'win10vhd'
+    Assert-That ($null -ne $w -and $w.rig -ceq "'C:\rig-win10.json'" -and $w.prefix -ceq "'win10'" -and $w.pin -ceq "''") 'Its groups get the rig file and the win10 prefix, and no pins' "$($w | ConvertTo-Json -Compress)"
+    $v = Get-Ran -Evidence $three.evidence -Group 'vhd'
+    Assert-That ($null -ne $v -and $v.rig -ceq "''" -and $v.prefix -ceq "''") "The VirtualBox chain's groups get neither" "$($v | ConvertTo-Json -Compress)"
+
     # The final run, launched for real: it starts the chains script through -File, with both chains.
     $launch = Invoke-FinalLaunch -Name 'launch-passes' -ChainsExit 0
     $calls = $launch.calls -join "`n"
@@ -234,7 +249,7 @@ try {
     $stage = Join-Path $launch.root 'temp\partition-manager-final\stage'
     $expected = "chains plan=$(Join-Path $launch.evidence 'chains.json') evidence=$($launch.evidence) cred=$($launch.cred) stage=$stage pin=$($launch.pins) pc=$($launch.pc)"
     Assert-That ((Get-CallLine -Launch $launch -Prefix 'chains plan=') -ieq $expected) 'It gives it the plan, the evidence, the credentials, the stage, the pins and the PC' "$expected`n$calls"
-    Assert-That ((Get-CallLine -Launch $launch -Prefix 'chains groups ') -ceq 'chains groups vm-rig=vhd,data,boot-uefi,boot-bios;physical-pc=ssd-device,hdd-device,data-device') 'The plan holds both chains, each with its groups in order' $calls
+    Assert-That ((Get-CallLine -Launch $launch -Prefix 'chains groups ') -ceq 'chains groups vm-rig=vhd,data,boot-uefi,boot-bios,sata-virtual;physical-pc=ssd-device,sanitize-device,hdd-device,data-device') 'The plan holds both chains, each with its groups in order' $calls
     foreach ($step in @("rig Stage pc=''", "rig Deploy pc=''", "rig Deploy pc='$($launch.pc)'", "rig On pc='$($launch.pc)'")) {
         $at = Get-CallIndex -Launch $launch -Prefix $step
         Assert-That ($at -ge 0 -and $at -lt (Get-CallIndex -Launch $launch -Prefix 'chains start')) "It runs $step before the chains" $calls
@@ -245,7 +260,10 @@ try {
     $claimsAt = Get-CallIndex -Launch $launch -Prefix 'claims update=True'
     Assert-That ($endAt -ge 0 -and $selectAt -gt $endAt -and $claimsAt -gt $selectAt) 'Selection follows the chains, and the claim update follows selection' $calls
     $select = Get-CallLine -Launch $launch -Prefix 'select '
-    Assert-That ($select -ieq "select run=$($launch.evidence) digest=$($Script:LaunchDigest) deny=HOST-OF-RIG,PC-ITSELF") 'Selection reads this run, at this digest, with every name to deny' $select
+    Assert-That ($select -ieq "select run=$($launch.evidence) digest=$($Script:LaunchDigest) deny=HOST-OF-RIG,PC-ITSELF ids=LIVE-UID-123456,PIN-SERIAL-9999") 'Selection reads this run, at this digest, with every name and pinned identifier to deny' $select
+    Assert-That ($launch.text -notmatch 'LIVE-UID-123456|PIN-SERIAL-9999|PIN-IDENTITIES') 'The pinned identifiers are held in memory, never printed' $launch.text
+    $readAt = Get-CallIndex -Launch $launch -Prefix 'rig PinIdentities'
+    Assert-That ($readAt -ge 0 -and $readAt -lt (Get-CallIndex -Launch $launch -Prefix 'select ')) 'They are read live, before selection' $calls
 
     # A chain fails: nothing is selected and the claim is not touched.
     $failed = Invoke-FinalLaunch -Name 'launch-fails' -ChainsExit 1

@@ -1,0 +1,125 @@
+{
+ "schema": 1,
+ "name": "Security Advisory Check",
+ "group": "Security",
+ "icon": "alert",
+ "summary": "Research whether a product, driver, error, or version is tied to a security advisory, then summarize impact and remediation evidence.",
+ "order": 0,
+ "inputs": [
+  {
+   "id": "target",
+   "label": "Product, driver, error, or version",
+   "type": "text",
+   "required": true
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:reporting_standard",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"security_advisory_check\". Changes: category Research became group Security; requirement web_search (openai_tool) dropped; role and agents dropped; primary_sources: the web_read_only risk of a step that runs nothing was dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Check whether this product, driver, error, or version has a relevant security advisory.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "scope",
+   "kind": "check",
+   "title": "Scope",
+   "body": "Clarify product name, version, platform, and advisory scope.",
+   "evidence": "Search target is precise.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "primary-sources",
+   "kind": "step",
+   "title": "Primary sources",
+   "body": "Find official vendor, Microsoft, NVD/CVE, CISA, release note, or security bulletin sources. Report only what a retrieved source states.",
+   "evidence": "Primary sources are found, or the run states that no primary source was found and the outcome is unverified. Output: security_sources.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "assess",
+   "kind": "step",
+   "title": "Assess",
+   "body": "Check citation quality, affected version match, severity, mitigation, and whether claims exceed source evidence.",
+   "evidence": "Every claim is backed by a cited primary source, or it is labelled unverified. Output: citation_review.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "report",
+   "kind": "check",
+   "title": "Report",
+   "body": "Write a technician-readable advisory brief with target scope, evidence, actions/tools used, citations/artifacts, affected versions, severity, mitigation, verification status, cleanup status, confidence, residual risk, and follow-up.",
+   "evidence": "User can decide mitigation.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve citations, report, and research notes; remove only temporary scratch files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Every advisory claim cites a primary source (vendor, Microsoft, NVD/CVE, CISA); a claim without one is reported as unverified, never as confirmed.",
+    "Affected versions are explicit and matched against the target version; an unproven match is reported as unverified.",
+    "Mitigation and urgency are clear.",
+    "Unconfirmed forum claims are separated from official guidance."
+   ],
+   "x": 0,
+   "y": 600
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "scope",
+   "type": "flow"
+  },
+  {
+   "from": "scope",
+   "to": "primary-sources",
+   "type": "flow"
+  },
+  {
+   "from": "primary-sources",
+   "to": "assess",
+   "type": "flow"
+  },
+  {
+   "from": "assess",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

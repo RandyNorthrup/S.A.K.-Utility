@@ -4,19 +4,27 @@
 /// @file test_bandwidth_tester.cpp
 /// @brief Unit tests for BandwidthTester
 
+#include "sak/app_paths.h"
 #include "sak/bandwidth_tester.h"
 #include "sak/network_diagnostic_types.h"
 #include "sak/network_transfer_runner.h"
+#include "sak/windows_process_job.h"
 
 #include "../support/tcp_listeners.h"
 #include "../support/test_hardware_guard.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QNetworkInterface>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <thread>
 
 #include <windows.h>
 
@@ -37,6 +45,7 @@ private Q_SLOTS:
     void bandwidthTestResult_defaults();
     void staleFirewallRules_onlyThoseNoLiveSakOwns();
     void iperfServer_runsInsideAKillOnCloseJob();
+    void childProcesses_startInTheChildWorkingDirectoryNotOurs();
     void iperfServerArguments_bindOneAddressAndDropIdlePeers();
     void iperfServer_listensOnlyOnTheChosenAddress();
     void iperfServer_startsOnlyWithItsFirewallRule();
@@ -55,6 +64,9 @@ private Q_SLOTS:
     void parseIperf_rejectsJsonWithoutEndSummary();
     void parseIperf_acceptsValidTcpResult();
     void parseIperf_acceptsUdpResultFromEndSum();
+    void parseIperfServer_readsWhatTheServerMeasured();
+    void parseIperfServer_refusesAReportOfNoTest();
+    void iperfServer_reportsTheTestItServed();
 
     // -- composeNetshPath (absolute netsh, fail closed on empty root) --
     void netshPath_absoluteUnderSystemRoot();
@@ -393,8 +405,14 @@ QHostAddress nonLoopbackAddress() {
     return QHostAddress(QStringLiteral("192.0.2.1"));
 }
 
-constexpr quint16 kBoundServerPort = 52'918;
-constexpr quint16 kRuleServerPort = 52'919;
+// A port the system hands out now, free when asked. A fixed port can sit in a range Windows
+// reserves (Hyper-V reserves 52851-52950 on testpc2), where iperf3 is refused its listener.
+quint16 freeLoopbackPort() {
+    QTcpServer probe;
+    return probe.listen(QHostAddress::LocalHost, 0) ? probe.serverPort() : quint16{0};
+}
+
+constexpr quint16 kRefusedServerPort = 52'918;  // never listened on: the start is refused first
 constexpr int kServerWaitMs = 10'000;
 
 }  // namespace
@@ -422,7 +440,7 @@ void TestBandwidthTester::iperfServerArguments_bindOneAddressAndDropIdlePeers() 
 
     BandwidthTester tester;
     QSignalSpy errors(&tester, &BandwidthTester::errorOccurred);
-    tester.startIperfServer(kBoundServerPort, QHostAddress(QHostAddress::Any));
+    tester.startIperfServer(kRefusedServerPort, QHostAddress(QHostAddress::Any));
     QCOMPARE(errors.count(), 1);
     QVERIFY(iperfServerProcessOf(tester) == nullptr);
 }
@@ -431,22 +449,23 @@ void TestBandwidthTester::iperfServerArguments_bindOneAddressAndDropIdlePeers() 
 // so the test hardware guard's refusal of firewall changes does not stop it), Windows must show
 // the server listening on 127.0.0.1 alone.
 void TestBandwidthTester::iperfServer_listensOnlyOnTheChosenAddress() {
+    const quint16 port = freeLoopbackPort();
+    QVERIFY(port != 0);
     BandwidthTester tester;
     // A server only this PC can reach needs no rule, so no administrator either.
     tester.setElevatedForTesting(false);
     QVERIFY(tester.isIperf3Available());
     QSignalSpy started(&tester, &BandwidthTester::serverStarted);
-    tester.startIperfServer(kBoundServerPort, QHostAddress(QHostAddress::LocalHost));
+    tester.startIperfServer(port, QHostAddress(QHostAddress::LocalHost));
     QTRY_COMPARE_WITH_TIMEOUT(started.count(), 1, kServerWaitMs);
     QProcess* server = iperfServerProcessOf(tester);
     QVERIFY(server != nullptr);
     const auto pid = static_cast<DWORD>(server->processId());
-    QTRY_VERIFY_WITH_TIMEOUT(!sak::test::tcpListenersOf(pid, kBoundServerPort).isEmpty(),
-                             kServerWaitMs);
+    QTRY_VERIFY_WITH_TIMEOUT(!sak::test::tcpListenersOf(pid, port).isEmpty(), kServerWaitMs);
     const QStringList listeners = sak::test::tcpListenersOf(pid);
     tester.stopIperfServer();
     QTRY_VERIFY_WITH_TIMEOUT(!tester.isServerRunning(), kServerWaitMs);
-    QCOMPARE(listeners, QStringList{QStringLiteral("127.0.0.1:%1").arg(kBoundServerPort)});
+    QCOMPARE(listeners, QStringList{QStringLiteral("127.0.0.1:%1").arg(port)});
 }
 
 // A server other PCs can reach starts only once its inbound firewall rule is in place. Without
@@ -457,13 +476,15 @@ void TestBandwidthTester::iperfServer_listensOnlyOnTheChosenAddress() {
 // its own: S.A.K. was elevated, so "needs administrator" would be a guess. Where a test may
 // change the firewall and the rule is added, the server starts bound to that address alone.
 void TestBandwidthTester::iperfServer_startsOnlyWithItsFirewallRule() {
+    const quint16 port = freeLoopbackPort();
+    QVERIFY(port != 0);
     BandwidthTester tester;
     tester.setElevatedForTesting(true);
     QVERIFY(tester.isIperf3Available());
     QSignalSpy started(&tester, &BandwidthTester::serverStarted);
     QSignalSpy errors(&tester, &BandwidthTester::errorOccurred);
     const QHostAddress address = nonLoopbackAddress();
-    tester.startIperfServer(kRuleServerPort, address);
+    tester.startIperfServer(port, address);
     QTRY_VERIFY_WITH_TIMEOUT(started.count() > 0 || errors.count() > 0, kServerWaitMs);
     const QString said = errors.isEmpty() ? QString() : errors.first().at(0).toString();
     const QString lead = QStringLiteral(
@@ -487,13 +508,11 @@ void TestBandwidthTester::iperfServer_startsOnlyWithItsFirewallRule() {
     QProcess* server = iperfServerProcessOf(tester);
     QVERIFY(server != nullptr);
     const auto pid = static_cast<DWORD>(server->processId());
-    QTRY_VERIFY_WITH_TIMEOUT(!sak::test::tcpListenersOf(pid, kRuleServerPort).isEmpty(),
-                             kServerWaitMs);
+    QTRY_VERIFY_WITH_TIMEOUT(!sak::test::tcpListenersOf(pid, port).isEmpty(), kServerWaitMs);
     const QStringList listeners = sak::test::tcpListenersOf(pid);
     tester.stopIperfServer();
     QTRY_VERIFY_WITH_TIMEOUT(!tester.isServerRunning(), kServerWaitMs);
-    QCOMPARE(listeners,
-             QStringList{QStringLiteral("%1:%2").arg(address.toString()).arg(kRuleServerPort)});
+    QCOMPARE(listeners, QStringList{QStringLiteral("%1:%2").arg(address.toString()).arg(port)});
 }
 
 // Not elevated, a server other PCs can reach is refused before anything runs: no stale-rule
@@ -505,7 +524,7 @@ void TestBandwidthTester::iperfServer_withoutAdministratorRefusesBeforeAnythingR
     QVERIFY(tester.isIperf3Available());
     QSignalSpy started(&tester, &BandwidthTester::serverStarted);
     QSignalSpy errors(&tester, &BandwidthTester::errorOccurred);
-    tester.startIperfServer(kRuleServerPort, nonLoopbackAddress());
+    tester.startIperfServer(kRefusedServerPort, nonLoopbackAddress());
     QCOMPARE(errors.count(), 1);  // at once, not after a netsh run
     const QString said = errors.first().at(0).toString();
     QCOMPARE(said, BandwidthTester::needsElevationMessage());
@@ -597,7 +616,8 @@ void TestBandwidthTester::iperfServer_runsInsideAKillOnCloseJob() {
     }
     QVERIFY(server != nullptr);
     // The server's QProcess owns the Job that contains it (and so outlives it by nothing).
-    QVERIFY2(server->findChild<QObject*>(QStringLiteral("iperf3ServerJob")) != nullptr,
+    QVERIFY2(server->findChild<QObject*>(QString::fromLatin1(sak::kContainedProcessJobName)) !=
+                 nullptr,
              "the iPerf3 server must be launched inside its own Job");
     BOOL self_in_job = FALSE;
     QVERIFY(IsProcessInJob(GetCurrentProcess(), nullptr, &self_in_job));
@@ -619,6 +639,113 @@ void TestBandwidthTester::iperfServer_runsInsideAKillOnCloseJob() {
     QVERIFY2(in_job, "the iPerf3 server must run inside a Job");
     tester.stopIperfServer();
     QTRY_VERIFY_WITH_TIMEOUT(!tester.isServerRunning(), 10'000);
+}
+
+// W-D9: the stale-rule sweep (powershell), the rule add (netsh) and the server (iperf3) are each
+// given app_paths::childWorkingDirectory(), never this process's own of the moment (data\webwd
+// while the web host makes a page's QtWebEngine objects, W-D7).
+void TestBandwidthTester::childProcesses_startInTheChildWorkingDirectoryNotOurs() {
+    QTemporaryDir foreign;
+    QVERIFY(foreign.isValid());
+    const QString previous = QDir::currentPath();
+    const auto restore = qScopeGuard([&previous] { QDir::setCurrent(previous); });
+    QVERIFY(QDir::setCurrent(foreign.path()));
+    const auto comparable = [](const QString& path) {
+        return QDir::cleanPath(QDir::fromNativeSeparators(path.trimmed())).toLower();
+    };
+    const QString expected = comparable(sak::app_paths::childWorkingDirectory());
+    QVERIFY2(expected != comparable(foreign.path()), qPrintable(expected));
+    const quint16 port = freeLoopbackPort();
+    QVERIFY(port != 0);
+    BandwidthTester tester;
+    tester.setElevatedForTesting(true);
+    QVERIFY(tester.isIperf3Available());
+    QSignalSpy started(&tester, &BandwidthTester::serverStarted);
+    QSignalSpy errors(&tester, &BandwidthTester::errorOccurred);
+    tester.startIperfServer(port, nonLoopbackAddress());
+    QStringList programs;
+    for (const QProcess* child : tester.findChildren<QProcess*>()) {
+        programs.append(QFileInfo(child->program()).fileName().toLower());
+        QVERIFY2(comparable(child->workingDirectory()) == expected,
+                 qPrintable(child->program() + QStringLiteral(" in ") + child->workingDirectory()));
+    }
+    for (const char* program : {"powershell.exe", "netsh.exe", "iperf3.exe"}) {
+        QVERIFY2(programs.contains(QString::fromLatin1(program)),
+                 qPrintable(QStringLiteral("%1 not among %2")
+                                .arg(QString::fromLatin1(program), programs.join(u','))));
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(started.count() > 0 || errors.count() > 0, kServerWaitMs);
+    tester.stopIperfServer();
+    QTRY_VERIFY_WITH_TIMEOUT(!tester.isServerRunning(), kServerWaitMs);
+}
+
+// What `iperf3 -s -J --one-off` writes after serving one TCP test (trimmed to the fields read).
+void TestBandwidthTester::parseIperfServer_readsWhatTheServerMeasured() {
+    const QByteArray report = R"({
+        "start": {"accepted_connection": {"host": "::ffff:10.0.0.7", "port": 50112},
+                  "test_start": {"protocol": "TCP", "duration": 10}},
+        "end": {"sum_sent": {"seconds": 10.02, "bits_per_second": 1200000.0},
+                "sum_received": {"seconds": 10.0, "bits_per_second": 941200000.0}}
+    })";
+    const auto served = BandwidthTester::parseIperfServerJson(report);
+    QVERIFY(served.has_value());
+    QCOMPARE(served->client_address, QStringLiteral("10.0.0.7"));
+    QCOMPARE(served->protocol, QStringLiteral("TCP"));
+    QCOMPARE(served->received_mbps, 941.2);
+    QCOMPARE(served->sent_mbps, 1.2);
+    QCOMPARE(served->duration_sec, 10.02);
+}
+
+// A server stopped before any test ran (or one that wrote an error object) served nothing, and
+// no result may be shown for it.
+void TestBandwidthTester::parseIperfServer_refusesAReportOfNoTest() {
+    QVERIFY(!BandwidthTester::parseIperfServerJson({}).has_value());
+    QVERIFY(!BandwidthTester::parseIperfServerJson(R"({"error": "idle timeout"})").has_value());
+    QVERIFY(!BandwidthTester::parseIperfServerJson(
+                 R"({"start": {}, "end": {"sum_received": {"bits_per_second": 5}}})")
+                 .has_value());
+}
+
+// L5's live run: the server panel showed nothing for a test it served, because the server's own
+// JSON report was never read. A real loopback test now reaches serverTestServed.
+void TestBandwidthTester::iperfServer_reportsTheTestItServed() {
+    constexpr int kServedWaitMs = 60'000;
+    // A port the system hands out now: a fixed one can sit in a range Windows reserves (Hyper-V
+    // reserves 52851-52950 on testpc2), where iperf3 is refused its listener.
+    quint16 served_port = 0;
+    {
+        QTcpServer probe;
+        QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+        served_port = probe.serverPort();
+    }
+    BandwidthTester server;
+    server.setElevatedForTesting(false);
+    QVERIFY(server.isIperf3Available());
+    QSignalSpy started(&server, &BandwidthTester::serverStarted);
+    QSignalSpy served(&server, &BandwidthTester::serverTestServed);
+    server.startIperfServer(served_port, QHostAddress(QHostAddress::LocalHost));
+    QTRY_COMPARE_WITH_TIMEOUT(started.count(), 1, kServerWaitMs);
+
+    BandwidthTester client;
+    QSignalSpy finished(&client, &BandwidthTester::testComplete);
+    BandwidthTester::IperfConfig config;
+    config.serverAddress = QStringLiteral("127.0.0.1");
+    config.port = served_port;
+    config.durationSec = 1;
+    config.bidirectional = false;
+    std::thread run([&client, &config]() { client.runIperfTest(config); });
+    // Joined on every way out, a failed check included: a joinable thread ending the test aborts.
+    const auto join = qScopeGuard([&run]() {
+        if (run.joinable()) {
+            run.join();
+        }
+    });
+    QTRY_COMPARE_WITH_TIMEOUT(served.count(), 1, kServedWaitMs);
+    const auto test = served.first().at(0).value<sak::IperfServedTest>();
+    QCOMPARE(test.client_address, QStringLiteral("127.0.0.1"));
+    QVERIFY2(test.received_mbps > 0.0, qPrintable(QString::number(test.received_mbps)));
+    QVERIFY2(test.duration_sec > 0.5, qPrintable(QString::number(test.duration_sec)));
+    QTRY_VERIFY_WITH_TIMEOUT(!server.isServerRunning(), kServerWaitMs);
 }
 
 QTEST_MAIN(TestBandwidthTester)

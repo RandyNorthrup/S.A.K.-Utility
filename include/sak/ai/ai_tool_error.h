@@ -18,8 +18,10 @@ namespace sak::ai {
     const QString error_message = message.trimmed().isEmpty()
                                       ? QStringLiteral("AI tool failed without an error message")
                                       : message;
-    return QJsonObject{{QStringLiteral("success"), QJsonValue(false)},
-                       {QStringLiteral("error_message"), QJsonValue(error_message)}};
+    return QJsonObject{
+        {QStringLiteral("success"), QJsonValue(false)},
+        {QStringLiteral("error_message"), QJsonValue(error_message)},
+    };
 }
 
 }  // namespace sak::ai

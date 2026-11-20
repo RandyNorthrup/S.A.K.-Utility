@@ -8,6 +8,7 @@
 #include "sak/app_data_program_prompt.h"
 #include "sak/app_data_sources.h"
 #include "sak/backup_file_codec.h"
+#include "sak/busy_feedback.h"
 #include "sak/elevation_manager.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
@@ -16,8 +17,11 @@
 #include "sak/user_profile_backup_wizard.h"
 #include "sak/user_profile_backup_worker.h"
 #include "sak/user_profile_restore_wizard.h"
+#include "sak/widget_helpers.h"
 #include "sak/windows11_theme.h"
 #include "sak/windows_user_scanner.h"
+
+#include "../support/junction_fixture.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -36,11 +40,16 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTableWidget>
+#include <QtConcurrent>
 #include <QTemporaryDir>
+#include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest/QtTest>
 
+#include <atomic>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -48,6 +57,8 @@ namespace {
 constexpr int kDialogPollMs = 20;
 constexpr int kDialogTimeoutMs = 5000;
 constexpr int kPackageColumn = 2;
+/// A real scan of the test PC's accounts, sizing included, on a loaded runner.
+constexpr int kUserScanTimeoutMs = 120'000;
 
 sak::AppScanner::AppInfo desktopApp(const QString& name) {
     sak::AppScanner::AppInfo app;
@@ -146,8 +157,16 @@ class UserProfileAppRestoreFlowTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    // Item 7: closing the wizard never waits for the AppData scan in flight.
+    void appDataPageTeardownDoesNotWaitForTheScan();
     void scanToRestoreOffersOnlyRealInstalls();
+    void installedAppsListIsNeverWrittenThroughAJunction();
     void theWifiListSaysWhyItIsEmpty();
+    // L15: each scan answers its click at once and runs off the GUI thread.
+    void scanUsersAnswersAtOnce();
+    void wifiScanShowsItsBusyBar();
+    void restoreMappingWaitsForAccountsWithoutFreezing();
+    void backupLocationIsCheckedOffTheGuiThread();
     void deselectedAppIsNotInTheBackup();
     void restoreIgnoresAnIdChocolateyWouldRefuse();
     void restoreInstallsAPackageOnce();
@@ -169,6 +188,7 @@ private Q_SLOTS:
     void verifyBoxReachesTheRun();
     void destinationStartsEmpty();
     void skipDoesNotCarryOntoThePageAfter();
+    void wizardButtonsReadPlainWords();
     void customFolderMustBeInsideTheProfile();
     void executePageRunsWhatTheWizardChose();
     void executePageShowsWhatWentWrong();
@@ -269,11 +289,14 @@ void UserProfileAppRestoreFlowTests::restoreFolderSizesUseTheAppsByteFormat() {
 // columns with room to spare. Each column takes its contents' width and one takes what is left.
 void UserProfileAppRestoreFlowTests::restoreTablesGiveTheirRoomToOneColumn() {
     sak::UserProfileRestoreWizard restore_wizard;
+    // Every column stays the user's to resize and the last one fills the row (owner, 2026-11-19);
+    // sak::ReadableColumns gives the named column the room left after the others' contents.
     const auto check = [](QHeaderView* header, int stretch, const char* table) {
+        Q_UNUSED(stretch);
+        QVERIFY2(header->stretchLastSection(), table);
+        QVERIFY2(sak::hasReadableColumns(header), table);
         for (int column = 0; column < header->count(); ++column) {
-            const QHeaderView::ResizeMode expected =
-                column == stretch ? QHeaderView::Stretch : QHeaderView::ResizeToContents;
-            QVERIFY2(header->sectionResizeMode(column) == expected,
+            QVERIFY2(header->sectionResizeMode(column) == QHeaderView::Interactive,
                      qPrintable(
                          QStringLiteral("%1, column %2").arg(QLatin1String(table)).arg(column)));
         }
@@ -544,6 +567,95 @@ void UserProfileAppRestoreFlowTests::theWifiListSaysWhyItIsEmpty() {
     page->populateTree({});
     QCOMPARE(empty->text(), QStringLiteral("This PC has no saved Wi-Fi profiles."));
 }
+// Scan Users sizes every profile on the PC. It ran on the GUI thread, so the busy bar it showed
+// never painted and the wizard looked stalled until it ended (L15 audit). The click now changes
+// the page before it returns, and the scan ends on a worker thread.
+void UserProfileAppRestoreFlowTests::scanUsersAnswersAtOnce() {
+    sak::UserProfileBackupWizard backup_wizard;
+    auto* page = qobject_cast<sak::UserProfileBackupSelectUsersPage*>(
+        backup_wizard.page(sak::UserProfileBackupWizard::Page_SelectUsers));
+    QVERIFY(page != nullptr);
+    page->onScanUsers();
+    QVERIFY(!page->m_scanButton->isEnabled());
+    QCOMPARE(page->m_scanButton->text(), QStringLiteral("Scanning..."));
+    QVERIFY(page->m_scan_strip->isBusy());
+    QVERIFY(!page->isComplete());
+    QTRY_VERIFY_WITH_TIMEOUT(!page->m_scan_strip->isBusy(), kUserScanTimeoutMs);
+    QVERIFY(page->m_scanButton->isEnabled());
+    QCOMPARE(page->m_scanButton->text(), QStringLiteral("Scan Users"));
+    QVERIFY2(page->m_scan_strip->text().startsWith(QStringLiteral("Found ")),
+             qPrintable(page->m_scan_strip->text()));
+}
+
+void UserProfileAppRestoreFlowTests::wifiScanShowsItsBusyBar() {
+    sak::UserProfileBackupWizard backup_wizard;
+    auto* page = qobject_cast<sak::UserProfileBackupKnownNetworksPage*>(
+        backup_wizard.page(sak::UserProfileBackupWizard::Page_KnownNetworks));
+    QVERIFY(page != nullptr);
+    page->onScanNetworks();
+    QVERIFY(!page->m_scanButton->isEnabled());
+    QVERIFY(!page->m_scanProgress->isHidden());
+    QTRY_VERIFY_WITH_TIMEOUT(page->m_scanButton->isEnabled(), kUserScanTimeoutMs);
+    QVERIFY(page->m_scanProgress->isHidden());
+}
+
+// Moving onto Map Users read every account's profile sizes on the GUI thread, only to list the
+// names (L15 audit). The rows come from the backup at once; the names arrive from a worker thread,
+// and Next waits for them.
+void UserProfileAppRestoreFlowTests::restoreMappingWaitsForAccountsWithoutFreezing() {
+    sak::BackupUserData user;
+    user.username = QStringLiteral("Pat");
+    sak::BackupManifest manifest;
+    manifest.users = {user};
+    sak::UserProfileRestoreWizard restore_wizard;
+    restore_wizard.setManifest(manifest);
+    auto* page = restore_wizard.findChild<sak::UserProfileRestoreUserMappingPage*>();
+    QVERIFY(page != nullptr);
+    page->initializePage();
+    QCOMPARE(page->m_mappingTable->rowCount(), 1);
+    auto* destination = qobject_cast<QComboBox*>(page->m_mappingTable->cellWidget(0, 3));
+    QVERIFY(destination != nullptr);
+    QVERIFY(!page->isComplete());
+    QVERIFY(page->m_account_strip->isBusy());
+    QVERIFY(!destination->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(page->isComplete(), kUserScanTimeoutMs);
+    QVERIFY(destination->isEnabled());
+    // "(New Folder, No Account)" and at least the account running the test.
+    QVERIFY2(destination->count() >= 2, qPrintable(QString::number(destination->count())));
+}
+
+// Each keystroke in the backup location read the path and its manifest on the GUI thread; on a
+// path to a server that is not there each read can take seconds (L15 audit). The location is now
+// checked once typing pauses, on a worker thread, and Next waits for the answer.
+void UserProfileAppRestoreFlowTests::backupLocationIsCheckedOffTheGuiThread() {
+    QTemporaryDir backup;
+    QVERIFY(backup.isValid());
+    sak::BackupManifest written;
+    written.version = QStringLiteral("1.0");
+    written.source_machine = QStringLiteral("BENCH-PC");
+    QVERIFY(written.saveToFile(backup.filePath(QStringLiteral("manifest.json"))));
+
+    sak::UserProfileRestoreWizard restore_wizard;
+    auto* page = restore_wizard.findChild<sak::UserProfileRestoreWelcomePage*>();
+    QVERIFY(page != nullptr);
+    page->m_backupPathEdit->setText(backup.path());
+    QVERIFY(!page->isComplete());
+    QCOMPARE(page->m_manifestInfoLabel->text(), QStringLiteral("Checking the backup location..."));
+    // Nothing is taken from the location until its check answers.
+    QVERIFY(restore_wizard.backupPath().isEmpty());
+    QVERIFY(restore_wizard.manifest().source_machine.isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(page->isComplete(), kUserScanTimeoutMs);
+    QCOMPARE(restore_wizard.manifest().source_machine, written.source_machine);
+    QCOMPARE(restore_wizard.backupPath(), backup.path());
+
+    // manifest.json itself: the location becomes its folder, read by the same check.
+    page->m_backupPathEdit->setText(backup.filePath(QStringLiteral("manifest.json")));
+    QTRY_VERIFY_WITH_TIMEOUT(page->isComplete(), kUserScanTimeoutMs);
+    QCOMPARE(QDir(page->m_backupPathEdit->text()).absolutePath(),
+             QDir(backup.path()).absolutePath());
+    QCOMPARE(restore_wizard.manifest().source_machine, written.source_machine);
+}
+
 // The defect this file exists for: the scan recorded no id, the page dropped any id it was given,
 // and the restore page therefore listed every application as "(no match)".
 void UserProfileAppRestoreFlowTests::scanToRestoreOffersOnlyRealInstalls() {
@@ -592,6 +704,38 @@ void UserProfileAppRestoreFlowTests::scanToRestoreOffersOnlyRealInstalls() {
     QCOMPARE(packagesOf(restore_page->collectSelectedApps()),
              QStringList(
                  {QStringLiteral("7zip"), QStringLiteral("firefox"), QStringLiteral("ripgrep")}));
+}
+
+// Owner ruling 2026-11-11: a sidecar is written in the backup folder held without following a
+// link. With that folder a junction to another folder, the save is refused and nothing lands
+// where the junction points (QSaveFile wrote through it).
+void UserProfileAppRestoreFlowTests::installedAppsListIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString backup = root.filePath(QStringLiteral("backup"));
+    QVERIFY(sak::test::createJunction(backup, canary));
+
+    sak::UserProfileBackupWizard backup_wizard;
+    auto* apps_page = qobject_cast<sak::UserProfileBackupInstalledAppsPage*>(
+        backup_wizard.page(sak::UserProfileBackupWizard::Page_InstalledApps));
+    QVERIFY(apps_page != nullptr);
+    apps_page->populateTree(sak::UserProfileBackupInstalledAppsPage::inventoryFromScan(
+        {desktopApp(QStringLiteral("7-Zip 22.01 (x64)"))}));
+    QVERIFY(!backup_wizard.installedApps().isEmpty());
+
+    sak::BackupManifest manifest;
+    sak::UserProfileBackupExecutePage execute_page(manifest, {}, backup);
+    QVERIFY(!execute_page.saveInstalledAppsToBackup(backup_wizard.installedApps()));
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the installed applications list was written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
 }
 
 // Unchecking on the backup page takes the row, and its id, out of what restore can offer.
@@ -1002,7 +1146,7 @@ void UserProfileAppRestoreFlowTests::lastStepNotesHaveNoStandInMarks() {
         page->m_permissionModeCombo->setCurrentIndex(index);
         page->updateSummary();
         const QString summary = page->m_summaryLabel->text();
-        for (const QString mark : {QStringLiteral("[OK]"), QStringLiteral("(!)")}) {
+        for (const QString& mark : {QStringLiteral("[OK]"), QStringLiteral("(!)")}) {
             QVERIFY2(!summary.contains(mark), qPrintable(summary));
         }
         // Review 5 (Z13): the summary's lines began "* ", the welcome page's list round bullets.
@@ -1207,17 +1351,29 @@ void UserProfileAppRestoreFlowTests::skipDoesNotCarryOntoThePageAfter() {
     wizard.setStartId(sak::UserProfileBackupWizard::Page_AppData);
     wizard.restart();
     QCOMPARE(wizard.currentId(), static_cast<int>(sak::UserProfileBackupWizard::Page_AppData));
-    QCOMPARE(wizard.buttonText(QWizard::NextButton), QStringLiteral("Skip >"));
+    QCOMPARE(wizard.buttonText(QWizard::NextButton), QStringLiteral("Skip"));
 
     wizard.next();
     QCOMPARE(wizard.currentId(), static_cast<int>(sak::UserProfileBackupWizard::Page_SmartFilters));
-    QCOMPARE(wizard.buttonText(QWizard::NextButton), QStringLiteral("Next >"));
+    QCOMPARE(wizard.buttonText(QWizard::NextButton), QStringLiteral("Next"));
 
     // A page with its own Skip still shows it.
     wizard.next();
     QCOMPARE(wizard.currentId(),
              static_cast<int>(sak::UserProfileBackupWizard::Page_KnownNetworks));
-    QCOMPARE(wizard.buttonText(QWizard::NextButton), QStringLiteral("Skip >"));
+    QCOMPARE(wizard.buttonText(QWizard::NextButton), QStringLiteral("Skip"));
+}
+
+// Owner ruling 2026-11-20: the wizards' buttons read plain words. Qt's own labels carry ASCII
+// arrows ("< Back", "Next >").
+void UserProfileAppRestoreFlowTests::wizardButtonsReadPlainWords() {
+    sak::UserProfileBackupWizard backup;
+    sak::UserProfileRestoreWizard restore;
+    for (const QWizard* wizard :
+         {static_cast<const QWizard*>(&backup), static_cast<const QWizard*>(&restore)}) {
+        QCOMPARE(wizard->buttonText(QWizard::BackButton), QStringLiteral("Back"));
+        QCOMPARE(wizard->buttonText(QWizard::NextButton), QStringLiteral("Next"));
+    }
 }
 
 void UserProfileAppRestoreFlowTests::customFolderMustBeInsideTheProfile() {
@@ -1362,6 +1518,9 @@ void UserProfileAppRestoreFlowTests::wholeRestoreWizardRunsOnARealBackup() {
     const QList<int> ids = wizard.pageIds();
     while (wizard.currentId() != ids.at(ids.size() - 2)) {
         const int before = wizard.currentId();
+        // As a person must: Next is live only once the page has what it reads in the background
+        // (the backup location's check, this PC's accounts).
+        QTRY_VERIFY_WITH_TIMEOUT(wizard.currentPage()->isComplete(), kUserScanTimeoutMs);
         wizard.next();
         QVERIFY2(wizard.currentId() != before, qPrintable(wizard.currentPage()->title()));
     }
@@ -1494,6 +1653,35 @@ void UserProfileAppRestoreFlowTests::backupWizardReadsAsPlainText() {
     QVERIFY(width >= settings->m_destinationLabel->sizeHint().width());
     QCOMPARE(settings->m_compressionLabel->minimumWidth(), width);
     QCOMPARE(settings->m_permissionLabel->minimumWidth(), width);
+}
+
+// The AppData page's destructor joined its scan on the GUI thread without bound. The scan's task
+// holds only copies and a shared cancel flag, so it is no longer waited for.
+void UserProfileAppRestoreFlowTests::appDataPageTeardownDoesNotWaitForTheScan() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kSettleTimeoutMs = 10'000;
+    auto may_return = std::make_shared<std::atomic<bool>>(false);
+    auto entered = std::make_shared<std::atomic<bool>>(false);
+    auto returned = std::make_shared<std::atomic<bool>>(false);
+    QVector<sak::UserProfile> users;
+    auto page = std::make_unique<sak::UserProfileBackupAppDataPage>(users);
+    page->m_scanCancel = std::make_shared<std::atomic_bool>(false);
+    // Stands for a size scan stuck in one slow folder, where it cannot see its cancel flag.
+    page->m_scanWatcher->setFuture(QtConcurrent::run([may_return, entered, returned]() {
+        entered->store(true);
+        QElapsedTimer safety;
+        safety.start();
+        while (!may_return->load() && safety.elapsed() < kSafetyMs) {
+            QThread::msleep(5);
+        }
+        returned->store(true);
+        return QVector<sak::AppDataSourceInfo>{};
+    }));
+    QTRY_VERIFY_WITH_TIMEOUT(entered->load(), kSettleTimeoutMs);
+    page.reset();
+    QVERIFY2(!returned->load(), "closing the page waited for the scan in flight");
+    may_return->store(true);
+    QThreadPool::globalInstance()->waitForDone(kSettleTimeoutMs);
 }
 
 QTEST_MAIN(UserProfileAppRestoreFlowTests)

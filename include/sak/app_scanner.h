@@ -41,14 +41,14 @@ public:
             Medium,
             Low,
             Manual,
-            Unknown
+            Unknown,
         };
         Confidence match_confidence{Confidence::Unknown};
 
         enum class Source {
             Registry,
             AppX,
-            Chocolatey
+            Chocolatey,
         };
         Source source{Source::Registry};
 
@@ -108,7 +108,7 @@ public:
     ///        System32 so a PATH/CWD-planted powershell.exe can never run in our
     ///        stead. Returns empty (fail closed) when @p systemRoot is empty.
     ///        Pure; unit-testable.
-    [[nodiscard]] static QString composePowerShellPath(const QString& systemRoot);
+    [[nodiscard]] static QString composePowerShellPath(const QString& system_root);
 
     /// @brief The Windows directory as reported by the OS (GetWindowsDirectoryW),
     ///        NOT the attacker-influenceable %SystemRoot% environment variable, so
@@ -152,7 +152,7 @@ private:
      * @param valueName Name of value to read
      * @return Value as QString, or empty if error
      */
-    static QString readRegistryValue(void* key, const QString& valueName);
+    static QString readRegistryValue(void* key, const QString& value_name);
 
     /**
      * @brief Convert a raw REG_SZ/REG_EXPAND_SZ buffer to a QString.
@@ -165,9 +165,11 @@ private:
      * @param capacityChars Buffer capacity in wchar_t units
      * @return Decoded string, length-bounded and NUL-trimmed
      */
+    // NOLINTBEGIN(google-runtime-int) ; RegQueryValueExW's DWORD; no windows.h here
     static QString registryStringFromBuffer(const wchar_t* data,
                                             unsigned long byteLength,
-                                            int capacityChars);
+                                            int capacity_chars);
+    // NOLINTEND(google-runtime-int)
 
     /// @brief Check if app name indicates a system component to filter
     static bool isSystemComponent(const QString& name);

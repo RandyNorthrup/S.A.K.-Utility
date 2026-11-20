@@ -49,10 +49,24 @@ $Script:Specs = [ordered]@{
         (New-RowSpec -Id 'external.hdd' -Accepted @('virtual_machine', 'physical') -PhysicalClaim $true -Requirement @{ media_type = @('HDD') }),
         (New-RowSpec -Id 'external.defrag' -Accepted @('physical') -PhysicalClaim $true -Requirement @{ media_type = @('HDD') })
     )
+    # Supplementary rows (v0.9.4): a Windows 10 guest, an emulated SATA disk. Never part of the level.
+    supplementary_gates = @((New-RowSpec -Id 'win10.a' -Accepted @('virtual_disk')), (New-RowSpec -Id 'sata.ssd-retrim' -Accepted @('emulated_sata')))
+}
+$Script:Specs.supplementary_gates[0].base = 'vhd.a'
+$Script:Specs.supplementary_gates[0].ran_on.guest_os_build = @('19045')
+$Script:Specs.supplementary_gates[1].base = 'external.ssd-retrim'
+$Script:Specs.supplementary_gates[1].ran_on.device_requirement = @{ bus_type = @('SATA'); model = @('VBOX HARDDISK'); media_type = @('SSD') }
+
+function Get-Reason {
+    # Why a row is incomplete, or '' when it is not: a missing reason is a failed check, not a crash.
+    param($Status, [string]$Id)
+    $reason = $Status.incomplete_reasons.PSObject.Properties[$Id]
+    if ($null -eq $reason) { return '' }
+    return "$($reason.Value)"
 }
 
 function Write-Row {
-    param([string]$RunDir, [string]$Id, [hashtable]$Media, [string]$Status = 'Passed', [bool]$Worked = $true, [string]$Digest = $Script:Digest)
+    param([string]$RunDir, [string]$Id, [hashtable]$Media, [string]$Status = 'Passed', [bool]$Worked = $true, [string]$Digest = $Script:Digest, [string]$OsBuild = '26200')
     $dir = Join-Path $RunDir $Id
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     [IO.File]::WriteAllText((Join-Path $dir 'one.client.json'), (ConvertTo-Json -Depth 8 -InputObject ([ordered]@{
@@ -68,6 +82,7 @@ function Write-Row {
                     started_utc = '2026-11-04T10:00:00.0000000Z'; completed_utc = '2026-11-04T10:05:00.0000000Z'
                     code = [ordered]@{ digest = $Digest; commit = $Script:Commit; dirty = $false }
                     binaries = [ordered]@{ client_sha256 = $Script:ClientHash; helper_sha256 = $Script:HelperHash; app_sha256 = '4' * 64 }
+                    rig = [ordered]@{ os_build = $OsBuild }
                     media = $Media
                     steps = @([ordered]@{ id = 'one'; operation = 'Create'; expect = 'success'; report = 'one.client.json'
                             observed = [ordered]@{ client_token_elevated = $false; helper_token_elevated = $true; helper_sha256 = $Script:HelperHash } })
@@ -99,6 +114,7 @@ $virtualHdd = @{ class = 'virtual_machine'; kind = 'VDI'; model = 'VBOX HARDDISK
 $nvme = @{ class = 'physical'; kind = 'USB passthrough'; model = 'NS-PCNVMEHDE(-C)'; bus_type = 'USB'; media_type = 'SSD'; size_bytes = '256060514304' }
 $seagate = @{ class = 'physical'; kind = 'USB passthrough'; model = 'Seagate Expansion Desk'; bus_type = 'USB'; media_type = 'HDD'; size_bytes = '8001563221504' }
 $internalSsd = @{ class = 'physical'; kind = 'NVMe inside a physical PC'; model = 'Fast Drive'; bus_type = 'NVMe'; media_type = 'SSD'; size_bytes = '512110190592' }
+$emulatedSata = @{ class = 'emulated_sata'; kind = 'VirtualBox AHCI VDI'; model = 'VBOX HARDDISK'; bus_type = 'SATA'; media_type = 'SSD'; size_bytes = '8589934592' }
 $internalHdd = @{ class = 'physical'; kind = 'SATA inside a physical PC'; model = 'Slow Drive'; bus_type = 'SATA'; media_type = 'HDD'; size_bytes = '1000204886016' }
 
 New-Item -ItemType Directory -Force -Path $Script:Root | Out-Null
@@ -287,10 +303,10 @@ try {
 
     # Selecting a run: what it takes, and what it refuses.
     function Invoke-Select {
-        param([string]$RunDir, [string[]]$DenyNames = @())
+        param([string]$RunDir, [string[]]$DenyNames = @(), [string[]]$DenyIdentifiers = @())
         $target = Join-Path $Script:Root "selected-$([guid]::NewGuid().ToString('N'))"
         try {
-            & (Join-Path $PSScriptRoot 'select_partition_manager_evidence.ps1') -RunDir $RunDir -OutputRoot $target -CodeDigest $Script:Digest -MatrixPath $Script:MatrixPath -DenyNames $DenyNames | Out-Null
+            & (Join-Path $PSScriptRoot 'select_partition_manager_evidence.ps1') -RunDir $RunDir -OutputRoot $target -CodeDigest $Script:Digest -MatrixPath $Script:MatrixPath -DenyNames $DenyNames -DenyIdentifiers $DenyIdentifiers | Out-Null
             return [pscustomobject]@{ error = ''; root = $target }
         } catch { return [pscustomobject]@{ error = "$($_.Exception.Message)"; root = $target } }
     }
@@ -322,6 +338,26 @@ try {
     Assert-That ((Invoke-Select -RunDir $doesNotHold).error -match 'vhd\.a does not hold') 'A row that does not hold stops selection'
 
     Assert-That ((Invoke-Select -RunDir $noDevice -DenyNames @('run')).error -match 'holds a private name') 'A private name in the evidence stops selection'
+
+    # A pinned drive's identifier (its Get-Disk UniqueId or serial) in any file stops selection, as
+    # written, JSON-escaped or in another case, and the refusal never repeats it (2026-11-17).
+    $uid = 'eui.00AA11BB22CC33DD'
+    $usbUid = 'USBSTOR' + [char]92 + 'DISK&VEN_FAKE&PROD_DRIVE' + [char]92 + '7&2A3B4C5D&0'
+    $client = Join-Path $noDevice 'external.ssd-secure-erase\erase.client.json'
+    foreach ($case in @(
+            @{ name = 'as written'; text = "{`"target`": {`"disk_unique_id`": `"$uid`"}}"; deny = $uid },
+            @{ name = 'in another case'; text = "stdout: $($uid.ToLowerInvariant())"; deny = $uid },
+            @{ name = 'JSON-escaped'; text = (ConvertTo-Json -InputObject @{ stdout = "disk $usbUid" } -Compress); deny = $usbUid },
+            @{ name = 'as Windows PowerShell escapes it'; text = ('{"unique_id": "' + $usbUid.Replace([string][char]92, ([string][char]92) * 2).Replace('&', ([string][char]92) + 'u0026') + '"}'); deny = $usbUid })) {
+        [IO.File]::WriteAllText($client, $case.text)
+        $refused = Invoke-Select -RunDir $noDevice -DenyIdentifiers @($case.deny)
+        Assert-That ($refused.error -match "holds a pinned drive's identifier in .*erase\.client\.json") "A pinned drive's identifier in the evidence stops selection, $($case.name)" $refused.error
+        Assert-That ($refused.error.IndexOf($case.deny, [StringComparison]::OrdinalIgnoreCase) -lt 0) "and the refusal does not repeat it, $($case.name)" ''
+    }
+    $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($uid))).Replace('-', '').ToLowerInvariant()
+    [IO.File]::WriteAllText($client, "{`"target`": {`"disk_unique_id_sha256`": `"$hash`"}}")
+    Assert-That ((Invoke-Select -RunDir $noDevice -DenyIdentifiers @($uid)).error -ceq '') 'Its hash is no leak' ''
+    Remove-Item -LiteralPath $client
     $otherCommit = Join-Path $Script:Root 'select-other-commit'
     Write-Row -RunDir $otherCommit -Id 'vhd.a' -Media $virtualDisk
     Write-Row -RunDir $otherCommit -Id 'external.boot' -Media $virtualMachine
@@ -340,6 +376,62 @@ try {
     $index.tool = 'partition-manager-external-evidence-report'
     [IO.File]::WriteAllText((Join-Path $unknownIndex 'index.json'), ($index | ConvertTo-Json -Depth 6))
     Assert-That ((Get-Status -RunDir $unknownIndex).claim_level -ceq 'CodeCompleteOnly') 'An index of another kind selects nothing'
+
+    # Supplementary rows (v0.9.4): accepted ones add their words and never change the level; the wrong
+    # guest build, the wrong class or the wrong bus is rejected, and rejected ones add nothing.
+    function Write-LevelRows {
+        param([string]$RunDir)
+        Write-Row -RunDir $RunDir -Id 'vhd.a' -Media $virtualDisk
+        Write-Row -RunDir $RunDir -Id 'external.boot' -Media $virtualMachine
+        Write-Row -RunDir $RunDir -Id 'external.ssd-secure-erase' -Media $nvme
+        Write-Row -RunDir $RunDir -Id 'external.hdd' -Media $seagate
+        Write-Row -RunDir $RunDir -Id 'external.defrag' -Media $seagate
+    }
+    $levelIds = @('vhd.a', 'external.boot', 'external.ssd-secure-erase', 'external.hdd', 'external.defrag')
+    $plain = Join-Path $Script:Root 'supplementary-none'
+    Write-LevelRows -RunDir $plain
+    Write-Index -RunDir $plain -Ids $levelIds
+    $without = Get-Status -RunDir $plain
+
+    $both = Join-Path $Script:Root 'supplementary-both'
+    Write-LevelRows -RunDir $both
+    Write-Row -RunDir $both -Id 'win10.a' -Media $virtualDisk -OsBuild '19045'
+    Write-Row -RunDir $both -Id 'sata.ssd-retrim' -Media $emulatedSata
+    Write-Index -RunDir $both -Ids ($levelIds + @('win10.a', 'sata.ssd-retrim'))
+    $status = Get-Status -RunDir $both
+    Assert-That ($status.claim_level -ceq $without.claim_level) 'Supplementary rows do not change the level' "$($status.claim_level) vs $($without.claim_level)"
+    Assert-That ($status.supplementary_gates.passed -eq 2 -and $status.supplementary_gates.required -eq 2) 'Both supplementary rows are accepted' ($status.supplementary_gates | ConvertTo-Json -Compress)
+    Assert-That ($status.site_wording.Contains('of these scenarios also ran in a Windows 10 virtual machine.')) 'An accepted Windows 10 row adds its sentence' $status.site_wording
+    Assert-That ($status.site_wording.Contains('emulated SATA disk (VirtualBox AHCI)')) 'An accepted emulated SATA row adds its sentence' $status.site_wording
+    Assert-That ($status.site_wording -cmatch 'Internal SATA( and \w+)? drives were not tested') 'It still says internal SATA was not tested' $status.site_wording
+    Assert-That ($status.site_wording -notmatch '(?i)certif') 'Supplementary words never say certified' $status.site_wording
+    Assert-That (@($without.supplementary_gates.incomplete_ids).Count -eq 2 -and $without.site_wording -cnotmatch 'Windows 10|emulated SATA') 'With none run, nothing is added' $without.site_wording
+
+    $wrongBuild = Join-Path $Script:Root 'supplementary-wrong-build'
+    Write-LevelRows -RunDir $wrongBuild
+    Write-Row -RunDir $wrongBuild -Id 'win10.a' -Media $virtualDisk -OsBuild '26200'
+    Write-Index -RunDir $wrongBuild -Ids ($levelIds + @('win10.a'))
+    $status = Get-Status -RunDir $wrongBuild
+    Assert-That (@($status.supplementary_gates.incomplete_ids) -ccontains 'win10.a') 'A Windows 10 row from a Windows 11 guest is rejected'
+    Assert-That ((Get-Reason -Status $status -Id 'win10.a') -cmatch 'build 19045') 'It says the guest build was wrong' (Get-Reason -Status $status -Id 'win10.a')
+    Assert-That ($status.site_wording -cnotmatch 'Windows 10') 'A rejected Windows 10 row adds nothing' $status.site_wording
+
+    $wrongClass = Join-Path $Script:Root 'supplementary-wrong-class'
+    Write-LevelRows -RunDir $wrongClass
+    Write-Row -RunDir $wrongClass -Id 'sata.ssd-retrim' -Media $virtualMachine
+    Write-Index -RunDir $wrongClass -Ids ($levelIds + @('sata.ssd-retrim'))
+    $status = Get-Status -RunDir $wrongClass
+    Assert-That (@($status.supplementary_gates.incomplete_ids) -ccontains 'sata.ssd-retrim') 'An emulated SATA row on another class is rejected'
+    Assert-That ($status.site_wording -cnotmatch 'emulated SATA') 'A rejected emulated SATA row adds nothing' $status.site_wording
+
+    $wrongBus = Join-Path $Script:Root 'supplementary-wrong-bus'
+    Write-LevelRows -RunDir $wrongBus
+    $nvmeBus = $emulatedSata.Clone()
+    $nvmeBus.bus_type = 'NVMe'
+    Write-Row -RunDir $wrongBus -Id 'sata.ssd-retrim' -Media $nvmeBus
+    Write-Index -RunDir $wrongBus -Ids ($levelIds + @('sata.ssd-retrim'))
+    $status = Get-Status -RunDir $wrongBus
+    Assert-That ((Get-Reason -Status $status -Id 'sata.ssd-retrim') -cmatch 'bus_type') 'An emulated SATA row on another bus is rejected for its bus' (Get-Reason -Status $status -Id 'sata.ssd-retrim')
 } finally {
     Remove-Item -LiteralPath $Script:Root -Recurse -Force -ErrorAction SilentlyContinue
 }

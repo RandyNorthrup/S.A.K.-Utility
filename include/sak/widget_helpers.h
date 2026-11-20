@@ -30,6 +30,7 @@
 #include <QList>
 #include <QPainter>
 #include <QPixmap>
+#include <QPoint>
 #include <QPushButton>
 #include <QRect>
 #include <QResizeEvent>
@@ -41,6 +42,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QWizard>
+#include <QWizardPage>
 
 #include <algorithm>
 #include <initializer_list>
@@ -161,6 +163,14 @@ inline QIcon themedGlyphIcon(const QString& path) {
 /// cursor, an "!". The palest fill a button icon uses is Send's #e1ebf2.
 inline constexpr int kButtonGlyphNearWhite = 240;
 
+/// The ratio ButtonIconEngine asks its drawing for: the size it is handed is already in device
+/// pixels, so the drawing comes at exactly that many, with no ratio of its own on top.
+inline constexpr qreal kButtonIconSourceDevicePixelRatio = 1.0;
+
+/// The ratio ThemedIconEngine::pixmap asks the theme's drawing for, for the same reason: the size
+/// it is handed is already in device pixels.
+inline constexpr qreal kThemedIconSourceDevicePixelRatio = 1.0;
+
 /// @brief @p drawn as a one-colour glyph in @p color: every part of it in that colour, except the
 ///        parts at least @p near_white in every channel, which are left out, so a white page or
 ///        question mark shows as a hole. A plain silhouette made Help's and About's tab icons
@@ -199,7 +209,11 @@ public:
         // at 20 px Run Details' white "i" is nowhere a whole pixel wide, so read at that size it
         // is no whiter than a pale fill. Toned at four times the size, then scaled down.
         constexpr int kOversample = 4;
-        const QPixmap drawn = m_source.pixmap(size * kOversample, QIcon::Normal, state);
+        // @p size is already in device pixels. The overload without a ratio applies the
+        // application's ratio again: at 150 % Partition Manager's 30 px ribbon icon (45 device
+        // px) came back 68 px, which Qt then shrank to fit.
+        const QPixmap drawn = m_source.pixmap(
+            size * kOversample, kButtonIconSourceDevicePixelRatio, QIcon::Normal, state);
         const QColor color = mode == QIcon::Disabled
                                  ? ui::themedColor(ui::kColorTextMuted)
                                  : QColor(QString::fromLatin1(ui::kColorButtonTextOnTone));
@@ -249,6 +263,13 @@ public:
 
     [[nodiscard]] QString fullText() const { return m_full; }
 
+    /// Where the ellipsis goes: at the end (the default), or in the middle, which keeps a
+    /// message's last words, often the file or folder it names.
+    void setElideMode(Qt::TextElideMode mode) {
+        m_mode = mode;
+        elide();
+    }
+
     [[nodiscard]] QSize sizeHint() const override {
         const QSize hint = QLabel::sizeHint();
         const QMargins margins = contentsMargins();
@@ -274,10 +295,11 @@ private:
         const int room = contentsRect().width();
         setText(fontMetrics().horizontalAdvance(m_full) <= room
                     ? m_full
-                    : fontMetrics().elidedText(m_full, Qt::ElideRight, room));
+                    : fontMetrics().elidedText(m_full, m_mode, room));
     }
 
     QString m_full;
+    Qt::TextElideMode m_mode{Qt::ElideRight};
 };
 
 /// @brief The dark-theme drawing of @p path ("panel_email-dark.svg" beside "panel_email.svg") when
@@ -309,7 +331,10 @@ public:
         : m_path(std::move(path)), m_light(m_path), m_dark(darkIconPath(m_path)) {}
 
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
-        return current().pixmap(size, mode, state);
+        // @p size is already in device pixels. The overload without a ratio applies the
+        // application's ratio again: at 150 % a 30 px icon asked for here (45 device px) came
+        // back 68 px. Qt's own drawing goes through scaledPixmap, so only a direct caller saw it.
+        return current().pixmap(size, kThemedIconSourceDevicePixelRatio, mode, state);
     }
 
     QPixmap scaledPixmap(const QSize& size,
@@ -433,6 +458,144 @@ inline QAbstractButton* aeroBackArrowOf(QWizard* wizard) {
     return nullptr;
 }
 
+/// @brief Gives every page of a wizard the inset the user sees in a dialog: 16 px (the large
+///        margin) from the wizard's inner frame to the page's content on the left and the right,
+///        and from the header's bottom edge (the frame's top when no header shows) down to it
+///        (coordinator ruling, 2026-11-23). QWizard first insets a page by margins of its own,
+///        which come from the style and the screen's scale, so any fixed page layout margin put
+///        the content at 16 for one style and scale only. The page's layout margin
+///        is what is left of 16 after QWizard's inset, measured where the page sits, each time it
+///        is shown, moved or resized. Each fit first runs the wizard's own layouts, so it reads
+///        where the header and the page are now, and then runs the page's, so the content is
+///        placed before the page is first painted: no visible jump.
+class WizardPageInset final : public QObject {
+public:
+    explicit WizardPageInset(QWizard* wizard) : QObject(wizard), m_wizard(wizard) {}
+
+    /// @brief Fits @p page now and again whenever it or its page area moves or resizes.
+    void watch(QWizardPage* page) {
+        QWidget* area = pageAreaOf(page);
+        if (area == nullptr) {
+            return;
+        }
+        page->installEventFilter(this);
+        area->installEventFilter(this);
+        fit(page);
+    }
+
+    /// @brief The child of @p ancestor that holds @p widget, or nullptr when it is not inside.
+    static QWidget* childHolding(const QWidget* ancestor, QWidget* widget) {
+        QWidget* child = widget;
+        while (child != nullptr && child->parentWidget() != ancestor) {
+            child = child->parentWidget();
+        }
+        return child;
+    }
+
+    /// @brief Where the band above @p area ends in @p frame: the lowest bottom edge of a child of
+    ///        @p frame that is not hidden and lies wholly above @p area (the wizard's header), or
+    ///        0. Not hidden rather than visible: a page is fitted in its Show event, before QWizard
+    ///        has shown the header beside it, and a header taken as missing then left the page's
+    ///        content 4 px under it (b13, both wizards).
+    static int headerBottom(const QWidget* frame, const QWidget* area) {
+        int bottom = 0;
+        for (const QObject* object : frame->children()) {
+            const auto* child = qobject_cast<const QWidget*>(object);
+            if (child == nullptr || child == area || child->isHidden()) {
+                continue;
+            }
+            const int child_bottom = child->y() + child->height();
+            if (child_bottom <= area->y()) {
+                bottom = std::max(bottom, child_bottom);
+            }
+        }
+        return bottom;
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        const QEvent::Type type = event->type();
+        if (type == QEvent::Show || type == QEvent::Move || type == QEvent::Resize) {
+            auto* page = qobject_cast<QWizardPage*>(watched);
+            fit(page != nullptr ? page : m_wizard->currentPage());
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    /// The wizard's inner frame (its child that holds the header, the pages and the buttons).
+    QWidget* innerFrameOf(QWidget* page) const { return childHolding(m_wizard, page); }
+
+    /// The inner frame's child that holds @p page (QWizard's page area), or nullptr.
+    QWidget* pageAreaOf(QWizardPage* page) const {
+        const QWidget* frame = page != nullptr ? innerFrameOf(page) : nullptr;
+        return frame != nullptr ? childHolding(frame, page) : nullptr;
+    }
+
+    /// Runs @p widget's layout now, if it has one, so its children stand where they are to be.
+    static void settle(const QWidget* widget) {
+        if (widget != nullptr && widget->layout() != nullptr) {
+            widget->layout()->activate();
+        }
+    }
+
+    /// The box layout in @p layout (or nested in it) that holds @p button, or nullptr.
+    static QBoxLayout* rowHolding(QLayout* layout, const QWidget* button) {
+        if (layout == nullptr || button == nullptr) {
+            return nullptr;
+        }
+        auto* row = qobject_cast<QBoxLayout*>(layout);
+        if (row != nullptr && row->indexOf(button) >= 0) {
+            return row;
+        }
+        for (int index = 0; index < layout->count(); ++index) {
+            if (QBoxLayout* inner = rowHolding(layout->itemAt(index)->layout(), button)) {
+                return inner;
+            }
+        }
+        return nullptr;
+    }
+
+    /// The button row stands 16 px in from the frame's sides and bottom, as a dialog's buttons do,
+    /// and 12 below the line above it (UI standard sections 2 and 18); QWizard gave it the style's
+    /// 11 on every side, and gives it again whenever it rebuilds its layout, so each fit sets it.
+    void fitButtonRow(const QWidget* frame) const {
+        QBoxLayout* row = rowHolding(frame->layout(), m_wizard->button(QWizard::CancelButton));
+        if (row != nullptr) {
+            row->setContentsMargins(
+                ui::kMarginLarge, ui::kMarginMedium, ui::kMarginLarge, ui::kMarginLarge);
+        }
+    }
+
+    void fit(QWizardPage* page) {
+        const QWidget* area = pageAreaOf(page);
+        QLayout* layout = page != nullptr ? page->layout() : nullptr;
+        if (area == nullptr || layout == nullptr || m_fitting) {
+            return;
+        }
+        // Running the layouts moves and resizes the page, whose events come back here.
+        m_fitting = true;
+        const QWidget* frame = innerFrameOf(page);
+        fitButtonRow(frame);
+        settle(frame);
+        settle(area);
+        const QRect inner = page->contentsRect();
+        const QPoint at = page->mapTo(frame, inner.topLeft());
+        const int left_inset = at.x();
+        const int right_inset = frame->width() - (at.x() + inner.width());
+        const int top_inset = at.y() - headerBottom(frame, area);
+        const int left = std::max(0, ui::kMarginLarge - left_inset);
+        const int right = std::max(0, ui::kMarginLarge - right_inset);
+        const int top = std::max(0, ui::kMarginLarge - top_inset);
+        // QWizard pads the page area by one margin above and below, so the bottom takes the top's.
+        layout->setContentsMargins(left, top, right, top);
+        layout->activate();
+        m_fitting = false;
+    }
+
+    QWizard* m_wizard = nullptr;
+    bool m_fitting = false;
+};
+
 /// @brief One look for every wizard, in both themes. Left to the platform, a wizard took Windows'
 ///        Aero frame in light and fell back to the classic one, with "< Back" and "Next >", in
 ///        dark; the backup and restore wizards chose ModernStyle, so the Partition Manager wizards
@@ -451,6 +614,17 @@ inline void useAppWizardStyle(QWizard* wizard) {
     for (const QWizard::WizardButton which : {QWizard::BackButton, QWizard::CancelButton}) {
         wizard->button(which)->setStyleSheet(ui::kSecondaryButtonStyle);
     }
+    // Plain words, no "<" or ">" drawn as arrows (owner, 2026-11-19): Qt's own labels are "< Back"
+    // and "Next >" in some styles. The mnemonics stay, as Qt has them, for Alt+B, Alt+N, Alt+F.
+    wizard->setButtonText(QWizard::BackButton, QObject::tr("&Back"));
+    wizard->setButtonText(QWizard::NextButton, QObject::tr("&Next"));
+    wizard->setButtonText(QWizard::FinishButton, QObject::tr("&Finish"));
+    wizard->setButtonText(QWizard::CancelButton, QObject::tr("Cancel"));
+    // The visible page inset, 16 px in every style and at every scale (WizardPageInset).
+    auto* inset = new WizardPageInset(wizard);
+    QObject::connect(wizard, &QWizard::currentIdChanged, inset, [wizard, inset](int /*id*/) {
+        inset->watch(wizard->currentPage());
+    });
 }
 
 /// @brief An item delegate that puts a cell widget in its whole cell. Qt places a cell widget in
@@ -483,10 +657,145 @@ inline void placeCellWidgetsInWholeCells(QAbstractItemView* view) {
 ///        the restore's "Microsoft.Windows.SecureAssessmen..." beside a half-empty package column,
 ///        "VS Code Extensi..." beside the size (review 4, Y8); and a check-box column was 177 px
 ///        wide with its box at the left under a centred header (Y16).
+///        Every column stays resizable by its user (owner, 2026-11-19), and the default no longer
+///        squeezes the name column: ResizeToContents on Version and Publisher took the whole width
+///        before the Stretch name column got any, so the backup wizard's application list showed
+///        "App", no names and blank group rows. See ReadableColumns.
+/// The object name ReadableColumns carries on its header: it has no Q_OBJECT (a header-only class
+/// AUTOMOC does not see), so findChild<ReadableColumns*> cannot find it; hasReadableColumns can.
+inline constexpr auto kReadableColumnsObjectName = "sakReadableColumns";
+
+class ReadableColumns final : public QObject {
+public:
+    ReadableColumns(QHeaderView* header, int primary_column)
+        : QObject(header), m_header(header), m_primary(primary_column) {
+        setObjectName(QString::fromLatin1(kReadableColumnsObjectName));
+        header->setSectionResizeMode(QHeaderView::Interactive);
+        header->setStretchLastSection(true);
+        auto* view = qobject_cast<QAbstractItemView*>(header->parentWidget());
+        if (view != nullptr) {
+            // Wider than the view: scroll sideways rather than squeeze a column (owner,
+            // 2026-11-19).
+            view->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+            view->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+            view->viewport()->installEventFilter(this);
+        }
+        // Only a divider the user drags (or double-clicks) ends the automatic fit: the stretched
+        // last section is resized by Qt on every view resize too.
+        header->viewport()->installEventFilter(this);
+        connect(header, &QHeaderView::sectionResized, this, [this] {
+            m_user_sized = m_user_sized || (m_pressed && !m_fitting);
+        });
+        if (const QAbstractItemModel* model = header->model()) {
+            connect(model, &QAbstractItemModel::rowsInserted, this, &ReadableColumns::scheduleFit);
+            connect(model, &QAbstractItemModel::modelReset, this, &ReadableColumns::scheduleFit);
+            connect(model, &QAbstractItemModel::layoutChanged, this, &ReadableColumns::scheduleFit);
+        }
+        scheduleFit();
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == m_header->viewport()) {
+            if (event->type() == QEvent::MouseButtonPress ||
+                event->type() == QEvent::MouseButtonDblClick) {
+                m_pressed = true;
+            } else if (event->type() == QEvent::MouseButtonRelease) {
+                m_pressed = false;
+            }
+            return false;
+        }
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
+            scheduleFit();
+        }
+        return false;
+    }
+
+private:
+    void scheduleFit() {
+        if (m_user_sized || m_pending) {
+            return;
+        }
+        m_pending = true;
+        QMetaObject::invokeMethod(
+            this,
+            [this] {
+                m_pending = false;
+                fit();
+            },
+            Qt::QueuedConnection);
+    }
+
+    /// A section's least width: its header text with the padding and sort chevron, and never
+    /// under the header's minimum section size, to which Qt raises any narrower section. A
+    /// check-box or icon column with no header text came out at that minimum, wider than counted,
+    /// so the row ran past the view and a table scrolled sideways (pm5, Advanced Uninstall).
+    [[nodiscard]] int headerTextWidth(int section) const {
+        constexpr int kSectionPadding = (2 * ui::kCssPaddingLargePx) + ui::kUiIconTiny;
+        const QString label = m_header->model()->headerData(section, Qt::Horizontal).toString();
+        return std::max(m_header->fontMetrics().horizontalAdvance(label) + kSectionPadding,
+                        m_header->minimumSectionSize());
+    }
+
+    /// The name column's least width: its header, and its contents up to a third of the view.
+    [[nodiscard]] int primaryNeed(const QAbstractItemView* view, int available) const {
+        constexpr int kPrimaryShareDivisor = 3;
+        return std::max(headerTextWidth(m_primary),
+                        std::min(view->sizeHintForColumn(m_primary),
+                                 available / kPrimaryShareDivisor));
+    }
+
+    /// Sizes every visible column but the name column to its contents, never under its header;
+    /// returns their total width.
+    int sizeOtherColumns(const QAbstractItemView* view) {
+        int others = 0;
+        for (int section = 0; section < m_header->count(); ++section) {
+            if (section == m_primary || m_header->isSectionHidden(section)) {
+                continue;
+            }
+            const int width = std::max(headerTextWidth(section), view->sizeHintForColumn(section));
+            m_header->resizeSection(section, width);
+            others += width;
+        }
+        return others;
+    }
+
+    void fit() {
+        const auto* view = qobject_cast<const QAbstractItemView*>(m_header->parentWidget());
+        if (m_user_sized || view == nullptr || m_header->model() == nullptr) {
+            return;
+        }
+        const int available = view->viewport()->width();
+        // Every other column as wide as its contents (a publisher, an address, a path reads whole),
+        // and the name column the room left, never under a third of the view (or its contents, when
+        // narrower). When that is wider than the view, the view scrolls sideways rather than
+        // squeeze a column (owner, 2026-11-19).
+        const bool has_primary = m_primary >= 0 && m_primary < m_header->count();
+        const int primary_need = has_primary ? primaryNeed(view, available) : 0;
+        m_fitting = true;
+        const int others = sizeOtherColumns(view);
+        if (has_primary) {
+            m_header->resizeSection(m_primary, std::max(available - others, primary_need));
+        }
+        m_fitting = false;
+    }
+
+    QHeaderView* m_header;
+    int m_primary;
+    bool m_fitting{false};
+    bool m_pending{false};
+    bool m_pressed{false};
+    bool m_user_sized{false};
+};
+
+/// @brief Gives @p header the app's column policy (ReadableColumns), @p stretch_column the name.
 inline void fitColumnsToContents(QHeaderView* header, int stretch_column) {
-    header->setStretchLastSection(false);
-    header->setSectionResizeMode(QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(stretch_column, QHeaderView::Stretch);
+    new ReadableColumns(header, stretch_column);
+}
+
+/// @brief True when fitColumnsToContents sizes @p header's columns.
+inline bool hasReadableColumns(const QHeaderView* header) {
+    return header->findChild<QObject*>(QString::fromLatin1(kReadableColumnsObjectName),
+                                       Qt::FindDirectChildrenOnly) != nullptr;
 }
 
 /// @brief Sets @p item's text colour, or clears it back to the view's own when @p color is
@@ -767,6 +1076,18 @@ inline void configureStandardTable(QTableView* table, QAbstractItemView::Selecti
     table->setAlternatingRowColors(true);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->verticalHeader()->setVisible(false);
+}
+
+/// A tooltip that shows @p text exactly as written. Qt shows a tooltip as rich text whenever it
+/// looks like markup (Qt::mightBeRichText), and escaping alone would then show the entities on a
+/// tooltip that does not look like markup, so the text is escaped AND marked as rich text (<qt>);
+/// line breaks are kept. For tooltips built from outside text (a mail subject, a folder name).
+inline QString plainToolTip(const QString& text) {
+    if (text.isEmpty()) {
+        return {};
+    }
+    return QStringLiteral("<qt>%1</qt>")
+        .arg(text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
 }
 
 }  // namespace sak

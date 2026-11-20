@@ -7,12 +7,14 @@
 #include "sak/actions/screenshot_settings_action.h"
 
 #include "sak/action_constants.h"
+#include "sak/app_paths.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/network_adapter_inspector.h"
 #include "sak/process_runner.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDeadlineTimer>
@@ -22,7 +24,6 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QProcess>
-#include <QSaveFile>
 #include <QScreen>
 #include <QTextStream>
 #include <QThread>
@@ -567,11 +568,14 @@ bool ScreenshotSettingsAction::closeSettingsWindowWeOpened() {
 }
 
 bool ScreenshotSettingsAction::openSettingsLink(const QString& ms_uri) {
-    // explorer.exe by absolute Windows-directory path (it is NOT a System32 binary): a
-    // shell-open resolves through the same CreateProcess search order as any other launch, so a
-    // bare name lets a planted explorer.exe run. Refuse the try rather than fall back to it.
-    return sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"),
-                                         {QString("ms-settings:%1").arg(ms_uri)});
+    // Explorer by its absolute Windows-directory path, at the user's level (openInExplorer):
+    // unresolvable, or refused when the desktop shell cannot open it -> no try, no fallback.
+    auto opened = sak::openInExplorer({QString("ms-settings:%1").arg(ms_uri)});
+    if (!opened) {
+        sak::logWarning("ScreenshotSettingsAction: Settings did not open: {}",
+                        opened.error().toStdString());
+    }
+    return opened.has_value();
 }
 
 ScreenshotSettingsAction::PageOutcome ScreenshotSettingsAction::openAboutInItsOwnWindow(
@@ -696,7 +700,13 @@ ScreenshotSettingsAction::PageOutcome ScreenshotSettingsAction::savePage(const Q
                                                                          const QString& page_name,
                                                                          const QString& timestamp) {
     const QString filepath = output_dir.filePath(QString("%1_%2.png").arg(page_name, timestamp));
-    return page.save(filepath, "PNG") ? PageOutcome::Captured : PageOutcome::Failed;
+    // Encoded in memory, then written into the folder held without following a link.
+    QByteArray png;
+    QBuffer buffer(&png);
+    if (!buffer.open(QIODevice::WriteOnly) || !page.save(&buffer, "PNG")) {
+        return PageOutcome::Failed;
+    }
+    return sak::app_paths::saveFile(filepath, png) ? PageOutcome::Captured : PageOutcome::Failed;
 }
 
 ScreenshotSettingsAction::PageOutcome ScreenshotSettingsAction::outcomeOfAttempts(
@@ -830,20 +840,21 @@ bool ScreenshotSettingsAction::generateReport(const QString& output_dir_path,
     const QString report_path =
         output_dir.filePath(QString("Screenshot_Report_%1.txt").arg(timestamp));
 
-    QSaveFile report_file(report_path);
-    if (!report_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    auto report_file = sak::app_paths::stageFile(report_path);
+    if (!report_file) {
         Q_EMIT logMessage("Failed to open screenshot report for writing: " + report_path);
         return false;
     }
+    report_file->device().setTextModeEnabled(true);  // CRLF line ends, as before
 
     const QByteArray data =
         buildScreenshotReportText(monitor_count, capture, output_dir_path, timestamp).toUtf8();
-    if (report_file.write(data) != data.size()) {
-        report_file.cancelWriting();
+    if (report_file->device().write(data) != data.size()) {
+        // Returning discards the staged file.
         Q_EMIT logMessage("Incomplete write of screenshot report: " + report_path);
         return false;
     }
-    if (!report_file.commit()) {
+    if (!report_file->publish(sak::no_follow::Publish::ReplaceName)) {
         Q_EMIT logMessage("Failed to commit screenshot report: " + report_path);
         return false;
     }
@@ -867,14 +878,18 @@ bool ScreenshotSettingsAction::rejectInvalidOutputFolder() {
     return true;
 }
 
+// Each missing folder is made inside the one above it, held, so a link on the way refuses
+// instead of redirecting where the capture folder is made (QDir::mkpath followed it; F-L4-5).
 QString ScreenshotSettingsAction::createCaptureFolder(const QDir& output_dir) {
-    if (output_dir.mkpath(QStringLiteral("."))) {
+    const auto held = sak::app_paths::holdFolder(output_dir.absolutePath(), true);
+    if (held) {
         return {};
     }
-    sak::logWarning("Failed to create screenshot output directory: {}",
-                    output_dir.absolutePath().toStdString());
-    return QStringLiteral("Could not create the screenshot folder: %1")
-        .arg(QDir::toNativeSeparators(output_dir.absolutePath()));
+    sak::logWarning("Failed to create screenshot output directory: {}: {}",
+                    output_dir.absolutePath().toStdString(),
+                    held.error().toStdString());
+    return QStringLiteral("Could not create the screenshot folder: %1: %2")
+        .arg(QDir::toNativeSeparators(output_dir.absolutePath()), held.error());
 }
 
 int ScreenshotSettingsAction::detectMonitorCount() {

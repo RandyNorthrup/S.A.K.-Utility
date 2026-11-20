@@ -3,9 +3,12 @@
 
 #pragma once
 
+#include "sak/chocolatey_uninstall_worker.h"
+#include "sak/worker_base.h"
+
 #include <QCheckBox>
 #include <QComboBox>
-#include <QFuture>
+#include <QFutureWatcher>
 #include <QGroupBox>
 #include <QHash>
 #include <QHBoxLayout>
@@ -107,6 +110,8 @@ private Q_SLOTS:
     void onSearch();
     /** @brief Add the selected search result to the install queue */
     void onAddToQueue();
+    /// Uninstall the package selected in the search results (ChocolateyUninstallWorker).
+    void onUninstallSelected();
     /** @brief Remove the selected entry from the install queue */
     void onRemoveFromQueue();
     /** @brief Clear all entries from the install queue */
@@ -236,6 +241,10 @@ private:
      * disagree and let an offline bundle install start on top of a running online install.
      */
     [[nodiscard]] bool packageOperationInFlight() const;
+    /** @brief Run ChocolateyUninstallWorker for @p package_id (confirmed by the caller). */
+    void startPackageUninstall(const QString& package_id);
+    /** @brief An uninstall ended: give the controls back. */
+    void finishPackageUninstall();
     /** @brief Enable both control groups iff no package operation is in flight. */
     void refreshPackageOperationControls();
 
@@ -255,6 +264,7 @@ private:
     // Queue section
     QListWidget* m_queueList{nullptr};
     QPushButton* m_addToQueueButton{nullptr};
+    QPushButton* m_uninstall_selected_button{nullptr};
     QPushButton* m_removeFromQueueButton{nullptr};
     QPushButton* m_clearQueueButton{nullptr};
 
@@ -302,7 +312,10 @@ private:
     // Backend
     std::shared_ptr<ChocolateyManager> m_choco_manager;
     std::shared_ptr<AppInstallationWorker> m_worker;
-    std::unique_ptr<OfflineDeploymentWorker> m_offline_worker;
+    /// The running package uninstall, if any (one at a time, like an install).
+    WorkerPtr<ChocolateyUninstallWorker> m_uninstall_worker;
+    bool m_uninstall_in_progress{false};
+    std::shared_ptr<OfflineDeploymentWorker> m_offline_worker;
     // This run's package count and each failed package with its reason, for the end of run:
     // the reason was only ever in the log, and the status bar was left at the last success.
     int m_offline_total{0};
@@ -312,9 +325,26 @@ private:
     QString m_offline_action;
     bool m_offline_cancel_requested{false};
 
-    // Async
-    QFuture<void> m_searchFuture;
-    QFuture<void> m_offlineSearchFuture;
+    // Async. A search runs as a pool task that cannot be joined within a bound: it holds only
+    // raw pointers to its run and to m_choco_manager, and a search still running at teardown is
+    // cancelled (its choco process stopped) and kept, with both, in sak::ThreadCustody until it
+    // returns -- the GUI thread never waits for it.
+    struct PackageSearchRun;
+    /// Starts a search for @p query in the pool, watched by @p watcher; @p run is replaced by
+    /// the new search's run.
+    void startPackageSearch(QFutureWatcher<void>& watcher,
+                            std::shared_ptr<PackageSearchRun>& run,
+                            const QString& query,
+                            int max_results);
+    void connectSearchWatchers();
+    /// Teardown: cancels a search still running and hands it to sak::ThreadCustody.
+    void retainRunningSearch(const QFutureWatcher<void>& watcher,
+                             const std::shared_ptr<PackageSearchRun>& run,
+                             const QString& what);
+    QFutureWatcher<void> m_search_watcher;
+    QFutureWatcher<void> m_offline_search_watcher;
+    std::shared_ptr<PackageSearchRun> m_search_run;
+    std::shared_ptr<PackageSearchRun> m_offline_search_run;
     std::atomic<bool> m_search_in_progress{false};
     std::atomic<bool> m_offline_search_in_progress{false};
     bool m_install_in_progress{false};

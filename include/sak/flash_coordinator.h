@@ -65,7 +65,7 @@ struct FlashProgress {
     int completedDrives{};     // Number of drives completed
     QString currentOperation;  // Human-readable description
 
-    double getOverallProgress() const {
+    [[nodiscard]] double getOverallProgress() const {
         if (totalBytes == 0) {
             return 0.0;
         }
@@ -102,7 +102,7 @@ struct FlashResult {
     /// nothing read it back, and the result must say so rather than imply a verify.
     bool verified = false;
 
-    bool hasErrors() const { return !failedDrives.isEmpty(); }
+    [[nodiscard]] bool hasErrors() const { return !failedDrives.isEmpty(); }
     int totalDrives() const { return successfulDrives.size() + failedDrives.size(); }
 };
 
@@ -316,7 +316,7 @@ Q_SIGNALS:
      * @param newState New state
      * @param message Human-readable message
      */
-    void stateChanged(sak::FlashState newState, const QString& message);
+    void stateChanged(sak::FlashState new_state, const QString& message);
 
     /**
      * @brief Emitted periodically during operation
@@ -351,7 +351,7 @@ Q_SIGNALS:
     void flashError(const QString& error);
 
 private Q_SLOTS:
-    void onWorkerProgress(double percentage, qint64 bytesWritten);
+    void onWorkerProgress(double percentage, qint64 bytes_written);
     void onWorkerCompleted(const sak::ValidationResult& result);
     void onWorkerFailed(const QString& error);
 
@@ -503,37 +503,37 @@ private:
     std::unique_ptr<ImageSource> m_imageSource;
     /// Size a measurement found for this run's compressed image, handed to every worker's source
     /// so none of them decodes it again just to answer size(). 0 when there is none.
-    qint64 m_measuredImageBytes = 0;
+    qint64 m_measured_image_bytes = 0;
     /// The running measurement, or null. Non-null also refuses a new run, so a stale finish cannot
     /// continue a run that has since been replaced.
     QFutureWatcher<sak::CompressedImageMeasurement>* m_measureWatcher = nullptr;
     QFuture<sak::CompressedImageMeasurement> m_measureFuture;
     std::vector<sak::WorkerPtr<FlashWorker>> m_workers;
 
-    mutable QMutex m_mutex;                  ///< Guards m_state, m_progress, m_result
-    sak::FlashState m_state;                 // Protected by m_mutex
-    sak::FlashProgress m_progress;           // Protected by m_mutex
-    sak::FlashResult m_result;               // Protected by m_mutex
-    QSet<const QObject*> m_reportedWorkers;  ///< Workers that reported a terminal (m_mutex)
+    mutable QMutex m_mutex;                   ///< Guards m_state, m_progress, m_result
+    sak::FlashState m_state;                  // Protected by m_mutex
+    sak::FlashProgress m_progress;            // Protected by m_mutex
+    sak::FlashResult m_result;                // Protected by m_mutex
+    QSet<const QObject*> m_reported_workers;  ///< Workers that reported a terminal (m_mutex)
 
     bool m_verificationEnabled;
-    qint64 m_bufferSize;
-    int m_maxConcurrentWrites;
+    qint64 m_buffer_size;
+    int m_max_concurrent_writes;
     bool m_ejectOnCompletion;
     /// Index of the first worker in m_workers that has not been started yet.
     /// Everything before it is running or finished. Protected by m_mutex.
     size_t m_nextWorkerIndex;
     // Initialized in the constructor, not here: ValidationMode is only forward-declared in
     // this header, so its enumerators are not nameable at this point.
-    sak::ValidationMode m_validationMode;
+    sak::ValidationMode m_validation_mode;
     std::atomic<bool> m_isCancelled;
 
-    QStringList m_targetDrives;
+    QStringList m_target_drives;
     /// Targets whose PERSISTENT OFFLINE attribute this run set and has not cleared
     /// yet. Written and read only on the coordinator (run-driving) thread, so it is
     /// not part of the m_mutex set; it exists so a teardown that never reaches
     /// emitTerminalOutcome (destructor, cancel during the synchronous phase) can still
     /// bring the disks back instead of stranding them offline.
-    QStringList m_offlinedDrives;
-    QElapsedTimer m_flashTimer;  ///< Wall-clock for FlashResult::elapsedSeconds
+    QStringList m_offlined_drives;
+    QElapsedTimer m_flash_timer;  ///< Wall-clock for FlashResult::elapsedSeconds
 };

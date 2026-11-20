@@ -1,0 +1,266 @@
+{
+ "schema": 1,
+ "name": "Install App Now",
+ "group": "Software",
+ "icon": "install",
+ "summary": "Install an approved application through SAK package management first, then verify installation state and record evidence.",
+ "order": 50,
+ "inputs": [
+  {
+   "id": "app_name",
+   "label": "Application name",
+   "type": "text",
+   "required": true
+  },
+  {
+   "id": "package_id",
+   "label": "Chocolatey package id",
+   "type": "text",
+   "required": true
+  }
+ ],
+ "requires": [
+  {
+   "id": "sak_package_manager",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  },
+  {
+   "id": "chocolatey_portable",
+   "kind": "bundled_tool",
+   "required": true,
+   "install": "already_bundled"
+  }
+ ],
+ "guidance": [
+  "instruction:software_install_policy",
+  "instruction:reporting_standard",
+  "skill:package-selection",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"install_app_now\". Changes: role and agents dropped; fallback_research: the web_read_only risk of a step that runs nothing was dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Install the requested application. Use SAK package manager before raw shell commands.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "identify-package",
+   "kind": "step",
+   "title": "Identify package",
+   "body": "Search the built-in SAK package manager for candidate packages before install or external source research.",
+   "action": {
+    "tool": "sak_package_manager",
+    "operation": "search",
+    "args": {
+     "query": "${app_name}"
+    }
+   },
+   "risk": "read_only",
+   "evidence": "Built-in package candidates are captured or ambiguity is reported.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "precheck",
+   "kind": "step",
+   "title": "Precheck",
+   "body": "Check whether selected package is already installed.",
+   "action": {
+    "tool": "sak_package_manager",
+    "operation": "is_installed",
+    "args": {
+     "package_id": "${package_id}"
+    }
+   },
+   "risk": "read_only",
+   "evidence": "Installed state is known.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "fallback-research-gate",
+   "kind": "decision",
+   "title": "Did precheck fail?",
+   "decide": "result:precheck",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "fallback-research",
+   "kind": "step",
+   "title": "Fallback research",
+   "body": "SAK package lookup failed before installation. Find official vendor installer sources, silent install guidance, checksum/signature guidance, and risks. Do not install from the web automatically.",
+   "evidence": "Official install source and next safe action are identified or unavailable. Output: official_install_sources.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "install-gate",
+   "kind": "decision",
+   "title": "Did precheck succeed?",
+   "decide": "result:precheck",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "install",
+   "kind": "step",
+   "title": "Install",
+   "body": "Install selected package after approval/restore-point gate if needed.",
+   "action": {
+    "tool": "sak_package_manager",
+    "operation": "install",
+    "args": {
+     "package_id": "${package_id}"
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Installer exits and output is captured.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "verify-gate",
+   "kind": "decision",
+   "title": "Did install succeed?",
+   "decide": "result:install",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "verify",
+   "kind": "step",
+   "title": "Verify",
+   "body": "Verify installed package and version.",
+   "action": {
+    "tool": "sak_package_manager",
+    "operation": "installed_version",
+    "args": {
+     "package_id": "${package_id}"
+    }
+   },
+   "risk": "read_only",
+   "evidence": "Installed state is verified.",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician-readable install report with evidence, package/source selection, actions/tools used, install result, verification status, logs/artifacts, cleanup status, residual risk, and follow-up.",
+   "evidence": "User understands result. Output: install_report.",
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve install logs and report artifacts; remove only temporary scratch files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 1000
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "SAK package manager was tried before raw choco/winget.",
+    "Install was approved according to access mode.",
+    "Installed version or failure reason is reported.",
+    "Output logs are preserved."
+   ],
+   "x": 0,
+   "y": 1100
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "identify-package",
+   "type": "flow"
+  },
+  {
+   "from": "identify-package",
+   "to": "precheck",
+   "type": "flow"
+  },
+  {
+   "from": "precheck",
+   "to": "fallback-research-gate",
+   "type": "flow"
+  },
+  {
+   "from": "fallback-research-gate",
+   "to": "fallback-research",
+   "type": "flow",
+   "label": "failed"
+  },
+  {
+   "from": "fallback-research",
+   "to": "install-gate",
+   "type": "flow"
+  },
+  {
+   "from": "fallback-research-gate",
+   "to": "install-gate",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "install-gate",
+   "to": "install",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "install",
+   "to": "verify-gate",
+   "type": "flow"
+  },
+  {
+   "from": "install-gate",
+   "to": "verify-gate",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "verify-gate",
+   "to": "verify",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "verify",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "verify-gate",
+   "to": "report",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

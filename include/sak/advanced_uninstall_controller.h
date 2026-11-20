@@ -12,6 +12,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QThread>
 #include <QVector>
 
@@ -85,8 +86,10 @@ public:
     /// @brief Remove only the registry entry (orphaned program)
     void removeRegistryEntry(const ProgramInfo& program);
 
-    /// @brief Clean selected leftover items
-    void cleanLeftovers(const QVector<LeftoverItem>& selected_items);
+    /// @brief Clean selected leftover items. Another account's items are deleted only when
+    ///        @p confirmed_accounts holds that account's SID (the technician confirmed it).
+    void cleanLeftovers(const QVector<LeftoverItem>& selected_items,
+                        const QStringList& confirmed_accounts = {});
 
     /// @brief True if @p item's type can go to the Recycle Bin (File/Folder or a file-shortcut
     ///        StartupEntry). Registry keys/values, services, tasks, firewall rules, shell
@@ -452,6 +455,8 @@ private:
     bool m_autoCleanSafePreference = true;
     bool m_showSystemComponents = false;
     bool m_useRecycleBin = false;
+    /// The accounts confirmed for the manual clean being started; cleared after it starts.
+    QStringList m_confirmed_accounts;
     bool m_selectAllByDefault = false;
 };
 

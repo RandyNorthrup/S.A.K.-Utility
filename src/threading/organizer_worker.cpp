@@ -77,7 +77,7 @@ std::expected<void, sak::error_code> validateTargetDirectory(
     dir_cfg.must_be_directory = true;
     dir_cfg.check_read_permission = true;
     dir_cfg.check_write_permission = !config.preview_mode;
-    auto dir_result = sak::input_validator::validatePath(
+    const auto dir_result = sak::input_validator::validatePath(
         std::filesystem::path(config.target_directory.toStdWString()), dir_cfg);
     if (!dir_result) {
         sak::logError("Target directory validation failed: {}", dir_result.error_message);
@@ -131,10 +131,10 @@ auto OrganizerWorker::execute() -> std::expected<void, sak::error_code> {
         }
 
         const auto& file = files[i];
-        auto category = categorizeFile(file);
+        const auto category = categorizeFile(file);
 
         if (!category.isEmpty()) {
-            auto operation = planMove(file, category);
+            const auto operation = planMove(file, category);
             m_planned_operations.push_back(operation);
         }
 
@@ -242,7 +242,7 @@ auto OrganizerWorker::scanDirectory()
 auto OrganizerWorker::categorizeFile(const std::filesystem::path& file_path) -> QString {
     const QString extension = QString::fromStdWString(file_path.extension().wstring());
     if (extension.isEmpty()) {
-        return QString();
+        return {};
     }
 
     // Remove leading dot and convert to lowercase
@@ -257,7 +257,7 @@ auto OrganizerWorker::categorizeFile(const std::filesystem::path& file_path) -> 
         }
     }
 
-    return QString();
+    return {};
 }
 
 auto OrganizerWorker::planMove(const std::filesystem::path& file_path, const QString& category)
@@ -350,13 +350,14 @@ auto OrganizerWorker::handleCollision(const MoveOperation& operation) -> std::fi
 
     // Default: rename with counter
     auto dest = operation.destination;
-    auto stem = dest.stem();
-    auto extension = dest.extension();
-    auto parent = dest.parent_path();
+    const auto stem = dest.stem();
+    const auto extension = dest.extension();
+    const auto parent = dest.parent_path();
 
     int counter = 1;
     while (std::filesystem::exists(dest)) {
-        auto new_filename = stem.wstring() + L"_" + std::to_wstring(counter) + extension.wstring();
+        const auto new_filename = stem.wstring() + L"_" + std::to_wstring(counter) +
+                                  extension.wstring();
         dest = parent / new_filename;
         ++counter;
     }

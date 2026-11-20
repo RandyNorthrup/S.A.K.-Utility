@@ -28,7 +28,7 @@ public:
 
     QString name() const override { return "Optimize Power Settings"; }
     QString description() const override { return "Switch to High performance power plan"; }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::SystemOptimization; }
     bool requiresAdmin() const override { return false; }
 
@@ -163,7 +163,7 @@ public:
         Switched,
         DiscoveryFailed,
         ActivationFailed,
-        VerificationFailed
+        VerificationFailed,
     };
 
     /// @brief The result message and closing log lines for a FAILED outcome. @p target_guid is
