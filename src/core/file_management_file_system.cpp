@@ -6,8 +6,11 @@
 
 #include "sak/file_management_file_system.h"
 
+#include "sak/app_paths.h"
 #include "sak/error_codes.h"
 #include "sak/file_hash.h"
+#include "sak/format_utils.h"
+#include "sak/no_follow_fs.h"
 #include "sak/partition_apfs_file_system_reader.h"
 #include "sak/partition_apfs_writer.h"
 #include "sak/partition_ext_file_system_reader.h"
@@ -20,7 +23,6 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
-#include <QSaveFile>
 #include <QSet>
 #include <QStorageInfo>
 #include <QtEndian>
@@ -388,8 +390,8 @@ bool localEntryLess(const QFileInfo& a, const QFileInfo& b) {
 }
 
 // Import order for one host directory level: a plain case-sensitive name compare, which is
-// what QDir::Name gave the import walk before it was bounded. It decides which entries survive
-// the per-directory cap, so it must not drift.
+// what QDir::Name gave the import walk before it was bounded. It decides the order a level is
+// copied in, and so which entries a stopped copy had already copied, so it must not drift.
 bool hostImportEntryLess(const QFileInfo& a, const QFileInfo& b) {
     return QString::compare(a.fileName(), b.fileName()) < 0;
 }
@@ -800,32 +802,34 @@ FileManagementMutationResult copyLocalFileStreamed(const QString& destPath,
     FileManagementMutationResult result;
     result.path = destPath;
     QFile src(hostPath);
-    // QSaveFile streams into a temporary and renames on commit(), so a canceled
-    // copy, a mid-stream read error, or a short/failed flush leaves any existing
-    // destination file untouched instead of truncating it to a partial file.
-    QSaveFile dst(destPath);
     if (!src.open(QIODevice::ReadOnly)) {
         result.blockers.append(
             QStringLiteral("Unable to read source file: %1").arg(src.errorString()));
         return result;
     }
-    if (!dst.open(QIODevice::WriteOnly)) {
-        result.blockers.append(QStringLiteral("Unable to write file: %1").arg(dst.errorString()));
+    // Streamed into a file staged under a random name in the held destination folder and renamed
+    // over the name only when complete, so a canceled copy, a mid-stream read error, or a
+    // short/failed flush leaves any existing destination file untouched instead of truncating it
+    // to a partial file, and a link at the folder is refused, never followed. Every early return
+    // discards the staged file.
+    auto staged = app_paths::stageFile(destPath);
+    if (!staged) {
+        result.blockers.append(
+            QStringLiteral("Unable to stage the copied file: %1").arg(staged.error()));
         return result;
     }
+    QFile& dst = staged->device();
     QByteArray window(kCopyWindowBytes, Qt::Uninitialized);
     uint64_t written = 0;
     for (;;) {
         if (observer.isCancelled()) {
-            // Files removes the partial destination of a canceled copy; cancelWriting
-            // discards the temporary and keeps the original destination intact.
-            dst.cancelWriting();
+            // Files removes the partial destination of a canceled copy; the staged file is
+            // discarded and the original destination kept intact.
             result.blockers.append(kFileManagementTransferCancelledBlocker);
             return result;
         }
         const qint64 n = src.read(window.data(), window.size());
         if (n < 0) {
-            dst.cancelWriting();
             result.blockers.append(
                 QStringLiteral("Read error while streaming: %1").arg(src.errorString()));
             return result;
@@ -834,7 +838,6 @@ FileManagementMutationResult copyLocalFileStreamed(const QString& destPath,
             break;
         }
         if (dst.write(window.constData(), n) != n) {
-            dst.cancelWriting();
             result.blockers.append(
                 QStringLiteral("Short write while streaming file: %1").arg(destPath));
             return result;
@@ -842,9 +845,9 @@ FileManagementMutationResult copyLocalFileStreamed(const QString& destPath,
         written += static_cast<uint64_t>(n);
         observer.addBytes(n);
     }
-    if (!dst.commit()) {
+    if (const auto published = staged->publish(no_follow::Publish::ReplaceName); !published) {
         result.blockers.append(
-            QStringLiteral("Unable to finalize file: %1").arg(dst.errorString()));
+            QStringLiteral("Unable to finalize file: %1").arg(published.error()));
         return result;
     }
     result.bytes_written = written;
@@ -1391,15 +1394,17 @@ FileManagementExportResult FileManagementFileSystemBridge::copyFileToHost(
         return result;
     }
 
-    // QSaveFile writes to a temporary and renames on commit, so a failed copy never
-    // truncates or destroys a pre-existing destination file, and commit() surfaces
-    // flush errors (disk full) instead of silently reporting a short file as ok.
-    QSaveFile dest(destination_path);
-    if (!dest.open(QIODevice::WriteOnly)) {
-        result.blockers.append(
-            QStringLiteral("Could not open destination %1 for writing.").arg(destination_path));
+    // Written to a file staged under a random name in the held destination folder and renamed
+    // over the name only when whole, so a failed copy never truncates or destroys a pre-existing
+    // destination file, publish() surfaces flush errors (disk full) instead of silently
+    // reporting a short file as ok, and a link at the folder is refused, never followed.
+    auto staged = app_paths::stageFile(destination_path);
+    if (!staged) {
+        result.blockers.append(QStringLiteral("Could not open destination %1 for writing: %2")
+                                   .arg(destination_path, staged.error()));
         return result;
     }
+    QFile& dest = staged->device();
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
     const QString local = source_path.trimmed().isEmpty() ? target.root_path : source_path;
@@ -1416,12 +1421,11 @@ FileManagementExportResult FileManagementFileSystemBridge::copyFileToHost(
     }
 
     if (!ok) {
-        dest.cancelWriting();
-        return result;
+        return result;  // the staged file is discarded
     }
-    if (!dest.commit()) {
+    if (const auto published = staged->publish(no_follow::Publish::ReplaceName); !published) {
         result.blockers.append(QStringLiteral("Could not finalize destination %1: %2")
-                                   .arg(destination_path, dest.errorString()));
+                                   .arg(destination_path, published.error()));
         return result;
     }
     result.ok = true;
@@ -1431,70 +1435,164 @@ FileManagementExportResult FileManagementFileSystemBridge::copyFileToHost(
 
 namespace {
 
-// Bounds shared by the recursive directory walks (export, import, and tree delete):
-// deep-enough for real trees, still finite so a cyclic or hostile directory graph
-// cannot run away.
+// Bounds shared by the recursive directory copies (export to the host, import from the host):
+//
+// - Depth guard: a walk descends at most kDirectoryExportMaxDepth folders below the folder being
+//   copied, so a cyclic or hostile directory graph cannot run away. Real trees stay well inside
+//   it. A folder past the guard STOPS the copy with a blocker naming it and counting the items
+//   directly inside it: the copy fails as incomplete, it never "succeeds with warnings".
+// - Memory budget, not a per-folder count cap: one listing is already bounded by the readers'
+//   own scan caps (and by the max_entries each level asks for), but a walk holds every listing
+//   on its recursion path at once, because each level keeps its listing while it recurses into
+//   its children. kDirectoryCopyMaxHeldEntries bounds that SUM. A folder of any size copies as
+//   long as its listing fits in what is left of the budget; a folder whose listing does not fit
+//   STOPS the copy with a blocker naming it, and nothing more is copied at any level.
+// - Cancellation runs through the observer (kFileManagementTransferCancelledBlocker).
+//
+// There is deliberately no wall-clock time budget: a long, legitimate copy must not fail on a
+// timer, and the user can cancel it.
 constexpr int kDirectoryExportMaxDepth = 32;
-constexpr int kDirectoryExportMaxEntriesPerDirectory = 10'000;
+constexpr int kDirectoryCopyMaxHeldEntries = 250'000;
+
+// What one directory copy carries across its recursion: the entries held by the listings on the
+// current path, and whether a stop blocker has been recorded (after which every level returns
+// at once, so nothing more is copied anywhere in the tree).
+struct DirectoryWalkState {
+    int held_entries{0};
+    bool stopped{false};
+
+    // Entries a new listing may still hold without the path's total passing the budget.
+    [[nodiscard]] int remainingEntries() const {
+        return kDirectoryCopyMaxHeldEntries - held_entries;
+    }
+};
+
+QString itemCount(const qint64 count) {
+    return countOf(count, QStringLiteral("item"), QStringLiteral("items"));
+}
 
 struct DirectoryExportContext {
     const FileManagementTarget& target;
     uint64_t max_file_bytes{};
     FileManagementDirectoryExportResult& result;
     const FileManagementTransferObserver& observer;
+    DirectoryWalkState walk{};
 };
 
-void exportEntryToHost(const DirectoryExportContext& ctx,
+void exportEntryToHost(DirectoryExportContext& ctx,
                        const FileManagementEntry& entry,
                        const QDir& host_dir,
                        int depth,
                        QSet<QString>& emitted_host_names);
 
-void exportDirectoryLevel(const DirectoryExportContext& ctx,
+// A folder past the depth guard: count what sits directly inside it (within what is left of the
+// memory budget) so the blocker can say exactly what was not copied, then stop the walk.
+void stopExportPastDepthGuard(DirectoryExportContext& ctx, const QString& source_path) {
+    ctx.walk.stopped = true;
+    const int remaining = ctx.walk.remainingEntries();
+    const FileManagementListResult listing =
+        FileManagementFileSystemBridge::listDirectory(ctx.target, source_path, remaining + 1);
+    if (!listing.ok) {
+        const QString reason = listing.blockers.isEmpty()
+                                   ? QStringLiteral("the listing gave no reason")
+                                   : listing.blockers.join(QStringLiteral("; "));
+        ctx.result.blockers.append(
+            QStringLiteral("Folder export stopped at %1: it lies more than %2 folders below the "
+                           "folder being copied, so its contents were not copied, and they could "
+                           "not be counted (%3). Nothing more was copied after it, and the export "
+                           "is marked failed because it is incomplete.")
+                .arg(source_path, QString::number(kDirectoryExportMaxDepth), reason));
+        return;
+    }
+    if (listing.entries.size() > static_cast<qsizetype>(remaining)) {
+        ctx.result.entries_skipped += remaining + 1;
+        ctx.result.blockers.append(
+            QStringLiteral("Folder export stopped at %1: it lies more than %2 folders below the "
+                           "folder being copied, so its contents (more than %3) were not copied. "
+                           "Nothing more was copied after it, and the export is marked failed "
+                           "because it is incomplete.")
+                .arg(source_path, QString::number(kDirectoryExportMaxDepth), itemCount(remaining)));
+        return;
+    }
+    ctx.result.entries_skipped += static_cast<int>(listing.entries.size());
+    ctx.result.blockers.append(
+        QStringLiteral("Folder export stopped at %1: it lies more than %2 folders below the folder "
+                       "being copied, so its contents (%3) were not copied. Nothing more was "
+                       "copied after it, and the export is marked failed because it is "
+                       "incomplete.")
+            .arg(source_path,
+                 QString::number(kDirectoryExportMaxDepth),
+                 itemCount(listing.entries.size())));
+}
+
+// A listing that does not fit in what is left of the memory budget. The raw listing was asked
+// for one entry past the remaining budget, so the true count beyond it is not known.
+void stopExportOverBudget(DirectoryExportContext& ctx,
+                          const QString& source_path,
+                          const int remaining) {
+    ctx.walk.stopped = true;
+    ctx.result.entries_skipped += remaining + 1;
+    ctx.result.blockers.append(
+        QStringLiteral("Folder export stopped at %1: it holds more than %2, more than the copy "
+                       "can keep track of alongside the folders above it, so its contents were "
+                       "not copied. Nothing more was copied after it, and the export is marked "
+                       "failed because it is incomplete.")
+            .arg(source_path, itemCount(remaining)));
+}
+
+void exportListedEntries(DirectoryExportContext& ctx,
+                         const QVector<FileManagementEntry>& entries,
+                         const QDir& host_dir,
+                         const int depth) {
+    // Host names already emitted at THIS level (case-folded, because the host volume is typically
+    // case-insensitive): two source entries mapping to one host name must fail closed, not silently
+    // overwrite. Scoped per level so identical names under different parents are fine.
+    QSet<QString> emitted_host_names;
+    for (const FileManagementEntry& entry : entries) {
+        // A stop blocker anywhere in the tree ends the copy: nothing more is copied at any level.
+        if (ctx.walk.stopped) {
+            return;
+        }
+        if (ctx.observer.isCancelled()) {
+            ctx.result.blockers.append(kFileManagementTransferCancelledBlocker);
+            return;
+        }
+        exportEntryToHost(ctx, entry, host_dir, depth, emitted_host_names);
+    }
+}
+
+void exportDirectoryLevel(DirectoryExportContext& ctx,
                           const QString& source_path,
                           const QDir& host_dir,
                           const int depth) {
     if (depth > kDirectoryExportMaxDepth) {
-        ++ctx.result.entries_skipped;
-        ctx.result.warnings.append(
-            QStringLiteral("Skipped %1: exceeds the export depth bound.").arg(source_path));
+        stopExportPastDepthGuard(ctx, source_path);
         return;
     }
-    // Request one past the cap so an over-full directory is detected precisely
-    // (a plain cap-sized listing cannot tell "exactly full" from "truncated").
-    const FileManagementListResult listing = FileManagementFileSystemBridge::listDirectory(
-        ctx.target, source_path, kDirectoryExportMaxEntriesPerDirectory + 1);
+    // Request one past the remaining budget so a listing that would overflow it is detected
+    // precisely (a budget-sized listing cannot tell "exactly full" from "truncated").
+    const int remaining = ctx.walk.remainingEntries();
+    const FileManagementListResult listing =
+        FileManagementFileSystemBridge::listDirectory(ctx.target, source_path, remaining + 1);
     if (!listing.ok) {
         ctx.result.blockers.append(listing.blockers.isEmpty()
                                        ? QStringLiteral("Could not list %1.").arg(source_path)
                                        : listing.blockers.join(QStringLiteral("; ")));
         return;
     }
+    if (listing.entries.size() > static_cast<qsizetype>(remaining)) {
+        stopExportOverBudget(ctx, source_path, remaining);
+        return;
+    }
     ctx.result.warnings.append(listing.warnings);
-    qsizetype process = listing.entries.size();
-    if (process > kDirectoryExportMaxEntriesPerDirectory) {
-        ctx.result.entries_skipped +=
-            static_cast<int>(process - kDirectoryExportMaxEntriesPerDirectory);
-        ctx.result.warnings.append(
-            QStringLiteral("%1 holds more than %2 entries; the remainder was skipped.")
-                .arg(source_path)
-                .arg(kDirectoryExportMaxEntriesPerDirectory));
-        process = kDirectoryExportMaxEntriesPerDirectory;
-    }
-    // Host names already emitted at THIS level (case-folded, because the host volume is typically
-    // case-insensitive): two source entries mapping to one host name must fail closed, not silently
-    // overwrite. Scoped per level so identical names under different parents are fine.
-    QSet<QString> emitted_host_names;
-    for (qsizetype index = 0; index < process; ++index) {
-        if (ctx.observer.isCancelled()) {
-            ctx.result.blockers.append(kFileManagementTransferCancelledBlocker);
-            return;
-        }
-        exportEntryToHost(ctx, listing.entries.at(index), host_dir, depth, emitted_host_names);
-    }
+    // This level holds its listing while it recurses into its children.
+    const int held = static_cast<int>(listing.entries.size());
+    ctx.walk.held_entries += held;
+    exportListedEntries(ctx, listing.entries, host_dir, depth);
+    ctx.walk.held_entries -= held;
 }
 
-void exportEntryToHost(const DirectoryExportContext& ctx,
+void exportEntryToHost(DirectoryExportContext& ctx,
                        const FileManagementEntry& entry,
                        const QDir& host_dir,
                        const int depth,
@@ -1530,9 +1628,10 @@ void exportEntryToHost(const DirectoryExportContext& ctx,
     }
     emitted_host_names.insert(host_key);
     if (entry.directory) {
-        if (!host_dir.mkpath(host_name)) {
-            ctx.result.blockers.append(QStringLiteral("Could not create host directory %1.")
-                                           .arg(host_dir.filePath(host_name)));
+        // Made inside its held parent, never through a link (QDir::mkpath followed one; F-L4-5).
+        if (const auto made = app_paths::holdFolder(host_dir.filePath(host_name), true); !made) {
+            ctx.result.blockers.append(QStringLiteral("Could not create host directory %1: %2")
+                                           .arg(host_dir.filePath(host_name), made.error()));
             return;
         }
         ++ctx.result.directories_created;
@@ -1572,12 +1671,14 @@ FileManagementDirectoryExportResult FileManagementFileSystemBridge::exportDirect
     const FileManagementTransferObserver& observer) {
     FileManagementDirectoryExportResult result;
     result.destination = destination_dir;
-    if (!QDir().mkpath(destination_dir)) {
-        result.blockers.append(
-            QStringLiteral("Could not create destination directory %1.").arg(destination_dir));
+    // Each missing folder is made inside the one above it, held: QDir::mkpath followed a junction
+    // on the way and made the folders inside its target (F-L4-5).
+    if (const auto made = app_paths::holdFolder(destination_dir, true); !made) {
+        result.blockers.append(QStringLiteral("Could not create destination directory %1: %2")
+                                   .arg(destination_dir, made.error()));
         return result;
     }
-    const DirectoryExportContext ctx{
+    DirectoryExportContext ctx{
         .target = target, .max_file_bytes = max_file_bytes, .result = result, .observer = observer};
     exportDirectoryLevel(ctx, source_path, QDir(destination_dir), 0);
     // ok == "the walk hit no hard blocker"; it is NOT a wholeness claim BY DESIGN.
@@ -1615,6 +1716,7 @@ struct DirectoryImportContext {
     const FileManagementTarget& target;
     FileManagementDirectoryImportResult& result;
     const FileManagementTransferObserver& observer;
+    DirectoryWalkState walk{};
 };
 
 // The import walk copies every kind of host entry it can (special entries are reported and
@@ -1623,41 +1725,75 @@ struct DirectoryImportContext {
 constexpr QDir::Filters kHostImportFilters = QDir::AllEntries | QDir::NoDotAndDotDot |
                                              QDir::Hidden | QDir::System;
 
-void importEntryFromHost(const DirectoryImportContext& ctx,
+void importEntryFromHost(DirectoryImportContext& ctx,
                          const QFileInfo& info,
                          const QString& destination_dir,
                          int depth);
 
-void importDirectoryLevel(const DirectoryImportContext& ctx,
+// Stream a host folder through the same bounded top-N collector the listing path uses, keeping
+// at most one entry past what is left of the memory budget. The former QDir::entryInfoList
+// materialized the WHOLE directory (one stat per entry) before any bound was applied, so a
+// hostile source directory could exhaust memory ahead of the bound that was meant to stop it
+// (B8-20). The collector counts what it does not keep, so the folder's exact total is still
+// known, and it reports an unreadable directory as an error rather than as an empty level.
+BoundedDirectoryWalk collectImportLevel(const DirectoryImportContext& ctx,
+                                        const QString& host_dir) {
+    return collectBoundedEntries(
+        host_dir, kHostImportFilters, ctx.walk.remainingEntries() + 1, hostImportEntryLess);
+}
+
+qint64 importLevelTotal(const BoundedDirectoryWalk& level) {
+    return static_cast<qint64>(level.entries.size()) + level.dropped;
+}
+
+// A host folder past the depth guard: count what sits directly inside it so the blocker can say
+// exactly what was not copied, then stop the walk.
+void stopImportPastDepthGuard(DirectoryImportContext& ctx, const QString& host_dir) {
+    ctx.walk.stopped = true;
+    const BoundedDirectoryWalk level = collectImportLevel(ctx, host_dir);
+    if (level.failed()) {
+        ctx.result.blockers.append(
+            QStringLiteral("Folder import stopped at %1: it lies more than %2 folders below the "
+                           "folder being copied, so its contents were not copied, and they could "
+                           "not be counted (%3). Nothing more was copied after it, and the import "
+                           "is marked failed because it is incomplete.")
+                .arg(host_dir, QString::number(kDirectoryExportMaxDepth), level.error));
+        return;
+    }
+    const qint64 total = importLevelTotal(level);
+    ctx.result.entries_skipped += static_cast<int>(total);
+    ctx.result.blockers.append(
+        QStringLiteral("Folder import stopped at %1: it lies more than %2 folders below the folder "
+                       "being copied, so its contents (%3) were not copied. Nothing more was "
+                       "copied after it, and the import is marked failed because it is "
+                       "incomplete.")
+            .arg(host_dir, QString::number(kDirectoryExportMaxDepth), itemCount(total)));
+}
+
+// A host folder whose listing does not fit in what is left of the memory budget. The collector
+// counted every entry it did not keep, so the blocker states the folder's exact total.
+void stopImportOverBudget(DirectoryImportContext& ctx,
                           const QString& host_dir,
-                          const QString& destination_dir,
-                          const int depth) {
-    if (depth > kDirectoryExportMaxDepth) {
-        ++ctx.result.entries_skipped;
-        ctx.result.warnings.append(
-            QStringLiteral("Skipped %1: exceeds the import depth bound.").arg(host_dir));
-        return;
-    }
-    // Stream the level through the same bounded top-N collector the listing path uses. The
-    // former QDir::entryInfoList materialized the WHOLE directory (one stat per entry) before
-    // the cap was applied, so a hostile source directory could exhaust memory ahead of the
-    // bound that was meant to stop it (B8-20). The collector also reports an unreadable
-    // directory as an error, so a source level that could not be read is a hard blocker rather
-    // than an empty level that silently imports nothing.
-    const BoundedDirectoryWalk walk = collectBoundedEntries(
-        host_dir, kHostImportFilters, kDirectoryExportMaxEntriesPerDirectory, hostImportEntryLess);
-    if (walk.failed()) {
-        ctx.result.blockers.append(walk.error);
-        return;
-    }
-    if (walk.dropped > 0) {
-        ctx.result.entries_skipped += walk.dropped;
-        ctx.result.warnings.append(
-            QStringLiteral("%1 holds more than %2 entries; the remainder was skipped.")
-                .arg(host_dir)
-                .arg(kDirectoryExportMaxEntriesPerDirectory));
-    }
-    for (const QFileInfo& info : walk.entries) {
+                          const qint64 total) {
+    ctx.walk.stopped = true;
+    ctx.result.entries_skipped += static_cast<int>(total);
+    ctx.result.blockers.append(
+        QStringLiteral("Folder import stopped at %1: it holds %2, more than the %3 the copy can "
+                       "still keep track of alongside the folders above it, so its contents were "
+                       "not copied. Nothing more was copied after it, and the import is marked "
+                       "failed because it is incomplete.")
+            .arg(host_dir, itemCount(total), QString::number(ctx.walk.remainingEntries())));
+}
+
+void importListedEntries(DirectoryImportContext& ctx,
+                         const std::vector<QFileInfo>& entries,
+                         const QString& destination_dir,
+                         const int depth) {
+    for (const QFileInfo& info : entries) {
+        // A stop blocker anywhere in the tree ends the copy: nothing more is copied at any level.
+        if (ctx.walk.stopped) {
+            return;
+        }
         if (ctx.observer.isCancelled()) {
             ctx.result.blockers.append(kFileManagementTransferCancelledBlocker);
             return;
@@ -1666,7 +1802,32 @@ void importDirectoryLevel(const DirectoryImportContext& ctx,
     }
 }
 
-void importEntryFromHost(const DirectoryImportContext& ctx,
+void importDirectoryLevel(DirectoryImportContext& ctx,
+                          const QString& host_dir,
+                          const QString& destination_dir,
+                          const int depth) {
+    if (depth > kDirectoryExportMaxDepth) {
+        stopImportPastDepthGuard(ctx, host_dir);
+        return;
+    }
+    const BoundedDirectoryWalk level = collectImportLevel(ctx, host_dir);
+    if (level.failed()) {
+        ctx.result.blockers.append(level.error);
+        return;
+    }
+    const qint64 total = importLevelTotal(level);
+    if (total > ctx.walk.remainingEntries()) {
+        stopImportOverBudget(ctx, host_dir, total);
+        return;
+    }
+    // This level holds its listing while it recurses into its children.
+    const int held = static_cast<int>(level.entries.size());
+    ctx.walk.held_entries += held;
+    importListedEntries(ctx, level.entries, destination_dir, depth);
+    ctx.walk.held_entries -= held;
+}
+
+void importEntryFromHost(DirectoryImportContext& ctx,
                          const QFileInfo& info,
                          const QString& destination_dir,
                          const int depth) {
@@ -1735,7 +1896,7 @@ FileManagementDirectoryImportResult FileManagementFileSystemBridge::importDirect
                 : created.blockers.join(QStringLiteral("; ")));
         return result;
     }
-    const DirectoryImportContext ctx{.target = target, .result = result, .observer = observer};
+    DirectoryImportContext ctx{.target = target, .result = result, .observer = observer};
     importDirectoryLevel(ctx, source.absoluteFilePath(), destination_path, 0);
     result.ok = result.blockers.isEmpty();
     result.complete = result.ok && result.symlinks_skipped == 0 && result.entries_skipped == 0;
@@ -1830,9 +1991,13 @@ FileManagementMutationResult FileManagementFileSystemBridge::createDirectory(
         FileManagementMutationResult result;
         result.file_system = target.file_system;
         result.path = path;
-        result.ok = QDir().mkpath(path);
+        // Each missing folder is made inside the one above it, held: QDir::mkpath followed a
+        // junction on the way and made the folder inside its target (F-L4-5).
+        const auto made = app_paths::holdFolder(path, true);
+        result.ok = made.has_value();
         if (!result.ok) {
-            result.blockers.append(QStringLiteral("Unable to create directory: %1").arg(path));
+            result.blockers.append(
+                QStringLiteral("Unable to create directory: %1: %2").arg(path, made.error()));
         }
         return result;
     }
@@ -1875,47 +2040,20 @@ FileManagementMutationResult FileManagementFileSystemBridge::createDirectory(
 
 namespace {
 
-// True when @p path is a reparse point (symlink, junction, or mount point). A
-// Windows JUNCTION is missed by QFileInfo::isSymLink() and std::filesystem's
-// symlink checks, so the reparse attribute is read directly (mirrors
-// archive_service isReparsePoint / file_scanner isReparsePointEntry). Such an
-// entry must never be traversed by a recursive delete: descending would delete
-// the LINK's target, which lives outside the user-selected tree (R5-P9-2).
-bool isReparsePointPath(const QString& path) {
-    const DWORD attrs = GetFileAttributesW(path.toStdWString().c_str());
-    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-}
-
-// Remove a reparse-point entry by unlinking the LINK itself, never its target.
-// RemoveDirectoryW (QDir::rmdir) drops a directory junction/mount point without
-// touching the tree it points at; a file symlink is removed with QFile::remove.
-bool removeReparsePointEntry(const QString& path) {
-    if (QDir().rmdir(path)) {
-        return true;
+// Delete the file @p path in a local target: its folder held without following a link, the name
+// removed by a handle that does not follow one either (a link there goes, never its target).
+// QFile::remove followed a junction above the name (F-L4-5). A missing file is an error, as it
+// was: the person asked to delete something that is not there.
+std::expected<void, QString> removeLocalFile(const QString& path) {
+    const QFileInfo info(path);
+    const auto folder = no_follow::HeldDirectory::open(info.absolutePath());
+    if (!folder) {
+        return std::unexpected(folder.error());
     }
-    return QFile::remove(path);
-}
-
-// Depth-first delete that removes reparse-point children as links (without
-// traversing them) and recurses only into real directories, then removes the
-// now-empty directory. Mirrors QDir::removeRecursively but with the reparse
-// check that catches Windows junctions QFileInfo::isSymLink() misses (R5-P9-2).
-bool removeTreeNoReparse(const QString& dir_path) {
-    QDir dir(dir_path);
-    bool ok = true;
-    const QFileInfoList entries =
-        dir.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
-    for (const QFileInfo& entry : entries) {
-        const QString child = entry.absoluteFilePath();
-        if (isReparsePointPath(child)) {
-            ok = removeReparsePointEntry(child) && ok;
-        } else if (entry.isDir()) {
-            ok = removeTreeNoReparse(child) && ok;
-        } else {
-            ok = QFile::remove(child) && ok;
-        }
+    if (no_follow::entryKind(folder->filePath(info.fileName())) == no_follow::EntryKind::Missing) {
+        return std::unexpected(QStringLiteral("it does not exist"));
     }
-    return dir.rmdir(dir_path) && ok;
+    return no_follow::removeFile(*folder, info.fileName());
 }
 
 // Local recursive directory delete, with its own catastrophic-target refusal.
@@ -1935,13 +2073,25 @@ FileManagementMutationResult deleteLocalDirectory(const FileManagementTarget& ta
                 .arg(path));
         return result;
     }
-    // A reparse-point target is removed as a LINK, never traversed; otherwise walk
-    // the tree with the same rule applied to every child so a junction planted
-    // inside the selected tree cannot redirect the delete outside it (R5-P9-2).
-    result.ok = isReparsePointPath(path) ? removeReparsePointEntry(path)
-                                         : removeTreeNoReparse(path);
+    // The folder that holds it is opened without following a link, so a junction above the
+    // folder cannot point the delete somewhere else (F-L4-5). no_follow::removeTree then removes a
+    // link (the folder itself or any entry inside) as the link, never what it points at (R5-P9-2;
+    // it replaced this file's own walker, which checked each entry by path before deleting it).
+    const QFileInfo info(path);
+    const auto parent = no_follow::HeldDirectory::open(info.absolutePath());
+    std::expected<void, QString> removed;
+    if (!parent) {
+        removed = std::unexpected(parent.error());
+    } else if (no_follow::entryKind(parent->filePath(info.fileName())) ==
+               no_follow::EntryKind::Missing) {
+        removed = std::unexpected(QStringLiteral("it does not exist"));
+    } else {
+        removed = no_follow::removeTree(parent->filePath(info.fileName()));
+    }
+    result.ok = removed.has_value();
     if (!result.ok) {
-        result.blockers.append(QStringLiteral("Unable to delete directory: %1").arg(path));
+        result.blockers.append(
+            QStringLiteral("Unable to delete directory: %1: %2").arg(path, removed.error()));
     }
     return result;
 }
@@ -2003,6 +2153,11 @@ FileManagementMutationResult FileManagementFileSystemBridge::deleteDirectory(
 
 namespace {
 
+// The tree delete keeps a per-directory entry cap (the copies above replaced theirs with a
+// memory budget). It refuses an over-full directory BEFORE removing anything in it, so the cap
+// can only refuse a delete, never lose data; depth shares the copies' kDirectoryExportMaxDepth.
+constexpr int kDirectoryDeleteMaxEntriesPerDirectory = 10'000;
+
 // Depth-first tree delete for backends whose directory delete fails closed on a
 // non-empty directory (the APFS guard stays): every child file and subdirectory is
 // removed through the same certified per-entry commits, then the emptied directory
@@ -2023,7 +2178,7 @@ FileManagementMutationResult deleteDirectoryTreeDepthFirst(const FileManagementT
     // first N entries and then fail closed on the still-non-empty parent, leaving
     // the tree partially and irreversibly destroyed.
     const FileManagementListResult listing = FileManagementFileSystemBridge::listDirectory(
-        target, path, kDirectoryExportMaxEntriesPerDirectory + 1);
+        target, path, kDirectoryDeleteMaxEntriesPerDirectory + 1);
     if (!listing.ok) {
         FileManagementMutationResult result;
         result.file_system = target.file_system;
@@ -2033,7 +2188,7 @@ FileManagementMutationResult deleteDirectoryTreeDepthFirst(const FileManagementT
                                    : listing.blockers.join(QStringLiteral("; ")));
         return result;
     }
-    if (listing.entries.size() > kDirectoryExportMaxEntriesPerDirectory ||
+    if (listing.entries.size() > kDirectoryDeleteMaxEntriesPerDirectory ||
         !listing.warnings.isEmpty()) {
         // Fail closed BEFORE removing anything so we never partially destroy a
         // directory we cannot finish enumerating.
@@ -2044,7 +2199,7 @@ FileManagementMutationResult deleteDirectoryTreeDepthFirst(const FileManagementT
             QStringLiteral("Directory %1 has more than %2 entries; aborting before any deletion "
                            "to avoid partial, irreversible destruction.")
                 .arg(path)
-                .arg(kDirectoryExportMaxEntriesPerDirectory));
+                .arg(kDirectoryDeleteMaxEntriesPerDirectory));
         return result;
     }
     for (const FileManagementEntry& entry : listing.entries) {
@@ -2066,7 +2221,7 @@ FileManagementMutationResult FileManagementFileSystemBridge::deleteDirectoryTree
         return *blocked;
     }
     const QString fs = normalizedFileSystem(target.file_system);
-    // Local (reparse-aware recursive walk) and HFS+ (deleteFolderTree) already
+    // Local (no_follow::removeTree) and HFS+ (deleteFolderTree) already
     // remove a whole tree in one operation; everything else empties depth-first.
     if (target.local_file_system || fs == QStringLiteral("hfsplus") ||
         fs == QStringLiteral("hfsx")) {
@@ -2091,25 +2246,24 @@ FileManagementMutationResult FileManagementFileSystemBridge::writeFile(
         FileManagementMutationResult result;
         result.file_system = target.file_system;
         result.path = path;
-        // QSaveFile writes to a temporary and atomically renames on commit(), so
-        // a short write (e.g. the destination volume runs out of space) leaves
-        // the original file intact instead of truncating it to zero and losing
-        // the previous contents.
-        QSaveFile file(path);
-        if (!file.open(QIODevice::WriteOnly)) {
+        // Written to a file staged under a random name in the held folder and renamed over the
+        // name only when whole, so a short write (e.g. the destination volume runs out of space)
+        // leaves the original file intact instead of truncating it to zero and losing the
+        // previous contents, and a link at the folder is refused, never followed.
+        auto staged = app_paths::stageFile(path);
+        if (!staged) {
             result.blockers.append(
-                QStringLiteral("Unable to write file: %1").arg(file.errorString()));
+                QStringLiteral("Unable to stage the file being written: %1").arg(staged.error()));
             return result;
         }
-        const qint64 written = file.write(data);
+        const qint64 written = staged->device().write(data);
         if (written != static_cast<qint64>(data.size())) {
             result.blockers.append(QStringLiteral("Short write while writing file: %1").arg(path));
-            file.cancelWriting();
-            return result;
+            return result;  // the staged file is discarded
         }
-        if (!file.commit()) {
+        if (const auto published = staged->publish(no_follow::Publish::ReplaceName); !published) {
             result.blockers.append(
-                QStringLiteral("Failed to commit file %1: %2").arg(path, file.errorString()));
+                QStringLiteral("Failed to commit file %1: %2").arg(path, published.error()));
             return result;
         }
         result.bytes_written = static_cast<uint64_t>(written);
@@ -2209,9 +2363,11 @@ FileManagementMutationResult FileManagementFileSystemBridge::deleteFile(
         FileManagementMutationResult result;
         result.file_system = target.file_system;
         result.path = path;
-        result.ok = QFile::remove(path);
+        const auto removed = removeLocalFile(path);
+        result.ok = removed.has_value();
         if (!result.ok) {
-            result.blockers.append(QStringLiteral("Unable to delete file: %1").arg(path));
+            result.blockers.append(
+                QStringLiteral("Unable to delete file: %1: %2").arg(path, removed.error()));
         }
         return result;
     }
@@ -2434,9 +2590,15 @@ FileManagementMutationResult FileManagementFileSystemBridge::renameEntry(
         FileManagementMutationResult result;
         result.file_system = target.file_system;
         result.path = destination_path;
-        result.ok = QFile::rename(source_path, destination_path);
+        // A rename by handle into the held destination folder: QFile::rename followed a junction
+        // above either name, and fell back to a copy and delete across volumes (F-L4-5). An
+        // existing destination refuses, as QFile::rename did.
+        const auto moved =
+            no_follow::moveTo(source_path, destination_path, no_follow::Publish::NoReplace);
+        result.ok = moved.has_value();
         if (!result.ok) {
-            result.blockers.append(QStringLiteral("Unable to rename: %1").arg(source_path));
+            result.blockers.append(
+                QStringLiteral("Unable to rename: %1: %2").arg(source_path, moved.error()));
         }
         return result;
     }

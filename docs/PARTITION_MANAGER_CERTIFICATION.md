@@ -32,6 +32,23 @@ The level says what ran on what, and there is no level for hardware in general.
 
 The defrag row needs a real drive that spins, on a physical PC. It passes when Windows reports the drive's media type as `HDD`, or when Windows reports `Unspecified` and the drive itself reports a nonzero rotation rate through the bundled smartctl. A rate never overrules any other answer from Windows, so a drive Windows calls `SSD` fails whatever rate it reports, and a drive that reports no rate fails. The row records the two facts separately, Windows' media type exactly as Windows gives it and smartctl's rotation rate, and the verifier decides from both. The rig's Seagate Expansion Desk 8 TB is on USB, behind a bridge that hides its type: on this device Windows did not report a hard disk, it said `Unspecified`, and the drive reported 5425 rpm. A VirtualBox disk is not accepted at all, whatever it reports. A claim about a real device comes from a row that ran on that device, on a physical PC with the drive plugged straight in. VirtualBox on the rig's Mac cannot do this: over xHCI macOS refuses authorization and Windows gets Code 10, and on a USB 2 controller VirtualBox refuses a SuperSpeed device. A raw-disk link would show Windows a `VBOX HARDDISK` on SATA, which can only count as a virtual machine. The words the site may use are generated from the status and appear in the block below.
 
+## Supplementary rows
+
+`supplementary_gates`, the matrix's third group (v0.9.4), widens the rig and bus the evidence covers. It is not a level, and it holds no level back.
+
+- `win10.*` copies the virtual-disk, data and boot rows to a Windows 10 guest (build 19045, a Hyper-V VM on testpc1). Its report must say it ran on that build.
+- `sata.*` copies the SSD and data device rows to a disk behind VirtualBox's Intel AHCI controller, which Windows reports as SATA. The evidence class is `emulated_sata`: emulated, never a drive. A physical row can never be met by it.
+- `sanitize.*` are rows of their own, not copies (v0.9.4, NVMe Sanitize): `sanitize.refused-mounted` shows the app refuses to start a sanitize while the drive has a mounted volume, and `sanitize.block-erase` runs the drive's own Block Erase through the app on the pinned NVMe drive, proved by the drive's Sanitize Status log page (read past the app) and by markers that no longer read back. They run in the `sanitize-device` group, right after `ssd-device` has left the drive blank: the live row re-reads the test PC's claim files first and stops if another lane's claim names the drive, and it removes no volume, so one still mounted stops it. Only an accepted live row lets the words say the app sanitized a drive.
+
+Each supplementary row runs the body of the row it copies, with the same steps and checks, and only what it may run on is narrower. The level stays computed from `vhd_scenarios` and `external_gates`, because another guest Windows or an emulated bus says more about breadth and nothing more about hardware. An accepted supplementary row adds its own generated sentence to what the site may say. A missing or rejected one adds nothing. Whenever an emulated SATA row is accepted, the words also say that internal SATA drives were not tested.
+
+How they run:
+
+- The final run takes `-Win10RigFile <rig file>` and then runs the `win10.*` rows as a chain of their own (`win10-rig`: vhd, the five data rows that need no device, boot-uefi, boot-bios), at the same time as the VirtualBox chain. The rig file names the Hyper-V host, a host-name guard, the VM and its folder. The guest's password stays on that host. The VM starts from its `pre-round8` checkpoint, as the VirtualBox VM does.
+- On Hyper-V, the rows' disks are fixed VHDX up to 16 GiB, because Windows refuses a full format on a thin disk. The larger boot-group disks (the migration target, the BIOS install and its scratch) are dynamic, or they would not fit the host. The boot proofs start each disk alone in a throwaway `sakcert-*` VM: Generation 1 for BIOS, and Generation 2 with Secure Boot for UEFI. Hyper-V cannot change a VM's generation, so the MBR-to-GPT row's "now turn on EFI" step makes the VM again as Generation 2 with the same disk. Hyper-V has no virtual USB storage, so `external.usb-removable` has no Windows 10 copy.
+- The Hyper-V host's rig drive is also the owner's own Windows (testpc1's C:). Every disk creation, system-disk clone, checkpoint merge, guest job and rows step there first checks that it leaves at least 10 GB free, counting what the rig's dynamic disks may still grow by (up to the size of the rig's Windows each), and refuses before writing anything if not. The BIOS fixture's copy of the system disk is a differencing disk on a `sakcert-frozen` checkpoint of the rig, not a copy of Windows. Deleting that copy removes the checkpoint (a merge of the rig's own changes, room-checked; nothing of the copy goes back), whether the group passed or failed, and a stale frozen checkpoint stops the next clone.
+- `sata.*` rows run in the `sata-virtual` group on the VirtualBox rig, after boot-bios, whether or not devices are pinned.
+
 ## The freeze rule
 
 Docs and the site may change after a freeze. Code may not.
@@ -41,6 +58,10 @@ Docs and the site may change after a freeze. Code may not.
 ## Which evidence counts
 
 `scripts/select_partition_manager_evidence.ps1` selects one run by writing `artifacts/partition-manager-certification/evidence/current/index.json`. Status and verification read only that index. Older runs stay in git as history and can never be picked up as current. Evidence from before 2026-11-04 tested Windows and VirtualBox commands rather than this app, and does not count.
+
+Evidence carries no hardware or machine identifier in the clear (2026-11-17). The step client records a disk's Get-Disk UniqueId, a serial, a device path and a volume GUID only as SHA-256 (`disk_unique_id_sha256`, `serial_sha256`, `<key>_sha256` in a payload), and before it writes a report it replaces any copy of an identifier it saw (every disk's, partition's and volume's) found in free text, such as a script's output, with `sha256:<hash>`. Selection then refuses a row that holds a name from `-DenyNames`, or a pinned drive's UniqueId or serial: the final run reads those live from the drives the pin file names (rig action `PinIdentities`), holds them only in memory, and passes them as `-DenyIdentifiers`. Selection finds them as written, JSON-escaped, or as Windows PowerShell escapes them, in any case, and its refusal names the file, never the value. Evidence published before then still holds three raw UniqueIds of testpc2's NVMe drive; the final recertification replaces those rows, and git history keeps them.
+
+The same rule holds for every script under `scripts/` and `tests/`: a drive's serial or UniqueId reaches a report only as `ConvertTo-HardwareIdHash` (in `scripts/partition_manager_storage.ps1`) writes it, and the BIOS serial is not read at all. `scripts/check_no_raw_hardware_identifiers.ps1` fails a script that writes one raw (a pre-commit hook on changed scripts, and a whole-tree T2 hook). A line that only compares such a value or keeps it in memory, or writes it only to a pin file outside the repository, says so with `# raw-identifier-ok: <why>`. The older `artifacts/partition-manager-certification/vm-lab` evidence holds raw `unique_id` values of VirtualBox and VHD virtual disks: random identifiers of throwaway virtual disks, not the owner's hardware, and they stay as they are.
 
 ## Running it
 
@@ -517,7 +538,7 @@ has since lifted that to a 24 TiB cap. The 2026-06-12 PDT / 2026-06-13 UTC
 JMicron run (`run-20260612-192652`, 51,170,148,352-byte target) is retained as
 Windows-side evidence only: the macOS recovery kernel later rejected that large
 generated APFS target with spaceman checkpoint/container corruption. Current
-Windows-side small-target proof passed on JMicron serial `DD56419883A5B`, Disk 2
+Windows-side small-target proof passed on a JMicron USB enclosure, Disk 2
 Partition 2, 134,217,728 bytes, with report
 `artifacts\file-management-live-certification\disk2-apfs-128mb-raw-format\report.json`.
 Apple-native validation has since been completed across the full A1-A8 driver
@@ -542,7 +563,7 @@ file extent payload blocks are read as data, not as APFS object metadata.
 File Management live cross-filesystem proof is destructive and separate from
 the Partition Manager matrix. Current Windows-side live evidence passed through
 `scripts\run_file_management_live_filesystem_certification.ps1` on pinned
-expendable raw media. APFS passed on JMicron serial `DD56419883A5B`, Disk 2
+expendable raw media. APFS passed on a JMicron USB enclosure, Disk 2
 Partition 2, 134,217,728 bytes, with File Explorer create/write/read,
 duplicate-finder, advanced-search, delete-file, negative-read, and
 delete-directory proof at

@@ -45,8 +45,7 @@ function Test-IsVirtualBoxGuest {
             [string]$system.Manufacturer,
             [string]$system.Model,
             [string]$bios.Manufacturer,
-            [string]$bios.SMBIOSBIOSVersion,
-            [string]$bios.SerialNumber
+            [string]$bios.SMBIOSBIOSVersion
         ) -join " "
         return ($identityText -match "VirtualBox|innotek")
     }
@@ -135,7 +134,7 @@ function Get-DiskSnapshot {
     return [pscustomobject]@{
         disk_number = [int]$disk.Number
         friendly_name = [string]$disk.FriendlyName
-        serial_number = [string]$disk.SerialNumber
+        serial_sha256 = ConvertTo-HardwareIdHash ([string]$disk.SerialNumber)
         bus_type = [string]$disk.BusType
         partition_style = [string]$disk.PartitionStyle
         size_bytes = [uint64]$disk.Size

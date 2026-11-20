@@ -126,7 +126,7 @@ bool RunningWorkExitGuard::askToCancel(Intent intent,
     RunningOperations::setChangeListener([this, &box, go_ahead, intent](const QObject* finished) {
         refreshPrompt(&box, go_ahead, intent, finished);
     });
-    const auto stop_following = qScopeGuard([]() { RunningOperations::setChangeListener({}); });
+    const auto stop_following = qScopeGuard([] { RunningOperations::setChangeListener({}); });
     box.exec();
     return !m_prompt_outlived && box.clickedButton() == go_ahead;
 }

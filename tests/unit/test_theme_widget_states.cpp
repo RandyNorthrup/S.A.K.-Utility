@@ -41,6 +41,7 @@
 #include <QStatusBar>
 #include <QStyleFactory>
 #include <QStyleOptionButton>
+#include <QStyleOptionGroupBox>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QTextDocument>
@@ -50,6 +51,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <cstdlib>
 
 using sak::ui::AppThemeMode;
 
@@ -161,17 +163,6 @@ bool isPrimaryFill(const QColor& color) {
     return color.blue() > 200 && color.red() < 120 && color.green() < 170;
 }
 
-/// The block of the app style sheet that starts with @p selectors.
-QString sheetBlock(const QString& selectors) {
-    const QString sheet = qApp->styleSheet();
-    const qsizetype start = sheet.indexOf(selectors);
-    if (start < 0) {
-        return {};
-    }
-    const qsizetype end = sheet.indexOf(QLatin1Char('}'), start);
-    return sheet.mid(start, end - start);
-}
-
 QString propertyIn(const QString& block, const QString& name) {
     const QRegularExpression pattern(QStringLiteral(R"((?<![-\w])%1\s*:\s*([^;]+);)").arg(name));
     return pattern.match(block).captured(1).trimmed();
@@ -201,6 +192,9 @@ private Q_SLOTS:
     void placeholderTextReachesAa();
     void plainContainersTakeTheirParentsSurface();
     void groupBoxesCardsAndTabPanesShareOneBorder();
+    void applyingEitherThemeWarnsNothing();
+    void groupBoxTitleStopsTheBorder_data();
+    void groupBoxTitleStopsTheBorder();
     void statusBarLinkButtonsHaveNoButtonFill();
     void submenuArrowClearsTheLongestLabel();
     void explorerChromeButtonsShowTheirOwnState();
@@ -588,6 +582,92 @@ void ThemeWidgetStatesTests::plainContainersTakeTheirParentsSurface() {
              QColor(group_image.pixel(group_fill_point)).name());
 }
 
+namespace {
+
+QStringList g_theme_warnings;
+
+void collectThemeWarning(QtMsgType type,
+                         const QMessageLogContext& /*context*/,
+                         const QString& message) {
+    if (type == QtWarningMsg && message.contains(QStringLiteral("Argument missing"))) {
+        g_theme_warnings << message;
+    }
+}
+
+}  // namespace
+
+// The theme's style sheets are templates filled by QString::arg. A placeholder taken out of a
+// template while its .arg stayed only warns at run time, and every colour after it shifts by one:
+// the group-box legend took the group fill out of two templates (%17, and the dark %9; 2026-11-19).
+void ThemeWidgetStatesTests::applyingEitherThemeWarnsNothing() {
+    g_theme_warnings.clear();
+    const QtMessageHandler previous = qInstallMessageHandler(collectThemeWarning);
+    sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Dark);
+    sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Light);
+    qInstallMessageHandler(previous);
+    QVERIFY2(g_theme_warnings.isEmpty(), qPrintable(g_theme_warnings.join(QLatin1Char(';'))));
+}
+
+void ThemeWidgetStatesTests::groupBoxTitleStopsTheBorder_data() {
+    QTest::addColumn<AppThemeMode>("mode");
+    QTest::newRow("light") << AppThemeMode::Light;
+    QTest::newRow("dark") << AppThemeMode::Dark;
+}
+
+// The legend is notched into the border (owner, 2026-11-19): the border line stops a gap short of
+// the title on each side and never runs through it. A "background: transparent" on the title
+// turned Qt's clip off, and the line struck through "Thermal Monitor". Run at QT_SCALE_FACTOR 1.5
+// too (the capture job does).
+void ThemeWidgetStatesTests::groupBoxTitleStopsTheBorder() {
+    QFETCH(AppThemeMode, mode);
+    sak::ui::applyWindows11Theme(*qApp, mode);
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* group = new QGroupBox(QStringLiteral("Thermal Monitor"), &window);
+    auto* inner = new QVBoxLayout(group);
+    inner->addWidget(new QLabel(QStringLiteral("CPU"), group));
+    group->setMinimumSize(320, 90);
+    layout->addWidget(group);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QStyleOptionGroupBox option;
+    option.initFrom(group);
+    option.text = group->title();
+    option.subControls = QStyle::SC_GroupBoxFrame | QStyle::SC_GroupBoxLabel;
+    const QRect label = group->style()->subControlRect(
+        QStyle::CC_GroupBox, &option, QStyle::SC_GroupBoxLabel, group);
+    const QRect frame = group->style()->subControlRect(
+        QStyle::CC_GroupBox, &option, QStyle::SC_GroupBoxFrame, group);
+    // The border runs through the title's line.
+    QVERIFY2(
+        std::abs(label.center().y() - frame.top()) <= 1,
+        qPrintable(
+            QStringLiteral("title centre %1, border %2").arg(label.center().y()).arg(frame.top())));
+    const QImage image = group->grab().toImage();
+    const qreal ratio = image.devicePixelRatio();
+    const QColor border(mode == AppThemeMode::Dark
+                            ? QString::fromLatin1(sak::ui::kColorDarkBorderDefault)
+                            : QString::fromLatin1(sak::ui::kColorBorderDefault));
+    // Along the border's row, from the title's left padding to its right padding: no border pixel.
+    constexpr int kGap = sak::ui::kSpacingSmall;
+    int crossings = 0;
+    const int y = qRound(frame.top() * ratio);
+    for (int x = qRound((label.left() - kGap + 1) * ratio);
+         x < qRound((label.right() + kGap) * ratio);
+         ++x) {
+        const QColor pixel = image.pixelColor(x, y);
+        const bool is_border = std::abs(pixel.red() - border.red()) < 12 &&
+                               std::abs(pixel.green() - border.green()) < 12 &&
+                               std::abs(pixel.blue() - border.blue()) < 12;
+        crossings += is_border ? 1 : 0;
+    }
+    QVERIFY2(crossings == 0,
+             qPrintable(QStringLiteral("%1 border pixels cross the title").arg(crossings)));
+    // And the line is there beside it: a notch, not a missing border.
+    const QColor beside = image.pixelColor(qRound((label.right() + kGap + 20) * ratio), y);
+    QVERIFY2(std::abs(beside.red() - border.red()) < 12, qPrintable(beside.name()));
+}
+
 // Cards, group boxes and tab panes drew three border shades and two fills for one role.
 void ThemeWidgetStatesTests::groupBoxesCardsAndTabPanesShareOneBorder() {
     QWidget window;
@@ -611,8 +691,13 @@ void ThemeWidgetStatesTests::groupBoxesCardsAndTabPanesShareOneBorder() {
     const QImage card_image = card->grab().toImage();
     QCOMPARE(QColor(group_image.pixel(0, group_image.height() / 2)).name(), border);
     QCOMPARE(QColor(card_image.pixel(0, card_image.height() / 2)).name(), border);
-    QCOMPARE(QColor(group_image.pixel(4, group_image.height() / 2)).name(),
-             QColor(card_image.pixel(4, card_image.height() / 2)).name());
+    // A group box has no fill of its own (its title is a legend notched into the border, and a
+    // fill drew under half of it, owner 2026-11-19): inside it is the surface it sits on.
+    const QImage window_image = window.grab().toImage();
+    const QPoint inside_group = group->mapTo(&window, QPoint(4, group->height() / 2));
+    const QPoint beside_group = group->mapTo(&window, QPoint(-2, group->height() / 2));
+    QCOMPARE(QColor(window_image.pixel(inside_group)).name(),
+             QColor(window_image.pixel(beside_group)).name());
     const QImage tab_image = tabs->grab().toImage();
     QWidget* page = tabs->widget(0);
     const QPoint pane_edge = page->mapTo(tabs, QPoint(0, page->height() / 2));
@@ -1032,8 +1117,14 @@ void ThemeWidgetStatesTests::uncheckedBoxesHaveAVisibleOutline() {
     QFETCH(AppThemeMode, mode);
     sak::ui::applyWindows11Theme(*qApp, mode);
     const QString sheet = qApp->styleSheet();
-    const qsizetype start =
-        sheet.lastIndexOf(QStringLiteral("QCheckBox::indicator, QAbstractItemView::indicator {"));
+    // The rule that outlines a check box. Its selector list may go on to further indicators (a
+    // multi-select menu's entries) and wrap, so it is found by pattern; the last is the theme's.
+    static const QRegularExpression kOutlineRule(QStringLiteral(
+        R"(QCheckBox::indicator,\s*QAbstractItemView::indicator(?:,\s*[^,{:]+::indicator)*\s*\{)"));
+    qsizetype start = -1;
+    for (auto rules = kOutlineRule.globalMatch(sheet); rules.hasNext();) {
+        start = rules.next().capturedStart();
+    }
     QVERIFY(start >= 0);
     const QString block = sheet.mid(start, sheet.indexOf(QLatin1Char('}'), start) - start);
     static const QRegularExpression kBorder(

@@ -40,7 +40,10 @@ void PartitionImageVolumeLockTests::scriptBuilder_createImageVolumeLocksRuntime(
     QFETCH(bool, offline);
     constexpr uint64_t kImageBytes = 4096;
     constexpr uint64_t kPartitionBytes = 1024;
-    constexpr int kRuntimeTimeoutMs = 180'000;
+    // The fixture runs every lock control in one Windows PowerShell: 82 s alone on testpc2, and
+    // 191 s with the machine 71% busy (T2 r4, which a 180 s bound failed). 600 s is three times
+    // the loaded run.
+    constexpr int kRuntimeTimeoutMs = 600'000;
     PartitionTarget target;
     target.disk_number = DiskNumber{7};
     target.kind = partition ? PartitionTargetKind::Partition : PartitionTargetKind::Disk;

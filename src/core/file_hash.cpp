@@ -21,6 +21,7 @@
 #include <iomanip>
 #include <sstream>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace sak {
@@ -113,7 +114,7 @@ auto file_hasher::verifyHash(const std::filesystem::path& file_path,
     // An empty file_path is reported as file_not_found by calculateHash, and an
     // empty expected_hash simply does not match. No asserts: both are handled
     // identically in Release, and asserting would abort a Debug build instead.
-    auto calculated = calculateHash(file_path, nullptr, stop_token);
+    auto calculated = calculateHash(file_path, nullptr, std::move(stop_token));
     if (!calculated) {
         return std::unexpected(calculated.error());
     }

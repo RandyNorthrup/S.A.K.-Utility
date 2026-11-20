@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <cstdint>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -81,8 +82,8 @@ WORD keyNameVk(const QString& name) {
 }  // namespace
 
 bool parseKeyChord(const QString& chord,
-                   QVector<unsigned short>& modifiers,
-                   unsigned short& main_key) {
+                   QVector<std::uint16_t>& modifiers,
+                   std::uint16_t& main_key) {
     // KeepEmptyParts so a leading/trailing/doubled '+' (e.g. "Ctrl++S", "+S", "Ctrl+") surfaces as
     // an empty segment and is rejected, rather than being silently dropped into a different chord.
     const QStringList parts = chord.split(QLatin1Char('+'), Qt::KeepEmptyParts);

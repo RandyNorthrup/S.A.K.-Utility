@@ -19,9 +19,13 @@
 #include <QtTest/QtTest>
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -39,6 +43,7 @@ using sak::testfixtures::mcp::failureDiagnostic;
 using sak::testfixtures::mcp::OwnedChildDeadline;
 constexpr int kChildLifetimeMs = 10'000;
 constexpr int kProcessWaitMs = 5000;
+constexpr int kStillRunningProbeMs = 200;
 constexpr int kPollMs = 10;
 constexpr int kWatchdogExit = 93;
 constexpr int kWatchdogProbeLifetimeMs = 500;
@@ -53,6 +58,20 @@ constexpr qint64 kExpectedMaximumPipeBytes = 64 * 1024 * 1024;
 constexpr qint64 kTestStdoutPipeBytes = 4096;
 constexpr qint64 kTestStderrPipeBytes = 2048;
 constexpr auto kChildSwitch = "--job-child";
+// The two caps S.A.K. gives MCP servers: its own win32 server, and any other server's default.
+constexpr DWORD kOwnServerCap = 1;
+constexpr DWORD kExternalServerCap = 16;
+constexpr DWORD kTooManyActiveProcesses = 1025;
+constexpr DWORD kTooManySpawns = 65'537;
+constexpr int kTooLongSpawnWindowMs = 3'600'001;
+// A completion key the Job ignores: once the watch has dequeued it, everything posted before it
+// has been handled.
+constexpr ULONG_PTR kMarkerKey = 77;
+constexpr DWORD kTestSpawnLimit = 64;
+constexpr std::chrono::milliseconds kTestSpawnWindow{15'000};
+// How long the watch is held inside its wake: a close that did not join would return first.
+constexpr int kWakeHoldMs = 300;
+constexpr int kWakeSettleMs = 2000;
 
 class FixtureEvent {
 public:
@@ -134,7 +153,17 @@ enum class ApiSlot {
     Query,
     Terminate,
     Close,
-    Error
+    Error,
+    CreatePort,
+    GetQueued,
+    PostQueued
+};
+
+enum class LimitFault {
+    None,
+    ActiveLimit,
+    PortCreate,
+    PortAssociation
 };
 
 enum class PrepFault {
@@ -150,6 +179,9 @@ enum class PrepFault {
 
 struct ApiObservation {
     PrepFault preparation{PrepFault::None};
+    LimitFault limit_fault{LimitFault::None};
+    DWORD active_process_limit{0};
+    HANDLE associated_port{nullptr};
     bool fail_query{false};
     bool fail_terminate{false};
     bool fail_close{false};
@@ -168,6 +200,47 @@ struct ApiObservation {
 BOOL injectFailure() {
     ::SetLastError(kInjectedError);
     return FALSE;
+}
+
+// Written by the Job's watch thread, read by the test: atomics only.
+struct WatchObservation {
+    std::atomic_int limits_reported{0};
+    std::atomic_int last_limit{-1};
+    std::atomic_bool hold_wake{false};
+    std::atomic_bool wake_returned{false};
+    std::atomic_bool fail_waits{false};
+    std::atomic_bool fail_wake{false};
+    std::atomic_int terminations{0};
+    std::atomic_int markers{0};
+};
+
+sak::WindowsJobProcessLimits watchedLimits(DWORD active_processes,
+                                           const std::shared_ptr<WatchObservation>& watch) {
+    return {.active_processes = active_processes,
+            .spawn_limit = kTestSpawnLimit,
+            .spawn_window = kTestSpawnWindow,
+            .on_limit = [watch](sak::WindowsJobLimit limit) {
+                watch->last_limit.store(static_cast<int>(limit));
+                watch->limits_reported.fetch_add(1);
+            }};
+}
+
+bool waitUntil(const std::function<bool()>& condition) {
+    QElapsedTimer clock;
+    clock.start();
+    while (!condition() && clock.elapsed() < kProcessWaitMs) {
+        QThread::msleep(kPollMs);
+    }
+    return condition();
+}
+
+bool waitForWakeReturn(const WatchObservation& watch) {
+    QElapsedTimer clock;
+    clock.start();
+    while (!watch.wake_returned.load() && clock.elapsed() < kWakeSettleMs) {
+        QThread::msleep(kPollMs);
+    }
+    return watch.wake_returned.load();
 }
 
 bool prepareBinaryStdio() {
@@ -344,6 +417,7 @@ bool installPipeCapProbe(QProcess& process, PipeCapObservation& observed) {
 
 Q_DECLARE_METATYPE(ApiSlot)
 Q_DECLARE_METATYPE(PrepFault)
+Q_DECLARE_METATYPE(LimitFault)
 
 class WindowsProcessJobTests : public QObject {
     Q_OBJECT
@@ -374,13 +448,37 @@ private Q_SLOTS:
     void destructorClosesUnprovedJob_data();
     void destructorClosesUnprovedJob();
     void preparationAndCloseFailureIsReported();
+    void containedProcessEndsWhenItsJobCloses();
+    void theDefaultJobHoldsTheWholeFamily();
+    void aJobWhoseChildrenMayLeaveHoldsOnlyTheProgram();
+    void uncontainedStartIsRefusedAndKilled();
+    void activeProcessCapIsMergedWithKillOnClose_data();
+    void activeProcessCapIsMergedWithKillOnClose();
+    void processLimitFailureLeavesNoPortOrWatch_data();
+    void processLimitFailureLeavesNoPortOrWatch();
+    void invalidProcessLimitsAreRefused_data();
+    void invalidProcessLimitsAreRefused();
+    void processLimitsAreSetOnceBeforeLaunch();
+    void closingJoinsTheLimitWatchBeforeTheJobCloses();
+    void failedPortWaitReportsWatchLostAndEndsTheJob();
+    void repeatedActiveProcessLimitMessagesAreReportedOnce();
+    void refusedWakeStillClosesTheJobAndItsPort();
+    void throwingLimitHandlerStillEndsTheJob();
 
 private:
     using Api = Job::Api;
     static Api observedApi(const std::shared_ptr<ApiObservation>& state);
     static void observePreparation(Api& api, const std::shared_ptr<ApiObservation>& state);
     static void observeAttributePreparation(Api& api, const std::shared_ptr<ApiObservation>& state);
+    static BOOL observeLimitInformation(ApiObservation& state, const void* info);
+    static BOOL observePortAssociation(ApiObservation& state, const void* info);
+    static void observePortCreation(Api& api, const std::shared_ptr<ApiObservation>& state);
+    static void holdWatchWake(Api& api, const std::shared_ptr<WatchObservation>& watch);
+    static void injectWatchFaults(Api& api, const std::shared_ptr<WatchObservation>& watch);
+    static bool drainWatch(const Job& job, const WatchObservation& watch);
     static void clearApiSlot(Api& api, ApiSlot slot);
+    static void clearPreparationApiSlot(Api& api, ApiSlot slot);
+    static void clearRuntimeApiSlot(Api& api, ApiSlot slot);
     static std::expected<void, QString> launch(Job& job, QProcess& process, const QString& mode);
     static void cleanOwned(Job& job, QProcess* process = nullptr);
     static void clearOwnedLaunch(Job& job);
@@ -401,14 +499,66 @@ void WindowsProcessJobTests::observePreparation(Api& api,
     const auto limits = api.set_information;
     api.set_information = [state,
                            limits](HANDLE job, JOBOBJECTINFOCLASS kind, LPVOID info, DWORD size) {
-        if (state->preparation == PrepFault::Limits) {
-            return injectFailure();
-        }
-        state->limit_flags = static_cast<JOBOBJECT_EXTENDED_LIMIT_INFORMATION*>(info)
-                                 ->BasicLimitInformation.LimitFlags;
-        return limits(job, kind, info, size);
+        // Each information class has its own structure: read the port association as one.
+        const BOOL observed = kind == JobObjectAssociateCompletionPortInformation
+                                  ? observePortAssociation(*state, info)
+                                  : observeLimitInformation(*state, info);
+        return observed == FALSE ? FALSE : limits(job, kind, info, size);
     };
     observeAttributePreparation(api, state);
+    observePortCreation(api, state);
+}
+
+BOOL WindowsProcessJobTests::observeLimitInformation(ApiObservation& state, const void* info) {
+    const auto* limits = static_cast<const JOBOBJECT_EXTENDED_LIMIT_INFORMATION*>(info);
+    const DWORD flags = limits->BasicLimitInformation.LimitFlags;
+    const bool capping = (flags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS) != 0;
+    if ((!capping && state.preparation == PrepFault::Limits) ||
+        (capping && state.limit_fault == LimitFault::ActiveLimit)) {
+        return injectFailure();
+    }
+    state.limit_flags = flags;
+    state.active_process_limit = limits->BasicLimitInformation.ActiveProcessLimit;
+    return TRUE;
+}
+
+BOOL WindowsProcessJobTests::observePortAssociation(ApiObservation& state, const void* info) {
+    if (state.limit_fault == LimitFault::PortAssociation) {
+        return injectFailure();
+    }
+    state.associated_port =
+        static_cast<const JOBOBJECT_ASSOCIATE_COMPLETION_PORT*>(info)->CompletionPort;
+    return TRUE;
+}
+
+void WindowsProcessJobTests::observePortCreation(Api& api,
+                                                 const std::shared_ptr<ApiObservation>& state) {
+    const auto create = api.create_port;
+    api.create_port =
+        [state, create](HANDLE file, HANDLE existing, ULONG_PTR key, DWORD threads) -> HANDLE {
+        if (state->limit_fault == LimitFault::PortCreate) {
+            injectFailure();
+            return nullptr;
+        }
+        return create(file, existing, key, threads);
+    };
+}
+
+void WindowsProcessJobTests::holdWatchWake(Api& api,
+                                           const std::shared_ptr<WatchObservation>& watch) {
+    const auto get = api.get_queued;
+    api.get_queued = [watch, get](HANDLE port,
+                                  LPDWORD message,
+                                  PULONG_PTR key,
+                                  LPOVERLAPPED* overlapped,
+                                  DWORD wait_ms) -> BOOL {
+        const BOOL dequeued = get(port, message, key, overlapped, wait_ms);
+        if (dequeued != FALSE && *key == Job::kWatchWakeKey && watch->hold_wake.load()) {
+            QThread::msleep(kWakeHoldMs);
+            watch->wake_returned.store(true);
+        }
+        return dequeued;
+    };
 }
 
 void WindowsProcessJobTests::observeAttributePreparation(
@@ -489,6 +639,11 @@ WindowsProcessJobTests::Api WindowsProcessJobTests::observedApi(
 }
 
 void WindowsProcessJobTests::clearApiSlot(Api& api, ApiSlot slot) {
+    clearPreparationApiSlot(api, slot);
+    clearRuntimeApiSlot(api, slot);
+}
+
+void WindowsProcessJobTests::clearPreparationApiSlot(Api& api, ApiSlot slot) {
     switch (slot) {
     case ApiSlot::Create:
         api.create_job = {};
@@ -505,6 +660,13 @@ void WindowsProcessJobTests::clearApiSlot(Api& api, ApiSlot slot) {
     case ApiSlot::Delete:
         api.delete_attributes = {};
         return;
+    default:
+        return;  // A runtime slot: clearRuntimeApiSlot.
+    }
+}
+
+void WindowsProcessJobTests::clearRuntimeApiSlot(Api& api, ApiSlot slot) {
+    switch (slot) {
     case ApiSlot::Query:
         api.query_information = {};
         return;
@@ -517,7 +679,56 @@ void WindowsProcessJobTests::clearApiSlot(Api& api, ApiSlot slot) {
     case ApiSlot::Error:
         api.last_error = {};
         return;
+    case ApiSlot::CreatePort:
+        api.create_port = {};
+        return;
+    case ApiSlot::GetQueued:
+        api.get_queued = {};
+        return;
+    case ApiSlot::PostQueued:
+        api.post_queued = {};
+        return;
+    default:
+        return;  // A preparation slot: clearPreparationApiSlot.
     }
+}
+
+void WindowsProcessJobTests::injectWatchFaults(Api& api,
+                                               const std::shared_ptr<WatchObservation>& watch) {
+    const auto get = api.get_queued;
+    api.get_queued = [watch, get](HANDLE port,
+                                  LPDWORD message,
+                                  PULONG_PTR key,
+                                  LPOVERLAPPED* overlapped,
+                                  DWORD wait_ms) -> BOOL {
+        if (watch->fail_waits.load()) {
+            ::SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        const BOOL dequeued = get(port, message, key, overlapped, wait_ms);
+        if (dequeued != FALSE && *key == kMarkerKey) {
+            watch->markers.fetch_add(1);
+        }
+        return dequeued;
+    };
+    const auto post = api.post_queued;
+    api.post_queued =
+        [watch, post](HANDLE port, DWORD bytes, ULONG_PTR key, LPOVERLAPPED overlapped) -> BOOL {
+        return watch->fail_wake.load() ? injectFailure() : post(port, bytes, key, overlapped);
+    };
+    const auto terminate = api.terminate_job;
+    api.terminate_job = [watch, terminate](HANDLE job, UINT code) {
+        watch->terminations.fetch_add(1);
+        return terminate(job, code);
+    };
+}
+
+bool WindowsProcessJobTests::drainWatch(const Job& job, const WatchObservation& watch) {
+    const int seen = watch.markers.load();
+    if (::PostQueuedCompletionStatus(job.m_port, 0, kMarkerKey, nullptr) == FALSE) {
+        return false;
+    }
+    return waitUntil([&watch, seen] { return watch.markers.load() > seen; });
 }
 
 std::expected<void, QString> WindowsProcessJobTests::launch(Job& job,
@@ -588,6 +799,9 @@ void WindowsProcessJobTests::incompleteApiRefused_data() {
     QTest::newRow("terminate") << ApiSlot::Terminate;
     QTest::newRow("close") << ApiSlot::Close;
     QTest::newRow("last-error") << ApiSlot::Error;
+    QTest::newRow("create-port") << ApiSlot::CreatePort;
+    QTest::newRow("get-queued") << ApiSlot::GetQueued;
+    QTest::newRow("post-queued") << ApiSlot::PostQueued;
 }
 
 void WindowsProcessJobTests::incompleteApiRefused() {
@@ -1193,6 +1407,337 @@ void WindowsProcessJobTests::preparationAndCloseFailureIsReported() {
     QCOMPARE(created.error(), limits + QStringLiteral("; ") + close);
     // The refused handle was closed by the owner's destructor once the native close worked again.
     QCOMPARE(state->closures, 1);
+}
+
+// The iPerf3 server, aria2c and UUPMediaConverter run this way: the Job is the QProcess's child,
+// and closing it (the app crashing, or the QProcess going) ends the program. The leaf child lives
+// kChildLifetimeMs; finishing within kProcessWaitMs of the Job closing is kill-on-close at work.
+void WindowsProcessJobTests::containedProcessEndsWhenItsJobCloses() {
+    QProcess process;
+    process.setProgram(QCoreApplication::applicationFilePath());
+    process.setArguments({QString::fromLatin1(kChildSwitch), QStringLiteral("leaf")});
+    QVERIFY(sak::ContainedProcessJob::containBeforeStart(process).has_value());
+    process.start();
+    const bool started = process.waitForStarted(kProcessWaitMs);
+    const auto completed = sak::ContainedProcessJob::completeAfterStart(process, started);
+    QVERIFY2(completed.has_value(), qPrintable(failureDiagnostic(completed)));
+    QVERIFY(started);
+    QObject* const holder = process.findChild<QObject*>(
+        QString::fromLatin1(sak::kContainedProcessJobName), Qt::FindDirectChildrenOnly);
+    QVERIFY(holder != nullptr);
+    QVERIFY(!process.waitForFinished(kStillRunningProbeMs));
+    delete holder;
+    QVERIFY2(process.waitForFinished(kProcessWaitMs), "closing the Job must end the program");
+}
+
+// Every caller but servicing's DISM /Mount-Image: what the program starts is in its Job too.
+void WindowsProcessJobTests::theDefaultJobHoldsTheWholeFamily() {
+    auto created = Job::create();
+    QVERIFY(created.has_value());
+    auto& job = **created;
+    QProcess process;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job, &process); });
+    const auto launched = launch(job, process, QStringLiteral("tree"));
+    QVERIFY2(launched.has_value(), qPrintable(failureDiagnostic(launched)));
+    const auto ready = readReady(process);
+    QVERIFY(ready.has_value());
+    const qint64 child_pid = ready->value(QStringLiteral("descendant")).toInteger();
+    QVERIFY(child_pid > 0);
+    const auto member = belongsToJob(child_pid, job.m_job);
+    QVERIFY2(member.has_value() && *member, qPrintable(failureDiagnostic(member)));
+}
+
+// DISM /Mount-Image's wimserv.exe must outlive dism.exe: with JobChildren::MayLeave the program
+// stays in its kill-on-close Job and only what it starts is outside it.
+void WindowsProcessJobTests::aJobWhoseChildrenMayLeaveHoldsOnlyTheProgram() {
+    auto created = Job::createFor(sak::JobChildren::MayLeave);
+    QVERIFY(created.has_value());
+    auto& job = **created;
+    QProcess process;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job, &process); });
+    const auto launched = launch(job, process, QStringLiteral("tree"));
+    QVERIFY2(launched.has_value(), qPrintable(failureDiagnostic(launched)));
+    const auto ready = readReady(process);
+    QVERIFY(ready.has_value());
+    const qint64 child_pid = ready->value(QStringLiteral("descendant")).toInteger();
+    QVERIFY(child_pid > 0);
+    const auto primary = belongsToJob(process.processId(), job.m_job);
+    QVERIFY2(primary.has_value() && *primary, qPrintable(failureDiagnostic(primary)));
+    const auto member = belongsToJob(child_pid, job.m_job);
+    // Outside the Job, the leaf is ended here rather than left to run out its lifetime.
+    const HANDLE leaf =
+        OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, static_cast<DWORD>(child_pid));
+    if (leaf != nullptr) {
+        TerminateProcess(leaf, 0);
+        WaitForSingleObject(leaf, kProcessWaitMs);
+        CloseHandle(leaf);
+    }
+    QVERIFY2(member.has_value() && !*member, qPrintable(failureDiagnostic(member)));
+}
+
+// A program started without containBeforeStart is not left running uncontained.
+void WindowsProcessJobTests::uncontainedStartIsRefusedAndKilled() {
+    QProcess process;
+    process.setProgram(QCoreApplication::applicationFilePath());
+    process.setArguments({QString::fromLatin1(kChildSwitch), QStringLiteral("leaf")});
+    process.start();
+    const bool started = process.waitForStarted(kProcessWaitMs);
+    QVERIFY(started);
+    const auto refused = sak::ContainedProcessJob::completeAfterStart(process, started);
+    QVERIFY(!refused.has_value());
+    QVERIFY2(refused.error().contains(QStringLiteral("without its Job")),
+             qPrintable(refused.error()));
+    QVERIFY2(process.waitForFinished(kProcessWaitMs), "an uncontained program must be killed");
+}
+
+void WindowsProcessJobTests::activeProcessCapIsMergedWithKillOnClose_data() {
+    QTest::addColumn<DWORD>("cap");
+    QTest::newRow("own-win32-server") << kOwnServerCap;
+    QTest::newRow("external-server") << kExternalServerCap;
+}
+
+void WindowsProcessJobTests::activeProcessCapIsMergedWithKillOnClose() {
+    QFETCH(DWORD, cap);
+    // Kill-on-close stays; the cap and die-on-unhandled-exception are added (MCP Jobs only).
+    constexpr DWORD kCappedFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+                                   JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
+                                   JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto created = Job::createWithApi(observedApi(state));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job); });
+    const auto limited = job.limitProcesses(watchedLimits(cap, watch));
+    QVERIFY2(limited.has_value(), qPrintable(failureDiagnostic(limited)));
+    // What SetInformationJobObject was given: the cap added to kill-on-close, not replacing it.
+    QCOMPARE(state->limit_flags, kCappedFlags);
+    QCOMPARE(state->active_process_limit, cap);
+    QVERIFY(state->associated_port != nullptr);
+    QVERIFY(state->associated_port == job.m_port);
+    // What Windows now holds for the Job.
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    QVERIFY(::QueryInformationJobObject(
+                job.m_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits), nullptr) !=
+            FALSE);
+    QCOMPARE(limits.BasicLimitInformation.LimitFlags, kCappedFlags);
+    QCOMPARE(limits.BasicLimitInformation.ActiveProcessLimit, cap);
+    QVERIFY(job.m_watcher.joinable());
+    QCOMPARE(watch->limits_reported.load(), 0);
+}
+
+void WindowsProcessJobTests::processLimitFailureLeavesNoPortOrWatch_data() {
+    QTest::addColumn<LimitFault>("fault");
+    QTest::addColumn<QString>("operation");
+    QTest::addColumn<int>("port_closes");
+    QTest::newRow("active-process-limit")
+        << LimitFault::ActiveLimit << QStringLiteral("Set Windows process Job active-process limit")
+        << 0;
+    QTest::newRow("port-creation")
+        << LimitFault::PortCreate << QStringLiteral("Create Windows process Job completion port")
+        << 0;
+    QTest::newRow("port-association")
+        << LimitFault::PortAssociation
+        << QStringLiteral("Associate Windows process Job completion port") << 1;
+}
+
+void WindowsProcessJobTests::processLimitFailureLeavesNoPortOrWatch() {
+    QFETCH(LimitFault, fault);
+    QFETCH(QString, operation);
+    QFETCH(int, port_closes);
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto created = Job::createWithApi(observedApi(state));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job); });
+    state->limit_fault = fault;
+    const auto limited = job.limitProcesses(watchedLimits(kExternalServerCap, watch));
+    QVERIFY(!limited);
+    QCOMPARE(limited.error(),
+             QStringLiteral("%1 failed (err=%2)").arg(operation).arg(kInjectedError));
+    QVERIFY(job.m_port == nullptr);
+    QVERIFY(!job.m_watcher.joinable());
+    QCOMPARE(state->closures, port_closes);  // A port that was created is closed again.
+}
+
+void WindowsProcessJobTests::invalidProcessLimitsAreRefused_data() {
+    QTest::addColumn<DWORD>("active_processes");
+    QTest::addColumn<DWORD>("spawn_limit");
+    QTest::addColumn<int>("window_ms");
+    QTest::addColumn<bool>("handler");
+    const int window_ms = static_cast<int>(kTestSpawnWindow.count());
+    QTest::newRow("no-active-cap") << DWORD{0} << kTestSpawnLimit << window_ms << true;
+    QTest::newRow("cap-too-large")
+        << kTooManyActiveProcesses << kTestSpawnLimit << window_ms << true;
+    QTest::newRow("no-spawn-limit") << kExternalServerCap << DWORD{0} << window_ms << true;
+    QTest::newRow("spawn-limit-too-large")
+        << kExternalServerCap << kTooManySpawns << window_ms << true;
+    QTest::newRow("spawn-window-too-long")
+        << kExternalServerCap << kTestSpawnLimit << kTooLongSpawnWindowMs << true;
+    QTest::newRow("no-spawn-window") << kExternalServerCap << kTestSpawnLimit << 0 << true;
+    QTest::newRow("no-limit-handler")
+        << kExternalServerCap << kTestSpawnLimit << window_ms << false;
+}
+
+void WindowsProcessJobTests::invalidProcessLimitsAreRefused() {
+    QFETCH(DWORD, active_processes);
+    QFETCH(DWORD, spawn_limit);
+    QFETCH(int, window_ms);
+    QFETCH(bool, handler);
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto created = Job::createWithApi(observedApi(state));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job); });
+    auto limits = watchedLimits(active_processes, watch);
+    limits.spawn_limit = spawn_limit;
+    limits.spawn_window = std::chrono::milliseconds(window_ms);
+    if (!handler) {
+        limits.on_limit = {};
+    }
+    const auto limited = job.limitProcesses(std::move(limits));
+    QVERIFY(!limited);
+    QCOMPARE(limited.error(), QStringLiteral("Windows process Job process limits are invalid"));
+    // Nothing reached Windows: the Job keeps exactly the kill-on-close limit it was created with.
+    QCOMPARE(state->limit_flags, DWORD{JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE});
+    QVERIFY(state->associated_port == nullptr);
+    QVERIFY(!job.m_watcher.joinable());
+}
+
+void WindowsProcessJobTests::processLimitsAreSetOnceBeforeLaunch() {
+    const QString once =
+        QStringLiteral("Windows process Job process limits must be set once, before launch");
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto created = Job::createWithApi(observedApi(state));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    QProcess process;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job); });
+    QVERIFY(job.limitProcesses(watchedLimits(kExternalServerCap, watch)).has_value());
+    const auto again = job.limitProcesses(watchedLimits(kOwnServerCap, watch));
+    QVERIFY(!again);
+    QCOMPARE(again.error(), once);
+    QCOMPARE(state->active_process_limit, kExternalServerCap);
+
+    auto fresh = Job::createWithApi(observedApi(std::make_shared<ApiObservation>()));
+    QVERIFY2(fresh.has_value(), qPrintable(failureDiagnostic(fresh)));
+    const auto fresh_cleanup = qScopeGuard([&] { cleanOwned(**fresh); });
+    QVERIFY((*fresh)->installOn(process).has_value());
+    const auto after_install = (*fresh)->limitProcesses(watchedLimits(kOwnServerCap, watch));
+    QVERIFY(!after_install);
+    QCOMPARE(after_install.error(), once);
+}
+
+void WindowsProcessJobTests::closingJoinsTheLimitWatchBeforeTheJobCloses() {
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto api = observedApi(state);
+    holdWatchWake(api, watch);
+    auto created = Job::createWithApi(std::move(api));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    // Declared after the Job, so it runs first: never destroy a Job whose watch is mid-wake.
+    const auto settle = qScopeGuard([&] { (void)waitForWakeReturn(*watch); });
+    QVERIFY(job.limitProcesses(watchedLimits(kExternalServerCap, watch)).has_value());
+    QVERIFY(job.m_watcher.joinable());
+    watch->hold_wake.store(true);
+    QVERIFY(job.closeEmpty().has_value());
+    // The watch was still inside its wake for kWakeHoldMs: only a join waits for it.
+    QVERIFY(watch->wake_returned.load());
+    QVERIFY(!job.m_watcher.joinable());
+    QVERIFY(job.m_port == nullptr);
+    QVERIFY(job.m_job == nullptr);
+    QCOMPARE(state->closures, 2);  // The port, then the Job.
+    QCOMPARE(watch->limits_reported.load(), 0);
+}
+
+void WindowsProcessJobTests::failedPortWaitReportsWatchLostAndEndsTheJob() {
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto api = observedApi(state);
+    injectWatchFaults(api, watch);
+    auto created = Job::createWithApi(std::move(api));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job); });
+    watch->fail_waits.store(true);  // The watch's first wait fails, outside any teardown.
+    QVERIFY(job.limitProcesses(watchedLimits(kExternalServerCap, watch)).has_value());
+    QVERIFY(waitUntil([&watch] { return watch->terminations.load() > 0; }));
+    QCOMPARE(watch->limits_reported.load(), 1);
+    QCOMPARE(watch->last_limit.load(), static_cast<int>(sak::WindowsJobLimit::WatchLost));
+    QCOMPARE(watch->terminations.load(), 1);
+    watch->fail_waits.store(false);
+}
+
+void WindowsProcessJobTests::repeatedActiveProcessLimitMessagesAreReportedOnce() {
+    constexpr int kRefusals = 2;
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto api = observedApi(state);
+    injectWatchFaults(api, watch);
+    auto created = Job::createWithApi(std::move(api));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job); });
+    QVERIFY(job.limitProcesses(watchedLimits(kOwnServerCap, watch)).has_value());
+    for (int refused = 0; refused < kRefusals; ++refused) {
+        QVERIFY(::PostQueuedCompletionStatus(job.m_port,
+                                             JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT,
+                                             Job::kJobMessageKey,
+                                             nullptr) != FALSE);
+    }
+    QVERIFY(drainWatch(job, *watch));
+    QCOMPARE(watch->limits_reported.load(), 1);
+    QCOMPARE(watch->last_limit.load(), static_cast<int>(sak::WindowsJobLimit::ActiveProcesses));
+    QCOMPARE(watch->terminations.load(), 1);
+}
+
+void WindowsProcessJobTests::refusedWakeStillClosesTheJobAndItsPort() {
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto api = observedApi(state);
+    injectWatchFaults(api, watch);
+    auto created = Job::createWithApi(std::move(api));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    QVERIFY(job.limitProcesses(watchedLimits(kExternalServerCap, watch)).has_value());
+    QVERIFY(drainWatch(job, *watch));  // The watch is now blocked in its wait.
+    watch->fail_wake.store(true);
+    // Closing the port ends the outstanding wait, so the join -- and this close -- return.
+    QVERIFY(job.closeEmpty().has_value());
+    QVERIFY(!job.m_watcher.joinable());
+    QVERIFY(job.m_port == nullptr);
+    QVERIFY(job.m_job == nullptr);
+    QCOMPARE(state->closures, 2);                // The port, then the Job.
+    QCOMPARE(watch->limits_reported.load(), 0);  // A wait ended by teardown is not a lost watch.
+}
+
+// Nothing may escape the watch thread into std::terminate: a handler (or an allocation) that
+// throws still ends the Job, and the test process survives to see it.
+void WindowsProcessJobTests::throwingLimitHandlerStillEndsTheJob() {
+    auto state = std::make_shared<ApiObservation>();
+    auto watch = std::make_shared<WatchObservation>();
+    auto api = observedApi(state);
+    injectWatchFaults(api, watch);
+    auto created = Job::createWithApi(std::move(api));
+    QVERIFY2(created.has_value(), qPrintable(failureDiagnostic(created)));
+    auto& job = **created;
+    const auto cleanup = qScopeGuard([&] { cleanOwned(job); });
+    auto limits = watchedLimits(kOwnServerCap, watch);
+    limits.on_limit = [watch](sak::WindowsJobLimit) {
+        watch->limits_reported.fetch_add(1);
+        throw std::runtime_error("limit handler failed");
+    };
+    QVERIFY(job.limitProcesses(std::move(limits)).has_value());
+    QVERIFY(::PostQueuedCompletionStatus(
+                job.m_port, JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT, Job::kJobMessageKey, nullptr) !=
+            FALSE);
+    QVERIFY(waitUntil([&watch] { return watch->terminations.load() > 0; }));
+    QCOMPARE(watch->limits_reported.load(), 1);  // Reported once; the failure ends the Job.
+    QCOMPARE(watch->terminations.load(), 1);
 }
 
 int main(int argc, char* argv[]) {

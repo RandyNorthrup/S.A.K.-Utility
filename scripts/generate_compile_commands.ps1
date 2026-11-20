@@ -18,6 +18,14 @@
         read from the existing Visual Studio cache so this never drifts from what
         actually ships.
 
+      * The Visual Studio must be the build's too. A PC can hold several, and the
+        newest need not be the one the build uses or have its components: with
+        Build Tools 2026 beside Visual Studio 2022, "vswhere -latest" took a
+        toolset with no AddressSanitizer runtime and CMakeLists.txt refused to
+        configure (2026-11-28). Resolve-SakVisualStudioRoot
+        (scripts/developer_environment.ps1) takes the instance the Visual Studio
+        cache names, and ENABLE_ASAN is passed on as that cache has it.
+
     Run scripts/run_clang_tidy.ps1 afterwards; it de-duplicates this database to
     one entry per first-party translation unit and runs clang-tidy in the MSVC
     environment (so the Windows SDK and STL headers resolve).
@@ -30,6 +38,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'developer_environment.ps1')
 
 function Read-CacheValue([string]$cache, [string]$key) {
     if (-not (Test-Path $cache)) { return $null }
@@ -50,11 +59,8 @@ try {
     $triplet = Read-CacheValue $cache "VCPKG_TARGET_TRIPLET"
     if (-not $qtPrefix) { throw "CMAKE_PREFIX_PATH not found in the Visual Studio cache." }
 
-    # Locate the MSVC developer environment via vswhere, then this run's compiler.
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere; install the Visual Studio Installer." }
-    $vsRoot = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (-not $vsRoot) { throw "vswhere located no Visual Studio with the C++ toolset." }
+    # The MSVC developer environment of the Visual Studio the build was configured with.
+    $vsRoot = Resolve-SakVisualStudioRoot -CachePath $cache
     $vcvars = Join-Path $vsRoot "VC\Auxiliary\Build\vcvars64.bat"
     if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found under $vsRoot." }
 
@@ -83,6 +89,15 @@ try {
     )
     if ($toolchain) { $args += "-DCMAKE_TOOLCHAIN_FILE=$toolchain" }
     if ($triplet) { $args += "-DVCPKG_TARGET_TRIPLET=$triplet" }
+    # The web host's QtWebEngine glue and its page tests exist only with SAK_WEB_HOST; without
+    # the build's own value they would be missing from the database, and the ratchet could not
+    # analyze them.
+    $webHost = Read-CacheValue $cache "SAK_WEB_HOST"
+    if ($webHost) { $args += "-DSAK_WEB_HOST=$webHost" }
+    # As the build has it: a build configured without AddressSanitizer may use a Visual Studio
+    # with no AddressSanitizer runtime, which the option's default (ON) refuses.
+    $asan = Read-CacheValue $cache "ENABLE_ASAN"
+    if ($asan) { $args += "-DENABLE_ASAN=$asan" }
 
     # cmake must run inside the MSVC environment so cl.exe and the SDK are found.
     $quoted = ($args | ForEach-Object { '"' + $_ + '"' }) -join ' '

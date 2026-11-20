@@ -18,7 +18,7 @@ public:
 
     void setJumpToNewestButton(QPushButton* button);
 
-    [[nodiscard]] bool autoScroll() const { return m_autoScroll; }
+    [[nodiscard]] bool autoScroll() const { return m_auto_scroll; }
     void setAutoScroll(bool enabled);
 
     [[nodiscard]] bool isScrolledToBottom() const;
@@ -45,11 +45,11 @@ private:
     void onScrollRangeChanged();
     void setScrollValue(int value);
 
-    QPointer<QAbstractScrollArea> m_scrollArea;
+    QPointer<QAbstractScrollArea> m_scroll_area;
     QPointer<QPushButton> m_jumpToNewestButton;
-    bool m_autoScroll{true};
-    bool m_programmaticScroll{false};
-    bool m_userScrollActive{false};
+    bool m_auto_scroll{true};
+    bool m_programmatic_scroll{false};
+    bool m_user_scroll_active{false};
 };
 
 }  // namespace sak

@@ -56,6 +56,12 @@ function Get-PmNumberWord {
     return "$Number"
 }
 
+function Get-PmCapitalized {
+    param([string]$Text)
+    if (-not $Text) { return $Text }
+    return $Text.Substring(0, 1).ToUpperInvariant() + $Text.Substring(1)
+}
+
 function Get-PmDeviceSentences {
     # Says what ran on real devices, and what that leaves out.
     param([AllowEmptyCollection()] [object[]]$Rows)
@@ -103,6 +109,48 @@ function Get-PmAppleSentence {
     return @("Separately, on earlier code ($(Format-PmMonthRange -Dates $dates)), S.A.K.'s $($systems -join ' and ') write engine was validated with Apple's own tools.")
 }
 
+function Get-PmSupplementarySentences {
+    # What accepted supplementary rows add (v0.9.4): breadth of rig and bus, never a level. Each sentence
+    # appears only when a row of its kind was accepted. Of SATA it says the bus was emulated, and that no
+    # internal SATA drive was tested, whatever else the words say.
+    param([AllowEmptyCollection()] [object[]]$Rows, [Parameter(Mandatory = $true)] [string]$TextSoFar,
+        [AllowEmptyCollection()] [object[]]$LevelRows = @())
+    $accepted = @($Rows | Where-Object { $_.accepted -and $null -ne $_.ran_on })
+    $sentences = @()
+    $windows10 = @($accepted | Where-Object { "$($_.id)" -cmatch '^win10\.' })
+    # "These scenarios" are the disk scenarios the words have just counted: only copies of those count
+    # there. Copies of other rows (data, boot) are counted apart, as operations.
+    $base = { param($row) $p = $row.PSObject.Properties['base']; if ($null -eq $p -and $row -is [System.Collections.IDictionary]) { "$($row['base'])" } elseif ($null -ne $p) { "$($p.Value)" } else { '' } }
+    $scenarios = @($windows10 | Where-Object { (& $base $_) -cmatch '^vhd\.' })
+    $operations = @($windows10 | Where-Object { (& $base $_) -cnotmatch '^vhd\.' })
+    if ($scenarios.Count -gt 0) {
+        $sentences += "$(Get-PmCapitalized (Get-PmNumberWord -Number $scenarios.Count)) of these scenarios also ran in a Windows 10 virtual machine."
+    }
+    if ($operations.Count -gt 0) {
+        $other = if ($scenarios.Count -gt 0) { ' other' } else { '' }
+        $there = if ($scenarios.Count -gt 0) { 'that Windows 10 virtual machine' } else { 'a Windows 10 virtual machine' }
+        $noun = if ($operations.Count -eq 1) { 'operation' } else { 'operations' }
+        $sentences += "$(Get-PmCapitalized (Get-PmNumberWord -Number $operations.Count))$other Partition Manager $noun also ran in $there."
+    }
+    # NVMe Sanitize (v0.9.4): only the accepted live row lets the words say the app sanitized a drive.
+    $sanitized = @($accepted | Where-Object { "$($_.id)" -ceq 'sanitize.block-erase' -and "$($_.ran_on.class)" -ceq 'physical' })
+    if ($sanitized.Count -gt 0) {
+        $sentences += "On a $($sanitized[0].ran_on.model) NVMe drive, the app's Sanitize Disk ran the drive's own Block Erase, and the drive reported it complete."
+    }
+    $refusedSanitize = @($accepted | Where-Object { "$($_.id)" -ceq 'sanitize.refused-mounted' -and "$($_.ran_on.class)" -ceq 'physical' })
+    if ($refusedSanitize.Count -gt 0) {
+        $sentences += 'Sanitize Disk refused to start on an NVMe drive that still had a mounted volume.'
+    }
+    $sata = @($accepted | Where-Object { "$($_.id)" -cmatch '^sata\.' -and "$($_.ran_on.class)" -ceq 'emulated_sata' })
+    if ($sata.Count -gt 0) {
+        $sentences += 'Some device operations also ran on an emulated SATA disk (VirtualBox AHCI) in a virtual machine, which is not a real SATA drive.'
+        # Said unless the words already say it, or a real drive on the SATA bus was tested.
+        $realSata = @(Get-PmRowsOnDevices -Rows $LevelRows | Where-Object { "$($_.ran_on.bus_type)" -ceq 'SATA' })
+        if ($realSata.Count -eq 0 -and $TextSoFar -cnotmatch 'Internal (\w+ and )?SATA( and \w+)? drives were not tested') { $sentences += 'Internal SATA drives were not tested.' }
+    }
+    return $sentences
+}
+
 function Get-PmSiteWording {
     <#
     .SYNOPSIS
@@ -113,7 +161,8 @@ function Get-PmSiteWording {
         [Parameter(Mandatory = $true)] [string]$Version,
         [AllowEmptyCollection()] [object[]]$Rows = @(),
         [int]$VhdRowCount = 12,
-        [AllowNull()] [object]$AppleMatrix = $null
+        [AllowNull()] [object]$AppleMatrix = $null,
+        [AllowEmptyCollection()] [object[]]$SupplementaryRows = @()
     )
     $onDevices = @(Get-PmNamedDevices -Rows $Rows)
     $sentences = switch -CaseSensitive ($ClaimLevel) {
@@ -134,5 +183,9 @@ function Get-PmSiteWording {
         }
         default { throw "There are no words for the claim level $ClaimLevel" }
     }
-    return ((@($sentences) + (Get-PmAppleSentence -AppleMatrix $AppleMatrix) + @($Script:PmWordingBackUp)) -join ' ')
+    $extra = @()
+    if (@('VhdDataDiskCertified', 'VirtualMachinesValidated', 'NamedDevicesValidated') -ccontains $ClaimLevel) {
+        $extra = @(Get-PmSupplementarySentences -Rows $SupplementaryRows -TextSoFar (@($sentences) -join ' ') -LevelRows $Rows)
+    }
+    return ((@($sentences) + $extra + (Get-PmAppleSentence -AppleMatrix $AppleMatrix) + @($Script:PmWordingBackUp)) -join ' ')
 }

@@ -32,25 +32,25 @@ constexpr qint64 kDirHashChunkBytes = 64 * 1024;
 // The groups behind the Smart Filters page's tick boxes. Everything else in the default lists
 // always applies.
 const QStringList& cacheFolderNames() {
-    static const QStringList names = {
+    static const QStringList kNames = {
         "Cache", "GPUCache", "Code Cache", "Service Worker", "Session Storage", "WebCache"};
-    return names;
+    return kNames;
 }
 
 const QStringList& temporaryFolderNames() {
-    static const QStringList names = {"Temp", "temp"};
-    return names;
+    static const QStringList kNames = {"Temp", "temp"};
+    return kNames;
 }
 
 const QStringList& temporaryFilePatterns() {
-    static const QStringList patterns = {
+    static const QStringList kPatterns = {
         ".*\\.tmp$", ".*\\.temp$", ".*\\.cache$", ".*~$", ".*\\.crdownload$", ".*\\.part$"};
-    return patterns;
+    return kPatterns;
 }
 
 const QStringList& lockFilePatterns() {
-    static const QStringList patterns = {".*\\.lock$", ".*\\.lck$"};
-    return patterns;
+    static const QStringList kPatterns = {".*\\.lock$", ".*\\.lck$"};
+    return kPatterns;
 }
 
 void removeAllOf(QStringList& list, const QStringList& entries) {

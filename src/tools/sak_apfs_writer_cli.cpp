@@ -4,7 +4,9 @@
 /// @file sak_apfs_writer_cli.cpp
 /// @brief Production command-line bridge for certified S.A.K. APFS writer operations.
 
+#include "sak/app_paths.h"
 #include "sak/partition_apfs_file_system_reader.h"
+#include "sak/partition_apfs_import.h"
 #include "sak/partition_apfs_writer.h"
 #include "sak/secure_memory.h"
 #include "sak/version.h"
@@ -18,10 +20,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QStringConverter>
 #include <QStringList>
-#include <QTemporaryDir>
 #include <QTextStream>
 
 #include <algorithm>
@@ -244,25 +244,17 @@ bool writeReport(const QJsonObject& report, const QString& output_path, QString*
         return true;
     }
 
-    if (!QFileInfo(output_path).absoluteDir().exists() &&
-        !QDir().mkpath(QFileInfo(output_path).absolutePath())) {
+    // The folder is created when missing and held without following a link.
+    if (!sak::app_paths::holdFolder(QFileInfo(output_path).absolutePath(), true)) {
         *error = QStringLiteral("Unable to create report directory for %1").arg(output_path);
         return false;
     }
-    QFile file(output_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        *error = file.errorString();
-        return false;
-    }
-    // Fail closed on a short write or a flush/close error so a truncated report never
-    // accompanies a success exit status.
-    if (file.write(bytes) != bytes.size() || !file.flush()) {
-        *error = file.errorString();
-        return false;
-    }
-    file.close();
-    if (file.error() != QFile::NoError) {
-        *error = file.errorString();
+    // Staged and published by name (a link there is replaced, never written through). Fail
+    // closed on a short write or a flush error so a truncated report never accompanies a
+    // success exit status.
+    const auto saved = sak::app_paths::saveFile(output_path, bytes);
+    if (!saved) {
+        *error = saved.error();
         return false;
     }
     return true;
@@ -813,226 +805,45 @@ std::optional<QJsonObject> buildRawCommandReport(const CliInvocation& invocation
     return std::nullopt;
 }
 
-struct ImportedFile {
-    QString m_name;
-    QByteArray m_data;
-    // Adopted inode identity metadata carried from the foreign source file so the re-emitted
-    // container preserves its owner/group/mode/flags/timestamps. has_metadata is false for a
-    // file with no recoverable inode and for the optional added file (generated defaults).
-    bool m_has_metadata{false};
-    uint32_t m_uid{0};
-    uint32_t m_gid{0};
-    uint16_t m_mode{0};
-    uint32_t m_bsd_flags{0};
-    uint64_t m_create_time{0};
-    uint64_t m_mod_time{0};
-    uint64_t m_change_time{0};
-    uint64_t m_access_time{0};
-};
-
-// Read every flat root file from a foreign source container into `files`.
-bool collectImportSourceFiles(const QString& source_path,
-                              QVector<ImportedFile>* files,
-                              QString* volume_name,
-                              QString* error) {
-    // Request one past the cap so an over-cap listing is detectable: if the reader returns
-    // more than the cap, the root has more files than we can enumerate and re-emitting would
-    // silently drop the overflow. Fail closed rather than build a truncated image.
-    constexpr int kRootBrowseCap = sak::kPartitionApfsDefaultBrowseEntryLimit;
-    const auto listing = sak::PartitionApfsFileSystemReader::listDirectoryFromImage(
-        source_path, QStringLiteral("/"), kRootBrowseCap + 1);
-    if (!listing.ok) {
-        *error = QStringLiteral("Unable to read source container: %1")
-                     .arg(listing.blockers.join(QStringLiteral("; ")));
-        return false;
-    }
-    if (listing.entries.size() > kRootBrowseCap) {
-        *error = QStringLiteral(
-                     "Source container root holds more than %1 files; refusing to import a "
-                     "truncated set")
-                     .arg(kRootBrowseCap);
-        return false;
-    }
-    *volume_name = listing.volume_name;
-    for (const auto& entry : listing.entries) {
-        if (entry.directory) {
-            *error = QStringLiteral(
-                         "Arbitrary import is limited to flat root files; source contains "
-                         "directory '%1'")
-                         .arg(entry.name);
-            return false;
-        }
-        const auto read = sak::PartitionApfsFileSystemReader::readFileFromImage(
-            source_path, QStringLiteral("/%1").arg(entry.name), entry.size_bytes);
-        if (!read.ok) {
-            *error = QStringLiteral("Unable to read source file '%1': %2")
-                         .arg(entry.name, read.blockers.join(QStringLiteral("; ")));
-            return false;
-        }
-        files->append({.m_name = entry.name,
-                       .m_data = read.data,
-                       .m_has_metadata = entry.has_inode_metadata,
-                       .m_uid = entry.uid,
-                       .m_gid = entry.gid,
-                       .m_mode = entry.mode,
-                       .m_bsd_flags = entry.bsd_flags,
-                       .m_create_time = entry.create_time,
-                       .m_mod_time = entry.mod_time,
-                       .m_change_time = entry.change_time,
-                       .m_access_time = entry.access_time});
-    }
-    return true;
-}
-
-// Format a fresh certified container in `scratch`, then re-emit every imported
-// file into successive scratch images; returns the final container path.
-std::optional<QString> reEmitImportedFiles(const CliInvocation& invocation,
-                                           QTemporaryDir& scratch,
-                                           const QString& volume_name,
-                                           const QVector<ImportedFile>& files,
-                                           QString* error) {
-    const auto options = imageWriteOptions(invocation.m_evidence_id);
-    const QString fresh_path = scratch.filePath(QStringLiteral("import-fresh.apfs"));
-    const auto format_result = sak::PartitionApfsWriter::buildImageOnlyFormatImage(
-        {.image_path = fresh_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .block_size_bytes = invocation.m_block_size_bytes,
-         .volume_name = volume_name,
-         .additional_volume_names = {},
-         .seed_file_name = {},
-         .seed_file_data = {},
-         .volume_password = {},
-         .recovery_key = {},
-         .per_file_encryption = false,
-         .per_file_kernel_variant = false,
-         .target_wipe_confirmed = false,
-         .allow_raw_device_target = false,
-         .options = options});
-    if (!format_result.ok) {
-        *error = format_result.blockers.join(QStringLiteral("; "));
-        return std::nullopt;
-    }
-
-    QString current_path = fresh_path;
-    int stage = 0;
-    for (const auto& file : files) {
-        const QString next_path = scratch.filePath(QStringLiteral("import-%1.apfs").arg(stage++));
-        const auto write = sak::PartitionApfsWriter::commitImageOnlyFileWrite(
-            {.source_image_path = current_path,
-             .written_image_path = next_path,
-             .file_name = file.m_name,
-             .file_data = file.m_data,
-             .parent_directory_path = {},
-             .compress_zlib = false,
-             .compress_lzfse = false,
-             .compress_lzvn = false,
-             .compress_lzbitmap = false,
-             .xattrs = {},
-             .sparse_logical_size = 0,
-             .preserve_inode_metadata = file.m_has_metadata,
-             .inode_owner = file.m_uid,
-             .inode_group = file.m_gid,
-             .inode_mode = file.m_mode,
-             .inode_bsd_flags = file.m_bsd_flags,
-             .inode_create_time = file.m_create_time,
-             .inode_mod_time = file.m_mod_time,
-             .inode_change_time = file.m_change_time,
-             .inode_access_time = file.m_access_time,
-             .options = options});
-        if (!write.ok) {
-            *error = QStringLiteral("Unable to re-emit file '%1': %2")
-                         .arg(file.m_name, write.blockers.join(QStringLiteral("; ")));
-            return std::nullopt;
-        }
-        current_path = next_path;
-    }
-    return current_path;
-}
-
 QJsonObject buildImportReportObject(const QString& source_path,
                                     const QString& output_path,
-                                    const QString& volume_name,
-                                    int imported_file_count) {
+                                    const sak::PartitionApfsImportResult& imported) {
     QJsonObject report;
     report.insert(QStringLiteral("ok"), true);
     report.insert(QStringLiteral("operation"), QStringLiteral("Arbitrary APFS import"));
     report.insert(QStringLiteral("source_image"), source_path);
     report.insert(QStringLiteral("output_image"), output_path);
-    report.insert(QStringLiteral("volume_name"), volume_name);
-    report.insert(QStringLiteral("imported_file_count"), imported_file_count);
+    report.insert(QStringLiteral("volume_name"), imported.volume_name);
+    report.insert(QStringLiteral("imported_file_count"), imported.imported_file_count);
+    report.insert(QStringLiteral("imported_directory_count"), imported.imported_directory_count);
+    report.insert(QStringLiteral("imported_symlink_count"), imported.imported_symlink_count);
+    report.insert(QStringLiteral("imported_hardlink_count"), imported.imported_hardlink_count);
+    report.insert(QStringLiteral("decompressed_file_count"), imported.decompressed_file_count);
+    report.insert(QStringLiteral("densified_file_count"), imported.densified_file_count);
+    report.insert(QStringLiteral("warnings"), toJsonArray(imported.warnings));
     return report;
 }
 
-// Atomically publish the staged container to outputPath. Uses QSaveFile so a
-// failure (disk full, permission, read error) never destroys an existing prior
-// output: the temp is committed with an atomic rename only after a full, verified
-// copy, and discarded otherwise. Replaces a remove-then-copy that deleted the old
-// output before writing, leaving nothing if the copy failed.
-bool publishImportedContainer(const QString& staged_path,
-                              const QString& output_path,
-                              QString* error) {
-    QFile source(staged_path);
-    if (!source.open(QIODevice::ReadOnly)) {
-        *error = QStringLiteral("Unable to read staged container %1").arg(staged_path);
-        return false;
-    }
-    QSaveFile sink(output_path);
-    if (!sink.open(QIODevice::WriteOnly)) {
-        *error = QStringLiteral("Unable to write imported container to %1").arg(output_path);
-        return false;
-    }
-    constexpr qint64 kImportCopyChunkBytes = 1 << 20;
-    while (!source.atEnd()) {
-        const QByteArray chunk = source.read(kImportCopyChunkBytes);
-        if (chunk.isEmpty() || sink.write(chunk) != chunk.size()) {
-            *error = QStringLiteral("Unable to write imported container to %1").arg(output_path);
-            return false;
-        }
-    }
-    if (!sink.commit()) {
-        *error = QStringLiteral("Unable to write imported container to %1").arg(output_path);
-        return false;
-    }
-    return true;
-}
-
 std::optional<QJsonObject> buildImportImageReport(const CliInvocation& invocation, QString* error) {
-    // Arbitrary Apple-media APFS read-modify-write: read every root file from a
-    // foreign source container (any block layout the generic reader can walk),
-    // then re-emit a freshly certified S.A.K. container carrying those files
-    // plus an optional added file. This delivers mutation of arbitrary
-    // unencrypted single-volume Apple containers without fragile in-place
-    // checkpoint-ring surgery.
-    const QString source_path = invocation.m_target_path;
-    const QString output_path = invocation.m_output_image_path;
-    QVector<ImportedFile> files;
-    QString volume_name;
-    if (!collectImportSourceFiles(source_path, &files, &volume_name, error)) {
+    // Arbitrary Apple-media APFS read-modify-write: rebuild the source volume's live tree --
+    // directories, files and symlinks with their identity and attributes -- into a freshly
+    // formatted S.A.K. container, plus an optional added root file. The import refuses a source
+    // it cannot reproduce instead of importing part of it (sak::PartitionApfsImporter).
+    const auto imported = sak::PartitionApfsImporter::importImage(
+        {.source_image_path = invocation.m_target_path,
+         .output_image_path = invocation.m_output_image_path,
+         .target_container_bytes = invocation.m_target_size_bytes,
+         .block_size_bytes = invocation.m_block_size_bytes,
+         .added_file_name = invocation.m_file_name,
+         .added_file_data = invocation.m_payload,
+         .options = imageWriteOptions(invocation.m_evidence_id)});
+    if (!imported.ok) {
+        *error = imported.blockers.join(QStringLiteral("; "));
         return std::nullopt;
     }
-    if (!invocation.m_file_name.trimmed().isEmpty()) {
-        files.append({.m_name = invocation.m_file_name, .m_data = invocation.m_payload});
-    }
-
-    QTemporaryDir scratch;
-    if (!scratch.isValid()) {
-        *error = QStringLiteral("Unable to create scratch directory for arbitrary import");
-        return std::nullopt;
-    }
-    const auto current_path = reEmitImportedFiles(invocation, scratch, volume_name, files, error);
-    if (!current_path.has_value()) {
-        return std::nullopt;
-    }
-
-    if (!QFile::exists(*current_path)) {
-        *error = QStringLiteral("Arbitrary import produced no output");
-        return std::nullopt;
-    }
-    if (!publishImportedContainer(*current_path, output_path, error)) {
-        return std::nullopt;
-    }
-    return buildImportReportObject(
-        source_path, output_path, volume_name, static_cast<int>(files.size()));
+    return buildImportReportObject(invocation.m_target_path,
+                                   invocation.m_output_image_path,
+                                   imported);
 }
 
 std::optional<QJsonObject> buildListImageReport(const CliInvocation& invocation, QString* error) {
@@ -1848,11 +1659,12 @@ std::optional<QJsonObject> buildCommitSnapshotRevertReport(const CliInvocation& 
         *error = QStringLiteral("--output-image is required for commit-image-snapshot-revert.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlySnapshotRevert(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .snapshot_name = invocation.m_snapshot_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlySnapshotRevert({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .snapshot_name = invocation.m_snapshot_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS in-place snapshot revert commit"), invocation, error);
 }

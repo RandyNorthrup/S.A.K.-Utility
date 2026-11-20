@@ -3,6 +3,7 @@
 
 #include "sak/file_explorer_breadcrumb.h"
 
+#include "sak/button_label_layout.h"
 #include "sak/file_explorer_icon_registry.h"
 #include "sak/rich_text_safety.h"
 #include "sak/style_constants.h"
@@ -91,8 +92,10 @@ QVector<FileExplorerBreadcrumb::Segment> splitUncSegments(const QString& path) {
         return segments;
     }
     accumulated += QLatin1Char('\\') + parts.at(1);
-    segments.append(Segment{.label = QStringLiteral("\\\\%1\\%2").arg(parts.at(0), parts.at(1)),
-                            .target_path = accumulated});
+    segments.append(Segment{
+        .label = QStringLiteral("\\\\%1\\%2").arg(parts.at(0), parts.at(1)),
+        .target_path = accumulated,
+    });
     for (int i = kFirstUncPathSegmentIndex; i < parts.size(); ++i) {
         accumulated += QLatin1Char('\\') + parts.at(i);
         segments.append(Segment{.label = parts.at(i), .target_path = accumulated});
@@ -173,7 +176,7 @@ void FileExplorerBreadcrumb::addSegmentButton(const Segment& segment, const bool
         button->setProperty("breadcrumbCurrent", true);
     }
     const QString target = segment.target_path;
-    connect(button, &QPushButton::clicked, this, [this, target]() {
+    connect(button, &QPushButton::clicked, this, [this, target] {
         Q_EMIT segmentActivated(target);
     });
     m_layout->addWidget(button, 0);
@@ -193,10 +196,12 @@ void FileExplorerBreadcrumb::addOverflowButton(const QVector<Segment>& collapsed
     button->setAccessibleName(tr("Show collapsed path segments"));
     button->setToolTip(tr("Ancestors of the current folder"));
     button->setCursor(Qt::PointingHandCursor);
+    // The "..." is the whole affordance, as in Files: no chevron beside it.
+    button->setProperty(ui::kNoMenuChevronProperty, true);
     auto* menu = new QMenu(button);
     for (const Segment& segment : collapsed) {
         const QString target = segment.target_path;
-        menu->addAction(segment.label, this, [this, target]() { Q_EMIT segmentActivated(target); });
+        menu->addAction(segment.label, this, [this, target] { Q_EMIT segmentActivated(target); });
     }
     button->setMenu(menu);
     m_layout->addWidget(button, 0);

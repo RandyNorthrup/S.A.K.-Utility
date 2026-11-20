@@ -1,0 +1,49 @@
+{
+  "_comment": "v0.9.4 lane L11 (coordinator ruling 2026-11-17): servicing runs DISM on image files in its own folder and nothing else. dismArguments refuses any other command, /Online and /Apply-Image among them, any path outside the work folder (a package may also come from the UUP set), and /Add-Package or /Cleanup-Image without a /ScratchDir there. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/dism_image_files_only.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_image_servicer",
+  "ctest_regex": "^test_windows_image_servicer$",
+  "mutants": [
+    {
+      "id": "an option servicing does not use accepted",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (!dismOptions().contains(name)) {",
+      "replace": "if (!dismOptions().contains(name) && name.isEmpty()) {",
+      "expect": "killed",
+      "why": "/Online would pass: servicingRunsDismOnImageFilesOnly(the running Windows) fails."
+    },
+    {
+      "id": "a sibling of the work folder counted as inside it",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "clean.startsWith(base + QLatin1Char('/'), Qt::CaseInsensitive);",
+      "replace": "clean.startsWith(base, Qt::CaseInsensitive);",
+      "expect": "killed",
+      "why": "A folder named uup-service-1-other would pass for the work folder: the 'only starts with the work folder's name' row fails."
+    },
+    {
+      "id": "scratch folder not required",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (services && !scratch) {",
+      "replace": "if (!services && !scratch) {",
+      "expect": "killed",
+      "why": "/Add-Package would run without a scratch folder in the run folder: the 'package without scratch' row fails."
+    },
+    {
+      "id": "a command line with no command accepted",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (commands.size() != 1) {",
+      "replace": "if (commands.size() > 1) {",
+      "expect": "killed",
+      "why": "A line naming only options would run: the 'no command' row fails."
+    },
+    {
+      "id": "the UUP set accepted for every path",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "(package && isBelow(value, folders.uup))",
+      "replace": "(isBelow(value, folders.uup) || (package && value.isEmpty()))",
+      "expect": "killed",
+      "why": "A mount in the UUP set would pass: the 'mount in the set, not the work folder' row fails."
+    }
+  ]
+}

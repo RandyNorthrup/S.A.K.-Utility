@@ -5,6 +5,7 @@
 
 #include "sak/file_explorer_layout_metrics.h"
 #include "sak/file_explorer_name_delegate.h"
+#include "sak/item_view_rows.h"
 #include "sak/layout_constants.h"
 #include "sak/style_constants.h"
 
@@ -27,7 +28,6 @@ FileExplorerPane::FileExplorerPane(QWidget* parent) : QWidget(parent) {
     buildItemViews();
     applyLayoutSizes();
     layout->addWidget(m_view_stack, 1);
-    buildStatusLabel(layout);
     connectSignals();
 }
 
@@ -56,10 +56,10 @@ void FileExplorerPane::buildModels() {
     m_columns_preview_proxy->setSourceModel(m_columns_preview_model);
     m_columns_preview_proxy->sort(FileExplorerItemModel::NameColumn, Qt::AscendingOrder);
     m_selection_model = new QItemSelectionModel(m_group_proxy, this);
-    connect(m_group_proxy, &QAbstractItemModel::modelReset, this, [this]() {
+    connect(m_group_proxy, &QAbstractItemModel::modelReset, this, [this] {
         applyGroupHeaderSpans();
     });
-    connect(m_group_proxy, &QAbstractItemModel::layoutChanged, this, [this]() {
+    connect(m_group_proxy, &QAbstractItemModel::layoutChanged, this, [this] {
         applyGroupHeaderSpans();
     });
 }
@@ -69,6 +69,8 @@ void FileExplorerPane::buildItemViews() {
     m_details_view = new FileExplorerDetailsView(this);
     m_details_view->setModel(m_group_proxy);
     m_details_view->setSelectionModel(m_selection_model);
+    // Its item check boxes mirror the selection: a selected row is a ticked one.
+    m_details_view->setProperty(ui::kCheckBoxesFollowSelectionProperty, true);
     m_view_stack->addWidget(m_details_view);
 
     m_list_view = new QListView(this);
@@ -81,6 +83,8 @@ void FileExplorerPane::buildItemViews() {
 
     m_cards_view = new QListView(this);
     configureListView(m_cards_view, QStringLiteral("fileExplorerCardsView"), QListView::ListMode);
+    // A card draws its own frame and selection (FileExplorerCardDelegate): no row band.
+    m_cards_view->setProperty(ui::kNoRowBandProperty, true);
     m_view_stack->addWidget(m_cards_view);
 
     m_columns_container = new QWidget(this);
@@ -128,15 +132,15 @@ void FileExplorerPane::buildItemViews() {
     }
 }
 
-void FileExplorerPane::buildStatusLabel(QVBoxLayout* layout) {
-    m_status_label = new QLabel(tr("No target selected"), this);
-    m_status_label->setObjectName(QStringLiteral("fileExplorerStatusLabel"));
-    m_status_label->setAccessibleDescription(tr("Explorer status"));
-    // Status text carries command blockers and target/selection descriptions, which embed paths
-    // and names read off the mounted medium; show them verbatim, never as markup.
-    m_status_label->setTextFormat(Qt::PlainText);
-    m_status_label->setWordWrap(true);
-    layout->addWidget(m_status_label);
+// The pane draws no status of its own (owner, 2026-11-19): the panel shows the active pane's in
+// the main window's status bar, which draws it as plain text, so names read off the mounted
+// medium are never markup.
+void FileExplorerPane::setStatusText(const QString& text) {
+    if (text == m_status_text) {
+        return;
+    }
+    m_status_text = text;
+    Q_EMIT statusTextChanged(m_status_text);
 }
 
 void FileExplorerPane::connectSignals() {
@@ -213,8 +217,8 @@ QItemSelectionModel* FileExplorerPane::sharedSelectionModel() const {
     return m_selection_model;
 }
 
-QLabel* FileExplorerPane::statusLabel() const {
-    return m_status_label;
+QString FileExplorerPane::statusText() const {
+    return m_status_text;
 }
 
 QLabel* FileExplorerPane::stateLabel() const {
@@ -364,6 +368,7 @@ void FileExplorerPane::configureListView(QListView* view,
     view->setObjectName(object_name);
     view->setModel(m_group_proxy);
     view->setSelectionModel(m_selection_model);
+    view->setProperty(ui::kCheckBoxesFollowSelectionProperty, true);
     view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     view->setContextMenuPolicy(Qt::CustomContextMenu);

@@ -279,14 +279,14 @@ static_assert(sizeof(kHfsLowerCaseTable) / sizeof(kHfsLowerCaseTable[0]) == 2816
 // units that fold to 0 (ignorable), and compare the surviving folded values.
 // Returns -1, 0, or 1 for left <, ==, > right.
 [[nodiscard]] inline int fastUnicodeCompare(const uint16_t* left,
-                                            int leftLength,
+                                            int left_length,
                                             const uint16_t* right,
-                                            int rightLength) {
-    int leftIndex = 0;
-    int rightIndex = 0;
+                                            int right_length) {
+    int left_index = 0;
+    int right_index = 0;
     while (true) {
-        const uint16_t c1 = hfsNextFoldedUnit(left, leftLength, &leftIndex);
-        const uint16_t c2 = hfsNextFoldedUnit(right, rightLength, &rightIndex);
+        const uint16_t c1 = hfsNextFoldedUnit(left, left_length, &left_index);
+        const uint16_t c2 = hfsNextFoldedUnit(right, right_length, &right_index);
         if (c1 != c2) {
             return c1 < c2 ? -1 : 1;
         }

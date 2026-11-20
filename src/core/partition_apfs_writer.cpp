@@ -12,7 +12,9 @@
 #include "sak/apfs_keybag.h"
 #include "sak/apfs_lzbitmap.h"
 #include "sak/apfs_resource_fork.h"
+#include "sak/app_paths.h"
 #include "sak/format_utils.h"
+#include "sak/logger.h"
 #include "sak/partition_apfs_file_system_reader.h"
 #include "sak/partition_raw_device_io.h"
 
@@ -32,8 +34,11 @@
 #include <array>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include <lzfse.h>
 
@@ -127,7 +132,15 @@ constexpr qsizetype kApfsUuidBytes = 16;
 // capped independently of the container size (4 Mi addresses = 32 MiB). Both fail closed.
 constexpr uint64_t kApfsFreeQueueMaxRunBlocks = 2'097'152;
 constexpr uint64_t kApfsFreeQueueMaxExpandedBlocks = 4'194'304;
-constexpr int kApfsWriteRootListingMaxEntries = 1000;
+// The most items (files, folders, links and other entries) one folder may hold for an in-place
+// commit to preserve it: every commit rebuilds the whole file-system tree from per-folder
+// listings, and a folder over this is refused before anything is copied or written (plan item
+// A1). One constant for the check and its message. Lifted in a coming update; never raise it
+// here without that work.
+constexpr int kApfsWriteMaxFolderItems = 999;
+// Upper bound on the root files the generated/minimal root-tree layout guard accepts (its key
+// count check). Its own value, unchanged when the folder limit above was restated.
+constexpr int kApfsGeneratedRootTreeMaxFiles = 1000;
 // Deepest directory nesting the subtree collector will descend, mirroring the reader's
 // kMaxFsTreeDepth. The reader's guards are node-level; a drec-level directory cycle in an
 // untrusted source image is bounded here (with the visited-id set) instead of recursing
@@ -270,7 +283,95 @@ constexpr uint8_t kApfsXfieldFlagsSparseBytes = 0x28;
 // Fixed timestamp written into generated records (an Apple-epoch nanosecond
 // value captured from newfs_apfs output; deterministic images need a
 // constant).
+// The time a generated container's structures carry when no clock is involved (format templates
+// that tests compare byte for byte keep it through the test clock below).
 constexpr uint64_t kApfsGeneratedTimestamp = 0x18'B8'30'5B'1F'32'81'92ULL;
+constexpr uint64_t kApfsNanosPerMilli = 1'000'000ULL;
+
+// The clock new inodes and directory entries are stamped with: the current time in APFS form
+// (nanoseconds since 1970). Tests that compare bytes pin it through setClockForTesting; the
+// product has no other way to change it.
+std::optional<uint64_t>& apfsWriterTestClock() {
+    static std::optional<uint64_t> pinned;
+    return pinned;
+}
+
+uint64_t apfsWriterNowNanos() {
+    const std::optional<uint64_t>& pinned = apfsWriterTestClock();
+    if (pinned.has_value()) {
+        return *pinned;
+    }
+    return static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch()) * kApfsNanosPerMilli;
+}
+#ifdef SAK_PARTITION_FS_TEST_HOOKS
+// Test-only seam (installed via PartitionApfsWriter::setDurableFlushFailureForTesting and
+// setDurableFlushHookForTesting): when set, this replaces the checked durable flush below, so a
+// unit test can make it fail, or record where each flush falls among the writes, and prove each
+// commit and image build fails closed. It does not exist in the product.
+std::function<bool(QIODevice*, QString*)>& durableFlushOverride() {
+    static std::function<bool(QIODevice*, QString*)> injected;
+    return injected;
+}
+#endif
+
+// The checked durable flush (Qt buffers, then FlushFileBuffers), with the test-only seam.
+bool runDurableFlush(QIODevice* target, QString* flush_error) {
+#ifdef SAK_PARTITION_FS_TEST_HOOKS
+    if (const auto& injected = durableFlushOverride()) {
+        return injected(target, flush_error);
+    }
+#endif
+    return flushDeviceBuffers(target, flush_error);
+}
+
+#ifdef SAK_PARTITION_FS_TEST_HOOKS
+// Test-only seam (installed via PartitionApfsWriter::setFolderItemLimitForTesting): when set, it
+// stands in for kApfsWriteMaxFolderItems in every folder-limit check and message, so a unit test
+// can prove each check on a folder of a few items instead of a thousand. Not in the product.
+std::optional<int>& folderItemLimitOverride() {
+    static std::optional<int> injected;
+    return injected;
+}
+#endif
+
+// The folder-item limit every folder-limit check and message uses (kApfsWriteMaxFolderItems,
+// with the test-only seam).
+int apfsWriteMaxFolderItems() {
+#ifdef SAK_PARTITION_FS_TEST_HOOKS
+    if (const auto& injected = folderItemLimitOverride()) {
+        return *injected;
+    }
+#endif
+    return kApfsWriteMaxFolderItems;
+}
+
+// Which side of a container-superblock write a write barrier stands on.
+enum class ApfsSuperblockBarrier : std::uint8_t {
+    BeforeSuperblock,
+    AfterSuperblock,
+};
+
+// Issue #9 write barrier. The container superblock (block 0 and its checkpoint-descriptor-ring
+// copy) is the pointer a reader follows into everything else, so it may reach the media only
+// after every block it names is durable, and a commit is finished only once the superblock itself
+// is. A raw whole-disk handle or an image file has no write-through, and the OS and drive caches
+// may reorder writes: without the first flush, power loss or a pulled USB disk mid-commit can
+// leave a new superblock on the media naming blocks that were never written. A failed flush fails
+// the commit; before the superblock that means the superblock is never written.
+bool apfsSuperblockBarrier(QIODevice* image, ApfsSuperblockBarrier side, QStringList* blockers) {
+    QString flush_error;
+    if (runDurableFlush(image, &flush_error)) {
+        return true;
+    }
+    blockers->append(
+        QStringLiteral("APFS write barrier: the durable flush %1 the container superblock write "
+                       "failed: %2")
+            .arg(side == ApfsSuperblockBarrier::BeforeSuperblock ? QStringLiteral("before")
+                                                                 : QStringLiteral("after"),
+                 flush_error));
+    return false;
+}
+
 constexpr uint64_t kApfsTreeRootEntityId = 1;
 constexpr uint64_t kApfsPrivateDirectoryId = 3;
 constexpr uint64_t kApfsFirstUserObjectId = 16;
@@ -1414,11 +1515,14 @@ struct ApfsDataStreamXattr {
 
 // A7 (A-h) hard link: one additional name (beyond a file's primary name) resolving to
 // the same inode. parentId is the directory holding the name; siblingId is the unique
-// sibling-record id assigned to it.
+// sibling-record id assigned to it. dateAdded is this name's own directory-record date_added
+// (Finder's Date Added: APFS keeps one per name, in j_drec_val, not in the sibling record);
+// 0 = a new name, stamped with the commit's time.
 struct ApfsHardLinkName {
     QString name;
     uint64_t parentId{kApfsRootDirectoryId};
     uint64_t siblingId{0};
+    uint64_t date_added{0};
 };
 
 // A real Apple inode's identity metadata read VERBATIM off the source j_inode_val and carried
@@ -1531,7 +1635,10 @@ struct ApfsRootFilePayload {
     // applyPreservedInodeState for a real Apple file so the rebuilt inode is not republished as
     // root:wheel/0644 with fabricated times. `.valid` stays false on every generated/inserted
     // file, keeping that inode byte-identical.
-    ApfsRecoveredInodeMetadata recoveredMeta{};
+    ApfsRecoveredInodeMetadata recovered_meta{};
+    // The primary name's directory-entry date_added (Finder's Date Added) of an EXISTING file,
+    // carried so a rebuild does not re-stamp it; 0 = a new entry, stamped with the clock.
+    uint64_t date_added{0};
 };
 
 // Group ascending block addresses into contiguous runs, assigning each run its
@@ -1559,6 +1666,29 @@ struct ApfsRootDirectoryPayload {
     // byte-identical to the certified layout; nested directories carry their real
     // parent's object id.
     uint64_t parentDirectoryId{kApfsRootDirectoryId};
+    // An EXISTING directory's directory-entry date_added (Finder's Date Added), carried so a
+    // rebuild does not re-stamp it; 0 = a new directory, stamped with the clock.
+    uint64_t date_added{0};
+    // Preservation: an EXISTING directory's real owner/group/mode/timestamps/bsd_flags and its
+    // embedded named attributes, recovered from the live fs-tree (recoverTreeInodeStates) so an
+    // in-place commit re-emits them instead of resetting the directory to the generated
+    // root:wheel 040000 inode with no attributes. Invalid/empty on a new directory, which keeps
+    // the generated inode byte-identical.
+    ApfsRecoveredInodeMetadata recovered_meta{};
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    QVector<ApfsRecoveredXattr> preserved_xattrs{};
+};
+
+// The volume root (oid 2) and private directory (oid 3) inodes an in-place commit rebuilds,
+// with the identity and embedded attributes recovered from the live fs-tree. Default
+// (invalid, empty) keeps the generated inodes byte-identical, as a format does.
+struct ApfsPreservedTreeRoots {
+    ApfsRecoveredInodeMetadata root_meta{};
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    QVector<ApfsRecoveredXattr> root_xattrs{};
+    ApfsRecoveredInodeMetadata private_meta{};
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    QVector<ApfsRecoveredXattr> private_xattrs{};
 };
 
 uint32_t crc32cWord(uint32_t crc, uint32_t word) {
@@ -1898,10 +2028,13 @@ QByteArray inodeValue(const ApfsInodeParams& params) {
     QByteArray value(valueBytes, '\0');
     writeLe64(&value, 0, parentId);
     writeLe64(&value, kApfsInodePrivateIdOffset, privateId);
-    writeLe64(&value, 0x10, kApfsGeneratedTimestamp);
-    writeLe64(&value, 0x18, kApfsGeneratedTimestamp);
-    writeLe64(&value, 0x20, kApfsGeneratedTimestamp);
-    writeLe64(&value, 0x28, kApfsGeneratedTimestamp);
+    // A created inode carries the current time; a preserved one gets its real times back from
+    // applyRecoveredInodeMetadata below.
+    const uint64_t now = apfsWriterNowNanos();
+    writeLe64(&value, 0x10, now);
+    writeLe64(&value, 0x18, now);
+    writeLe64(&value, 0x20, now);
+    writeLe64(&value, 0x28, now);
     writeLe64(&value,
               kApfsInodeInternalFlagsOffset,
               inodeInternalFlags(compressed, extraInternalFlags, rsrcBitsExplicit));
@@ -1933,11 +2066,12 @@ QByteArray directoryEntryKey(uint64_t parentId, const QString& fileName) {
     return key;
 }
 
-QByteArray directoryEntryValue(uint64_t fileId, uint16_t entryType) {
+QByteArray directoryEntryValue(uint64_t file_id, uint16_t entry_type, uint64_t date_added = 0) {
     QByteArray value(kApfsDrecValueBytes, '\0');
-    writeLe64(&value, kApfsDrecFileIdOffset, fileId);
-    writeLe64(&value, 8, kApfsGeneratedTimestamp);
-    writeLe16(&value, kApfsDrecTypeOffset, entryType);
+    writeLe64(&value, kApfsDrecFileIdOffset, file_id);
+    // date_added: an existing entry keeps its own; a new one gets the commit's time.
+    writeLe64(&value, 8, date_added != 0 ? date_added : apfsWriterNowNanos());
+    writeLe16(&value, kApfsDrecTypeOffset, entry_type);
     return value;
 }
 
@@ -1951,15 +2085,18 @@ QByteArray dstreamIdValue() {
 // the name links to a sibling record. Layout = j_drec_val (file_id, date_added, flags)
 // + xf_blob{num_exts=1, used_data=8} + x_field{type=SIBLING_ID, flags=0, size=8} + the
 // 8-byte sibling id. xf_used_data is the value-bytes-only count (8), per Apple.
-QByteArray directoryEntryValueWithSibling(uint64_t fileId, uint16_t entryType, uint64_t siblingId) {
-    QByteArray value = directoryEntryValue(fileId, entryType);
+QByteArray directoryEntryValueWithSibling(uint64_t file_id,
+                                          uint16_t entry_type,
+                                          uint64_t sibling_id,
+                                          uint64_t date_added = 0) {
+    const QByteArray value = directoryEntryValue(file_id, entry_type, date_added);
     QByteArray xf(kApfsXfieldHeaderBytes + kApfsXfieldTocEntryBytes + 8, '\0');
     writeLe16(&xf, 0, 1);                   // xf_num_exts
     writeLe16(&xf, 2, 8);                   // xf_used_data (the 8 value bytes only)
     xf[kApfsXfieldHeaderBytes] = static_cast<char>(kApfsDrecExtTypeSiblingId);
     xf[kApfsXfieldHeaderBytes + 1] = 0x00;  // x_flags
     writeLe16(&xf, kApfsXfieldHeaderBytes + kApfsXfieldSizeOffset, 8);
-    writeLe64(&xf, kApfsXfieldHeaderBytes + kApfsXfieldTocEntryBytes, siblingId);
+    writeLe64(&xf, kApfsXfieldHeaderBytes + kApfsXfieldTocEntryBytes, sibling_id);
     return value + xf;
 }
 
@@ -2220,9 +2357,11 @@ void appendHardLinkRecords(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFi
                      siblingLinkValue(file.parentDirectoryId, file.fileName)});
     records->append({siblingMapKey(file.primarySiblingId), siblingMapValue(file.fileId)});
     for (const ApfsHardLinkName& link : file.additionalLinks) {
-        records->append(
-            {directoryEntryKey(link.parentId, link.name),
-             directoryEntryValueWithSibling(file.fileId, kApfsDirTypeRegularFile, link.siblingId)});
+        records->append({
+            .key = directoryEntryKey(link.parentId, link.name),
+            .value = directoryEntryValueWithSibling(
+                file.fileId, kApfsDirTypeRegularFile, link.siblingId, link.date_added),
+        });
         records->append({siblingLinkKey(file.fileId, link.siblingId),
                          siblingLinkValue(link.parentId, link.name)});
         records->append({siblingMapKey(link.siblingId), siblingMapValue(file.fileId)});
@@ -2290,31 +2429,35 @@ void appendRootFileRecords(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFi
         file.specialMode != 0 ? static_cast<uint16_t>((file.specialMode & kApfsModeTypeMask) >>
                                                       kApfsModeToDirentShift)
                               : kApfsDirTypeRegularFile;
-    records->append(
-        {fsKey(file.fileId, kApfsRecordInode),
-         inodeValue({.parentId = file.parentDirectoryId,
-                     .privateId = file.privateId,
-                     .mode = mode,
-                     .name = file.fileName,
-                     .sizeBytes = logicalSize,
-                     .childOrLinkCount = linkCount,
-                     .compressed = file.compressed,
-                     .uncompressedSize = file.uncompressedSize,
-                     .extraInternalFlags = inodeAttributeFlags(file),
-                     // Actual extent-backed bytes: a sparse file's backed (< rounded) bytes for the
-                     // hole accounting, and an over-allocated file's extra tail so alloced_size
-                     // matches its physical extents. Equals the rounded size for a normal file.
-                     .allocedSizeBytes = fileAllocedBytes(file, kSupportedApfsBlockSizeBytes),
-                     .cryptoId = file.cryptoId,
-                     .protectionClass = file.protectionClass,
-                     .rsrcBitsExplicit = file.preservedRsrcBits,
-                     .rdev = file.rdev,
-                     .recovered = file.recoveredMeta})});
-    records->append(
-        {directoryEntryKey(file.parentDirectoryId, file.fileName),
-         file.additionalLinks.isEmpty()
-             ? directoryEntryValue(file.fileId, direntType)
-             : directoryEntryValueWithSibling(file.fileId, direntType, file.primarySiblingId)});
+    records->append({
+        .key = fsKey(file.fileId, kApfsRecordInode),
+        .value = inodeValue({
+            .parentId = file.parentDirectoryId,
+            .privateId = file.privateId,
+            .mode = mode,
+            .name = file.fileName,
+            .sizeBytes = logicalSize,
+            .childOrLinkCount = linkCount,
+            .compressed = file.compressed,
+            .uncompressedSize = file.uncompressedSize,
+            .extraInternalFlags = inodeAttributeFlags(file),
+            // Extent-backed bytes: a sparse file's backed bytes (holes), an over-allocated
+            // file's extra tail (alloced_size matches its extents); else the rounded size.
+            .allocedSizeBytes = fileAllocedBytes(file, kSupportedApfsBlockSizeBytes),
+            .cryptoId = file.cryptoId,
+            .protectionClass = file.protectionClass,
+            .rsrcBitsExplicit = file.preservedRsrcBits,
+            .rdev = file.rdev,
+            .recovered = file.recovered_meta,
+        }),
+    });
+    records->append({
+        .key = directoryEntryKey(file.parentDirectoryId, file.fileName),
+        .value = file.additionalLinks.isEmpty()
+                     ? directoryEntryValue(file.fileId, direntType, file.date_added)
+                     : directoryEntryValueWithSibling(
+                           file.fileId, direntType, file.primarySiblingId, file.date_added),
+    });
     appendHardLinkRecords(records, file);
     if (file.specialMode != 0) {
         // A non-regular inode has no data stream (a symlink's target rides in its embedded
@@ -2347,18 +2490,51 @@ void appendRootFileRecords(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFi
     appendDataStreamXattrs(records, file);
 }
 
+// HAS_SECURITY_EA / HAS_FINDER_INFO for a preserved attribute set (fsck cross-checks these
+// flags against the inode's xattrs). 0 for no attributes, so a generated inode is unchanged.
+uint64_t recoveredXattrInodeFlags(const QVector<ApfsRecoveredXattr>& xattrs) {
+    uint64_t flags = 0;
+    for (const ApfsRecoveredXattr& x : xattrs) {
+        if (x.name == QByteArray(kApfsXattrNameSecurity)) {
+            flags |= kApfsInodeFlagHasSecurityEa;
+        } else if (x.name == QByteArray(kApfsXattrNameFinderInfo)) {
+            flags |= kApfsInodeFlagHasFinderInfo;
+        }
+    }
+    return flags;
+}
+
+// Re-emit preserved embedded attributes VERBATIM, flags included, under `inodeId`.
+void appendRecoveredXattrRecords(QVector<ApfsBtreeKeyValue>* records,
+                                 uint64_t inodeId,
+                                 const QVector<ApfsRecoveredXattr>& xattrs) {
+    for (const ApfsRecoveredXattr& x : xattrs) {
+        records->append(
+            {.key = xattrKey(inodeId, x.name), .value = xattrEmbeddedValue(x.flags, x.xdata)});
+    }
+}
+
 void appendRootDirectoryRecords(QVector<ApfsBtreeKeyValue>* records,
                                 const ApfsRootDirectoryPayload& directory,
                                 int32_t childCount) {
-    records->append({fsKey(directory.directoryId, kApfsRecordInode),
-                     inodeValue({.parentId = directory.parentDirectoryId,
-                                 .privateId = directory.privateId,
-                                 .mode = kApfsModeDirectory,
-                                 .name = directory.directoryName,
-                                 .childOrLinkCount = childCount,
-                                 .recovered = {}})});
-    records->append({directoryEntryKey(directory.parentDirectoryId, directory.directoryName),
-                     directoryEntryValue(directory.directoryId, kApfsDirTypeDirectory)});
+    records->append({
+        .key = fsKey(directory.directoryId, kApfsRecordInode),
+        .value = inodeValue({
+            .parentId = directory.parentDirectoryId,
+            .privateId = directory.privateId,
+            .mode = kApfsModeDirectory,
+            .name = directory.directoryName,
+            .childOrLinkCount = childCount,
+            .extraInternalFlags = recoveredXattrInodeFlags(directory.preserved_xattrs),
+            .recovered = directory.recovered_meta,
+        }),
+    });
+    appendRecoveredXattrRecords(records, directory.directoryId, directory.preserved_xattrs);
+    records->append({
+        .key = directoryEntryKey(directory.parentDirectoryId, directory.directoryName),
+        .value =
+            directoryEntryValue(directory.directoryId, kApfsDirTypeDirectory, directory.date_added),
+    });
 }
 
 qsizetype btreeRecordsByteSize(const QVector<ApfsBtreeKeyValue>& records) {
@@ -2471,26 +2647,40 @@ ApfsBtreeKeyValue defaultVolumeCryptoStateRecord() {
 
 QVector<ApfsBtreeKeyValue> buildFsTreeRecords(const QVector<ApfsRootFilePayload>& files,
                                               const QVector<ApfsRootDirectoryPayload>& directories,
-                                              bool includeCryptoState = false) {
+                                              bool include_crypto_state = false,
+                                              const ApfsPreservedTreeRoots& roots = {}) {
     QVector<ApfsBtreeKeyValue> records{
         {directoryEntryKey(kApfsTreeRootEntityId, QStringLiteral("root")),
          directoryEntryValue(kApfsRootDirectoryId, kApfsDirTypeDirectory)},
         {directoryEntryKey(kApfsTreeRootEntityId, QStringLiteral("private-dir")),
          directoryEntryValue(kApfsPrivateDirectoryId, kApfsDirTypeDirectory)},
-        {fsKey(kApfsRootDirectoryId, kApfsRecordInode),
-         inodeValue({.parentId = kApfsTreeRootEntityId,
-                     .privateId = kApfsRootDirectoryId,
-                     .mode = kApfsModeDirectory,
-                     .name = QStringLiteral("root"),
-                     .childOrLinkCount = directChildCount(kApfsRootDirectoryId, files, directories),
-                     .recovered = {}})},
-        {fsKey(kApfsPrivateDirectoryId, kApfsRecordInode),
-         inodeValue({.parentId = kApfsTreeRootEntityId,
-                     .privateId = kApfsPrivateDirectoryId,
-                     .mode = static_cast<uint16_t>(kApfsModeDirectory | 0644),
-                     .name = QStringLiteral("private-dir"),
-                     .childOrLinkCount = 0,
-                     .recovered = {}})}};
+        {
+            .key = fsKey(kApfsRootDirectoryId, kApfsRecordInode),
+            .value = inodeValue({
+                .parentId = kApfsTreeRootEntityId,
+                .privateId = kApfsRootDirectoryId,
+                .mode = kApfsModeDirectory,
+                .name = QStringLiteral("root"),
+                .childOrLinkCount = directChildCount(kApfsRootDirectoryId, files, directories),
+                .extraInternalFlags = recoveredXattrInodeFlags(roots.root_xattrs),
+                .recovered = roots.root_meta,
+            }),
+        },
+        {
+            .key = fsKey(kApfsPrivateDirectoryId, kApfsRecordInode),
+            .value = inodeValue({
+                .parentId = kApfsTreeRootEntityId,
+                .privateId = kApfsPrivateDirectoryId,
+                .mode = static_cast<uint16_t>(kApfsModeDirectory | 0644),
+                .name = QStringLiteral("private-dir"),
+                .childOrLinkCount = 0,
+                .extraInternalFlags = recoveredXattrInodeFlags(roots.private_xattrs),
+                .recovered = roots.private_meta,
+            }),
+        },
+    };
+    appendRecoveredXattrRecords(&records, kApfsRootDirectoryId, roots.root_xattrs);
+    appendRecoveredXattrRecords(&records, kApfsPrivateDirectoryId, roots.private_xattrs);
     for (const auto& file : files) {
         appendRootFileRecords(&records, file);
     }
@@ -2499,7 +2689,7 @@ QVector<ApfsBtreeKeyValue> buildFsTreeRecords(const QVector<ApfsRootFilePayload>
                                    directory,
                                    directChildCount(directory.directoryId, files, directories));
     }
-    if (includeCryptoState) {
+    if (include_crypto_state) {
         records.append(defaultVolumeCryptoStateRecord());
     }
     sortFsTreeRecords(&records);
@@ -2669,6 +2859,9 @@ struct ApfsFsTreeBuildInput {
     // superblock's apfs_root_tree_oid and threaded here so the COW re-emit keeps the tree reachable
     // through the volume object map under the volume's OWN root oid.
     uint64_t rootTreeOid{kApfsFormatRootTreeOid};
+    // The recovered root and private-dir inodes of the volume being rebuilt in place
+    // (buildPreservedFsTreeNodes); default keeps a format's generated inodes.
+    ApfsPreservedTreeRoots roots{};
 };
 
 QByteArray newFsTreeNode(uint32_t blockSize, uint64_t oid, uint16_t flags, uint16_t level) {
@@ -2783,7 +2976,8 @@ bool buildFsInteriorLevels(const ApfsFsTreeBuildInput& in,
 bool buildFsTreeNodes(const ApfsFsTreeBuildInput& in,
                       QVector<ApfsFsTreeNode>* nodes,
                       QStringList* blockers) {
-    const QVector<ApfsBtreeKeyValue> records = buildFsTreeRecords(in.files, in.directories);
+    const QVector<ApfsBtreeKeyValue> records =
+        buildFsTreeRecords(in.files, in.directories, false, in.roots);
     // Defense-in-depth: a duplicate fs-tree key (e.g. an upstream coalescing bug emitting one
     // inode twice) corrupts the bulk-loaded tree (apfsck "keys are out of order"); fail closed
     // before any block is written. The record set is sorted, so duplicates are adjacent.
@@ -4813,7 +5007,7 @@ QByteArray buildVolumeSuperblock(const ApfsVolumeSuperblockFields& fields, QStri
     // Unencrypted-volume flag, modification timestamp, formatter identity,
     // first document ID, and trailing tree-type/extended fields mirrored from
     // newfs_apfs output (fsck enforces apfs_next_doc_id >= MIN_DOC_ID).
-    writeLe64(&block, 0x100, 0x18'B8'30'5B'1F'32'81'92ULL);
+    writeLe64(&block, 0x100, kApfsGeneratedTimestamp);
     writeLe64(&block, kApfsVolumeFsFlagsOffset, fields.fsFlags);
     writeAscii(&block,
                kApfsVolumeFormattedByOffset,
@@ -6321,9 +6515,10 @@ QString liveCheckpointGeometryError(const ApfsLiveCheckpoint& live,
 }
 
 // Publish the advanced checkpoint atomically: stamp the freshly built checkpoint-map into the next
-// descriptor-ring slot, apply the nx_superblock deltas, then stamp the nx_superblock and re-anchor
-// block 0. The COW chain + rotated bitmaps already live in NEW blocks, so a crash before this
-// leaves the previous checkpoint standing. Settles *result on the success path. cpmBlock/nxsbBlock
+// descriptor-ring slot, flush (write barrier), apply the nx_superblock deltas, then stamp the
+// nx_superblock and re-anchor block 0, and flush again. The COW chain + rotated bitmaps already
+// live in NEW blocks, so a crash before the superblock write leaves the previous checkpoint
+// standing. Settles *result on the success path. cpmBlock/nxsbBlock
 // and newXid are re-derived from request.live exactly as the caller computed them.
 bool publishCheckpoint(ApfsCheckpointAdvanceRequest& request,
                        uint64_t ephemeralBlocks,
@@ -6340,11 +6535,19 @@ bool publishCheckpoint(ApfsCheckpointAdvanceRequest& request,
     if (!stampAndWriteApfsBlock(request.image, geometry, cpmBlock, checkpointMap, blockers)) {
         return false;
     }
+    // Every copy-on-write block and the checkpoint map are written: make them durable before the
+    // superblock that names them (issue #9). The flush after the superblock is the commit's own,
+    // not left to the close: a chunk-removing shrink truncates the image after this returns, and
+    // the smaller superblock must be durable before the blocks it gave up stop existing.
+    if (!apfsSuperblockBarrier(request.image, ApfsSuperblockBarrier::BeforeSuperblock, blockers)) {
+        return false;
+    }
     applyNxSuperblockCheckpointDeltas(
         request, live, newXid, static_cast<uint32_t>(ephemeralBlocks), geometry);
     if (!stampAndWriteApfsBlock(request.image, geometry, nxsbBlock, &request.nxsb, blockers) ||
         !writeApfsRepairBlock(
-            request.image, geometry, kApfsFormatNxsbBlock, request.nxsb, blockers)) {
+            request.image, geometry, kApfsFormatNxsbBlock, request.nxsb, blockers) ||
+        !apfsSuperblockBarrier(request.image, ApfsSuperblockBarrier::AfterSuperblock, blockers)) {
         return false;
     }
     *result = {live.xid, newXid, cpmBlock, nxsbBlock};
@@ -8140,23 +8343,35 @@ ApfsRecoveredInodeMetadata recoverInodeMetadata(const QByteArray& node, qsizetyp
     return m;
 }
 
-// Recover an inode's xattrs + internal_flags + dstream size from the live fsroot in one leaf walk
-// (the inode record and its xattr records share the inode id as their key object id).
-ApfsRecoveredInodeState recoverInodeState(QIODevice* image,
-                                          const ApfsRepairGeometry& geometry,
-                                          const ApfsLiveFsChain& chain,
-                                          uint64_t inodeId,
-                                          QStringList* blockers) {
-    ApfsRecoveredInodeState state;
+// The state recorded for @p id, made empty on its first record (QHash::operator[] without it).
+ApfsRecoveredInodeState& recordedStateOf(QHash<uint64_t, ApfsRecoveredInodeState>* states,
+                                         uint64_t id) {
+    auto found = states->find(id);
+    if (found == states->end()) {
+        found = states->insert(id, {});
+    }
+    return *found;
+}
+
+// Recover the xattrs + internal_flags + dstream size + identity of every inode in `inodeIds`
+// from the live fsroot in ONE leaf walk (an inode record and its xattr records share the inode
+// id as their key object id). An id with no records gets no entry in `states`.
+bool recoverInodeStates(const ApfsLiveTreeSource& source,
+                        const QSet<uint64_t>& inode_ids,
+                        QHash<uint64_t, ApfsRecoveredInodeState>* states,
+                        QStringList* blockers) {
+    QIODevice* image = source.image;
+    const ApfsRepairGeometry& geometry = source.geometry;
+    const ApfsLiveFsChain& chain = source.chain;
     QVector<uint64_t> nodes;
     if (!collectOldFsTreeNodePaddrs(image, geometry, chain, &nodes, blockers)) {
-        return state;
+        return false;
     }
     const uint64_t oidMask = (1ULL << kApfsObjTypeShift) - 1;
     for (uint64_t nodeBlock : nodes) {
         QByteArray node(geometry.blockSize, '\0');
         if (!readApfsRepairBlock(image, geometry, nodeBlock, &node, blockers)) {
-            return {};
+            return false;
         }
         if (le16(node, kApfsBtreeNodeLevelOffset) != 0) {
             continue;
@@ -8172,9 +8387,11 @@ ApfsRecoveredInodeState recoverInodeState(QIODevice* image,
             const qsizetype toc = kApfsBtreeNodeHeaderBytes +
                                   (static_cast<qsizetype>(index) * kApfsBtreeVariableTocEntryBytes);
             const uint64_t keyHeader = le64(node, keyAreaStart + le16(node, toc));
-            if ((keyHeader & oidMask) != inodeId) {
+            const uint64_t inode_id = keyHeader & oidMask;
+            if (!inode_ids.contains(inode_id)) {
                 continue;
             }
+            ApfsRecoveredInodeState& state = recordedStateOf(states, inode_id);
             const qsizetype keyPos = keyAreaStart + le16(node, toc);
             const qsizetype valuePos = valueAreaEnd -
                                        le16(node, toc + kApfsBtreeVariableTocValueOffset);
@@ -8191,7 +8408,118 @@ ApfsRecoveredInodeState recoverInodeState(QIODevice* image,
             }
         }
     }
-    return state;
+    return true;
+}
+
+// One inode's recovered state (see recoverInodeStates); an unreadable tree returns the
+// default (metadata invalid), which every caller treats as a fail-closed blocker.
+ApfsRecoveredInodeState recoverInodeState(QIODevice* image,
+                                          const ApfsRepairGeometry& geometry,
+                                          const ApfsLiveFsChain& chain,
+                                          uint64_t inodeId,
+                                          QStringList* blockers) {
+    QHash<uint64_t, ApfsRecoveredInodeState> states;
+    if (!recoverInodeStates(
+            {.image = image, .geometry = geometry, .chain = chain}, {inodeId}, &states, blockers)) {
+        return {};
+    }
+    return states.value(inodeId);
+}
+
+// Keep a directory's recovered embedded attributes for verbatim re-emission. A data-stream
+// attribute on a directory has no extent path here, so it fails closed rather than being
+// dropped.
+bool keepDirectoryXattrs(const ApfsRecoveredInodeState& state,
+                         const QString& label,
+                         QVector<ApfsRecoveredXattr>* kept,
+                         QStringList* blockers) {
+    const auto stream = std::ranges::find_if(state.xattrs, [](const ApfsRecoveredXattr& x) {
+        return (x.flags & kApfsXattrDataEmbedded) == 0;
+    });
+    if (stream != state.xattrs.end()) {
+        blockers->append(QStringLiteral("APFS preserve: directory '%1' has a data-stream "
+                                        "attribute '%2' an in-place commit cannot carry")
+                             .arg(label, QString::fromUtf8(stream->name)));
+        return false;  // every caller drops `kept` on a refusal
+    }
+    kept->append(state.xattrs);
+    return true;
+}
+
+// The volume root and private directory must both be found; their identity and embedded
+// attributes are kept for re-emission.
+bool keepTreeRoots(const QHash<uint64_t, ApfsRecoveredInodeState>& states,
+                   ApfsPreservedTreeRoots* roots,
+                   QStringList* blockers) {
+    const ApfsRecoveredInodeState root_state = states.value(kApfsRootDirectoryId);
+    const ApfsRecoveredInodeState private_state = states.value(kApfsPrivateDirectoryId);
+    if (!root_state.metadata.valid || !private_state.metadata.valid) {
+        blockers->append(QStringLiteral(
+            "APFS preserve: the volume root or private directory inode was not found"));
+        return false;
+    }
+    roots->root_meta = root_state.metadata;
+    roots->private_meta = private_state.metadata;
+    return keepDirectoryXattrs(root_state, QStringLiteral("/"), &roots->root_xattrs, blockers) &&
+           keepDirectoryXattrs(
+               private_state, QStringLiteral("private-dir"), &roots->private_xattrs, blockers);
+}
+
+// Recover the identity and embedded attributes of every EXISTING directory in `directories`
+// plus the volume root and private directory, so an in-place commit re-emits them instead of
+// resetting each to root:wheel 040000 with generated times and no attributes (found on a real
+// Apple container, 2026-11-16: a 0700 directory came back 0755 and lost its xattr). A directory
+// whose id is at or past the volume's next_obj_id is the one this commit creates and keeps the
+// generated inode; any other directory whose inode cannot be found fails closed.
+bool recoverTreeInodeStates(const ApfsLiveTreeSource& source,
+                            QVector<ApfsRootDirectoryPayload>* directories,
+                            ApfsPreservedTreeRoots* roots,
+                            QStringList* blockers) {
+    QByteArray vol_sb(source.geometry.blockSize, '\0');
+    if (!readApfsRepairBlock(
+            source.image, source.geometry, source.chain.volSb, &vol_sb, blockers)) {
+        return false;
+    }
+    const uint64_t next_object_id = le64(vol_sb, kApfsVolumeNextObjectIdOffset);
+    QSet<uint64_t> ids{kApfsRootDirectoryId, kApfsPrivateDirectoryId};
+    for (const ApfsRootDirectoryPayload& directory : std::as_const(*directories)) {
+        ids.insert(directory.directoryId);
+    }
+    QHash<uint64_t, ApfsRecoveredInodeState> states;
+    if (!recoverInodeStates(source, ids, &states, blockers) ||
+        !keepTreeRoots(states, roots, blockers)) {
+        return false;
+    }
+    for (ApfsRootDirectoryPayload& directory : *directories) {
+        const ApfsRecoveredInodeState state = states.value(directory.directoryId);
+        if (!state.metadata.valid) {
+            if (directory.directoryId >= next_object_id) {
+                continue;  // created by this commit: the generated inode is correct
+            }
+            blockers->append(
+                QStringLiteral("APFS preserve: cannot reproduce owner/mode/timestamps for "
+                               "directory '%1'")
+                    .arg(directory.directoryName));
+            return false;
+        }
+        directory.recovered_meta = state.metadata;
+        directory.preserved_xattrs.clear();
+        if (!keepDirectoryXattrs(
+                state, directory.directoryName, &directory.preserved_xattrs, blockers)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// buildFsTreeNodes for an in-place commit: first recover every existing directory's and the
+// root/private inodes' real identity and attributes from `source`, then build.
+bool buildPreservedFsTreeNodes(const ApfsLiveTreeSource& source,
+                               ApfsFsTreeBuildInput in,
+                               QVector<ApfsFsTreeNode>* nodes,
+                               QStringList* blockers) {
+    return recoverTreeInodeStates(source, &in.directories, &in.roots, blockers) &&
+           buildFsTreeNodes(in, nodes, blockers);
 }
 
 // The preserved j_xattr_dstream descriptor of one recovered attribute (le64 xattr_obj_id @0,
@@ -8257,7 +8585,7 @@ bool applyPreservedInodeState(const ApfsRecoveredInodeState& state,
     }
     // Carry the source inode's real identity forward so inodeValue re-emits it VERBATIM instead
     // of the fabricated kApfsGeneratedTimestamp constants and synthesized root:wheel permissions.
-    file->recoveredMeta = state.metadata;
+    file->recovered_meta = state.metadata;
     std::optional<ApfsRecoveredXattr> fork;  // classified after the loop (needs the decmpfs algo)
     for (const ApfsRecoveredXattr& x : state.xattrs) {
         if (x.name == QByteArray(kApfsXattrNameCompressed)) {
@@ -8784,7 +9112,27 @@ struct ApfsInodeSibling {
     uint64_t siblingId{0};
     uint64_t parentId{0};
     QString name;
+    uint64_t date_added{0};  // the name's directory-record date_added (withNameDatesAdded)
 };
+
+// Give each recovered name of a hard-linked inode its own Finder Date Added. The sibling record
+// holds only the parent and the name; the date lives in that name's directory record, which the
+// collected tree (one payload per directory entry, the reader's date_added) already carries. A
+// name with no matching entry keeps 0, so it is stamped like a new name.
+QVector<ApfsInodeSibling> withNameDatesAdded(QVector<ApfsInodeSibling> siblings,
+                                             uint64_t inode_id,
+                                             const QVector<ApfsRootFilePayload>& entries) {
+    for (ApfsInodeSibling& sibling : siblings) {
+        for (const ApfsRootFilePayload& entry : entries) {
+            if (entry.fileId == inode_id && entry.parentDirectoryId == sibling.parentId &&
+                entry.fileName == sibling.name) {
+                sibling.date_added = entry.date_added;
+                break;
+            }
+        }
+    }
+    return siblings;
+}
 
 // Recover every sibling-link (j_sibling_link) record of an inode from the live fs-tree, sorted by
 // sibling id. An inode with >= 2 siblings is hard-linked (macOS/S.A.K. write a sibling-link per
@@ -8794,7 +9142,7 @@ struct ApfsInodeSibling {
 QVector<ApfsInodeSibling> recoverInodeSiblings(QIODevice* image,
                                                const ApfsRepairGeometry& geometry,
                                                const ApfsLiveFsChain& chain,
-                                               uint64_t inodeId,
+                                               uint64_t inode_id,
                                                QStringList* blockers) {
     QVector<uint64_t> nodes;
     if (!collectOldFsTreeNodePaddrs(image, geometry, chain, &nodes, blockers)) {
@@ -8824,7 +9172,7 @@ QVector<ApfsInodeSibling> recoverInodeSiblings(QIODevice* image,
             const uint16_t valueOffset = le16(node, toc + kApfsBtreeVariableTocValueOffset);
             const uint64_t keyHeader = le64(node, keyAreaStart + keyOffset);
             if ((keyHeader >> kApfsObjTypeShift) != kApfsRecordSiblingLink ||
-                (keyHeader & oidMask) != inodeId) {
+                (keyHeader & oidMask) != inode_id) {
                 continue;
             }
             const qsizetype value = valueAreaEnd - valueOffset;
@@ -8844,6 +9192,17 @@ QVector<ApfsInodeSibling> recoverInodeSiblings(QIODevice* image,
                           return a.siblingId < b.siblingId;
                       });
     return siblings;
+}
+
+// Every name of an inode, each with its own Finder Date Added from the collected tree.
+QVector<ApfsInodeSibling> recoverNamedSiblings(const ApfsLiveTreeSource& source,
+                                               uint64_t inode_id,
+                                               const QVector<ApfsRootFilePayload>& entries,
+                                               QStringList* blockers) {
+    return withNameDatesAdded(
+        recoverInodeSiblings(source.image, source.geometry, source.chain, inode_id, blockers),
+        inode_id,
+        entries);
 }
 
 struct ApfsCowFileInsert {
@@ -9981,8 +10340,8 @@ struct ApfsFileInsertRequest {
     // directory's object id for a directory child).
     uint64_t newFileParentId{kApfsRootDirectoryId};
     // Import fidelity: adopted inode identity metadata carried into the built payload. Applied
-    // only when recoveredMeta.valid; default (a generated insert) keeps the inode byte-identical.
-    ApfsRecoveredInodeMetadata recoveredMeta{};
+    // only when recovered_meta.valid; default (a generated insert) keeps the inode byte-identical.
+    ApfsRecoveredInodeMetadata recovered_meta{};
     // Object id for the written file. 0 = take the volume's next object id (a fresh
     // insert); non-zero reuses an existing id (an in-place patch that keeps the file's
     // identity while replacing its data extents).
@@ -10035,7 +10394,12 @@ struct ApfsFileInsertRequest {
     QVector<ApfsDataStreamXattr> preservedStreamXattrs{};
     uint64_t preservedExtraInodeFlags{0};
     bool preservedRsrcBits{false};
+    // A new symlink: its full st_mode (S_IFLNK + permissions); 0 = a regular file. A symlink has
+    // no data stream; its target rides in a preserved com.apple.fs.symlink attribute. Beside the
+    // bool above, not after the vectors: there it padded the struct by 6 more bytes.
+    uint16_t special_mode{0};
     QVector<ApfsRecoveredXattr> preservedXattrs{};  // embedded, flags verbatim
+    uint64_t date_added{0};  // the new entry's date_added; 0 = the commit's time
 
     // The payload's effective logical size (streamed size when streaming, else the
     // in-memory buffer size).
@@ -10075,11 +10439,16 @@ void coalesceHardlinkNames(ApfsRootFilePayload* file, const QVector<ApfsInodeSib
     file->primarySiblingId = sibs.first().siblingId;
     file->fileName = sibs.first().name;
     file->parentDirectoryId = sibs.first().parentId;
+    // The primary may be a different name from the entry the walk met first: take its own date.
+    file->date_added = sibs.first().date_added;
     file->additionalLinks.clear();
     for (qsizetype i = 1; i < sibs.size(); ++i) {
-        file->additionalLinks.append({.name = sibs.at(i).name,
-                                      .parentId = sibs.at(i).parentId,
-                                      .siblingId = sibs.at(i).siblingId});
+        file->additionalLinks.append({
+            .name = sibs.at(i).name,
+            .parentId = sibs.at(i).parentId,
+            .siblingId = sibs.at(i).siblingId,
+            .date_added = sibs.at(i).date_added,
+        });
     }
 }
 
@@ -10144,8 +10513,12 @@ void coalesceHardlinkNamesRenaming(ApfsRootFilePayload* file,
     for (const ApfsInodeSibling& s : sibs) {
         if (!applied && s.name == rename.oldName && s.parentId == rename.oldParent) {
             applied = true;
-            renamed.append(
-                {.siblingId = s.siblingId, .parentId = rename.newParent, .name = rename.newName});
+            renamed.append({
+                .siblingId = s.siblingId,
+                .parentId = rename.newParent,
+                .name = rename.newName,
+                .date_added = s.date_added,
+            });  // as a single-name rename keeps it
             continue;
         }
         renamed.append(s);
@@ -10166,10 +10539,8 @@ bool recoverPreservedFiles(const ApfsLiveTreeSource& source,
         }
         coalesced.insert(existing.fileId);
         existing.privateId = existing.fileId;
-        coalesceHardlinkNames(
-            &existing,
-            recoverInodeSiblings(
-                source.image, source.geometry, source.chain, existing.fileId, blockers));
+        coalesceHardlinkNames(&existing,
+                              recoverNamedSiblings(source, existing.fileId, inputFiles, blockers));
         const QVector<ApfsDataExtent> recovered = recoverFileDataExtents(
             source.image, source.geometry, source.chain, existing.fileId, blockers);
         // Preserve the file's EXACT backed extents (over-allocation aware) + its special-inode
@@ -10196,32 +10567,36 @@ void appendInsertedFile(const ApfsChainedListInput& in,
                         uint64_t newFileId,
                         QVector<ApfsRootFilePayload>* files) {
     const bool streamed = !in.request.streamPath.isEmpty();
-    files->append({.fileName = in.request.fileName.trimmed(),
-                   .parentDirectoryName = {},
-                   .data = streamed ? QByteArray() : in.request.fileData,
-                   .parentDirectoryId = in.request.newFileParentId,
-                   .fileId = newFileId,
-                   .privateId = newFileId,
-                   .dataStartBlock = in.newDataStart,
-                   .dataExtents = in.newDataExtents,
-                   .compressed = in.request.compressed,
-                   .decmpfsXattr = in.request.decmpfsXattr,
-                   .uncompressedSize = in.request.uncompressedSize,
-                   // A resource-fork-compressed file's blob extents are owned by a fresh
-                   // object id (newFileId + 1); nextObjIdDelta reserves it (see the commit).
-                   .resourceFork = in.request.resourceFork,
-                   .resourceForkXattrObjId = in.request.resourceFork ? newFileId + 1 : 0,
-                   .xattrs = in.request.xattrs,
-                   .streamXattrs = in.request.preservedStreamXattrs,
-                   .sparse = in.request.sparse,
-                   .sparseLogicalSize = in.request.sparseLogicalSize,
-                   .extraInodeFlags = in.request.preservedExtraInodeFlags,
-                   .additionalLinks = in.request.preservedLinks,
-                   .primarySiblingId = in.request.preservedPrimarySiblingId,
-                   .logicalSizeOverride = streamed ? in.request.streamSize : 0,
-                   .preservedRsrcBits = in.request.preservedRsrcBits,
-                   .preservedXattrs = in.request.preservedXattrs,
-                   .recoveredMeta = in.request.recoveredMeta});
+    files->append({
+        .fileName = in.request.fileName.trimmed(),
+        .parentDirectoryName = {},
+        .data = streamed ? QByteArray() : in.request.fileData,
+        .parentDirectoryId = in.request.newFileParentId,
+        .fileId = newFileId,
+        .privateId = newFileId,
+        .dataStartBlock = in.newDataStart,
+        .dataExtents = in.newDataExtents,
+        .compressed = in.request.compressed,
+        .decmpfsXattr = in.request.decmpfsXattr,
+        .uncompressedSize = in.request.uncompressedSize,
+        // A resource-fork-compressed file's blob extents are owned by a fresh
+        // object id (newFileId + 1); nextObjIdDelta reserves it (see the commit).
+        .resourceFork = in.request.resourceFork,
+        .resourceForkXattrObjId = in.request.resourceFork ? newFileId + 1 : 0,
+        .xattrs = in.request.xattrs,
+        .streamXattrs = in.request.preservedStreamXattrs,
+        .sparse = in.request.sparse,
+        .sparseLogicalSize = in.request.sparseLogicalSize,
+        .extraInodeFlags = in.request.preservedExtraInodeFlags,
+        .additionalLinks = in.request.preservedLinks,
+        .primarySiblingId = in.request.preservedPrimarySiblingId,
+        .logicalSizeOverride = streamed ? in.request.streamSize : 0,
+        .preservedRsrcBits = in.request.preservedRsrcBits,
+        .specialMode = in.request.special_mode,
+        .preservedXattrs = in.request.preservedXattrs,
+        .recovered_meta = in.request.recovered_meta,
+        .date_added = in.request.date_added,
+    });
 }
 
 bool appendRequestedHardlink(const ApfsChainedListInput& in,
@@ -10238,9 +10613,12 @@ bool appendRequestedHardlink(const ApfsChainedListInput& in,
             continue;
         }
         file.primarySiblingId = newFileId;
-        file.additionalLinks.append({.name = in.request.fileName.trimmed(),
-                                     .parentId = in.request.newFileParentId,
-                                     .siblingId = newFileId + 1});
+        file.additionalLinks.append({
+            .name = in.request.fileName.trimmed(),
+            .parentId = in.request.newFileParentId,
+            .siblingId = newFileId + 1,
+            .date_added = in.request.date_added,
+        });
         return true;
     }
     blockers->append(
@@ -10343,8 +10721,13 @@ struct ApfsFileInsertBuildInputs {
     // always uses a resource fork; highest precedence, being an explicit algorithm request.
     bool compressLzbitmap{false};
     // Import fidelity: adopted inode identity metadata (owner/group/mode/flags/times). Applied
-    // only when recoveredMeta.valid; a generated insert leaves it default -> byte-identical.
-    ApfsRecoveredInodeMetadata recoveredMeta{};
+    // only when recovered_meta.valid; a generated insert leaves it default -> byte-identical.
+    ApfsRecoveredInodeMetadata recovered_meta{};
+    // A new symlink (see ApfsFileInsertRequest::specialMode) and its target attribute.
+    uint16_t special_mode{0};
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    QVector<ApfsRecoveredXattr> preserved_xattrs{};
+    uint64_t date_added{0};  // the new entry's date_added; 0 = the commit's time
 };
 
 // Build the embedded com.apple.decmpfs value for an inline LZFSE-compressed file: the 16-byte
@@ -10591,11 +10974,14 @@ bool buildFileInsertRequest(const ApfsFileInsertBuildInputs& in,
     request->fileData = in.fileData;
     request->directories = in.directories;
     request->newFileParentId = in.parentDirectoryId;
-    request->recoveredMeta = in.recoveredMeta;
+    request->recovered_meta = in.recovered_meta;
     request->xattrs = in.xattrs;
     request->cloneSourcePrivateId = in.cloneSourcePrivateId;
     request->cloneLogicalSize = in.cloneLogicalSize;
     request->hardlinkTargetId = in.hardlinkTargetId;
+    request->special_mode = in.special_mode;
+    request->preservedXattrs = in.preserved_xattrs;
+    request->date_added = in.date_added;
     // A trailing-hole sparse file: extents cover fileData, the inode logical size is
     // sparseLogicalSize, and the gap reads as zeros. Must exceed the data size.
     if (in.sparseLogicalSize > static_cast<uint64_t>(in.fileData.size())) {
@@ -10637,6 +11023,25 @@ struct ApfsFsCommitContext {
     uint64_t ipBlockCount{0};  // sm_ip_block_count (IP-relative bit range)
     QVector<ApfsFreeQueueEntry> liveIpFqEntries;
 };
+
+// buildPreservedFsTreeNodes for the fs-tree an in-place commit is rebuilding from `ctx`.
+bool buildPreservedFsTreeNodes(const ApfsFsCommitContext& ctx,
+                               const QVector<ApfsRootFilePayload>& files,
+                               const QVector<ApfsRootDirectoryPayload>& directories,
+                               QVector<ApfsFsTreeNode>* nodes,
+                               QStringList* blockers) {
+    return buildPreservedFsTreeNodes(
+        {.image = ctx.image, .geometry = ctx.geometry, .chain = ctx.chain},
+        {
+            .blockSize = ctx.geometry.blockSize,
+            .files = files,
+            .directories = directories,
+            .firstLeafOid = ctx.firstLeafOid,
+            .rootTreeOid = ctx.chain.rootTreeOid,
+        },
+        nodes,
+        blockers);
+}
 
 // Fail closed unless `block` lies inside the live internal pool [ipBase, ipBase+ipBlockCount) -
 // the region that structurally holds the cib/cab/bitmap metadata. A degenerate pool geometry
@@ -11257,10 +11662,22 @@ bool foreignIpMetadataIsConsistent(const ApfsFsCommitContext& ctx, QStringList* 
     return blockers->isEmpty();
 }
 
+// An IP free-queue run is reusable by the commit at newXid = live + 1 exactly when that commit's
+// queue advance retires it (xid <= newXid - kIpFqRollbackWindow, the same test
+// advanceMainFreeQueue applies at finalize): the live checkpoint and the one before it keep every
+// block they reference. Measuring from the LIVE xid instead held back one more checkpoint than
+// the advance retires, so a genuine Apple container whose pool is sized at Apple's exact three
+// copies per object (a 64 MiB container: 6 blocks) had no reusable block and every in-place
+// mutation refused (L7 WS1, macOS 15.7.9, 2026-11-16).
+bool foreignIpRunReusable(const ApfsFreeQueueEntry& entry, uint64_t live_xid) {
+    const uint64_t new_xid = live_xid + 1;
+    return entry.xid <= live_xid && new_xid - entry.xid >= kIpFqRollbackWindow;
+}
+
 QSet<uint64_t> reclaimableForeignIpBlocks(const ApfsFsCommitContext& ctx, QStringList* blockers) {
     QSet<uint64_t> reclaimable;
     for (const ApfsFreeQueueEntry& entry : ctx.liveIpFqEntries) {
-        if (entry.xid > ctx.live.xid || ctx.live.xid - entry.xid < kIpFqRollbackWindow) {
+        if (!foreignIpRunReusable(entry, ctx.live.xid)) {
             continue;
         }
         for (uint64_t offset = 0; offset < entry.length; ++offset) {
@@ -13276,13 +13693,7 @@ bool sizeInsertFsTree(const ApfsFsCommitContext& ctx,
     QVector<ApfsFsTreeNode> probe;
     if (!buildChainedFileList(
             {ctx.image, ctx.geometry, ctx.chain, request, 0, {}}, &files, blockers) ||
-        !buildFsTreeNodes({ctx.geometry.blockSize,
-                           files,
-                           request.directories,
-                           ctx.firstLeafOid,
-                           ctx.chain.rootTreeOid},
-                          &probe,
-                          blockers)) {
+        !buildPreservedFsTreeNodes(ctx, files, request.directories, &probe, blockers)) {
         return false;
     }
     out->nodeCount = probe.size();
@@ -13358,13 +13769,16 @@ bool buildInsertFsNodes(const ApfsFsCommitContext& ctx,
                                 blockers) &&
            writeApfsFileDataBlocks(
                ctx.image, ctx.geometry, dataBlockList, request.payloadSource(), blockers) &&
-           buildFsTreeNodes({ctx.geometry.blockSize,
-                             out->files,
-                             request.directories,
-                             ctx.firstLeafOid,
-                             ctx.chain.rootTreeOid},
-                            &out->nodes,
-                            blockers);
+           buildPreservedFsTreeNodes(ctx, out->files, request.directories, &out->nodes, blockers);
+}
+
+// The superblock counters an insert moves: num_files for a new regular file (not a hard
+// link's extra name), num_symlinks for a new symlink.
+int64_t insertFileCountDelta(const ApfsFileInsertRequest& request) {
+    return request.hardlinkTargetId != 0 || request.special_mode != 0 ? 0 : 1;
+}
+int64_t insertSymlinkCountDelta(const ApfsFileInsertRequest& request) {
+    return request.special_mode != 0 ? 1 : 0;
 }
 
 // Object ids an insert consumes: a hard link takes two (its two sibling records), a
@@ -13511,7 +13925,8 @@ bool commitInPlaceFileInsert(QIODevice* image,
                              .extentRefBlocks = layout.extentRefBlocks,
                              .freedDataBlocks = {},
                              .dataBlocksNew = static_cast<int64_t>(dataBlocks),
-                             .fileCountDelta = request.hardlinkTargetId != 0 ? 0 : 1,
+                             .fileCountDelta = insertFileCountDelta(request),
+                             .symlinkCountDelta = insertSymlinkCountDelta(request),
                              .nextObjIdDelta = insertNextObjIdDelta(request),
                              .chunk1BitmapBlock = layout.chunk1BitmapBlock,
                              .diverge = diverge,
@@ -13549,6 +13964,9 @@ struct ApfsFilePatchRequest {
     QVector<ApfsRootDirectoryPayload> directories;
     uint64_t parentDirectoryId{kApfsRootDirectoryId};
     uint64_t targetFileId{0};  // the patched file's existing object id (preserved)
+    // Every directory entry of the target inode (one per hard-link name), for each name's own
+    // Finder Date Added: a patch changes the content, never when a name was added.
+    QVector<ApfsRootFilePayload> target_entries;
 };
 
 // The patch target's preserved special-inode state: what survives the data replacement
@@ -13560,6 +13978,7 @@ struct ApfsPatchTargetState {
     QVector<ApfsDataStreamXattr> streamXattrs;
     QVector<ApfsHardLinkName> links;
     uint64_t primarySiblingId{0};
+    uint64_t date_added{0};  // the patched name's own directory-record date_added
     uint64_t extraInodeFlags{0};
     QVector<ApfsDataExtent> droppedStreamExtents;
 };
@@ -13596,16 +14015,29 @@ void classifyPatchTargetXattr(const ApfsLiveTreeSource& source,
 
 // Distribute a hard-linked patch target's sibling names: the patched name keeps its own
 // sibling id as primary; every other name re-emits verbatim through additionalLinks. A
-// single-name file has no sibling records, leaving both empty (byte-identical).
+// single-name file has no sibling records, leaving both empty (byte-identical). Every name,
+// the patched one included, keeps its own Finder Date Added.
 void assignPatchTargetLinks(const QVector<ApfsInodeSibling>& sibs,
                             const ApfsFilePatchRequest& request,
                             ApfsPatchTargetState* out) {
+    for (const ApfsRootFilePayload& entry : request.target_entries) {
+        if (entry.parentDirectoryId == request.parentDirectoryId &&
+            entry.fileName == request.fileName) {
+            out->date_added = entry.date_added;
+            break;
+        }
+    }
     for (const ApfsInodeSibling& s : sibs) {
         if (out->primarySiblingId == 0 && s.name == request.fileName &&
             s.parentId == request.parentDirectoryId) {
             out->primarySiblingId = s.siblingId;  // the patched name stays the primary
         } else {
-            out->links.append({.name = s.name, .parentId = s.parentId, .siblingId = s.siblingId});
+            out->links.append({
+                .name = s.name,
+                .parentId = s.parentId,
+                .siblingId = s.siblingId,
+                .date_added = s.date_added,
+            });
         }
     }
 }
@@ -13646,8 +14078,7 @@ bool recoverPatchTargetState(const ApfsFsCommitContext& ctx,
         }
     }
     assignPatchTargetLinks(
-        recoverInodeSiblings(
-            source.image, source.geometry, source.chain, request.targetFileId, blockers),
+        recoverNamedSiblings(source, request.targetFileId, request.target_entries, blockers),
         request,
         out);
     return true;
@@ -13686,19 +14117,22 @@ QVector<uint64_t> planPatchOldExtents(const ApfsFsCommitContext& ctx,
 // xattrs) so the mutation reproduces the file instead of rebuilding it as a plain inode.
 ApfsFileInsertRequest makePatchInsertRequest(const ApfsFilePatchRequest& request,
                                              const ApfsPatchTargetState& preserved) {
-    return {.existingFiles = request.otherFiles,
-            .fileName = request.fileName,
-            .fileData = request.patchedData,
-            .directories = request.directories,
-            .newFileParentId = request.parentDirectoryId,
-            .recoveredMeta = {},
-            .explicitFileId = request.targetFileId,
-            .preservedLinks = preserved.links,
-            .preservedPrimarySiblingId = preserved.primarySiblingId,
-            .preservedStreamXattrs = preserved.streamXattrs,
-            .preservedExtraInodeFlags = preserved.extraInodeFlags,
-            .preservedRsrcBits = preserved.extraInodeFlags != 0,
-            .preservedXattrs = preserved.xattrs};
+    return {
+        .existingFiles = request.otherFiles,
+        .fileName = request.fileName,
+        .fileData = request.patchedData,
+        .directories = request.directories,
+        .newFileParentId = request.parentDirectoryId,
+        .recovered_meta = ApfsRecoveredInodeMetadata(),
+        .explicitFileId = request.targetFileId,
+        .preservedLinks = preserved.links,
+        .preservedPrimarySiblingId = preserved.primarySiblingId,
+        .preservedStreamXattrs = preserved.streamXattrs,
+        .preservedExtraInodeFlags = preserved.extraInodeFlags,
+        .preservedRsrcBits = preserved.extraInodeFlags != 0,
+        .preservedXattrs = preserved.xattrs,
+        .date_added = preserved.date_added,
+    };
 }
 
 bool commitInPlaceFilePatch(QIODevice* image,
@@ -13873,12 +14307,21 @@ bool buildFilePatchRequest(const ApfsPatchPrep& in,
             "file size"));
         return false;
     }
-    *out = {.otherFiles = otherFiles,
-            .fileName = in.fileName,
-            .patchedData = applyBytePatch(read.data, in.offset, in.patchBytes),
-            .directories = in.directories,
-            .parentDirectoryId = parentId,
-            .targetFileId = targetFileId};
+    QVector<ApfsRootFilePayload> target_entries;
+    for (const ApfsRootFilePayload& file : in.allFiles) {
+        if (file.fileId == targetFileId) {
+            target_entries.append(file);
+        }
+    }
+    *out = {
+        .otherFiles = otherFiles,
+        .fileName = in.fileName,
+        .patchedData = applyBytePatch(read.data, in.offset, in.patchBytes),
+        .directories = in.directories,
+        .parentDirectoryId = parentId,
+        .targetFileId = targetFileId,
+        .target_entries = target_entries,
+    };
     return true;
 }
 
@@ -13890,6 +14333,21 @@ struct ApfsDeleteListInput {
     QString targetName;
     uint64_t targetParentId{kApfsRootDirectoryId};  // root for a root file, else a directory id
 };
+
+// The delete target only needs its extents to free: the inode's own runs PLUS every
+// auxiliary stream (forks, dstream decmpfs, large xattrs) or apfsck flags the leak.
+void fillDeleteTargetExtents(const ApfsDeleteListInput& in,
+                             uint64_t owned_start_block,
+                             const QVector<ApfsDataExtent>& recovered,
+                             ApfsRootFilePayload* file,
+                             QStringList* blockers) {
+    file->dataStartBlock = owned_start_block;
+    const QVector<ApfsDataExtent> aux = recoverAuxStreamExtents(
+        {.image = in.image, .geometry = in.geometry, .chain = in.chain}, file->fileId, blockers);
+    if (!recovered.isEmpty() || !aux.isEmpty()) {
+        file->dataExtents = recovered + aux;
+    }
+}
 
 // Split the container's root files into the delete target (matched by name,
 // with its data extent recovered) and the remaining files (data extents filled
@@ -13917,14 +14375,7 @@ bool buildDeleteFileList(const ApfsDeleteListInput& in,
         // file, or a directory id for a directory child), so a same-named file under a
         // different parent is left untouched.
         if (file.parentDirectoryId == in.targetParentId && file.fileName == in.targetName) {
-            // The delete target only needs its extents to free: the inode's own runs PLUS every
-            // auxiliary stream (forks, dstream decmpfs, large xattrs) or apfsck flags the leak.
-            file.dataStartBlock = owners.value(file.fileId);
-            const QVector<ApfsDataExtent> aux =
-                recoverAuxStreamExtents({in.image, in.geometry, in.chain}, file.fileId, blockers);
-            if (!recovered.isEmpty() || !aux.isEmpty()) {
-                file.dataExtents = recovered + aux;
-            }
+            fillDeleteTargetExtents(in, owners.value(file.fileId), recovered, &file, blockers);
             *target = file;
             found = true;
         } else if (!keptIds.contains(file.fileId)) {
@@ -13935,11 +14386,18 @@ bool buildDeleteFileList(const ApfsDeleteListInput& in,
             // decremented link count); a non-target inode has no matching sibling, so
             // byte-identical.
             keptIds.insert(file.fileId);
-            coalesceHardlinkNamesExcluding(
-                &file,
-                recoverInodeSiblings(in.image, in.geometry, in.chain, file.fileId, blockers),
-                in.targetName,
-                in.targetParentId);
+            coalesceHardlinkNamesExcluding(&file,
+                                           recoverNamedSiblings(
+                                               {
+                                                   .image = in.image,
+                                                   .geometry = in.geometry,
+                                                   .chain = in.chain,
+                                               },
+                                               file.fileId,
+                                               in.allFiles,
+                                               blockers),
+                                           in.targetName,
+                                           in.targetParentId);
             // A preserved file keeps its exact backed extents + compression/xattr state (fails
             // closed on resource-fork/sparse), like every other in-place preservation path.
             if (!preserveFileExtentsAndState({in.image, in.geometry, in.chain},
@@ -15203,6 +15661,47 @@ void appendGrowCabs(const ApfsGrowCabBuild& p,
     out->cabCount = cabCount;
 }
 
+// The smallest block count a chunk-adding grow of `oldBlockCount` can reach. The relocated
+// internal pool is laid at the old end (the only space every source has free), it must fit inside
+// the new size, and its own size -- three blocks per chunk, CIB and CAB it describes -- grows
+// with that size, so the minimum is the fixed point of old + pool(new).
+uint64_t minimumPoolRelocatingGrowBlocks(uint64_t old_block_count) {
+    constexpr int kFixedPointSteps = 8;
+    uint64_t target = old_block_count + 1;
+    for (int step = 0; step < kFixedPointSteps; ++step) {
+        const uint64_t chunks = (target + kApfsSpacemanBlocksPerChunk - 1) /
+                                kApfsSpacemanBlocksPerChunk;
+        const uint64_t cibs = cibCountForChunks(chunks);
+        const uint64_t needed = old_block_count + (3 * (chunks + cibs + cabCountForCibs(cibs)));
+        if (needed <= target) {
+            return target;
+        }
+        target = needed;
+    }
+    return target;
+}
+
+// A grow too small to hold the relocated pool is refused with the smallest size that works,
+// instead of the bare "would overrun" it used to give (a +1-block grow, L7 WS3).
+bool appendPoolRelocatingGrowMinimum(const ApfsFsCommitContext& ctx,
+                                     uint64_t pool_end,
+                                     uint64_t newBlockCount,
+                                     QStringList* blockers) {
+    if (pool_end <= newBlockCount) {
+        return true;
+    }
+    const uint64_t block_size = ctx.geometry.blockSize;
+    const uint64_t minimum = std::max(minimumPoolRelocatingGrowBlocks(ctx.geometry.blockCount),
+                                      pool_end);
+    blockers->append(QStringLiteral("APFS resize-grow: a grow that adds chunks moves the internal "
+                                    "pool into the added space, so this container can grow to "
+                                    "no less than %1 bytes (%2 bytes more); %3 bytes was asked")
+                         .arg(minimum * block_size)
+                         .arg((minimum - ctx.geometry.blockCount) * block_size)
+                         .arg(newBlockCount * block_size));
+    return false;
+}
+
 // Validate + lay out a single-chunk-source chunk-adding grow. Increment 1 supports a
 // single-CIB source growing to a single-CIB target (up to 126 chunks) whose relocated
 // internal pool fits chunk 0's grown tail; the wider tiers (pool in the last chunk,
@@ -15234,6 +15733,10 @@ bool planChunkAddingGrow(ApfsFsCommitContext* ctx,
     // this bounds the pool below one chunk (32768 blocks), which also keeps the spaceman + ip
     // bitmap single-block (cib_count <= ~87), so the multi-CIB target needs no separate span guard.
     plan->newIpBase = oldBlockCount;
+    if (!appendPoolRelocatingGrowMinimum(
+            *ctx, plan->newIpBase + plan->newIpBlockCount, newBlockCount, blockers)) {
+        return false;
+    }
     if (plan->oldIpBase == 0) {
         blockers->append(
             QStringLiteral("APFS resize-grow: unable to read the source internal-pool base"));
@@ -15463,6 +15966,45 @@ bool buildGrownAllocatorSubtree(ApfsFsCommitContext* ctx,
     return true;
 }
 
+// True when every block of `entry` lies in chunk 0, the only chunk whose bitmap a grow rebuilds.
+bool freeQueueRunInChunk0(const ApfsFreeQueueEntry& entry) {
+    return entry.paddr + std::max<uint64_t>(entry.length, 1) <= kApfsSpacemanBlocksPerChunk;
+}
+
+// A grow's main free-queue advance. Runs that reach past chunk 0 stay queued verbatim instead of
+// being reclaimed: a grow only rebuilds chunk 0's bitmap, so their blocks stay marked used in
+// their own chunks and the kernel reclaims them on a later checkpoint -- deferred, never lost
+// (the CAB-tier far-chunk reclaim precedent). Before this, any genuine Apple multi-CIB container
+// with an aged free outside chunk 0 refused every grow (L7 WS3, macOS 15.7.9, 2026-11-16).
+ApfsMainFqAdvance advanceGrowMainFreeQueue(const QVector<ApfsFreeQueueEntry>& live,
+                                           const QVector<uint64_t>& freed,
+                                           uint64_t newXid,
+                                           QStringList* blockers) {
+    QVector<ApfsFreeQueueEntry> reclaimable;
+    QVector<ApfsFreeQueueEntry> deferred;
+    for (const ApfsFreeQueueEntry& entry : live) {
+        (freeQueueRunInChunk0(entry) ? reclaimable : deferred).append(entry);
+    }
+    ApfsMainFqAdvance advance =
+        advanceMainFreeQueue(reclaimable, freed, newXid, kMainFqRollbackWindow, blockers);
+    if (!advance.ok || deferred.isEmpty()) {
+        return advance;
+    }
+    advance.entries += deferred;
+    std::ranges::sort(advance.entries,
+                      [](const ApfsFreeQueueEntry& a, const ApfsFreeQueueEntry& b) {
+                          return a.xid != b.xid ? a.xid < b.xid : a.paddr < b.paddr;
+                      });
+    if (!freeQueueRunsWithinLimits(advance.entries)) {
+        blockers->append(
+            QStringLiteral("APFS grow: the free queue with its deferred far-chunk runs "
+                           "exceeds the %1-block reclaim budget")
+                .arg(kApfsFreeQueueMaxExpandedBlocks));
+        advance.ok = false;
+    }
+    return advance;
+}
+
 // Read the live main free-queue and advance it one commit: reclaim runs aged past the
 // rollback window and append the freed old internal-pool region (relocated out this commit)
 // as a fresh run. The old pool blocks stay marked used until they age, so a still-in-ring
@@ -15483,8 +16025,7 @@ ApfsMainFqAdvance advanceMainFqWithFreed(ApfsFsCommitContext* ctx,
         ctx->image, ctx->geometry, ctx->live, ctx->chain.mainFqTreeOid, &probe);
     const QVector<ApfsFreeQueueEntry> live =
         parseMainFreeQueueTree(ctx->image, ctx->geometry, ctx->live, mainPaddr, &probe);
-    ApfsMainFqAdvance advance =
-        advanceMainFreeQueue(live, freed, newXid, kMainFqRollbackWindow, blockers);
+    ApfsMainFqAdvance advance = advanceGrowMainFreeQueue(live, freed, newXid, blockers);
     if (!probe.isEmpty()) {
         blockers->append(probe);
         advance.ok = false;
@@ -15511,10 +16052,10 @@ QVector<uint64_t> relocateFreedBlocks(uint64_t oldIpBase,
 ApfsMainFqAdvance growMainFreeQueueAfterRelocate(ApfsFsCommitContext* ctx,
                                                  uint64_t oldIpBase,
                                                  uint64_t oldIpBlockCount,
-                                                 uint64_t newXid,
+                                                 uint64_t new_xid,
                                                  QStringList* blockers) {
     return advanceMainFqWithFreed(
-        ctx, relocateFreedBlocks(oldIpBase, oldIpBlockCount, 0, 0), newXid, blockers);
+        ctx, relocateFreedBlocks(oldIpBase, oldIpBlockCount, 0, 0), new_xid, blockers);
 }
 
 bool commitChunkAddingResizeGrow(ApfsFsCommitContext* ctx,
@@ -15884,12 +16425,8 @@ bool readGrowSourcePool(ApfsFsCommitContext* ctx,
     // (not yet run here) sets newIpBmBase EQUAL to this newIpBase, so newIpBase is the footprint
     // base for both layouts and the ternary is exact.
     const uint64_t poolFootprintBase = plan->newIpBmBase != 0 ? plan->newIpBmBase : plan->newIpBase;
-    if (poolFootprintBase + plan->newIpBlockCount > plan->newBlockCount) {
-        blockers->append(QStringLiteral(
-            "APFS resize-grow: the relocated internal pool would overrun the new logical size"));
-        return false;
-    }
-    return true;
+    return appendPoolRelocatingGrowMinimum(
+        *ctx, poolFootprintBase + plan->newIpBlockCount, plan->newBlockCount, blockers);
 }
 
 bool commitMultiChunkSourceResizeGrow(ApfsFsCommitContext* ctx,
@@ -16886,14 +17423,14 @@ bool commitInPlaceResizeShrink(ApfsFsCommitContext* ctx,
 // Load the commit context and run a chunk-removing shrink (image-only; a raw block device
 // cannot be truncated, so raw shrink is not offered).
 bool commitInPlaceResizeShrinkImage(QIODevice* image,
-                                    uint64_t newBlockCount,
+                                    uint64_t new_block_count,
                                     ApfsInPlaceCheckpointResult* result,
                                     QStringList* blockers) {
     ApfsFsCommitContext ctx;
     if (!loadFsCommitContext(image, &ctx, blockers)) {
         return false;
     }
-    return commitInPlaceResizeShrink(&ctx, newBlockCount, result, blockers);
+    return commitInPlaceResizeShrink(&ctx, new_block_count, result, blockers);
 }
 
 // A7 (A-g) container grow dispatcher. A grow that stays within the single chunk 0 takes the
@@ -18540,13 +19077,7 @@ bool buildDeleteLayout(const ApfsDeleteLayoutInput& in,
         (in.targetBlocks > 0 || in.divergeRecordCount >= 0)
             ? static_cast<int>(extentRefTreeBlockCount(recordCount, ctx.geometry.blockSize))
             : 0;
-    if (!buildFsTreeNodes({ctx.geometry.blockSize,
-                           in.remaining,
-                           in.directories,
-                           ctx.firstLeafOid,
-                           ctx.chain.rootTreeOid},
-                          &out->fsNodes,
-                          blockers)) {
+    if (!buildPreservedFsTreeNodes(ctx, in.remaining, in.directories, &out->fsNodes, blockers)) {
         return false;
     }
     const qsizetype nodeCount = out->fsNodes.size();
@@ -18726,7 +19257,10 @@ void applyRenameToSourceInode(ApfsRootFilePayload* file,
                               uint64_t destParent,
                               QStringList* blockers) {
     const QVector<ApfsInodeSibling> sibs =
-        recoverInodeSiblings(in.image, in.geometry, in.chain, file->fileId, blockers);
+        recoverNamedSiblings({.image = in.image, .geometry = in.geometry, .chain = in.chain},
+                             file->fileId,
+                             in.allFiles,
+                             blockers);
     if (sibs.size() >= 2) {
         coalesceHardlinkNamesRenaming(file,
                                       sibs,
@@ -18795,7 +19329,11 @@ bool appendRenameEntry(ApfsRootFilePayload file,
         // Preserve a hard-linked file as ONE inode with additionalLinks, not a
         // duplicate inode per name (fsck rejects the duplicate fsroot key).
         coalesceHardlinkNames(
-            &file, recoverInodeSiblings(in.image, in.geometry, in.chain, file.fileId, blockers));
+            &file,
+            recoverNamedSiblings({.image = in.image, .geometry = in.geometry, .chain = in.chain},
+                                 file.fileId,
+                                 in.allFiles,
+                                 blockers));
     }
     files->append(file);
     return true;
@@ -18875,13 +19413,7 @@ bool commitInPlaceFileRename(QIODevice* image,
         return false;
     }
     QVector<ApfsFsTreeNode> fsNodes;
-    if (!buildFsTreeNodes({ctx.geometry.blockSize,
-                           files,
-                           request.directories,
-                           ctx.firstLeafOid,
-                           ctx.chain.rootTreeOid},
-                          &fsNodes,
-                          blockers)) {
+    if (!buildPreservedFsTreeNodes(ctx, files, request.directories, &fsNodes, blockers)) {
         return false;
     }
     const qsizetype nodeCount = fsNodes.size();
@@ -18922,6 +19454,12 @@ struct ApfsDirectoryCreateRequest {
     // Object id of the directory the new one is created under; kApfsRootDirectoryId
     // (the default) creates it at the container root.
     uint64_t parentDirectoryId{kApfsRootDirectoryId};
+    // Import fidelity: the new directory's adopted identity and embedded attributes. Invalid /
+    // empty keeps the generated directory inode byte-identical.
+    ApfsRecoveredInodeMetadata new_meta{};
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    QVector<ApfsRecoveredXattr> new_xattrs{};
+    uint64_t new_date_added{0};
 };
 
 // A2-3.2: create one empty root directory with a true in-place copy-on-write commit.
@@ -18949,15 +19487,17 @@ bool commitInPlaceDirectoryCreate(QIODevice* image,
         return false;
     }
     QVector<ApfsRootDirectoryPayload> directories = request.existingDirectories;
-    directories.append({.directoryName = request.directoryName.trimmed(),
-                        .directoryId = newDirId,
-                        .privateId = newDirId,
-                        .parentDirectoryId = request.parentDirectoryId});
+    directories.append({
+        .directoryName = request.directoryName.trimmed(),
+        .directoryId = newDirId,
+        .privateId = newDirId,
+        .parentDirectoryId = request.parentDirectoryId,
+        .date_added = request.new_date_added,
+        .recovered_meta = request.new_meta,
+        .preserved_xattrs = request.new_xattrs,
+    });
     QVector<ApfsFsTreeNode> fsNodes;
-    if (!buildFsTreeNodes(
-            {ctx.geometry.blockSize, files, directories, ctx.firstLeafOid, ctx.chain.rootTreeOid},
-            &fsNodes,
-            blockers)) {
+    if (!buildPreservedFsTreeNodes(ctx, files, directories, &fsNodes, blockers)) {
         return false;
     }
     const qsizetype nodeCount = fsNodes.size();
@@ -19057,13 +19597,7 @@ bool commitInPlaceDirectoryDelete(QIODevice* image,
         return false;
     }
     QVector<ApfsFsTreeNode> fsNodes;
-    if (!buildFsTreeNodes({ctx.geometry.blockSize,
-                           files,
-                           remainingDirectories,
-                           ctx.firstLeafOid,
-                           ctx.chain.rootTreeOid},
-                          &fsNodes,
-                          blockers)) {
+    if (!buildPreservedFsTreeNodes(ctx, files, remainingDirectories, &fsNodes, blockers)) {
         return false;
     }
     const qsizetype nodeCount = fsNodes.size();
@@ -19252,10 +19786,7 @@ bool commitInPlaceDirectoryRename(QIODevice* image,
         return false;
     }
     QVector<ApfsFsTreeNode> fsNodes;
-    if (!buildFsTreeNodes(
-            {ctx.geometry.blockSize, files, directories, ctx.firstLeafOid, ctx.chain.rootTreeOid},
-            &fsNodes,
-            blockers)) {
+    if (!buildPreservedFsTreeNodes(ctx, files, directories, &fsNodes, blockers)) {
         return false;
     }
     const qsizetype nodeCount = fsNodes.size();
@@ -19334,6 +19865,12 @@ struct ApfsVolumeLabelRequest {
     QVector<ApfsRootFilePayload> existingFiles;  // every file (root + children), preserved
     QVector<ApfsRootDirectoryPayload> existingDirectories;  // every directory, preserved
     QString newVolumeName;                                  // the new apfs_volname
+    // Import fidelity: replace the volume root directory's identity and embedded attributes
+    // with these instead of re-emitting the live ones. False keeps the live root.
+    bool replace_root_identity{false};
+    ApfsRecoveredInodeMetadata root_meta{};
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    QVector<ApfsRecoveredXattr> root_xattrs{};
 };
 
 // Change one volume's label (apfs_volname) with a true in-place copy-on-write commit. The
@@ -19354,14 +19891,25 @@ bool commitInPlaceVolumeLabel(QIODevice* image,
             {ctx.image, ctx.geometry, ctx.chain}, request.existingFiles, &files, blockers)) {
         return false;
     }
+    ApfsFsTreeBuildInput build{
+        .blockSize = ctx.geometry.blockSize,
+        .files = files,
+        .directories = request.existingDirectories,
+        .firstLeafOid = ctx.firstLeafOid,
+        .rootTreeOid = ctx.chain.rootTreeOid,
+    };
+    if (!recoverTreeInodeStates({.image = ctx.image, .geometry = ctx.geometry, .chain = ctx.chain},
+                                &build.directories,
+                                &build.roots,
+                                blockers)) {
+        return false;
+    }
+    if (request.replace_root_identity) {
+        build.roots.root_meta = request.root_meta;
+        build.roots.root_xattrs = request.root_xattrs;
+    }
     QVector<ApfsFsTreeNode> fsNodes;
-    if (!buildFsTreeNodes({ctx.geometry.blockSize,
-                           files,
-                           request.existingDirectories,
-                           ctx.firstLeafOid,
-                           ctx.chain.rootTreeOid},
-                          &fsNodes,
-                          blockers)) {
+    if (!buildFsTreeNodes(build, &fsNodes, blockers)) {
         return false;
     }
     const qsizetype nodeCount = fsNodes.size();
@@ -19426,8 +19974,8 @@ struct ApfsRootFileWriteRequest {
     bool compressLzvn{false};
     bool compressLzbitmap{false};
     // Import fidelity: adopted inode identity metadata threaded to the built payload. Applied
-    // only when recoveredMeta.valid; default keeps every generated write byte-identical.
-    ApfsRecoveredInodeMetadata recoveredMeta{};
+    // only when recovered_meta.valid; default keeps every generated write byte-identical.
+    ApfsRecoveredInodeMetadata recovered_meta{};
 };
 
 ApfsRootFileWriteRequest makeRootFileWriteRequest(
@@ -19467,18 +20015,21 @@ bool buildRootWriteInsertRequest(const ApfsRootFileWriteRequest& request,
             "source path"));
         return false;
     }
-    if (!buildFileInsertRequest({.existingFiles = existing,
-                                 .fileName = request.fileName,
-                                 .fileData = request.fileData,
-                                 .directories = request.directories,
-                                 .compress = request.compress,
-                                 .parentDirectoryId = request.parentDirectoryId,
-                                 .compressLzfse = request.compressLzfse,
-                                 .compressLzvn = request.compressLzvn,
-                                 .compressLzbitmap = request.compressLzbitmap,
-                                 .recoveredMeta = request.recoveredMeta},
-                                insert,
-                                blockers)) {
+    if (!buildFileInsertRequest(
+            {
+                .existingFiles = existing,
+                .fileName = request.fileName,
+                .fileData = request.fileData,
+                .directories = request.directories,
+                .compress = request.compress,
+                .parentDirectoryId = request.parentDirectoryId,
+                .compressLzfse = request.compressLzfse,
+                .compressLzvn = request.compressLzvn,
+                .compressLzbitmap = request.compressLzbitmap,
+                .recovered_meta = request.recovered_meta,
+            },
+            insert,
+            blockers)) {
         return false;
     }
     insert->streamPath = request.streamPath;
@@ -19788,6 +20339,64 @@ bool enterCollectedDirectory(const ApfsTreeCollect& sink,
     return true;
 }
 
+// When a folder-limit refusal is decided: on what the disk holds now (the preflight), or on what
+// a folder would hold once the requested change is made.
+enum class ApfsFolderCount : std::uint8_t {
+    Now,
+    AfterChange,
+};
+
+// The refusal a person reads when a folder is over kApfsWriteMaxFolderItems, or would be after
+// the change: which folder, how many items, the limit, that nothing was changed, and that the
+// limit goes away. The check and the message share the one constant.
+QString folderOverLimitBlocker(const QString& folder_path,
+                               qsizetype items,
+                               qsizetype other_folders_over,
+                               ApfsFolderCount when = ApfsFolderCount::Now) {
+    const QString shown = folder_path == QStringLiteral("/")
+                              ? QStringLiteral("/ (the top folder of the disk)")
+                              : folder_path;
+    const QString holds = when == ApfsFolderCount::AfterChange
+                              ? QStringLiteral("would hold %L1 items after this change").arg(items)
+                              : QStringLiteral("holds %L1 items").arg(items);
+    QString text = QStringLiteral(
+                       "Nothing was changed on this Mac disk. The folder \"%1\" %2, and S.A.K. "
+                       "can save changes to a Mac (APFS) disk only while every folder on it holds "
+                       "%L3 items or fewer. This limit is lifted in a coming update.")
+                       .arg(shown, holds)
+                       .arg(apfsWriteMaxFolderItems());
+    if (other_folders_over == 1) {
+        text += QStringLiteral(" One other folder on this disk is also over the limit.");
+    } else if (other_folders_over > 1) {
+        text += QStringLiteral(" %L1 other folders on this disk are also over the limit.")
+                    .arg(other_folders_over);
+    }
+    return text;
+}
+
+// Folder-size preflight (plan item A1). An in-place commit rebuilds the whole file-system tree
+// and preserves a folder only up to kApfsWriteMaxFolderItems items, so every folder of the volume
+// is counted in ONE scan before the commit reads anything else, copies a scratch image or writes,
+// and a volume with any folder over the limit is refused with the fullest folder named.
+bool appendFolderLimitBlockers(const QString& source_path, QStringList* blockers) {
+    const auto counted = PartitionApfsFileSystemReader::foldersOverLimitFromImage(
+        source_path, apfsWriteMaxFolderItems());
+    if (!counted.ok) {
+        blockers->append(counted.blockers.value(
+            0,
+            QStringLiteral("APFS in-place commit: unable to count the items in each folder of '%1'")
+                .arg(source_path)));
+        return false;
+    }
+    if (counted.folders.isEmpty()) {
+        return true;
+    }
+    const PartitionApfsFolderItemCount& fullest = counted.folders.constFirst();
+    blockers->append(
+        folderOverLimitBlocker(fullest.path, fullest.items, counted.folders.size() - 1));
+    return false;
+}
+
 bool collectDirectorySubtree(const ApfsTreeCollect& sink,
                              const QString& dirPath,
                              uint64_t dirObjectId,
@@ -19795,26 +20404,34 @@ bool collectDirectorySubtree(const ApfsTreeCollect& sink,
     if (!enterCollectedDirectory(sink, dirPath, dirObjectId, depth)) {
         return false;
     }
-    const auto listing = PartitionApfsFileSystemReader::listDirectoryFromImage(
-        sink.sourcePath, dirPath, kApfsWriteRootListingMaxEntries);
+    // Listed up to one past the limit. The folder-size preflight already refused any folder over
+    // it, so this fires only if the volume changed in between; it refuses rather than preserve a
+    // truncated folder.
+    const int limit = apfsWriteMaxFolderItems();
+    const auto listing =
+        PartitionApfsFileSystemReader::listDirectoryFromImage(sink.sourcePath, dirPath, limit + 1);
     if (!listing.ok) {
         sink.blockers->append(listing.blockers.value(
             0, QStringLiteral("APFS in-place commit: unable to read directory '%1'").arg(dirPath)));
         return false;
     }
-    if (listing.entries.size() >= kApfsWriteRootListingMaxEntries) {
+    if (listing.entries.size() > limit) {
         sink.blockers->append(
-            QStringLiteral("APFS in-place commit: directory '%1' has too many entries to "
-                           "preserve safely")
-                .arg(dirPath));
+            QStringLiteral("APFS in-place commit: folder '%1' holds more than %2 items; it changed "
+                           "after the folder-size check")
+                .arg(dirPath)
+                .arg(limit));
         return false;
     }
     for (const auto& entry : listing.entries) {
         if (entry.directory) {
-            sink.directories->append({.directoryName = entry.name,
-                                      .directoryId = entry.object_id,
-                                      .privateId = entry.object_id,
-                                      .parentDirectoryId = dirObjectId});
+            sink.directories->append({
+                .directoryName = entry.name,
+                .directoryId = entry.object_id,
+                .privateId = entry.object_id,
+                .parentDirectoryId = dirObjectId,
+                .date_added = entry.date_added,
+            });
             const QString childPath = (dirPath == QStringLiteral("/") ? QString() : dirPath) +
                                       QStringLiteral("/") + entry.name;
             if (!collectDirectorySubtree(sink, childPath, entry.object_id, depth + 1)) {
@@ -19825,20 +20442,26 @@ bool collectDirectorySubtree(const ApfsTreeCollect& sink,
             // recoverPreservedFiles overwrites the extents/size from the on-disk inode and
             // the buffer's bytes are never written, so materializing entry.size_bytes here
             // only risked a multi-GB (or larger-than-RAM) allocation that aborts the commit.
-            sink.files->append({.fileName = entry.name,
-                                .parentDirectoryId = dirObjectId,
-                                .fileId = entry.object_id,
-                                .logicalSizeOverride = entry.size_bytes});
+            sink.files->append({
+                .fileName = entry.name,
+                .parentDirectoryId = dirObjectId,
+                .fileId = entry.object_id,
+                .logicalSizeOverride = entry.size_bytes,
+                .date_added = entry.date_added,
+            });
         } else {
             // A non-regular entry (symlink / FIFO / socket / device): preserve it verbatim
             // with its full mode. Dropping it silently deleted the inode AND left the volume
             // superblock's per-type counters stale (apfsck "bad symlink count"). A symlink's
             // target rides in its embedded com.apple.fs.symlink xattr (recovered like any
             // other xattr); a device's rdev xfield is recovered by preserveFileExtentsAndState.
-            sink.files->append({.fileName = entry.name,
-                                .parentDirectoryId = dirObjectId,
-                                .fileId = entry.object_id,
-                                .specialMode = entry.mode});
+            sink.files->append({
+                .fileName = entry.name,
+                .parentDirectoryId = dirObjectId,
+                .fileId = entry.object_id,
+                .specialMode = entry.mode,
+                .date_added = entry.date_added,
+            });
         }
     }
     return true;
@@ -19853,6 +20476,9 @@ bool collectFullFsTree(const QString& sourcePath,
                        QVector<ApfsRootFilePayload>* files,
                        QVector<ApfsRootDirectoryPayload>* directories,
                        QStringList* blockers) {
+    if (!appendFolderLimitBlockers(sourcePath, blockers)) {
+        return false;
+    }
     QSet<quint64> visitedDirectories;
     return collectDirectorySubtree({.sourcePath = sourcePath,
                                     .files = files,
@@ -19968,6 +20594,48 @@ uint64_t resolveDirectoryIdByPath(const QVector<ApfsRootDirectoryPayload>& direc
     return parentId;
 }
 
+// The "/a/b" path of a collected folder, for a person-facing message ("/" for the top folder).
+// Bounded by the folder count, so a parent loop in a damaged tree cannot hang it.
+QString collectedFolderPath(const QVector<ApfsRootDirectoryPayload>& directories,
+                            uint64_t folder_id) {
+    QStringList names;
+    uint64_t current = folder_id;
+    for (qsizetype step = 0; current != kApfsRootDirectoryId && step <= directories.size();
+         ++step) {
+        const auto found =
+            std::ranges::find_if(directories, [current](const ApfsRootDirectoryPayload& directory) {
+                return directory.directoryId == current;
+            });
+        if (found == directories.cend()) {
+            break;
+        }
+        names.prepend(found->directoryName);
+        current = found->parentDirectoryId;
+    }
+    return QStringLiteral("/") + names.join(QLatin1Char('/'));
+}
+
+// Coordinator ruling (round 2 of plan item A1): the folder limit holds AFTER the change too. A
+// commit that adds one entry (file, folder, link, clone or a file moved in) to @p folder_id is
+// refused up front, before any scratch copy, target open or write, when that folder would then
+// hold more than the limit; the message names the folder and its count after the change.
+bool appendFolderGainBlockers(const QVector<ApfsRootFilePayload>& files,
+                              const QVector<ApfsRootDirectoryPayload>& directories,
+                              uint64_t folder_id,
+                              QStringList* blockers) {
+    const auto in_folder = [folder_id](const auto& entry) {
+        return entry.parentDirectoryId == folder_id;
+    };
+    const qsizetype items_after = 1 + std::ranges::count_if(files, in_folder) +
+                                  std::ranges::count_if(directories, in_folder);
+    if (items_after <= apfsWriteMaxFolderItems()) {
+        return true;
+    }
+    blockers->append(folderOverLimitBlocker(
+        collectedFolderPath(directories, folder_id), items_after, 0, ApfsFolderCount::AfterChange));
+    return false;
+}
+
 bool collectExistingFullFsTree(const QString& sourcePath,
                                const QString& newFileName,
                                QVector<ApfsRootFilePayload>* files,
@@ -19994,7 +20662,8 @@ bool collectExistingFullFsTree(const QString& sourcePath,
             return false;
         }
     }
-    return true;
+    // Every caller adds the new name to the top folder (clone, hard link, top-level folder).
+    return appendFolderGainBlockers(*files, *directories, kApfsRootDirectoryId, blockers);
 }
 
 // True if a file or directory named `name` already exists directly under `parentId` in a
@@ -20015,6 +20684,75 @@ bool nameExistsInParent(const QVector<ApfsRootFilePayload>& files,
         }
     }
     return false;
+}
+
+// A create-or-replace write (or a move in) of @p name into @p folder_id adds an entry only when
+// the name is new there; replacing an existing entry leaves the count as it is.
+bool appendFolderWriteGainBlockers(const QVector<ApfsRootFilePayload>& files,
+                                   const QVector<ApfsRootDirectoryPayload>& directories,
+                                   uint64_t folder_id,
+                                   const QString& name,
+                                   QStringList* blockers) {
+    return nameExistsInParent(files, directories, folder_id, name) ||
+           appendFolderGainBlockers(files, directories, folder_id, blockers);
+}
+
+// Where a create-or-replace write or a move puts a name: the collected tree, the name, the
+// destination folder (a top-level folder's name for a directory-child write, a "/a/b" path for a
+// move or a write by path), and @c missing: the whole blocker for a missing folder (child write,
+// move), or the commit's name that resolveParentPath puts in its own blocker (write by path).
+struct ApfsNameTarget {
+    const QVector<ApfsRootFilePayload>* files{nullptr};
+    const QVector<ApfsRootDirectoryPayload>* directories{nullptr};
+    QString name;
+    QString folder;
+    QString missing;
+};
+
+// An ApfsNameTarget over a collected tree (which must outlive it).
+ApfsNameTarget nameTarget(const QVector<ApfsRootFilePayload>& files,
+                          const QVector<ApfsRootDirectoryPayload>& directories,
+                          const QString& name,
+                          const QString& folder,
+                          const QString& missing) {
+    return {
+        .files = &files,
+        .directories = &directories,
+        .name = name,
+        .folder = folder,
+        .missing = missing,
+    };
+}
+
+// A directory-child write's folder, with the after-the-change folder limit.
+bool resolveChildWriteFolder(const ApfsNameTarget& target,
+                             uint64_t* folder_id,
+                             QStringList* blockers) {
+    *folder_id = resolveDirectoryId(*target.directories, target.folder);
+    if (*folder_id == 0) {
+        blockers->append(target.missing);
+        return false;
+    }
+    return appendFolderWriteGainBlockers(
+        *target.files, *target.directories, *folder_id, target.name, blockers);
+}
+
+// A move's source and destination folders by "/a/b" path, with the after-the-change limit on the
+// destination (a move within one folder adds no entry).
+bool resolveMoveFolders(const ApfsNameTarget& target,
+                        const QString& source_folder,
+                        uint64_t* source_id,
+                        uint64_t* destination_id,
+                        QStringList* blockers) {
+    *source_id = resolveDirectoryIdByPath(*target.directories, source_folder);
+    *destination_id = resolveDirectoryIdByPath(*target.directories, target.folder);
+    if (*source_id == 0 || *destination_id == 0) {
+        blockers->append(target.missing);
+        return false;
+    }
+    return *source_id == *destination_id ||
+           appendFolderWriteGainBlockers(
+               *target.files, *target.directories, *destination_id, target.name, blockers);
 }
 
 // A nested file-insert parent query: the already-collected live tree, the "/a/b" parent path,
@@ -20052,6 +20790,14 @@ bool resolveParentPath(const QVector<ApfsRootDirectoryPayload>& directories,
     return true;
 }
 
+// A write's folder by "/a/b" path (empty = the top folder), with the after-the-change limit.
+bool resolveWriteFolder(const ApfsNameTarget& target, uint64_t* folder_id, QStringList* blockers) {
+    return resolveParentPath(
+               *target.directories, target.folder, target.missing, folder_id, blockers) &&
+           appendFolderWriteGainBlockers(
+               *target.files, *target.directories, *folder_id, target.name, blockers);
+}
+
 // Resolve a file insert's parent directory id from the query's "/a/b" path against the live
 // tree, and reject a name already present in that parent. An empty (or "/") path targets the
 // container root, byte-identical to the flat-root insert; a non-empty path nests to arbitrary
@@ -20070,7 +20816,7 @@ bool prepareNestedInsertParent(const ApfsNestedInsertParent& in,
                 .arg(in.op, in.fileName));
         return false;
     }
-    return true;
+    return appendFolderGainBlockers(in.files, in.directories, *parentId, blockers);
 }
 
 // Collect the existing tree for a directory-create commit and resolve the object id of the
@@ -20104,7 +20850,7 @@ bool prepareDirectoryCreate(const ApfsTreeCollect& sink,
         return false;
     }
     *parentIdOut = parentId;
-    return true;
+    return appendFolderGainBlockers(*sink.files, *sink.directories, parentId, sink.blockers);
 }
 
 bool isRepairableApfsObjectBlock(const QByteArray& block) {
@@ -20245,8 +20991,7 @@ bool appendGeneratedRootTreeBlockers(const GeneratedRootTreeExpectation& expecte
                                  QStringLiteral("APFS generated/minimal root tree flags mismatch"),
                                  expected.blockers);
     appendGeneratedLayoutBlocker(
-        keys > 0 &&
-            keys <= 1 + (kApfsWriteRootListingMaxEntries * kApfsGeneratedRootRecordsPerFile),
+        keys > 0 && keys <= 1 + (kApfsGeneratedRootTreeMaxFiles * kApfsGeneratedRootRecordsPerFile),
         QStringLiteral("APFS generated/minimal root tree key count is out of bounds"),
         expected.blockers);
     return expected.blockers->size() == before;
@@ -20744,9 +21489,11 @@ struct ApfsRepairBlockContext {
     QByteArray* block{nullptr};
 };
 
-bool repairApfsObjectChecksumBlock(const ApfsRepairBlockContext& context,
-                                   bool* repaired,
-                                   QStringList* blockers) {
+// Read one generated metadata block and, when its object checksum is wrong, restamp it in memory
+// (*repaired). Writes nothing.
+bool restampApfsObjectChecksumBlock(const ApfsRepairBlockContext& context,
+                                    bool* repaired,
+                                    QStringList* blockers) {
     *repaired = false;
     if (!readApfsRepairBlock(
             context.image, context.geometry, context.blockIndex, context.block, blockers)) {
@@ -20762,8 +21509,59 @@ bool repairApfsObjectChecksumBlock(const ApfsRepairBlockContext& context,
         return false;
     }
     *repaired = true;
-    return writeApfsRepairBlock(
-        context.image, context.geometry, context.blockIndex, *context.block, blockers);
+    return true;
+}
+
+bool repairApfsObjectChecksumBlock(const ApfsRepairBlockContext& context,
+                                   bool* repaired,
+                                   QStringList* blockers) {
+    return restampApfsObjectChecksumBlock(context, repaired, blockers) &&
+           (!*repaired ||
+            writeApfsRepairBlock(
+                context.image, context.geometry, context.blockIndex, *context.block, blockers));
+}
+
+// The generated layout's container superblocks, in the order a repair writes them: the two
+// checkpoint-descriptor-ring copies, then block 0 last.
+constexpr std::array<uint64_t, 3> kGeneratedApfsSuperblocks{
+    kApfsFormatGenesisNxsbBlock,
+    kApfsFormatCheckpointNxsbCopyBlock,
+    kApfsFormatNxsbBlock,
+};
+
+// Repair the container superblocks' checksums after every other block (issue #9): the first one
+// that needs a write is preceded by a durable flush of the blocks already repaired. The second
+// barrier is the caller's flushCommitTargetThenClose, which both repair paths (image and raw) run
+// straight after. A superblock that is already sound is never written and costs no flush.
+bool repairGeneratedApfsSuperblockChecksums(QIODevice* image,
+                                            const ApfsRepairGeometry& geometry,
+                                            ApfsRepairCounters* counters,
+                                            QStringList* blockers) {
+    QByteArray block(static_cast<qsizetype>(geometry.blockSize), '\0');
+    bool wrote_superblock = false;
+    for (const uint64_t block_index : kGeneratedApfsSuperblocks) {
+        bool repaired = false;
+        if (!restampApfsObjectChecksumBlock(
+                {.image = image, .geometry = geometry, .blockIndex = block_index, .block = &block},
+                &repaired,
+                blockers)) {
+            return false;
+        }
+        counters->scannedBlocks++;
+        if (!repaired) {
+            continue;
+        }
+        if (!wrote_superblock &&
+            !apfsSuperblockBarrier(image, ApfsSuperblockBarrier::BeforeSuperblock, blockers)) {
+            return false;
+        }
+        wrote_superblock = true;
+        if (!writeApfsRepairBlock(image, geometry, block_index, block, blockers)) {
+            return false;
+        }
+        counters->repairedBlocks++;
+    }
+    return true;
 }
 
 bool repairGeneratedApfsObjectChecksumBlocks(QIODevice* image,
@@ -20775,33 +21573,31 @@ bool repairGeneratedApfsObjectChecksumBlocks(QIODevice* image,
     }
     *counters = {};
     QByteArray block(static_cast<qsizetype>(geometry.blockSize), '\0');
-    const QVector<uint64_t> generatedMetadataBlocks{kApfsFormatNxsbBlock,
-                                                    kApfsFormatCheckpointMapBlock,
-                                                    kApfsFormatCheckpointNxsbCopyBlock,
-                                                    kApfsFormatContainerOmapBlock,
-                                                    kApfsFormatContainerOmapTreeBlock,
-                                                    kApfsFormatVolumeSuperblockBlock,
-                                                    kApfsFormatVolumeOmapBlock,
-                                                    kApfsFormatVolumeOmapTreeBlock,
-                                                    kApfsFormatRootTreeBlock,
-                                                    kApfsFormatSpacemanBlock,
-                                                    kApfsFormatReaperBlock,
-                                                    kApfsFormatFqMainTreeBlock,
-                                                    kApfsFormatFqIpTreeBlock,
-                                                    kApfsFormatGenesisMapBlock,
-                                                    kApfsFormatGenesisNxsbBlock,
-                                                    kApfsFormatGenesisSpacemanBlock,
-                                                    kApfsFormatGenesisReaperBlock,
-                                                    kApfsFormatGhostChunkInfoBlock,
-                                                    kApfsFormatGhostContainerOmapBlock,
-                                                    kApfsFormatGhostContainerOmapTreeBlock,
-                                                    kApfsFormatExtentRefTreeBlock,
-                                                    kApfsFormatSnapMetaTreeBlock,
-                                                    kApfsFormatChunkInfoBlock};
-    for (const uint64_t blockIndex : generatedMetadataBlocks) {
+    // Everything but the container superblocks; those follow, behind a write barrier.
+    const QVector<uint64_t> generated_metadata_blocks{kApfsFormatCheckpointMapBlock,
+                                                      kApfsFormatContainerOmapBlock,
+                                                      kApfsFormatContainerOmapTreeBlock,
+                                                      kApfsFormatVolumeSuperblockBlock,
+                                                      kApfsFormatVolumeOmapBlock,
+                                                      kApfsFormatVolumeOmapTreeBlock,
+                                                      kApfsFormatRootTreeBlock,
+                                                      kApfsFormatSpacemanBlock,
+                                                      kApfsFormatReaperBlock,
+                                                      kApfsFormatFqMainTreeBlock,
+                                                      kApfsFormatFqIpTreeBlock,
+                                                      kApfsFormatGenesisMapBlock,
+                                                      kApfsFormatGenesisSpacemanBlock,
+                                                      kApfsFormatGenesisReaperBlock,
+                                                      kApfsFormatGhostChunkInfoBlock,
+                                                      kApfsFormatGhostContainerOmapBlock,
+                                                      kApfsFormatGhostContainerOmapTreeBlock,
+                                                      kApfsFormatExtentRefTreeBlock,
+                                                      kApfsFormatSnapMetaTreeBlock,
+                                                      kApfsFormatChunkInfoBlock};
+    for (const uint64_t block_index : generated_metadata_blocks) {
         bool repaired = false;
         if (!repairApfsObjectChecksumBlock(
-                {.image = image, .geometry = geometry, .blockIndex = blockIndex, .block = &block},
+                {.image = image, .geometry = geometry, .blockIndex = block_index, .block = &block},
                 &repaired,
                 blockers)) {
             return false;
@@ -20811,7 +21607,7 @@ bool repairGeneratedApfsObjectChecksumBlocks(QIODevice* image,
             counters->repairedBlocks++;
         }
     }
-    return true;
+    return repairGeneratedApfsSuperblockChecksums(image, geometry, counters, blockers);
 }
 
 void appendAlwaysRequiredApfsWriterBlockers(const PartitionApfsWriteOptions& options,
@@ -21732,18 +22528,235 @@ static void markImageSparse(QFile* image) {
     markFileSparse(image->handle());
 }
 
+namespace {
+
+// Staging names keep this much of the real name, as no_follow::StagedFile's do, so a long name
+// cannot push the staging name past the file system's limit.
+constexpr qsizetype kApfsOutputStagingNameKeepChars = 64;
+
+// One image a writer command creates for its caller: an image-only command's written, repaired
+// or built image (--output-image). Owner ruling 2026-11-11, "elevated code never follows a link":
+// - the output's folder is held without following a link (app_paths::holdFolder, the folder half
+//   of app_paths::stageFile) for the whole command, so neither it nor a folder above it can be a
+//   junction or be swapped for one;
+// - the image is built under a fresh random staging name in that folder, created with CREATE_NEW
+//   (a name already there, a link included, is never opened), and pinned (pinCreatedFile) so
+//   nobody can rename, delete or replace it while the command works on it by name;
+// - it gets its real name only when the command succeeds: a checked durable flush, then a rename
+//   relative to the held folder that never replaces a name (no_follow::moveInto, NoReplace).
+// no_follow::StagedFile itself cannot be the work file: its handle is write-only and shares
+// reading only, and a commit reads and writes the image through its own opens.
+// Anything else removes the staging file, so a failed command leaves nothing under either name.
+class ApfsWriterOutput {
+public:
+    static std::unique_ptr<ApfsWriterOutput> reserve(const QString& final_path,
+                                                     QStringList* blockers) {
+        const QFileInfo info(final_path);
+        auto folder = app_paths::holdFolder(info.absolutePath(), false);
+        if (!folder) {
+            blockers->append(
+                QStringLiteral(
+                    "APFS output %1 was not created: its folder cannot be used safely: %2")
+                    .arg(QDir::toNativeSeparators(final_path), folder.error()));
+            return nullptr;
+        }
+        const QString staging =
+            QLatin1Char('.') + info.fileName().left(kApfsOutputStagingNameKeepChars) +
+            QLatin1Char('.') + no_follow::randomToken() + QStringLiteral(".sakpart");
+        return std::unique_ptr<ApfsWriterOutput>(
+            new ApfsWriterOutput(std::move(*folder), info.fileName(), final_path, staging));
+    }
+    ~ApfsWriterOutput() { discard(); }
+    ApfsWriterOutput(const ApfsWriterOutput&) = delete;
+    ApfsWriterOutput& operator=(const ApfsWriterOutput&) = delete;
+    ApfsWriterOutput(ApfsWriterOutput&&) = delete;
+    ApfsWriterOutput& operator=(ApfsWriterOutput&&) = delete;
+
+    [[nodiscard]] const QString& finalPath() const { return m_final_path; }
+    [[nodiscard]] const QString& workPath() const { return m_work_path; }
+
+    // Hold the freshly created staging file until it is published or removed.
+    bool pin(QStringList* blockers) {
+        auto pinned = pinCreatedFile(m_work_path);
+        if (!pinned) {
+            blockers->append(
+                QStringLiteral("APFS output %1 could not be held while it is written: %2")
+                    .arg(QDir::toNativeSeparators(m_final_path), pinned.error()));
+            return false;
+        }
+        m_pin = std::move(*pinned);
+        return true;
+    }
+
+    // Flush the staging file to the disk (checked), then give it its real name.
+    bool publish(QStringList* blockers) {
+        if (!flushBeforePublish(blockers)) {
+            return false;
+        }
+        m_pin.reset();
+        if (auto moved =
+                no_follow::moveInto(m_work_path, m_folder, m_name, no_follow::Publish::NoReplace);
+            !moved) {
+            blockers->append(QStringLiteral("APFS output %1 was not published: %2")
+                                 .arg(QDir::toNativeSeparators(m_final_path), moved.error()));
+            return false;
+        }
+        m_published = true;
+        if (no_follow::entryKind(m_final_path) != no_follow::EntryKind::File) {
+            // Someone swapped the staging name for a link in the moment between the pin and the
+            // rename. moveInto moves a link as a link, never through it; take it away again.
+            if (auto removed = no_follow::removeTree(m_final_path); !removed) {
+                blockers->append(removed.error());
+            }
+            blockers->append(
+                QStringLiteral("APFS output %1 was swapped for a link while it was published, so "
+                               "it was removed")
+                    .arg(QDir::toNativeSeparators(m_final_path)));
+            return false;
+        }
+        return true;
+    }
+
+private:
+    ApfsWriterOutput(no_follow::HeldDirectory folder,
+                     QString name,
+                     QString final_path,
+                     const QString& staging_name)
+        : m_folder(std::move(folder))
+        , m_name(std::move(name))
+        , m_final_path(std::move(final_path))
+        , m_work_path(m_folder.filePath(staging_name)) {}
+
+    // QSaveFile-style publication ignored a failed sync before its rename; this one refuses.
+    bool flushBeforePublish(QStringList* blockers) {
+        QFile staged(m_work_path);
+        if (!staged.open(QIODevice::ReadWrite)) {
+            blockers->append(
+                QStringLiteral("APFS output %1 could not be reopened to flush it before it was "
+                               "published: %2")
+                    .arg(QDir::toNativeSeparators(m_final_path), staged.errorString()));
+            return false;
+        }
+        QString flush_error;
+        const bool flushed = runDurableFlush(&staged, &flush_error);
+        staged.close();
+        if (!flushed) {
+            blockers->append(QStringLiteral("APFS output %1 was not published: the durable flush "
+                                            "before its rename failed: %2")
+                                 .arg(QDir::toNativeSeparators(m_final_path), flush_error));
+        }
+        return flushed;
+    }
+
+    void discard() noexcept {
+        if (m_published) {
+            return;
+        }
+        m_pin.reset();
+        // The folder is still held, so the path resolves where it did; a link at the staging
+        // name is removed itself, never what it points at. A missing name is success. One that
+        // cannot be removed stays in the folder the person chose, so the log names it and why:
+        // no temporary file is left on their disk unreported.
+        if (auto removed = no_follow::removeTree(m_work_path); !removed) {
+            logWarning("APFS output staging file {} could not be removed: {}",
+                       QDir::toNativeSeparators(m_work_path).toStdString(),
+                       removed.error().toStdString());
+        }
+    }
+
+    no_follow::HeldDirectory m_folder;
+    QString m_name;
+    QString m_final_path;
+    QString m_work_path;
+    no_follow::UniqueHandle m_pin;
+    bool m_published{false};
+};
+
+// The outputs of one public writer command. Every image an image-only command creates is
+// reserved here and published by the command's own success path (publishAll); whatever is not
+// published when the command returns is removed: a failed commit used to leave a full-size copy
+// of its source at the output path (L7 WS3, 2026-11-16). The open scopes are a thread-local
+// stack, innermost last; the import calls public commands one after another, each with its own
+// scope.
+class ApfsScratchOutputScope {
+public:
+    ApfsScratchOutputScope() { openScopes().emplace_back(); }
+    ~ApfsScratchOutputScope() { openScopes().pop_back(); }
+    ApfsScratchOutputScope(const ApfsScratchOutputScope&) = delete;
+    ApfsScratchOutputScope& operator=(const ApfsScratchOutputScope&) = delete;
+    ApfsScratchOutputScope(ApfsScratchOutputScope&&) = delete;
+    ApfsScratchOutputScope& operator=(ApfsScratchOutputScope&&) = delete;
+
+    // Reserve the output @p final_path in the innermost scope; null (with a blocker) on refusal.
+    static ApfsWriterOutput* reserve(const QString& final_path, QStringList* blockers) {
+        if (openScopes().empty()) {
+            blockers->append(
+                QStringLiteral("APFS output %1 was not created: no writer command owns it")
+                    .arg(QDir::toNativeSeparators(final_path)));
+            return nullptr;
+        }
+        auto output = ApfsWriterOutput::reserve(final_path, blockers);
+        if (!output) {
+            return nullptr;
+        }
+        ApfsWriterOutput* reserved = output.get();
+        openScopes().back().push_back(std::move(output));
+        return reserved;
+    }
+
+    // Where the command reads and writes the output @p final_path until it is published.
+    static QString workPathFor(const QString& final_path) {
+        for (const auto& scope : openScopes() | std::views::reverse) {
+            for (const auto& output : scope) {
+                if (output->finalPath() == final_path) {
+                    return output->workPath();
+                }
+            }
+        }
+        return final_path;
+    }
+
+    // The command's success path: publish the innermost scope's outputs when the command has no
+    // blocker. Returns whether the command (publication included) succeeded.
+    static bool publishAll(QStringList* blockers) {
+        if (openScopes().empty()) {
+            blockers->append(QStringLiteral("APFS writer command has no output scope to publish"));
+            return false;
+        }
+        for (const auto& output : openScopes().back()) {
+            if (!blockers->isEmpty() || !output->publish(blockers)) {
+                break;
+            }
+        }
+        return blockers->isEmpty();
+    }
+
+private:
+    static std::vector<std::vector<std::unique_ptr<ApfsWriterOutput>>>& openScopes() {
+        thread_local std::vector<std::vector<std::unique_ptr<ApfsWriterOutput>>> scopes;
+        return scopes;
+    }
+};
+
+}  // namespace
+
 static bool createSizedApfsImage(const QString& path,
                                  uint64_t sizeBytes,
                                  QFile* image,
                                  QStringList* blockers) {
-    image->setFileName(path);
-    // NewOnly closes the check-then-open TOCTOU: imagePathIsSafeForCreate's QFileInfo::exists
-    // is non-atomic, so a plain WriteOnly would truncate (then failure-cleanup delete) a file
-    // raced in after the check. NewOnly fails the create atomically if the path now exists, so
-    // this handle only ever owns a file it created -- making the on-failure remove safe too.
+    ApfsWriterOutput* output = ApfsScratchOutputScope::reserve(path, blockers);
+    if (output == nullptr) {
+        return false;
+    }
+    image->setFileName(output->workPath());
+    // NewOnly (CREATE_NEW) under the fresh staging name: the handle only ever owns a file it
+    // created, and the real name is taken only by the publishing rename, which never replaces.
     if (!image->open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         blockers->append(
             QStringLiteral("Unable to create APFS image: %1").arg(image->errorString()));
+        return false;
+    }
+    if (!output->pin(blockers)) {
         return false;
     }
     markImageSparse(image);
@@ -21852,6 +22865,7 @@ static sak::apfs_keybag::KeybagEntry buildVolumeUnlockRecord(const QByteArray& k
     using namespace sak::apfs_crypto;
     const QByteArray salt = randomBytes(16);
     const QByteArray derived = pbkdf2Sha256(credential, salt, kApfsEncryptionIterations, 32);
+    // NOLINTNEXTLINE(readability-suspicious-call-argument) ; derived wraps, kek is wrapped
     const QByteArray wrappedKek = aesKeyWrap(derived, kek);
     if (wrappedKek.size() != kApfsWrappedKeyBytes) {
         blockers->append(QStringLiteral("APFS encryption unlock-record generation failed"));
@@ -22680,7 +23694,9 @@ static QVector<ApfsImageBlock> emptyFormatBlocks(const PartitionApfsImageFormatR
     return emptyFormatBlocksFromPlan(p, request, blockCount, volumeName, blockers);
 }
 
-static bool writeImageBlocks(QIODevice* device,
+namespace {
+
+bool writeImageBlocksInOrder(QIODevice* device,
                              const ApfsBlockWriteBounds& bounds,
                              const QVector<ApfsImageBlock>& blocks,
                              QStringList* blockers) {
@@ -22690,6 +23706,54 @@ static bool writeImageBlocks(QIODevice* device,
         }
     }
     return true;
+}
+
+// A block of a format block set that is a container superblock: block 0, or an NXSB object in the
+// checkpoint-descriptor ring that block 0 names (the genesis and live checkpoint copies).
+bool isFormatContainerSuperblock(const ApfsImageBlock& block, const ApfsLiveCheckpoint& ring) {
+    if (block.first == kApfsFormatNxsbBlock) {
+        return true;
+    }
+    const bool in_descriptor_ring = block.first >= ring.descBase &&
+                                    block.first - ring.descBase < ring.descBlocks;
+    return in_descriptor_ring && block.second.size() >= kApfsObjectMagicOffset + 4 &&
+           le32(block.second, kApfsObjectMagicOffset) == kApfsMagicNxsb;
+}
+
+}  // namespace
+
+// Write a format block set behind the issue #9 write barrier: every block other than a container
+// superblock first, a durable flush, then the descriptor-ring superblock copies and block 0 last.
+// A crash or a pulled disk part-way through then never leaves a superblock on the media naming
+// blocks that were not written. The second barrier is the caller's: every caller that writes a
+// block 0 runs its checked durable flush straight after this (formatExistingContainerTarget's
+// format-target flush, flushCommitTargetThenClose for an image build). A block set with no block 0
+// (the seed-file rewrite of a freshly formatted image) writes no superblock and is written as
+// given. Writes do not overlap, so the finished image is byte-identical to the unordered write.
+static bool writeImageBlocks(QIODevice* device,
+                             const ApfsBlockWriteBounds& bounds,
+                             const QVector<ApfsImageBlock>& blocks,
+                             QStringList* blockers) {
+    const auto anchor = std::ranges::find_if(blocks, [](const ApfsImageBlock& b) {
+        return b.first == kApfsFormatNxsbBlock;
+    });
+    if (anchor == blocks.cend()) {
+        return writeImageBlocksInOrder(device, bounds, blocks, blockers);
+    }
+    const ApfsLiveCheckpoint ring = readLiveCheckpoint(anchor->second);
+    QVector<ApfsImageBlock> body;
+    QVector<ApfsImageBlock> ring_superblocks;
+    for (const auto& block : blocks) {
+        if (!isFormatContainerSuperblock(block, ring)) {
+            body.append(block);
+        } else if (block.first != kApfsFormatNxsbBlock) {
+            ring_superblocks.append(block);
+        }
+    }
+    return writeImageBlocksInOrder(device, bounds, body, blockers) &&
+           apfsSuperblockBarrier(device, ApfsSuperblockBarrier::BeforeSuperblock, blockers) &&
+           writeImageBlocksInOrder(device, bounds, ring_superblocks, blockers) &&
+           writeBlock(device, anchor->first, bounds, anchor->second, blockers);
 }
 
 static bool writeZeroRange(QIODevice* device,
@@ -22746,16 +23810,15 @@ static void finalizeBuildResult(PartitionApfsImageBuildResult* result) {
         // is a multi-minute read of mostly-sparse space and adds no certification
         // value - those tiers are certified by Apple fsck_apfs, not the hash. Skip it
         // for large targets; small image-only builds keep the integrity hash.
-        const qint64 imageBytes = QFileInfo(result->image_path).size();
-        if (imageBytes >= 0 &&
-            static_cast<uint64_t>(imageBytes) <= kGeneratedApfsSingleChunkMaxBytes) {
-            result->image_sha256 = fileSha256Hex(result->image_path, &result->blockers);
-            result->ok = result->blockers.isEmpty();
+        const QString built = ApfsScratchOutputScope::workPathFor(result->image_path);
+        const qint64 image_bytes = QFileInfo(built).size();
+        if (image_bytes >= 0 &&
+            std::cmp_less_equal(image_bytes, kGeneratedApfsSingleChunkMaxBytes)) {
+            result->image_sha256 = fileSha256Hex(built, &result->blockers);
         }
     }
-    if (!result->ok) {
-        QFile::remove(result->image_path);
-    }
+    // Published only when everything above passed; otherwise the scope removes the staged image.
+    result->ok = ApfsScratchOutputScope::publishAll(&result->blockers);
 }
 
 static bool appendSeedFileBlockers(const PartitionApfsImageFormatRequest& request,
@@ -23159,48 +24222,36 @@ static bool copyToScratchImage(const QString& sourcePath,
     // The shared copier preserves holes when both volumes support sparse files. On a
     // non-sparse volume it checks full logical-size capacity before a dense copy, so a
     // multi-TiB scratch image refuses instead of filling the destination silently.
-    QString copyError;
-    if (copyFileSparse(sourcePath, outputPath, &copyError)) {
-        return true;
+    // It creates the output's fresh staging name with CREATE_NEW inside the held folder; a copy
+    // that fails half-way leaves a partial staging file, which the command's scope removes.
+    ApfsWriterOutput* output = ApfsScratchOutputScope::reserve(outputPath, blockers);
+    if (output == nullptr) {
+        return false;
     }
-    blockers->append(
-        QStringLiteral("Unable to create APFS %1 scratch image: %2").arg(purpose, copyError));
-    return false;
+    QString copyError;
+    if (!copyFileSparse(sourcePath, output->workPath(), &copyError)) {
+        blockers->append(
+            QStringLiteral("Unable to create APFS %1 scratch image: %2").arg(purpose, copyError));
+        return false;
+    }
+    return output->pin(blockers);
 }
 
 static bool openScratchImage(const QString& imagePath,
                              QLatin1StringView purpose,
                              QFile* image,
                              QStringList* blockers) {
-    image->setFileName(imagePath);
+    // The image is still under its staging name; the command's scope removes it on failure.
+    image->setFileName(ApfsScratchOutputScope::workPathFor(imagePath));
     if (image->open(QIODevice::ReadWrite)) {
         return true;
     }
     blockers->append(QStringLiteral("Unable to open APFS %1 scratch image: %2")
                          .arg(purpose, image->errorString()));
-    QFile::remove(imagePath);
     return false;
 }
 
-#ifdef SAK_PARTITION_FS_TEST_HOOKS
-// Test-only seam (installed via PartitionApfsWriter::setDurableFlushFailureForTesting): when set,
-// this replaces the checked durable flush below, so a unit test can make it fail and prove each
-// commit and image build fails closed. It does not exist in the product.
-static std::function<bool(QIODevice*, QString*)>& durableFlushOverride() {
-    static std::function<bool(QIODevice*, QString*)> injected;
-    return injected;
-}
-#endif
-
-// The checked durable flush (Qt buffers, then FlushFileBuffers), with the test-only failure seam.
-static bool runDurableFlush(QIODevice* target, QString* flushError) {
-#ifdef SAK_PARTITION_FS_TEST_HOOKS
-    if (const auto& injected = durableFlushOverride()) {
-        return injected(target, flushError);
-    }
-#endif
-    return flushDeviceBuffers(target, flushError);
-}
+namespace {
 
 // Flush a written APFS target (a raw device or an image file) to durable storage, recording a
 // blocker when the flush fails, then close it. Every commit and image build reports
@@ -23217,10 +24268,9 @@ static bool runDurableFlush(QIODevice* target, QString* flushError) {
 // concurrent load). The copy then holds zeros there: a metadata block fails its checksum in the
 // next commit, a file-data block silently loses its bytes. An output flushed before it is handed
 // on leaves no unflushed allocation behind. Evidence: docs/APFS_HFS_FIELD_NOTES.md.
-static bool flushCommitTargetThenClose(
-    QIODevice* target,
-    QStringList* blockers,
-    QLatin1StringView what = QLatin1StringView("in-place commit")) {
+bool flushCommitTargetThenClose(QIODevice* target,
+                                QStringList* blockers,
+                                QLatin1StringView what = QLatin1StringView("in-place commit")) {
     QString flushError;
     const bool flushed = runDurableFlush(target, &flushError);
     if (!flushed) {
@@ -23234,10 +24284,9 @@ static bool flushCommitTargetThenClose(
 // of its source, both created by the call that writes them. One whose flush failed is removed at
 // once, so a failed flush leaves no output for a later commit to copy. A raw or in-place target is
 // never removed: it goes through flushCommitTargetThenClose.
-static void flushImageOutputThenClose(
-    QFile* image,
-    QStringList* blockers,
-    QLatin1StringView what = QLatin1StringView("in-place commit")) {
+void flushImageOutputThenClose(QFile* image,
+                               QStringList* blockers,
+                               QLatin1StringView what = QLatin1StringView("in-place commit")) {
     const QString path = image->fileName();
     if (flushCommitTargetThenClose(image, blockers, what) || path.isEmpty()) {
         return;
@@ -23247,6 +24296,8 @@ static void flushImageOutputThenClose(
                              .arg(what, QDir::toNativeSeparators(path)));
     }
 }
+
+}  // namespace
 
 static bool appendPlanResult(const PartitionApfsImageMutationPlan& plan,
                              QStringList* blockers,
@@ -23303,23 +24354,18 @@ static bool appendRootDirectoryNameBlockers(const QString& cleanDirectoryName,
 
 static void finalizeRepairResult(PartitionApfsImageRepairResult* result) {
     if (result->blockers.isEmpty()) {
-        result->repaired_image_sha256 = fileSha256Hex(result->repaired_image_path,
-                                                      &result->blockers);
+        result->repaired_image_sha256 = fileSha256Hex(
+            ApfsScratchOutputScope::workPathFor(result->repaired_image_path), &result->blockers);
     }
-    result->ok = result->blockers.isEmpty();
-    if (!result->ok) {
-        QFile::remove(result->repaired_image_path);
-    }
+    result->ok = ApfsScratchOutputScope::publishAll(&result->blockers);
 }
 
 static void finalizeVolumeLabelResult(PartitionApfsImageVolumeLabelResult* result) {
     if (result->blockers.isEmpty()) {
-        result->written_image_sha256 = fileSha256Hex(result->written_image_path, &result->blockers);
+        result->written_image_sha256 = fileSha256Hex(
+            ApfsScratchOutputScope::workPathFor(result->written_image_path), &result->blockers);
     }
-    result->ok = result->blockers.isEmpty();
-    if (!result->ok) {
-        QFile::remove(result->written_image_path);
-    }
+    result->ok = ApfsScratchOutputScope::publishAll(&result->blockers);
 }
 
 static bool appendVolumeLabelReadback(const QString& targetPath,
@@ -23498,34 +24544,46 @@ static void finalizeFormatTargetResult(PartitionApfsImageBuildResult* result,
     finalizeExistingFormatResult(result, hashWholeTarget);
 }
 
+namespace {
+
+// The empty-container image build shared by the plain and the seed-file builds: everything up to
+// its checked flush, leaving the image unpublished in the caller's output scope.
+void buildFormatImageUnpublished(const PartitionApfsImageFormatRequest& request,
+                                 PartitionApfsImageBuildResult* result) {
+    if (!appendFormatCreateBlockers(request, result)) {
+        return;
+    }
+    QFile image;
+    if (!createSizedApfsImage(
+            result->image_path, request.target_container_bytes, &image, &result->blockers)) {
+        return;
+    }
+    QStringList writeBlockers;
+    const uint64_t container_block_count = result->plan.target_container_bytes /
+                                           result->plan.block_size_bytes;
+    const auto blocks =
+        emptyFormatBlocks(request, container_block_count, result->plan.volume_name, &writeBlockers);
+    writeImageBlocks(&image,
+                     {
+                         .blockSize = request.block_size_bytes,
+                         .containerBlockCount = container_block_count,
+                     },
+                     blocks,
+                     &writeBlockers);
+    flushImageOutputThenClose(&image, &writeBlockers, QLatin1StringView("image build"));
+    result->blockers.append(writeBlockers);
+}
+
+}  // namespace
+
 PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyFormatImage(
     const PartitionApfsImageFormatRequest& request) {
+    const ApfsScratchOutputScope output_scope;
     PartitionApfsImageBuildResult result = formatBuildResult(request);
     if (!result.plan.buildable) {
         return result;
     }
-    if (!appendFormatCreateBlockers(request, &result)) {
-        return result;
-    }
-
-    QFile image;
-    if (!createSizedApfsImage(
-            result.image_path, request.target_container_bytes, &image, &result.blockers)) {
-        return result;
-    }
-
-    QStringList writeBlockers;
-    const uint64_t containerBlockCount = result.plan.target_container_bytes /
-                                         result.plan.block_size_bytes;
-    const auto blocks =
-        emptyFormatBlocks(request, containerBlockCount, result.plan.volume_name, &writeBlockers);
-    writeImageBlocks(&image,
-                     {.blockSize = request.block_size_bytes,
-                      .containerBlockCount = containerBlockCount},
-                     blocks,
-                     &writeBlockers);
-    flushImageOutputThenClose(&image, &writeBlockers, QLatin1StringView("image build"));
-    result.blockers.append(writeBlockers);
+    buildFormatImageUnpublished(request, &result);
     finalizeBuildResult(&result);
     return result;
 }
@@ -23605,14 +24663,21 @@ PartitionApfsImageBuildResult PartitionApfsWriter::formatExistingContainerTarget
 
 PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyFormatImageWithSeedFile(
     const PartitionApfsImageFormatRequest& request) {
-    PartitionApfsImageBuildResult result = buildImageOnlyFormatImage(request);
-    if (!result.ok) {
+    // One scope for the empty build and the seed rewrite: the image is published once, seeded.
+    // Every refusal below returns ok=false (the empty build's ok=true used to survive a refused
+    // seed) and the scope removes the staged image.
+    const ApfsScratchOutputScope output_scope;
+    PartitionApfsImageBuildResult result = formatBuildResult(request);
+    if (!result.plan.buildable) {
+        return result;
+    }
+    buildFormatImageUnpublished(request, &result);
+    if (!result.blockers.isEmpty()) {
         return result;
     }
 
     const QString cleanFileName = request.seed_file_name.trimmed();
     if (!appendSeedFileBlockers(request, cleanFileName, &result)) {
-        QFile::remove(result.image_path);
         return result;
     }
 
@@ -23624,10 +24689,9 @@ PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyFormatImageWith
                                  &seedBlockers);
     if (!seedBlockers.isEmpty()) {
         result.blockers.append(seedBlockers);
-        QFile::remove(result.image_path);
         return result;
     }
-    QFile image(result.image_path);
+    QFile image(ApfsScratchOutputScope::workPathFor(result.image_path));
     if (!image.open(QIODevice::ReadWrite)) {
         result.blockers.append(QStringLiteral("Unable to reopen APFS image for seed file: %1")
                                    .arg(image.errorString()));
@@ -23640,7 +24704,6 @@ PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyFormatImageWith
     if (allocatedBlocksForFiles(files, request.block_size_bytes) > blockCount) {
         result.blockers.append(QStringLiteral("APFS seed-file data exceeds target container size"));
         image.close();
-        QFile::remove(result.image_path);
         return result;
     }
 
@@ -23665,6 +24728,7 @@ PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyFormatImageWith
 
 PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyPerFileEncryptedImageWithSeedFile(
     const PartitionApfsImageFormatRequest& request) {
+    const ApfsScratchOutputScope output_scope;
     PartitionApfsImageBuildResult result = formatBuildResult(request);
     if (!result.plan.buildable) {
         return result;
@@ -23695,6 +24759,7 @@ PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyPerFileEncrypte
     QFile image;
     if (!createSizedApfsImage(
             result.image_path, request.target_container_bytes, &image, &result.blockers)) {
+        finalizeBuildResult(&result);
         return result;
     }
     QStringList writeBlockers;
@@ -23712,6 +24777,7 @@ PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyPerFileEncrypte
 
 PartitionApfsImageRepairResult PartitionApfsWriter::repairImageOnlyObjectChecksums(
     const PartitionApfsImageRepairRequest& request) {
+    const ApfsScratchOutputScope output_scope;
     PartitionApfsImageRepairResult result;
     result.source_image_path = request.source_image_path.trimmed();
     result.repaired_image_path = request.repaired_image_path.trimmed();
@@ -23770,6 +24836,8 @@ PartitionApfsImageRepairResult PartitionApfsWriter::repairImageOnlyObjectChecksu
     return result;
 }
 
+namespace {
+
 // Copies the source to the scratch image, opens it, changes the volume label, reads
 // it back, and finalizes the result. Byte-identical to the inline tail it replaces
 // (early-returns on copy/open failure without finalizing, exactly as before).
@@ -23777,7 +24845,59 @@ PartitionApfsImageRepairResult PartitionApfsWriter::repairImageOnlyObjectChecksu
 // fs-tree is preserved and the COW'd volume superblock's name field is rewritten (no legacy
 // scratch rewrite). The source's live label is captured for the result summary, the source is
 // copied to the written image, and the commit + a read-back verify the new name.
-static void runImageOnlyVolumeLabelCommit(PartitionApfsImageVolumeLabelResult* result) {
+// Generated-attribute pairs as embedded attributes (DATA_EMBEDDED) for verbatim re-emission.
+QVector<ApfsRecoveredXattr> embeddedRecoveredXattrs(
+    const QVector<QPair<QByteArray, QByteArray>>& xattrs) {
+    QVector<ApfsRecoveredXattr> out;
+    for (const auto& [name, value] : xattrs) {
+        out.append({.name = name, .flags = kApfsXattrDataEmbedded, .xdata = value});
+    }
+    return out;
+}
+
+// An adopted root identity must name a directory, and its attributes must embed.
+void appendLabelRootIdentityBlockers(const PartitionApfsImageVolumeLabelRequest& request,
+                                     QStringList* blockers) {
+    if (request.preserve_root_metadata &&
+        (request.root_mode & kApfsModeTypeMask) != kApfsModeDirectory) {
+        blockers->append(
+            QStringLiteral("APFS volume-label: adopted root mode %1 is not a directory")
+                .arg(request.root_mode, 0, 8));
+    }
+    for (const auto& [name, value] : request.root_xattrs) {
+        if (name.isEmpty() || value.size() > kApfsXattrMaxEmbeddedSize) {
+            blockers->append(QStringLiteral("APFS volume-label: root attribute '%1' is "
+                                            "empty-named or too large to embed")
+                                 .arg(QString::fromUtf8(name)));
+        }
+    }
+}
+
+// The root identity a label request adopts (import fidelity); none when the request does not
+// preserve root metadata, so an ordinary label change re-emits the live root.
+ApfsVolumeLabelRequest labelRootIdentity(const PartitionApfsImageVolumeLabelRequest& request) {
+    ApfsVolumeLabelRequest identity;
+    if (!request.preserve_root_metadata) {
+        return identity;
+    }
+    identity.replace_root_identity = true;
+    identity.root_meta = {
+        .valid = true,
+        .owner = request.root_owner,
+        .group = request.root_group,
+        .mode = request.root_mode,
+        .bsdFlags = request.root_bsd_flags,
+        .createTime = request.root_create_time,
+        .modTime = request.root_mod_time,
+        .changeTime = request.root_change_time,
+        .accessTime = request.root_access_time,
+    };
+    identity.root_xattrs = embeddedRecoveredXattrs(request.root_xattrs);
+    return identity;
+}
+
+void runImageOnlyVolumeLabelCommit(PartitionApfsImageVolumeLabelResult* result,
+                                   const PartitionApfsImageVolumeLabelRequest& request) {
     const QLatin1StringView purpose("volume-label");
     QVector<ApfsRootFilePayload> files;
     QVector<ApfsRootDirectoryPayload> directories;
@@ -23799,18 +24919,26 @@ static void runImageOnlyVolumeLabelCommit(PartitionApfsImageVolumeLabelResult* r
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    commitInPlaceVolumeLabel(
-        &image, {files, directories, result->new_volume_name}, &commit, &commitBlockers);
+    ApfsVolumeLabelRequest label_request = labelRootIdentity(request);
+    label_request.existingFiles = files;
+    label_request.existingDirectories = directories;
+    label_request.newVolumeName = result->new_volume_name;
+    commitInPlaceVolumeLabel(&image, label_request, &commit, &commitBlockers);
     flushImageOutputThenClose(&image, &result->blockers);
     result->blockers.append(commitBlockers);
-    appendVolumeLabelReadback(
-        result->written_image_path, result->new_volume_name, purpose, &result->blockers);
+    appendVolumeLabelReadback(ApfsScratchOutputScope::workPathFor(result->written_image_path),
+                              result->new_volume_name,
+                              purpose,
+                              &result->blockers);
     finalizeVolumeLabelResult(result);
 }
+
+}  // namespace
 
 PartitionApfsImageVolumeLabelResult PartitionApfsWriter::changeImageOnlyVolumeLabel(
     const PartitionApfsImageVolumeLabelRequest& request) {
     PartitionApfsImageVolumeLabelResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     result.new_volume_name = normalizedApfsVolumeName(request.volume_name);
@@ -23834,6 +24962,7 @@ PartitionApfsImageVolumeLabelResult PartitionApfsWriter::changeImageOnlyVolumeLa
     appendApfsVolumeNameBlockers(result.new_volume_name,
                                  QLatin1StringView("volume-label"),
                                  &result.blockers);
+    appendLabelRootIdentityBlockers(request, &result.blockers);
     if (!result.blockers.isEmpty()) {
         return result;
     }
@@ -23852,7 +24981,7 @@ PartitionApfsImageVolumeLabelResult PartitionApfsWriter::changeImageOnlyVolumeLa
         return result;
     }
 
-    runImageOnlyVolumeLabelCommit(&result);
+    runImageOnlyVolumeLabelCommit(&result, request);
     return result;
 }
 
@@ -24062,6 +25191,7 @@ PartitionApfsLiveLayoutProbe PartitionApfsWriter::probeLiveLayout(const QString&
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyCheckpoint(
     const PartitionApfsImageCheckpointCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     result.warnings.append(QStringLiteral(
@@ -24112,7 +25242,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyChe
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
@@ -24141,6 +25271,7 @@ static bool runResizeCommit(QIODevice* image,
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyResize(
     const PartitionApfsImageResizeCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     result.warnings.append(QStringLiteral(
@@ -24192,7 +25323,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyRes
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
@@ -24206,36 +25337,73 @@ void assignCheckpointResult(const ApfsInPlaceCheckpointResult& commit,
     result->checkpoint_map_block = commit.checkpoint_map_block;
     result->superblock_block = commit.superblock_block;
 }
+
+// The adopted identity a file-write/insert or directory-create request carries (import
+// fidelity); invalid when preserve_inode_metadata is false, which keeps every generated inode
+// byte-identical.
+template <typename Request>
+ApfsRecoveredInodeMetadata requestedInodeMetadata(const Request& request) {
+    if (!request.preserve_inode_metadata) {
+        return {};
+    }
+    return {.valid = true,
+            .owner = request.inode_owner,
+            .group = request.inode_group,
+            .mode = request.inode_mode,
+            .bsdFlags = request.inode_bsd_flags,
+            .createTime = request.inode_create_time,
+            .modTime = request.inode_mod_time,
+            .changeTime = request.inode_change_time,
+            .accessTime = request.inode_access_time};
+}
+
+// The symlink mode an insert emits: the adopted mode when it names a symlink, else 0120755.
+constexpr uint16_t kApfsDefaultSymlinkMode = static_cast<uint16_t>(kApfsModeSymlink | 0755U);
+// The attribute a symlink's target rides in, and the longest target (PATH_MAX, NUL included).
+constexpr auto kApfsXattrNameSymlink = "com.apple.fs.symlink";
+constexpr qsizetype kApfsSymlinkTargetMaxBytes = 1024;
+
+// Refuse a directory-create whose adopted mode is not a directory, or whose attribute cannot be
+// embedded (a directory has no data-stream attribute path here).
+bool appendDirectoryCreateShapeBlockers(
+    const PartitionApfsImageRootDirectoryMutationRequest& request, QStringList* blockers) {
+    if (request.preserve_inode_metadata &&
+        (request.inode_mode & kApfsModeTypeMask) != kApfsModeDirectory) {
+        blockers->append(
+            QStringLiteral("APFS directory-create-commit: adopted mode %1 is not a directory")
+                .arg(request.inode_mode, 0, 8));
+        return false;
+    }
+    const auto unembeddable =
+        std::ranges::find_if(request.xattrs, [](const QPair<QByteArray, QByteArray>& xattr) {
+            return xattr.first.isEmpty() || xattr.second.size() > kApfsXattrMaxEmbeddedSize;
+        });
+    if (unembeddable != request.xattrs.end()) {
+        blockers->append(QStringLiteral("APFS directory-create-commit: attribute '%1' is "
+                                        "empty-named or too large to embed")
+                             .arg(QString::fromUtf8(unembeddable->first)));
+        return false;
+    }
+    return true;
+}
 }  // namespace
+
+static bool validateImageOnlyCommitSource(QLatin1StringView operation,
+                                          PartitionApfsImageCheckpointCommitResult* result);
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDirectoryCreate(
     const PartitionApfsImageRootDirectoryMutationRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QString cleanDirectoryName = request.directory_name.trimmed();
     if (!appendRootDirectoryNameBlockers(
-            cleanDirectoryName, QLatin1StringView("directory-create-commit"), &result.blockers)) {
+            cleanDirectoryName, QLatin1StringView("directory-create-commit"), &result.blockers) ||
+        !appendDirectoryCreateShapeBlockers(request, &result.blockers)) {
         return result;
     }
-    const auto source = validateImageOnlySource(result.source_image_path,
-                                                QLatin1StringView("directory-create-commit"),
-                                                &result.blockers,
-                                                kApfsInPlaceCommitMaxBytes);
-    if (!source.ok) {
-        return result;
-    }
-    if (!appendSeparateOutputBlockers(source.info,
-                                      result.written_image_path,
-                                      QLatin1StringView("directory-create-commit"),
-                                      &result.blockers)) {
-        return result;
-    }
-    if (!detectApfsImageSource(result.source_image_path,
-                               static_cast<uint64_t>(source.info.size()),
-                               QLatin1StringView("directory-create-commit"),
-                               &result.blockers)
-             .has_value()) {
+    if (!validateImageOnlyCommitSource(QLatin1StringView("directory-create-commit"), &result)) {
         return result;
     }
     QVector<ApfsRootFilePayload> existingFiles;
@@ -24264,22 +25432,30 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    if (commitInPlaceDirectoryCreate(
-            &image,
-            {existingFiles, directories, cleanDirectoryName, parentDirectoryId},
-            &commit,
-            &commitBlockers)) {
+    if (commitInPlaceDirectoryCreate(&image,
+                                     {
+                                         .existingFiles = existingFiles,
+                                         .existingDirectories = directories,
+                                         .directoryName = cleanDirectoryName,
+                                         .parentDirectoryId = parentDirectoryId,
+                                         .new_meta = requestedInodeMetadata(request),
+                                         .new_xattrs = embeddedRecoveredXattrs(request.xattrs),
+                                         .new_date_added = request.date_added,
+                                     },
+                                     &commit,
+                                     &commitBlockers)) {
         assignCheckpointResult(commit, &result);
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDirectoryDelete(
     const PartitionApfsImageRootDirectoryMutationRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QString cleanDirectoryName = request.directory_name.trimmed();
@@ -24330,13 +25506,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDirectoryChildWrite(
     const PartitionApfsImageRootDirectoryFileWriteRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QString cleanDirectoryName = request.directory_name.trimmed();
@@ -24364,11 +25541,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     if (!collectFullFsTree(result.source_image_path, &allFiles, &directories, &result.blockers)) {
         return result;
     }
-    const uint64_t parentId = resolveDirectoryId(directories, cleanDirectoryName);
-    if (parentId == 0) {
-        result.blockers.append(
-            QStringLiteral("APFS directory-child-write-commit: directory '%1' was not found")
-                .arg(cleanDirectoryName));
+    const QString not_found =
+        QStringLiteral("APFS directory-child-write-commit: directory '%1' was not found")
+            .arg(cleanDirectoryName);
+    uint64_t parent_id = 0;
+    if (!resolveChildWriteFolder(
+            nameTarget(allFiles, directories, cleanFileName, cleanDirectoryName, not_found),
+            &parent_id,
+            &result.blockers)) {
         return result;
     }
     if (!copyToScratchImage(
@@ -24383,7 +25563,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     QStringList commitBlockers;
     ApfsRootFileWriteRequest writeRequest =
         makeRootFileWriteRequest(allFiles, cleanFileName, request.file_data, directories);
-    writeRequest.parentDirectoryId = parentId;
+    writeRequest.parentDirectoryId = parent_id;
     if (commitInPlaceRootFileWrite(&image, writeRequest, &commit, &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
         result.new_xid = commit.new_xid;
@@ -24392,13 +25572,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDirectoryChildDelete(
     const PartitionApfsImageRootDirectoryFileDeleteRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QString cleanDirectoryName = request.directory_name.trimmed();
@@ -24447,13 +25628,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDirectoryChildRename(
     const PartitionApfsImageRootDirectoryFileRenameRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QString cleanDirectoryName = request.directory_name.trimmed();
@@ -24507,13 +25689,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileMove(
     const PartitionApfsImageFileMoveCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QString sourceDir = request.source_directory_name.trimmed();
@@ -24541,11 +25724,15 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     // Resolve source/dest parents by full path so an image-only move works at arbitrary depth
     // ("docs/sub" walks docs -> sub), matching the raw move path; a single root-level name or an
     // empty component (the container root) resolves identically to the prior by-name lookup.
-    const uint64_t sourceParent = resolveDirectoryIdByPath(directories, sourceDir);
-    const uint64_t destParent = resolveDirectoryIdByPath(directories, destDir);
-    if (sourceParent == 0 || destParent == 0) {
-        result.blockers.append(QStringLiteral(
-            "APFS file-move-commit: a source or destination directory was not found"));
+    const QString not_found =
+        QStringLiteral("APFS file-move-commit: a source or destination directory was not found");
+    uint64_t source_parent = 0;
+    uint64_t dest_parent = 0;
+    if (!resolveMoveFolders(nameTarget(allFiles, directories, newName, destDir, not_found),
+                            sourceDir,
+                            &source_parent,
+                            &dest_parent,
+                            &result.blockers)) {
         return result;
     }
     if (!copyToScratchImage(
@@ -24558,25 +25745,29 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    if (commitInPlaceRenameOrMove(
-            &image,
-            {allFiles, directories, oldName, newName, sourceParent, destParent},
-            &commit,
-            &commitBlockers)) {
-        result.previous_xid = commit.previous_xid;
-        result.new_xid = commit.new_xid;
-        result.checkpoint_map_block = commit.checkpoint_map_block;
-        result.superblock_block = commit.superblock_block;
+    if (commitInPlaceRenameOrMove(&image,
+                                  {
+                                      .allFiles = allFiles,
+                                      .directories = directories,
+                                      .oldName = oldName,
+                                      .newName = newName,
+                                      .sourceParentId = source_parent,
+                                      .destinationParentId = dest_parent,
+                                  },
+                                  &commit,
+                                  &commitBlockers)) {
+        assignCheckpointResult(commit, &result);
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFilePatch(
     const PartitionApfsImageFilePatchCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QString cleanDirectoryName = request.directory_name.trimmed();
@@ -24627,12 +25818,124 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
-static bool validateImageOnlyCommitSource(QLatin1StringView operation,
-                                          PartitionApfsImageCheckpointCommitResult* result);
+
+namespace {
+
+// Refuse an insert whose adopted identity contradicts what is written: a symlink target with
+// data, compression or a sparse size; an adopted mode of the wrong type (a regular file written
+// with S_IFLNK, or a symlink with S_IFREG); or UF_COMPRESSED on an uncompressed file, which
+// would make the kernel look for a decmpfs attribute that is not there.
+bool insertRequestCompresses(const PartitionApfsImageFileInsertCommitRequest& request) {
+    return request.compress_zlib || request.compress_lzfse || request.compress_lzvn ||
+           request.compress_lzbitmap;
+}
+
+bool appendSymlinkShapeBlockers(const PartitionApfsImageFileInsertCommitRequest& request,
+                                QStringList* blockers) {
+    if (request.symlink_target.isEmpty()) {
+        return true;
+    }
+    if (!request.file_data.isEmpty() || insertRequestCompresses(request) ||
+        request.sparse_logical_size != 0) {
+        blockers->append(QStringLiteral(
+            "APFS file-insert-commit: a symlink carries no data, compression or sparse size"));
+        return false;
+    }
+    if (request.symlink_target.toUtf8().size() >= kApfsSymlinkTargetMaxBytes) {
+        blockers->append(QStringLiteral("APFS file-insert-commit: the symlink target is too long"));
+        return false;
+    }
+    return true;
+}
+
+bool appendInsertShapeBlockers(const PartitionApfsImageFileInsertCommitRequest& request,
+                               QStringList* blockers) {
+    if (!appendSymlinkShapeBlockers(request, blockers) || !request.preserve_inode_metadata) {
+        return blockers->isEmpty();
+    }
+    const bool symlink = !request.symlink_target.isEmpty();
+    const bool compressed = insertRequestCompresses(request);
+    const uint16_t type = request.inode_mode & kApfsModeTypeMask;
+    if (type != (symlink ? kApfsModeSymlink : kApfsModeRegularFile)) {
+        blockers->append(
+            QStringLiteral("APFS file-insert-commit: adopted mode %1 does not match a %2")
+                .arg(request.inode_mode, 0, 8)
+                .arg(symlink ? QStringLiteral("symlink") : QStringLiteral("regular file")));
+        return false;
+    }
+    if ((request.inode_bsd_flags & kApfsInodeBsdCompressed) != 0 && !compressed) {
+        blockers->append(QStringLiteral(
+            "APFS file-insert-commit: adopted flags mark an uncompressed file compressed"));
+        return false;
+    }
+    return true;
+}
+
+// The create-or-replace write path carries data, compression and adopted identity only. It used
+// to ignore these request fields silently (writing at the root, without attributes).
+bool appendFileWriteUnsupportedBlockers(const PartitionApfsImageFileInsertCommitRequest& request,
+                                        QStringList* blockers) {
+    if (request.xattrs.isEmpty() && request.sparse_logical_size == 0 &&
+        request.parent_directory_path.trimmed().isEmpty() && request.symlink_target.isEmpty()) {
+        return true;
+    }
+    blockers->append(
+        QStringLiteral("APFS file-write-commit does not carry attributes, a sparse size, a parent "
+                       "directory or a symlink target; use file-insert-commit"));
+    return false;
+}
+
+// The insert build inputs' symlink part: mode and the com.apple.fs.symlink attribute (target
+// plus NUL, FILE_SYSTEM_OWNED as the kernel and apfsck require).
+void applySymlinkInsert(const PartitionApfsImageFileInsertCommitRequest& request,
+                        ApfsFileInsertBuildInputs* inputs) {
+    if (request.symlink_target.isEmpty()) {
+        return;
+    }
+    const bool adopted = request.preserve_inode_metadata &&
+                         (request.inode_mode & kApfsModeTypeMask) == kApfsModeSymlink;
+    inputs->special_mode = adopted ? request.inode_mode : kApfsDefaultSymlinkMode;
+    inputs->preserved_xattrs.append({
+        .name = QByteArray(kApfsXattrNameSymlink),
+        .flags = static_cast<uint16_t>(kApfsXattrDataEmbedded | kApfsXattrFileSystemOwned),
+        .xdata = request.symlink_target.toUtf8() + '\0',
+    });
+}
+
+// The live tree an insert re-emits around the new entry.
+struct ApfsInsertTree {
+    QVector<ApfsRootFilePayload> files;
+    QVector<ApfsRootDirectoryPayload> directories;
+};
+
+ApfsFileInsertBuildInputs fileInsertInputs(const PartitionApfsImageFileInsertCommitRequest& request,
+                                           const ApfsInsertTree& tree,
+                                           const QString& clean_file_name,
+                                           uint64_t parent_directory_id) {
+    ApfsFileInsertBuildInputs inputs{
+        .existingFiles = tree.files,
+        .fileName = clean_file_name,
+        .fileData = request.file_data,
+        .directories = tree.directories,
+        .compress = request.compress_zlib,
+        .xattrs = request.xattrs,
+        .sparseLogicalSize = request.sparse_logical_size,
+        .parentDirectoryId = parent_directory_id,
+        .compressLzfse = request.compress_lzfse,
+        .compressLzvn = request.compress_lzvn,
+        .compressLzbitmap = request.compress_lzbitmap,
+        .recovered_meta = requestedInodeMetadata(request),
+        .date_added = request.date_added,
+    };
+    applySymlinkInsert(request, &inputs);
+    return inputs;
+}
+
+}  // namespace
 
 static ApfsRootFileWriteRequest imageOnlyFileWriteRequest(
     const PartitionApfsImageFileInsertCommitRequest& request,
@@ -24647,31 +25950,25 @@ static ApfsRootFileWriteRequest imageOnlyFileWriteRequest(
     writeRequest.compressLzbitmap = request.compress_lzbitmap;
     // Import fidelity: carry an adopted file's real owner/group/mode/flags/timestamps into the
     // written inode instead of generated defaults. preserve_inode_metadata is false on every
-    // ordinary file-write, so recoveredMeta stays invalid and the generated inode is
+    // ordinary file-write, so recovered_meta stays invalid and the generated inode is
     // byte-identical.
-    if (request.preserve_inode_metadata) {
-        writeRequest.recoveredMeta = {.valid = true,
-                                      .owner = request.inode_owner,
-                                      .group = request.inode_group,
-                                      .mode = request.inode_mode,
-                                      .bsdFlags = request.inode_bsd_flags,
-                                      .createTime = request.inode_create_time,
-                                      .modTime = request.inode_mod_time,
-                                      .changeTime = request.inode_change_time,
-                                      .accessTime = request.inode_access_time};
-    }
+    writeRequest.recovered_meta = requestedInodeMetadata(request);
     return writeRequest;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileWrite(
     const PartitionApfsImageFileInsertCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
 
     const QString cleanFileName = request.file_name.trimmed();
     if (!appendRootFileNameBlockers(
             cleanFileName, QLatin1StringView("file-write-commit"), &result.blockers)) {
+        return result;
+    }
+    if (!appendFileWriteUnsupportedBlockers(request, &result.blockers)) {
         return result;
     }
     if (static_cast<uint64_t>(request.file_data.size()) > kApfsMaximumSeedFileBytes) {
@@ -24684,7 +25981,9 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     }
     QVector<ApfsRootFilePayload> allFiles;
     QVector<ApfsRootDirectoryPayload> directories;
-    if (!collectFullFsTree(result.source_image_path, &allFiles, &directories, &result.blockers)) {
+    if (!collectFullFsTree(result.source_image_path, &allFiles, &directories, &result.blockers) ||
+        !appendFolderWriteGainBlockers(
+            allFiles, directories, kApfsRootDirectoryId, cleanFileName, &result.blockers)) {
         return result;
     }
     if (!copyToScratchImage(result.source_image_path,
@@ -24712,7 +26011,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
@@ -24744,6 +26043,7 @@ bool validateImageOnlyCommitSource(QLatin1StringView operation,
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileInsert(
     const PartitionApfsImageFileInsertCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     result.warnings.append(QStringLiteral(
@@ -24753,7 +26053,8 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
 
     const QString cleanFileName = request.file_name.trimmed();
     if (!appendRootFileNameBlockers(
-            cleanFileName, QLatin1StringView("file-insert-commit"), &result.blockers)) {
+            cleanFileName, QLatin1StringView("file-insert-commit"), &result.blockers) ||
+        !appendInsertShapeBlockers(request, &result.blockers)) {
         return result;
     }
     if (static_cast<uint64_t>(request.file_data.size()) > kApfsMaximumSeedFileBytes) {
@@ -24764,13 +26065,8 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     if (!validateImageOnlyCommitSource(QLatin1StringView("file-insert-commit"), &result)) {
         return result;
     }
-    if (!copyToScratchImage(result.source_image_path,
-                            result.written_image_path,
-                            QLatin1StringView("file-insert-commit"),
-                            &result.blockers)) {
-        return result;
-    }
-
+    // The tree (and with it the folder-size preflight) is read from the source before the scratch
+    // copy is made, so a refused volume costs no copy.
     QVector<ApfsRootFilePayload> existingFiles;
     QVector<ApfsRootDirectoryPayload> directories;
     if (!collectFullFsTree(
@@ -24787,6 +26083,12 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
                                    &result.blockers)) {
         return result;
     }
+    if (!copyToScratchImage(result.source_image_path,
+                            result.written_image_path,
+                            QLatin1StringView("file-insert-commit"),
+                            &result.blockers)) {
+        return result;
+    }
     QFile image;
     if (!openScratchImage(result.written_image_path,
                           QLatin1StringView("file-insert-commit"),
@@ -24795,26 +26097,23 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
         return result;
     }
     runInPlaceFileInsertCommit(&image,
-                               {.existingFiles = existingFiles,
-                                .fileName = cleanFileName,
-                                .fileData = request.file_data,
-                                .directories = directories,
-                                .compress = request.compress_zlib,
-                                .xattrs = request.xattrs,
-                                .sparseLogicalSize = request.sparse_logical_size,
-                                .parentDirectoryId = parentDirectoryId,
-                                .compressLzfse = request.compress_lzfse,
-                                .compressLzvn = request.compress_lzvn,
-                                .compressLzbitmap = request.compress_lzbitmap},
+                               fileInsertInputs(request,
+                                                {
+                                                    .files = existingFiles,
+                                                    .directories = directories,
+                                                },
+                                                cleanFileName,
+                                                parentDirectoryId),
                                &result);
     flushImageOutputThenClose(&image, &result.blockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileClone(
     const PartitionApfsImageFileCloneCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     result.warnings.append(QStringLiteral(
@@ -24865,13 +26164,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
                                 .cloneLogicalSize = cloneSource.logicalSize},
                                &result);
     flushImageOutputThenClose(&image, &result.blockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileHardlink(
     const PartitionApfsImageFileHardlinkCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     result.warnings.append(QStringLiteral(
@@ -24916,19 +26216,23 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
         return result;
     }
     runInPlaceFileInsertCommit(&image,
-                               {.existingFiles = existingFiles,
-                                .fileName = linkName,
-                                .directories = directories,
-                                .hardlinkTargetId = targetId},
+                               {
+                                   .existingFiles = existingFiles,
+                                   .fileName = linkName,
+                                   .directories = directories,
+                                   .hardlinkTargetId = targetId,
+                                   .date_added = request.date_added,
+                               },
                                &result);
     flushImageOutputThenClose(&image, &result.blockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileDelete(
     const PartitionApfsImageFileDeleteCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     result.warnings.append(QStringLiteral(
@@ -24991,13 +26295,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileRename(
     const PartitionApfsImageFileRenameCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     result.warnings.append(QStringLiteral(
@@ -25049,7 +26354,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
@@ -25099,6 +26404,15 @@ void PartitionApfsWriter::setDurableFlushFailureForTesting(bool fail) {
     };
 }
 
+void PartitionApfsWriter::setDurableFlushHookForTesting(
+    std::function<bool(QIODevice*, QString*)> hook) {
+    durableFlushOverride() = std::move(hook);
+}
+
+void PartitionApfsWriter::setFolderItemLimitForTesting(std::optional<int> limit) {
+    folderItemLimitOverride() = limit;
+}
+
 #endif  // SAK_PARTITION_FS_TEST_HOOKS
 
 QString PartitionApfsWriter::sakFormatterName() {
@@ -25143,11 +26457,10 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileWrite
         return result;
     }
     uint64_t parentDirectoryId = kApfsRootDirectoryId;
-    if (!resolveParentPath(directories,
-                           request.parent_directory_path,
-                           QStringLiteral("raw file-write-commit"),
-                           &parentDirectoryId,
-                           &result.blockers)) {
+    const QString parent_path = request.parent_directory_path;
+    const auto into = nameTarget(
+        allFiles, directories, cleanFileName, parent_path, QStringLiteral("raw file-write-commit"));
+    if (!resolveWriteFolder(into, &parentDirectoryId, &result.blockers)) {
         return result;
     }
     auto target = openRawInPlaceCommitTarget({.targetPath = result.written_image_path,
@@ -25478,14 +26791,15 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawDirectory
     }
     QVector<ApfsRootFilePayload> allFiles;
     QVector<ApfsRootDirectoryPayload> directories;
-    if (!collectFullFsTree(result.written_image_path, &allFiles, &directories, &result.blockers)) {
-        return result;
-    }
-    const uint64_t parentId = resolveDirectoryId(directories, cleanDirectoryName);
-    if (parentId == 0) {
-        result.blockers.append(
-            QStringLiteral("APFS raw directory-child-write-commit: directory '%1' was not found")
-                .arg(cleanDirectoryName));
+    const QString not_found =
+        QStringLiteral("APFS raw directory-child-write-commit: directory '%1' was not found")
+            .arg(cleanDirectoryName);
+    uint64_t parent_id = 0;
+    if (!collectFullFsTree(result.written_image_path, &allFiles, &directories, &result.blockers) ||
+        !resolveChildWriteFolder(
+            nameTarget(allFiles, directories, cleanFileName, cleanDirectoryName, not_found),
+            &parent_id,
+            &result.blockers)) {
         return result;
     }
     auto target =
@@ -25501,7 +26815,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawDirectory
     }
     ApfsRootFileWriteRequest writeRequest =
         makeRootFileWriteRequest(allFiles, cleanFileName, request.file_data, directories);
-    writeRequest.parentDirectoryId = parentId;
+    writeRequest.parentDirectoryId = parent_id;
     writeRequest.streamPath = request.file_data_path.trimmed();
     writeRequest.streamSize = request.file_data_stream_size;
     writeRequest.compress = request.compress_zlib;
@@ -25655,11 +26969,15 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileMove(
     // Resolve source/dest parents by full path so a move works at arbitrary directory depth
     // ("docs/sub" walks docs -> sub); a single root-level name resolves identically to before,
     // and an empty component is the container root.
-    const uint64_t sourceParent = resolveDirectoryIdByPath(directories, sourceDir);
-    const uint64_t destParent = resolveDirectoryIdByPath(directories, destDir);
-    if (sourceParent == 0 || destParent == 0) {
-        result.blockers.append(QStringLiteral(
-            "APFS raw file-move-commit: a source or destination directory was not found"));
+    const QString not_found = QStringLiteral(
+        "APFS raw file-move-commit: a source or destination directory was not found");
+    uint64_t source_parent = 0;
+    uint64_t dest_parent = 0;
+    if (!resolveMoveFolders(nameTarget(allFiles, directories, newName, destDir, not_found),
+                            sourceDir,
+                            &source_parent,
+                            &dest_parent,
+                            &result.blockers)) {
         return result;
     }
     auto target = openRawInPlaceCommitTarget({.targetPath = result.written_image_path,
@@ -25674,11 +26992,17 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileMove(
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    if (commitInPlaceRenameOrMove(
-            target.get(),
-            {allFiles, directories, oldName, newName, sourceParent, destParent},
-            &commit,
-            &commitBlockers)) {
+    if (commitInPlaceRenameOrMove(target.get(),
+                                  {
+                                      .allFiles = allFiles,
+                                      .directories = directories,
+                                      .oldName = oldName,
+                                      .newName = newName,
+                                      .sourceParentId = source_parent,
+                                      .destinationParentId = dest_parent,
+                                  },
+                                  &commit,
+                                  &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
         result.new_xid = commit.new_xid;
         result.checkpoint_map_block = commit.checkpoint_map_block;
@@ -25883,6 +27207,7 @@ uint64_t resolveSnapshotCreateTimeNs(uint64_t requested) {
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlySnapshotCreate(
     const PartitionApfsImageSnapshotCreateCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QString cleanName = request.snapshot_name.trimmed();
@@ -25926,7 +27251,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlySna
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
@@ -25973,6 +27298,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawSnapshotC
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlySnapshotDelete(
     const PartitionApfsImageSnapshotDeleteCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QLatin1StringView purpose("snapshot-delete-commit");
@@ -26006,7 +27332,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlySna
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
@@ -26044,6 +27370,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawSnapshotD
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlySnapshotRevert(
     const PartitionApfsImageSnapshotRevertCommitRequest& request) {
     PartitionApfsImageCheckpointCommitResult result;
+    const ApfsScratchOutputScope output_scope;
     result.source_image_path = request.source_image_path.trimmed();
     result.written_image_path = request.written_image_path.trimmed();
     const QLatin1StringView purpose("snapshot-revert-commit");
@@ -26077,7 +27404,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlySna
     }
     flushImageOutputThenClose(&image, &result.blockers);
     result.blockers.append(commitBlockers);
-    result.ok = result.blockers.isEmpty();
+    result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
     return result;
 }
 
@@ -26468,6 +27795,10 @@ QVector<quint64> PartitionApfsWriter::readGeneratedIpFreeQueueGhosts(const QStri
         }
     }
     return ghosts;
+}
+
+void PartitionApfsWriter::setClockForTesting(std::optional<uint64_t> nanos) {
+    apfsWriterTestClock() = nanos;
 }
 
 QPair<quint64, quint64> PartitionApfsWriter::nextForeignIpRotationForTesting(

@@ -3,6 +3,7 @@
 
 #include "sak/ai/ai_mcp_http_client.h"
 
+#include "sak/hosted_job_thread.h"
 #include "sak/layout_constants.h"
 
 #include <QJsonDocument>
@@ -11,8 +12,6 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QSemaphore>
-#include <QThread>
 #include <QTimer>
 
 #include <atomic>
@@ -26,8 +25,8 @@ constexpr int kMaxResponseBytes = 1024 * 1024;
 // AI-controlled tool name + argument tree is serialized into one contiguous body; cap it so a
 // hostile/oversized argument object cannot drive an unbounded upload / memory blow-up.
 constexpr int kMaxRequestBytes = 1024 * 1024;
-// Grace added to the semaphore wait beyond the request timeout so a worker thread that failed to
-// START (finish() never runs) can never deadlock the caller on an unconditional acquire.
+// Grace added to the call's budget beyond the request timeout, so a worker thread that failed to
+// START (finish() never runs) holds the caller no longer than this past the timeout.
 constexpr int kSemaphoreWaitGraceMs = 30'000;
 constexpr qsizetype kSseDataPrefixLength = 5;
 // Every tool call this client issues uses this fixed JSON-RPC request id; a response is only ours
@@ -50,10 +49,11 @@ struct HttpCallState {
     bool m_too_large{false};
 };
 
+// Where the worker writes (state performHttpToolCall shares with the job) and how it says it is
+// done.
 struct HttpWorkerSinks {
     HttpCallState* m_state{nullptr};
-    QSemaphore* m_done{nullptr};
-    QThread* m_owner_thread{nullptr};
+    HostedJobDone m_done;
 };
 
 [[nodiscard]] QJsonObject toolCallPayload(const QString& tool_name, const QJsonObject& arguments) {
@@ -197,11 +197,11 @@ struct HttpWorkerSinks {
 
 class HttpToolCallWorker final : public QObject {
 public:
-    HttpToolCallWorker(QUrl endpoint, QByteArray body, int timeout_ms, const HttpWorkerSinks& sinks)
+    HttpToolCallWorker(QUrl endpoint, QByteArray body, int timeout_ms, HttpWorkerSinks sinks)
         : m_endpoint(std::move(endpoint))
         , m_body(std::move(body))
         , m_timeout_ms(timeout_ms)
-        , m_sinks(sinks) {}
+        , m_sinks(std::move(sinks)) {}
 
     void start() {
         auto* manager = new QNetworkAccessManager(this);
@@ -301,8 +301,7 @@ private:
         m_sinks.m_state->m_timed_out = timed_out;
         m_sinks.m_state->m_too_large = m_too_large.load();
         m_reply->deleteLater();
-        m_sinks.m_done->release();
-        m_sinks.m_owner_thread->quit();
+        m_sinks.m_done();
     }
 
     QUrl m_endpoint;
@@ -356,34 +355,32 @@ bool validateHttpToolCall(const QUrl& endpoint, const QString& tool_name, QStrin
 }
 
 HttpCallState performHttpToolCall(const QUrl& endpoint, const QByteArray& body, int timeout_ms) {
-    HttpCallState state;
-    QSemaphore done;
-    QThread network_thread;
-    auto* worker = new HttpToolCallWorker(
-        endpoint,
-        body,
-        timeout_ms,
-        {.m_state = &state, .m_done = &done, .m_owner_thread = &network_thread});
-    worker->moveToThread(&network_thread);
-    QObject::connect(&network_thread, &QThread::finished, worker, &QObject::deleteLater);
-    QObject::connect(&network_thread, &QThread::started, worker, [worker]() { worker->start(); });
-    network_thread.start();
-    // Timed acquire so a worker thread that failed to start cannot hang the caller forever; the
-    // worker releases within timeout_ms on every normal path, so a grace past it only fires on a
-    // genuine start failure.
-    const bool acquired = done.tryAcquire(1, timeout_ms + kSemaphoreWaitGraceMs);
-    network_thread.quit();
-    // SAK-ALLOW-BLOCKING: `network_thread` is a stack local destroyed on return, and
-    // ~QThread on a live thread aborts the process. quit() precedes it, and QThread::exit
-    // is remembered even if exec() has not started yet, so this cannot hang on a thread
-    // that raced past its own event loop.
-    network_thread.wait();
-    // Write state.timed_out ONLY after wait() has joined the worker, so it can never race the
-    // worker's own finish() write to the shared HttpCallState (that would be C++ data-race UB).
-    if (!acquired) {
-        state.m_timed_out = true;
+    // The worker reports within timeout_ms on every normal path (its own timer); the grace past
+    // it covers a thread that never started or a loop that never delivered the timer. A job past
+    // both is reported and contained, never joined without bound.
+    const auto state = std::make_shared<HttpCallState>();
+    const HostedJobEnd end = runHostedJob(
+        [state, endpoint, body, timeout_ms](QObject* context, const HostedJobDone& done) {
+            auto* worker = new HttpToolCallWorker(
+                endpoint, body, timeout_ms, {.m_state = state.get(), .m_done = done});
+            worker->setParent(context);
+            worker->start();
+        },
+        state,
+        {
+            .budget_ms = hostedJobBudget(timeout_ms, kSemaphoreWaitGraceMs),
+            .should_cancel = nullptr,
+            .request_stop = nullptr,
+            .stop_grace_ms = 0,
+            .what = QStringLiteral("MCP HTTP call to %1").arg(endpoint.host()),
+            .gate = nullptr,
+        });
+    if (end != HostedJobEnd::Finished) {
+        HttpCallState timed_out;
+        timed_out.m_timed_out = true;
+        return timed_out;
     }
-    return state;
+    return std::move(*state);
 }
 
 // Validates the status line of a completed reply that had no transport error. Returns an empty

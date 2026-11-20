@@ -1,0 +1,29 @@
+<!DOCTYPE RCC>
+<!-- The chat UI bundle (scripts/bundle_chat_ui.ps1), byte for byte under qrc:/web/chat/. Every file it
+     ships is listed; manifest.json pins each by SHA-256 (scripts/web_bundle_manifest.py). -->
+<RCC version="1.0">
+    <qresource prefix="/web/chat">
+        <file alias="index.html">web/chat/index.html</file>
+        <file alias="l10n/ui.cs.json">web/chat/l10n/ui.cs.json</file>
+        <file alias="l10n/ui.de.json">web/chat/l10n/ui.de.json</file>
+        <file alias="l10n/ui.es.json">web/chat/l10n/ui.es.json</file>
+        <file alias="l10n/ui.fr.json">web/chat/l10n/ui.fr.json</file>
+        <file alias="l10n/ui.hu.json">web/chat/l10n/ui.hu.json</file>
+        <file alias="l10n/ui.it.json">web/chat/l10n/ui.it.json</file>
+        <file alias="l10n/ui.ja.json">web/chat/l10n/ui.ja.json</file>
+        <file alias="l10n/ui.ko.json">web/chat/l10n/ui.ko.json</file>
+        <file alias="l10n/ui.pl.json">web/chat/l10n/ui.pl.json</file>
+        <file alias="l10n/ui.pt-br.json">web/chat/l10n/ui.pt-br.json</file>
+        <file alias="l10n/ui.ru.json">web/chat/l10n/ui.ru.json</file>
+        <file alias="l10n/ui.tr.json">web/chat/l10n/ui.tr.json</file>
+        <file alias="l10n/ui.zh-cn.json">web/chat/l10n/ui.zh-cn.json</file>
+        <file alias="l10n/ui.zh-tw.json">web/chat/l10n/ui.zh-tw.json</file>
+        <file alias="main.css">web/chat/main.css</file>
+        <file alias="main.js">web/chat/main.js</file>
+        <file alias="manifest.json">web/chat/manifest.json</file>
+        <file alias="schemas/agent-event.schema.json">web/chat/schemas/agent-event.schema.json</file>
+        <file alias="schemas/host-to-webview.schema.json">web/chat/schemas/host-to-webview.schema.json</file>
+        <file alias="schemas/item-snapshot.schema.json">web/chat/schemas/item-snapshot.schema.json</file>
+        <file alias="schemas/webview-to-host.schema.json">web/chat/schemas/webview-to-host.schema.json</file>
+    </qresource>
+</RCC>

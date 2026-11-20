@@ -90,19 +90,19 @@ void computePingStats(PingResult& result, const QVector<double>& rtts) {
         return;
     }
 
-    double sumSqDiff = 0.0;
+    double sum_sq_diff = 0.0;
     for (const double rtt : rtts) {
         const double diff = rtt - result.avgRtt;
-        sumSqDiff += diff * diff;
+        sum_sq_diff += diff * diff;
     }
-    result.jitter = std::sqrt(sumSqDiff / static_cast<double>(rtts.size() - 1));
+    result.jitter = std::sqrt(sum_sq_diff / static_cast<double>(rtts.size() - 1));
 }
 
 QString ipv4AddressToString(IPAddr address) {
-    IN_ADDR replyAddr;
-    replyAddr.S_un.S_addr = address;
+    IN_ADDR reply_addr;
+    reply_addr.S_un.S_addr = address;
     char ipBuf[INET_ADDRSTRLEN] = {};
-    inet_ntop(AF_INET, &replyAddr, ipBuf, sizeof(ipBuf));
+    inet_ntop(AF_INET, &reply_addr, ipBuf, sizeof(ipBuf));
     return QString::fromLatin1(ipBuf);
 }
 
@@ -110,17 +110,17 @@ bool isTtlExpiredStatus(ULONG status) {
     return status == IP_TTL_EXPIRED_TRANSIT || status == IP_TTL_EXPIRED_REASSEM;
 }
 
-void applySuccessfulEcho(PingReply& reply, const ICMP_ECHO_REPLY& echoReply) {
+void applySuccessfulEcho(PingReply& reply, const ICMP_ECHO_REPLY& echo_reply) {
     reply.success = true;
-    reply.rttMs = static_cast<double>(echoReply.RoundTripTime);
-    reply.ttl = static_cast<int>(echoReply.Options.Ttl);
-    reply.replyFrom = ipv4AddressToString(echoReply.Address);
+    reply.rttMs = static_cast<double>(echo_reply.RoundTripTime);
+    reply.ttl = static_cast<int>(echo_reply.Options.Ttl);
+    reply.replyFrom = ipv4AddressToString(echo_reply.Address);
 }
 
-void applyTtlExpiredEcho(PingReply& reply, const ICMP_ECHO_REPLY& echoReply) {
+void applyTtlExpiredEcho(PingReply& reply, const ICMP_ECHO_REPLY& echo_reply) {
     reply.success = false;
-    reply.rttMs = static_cast<double>(echoReply.RoundTripTime);
-    reply.replyFrom = ipv4AddressToString(echoReply.Address);
+    reply.rttMs = static_cast<double>(echo_reply.RoundTripTime);
+    reply.replyFrom = ipv4AddressToString(echo_reply.Address);
     reply.errorMessage = QStringLiteral("TTL expired");
 }
 
@@ -165,8 +165,8 @@ void settleEchoOutcome(
 [[nodiscard]] QVector<MtrHopStats> visibleHopStats(const QVector<MtrHopStats>& hopStats,
                                                    int maxDiscoveredHop) {
     QVector<MtrHopStats> visibleHops;
-    const int hopCount = static_cast<int>(hopStats.size());
-    const int limit = std::min(maxDiscoveredHop, hopCount);
+    const int hop_count = static_cast<int>(hopStats.size());
+    const int limit = std::min(maxDiscoveredHop, hop_count);
     for (int i = 0; i < limit; ++i) {
         visibleHops.append(hopStats[i]);
     }
@@ -187,16 +187,16 @@ void finalizeHopStats(QVector<MtrHopStats>& hopStats) {
 void populateMtrResult(MtrResult& result,
                        const QVector<MtrHopStats>& hopStats,
                        int maxDiscoveredHop,
-                       int completedCycles) {
+                       int completed_cycles) {
     result.hops.clear();
-    const int hopCount = static_cast<int>(hopStats.size());
-    const int limit = std::min(maxDiscoveredHop, hopCount);
+    const int hop_count = static_cast<int>(hopStats.size());
+    const int limit = std::min(maxDiscoveredHop, hop_count);
     for (int i = 0; i < limit; ++i) {
         result.hops.append(hopStats[i]);
     }
     // Report cycles that actually completed, independent of hop responsiveness: a run in which no
     // hop ever replies still executed its cycles, so an empty hop list must not zero the count.
-    result.totalCycles = completedCycles;
+    result.totalCycles = completed_cycles;
 }
 }  // namespace
 
@@ -204,10 +204,10 @@ ConnectivityTester::ConnectivityTester(QObject* parent) : QObject(parent) {
     WSADATA wsa_data{};
     // WSAStartup returns the error code directly (it does not set the last-error). Record a
     // failure so operations fail closed with the true cause and the destructor skips cleanup.
-    const int wsaStatus = WSAStartup(MAKEWORD(kWinsockMajorVersion, kWinsockMinorVersion),
-                                     &wsa_data);
-    if (wsaStatus != 0) {
-        setProperty(kWsaInitErrorProperty, wsaStatus);
+    const int wsa_status = WSAStartup(MAKEWORD(kWinsockMajorVersion, kWinsockMinorVersion),
+                                      &wsa_data);
+    if (wsa_status != 0) {
+        setProperty(kWsaInitErrorProperty, wsa_status);
     }
 }
 
@@ -224,11 +224,11 @@ void ConnectivityTester::cancel() {
 
 QString ConnectivityTester::resolveTargetIpOrEmitError(const QString& target,
                                                        const QString& operation) {
-    if (const int wsaError = property(kWsaInitErrorProperty).toInt(); wsaError != 0) {
+    if (const int wsa_error = property(kWsaInitErrorProperty).toInt(); wsa_error != 0) {
         Q_EMIT errorOccurred(
             QStringLiteral("%1 unavailable: Winsock initialization failed (error %2)")
                 .arg(operation)
-                .arg(wsaError));
+                .arg(wsa_error));
         return {};
     }
 
@@ -238,13 +238,13 @@ QString ConnectivityTester::resolveTargetIpOrEmitError(const QString& target,
         return {};
     }
 
-    QString targetIP = resolveHostname(trimmed);
-    if (!targetIP.isEmpty()) {
-        return targetIP;
+    QString target_ip = resolveHostname(trimmed);
+    if (!target_ip.isEmpty()) {
+        return target_ip;
     }
 
-    IN_ADDR testAddr{};
-    if (inet_pton(AF_INET, trimmed.toLatin1().constData(), &testAddr) == 1) {
+    IN_ADDR test_addr{};
+    if (inet_pton(AF_INET, trimmed.toLatin1().constData(), &test_addr) == 1) {
         return trimmed;
     }
 
@@ -273,19 +273,19 @@ QString ConnectivityTester::resolveHostname(const QString& hostname) {
     }
 
     // Strip path, query, and fragment (anything after the host)
-    const int slashPos = static_cast<int>(host.indexOf(QLatin1Char('/')));
-    if (slashPos > 0) {
-        host = host.left(slashPos);
+    const int slash_pos = static_cast<int>(host.indexOf(QLatin1Char('/')));
+    if (slash_pos > 0) {
+        host = host.left(slash_pos);
     }
 
     // Strip port suffix (e.g. "example.com:443")
-    const int colonPos = static_cast<int>(host.lastIndexOf(QLatin1Char(':')));
-    if (colonPos > 0) {
-        const auto maybPort = host.mid(colonPos + 1);
-        bool isPort = false;
-        maybPort.toUShort(&isPort);
-        if (isPort) {
-            host = host.left(colonPos);
+    const int colon_pos = static_cast<int>(host.lastIndexOf(QLatin1Char(':')));
+    if (colon_pos > 0) {
+        const auto mayb_port = host.mid(colon_pos + 1);
+        bool is_port = false;
+        mayb_port.toUShort(&is_port);
+        if (is_port) {
+            host = host.left(colon_pos);
         }
     }
 
@@ -300,8 +300,8 @@ QString ConnectivityTester::resolveHostname(const QString& hostname) {
     hints.ai_socktype = SOCK_STREAM;
 
     struct addrinfo* result = nullptr;
-    const auto hostUtf8 = host.toUtf8();
-    if (getaddrinfo(hostUtf8.constData(), nullptr, &hints, &result) != 0) {
+    const auto host_utf8 = host.toUtf8();
+    if (getaddrinfo(host_utf8.constData(), nullptr, &hints, &result) != 0) {
         return {};
     }
 
@@ -332,15 +332,15 @@ QString ConnectivityTester::reverseResolve(const QString& ip) {
     return {};
 }
 
-PingReply ConnectivityTester::sendIcmpEcho(const QString& targetIP,
+PingReply ConnectivityTester::sendIcmpEcho(const QString& target_ip,
                                            int timeoutMs,
                                            int packetSize,
                                            int ttl) {
     PingReply reply;
     reply.success = false;
 
-    HANDLE hIcmp = IcmpCreateFile();
-    if (hIcmp == INVALID_HANDLE_VALUE) {
+    HANDLE h_icmp = IcmpCreateFile();
+    if (h_icmp == INVALID_HANDLE_VALUE) {
         // Fail closed with the real cause: a discarded GetLastError would leave a local API
         // failure indistinguishable from a network timeout downstream.
         reply.errorMessage =
@@ -349,10 +349,10 @@ PingReply ConnectivityTester::sendIcmpEcho(const QString& targetIP,
     }
 
     // Resolve target IP
-    IN_ADDR destAddr{};
-    if (inet_pton(AF_INET, targetIP.toLatin1().constData(), &destAddr) != 1) {
-        IcmpCloseHandle(hIcmp);
-        reply.errorMessage = QStringLiteral("Invalid IP address: ") + targetIP;
+    IN_ADDR dest_addr{};
+    if (inet_pton(AF_INET, target_ip.toLatin1().constData(), &dest_addr) != 1) {
+        IcmpCloseHandle(h_icmp);
+        reply.errorMessage = QStringLiteral("Invalid IP address: ") + target_ip;
         return reply;
     }
 
@@ -372,26 +372,26 @@ PingReply ConnectivityTester::sendIcmpEcho(const QString& targetIP,
 
     const auto start = std::chrono::high_resolution_clock::now();
 
-    const DWORD numReplies = IcmpSendEcho(hIcmp,
-                                          destAddr.S_un.S_addr,
-                                          sendData.get(),
-                                          static_cast<WORD>(sendSize),
-                                          &options,
-                                          replyBuffer.get(),
-                                          replySize,
-                                          static_cast<DWORD>(timeoutMs));
+    const DWORD num_replies = IcmpSendEcho(h_icmp,
+                                           dest_addr.S_un.S_addr,
+                                           sendData.get(),
+                                           static_cast<WORD>(sendSize),
+                                           &options,
+                                           replyBuffer.get(),
+                                           replySize,
+                                           static_cast<DWORD>(timeoutMs));
 
     // Capture the extended error IMMEDIATELY: a zero return can mean IP_REQ_TIMED_OUT OR a
     // real failure (bad parameter, buffer too small, allocation failure). Reading it here,
     // before any other call can reset the thread's last-error, lets us tell them apart.
-    const DWORD sendError = (numReplies == 0) ? GetLastError() : 0;
+    const DWORD send_error = (num_replies == 0) ? GetLastError() : 0;
 
     const auto end = std::chrono::high_resolution_clock::now();
 
-    IcmpCloseHandle(hIcmp);
+    IcmpCloseHandle(h_icmp);
 
-    const double elapsedMs = std::chrono::duration<double, std::milli>(end - start).count();
-    settleEchoOutcome(reply, replyBuffer.get(), numReplies, sendError, elapsedMs);
+    const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
+    settleEchoOutcome(reply, replyBuffer.get(), num_replies, send_error, elapsed_ms);
 
     return reply;
 }
@@ -425,19 +425,19 @@ ConnectivityTester::MtrConfig ConnectivityTester::sanitizeConfig(MtrConfig confi
     return config;
 }
 
-void ConnectivityTester::ping(const PingConfig& rawConfig) {
+void ConnectivityTester::ping(const PingConfig& raw_config) {
     m_cancelled.store(false);
-    const PingConfig config = sanitizeConfig(rawConfig);
+    const PingConfig config = sanitizeConfig(raw_config);
 
-    const QString targetIP = resolveTargetIpOrEmitError(config.target, "Ping");
-    if (targetIP.isEmpty()) {
+    const QString target_ip = resolveTargetIpOrEmitError(config.target, "Ping");
+    if (target_ip.isEmpty()) {
         Q_EMIT pingComplete({});
         return;
     }
 
     PingResult result;
     result.target = config.target;
-    result.resolvedIP = targetIP;
+    result.resolvedIP = target_ip;
 
     QVector<double> rtts;
 
@@ -447,7 +447,7 @@ void ConnectivityTester::ping(const PingConfig& rawConfig) {
         }
 
         PingReply reply =
-            sendIcmpEcho(targetIP, config.timeoutMs, config.packetSizeBytes, config.ttl);
+            sendIcmpEcho(target_ip, config.timeoutMs, config.packetSizeBytes, config.ttl);
         reply.sequenceNumber = i + 1;
 
         if (reply.success) {
@@ -460,7 +460,7 @@ void ConnectivityTester::ping(const PingConfig& rawConfig) {
 
         // Wait between pings (but not after the last one)
         if (i < config.count - 1 && !m_cancelled.load()) {
-            QThread::msleep(static_cast<unsigned long>(config.intervalMs));
+            QThread::sleep(std::chrono::milliseconds(config.intervalMs));
         }
     }
 
@@ -475,18 +475,18 @@ void ConnectivityTester::ping(const PingConfig& rawConfig) {
 
 void ConnectivityTester::finalizeHop(TracerouteHop& hop,
                                      const QVector<double>& rtts,
-                                     const QString& hopIP,
+                                     const QString& hop_ip,
                                      bool resolveHostnames) {
     if (hop.timedOut) {
         return;
     }
-    hop.ipAddress = hopIP;
+    hop.ipAddress = hop_ip;
     hop.avgRttMs = rtts.isEmpty() ? 0.0
                                   : std::accumulate(rtts.begin(), rtts.end(), 0.0) /
                                         static_cast<double>(rtts.size());
 
-    if (resolveHostnames && !hopIP.isEmpty()) {
-        hop.hostname = reverseResolve(hopIP);
+    if (resolveHostnames && !hop_ip.isEmpty()) {
+        hop.hostname = reverseResolve(hop_ip);
     }
 }
 
@@ -497,7 +497,7 @@ TracerouteHop ConnectivityTester::probeHop(
     hop.timedOut = true;
 
     QVector<double> rtts;
-    QString hopIP;
+    QString hop_ip;
 
     double* rtt_slots[] = {&hop.rtt1Ms, &hop.rtt2Ms, &hop.rtt3Ms};
     constexpr int kMaxRttSlots = 3;
@@ -509,7 +509,7 @@ TracerouteHop ConnectivityTester::probeHop(
         const bool got_response = reply.success ||
                                   reply.errorMessage == QStringLiteral("TTL expired");
         if (got_response) {
-            hopIP = reply.replyFrom;
+            hop_ip = reply.replyFrom;
             hop.timedOut = false;
             rtts.append(reply.rttMs);
         }
@@ -520,23 +520,23 @@ TracerouteHop ConnectivityTester::probeHop(
         }
     }
 
-    finalizeHop(hop, rtts, hopIP, resolveHostnames);
+    finalizeHop(hop, rtts, hop_ip, resolveHostnames);
     return hop;
 }
 
-void ConnectivityTester::traceroute(const TracerouteConfig& rawConfig) {
+void ConnectivityTester::traceroute(const TracerouteConfig& raw_config) {
     m_cancelled.store(false);
-    const TracerouteConfig config = sanitizeConfig(rawConfig);
+    const TracerouteConfig config = sanitizeConfig(raw_config);
 
-    const QString targetIP = resolveTargetIpOrEmitError(config.target, "Traceroute");
-    if (targetIP.isEmpty()) {
+    const QString target_ip = resolveTargetIpOrEmitError(config.target, "Traceroute");
+    if (target_ip.isEmpty()) {
         Q_EMIT tracerouteComplete({});
         return;
     }
 
     TracerouteResult result;
     result.target = config.target;
-    result.resolvedIP = targetIP;
+    result.resolvedIP = target_ip;
     result.reachedTarget = false;
 
     for (int ttl = 1; ttl <= config.maxHops; ++ttl) {
@@ -544,12 +544,12 @@ void ConnectivityTester::traceroute(const TracerouteConfig& rawConfig) {
             break;
         }
 
-        const TracerouteHop hop =
-            probeHop(targetIP, ttl, config.timeoutMs, config.probesPerHop, config.resolveHostnames);
+        const TracerouteHop hop = probeHop(
+            target_ip, ttl, config.timeoutMs, config.probesPerHop, config.resolveHostnames);
         result.hops.append(hop);
         Q_EMIT tracerouteHop(hop);
 
-        if (!hop.timedOut && hop.ipAddress == targetIP) {
+        if (!hop.timedOut && hop.ipAddress == target_ip) {
             result.reachedTarget = true;
             break;
         }
@@ -559,7 +559,7 @@ void ConnectivityTester::traceroute(const TracerouteConfig& rawConfig) {
     Q_EMIT tracerouteComplete(result);
 }
 
-void ConnectivityTester::runMtrCycle(const QString& targetIP,
+void ConnectivityTester::runMtrCycle(const QString& target_ip,
                                      const MtrConfig& config,
                                      QVector<MtrHopStats>& hopStats,
                                      int& maxDiscoveredHop) {
@@ -569,22 +569,22 @@ void ConnectivityTester::runMtrCycle(const QString& targetIP,
         }
 
         const PingReply reply =
-            sendIcmpEcho(targetIP, config.timeoutMs, netdiag::kDefaultPingPacketSize, ttl);
+            sendIcmpEcho(target_ip, config.timeoutMs, netdiag::kDefaultPingPacketSize, ttl);
 
         updateHopStats(hopStats[ttl - 1], reply, ttl, maxDiscoveredHop);
 
-        if (reply.success && reply.replyFrom == targetIP) {
+        if (reply.success && reply.replyFrom == target_ip) {
             break;
         }
     }
 }
 
-void ConnectivityTester::mtr(const MtrConfig& rawConfig) {
+void ConnectivityTester::mtr(const MtrConfig& raw_config) {
     m_cancelled.store(false);
-    const MtrConfig config = sanitizeConfig(rawConfig);
+    const MtrConfig config = sanitizeConfig(raw_config);
 
-    const QString targetIP = resolveTargetIpOrEmitError(config.target, "MTR");
-    if (targetIP.isEmpty()) {
+    const QString target_ip = resolveTargetIpOrEmitError(config.target, "MTR");
+    if (target_ip.isEmpty()) {
         Q_EMIT mtrComplete({});
         return;
     }
@@ -596,30 +596,30 @@ void ConnectivityTester::mtr(const MtrConfig& rawConfig) {
     QVector<MtrHopStats> hopStats = initHopStats(config.maxHops);
 
     int maxDiscoveredHop = 0;
-    int completedCycles = 0;
+    int completed_cycles = 0;
 
     for (int cycle = 0; cycle < config.cycles; ++cycle) {
         if (m_cancelled.load()) {
             break;
         }
 
-        runMtrCycle(targetIP, config, hopStats, maxDiscoveredHop);
+        runMtrCycle(target_ip, config, hopStats, maxDiscoveredHop);
 
         // Do not count or publish a cycle that cancellation cut short mid-way: it would report a
         // completed cycle when its hop sweep was interrupted.
         if (!m_cancelled.load()) {
-            ++completedCycles;
-            Q_EMIT mtrUpdate(visibleHopStats(hopStats, maxDiscoveredHop), completedCycles);
+            ++completed_cycles;
+            Q_EMIT mtrUpdate(visibleHopStats(hopStats, maxDiscoveredHop), completed_cycles);
         }
 
         if (!m_cancelled.load() && cycle < config.cycles - 1) {
-            QThread::msleep(static_cast<unsigned long>(config.intervalMs));
+            QThread::sleep(std::chrono::milliseconds(config.intervalMs));
         }
     }
 
     finalizeHopStats(hopStats);
 
-    populateMtrResult(result, hopStats, maxDiscoveredHop, completedCycles);
+    populateMtrResult(result, hopStats, maxDiscoveredHop, completed_cycles);
 
     Q_EMIT mtrComplete(result);
 }

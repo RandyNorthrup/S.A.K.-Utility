@@ -258,15 +258,15 @@ FlashWorker::FlashWorker(std::unique_ptr<ImageSource> image_source,
                          const QString& target_device,
                          QObject* parent)
     : WorkerBase(parent)
-    , m_imageSource(std::move(image_source))
-    , m_targetDevice(target_device)
+    , m_image_source(std::move(image_source))
+    , m_target_device(target_device)
     , m_deviceHandle(INVALID_HANDLE_VALUE)
-    , m_bytesWritten(0)
+    , m_bytes_written(0)
     , m_totalBytes(0)
     , m_contentBytesWritten(0)
-    , m_speedMBps(0.0)
-    , m_bufferSize(kFlashBufferSize)
-    , m_sectorSize(kDeviceSectorSizeBytes)
+    , m_speed_m_bps(0.0)
+    , m_buffer_size(kFlashBufferSize)
+    , m_sector_size(kDeviceSectorSizeBytes)
     , m_verificationEnabled(true)
     , m_validationMode(sak::ValidationMode::Full)
     , m_lastProgressUpdate(0)
@@ -296,12 +296,12 @@ void FlashWorker::setBufferSize(qint64 size_bytes) {
         sak::logWarning("FlashWorker::setBufferSize: ignoring non-positive size {}", size_bytes);
         return;
     }
-    m_bufferSize = size_bytes;
+    m_buffer_size = size_bytes;
 }
 
 auto FlashWorker::execute() -> std::expected<void, sak::error_code> {
     // Fail closed: the caller-supplied source is dereferenced by every stage below.
-    if (!m_imageSource) {
+    if (!m_image_source) {
         sak::logError("Refusing to flash: no image source");
         Q_EMIT error("No image source to flash");
         return std::unexpected(sak::error_code::invalid_argument);
@@ -309,23 +309,23 @@ auto FlashWorker::execute() -> std::expected<void, sak::error_code> {
 
     const sak::KeepAwakeGuard keep_awake(sak::KeepAwake::PowerRequest::System,
                                          "Flashing disk image");
-    sak::logInfo(QString("Starting flash to %1").arg(m_targetDevice).toStdString());
+    sak::logInfo(QString("Starting flash to %1").arg(m_target_device).toStdString());
 
     QElapsedTimer timer;
     timer.start();
 
     // Open image source
-    if (!m_imageSource->open()) {
+    if (!m_image_source->open()) {
         sak::logError("Failed to open image source");
         Q_EMIT error("Failed to open image source");
         return std::unexpected(sak::error_code::file_not_found);
     }
 
-    m_totalBytes = m_imageSource->size();
+    m_totalBytes = m_image_source->size();
 
     // Open target device
     if (!openDevice()) {
-        sak::logError(QString("Failed to open device: %1").arg(m_targetDevice).toStdString());
+        sak::logError(QString("Failed to open device: %1").arg(m_target_device).toStdString());
         Q_EMIT error("Failed to open target device");
         cleanupFlashResources();
         return std::unexpected(sak::error_code::file_not_found);
@@ -356,7 +356,7 @@ auto FlashWorker::execute() -> std::expected<void, sak::error_code> {
         return std::unexpected(sak::error_code::write_error);
     }
 
-    Q_EMIT writeCompleted(m_bytesWritten.load(std::memory_order_relaxed));
+    Q_EMIT writeCompleted(m_bytes_written.load(std::memory_order_relaxed));
 
     if (auto verified = runVerificationStage(); !verified) {
         return verified;
@@ -373,7 +373,7 @@ auto FlashWorker::execute() -> std::expected<void, sak::error_code> {
 void FlashWorker::cleanupFlashResources() {
     unlockVolume();
     closeDevice();
-    m_imageSource->close();
+    m_image_source->close();
 }
 
 auto FlashWorker::runVerificationStage() -> std::expected<void, sak::error_code> {
@@ -397,7 +397,7 @@ auto FlashWorker::runVerificationStage() -> std::expected<void, sak::error_code>
 }
 
 bool FlashWorker::refuseIfTargetIsOsDisk() {
-    const int drive_number = parseTargetDriveNumber(m_targetDevice);
+    const int drive_number = parseTargetDriveNumber(m_target_device);
     // This worker raw-writes physical drives only ("\\.\PhysicalDriveN"). A target that is not a
     // parseable physical drive (e.g. a bare volume path like "\\.\C:") cannot be checked against
     // the OS disk, yet openDevice() may still have opened it -- so fail closed rather than proceed
@@ -405,7 +405,7 @@ bool FlashWorker::refuseIfTargetIsOsDisk() {
     // targets, so this refuses only a direct, coordinator-bypassing misuse.
     if (drive_number < 0) {
         sak::logError(QString("Refusing raw write to %1: target is not a physical-drive path")
-                          .arg(m_targetDevice)
+                          .arg(m_target_device)
                           .toStdString());
         Q_EMIT error("Refusing to write a non-physical-drive target");
         cleanupFlashResources();
@@ -413,7 +413,7 @@ bool FlashWorker::refuseIfTargetIsOsDisk() {
     }
     if (physicalDriveBacksWindows(drive_number)) {
         sak::logError(QString("Refusing raw write to %1: it backs the current OS disk")
-                          .arg(m_targetDevice)
+                          .arg(m_target_device)
                           .toStdString());
         Q_EMIT error("Refusing to write the current OS disk");
         cleanupFlashResources();
@@ -432,7 +432,7 @@ bool FlashWorker::refuseIfTargetIsOsDisk() {
     // Undetermined at validation, before any offlining).
     if (DriveScanner::physicalDriveBootProbe(drive_number) == sak::DiskProbe::Yes) {
         sak::logError(QString("Refusing raw write to %1: it now resolves to a Windows boot disk")
-                          .arg(m_targetDevice)
+                          .arg(m_target_device)
                           .toStdString());
         Q_EMIT error("Refusing to write a Windows boot/system disk");
         cleanupFlashResources();
@@ -488,7 +488,7 @@ void FlashWorker::lockAndDismountBestEffort() {
 }
 
 bool FlashWorker::openDevice() {
-    m_deviceHandle = CreateFileW(reinterpret_cast<LPCWSTR>(m_targetDevice.utf16()),
+    m_deviceHandle = CreateFileW(reinterpret_cast<LPCWSTR>(m_target_device.utf16()),
                                  GENERIC_READ | GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE,
                                  nullptr,
@@ -511,13 +511,13 @@ bool FlashWorker::openDevice() {
     // any mismatch or unreadable identity (verify, do not assume). A non-physical path
     // names no disk number to check; refuseIfTargetIsOsDisk() fails that closed just
     // after openDevice() returns, so its dedicated branch stays live.
-    const int parsed_number = parseTargetDriveNumber(m_targetDevice);
+    const int parsed_number = parseTargetDriveNumber(m_target_device);
     if (parsed_number >= 0) {
         const int actual_number = handleStorageDriveNumber(m_deviceHandle);
         if (actual_number != parsed_number) {
             sak::logError(QString("Refusing raw write to %1: the opened device is disk %2, not %3 "
                                   "(hot-plug or alias remap after validation)")
-                              .arg(m_targetDevice)
+                              .arg(m_target_device)
                               .arg(actual_number)
                               .arg(parsed_number)
                               .toStdString());
@@ -537,7 +537,7 @@ bool FlashWorker::queryDeviceSectorSize() {
     // Fail closed: the logical sector size MUST be known before any sector-padded
     // write. A fallback to an assumed 512 bytes would let 4K-aligned writes onto a
     // 4Kn device silently overwrite most of it before the padded tail is rejected.
-    m_sectorSize = 0;
+    m_sector_size = 0;
     if (m_deviceHandle == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -553,9 +553,9 @@ bool FlashWorker::queryDeviceSectorSize() {
                          &bytes_returned,
                          nullptr) != 0) &&
         geometry.BytesPerSector > 0) {
-        m_sectorSize = static_cast<qint64>(geometry.BytesPerSector);
+        m_sector_size = static_cast<qint64>(geometry.BytesPerSector);
         sak::logInfo(
-            QString("Target logical sector size: %1 bytes").arg(m_sectorSize).toStdString());
+            QString("Target logical sector size: %1 bytes").arg(m_sector_size).toStdString());
         return true;
     }
     sak::logError(QString("Could not query device sector size (error %1); refusing to flash")
@@ -666,22 +666,22 @@ bool FlashWorker::dismountVolume() {
 }
 
 bool FlashWorker::prepareSourceChecksum() {
-    Q_ASSERT(m_imageSource);  // execute() refuses a null source before writeImage() runs.
-    if (!m_verificationEnabled || !m_sourceChecksum.isEmpty()) {
+    Q_ASSERT(m_image_source);  // execute() refuses a null source before writeImage() runs.
+    if (!m_verificationEnabled || !m_source_checksum.isEmpty()) {
         return true;
     }
 
     sak::logInfo("Calculating source checksum");
-    m_sourceChecksum = m_imageSource->calculateChecksum();
-    if (m_sourceChecksum.isEmpty()) {
+    m_source_checksum = m_image_source->calculateChecksum();
+    if (m_source_checksum.isEmpty()) {
         sak::logError("Failed to calculate source checksum");
         return false;
     }
-    sak::logInfo(QString("Source checksum: %1").arg(m_sourceChecksum).toStdString());
+    sak::logInfo(QString("Source checksum: %1").arg(m_source_checksum).toStdString());
 
     // Reopen source after checksum calculation
-    m_imageSource->close();
-    if (!m_imageSource->open()) {
+    m_image_source->close();
+    if (!m_image_source->open()) {
         sak::logError("Failed to reopen image source");
         return false;
     }
@@ -692,7 +692,7 @@ bool FlashWorker::padAlignedBuffer(char* data, qint64& bytes_read, qint64 capaci
     // Sole caller writeImage() returns early when AlignedBuffer::allocate() fails, so data() is
     // never null here.
     Q_ASSERT(data != nullptr);
-    const qint64 padded = alignUpToSectorSize(bytes_read, m_sectorSize);
+    const qint64 padded = alignUpToSectorSize(bytes_read, m_sector_size);
     if (padded < 0 || padded > capacity) {
         sak::logError(QString("Invalid sector padding: %1 -> %2 (capacity %3)")
                           .arg(bytes_read)
@@ -761,10 +761,10 @@ bool FlashWorker::padToSectorSize(QByteArray& buffer, qint64& bytes_read, qint64
 
 #ifdef SAK_CORE_TEST_HOOKS
 bool FlashWorker::writeToFileForTesting(const QString& file_path) {
-    if (!m_imageSource || !m_imageSource->open()) {
+    if (!m_image_source || !m_image_source->open()) {
         return false;
     }
-    m_totalBytes = m_imageSource->size();
+    m_totalBytes = m_image_source->size();
     m_deviceHandle = CreateFileW(reinterpret_cast<LPCWSTR>(file_path.utf16()),
                                  GENERIC_READ | GENERIC_WRITE,
                                  0,
@@ -789,7 +789,7 @@ bool FlashWorker::readStaysWithinImage(qint64 written, qint64 incoming, qint64 t
 }
 
 bool FlashWorker::writeImage() {
-    Q_ASSERT(m_imageSource);  // execute() refuses a null source before reaching this stage.
+    Q_ASSERT(m_image_source);  // execute() refuses a null source before reaching this stage.
     sak::logInfo("Writing image");
 
     if (!prepareSourceChecksum()) {
@@ -798,11 +798,11 @@ bool FlashWorker::writeImage() {
 
     // Sector-aligned base address: FILE_FLAG_NO_BUFFERING WriteFile requires it.
     AlignedBuffer buffer;
-    if (!buffer.allocate(m_bufferSize, m_sectorSize)) {
+    if (!buffer.allocate(m_buffer_size, m_sector_size)) {
         sak::logError("Failed to allocate sector-aligned write buffer");
         return false;
     }
-    m_bytesWritten = 0;
+    m_bytes_written = 0;
     m_contentBytesWritten = 0;
 
     // Speed is measured from the start of this write. A baseline of 0 meant the first reading
@@ -812,11 +812,11 @@ bool FlashWorker::writeImage() {
     m_lastSpeedUpdate = QDateTime::currentMSecsSinceEpoch();
     m_lastSpeedBytes = 0;
 
-    while (!m_imageSource->atEnd() && !stopRequested()) {
+    while (!m_image_source->atEnd() && !stopRequested()) {
         // Bound the read by the ACTUAL allocation (buffer.size()), not m_bufferSize: the two are
         // equal here, but reading against the live member would write past the buffer if a setter
         // changed m_bufferSize after allocation. Reading into buffer.size() can never overflow it.
-        qint64 bytes_read = m_imageSource->read(buffer.data(), buffer.size());
+        qint64 bytes_read = m_image_source->read(buffer.data(), buffer.size());
         if (bytes_read < 0) {
             sak::logError("Failed to read from image source");
             return false;
@@ -848,7 +848,7 @@ bool FlashWorker::writeImage() {
         }
 
         // Update progress
-        const qint64 written_total = m_bytesWritten.load(std::memory_order_relaxed);
+        const qint64 written_total = m_bytes_written.load(std::memory_order_relaxed);
         updateProgress(written_total);
         updateSpeed(written_total);
     }
@@ -866,7 +866,7 @@ bool FlashWorker::finalizeWrite() {
         return false;
     }
 
-    const qint64 written = m_bytesWritten.load(std::memory_order_relaxed);
+    const qint64 written = m_bytes_written.load(std::memory_order_relaxed);
     sak::logInfo(QString("Wrote %1 bytes").arg(written).toStdString());
 
     // Fail closed on a truncated source. Compare the DECOMPRESSED CONTENT length
@@ -916,7 +916,7 @@ bool FlashWorker::writeChunk(const char* buffer, qint64 bytes_read) {
         return false;
     }
 
-    m_bytesWritten += bytes_written_this_time;
+    m_bytes_written += bytes_written_this_time;
     return true;
 }
 
@@ -927,7 +927,7 @@ sak::ValidationResult FlashWorker::verifyImage() {
     if (m_validationMode == sak::ValidationMode::Skip) {
         sak::logInfo("Verification skipped (skip mode)");
         result.passed = true;
-        result.sourceChecksum = m_sourceChecksum;
+        result.sourceChecksum = m_source_checksum;
         return result;
     }
 
@@ -944,7 +944,7 @@ sak::ValidationResult FlashWorker::verifyFull() {
     sak::logInfo("Starting full verification");
 
     sak::ValidationResult result;
-    result.sourceChecksum = m_sourceChecksum;
+    result.sourceChecksum = m_source_checksum;
 
     QElapsedTimer timer;
     timer.start();
@@ -985,11 +985,11 @@ sak::ValidationResult FlashWorker::verifyFull() {
 }
 
 sak::ValidationResult FlashWorker::verifySample() {
-    Q_ASSERT(m_imageSource);  // execute() refuses a null source before the verify stage runs.
+    Q_ASSERT(m_image_source);  // execute() refuses a null source before the verify stage runs.
     sak::logInfo("Starting sample verification");
 
     sak::ValidationResult result;
-    result.sourceChecksum = m_sourceChecksum;
+    result.sourceChecksum = m_source_checksum;
 
     // Sample size: 100MB or 10% of image, whichever is smaller
     const qint64 sample_size = qMin(kVerifySampleMax, m_totalBytes / kSampleSizeFractionDivisor);
@@ -1009,15 +1009,15 @@ sak::ValidationResult FlashWorker::verifySample() {
     QByteArray source_buffer(block_size, 0);
     // Device read-back buffer needs a sector-aligned base for NO_BUFFERING.
     AlignedBuffer target_buffer;
-    if (!target_buffer.allocate(block_size, m_sectorSize)) {
+    if (!target_buffer.allocate(block_size, m_sector_size)) {
         result.passed = false;
         result.errors.append("Failed to allocate sector-aligned verify buffer");
         return result;
     }
 
     // Reopen source for reading
-    m_imageSource->close();
-    if (!m_imageSource->open()) {
+    m_image_source->close();
+    if (!m_image_source->open()) {
         result.passed = false;
         result.errors.append("Failed to reopen image source for verification");
         return result;
@@ -1034,10 +1034,12 @@ sak::ValidationResult FlashWorker::verifySample() {
     }
 
     const int samples_verified = verifySampleBlocks(result,
-                                                    {.num_samples = num_samples,
-                                                     .block_size = block_size,
-                                                     .total_blocks = total_blocks,
-                                                     .sample_size = sample_size},
+                                                    {
+                                                        .num_samples = num_samples,
+                                                        .block_size = block_size,
+                                                        .total_blocks = total_blocks,
+                                                        .sample_size = sample_size,
+                                                    },
                                                     source_buffer.data(),
                                                     target_buffer.data());
 
@@ -1125,14 +1127,14 @@ int FlashWorker::verifySampleBlocks(sak::ValidationResult& result,
         }
         const qint64 offset_bytes = block_index * config.block_size;
 
-        if (!m_imageSource->seek(offset_bytes)) {
+        if (!m_image_source->seek(offset_bytes)) {
             result.errors.append(QString("Failed to seek source to offset %1").arg(offset_bytes));
             continue;
         }
 
         // Compare only the bytes actually read. A full-block sample offset always
         // returns block_size here, keeping the device read a whole sector multiple.
-        const qint64 compare_len = m_imageSource->read(source_data, config.block_size);
+        const qint64 compare_len = m_image_source->read(source_data, config.block_size);
         if (compare_len <= 0) {
             // Seek/read failure or premature EOF; leave unverified
             // (markIncompleteVerification fails closed if too few blocks read back).
@@ -1151,7 +1153,7 @@ int FlashWorker::verifySampleBlocks(sak::ValidationResult& result,
 }
 
 void FlashWorker::verifySmallImage(sak::ValidationResult& result) {
-    Q_ASSERT(m_imageSource);  // execute() refuses a null source before the verify stage runs.
+    Q_ASSERT(m_image_source);  // execute() refuses a null source before the verify stage runs.
     const qint64 len = m_totalBytes;
     if (len <= 0) {
         result.passed = false;
@@ -1162,7 +1164,7 @@ void FlashWorker::verifySmallImage(sak::ValidationResult& result) {
     // Device reads use FILE_FLAG_NO_BUFFERING: the read length must be a whole
     // multiple of the sector size. The written image was sector-padded, so read
     // back the aligned length and compare only the meaningful prefix.
-    const qint64 aligned_len = alignUpToSectorSize(len, m_sectorSize);
+    const qint64 aligned_len = alignUpToSectorSize(len, m_sector_size);
     if (aligned_len < 0) {
         result.passed = false;
         result.errors.append("Invalid sector geometry for small-image verification");
@@ -1170,7 +1172,7 @@ void FlashWorker::verifySmallImage(sak::ValidationResult& result) {
     }
 
     QByteArray source_buffer(len, 0);
-    if (m_imageSource->read(source_buffer.data(), len) != len) {
+    if (m_image_source->read(source_buffer.data(), len) != len) {
         result.passed = false;
         result.errors.append("Failed to read full source for small-image verification");
         return;
@@ -1186,7 +1188,7 @@ void FlashWorker::verifySmallImage(sak::ValidationResult& result) {
 
     // Sector-aligned base address for the NO_BUFFERING device read-back.
     AlignedBuffer target_buffer;
-    if (!target_buffer.allocate(aligned_len, m_sectorSize)) {
+    if (!target_buffer.allocate(aligned_len, m_sector_size)) {
         result.passed = false;
         result.errors.append("Failed to allocate sector-aligned verify buffer");
         return;
@@ -1224,14 +1226,14 @@ QString FlashWorker::calculateChecksum(HANDLE handle, qint64 size) {
     li.QuadPart = 0;
     if (SetFilePointerEx(handle, li, nullptr, FILE_BEGIN) == 0) {
         sak::logError("Failed to seek to beginning for checksum");
-        return QString();
+        return {};
     }
 
     // Sector-aligned base address for FILE_FLAG_NO_BUFFERING ReadFile.
     AlignedBuffer buffer;
-    if (!buffer.allocate(kFlashBufferSize, m_sectorSize)) {
+    if (!buffer.allocate(kFlashBufferSize, m_sector_size)) {
         sak::logError("Failed to allocate sector-aligned verify buffer");
-        return QString();
+        return {};
     }
 
     QCryptographicHash hash(QCryptographicHash::Sha512);
@@ -1244,10 +1246,10 @@ QString FlashWorker::calculateChecksum(HANDLE handle, qint64 size) {
         // NO_BUFFERING: the read LENGTH must also be a whole sector multiple. Read
         // the aligned length back (the tail sectors hold write-time padding) and
         // hash only the meaningful prefix so the digest matches the source.
-        const qint64 aligned_read = alignUpToSectorSize(to_read, m_sectorSize);
+        const qint64 aligned_read = alignUpToSectorSize(to_read, m_sector_size);
         if (aligned_read < 0 || aligned_read > buffer.size()) {
             sak::logError("Invalid sector-aligned verify read length");
-            return QString();
+            return {};
         }
 
         DWORD bytes_read = 0;
@@ -1256,7 +1258,7 @@ QString FlashWorker::calculateChecksum(HANDLE handle, qint64 size) {
             0) {
             sak::logError(
                 QString("ReadFile failed with error %1").arg(GetLastError()).toStdString());
-            return QString();
+            return {};
         }
 
         if (bytes_read == 0) {
@@ -1271,7 +1273,7 @@ QString FlashWorker::calculateChecksum(HANDLE handle, qint64 size) {
 
     if (stopRequested()) {
         sak::logWarning("Checksum calculation cancelled");
-        return QString();
+        return {};
     }
 
     QString result = QString(hash.result().toHex());
@@ -1329,10 +1331,10 @@ void FlashWorker::recordAverageSpeed(qint64 elapsed_ns) {
     // A write shorter than one speed interval never took a reading. The average over the whole
     // write is the honest one to leave on the page.
     constexpr double kNanosecondsPerSecond = 1'000'000'000.0;
-    const qint64 written = m_bytesWritten.load(std::memory_order_relaxed);
+    const qint64 written = m_bytes_written.load(std::memory_order_relaxed);
     if (elapsed_ns > 0 && written > 0) {
-        m_speedMBps = (static_cast<double>(written) / static_cast<double>(elapsed_ns)) *
-                      kNanosecondsPerSecond / sak::kBytesPerMBf;
+        m_speed_m_bps = (static_cast<double>(written) / static_cast<double>(elapsed_ns)) *
+                        kNanosecondsPerSecond / sak::kBytesPerMBf;
     }
 }
 
@@ -1352,9 +1354,9 @@ void FlashWorker::updateSpeed(qint64 bytes_written) {
     if (time_delta > 0) {
         const double bytes_per_ms = static_cast<double>(bytes_delta) /
                                     static_cast<double>(time_delta);
-        m_speedMBps = (bytes_per_ms * sak::kMillisecondsPerSecondF) / sak::kBytesPerMBf;
+        m_speed_m_bps = (bytes_per_ms * sak::kMillisecondsPerSecondF) / sak::kBytesPerMBf;
     }
 
     m_lastSpeedUpdate = now;
-    m_lastSpeedBytes = m_bytesWritten.load(std::memory_order_relaxed);
+    m_lastSpeedBytes = m_bytes_written.load(std::memory_order_relaxed);
 }

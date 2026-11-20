@@ -1,0 +1,35 @@
+{
+ "billed": false,
+ "capturedAt": "2026-11-19",
+ "provider": "openai",
+ "request": {
+  "body": {
+   "input": "Reply with OK.",
+   "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+   "max_output_tokens": 1024,
+   "model": "sak-live-no-such-model",
+   "stream": true
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Authorization": "<redacted>",
+   "Content-Type": "application/json"
+  },
+  "method": "POST",
+  "url": "https://api.openai.com/v1/responses"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "code": "model_not_found",
+    "message": "The model `sak-live-no-such-model` does not exist or you do not have access to it.",
+    "param": null,
+    "type": "invalid_request_error"
+   }
+  },
+  "status": 404
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-02-invalid-model",
+ "run": "20261119-154734"
+}

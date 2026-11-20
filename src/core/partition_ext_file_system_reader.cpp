@@ -209,8 +209,8 @@ uint32_t le32(const QByteArray& bytes, qsizetype offset) {
     return qFromLittleEndian<uint32_t>(bytes.constData() + offset);
 }
 
-uint64_t joinLowHigh32(uint32_t low, uint32_t high, bool useHigh) {
-    if (!useHigh) {
+uint64_t joinLowHigh32(uint32_t low, uint32_t high, bool use_high) {
+    if (!use_high) {
         return low;
     }
     return (static_cast<uint64_t>(high) << kBitsPerUint32) | low;
@@ -243,11 +243,11 @@ bool checkedAdd(uint64_t left, uint64_t right, uint64_t* output) {
 }
 
 QString extFamilyName(uint32_t compat, uint32_t incompat, uint32_t roCompat) {
-    const bool ext4Feature =
+    const bool ext4_feature =
         (incompat & (kExtIncompatExtents | kExtIncompat64Bit)) != 0 ||
         (roCompat & (kExtRoCompatHugeFile | kExtRoCompatGdtCsum | kExtRoCompatDirNlink |
                      kExtRoCompatExtraIsize | kExtRoCompatMetadataCsum)) != 0;
-    if (ext4Feature) {
+    if (ext4_feature) {
         return QStringLiteral("ext4");
     }
     if ((compat & kExtCompatHasJournal) != 0) {
@@ -324,12 +324,12 @@ public:
             return false;
         }
 
-        const auto superblockBytes = readAt(kExtSuperblockOffset, kExtSuperblockSize);
-        if (!superblockBytes.has_value()) {
+        const auto superblock_bytes = readAt(kExtSuperblockOffset, kExtSuperblockSize);
+        if (!superblock_bytes.has_value()) {
             m_blockers.append(QStringLiteral("Unable to read ext superblock"));
             return false;
         }
-        parseSuperblock(*superblockBytes);
+        parseSuperblock(*superblock_bytes);
         validateSuperblock();
         return m_blockers.isEmpty();
     }
@@ -353,8 +353,9 @@ public:
         // reported as a complete listing (the exporter's cap detector never fires on a listing
         // that already fits, so the drop was silent).
         const int requested = std::max(1, maxEntries);
-        const int scanCap = requested < std::numeric_limits<int>::max() ? requested + 1 : requested;
-        auto records = readDirectoryRecords(*inode, scanCap);
+        const int scan_cap = requested < std::numeric_limits<int>::max() ? requested + 1
+                                                                         : requested;
+        auto records = readDirectoryRecords(*inode, scan_cap);
         if (!records.has_value()) {
             result.blockers = m_blockers;
             return result;
@@ -424,14 +425,14 @@ private:
     }
 
     void parseSuperblock(const QByteArray& bytes) {
-        const uint32_t logBlockSize = le32(bytes, kExtLogBlockSizeOffset);
+        const uint32_t log_block_size = le32(bytes, kExtLogBlockSizeOffset);
         m_superblock.compat = le32(bytes, kExtFeatureCompatOffset);
         m_superblock.incompat = le32(bytes, kExtFeatureIncompatOffset);
         m_superblock.ro_compat = le32(bytes, kExtFeatureRoCompatOffset);
         m_superblock.file_system =
             extFamilyName(m_superblock.compat, m_superblock.incompat, m_superblock.ro_compat);
         m_superblock.block_size =
-            logBlockSize <= kMaxExtLogBlockSizeShift ? kMinimumBlockSize << logBlockSize : 0;
+            log_block_size <= kMaxExtLogBlockSizeShift ? kMinimumBlockSize << log_block_size : 0;
         // Do NOT coerce a zero/undersized on-disk value to a default: that would mask a
         // malformed superblock and let the reader compute inode/group offsets from an invented
         // geometry. Store the raw value and let the geometry blockers below fail closed.
@@ -506,12 +507,12 @@ private:
         // on every larger block size, because there the superblock shares block 0. Any other
         // value shifts every group descriptor and inode table this reader computes. Confirmed
         // against mke2fs 1.47.4 output for ext2/ext3/ext4 at 1K, 2K and 4K blocks.
-        const uint32_t expectedFirstDataBlock = m_superblock.block_size == kMinimumBlockSize ? 1
-                                                                                             : 0;
-        if (m_superblock.first_data_block != expectedFirstDataBlock) {
+        const uint32_t expected_first_data_block = m_superblock.block_size == kMinimumBlockSize ? 1
+                                                                                                : 0;
+        if (m_superblock.first_data_block != expected_first_data_block) {
             m_blockers.append(QStringLiteral("Ext first data block is %1, expected %2")
                                   .arg(m_superblock.first_data_block)
-                                  .arg(expectedFirstDataBlock));
+                                  .arg(expected_first_data_block));
         }
     }
 
@@ -581,21 +582,21 @@ private:
         return window.mid(static_cast<qsizetype>(prefix), length);
     }
 
-    [[nodiscard]] std::optional<QByteArray> readBlock(uint64_t blockNumber) {
+    [[nodiscard]] std::optional<QByteArray> readBlock(uint64_t block_number) {
         // Bound against the volume's declared size, not just against arithmetic overflow. The
         // ext4 EXTENT path already does this; the legacy direct/indirect map did not, so a
         // crafted inode could name a block past the end of the filesystem. readAt would still
         // service it whenever the DEVICE is larger than the volume -- which is the normal case
         // for a whole-disk image -- and the adjacent partition's bytes would be returned as this
         // file's content. blocks_count is guaranteed non-zero by the geometry blockers.
-        if (blockNumber >= m_superblock.blocks_count) {
+        if (block_number >= m_superblock.blocks_count) {
             m_blockers.append(QStringLiteral("Ext block %1 is past the declared volume size (%2)")
-                                  .arg(blockNumber)
+                                  .arg(block_number)
                                   .arg(m_superblock.blocks_count));
             return std::nullopt;
         }
         uint64_t offset = 0;
-        if (!checkedMul(blockNumber, m_superblock.block_size, &offset)) {
+        if (!checkedMul(block_number, m_superblock.block_size, &offset)) {
             m_blockers.append(QStringLiteral("Ext block offset overflow"));
             return std::nullopt;
         }
@@ -619,47 +620,48 @@ private:
 
         const uint32_t group = (inodeNumber - 1) / m_superblock.inodes_per_group;
         const uint32_t index = (inodeNumber - 1) % m_superblock.inodes_per_group;
-        uint64_t descOffset = 0;
-        if (!groupDescriptorOffset(group, &descOffset)) {
+        uint64_t desc_offset = 0;
+        if (!groupDescriptorOffset(group, &desc_offset)) {
             return std::nullopt;
         }
-        const auto descriptor = readAt(descOffset,
+        const auto descriptor = readAt(desc_offset,
                                        static_cast<qsizetype>(m_superblock.group_desc_size));
         if (!descriptor.has_value()) {
             m_blockers.append(QStringLiteral("Unable to read ext group descriptor"));
             return std::nullopt;
         }
 
-        const uint64_t inodeTableBlock =
+        const uint64_t inode_table_block =
             joinLowHigh32(le32(*descriptor, kExtGroupDescInodeTableLoOffset),
                           le32(*descriptor, kExtGroupDescInodeTableHiOffset),
                           (m_superblock.incompat & kExtIncompat64Bit) != 0);
-        uint64_t inodeTableOffset = 0;
-        uint64_t inodeOffset = 0;
-        if (!checkedMul(inodeTableBlock, m_superblock.block_size, &inodeTableOffset) ||
-            !checkedAdd(inodeTableOffset,
+        uint64_t inode_table_offset = 0;
+        uint64_t inode_offset = 0;
+        if (!checkedMul(inode_table_block, m_superblock.block_size, &inode_table_offset) ||
+            !checkedAdd(inode_table_offset,
                         static_cast<uint64_t>(index) * m_superblock.inode_size,
-                        &inodeOffset)) {
+                        &inode_offset)) {
             m_blockers.append(QStringLiteral("Ext inode offset overflow"));
             return std::nullopt;
         }
 
-        const auto inodeBytes = readAt(inodeOffset,
-                                       static_cast<qsizetype>(m_superblock.inode_size));
-        if (!inodeBytes.has_value()) {
+        const auto inode_bytes = readAt(inode_offset,
+                                        static_cast<qsizetype>(m_superblock.inode_size));
+        if (!inode_bytes.has_value()) {
             m_blockers.append(QStringLiteral("Unable to read ext inode"));
             return std::nullopt;
         }
-        return parseInode(inodeNumber, *inodeBytes);
+        return parseInode(inodeNumber, *inode_bytes);
     }
 
     [[nodiscard]] bool groupDescriptorOffset(uint32_t group, uint64_t* output) const {
-        const uint64_t descriptorTableBlock = m_superblock.block_size == kMinimumBlockSize ? 2 : 1;
-        uint64_t tableOffset = 0;
-        uint64_t groupOffset = 0;
-        if (!checkedMul(descriptorTableBlock, m_superblock.block_size, &tableOffset) ||
-            !checkedMul(group, m_superblock.group_desc_size, &groupOffset) ||
-            !checkedAdd(tableOffset, groupOffset, output)) {
+        const uint64_t descriptor_table_block = m_superblock.block_size == kMinimumBlockSize ? 2
+                                                                                             : 1;
+        uint64_t table_offset = 0;
+        uint64_t group_offset = 0;
+        if (!checkedMul(descriptor_table_block, m_superblock.block_size, &table_offset) ||
+            !checkedMul(group, m_superblock.group_desc_size, &group_offset) ||
+            !checkedAdd(table_offset, group_offset, output)) {
             return false;
         }
         return true;
@@ -732,9 +734,9 @@ private:
         }
 
         QVector<DirectoryRecord> records;
-        for (qsizetype blockOffset = 0; blockOffset < bytes->size();
-             blockOffset += m_superblock.block_size) {
-            parseDirectoryBlock(*bytes, blockOffset, maxEntries, &records);
+        for (qsizetype block_offset = 0; block_offset < bytes->size();
+             block_offset += m_superblock.block_size) {
+            parseDirectoryBlock(*bytes, block_offset, maxEntries, &records);
             if (records.size() >= maxEntries || !m_blockers.isEmpty()) {
                 break;
             }
@@ -744,30 +746,30 @@ private:
     }
 
     void parseDirectoryBlock(const QByteArray& bytes,
-                             qsizetype blockOffset,
+                             qsizetype block_offset,
                              int maxEntries,
                              QVector<DirectoryRecord>* records) {
-        const qsizetype blockEnd = std::min<qsizetype>(blockOffset + m_superblock.block_size,
-                                                       bytes.size());
-        qsizetype offset = blockOffset;
-        while (offset + kDirEntryHeaderBytes <= blockEnd && records->size() < maxEntries) {
-            const uint16_t recLen = le16(bytes, offset + 4);
+        const qsizetype block_end = std::min<qsizetype>(block_offset + m_superblock.block_size,
+                                                        bytes.size());
+        qsizetype offset = block_offset;
+        while (offset + kDirEntryHeaderBytes <= block_end && records->size() < maxEntries) {
+            const uint16_t rec_len = le16(bytes, offset + 4);
             const auto nameLen = static_cast<unsigned char>(bytes.at(offset + 6));
-            if (!directoryRecordIsValid(offset, blockEnd, recLen, nameLen)) {
+            if (!directoryRecordIsValid(offset, block_end, rec_len, nameLen)) {
                 m_blockers.append(QStringLiteral("Invalid ext directory record"));
                 return;
             }
             appendDirectoryRecord(bytes, offset, nameLen, records);
-            offset += recLen;
+            offset += rec_len;
         }
     }
 
     [[nodiscard]] static bool directoryRecordIsValid(qsizetype offset,
-                                                     qsizetype blockEnd,
-                                                     uint16_t recLen,
+                                                     qsizetype block_end,
+                                                     uint16_t rec_len,
                                                      unsigned char nameLen) {
-        return recLen >= kDirEntryHeaderBytes && offset + recLen <= blockEnd &&
-               nameLen <= recLen - kDirEntryHeaderBytes;
+        return rec_len >= kDirEntryHeaderBytes && offset + rec_len <= block_end &&
+               nameLen <= rec_len - kDirEntryHeaderBytes;
     }
 
     static void appendDirectoryRecord(const QByteArray& bytes,
@@ -790,18 +792,20 @@ private:
     [[nodiscard]] PartitionExtFileEntry entryFor(const DirectoryRecord& record,
                                                  const ExtInode& inode,
                                                  const QString& parentPath) {
-        const bool isDirectory = record.file_type == kDirEntryTypeDirectory || inode.directory();
-        const bool isRegular = record.file_type == kDirEntryTypeRegular || inode.regularFile();
-        const bool isSymlink = record.file_type == kDirEntryTypeSymlink || inode.symlink();
-        PartitionExtFileEntry entry{.path = makeEntryPath(parentPath, record.name),
-                                    .name = record.name,
-                                    .type = typeNameFromMode(inode.mode),
-                                    .inode = inode.inode_number,
-                                    .size_bytes = inode.size_bytes,
-                                    .directory = isDirectory,
-                                    .regular_file = isRegular,
-                                    .symlink = isSymlink};
-        if (isSymlink) {
+        const bool is_directory = record.file_type == kDirEntryTypeDirectory || inode.directory();
+        const bool is_regular = record.file_type == kDirEntryTypeRegular || inode.regularFile();
+        const bool is_symlink = record.file_type == kDirEntryTypeSymlink || inode.symlink();
+        PartitionExtFileEntry entry{
+            .path = makeEntryPath(parentPath, record.name),
+            .name = record.name,
+            .type = typeNameFromMode(inode.mode),
+            .inode = inode.inode_number,
+            .size_bytes = inode.size_bytes,
+            .directory = is_directory,
+            .regular_file = is_regular,
+            .symlink = is_symlink,
+        };
+        if (is_symlink) {
             entry.symlink_target = readSymlinkTarget(inode).value_or(QString());
         }
         return entry;
@@ -858,11 +862,11 @@ private:
         }
 
         for (uint64_t logical = 0; logical < blockCount; ++logical) {
-            const auto blockBytes = readLogicalDataBlock(inode, extents, logical);
-            if (!blockBytes.has_value()) {
+            const auto block_bytes = readLogicalDataBlock(inode, extents, logical);
+            if (!block_bytes.has_value()) {
                 return std::nullopt;
             }
-            appendInodeDataBlock(&output, *blockBytes, inode.size_bytes);
+            appendInodeDataBlock(&output, *block_bytes, inode.size_bytes);
         }
         return output;
     }
@@ -898,10 +902,10 @@ private:
     }
 
     void appendInodeDataBlock(QByteArray* output,
-                              const QByteArray& blockBytes,
+                              const QByteArray& block_bytes,
                               uint64_t fileSize) const {
         const uint64_t remaining = fileSize - output->size();
-        output->append(blockBytes.left(
+        output->append(block_bytes.left(
             static_cast<qsizetype>(std::min<uint64_t>(remaining, m_superblock.block_size))));
     }
 
@@ -911,38 +915,38 @@ private:
             return le32(inode.blocks, static_cast<qsizetype>(logical) * kUint32Size);
         }
 
-        const uint64_t pointersPerBlock = m_superblock.block_size / kUint32Size;
-        if (logical < kExtDirectBlockCount + pointersPerBlock) {
+        const uint64_t pointers_per_block = m_superblock.block_size / kUint32Size;
+        if (logical < kExtDirectBlockCount + pointers_per_block) {
             return indirectPointer(le32(inode.blocks, kExtSingleIndirectIndex * kUint32Size),
                                    logical - kExtDirectBlockCount);
         }
 
-        const uint64_t doubleBase = kExtDirectBlockCount + pointersPerBlock;
-        const uint64_t doubleSpan = pointersPerBlock * pointersPerBlock;
-        if (logical < doubleBase + doubleSpan) {
-            const uint64_t relative = logical - doubleBase;
+        const uint64_t double_base = kExtDirectBlockCount + pointers_per_block;
+        const uint64_t double_span = pointers_per_block * pointers_per_block;
+        if (logical < double_base + double_span) {
+            const uint64_t relative = logical - double_base;
             const auto first =
                 indirectPointer(le32(inode.blocks, kExtDoubleIndirectIndex * kUint32Size),
-                                relative / pointersPerBlock);
+                                relative / pointers_per_block);
             if (!first.has_value()) {
                 return std::nullopt;
             }
-            return indirectPointer(*first, relative % pointersPerBlock);
+            return indirectPointer(*first, relative % pointers_per_block);
         }
 
         m_blockers.append(QStringLiteral("Triple-indirect ext files are not supported yet"));
         return std::nullopt;
     }
 
-    [[nodiscard]] std::optional<uint64_t> indirectPointer(uint64_t blockNumber, uint64_t index) {
-        if (blockNumber == 0) {
+    [[nodiscard]] std::optional<uint64_t> indirectPointer(uint64_t block_number, uint64_t index) {
+        if (block_number == 0) {
             return kZeroPhysicalBlock;
         }
         if (index >= static_cast<uint64_t>(m_superblock.block_size / kUint32Size)) {
             m_blockers.append(QStringLiteral("Ext indirect block index is out of range"));
             return std::nullopt;
         }
-        const auto bytes = readBlock(blockNumber);
+        const auto bytes = readBlock(block_number);
         if (!bytes.has_value()) {
             m_blockers.append(QStringLiteral("Unable to read ext indirect block"));
             return std::nullopt;
@@ -952,7 +956,7 @@ private:
 
     [[nodiscard]] std::optional<QVector<ExtentRecord>> collectExtents(const ExtInode& inode) {
         QVector<ExtentRecord> extents;
-        m_extentNodeBudget = kExtentTreeNodeBudget;  // per-inode: reset before each mapping
+        m_extent_node_budget = kExtentTreeNodeBudget;  // per-inode: reset before each mapping
         if (!collectExtentsFromNode(inode.blocks, 0, kExtentRootDepth, &extents)) {
             return std::nullopt;
         }
@@ -969,9 +973,9 @@ private:
     // where the value is authoritative and used to validate children). Rejecting a mismatch
     // catches a forged index that points a "leaf" at deeper structure or vice versa.
     [[nodiscard]] bool validateExtentNode(const QByteArray& node,
-                                          int recursionDepth,
-                                          int expectedDepth) {
-        if (recursionDepth > kExtentTreeMaxDepth || !hasBytes(node, 0, kExtentHeaderBytes) ||
+                                          int recursion_depth,
+                                          int expected_depth) {
+        if (recursion_depth > kExtentTreeMaxDepth || !hasBytes(node, 0, kExtentHeaderBytes) ||
             le16(node, 0) != kExtExtentMagic) {
             m_blockers.append(QStringLiteral("Invalid ext extent tree"));
             return false;
@@ -979,7 +983,7 @@ private:
         const uint16_t entries = le16(node, kExtentHeaderEntriesOffset);
         const uint16_t maxEntries = le16(node, kExtentHeaderMaxOffset);
         const uint16_t depth = le16(node, kExtentHeaderDepthOffset);
-        if (expectedDepth != kExtentRootDepth && depth != static_cast<uint16_t>(expectedDepth)) {
+        if (expected_depth != kExtentRootDepth && depth != static_cast<uint16_t>(expected_depth)) {
             m_blockers.append(QStringLiteral("Ext extent tree depth is inconsistent"));
             return false;
         }
@@ -992,18 +996,18 @@ private:
     }
 
     bool collectExtentsFromNode(const QByteArray& node,
-                                int recursionDepth,
-                                int expectedDepth,
+                                int recursion_depth,
+                                int expected_depth,
                                 QVector<ExtentRecord>* extents) {
         // Global node-visit budget: a diamond tree (many index entries pointing at the same child
         // block) revisits the same blocks exponentially, which the per-path depth/entry caps do not
         // catch. Bounding the total node count fails closed before the ExtentRecord vector can grow
         // without bound.
-        if (--m_extentNodeBudget < 0) {
+        if (--m_extent_node_budget < 0) {
             m_blockers.append(QStringLiteral("Ext extent tree exceeds the node-visit budget"));
             return false;
         }
-        if (!validateExtentNode(node, recursionDepth, expectedDepth)) {
+        if (!validateExtentNode(node, recursion_depth, expected_depth)) {
             return false;
         }
         const uint16_t entries = le16(node, kExtentHeaderEntriesOffset);
@@ -1016,7 +1020,7 @@ private:
                 }
                 continue;
             }
-            if (!collectExtentsFromIndex(node, offset, recursionDepth, depth, extents)) {
+            if (!collectExtentsFromIndex(node, offset, recursion_depth, depth, extents)) {
                 return false;
             }
         }
@@ -1026,14 +1030,14 @@ private:
     bool appendLeafExtent(const QByteArray& node,
                           qsizetype offset,
                           QVector<ExtentRecord>* extents) {
-        const uint16_t rawLength = le16(node, offset + kExtentLengthOffset);
+        const uint16_t raw_length = le16(node, offset + kExtentLengthOffset);
         // Only ee_len STRICTLY greater than 32768 is uninitialized. ee_len == 32768
         // is a fully-written 32768-block run; the old `& ~0x8000` decoded it as
         // length 0 + uninitialized, so 128 MiB read back as zeros (data loss).
-        const bool uninitialized = rawLength > kExtentMaxInitializedLength;
-        const uint32_t length = uninitialized
-                                    ? static_cast<uint32_t>(rawLength - kExtentMaxInitializedLength)
-                                    : rawLength;
+        const bool uninitialized = raw_length > kExtentMaxInitializedLength;
+        const uint32_t length =
+            uninitialized ? static_cast<uint32_t>(raw_length - kExtentMaxInitializedLength)
+                          : raw_length;
         const uint64_t physical = joinLowHigh32(le32(node, offset + kExtentPhysicalLowOffset),
                                                 le16(node, offset + kExtentPhysicalHighOffset),
                                                 true);
@@ -1044,29 +1048,30 @@ private:
                                "physical range"));
             return false;
         }
-        extents->append(
-            ExtentRecord{.logical_start = le32(node, offset + kExtentLogicalBlockOffset),
-                         .length = length,
-                         .physical_start = physical,
-                         .initialized = !uninitialized});
+        extents->append(ExtentRecord{
+            .logical_start = le32(node, offset + kExtentLogicalBlockOffset),
+            .length = length,
+            .physical_start = physical,
+            .initialized = !uninitialized,
+        });
         return true;
     }
 
     bool collectExtentsFromIndex(const QByteArray& node,
                                  qsizetype offset,
-                                 int recursionDepth,
-                                 uint16_t parentDepth,
+                                 int recursion_depth,
+                                 uint16_t parent_depth,
                                  QVector<ExtentRecord>* extents) {
-        const uint64_t leafBlock = joinLowHigh32(le32(node, offset + kExtentIndexLeafLowOffset),
-                                                 le16(node, offset + kExtentIndexLeafHighOffset),
-                                                 true);
-        const auto leaf = readBlock(leafBlock);
+        const uint64_t leaf_block = joinLowHigh32(le32(node, offset + kExtentIndexLeafLowOffset),
+                                                  le16(node, offset + kExtentIndexLeafHighOffset),
+                                                  true);
+        const auto leaf = readBlock(leaf_block);
         if (!leaf.has_value()) {
             m_blockers.append(QStringLiteral("Unable to read ext extent leaf"));
             return false;
         }
         return collectExtentsFromNode(
-            *leaf, recursionDepth + 1, static_cast<int>(parentDepth) - 1, extents);
+            *leaf, recursion_depth + 1, static_cast<int>(parent_depth) - 1, extents);
     }
 
     // Post-sort overlap guard: two extents must not both claim the same logical block, which
@@ -1115,7 +1120,7 @@ private:
     ExtSuperblock m_superblock;
     QStringList m_blockers;
     QStringList m_warnings;
-    int m_extentNodeBudget{0};  // remaining extent-tree nodes for the current inode mapping
+    int m_extent_node_budget{0};  // remaining extent-tree nodes for the current inode mapping
 };
 
 PartitionExtFileReadResult withOpenImage(
@@ -1126,43 +1131,43 @@ PartitionExtFileReadResult withOpenImage(
         result.blockers.append(QStringLiteral("Image path is required"));
         return result;
     }
-    QString openError;
-    auto image = openFileOrRawDeviceReadOnly(imagePath, &openError);
+    QString open_error;
+    const auto image = openFileOrRawDeviceReadOnly(imagePath, &open_error);
     if (!image) {
         result.blockers.append(
-            QStringLiteral("Unable to open ext image read-only: %1").arg(openError));
+            QStringLiteral("Unable to open ext image read-only: %1").arg(open_error));
         return result;
     }
     return callback(image.get());
 }
 
-QString safeExportName(QString name, const QString& fallbackId) {
+QString safeExportName(QString name, const QString& fallback_id) {
     name = name.trimmed();
-    static const QRegularExpression unsafeChars(QStringLiteral(R"([<>:"/\\|?*\x00-\x1F])"));
-    name.replace(unsafeChars, QStringLiteral("_"));
+    static const QRegularExpression kUnsafeChars(QStringLiteral(R"([<>:"/\\|?*\x00-\x1F])"));
+    name.replace(kUnsafeChars, QStringLiteral("_"));
     while (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' '))) {
         name.chop(1);
     }
     if (name.isEmpty()) {
-        name = QStringLiteral("entry_%1").arg(fallbackId);
+        name = QStringLiteral("entry_%1").arg(fallback_id);
     }
     return name.left(kExportNameMaxCharacters);
 }
 
-QString uniquePath(const QDir& dir, const QString& safeName, const QString& suffixId) {
-    QString candidate = dir.filePath(safeName);
+QString uniquePath(const QDir& dir, const QString& safe_name, const QString& suffix_id) {
+    QString candidate = dir.filePath(safe_name);
     if (!QFileInfo::exists(candidate)) {
         return candidate;
     }
 
-    const QFileInfo info(safeName);
-    const QString base = info.completeBaseName().isEmpty() ? safeName : info.completeBaseName();
+    const QFileInfo info(safe_name);
+    const QString base = info.completeBaseName().isEmpty() ? safe_name : info.completeBaseName();
     const QString suffix = info.suffix().isEmpty() ? QString()
                                                    : QStringLiteral(".%1").arg(info.suffix());
     for (int index = kFirstExportNameCollisionIndex; index < kMaxExportNameCollisionAttempts;
          ++index) {
         candidate =
-            dir.filePath(QStringLiteral("%1_%2_%3%4").arg(base, suffixId).arg(index).arg(suffix));
+            dir.filePath(QStringLiteral("%1_%2_%3%4").arg(base, suffix_id).arg(index).arg(suffix));
         if (!QFileInfo::exists(candidate)) {
             return candidate;
         }
@@ -1205,20 +1210,22 @@ public:
     ExtDirectoryExporter(QIODevice* image,
                          const PartitionExtDirectoryExportOptions& options,
                          const QString& canonicalRoot)
-        : image_(image), options_(options), canonical_root_(canonicalRoot) {}
+        : m_image(image), m_options(options), canonical_root_(canonicalRoot) {}
 
     PartitionExtDirectoryExportResult run(const QString& sourcePath,
                                           const QString& outputDirectory) {
-        pending_.append({.source_path = sourcePath.trimmed().isEmpty() ? QStringLiteral("/")
-                                                                       : sourcePath.trimmed(),
-                         .output_directory = outputDirectory});
-        while (!pending_.isEmpty()) {
-            if (!processFrame(pending_.takeLast())) {
+        m_pending.append({
+            .source_path = sourcePath.trimmed().isEmpty() ? QStringLiteral("/")
+                                                          : sourcePath.trimmed(),
+            .output_directory = outputDirectory,
+        });
+        while (!m_pending.isEmpty()) {
+            if (!processFrame(m_pending.takeLast())) {
                 break;
             }
         }
-        result_.ok = result_.blockers.isEmpty();
-        return result_;
+        m_result.ok = m_result.blockers.isEmpty();
+        return m_result;
     }
 
 private:
@@ -1226,24 +1233,26 @@ private:
         // Dedupe by inode number, not a folded path: ext2/3/4 names are case-SENSITIVE, so
         // sibling dirs /Foo and /foo are distinct but a lowercased path key collides them and
         // drops one subtree. The inode number is unambiguous (and dedups hard-link cycles).
-        if (visited_directories_.contains(frame.inode)) {
+        if (m_visited_directories.contains(frame.inode)) {
             return true;
         }
-        visited_directories_.insert(frame.inode);
+        m_visited_directories.insert(frame.inode);
 
         const auto listing = PartitionExtFileSystemReader::listDirectory(
-            image_, frame.source_path, std::max(1, options_.max_entries - result_.entries_scanned));
-        result_.warnings.append(listing.warnings);
+            m_image,
+            frame.source_path,
+            std::max(1, m_options.max_entries - m_result.entries_scanned));
+        m_result.warnings.append(listing.warnings);
         if (!listing.ok) {
-            result_.blockers.append(listing.blockers);
+            m_result.blockers.append(listing.blockers);
             return false;
         }
         return processEntries(listing.entries, QDir(frame.output_directory));
     }
 
-    bool processEntries(const QVector<PartitionExtFileEntry>& entries, const QDir& targetDir) {
+    bool processEntries(const QVector<PartitionExtFileEntry>& entries, const QDir& target_dir) {
         for (const auto& entry : entries) {
-            if (!processEntry(entry, targetDir)) {
+            if (!processEntry(entry, target_dir)) {
                 return false;
             }
         }
@@ -1258,7 +1267,7 @@ private:
         const QString safeName = safeExportName(entry.name, suffixId);
         const QString targetPath = uniquePath(targetDir, safeName, suffixId);
         if (targetPath.isEmpty()) {
-            result_.blockers.append(
+            m_result.blockers.append(
                 QStringLiteral("Unable to allocate unique output path for %1").arg(entry.path));
             return false;
         }
@@ -1269,7 +1278,7 @@ private:
             return exportSymlink(entry, targetDir, safeName, suffixId);
         }
         if (!entry.regular_file) {
-            result_.warnings.append(
+            m_result.warnings.append(
                 QStringLiteral("Skipped unsupported ext entry: %1").arg(entry.path));
             return true;
         }
@@ -1277,57 +1286,58 @@ private:
     }
 
     bool consumeEntrySlot() {
-        if (result_.entries_scanned >= options_.max_entries) {
-            result_.blockers.append(QStringLiteral("Export entry cap reached"));
+        if (m_result.entries_scanned >= m_options.max_entries) {
+            m_result.blockers.append(QStringLiteral("Export entry cap reached"));
             return false;
         }
-        ++result_.entries_scanned;
+        ++m_result.entries_scanned;
         return true;
     }
 
     bool exportDirectory(const PartitionExtFileEntry& entry, const QString& targetPath) {
         if (!QDir().mkpath(targetPath)) {
-            result_.blockers.append(
+            m_result.blockers.append(
                 QStringLiteral("Unable to create exported directory: %1").arg(targetPath));
             return false;
         }
         if (!pathWithinRoot(canonical_root_, targetPath)) {
-            result_.blockers.append(
+            m_result.blockers.append(
                 QStringLiteral("Exported directory escapes the export root (reparse point): %1")
                     .arg(targetPath));
             return false;
         }
-        ++result_.directories_exported;
-        pending_.append(
+        ++m_result.directories_exported;
+        m_pending.append(
             {.source_path = entry.path, .output_directory = targetPath, .inode = entry.inode});
         return true;
     }
 
     bool exportSymlink(const PartitionExtFileEntry& entry,
-                       const QDir& targetDir,
-                       const QString& safeName,
-                       const QString& suffixId) {
+                       const QDir& target_dir,
+                       const QString& safe_name,
+                       const QString& suffix_id) {
         if (entry.symlink_target.isEmpty()) {
-            result_.warnings.append(
+            m_result.warnings.append(
                 QStringLiteral("Skipped ext symlink with missing target: %1").arg(entry.path));
             return true;
         }
-        const QByteArray targetBytes = entry.symlink_target.toUtf8();
-        if (!fitsByteCaps(static_cast<uint64_t>(targetBytes.size()), entry.path)) {
+        const QByteArray target_bytes = entry.symlink_target.toUtf8();
+        if (!fitsByteCaps(static_cast<uint64_t>(target_bytes.size()), entry.path)) {
             return false;
         }
-        const QString sidecarName = QStringLiteral("%1.symlink.txt").arg(safeName);
-        const QString sidecarPath = uniquePath(targetDir, sidecarName, suffixId);
-        if (sidecarPath.isEmpty()) {
-            result_.blockers.append(
+        const QString sidecar_name = QStringLiteral("%1.symlink.txt").arg(safe_name);
+        const QString sidecar_path = uniquePath(target_dir, sidecar_name, suffix_id);
+        if (sidecar_path.isEmpty()) {
+            m_result.blockers.append(
                 QStringLiteral("Unable to allocate unique symlink sidecar for %1").arg(entry.path));
             return false;
         }
-        if (!writeFile(sidecarPath, targetBytes, &result_.blockers, entry.path, canonical_root_)) {
+        if (!writeFile(
+                sidecar_path, target_bytes, &m_result.blockers, entry.path, canonical_root_)) {
             return false;
         }
-        ++result_.symlinks_exported;
-        result_.bytes_exported += static_cast<uint64_t>(targetBytes.size());
+        ++m_result.symlinks_exported;
+        m_result.bytes_exported += static_cast<uint64_t>(target_bytes.size());
         return true;
     }
 
@@ -1336,37 +1346,37 @@ private:
             return false;
         }
         const auto file =
-            PartitionExtFileSystemReader::readFile(image_, entry.path, options_.max_file_bytes);
-        result_.warnings.append(file.warnings);
+            PartitionExtFileSystemReader::readFile(m_image, entry.path, m_options.max_file_bytes);
+        m_result.warnings.append(file.warnings);
         if (!file.ok) {
-            result_.blockers.append(file.blockers);
+            m_result.blockers.append(file.blockers);
             return false;
         }
-        if (!writeFile(targetPath, file.data, &result_.blockers, entry.path, canonical_root_)) {
+        if (!writeFile(targetPath, file.data, &m_result.blockers, entry.path, canonical_root_)) {
             return false;
         }
-        ++result_.files_exported;
-        result_.bytes_exported += static_cast<uint64_t>(file.data.size());
+        ++m_result.files_exported;
+        m_result.bytes_exported += static_cast<uint64_t>(file.data.size());
         return true;
     }
 
-    bool fitsByteCaps(uint64_t entryBytes, const QString& entryPath) {
-        const bool wouldOverflowTotal = result_.bytes_exported > options_.max_total_bytes ||
-                                        entryBytes >
-                                            options_.max_total_bytes - result_.bytes_exported;
-        if (entryBytes > options_.max_file_bytes || wouldOverflowTotal) {
-            result_.blockers.append(
-                QStringLiteral("Export byte cap reached before %1").arg(entryPath));
+    bool fitsByteCaps(uint64_t entry_bytes, const QString& entry_path) {
+        const bool would_overflow_total = m_result.bytes_exported > m_options.max_total_bytes ||
+                                          entry_bytes >
+                                              m_options.max_total_bytes - m_result.bytes_exported;
+        if (entry_bytes > m_options.max_file_bytes || would_overflow_total) {
+            m_result.blockers.append(
+                QStringLiteral("Export byte cap reached before %1").arg(entry_path));
             return false;
         }
         return true;
     }
 
-    QIODevice* image_;
-    PartitionExtDirectoryExportOptions options_;
-    PartitionExtDirectoryExportResult result_;
-    QVector<ExtExportFrame> pending_;
-    QSet<uint32_t> visited_directories_;
+    QIODevice* m_image;
+    PartitionExtDirectoryExportOptions m_options;
+    PartitionExtDirectoryExportResult m_result;
+    QVector<ExtExportFrame> m_pending;
+    QSet<uint32_t> m_visited_directories;
     const QString canonical_root_;
 };
 
@@ -1417,29 +1427,29 @@ PartitionExtDirectoryExportResult PartitionExtFileSystemReader::exportDirectoryF
     const QString& source_path,
     const QString& output_directory,
     const PartitionExtDirectoryExportOptions& options) {
-    PartitionExtDirectoryExportResult exportResult;
-    appendExtExportRequestBlockers(image_path, output_directory, options, &exportResult.blockers);
-    if (!exportResult.blockers.isEmpty()) {
-        return exportResult;
+    PartitionExtDirectoryExportResult export_result;
+    appendExtExportRequestBlockers(image_path, output_directory, options, &export_result.blockers);
+    if (!export_result.blockers.isEmpty()) {
+        return export_result;
     }
 
-    QString openError;
-    auto image = openFileOrRawDeviceReadOnly(image_path, &openError);
+    QString open_error;
+    const auto image = openFileOrRawDeviceReadOnly(image_path, &open_error);
     if (!image) {
-        exportResult.blockers.append(
-            QStringLiteral("Unable to open ext image read-only: %1").arg(openError));
-        return exportResult;
+        export_result.blockers.append(
+            QStringLiteral("Unable to open ext image read-only: %1").arg(open_error));
+        return export_result;
     }
 
     const QDir root(output_directory);
     if (!root.mkpath(QStringLiteral("."))) {
-        exportResult.blockers.append(QStringLiteral("Unable to create output directory"));
-        return exportResult;
+        export_result.blockers.append(QStringLiteral("Unable to create output directory"));
+        return export_result;
     }
     const QString canonicalRoot = QFileInfo(root.absolutePath()).canonicalFilePath();
     if (canonicalRoot.isEmpty()) {
-        exportResult.blockers.append(QStringLiteral("Unable to resolve export root path"));
-        return exportResult;
+        export_result.blockers.append(QStringLiteral("Unable to resolve export root path"));
+        return export_result;
     }
 
     return ExtDirectoryExporter(image.get(), options, canonicalRoot)

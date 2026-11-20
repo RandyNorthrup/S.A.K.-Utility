@@ -10,6 +10,8 @@
 #include "sak/actions/backup_bitlocker_keys_action.h"
 #include "sak/process_runner.h"
 
+#include "../../support/junction_fixture.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QRegularExpression>
@@ -112,7 +114,72 @@ private Q_SLOTS:
     void recoveryPasswordHelpers_countAndDetect();
     // Enum formatters the recovery document depends on.
     void formatters_mapKnownCodes();
+    // Owner ruling 2026-11-11: a junction where the backup folder is never redirects a key write.
+    void jsonBackupIsNeverWrittenThroughAJunction();
+    void recoveryDocumentIsNeverWrittenThroughAJunction();
+    void volumeKeyFileIsNeverWrittenThroughAJunction();
+
+private:
+    /// A canary folder in @p root and a junction to it named "keys", where a backup folder would
+    /// be. Returns the junction's path, or empty when it could not be made.
+    static QString junctionedBackupFolder(const QTemporaryDir& root);
+    /// True when the canary behind the junction still holds only its own file, unchanged.
+    static bool canaryUntouched(const QTemporaryDir& root);
 };
+
+namespace {
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+}  // namespace
+
+QString BackupBitlockerKeysActionTests::junctionedBackupFolder(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString link = root.filePath(QStringLiteral("keys"));
+    if (!sak::test::createCanary(canary, kCanaryName, kCanaryBytes) ||
+        !sak::test::createJunction(link, canary)) {
+        return {};
+    }
+    return link;
+}
+
+bool BackupBitlockerKeysActionTests::canaryUntouched(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    return sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes) &&
+           QDir(canary).entryList(QDir::Files | QDir::Hidden).size() == 1;
+}
+
+void BackupBitlockerKeysActionTests::jsonBackupIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedBackupFolder(root);
+    QVERIFY(!link.isEmpty());
+    BackupBitlockerKeysAction action(root.path());
+    addVolumeWithKey(action);
+    QVERIFY(!action.writeJsonBackup(link));
+    QVERIFY(canaryUntouched(root));
+}
+
+void BackupBitlockerKeysActionTests::recoveryDocumentIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedBackupFolder(root);
+    QVERIFY(!link.isEmpty());
+    BackupBitlockerKeysAction action(root.path());
+    addVolumeWithKey(action);
+    QVERIFY(!action.writeRecoveryDocument(link));
+    QVERIFY(canaryUntouched(root));
+}
+
+void BackupBitlockerKeysActionTests::volumeKeyFileIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedBackupFolder(root);
+    QVERIFY(!link.isEmpty());
+    BackupBitlockerKeysAction action(root.path());
+    addVolumeWithKey(action);
+    QVERIFY(!action.writeOneVolumeKeyFile(link, action.m_volumes.constFirst()));
+    QVERIFY(canaryUntouched(root));
+}
 
 // ============================================================================
 // B6-05 -- recovery-key gate

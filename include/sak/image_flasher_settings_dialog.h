@@ -6,8 +6,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QFutureWatcher>
 #include <QLabel>
 #include <QList>
+#include <QPair>
 #include <QPushButton>
 #include <QSpinBox>
 
@@ -58,9 +60,12 @@ private:
     // Storage
     QLabel* m_cacheInfoLabel;
     QPushButton* m_clearCacheButton;
+    // The cache measurement on its worker thread: a member, so closing the dialog drops it.
+    QFutureWatcher<QPair<qsizetype, qint64>> m_cache_watcher;
 
     // Helpers
     void updateCacheInfo();
+    void showCacheInfo(qsizetype dir_count, qint64 total_bytes);
     static qint64 calculateCacheSize();
     static QStringList findCacheDirectories();
 };

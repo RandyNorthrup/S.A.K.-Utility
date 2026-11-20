@@ -76,10 +76,10 @@ struct BackupDestinationCheck {
 /// destination "C:\Users" with user "Username" writes straight into "C:\Users\Username" -- so the
 /// subtrees are screened alongside the root instead of banning every ancestor of a source.
 [[nodiscard]] inline QStringList backupOutputRoots(const QString& destination,
-                                                   const QStringList& userFolderNames) {
+                                                   const QStringList& user_folder_names) {
     QStringList roots;
     roots.append(destination);
-    for (const QString& name : userFolderNames) {
+    for (const QString& name : user_folder_names) {
         if (!name.trimmed().isEmpty()) {
             roots.append(destination + QLatin1Char('/') + name);
         }
@@ -89,10 +89,10 @@ struct BackupDestinationCheck {
 
 /// Refusal reason when any output root overlaps a selected source profile, else an empty string.
 [[nodiscard]] inline QString backupDestinationOverlapRefusal(const QString& destination,
-                                                             const QStringList& sourceRoots,
-                                                             const QStringList& userFolderNames) {
-    const QStringList output_roots = backupOutputRoots(destination, userFolderNames);
-    for (const QString& source : sourceRoots) {
+                                                             const QStringList& source_roots,
+                                                             const QStringList& user_folder_names) {
+    const QStringList output_roots = backupOutputRoots(destination, user_folder_names);
+    for (const QString& source : source_roots) {
         if (source.trimmed().isEmpty()) {
             continue;
         }
@@ -137,11 +137,11 @@ inline constexpr qsizetype kDrivePrefixLength = 2;
 /// @param userFolderNames Usernames of those same users (each becomes a destination subfolder).
 /// @return An accepted, trimmed destination, or a refusal reason. Never a substitute path.
 [[nodiscard]] inline BackupDestinationCheck screenBackupDestination(
-    const QString& rawDestination,
-    const QStringList& sourceRoots,
-    const QStringList& userFolderNames) {
+    const QString& raw_destination,
+    const QStringList& source_roots,
+    const QStringList& user_folder_names) {
     BackupDestinationCheck result;
-    const QString trimmed = rawDestination.trimmed();
+    const QString trimmed = raw_destination.trimmed();
     if (trimmed.isEmpty()) {
         result.refusal = QObject::tr("Please select a backup destination folder.");
         return result;
@@ -152,7 +152,8 @@ inline constexpr qsizetype kDrivePrefixLength = 2;
             "D:\\Backups\\Profiles), not a relative one.");
         return result;
     }
-    const QString overlap = backupDestinationOverlapRefusal(trimmed, sourceRoots, userFolderNames);
+    const QString overlap =
+        backupDestinationOverlapRefusal(trimmed, source_roots, user_folder_names);
     if (!overlap.isEmpty()) {
         result.refusal = overlap;
         return result;

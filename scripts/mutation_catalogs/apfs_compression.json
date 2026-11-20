@@ -47,7 +47,7 @@
     {
       "id": "block-offs-table-start-offset-zeroed",
       "file": "include/sak/apfs_lzbitmap.h",
-      "find": "int64_t offset = tableBytes;",
+      "find": "int64_t offset = table_bytes;",
       "replace": "int64_t offset = 0;",
       "expect": "killed",
       "why": "the first block_offs entry must point just past the (blockCount+1)-entry table; seeding the running offset at 0 instead of tableBytes places block 0 at offset 0 and corrupts the whole table. apfsLzbitmapResourceForkLayoutMatchesApfsck asserts QCOMPARE(static_cast<int>(offs), tableBytes) for the i==0 entry"

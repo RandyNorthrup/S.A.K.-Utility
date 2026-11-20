@@ -44,6 +44,7 @@ namespace sak::testfixtures::mcp {
 inline constexpr char kModeEnvironment[] = "SAK_WIN32_MCP_MODE";
 inline constexpr char kLocalAppDataEnvironment[] = "LOCALAPPDATA";
 inline constexpr char kSecurityProfileEnvironment[] = "WIN32_MCP_SECURITY_PROFILE";
+inline constexpr char kBrowserHostEnvironment[] = "SAK_WIN32_MCP_BROWSER_HOST";
 inline constexpr int kRequestTimeoutMs = 5000;
 inline constexpr DWORD kProcessExitWaitMs = 5000;
 // Long enough for the Worker to reach waitForFinished, so a hung child usually reports the
@@ -174,13 +175,44 @@ inline QString builtInCommand() {
     return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("sak_utility.exe"));
 }
 
-inline QString rendezvousPath(const QString& local_app_data) {
-    return QDir(local_app_data).filePath(QStringLiteral("SAK/browser_bridge.json"));
+/// The bridge rendezvous record the built-in server with process id @p pid publishes when it is
+/// the browser host: data\browser_bridge beside the program, named for the process (bridge
+/// protocol 2, 384c9687). Only the browser host publishes one (b119fb6d).
+inline QString bridgeRecordPath(qint64 pid) {
+    return QDir(QFileInfo(builtInCommand()).absolutePath())
+        .filePath(QStringLiteral("data/browser_bridge/browser_bridge-%1.json").arg(pid));
 }
 
-inline QProcessEnvironment environment(const QString& local_app_data, SecurityProfile profile) {
+/// Where S.A.K. 0.9.3 and older kept its bridge record, in the LOCALAPPDATA a server is given.
+/// Nothing of S.A.K.'s lives outside its folder now, so a server leaves it absent.
+inline QString legacyAppDataFolder(const QString& local_app_data) {
+    return QDir(local_app_data).filePath(QStringLiteral("SAK"));
+}
+
+/// Empty when the built-in server with process id @p pid left what a server that is not the
+/// browser host leaves: no bridge record, and nothing in the LOCALAPPDATA it was given. Otherwise
+/// the path it should not have made.
+inline QString bridgeOrProfileFileOf(qint64 pid, const QString& local_app_data) {
+    for (const QString& path : {bridgeRecordPath(pid), legacyAppDataFolder(local_app_data)}) {
+        if (QFileInfo::exists(path)) {
+            return path;
+        }
+    }
+    return {};
+}
+
+/// The built-in server's environment: its own LOCALAPPDATA, the profile, and the browser bridge
+/// only when @p browser_host asks for it (the gateway sets it for the browser profile alone).
+inline QProcessEnvironment environment(const QString& local_app_data,
+                                       SecurityProfile profile,
+                                       bool browser_host = false) {
     QProcessEnvironment result = QProcessEnvironment::systemEnvironment();
     result.insert(QString::fromLatin1(kModeEnvironment), QStringLiteral("1"));
+    if (browser_host) {
+        result.insert(QString::fromLatin1(kBrowserHostEnvironment), QStringLiteral("1"));
+    } else {
+        result.remove(QString::fromLatin1(kBrowserHostEnvironment));
+    }
     result.insert(QString::fromLatin1(kLocalAppDataEnvironment), local_app_data);
     result.insert(QStringLiteral("WIN32_MCP_RESULT_ENVELOPE"), QStringLiteral("true"));
     result.insert(QStringLiteral("WIN32_MCP_REDACT_SENSITIVE_OUTPUT"), QStringLiteral("true"));
@@ -334,15 +366,14 @@ public:
             QStringLiteral("Process %1 wait returned %2").arg(m_pid).arg(wait_result));
     }
 
-    [[nodiscard]] std::expected<DWORD, QString> waitForExit() {
+    [[nodiscard]] std::expected<DWORD, QString> waitForExit(DWORD timeout_ms = kProcessExitWaitMs) {
         if (m_handle == nullptr) {
             return std::unexpected(QStringLiteral("Process observation handle is closed"));
         }
-        const DWORD wait_result = ::WaitForSingleObject(m_handle, kProcessExitWaitMs);
+        const DWORD wait_result = ::WaitForSingleObject(m_handle, timeout_ms);
         if (wait_result == WAIT_TIMEOUT) {
-            return std::unexpected(QStringLiteral("Process %1 did not exit within %2 ms")
-                                       .arg(m_pid)
-                                       .arg(kProcessExitWaitMs));
+            return std::unexpected(
+                QStringLiteral("Process %1 did not exit within %2 ms").arg(m_pid).arg(timeout_ms));
         }
         if (wait_result == WAIT_FAILED) {
             const DWORD error = ::GetLastError();

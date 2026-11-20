@@ -64,13 +64,15 @@ int runMatch(
         y1 = std::max(y1, h.y + h.h);
         joined << h.text;
     }
-    m = TextMatch{.text = joined.join(QLatin1Char(' ')),
-                  .x = x0,
-                  .y = y0,
-                  .w = x1 - x0,
-                  .h = y1 - y0,
-                  .line = line,
-                  .score = 0};
+    m = TextMatch{
+        .text = joined.join(QLatin1Char(' ')),
+        .x = x0,
+        .y = y0,
+        .w = x1 - x0,
+        .h = y1 - y0,
+        .line = line,
+        .score = 0,
+    };
     return strength;
 }
 

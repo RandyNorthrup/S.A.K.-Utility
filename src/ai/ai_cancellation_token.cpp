@@ -33,7 +33,7 @@ CancellationToken CancellationToken::createChild(const QString& id) const {
 
     auto child = std::make_shared<State>();
     child->parent = m_state;
-    const std::lock_guard<std::mutex> lock(m_state->mutex);
+    const std::scoped_lock lock(m_state->mutex);
     // Drop children whose tokens are gone before appending. Without this a long-lived root that
     // creates a child per operation grows its vector forever, and every cancel(), childCount()
     // and toJson() walks every child it has ever had.
@@ -57,7 +57,7 @@ int CancellationToken::childCount() const {
         return 0;
     }
 
-    const std::lock_guard<std::mutex> lock(m_state->mutex);
+    const std::scoped_lock lock(m_state->mutex);
     return static_cast<int>(std::ranges::count_if(m_state->children, [](const auto& child) {
         return !child.expired();
     }));
@@ -78,17 +78,17 @@ bool CancellationToken::isCancellationRequested() const noexcept {
 
 QString CancellationToken::cancelReason() const {
     if (!m_state) {
-        return QString();
+        return {};
     }
-    const std::lock_guard<std::mutex> lock(m_state->mutex);
+    const std::scoped_lock lock(m_state->mutex);
     return m_state->reason;
 }
 
 QDateTime CancellationToken::cancelledAtUtc() const {
     if (!m_state) {
-        return QDateTime();
+        return {};
     }
-    const std::lock_guard<std::mutex> lock(m_state->mutex);
+    const std::scoped_lock lock(m_state->mutex);
     return m_state->cancelled_at_utc;
 }
 
@@ -101,7 +101,7 @@ QJsonObject CancellationToken::toJson() const {
 
     QVector<std::weak_ptr<State>> child_snapshot;
     {
-        const std::lock_guard<std::mutex> lock(m_state->mutex);
+        const std::scoped_lock lock(m_state->mutex);
         obj[QStringLiteral("valid")] = true;
         obj[QStringLiteral("id")] = m_state->id;
         obj[QStringLiteral("cancelled")] = m_state->cancelled.load(std::memory_order_relaxed);
@@ -114,7 +114,7 @@ QJsonObject CancellationToken::toJson() const {
     QJsonArray children;
     for (const auto& weak_child : child_snapshot) {
         if (const auto child = weak_child.lock()) {
-            const std::lock_guard<std::mutex> child_lock(child->mutex);
+            const std::scoped_lock child_lock(child->mutex);
             QJsonObject child_json;
             child_json[QStringLiteral("id")] = child->id;
             child_json[QStringLiteral("cancelled")] =
@@ -136,7 +136,7 @@ void CancellationToken::cancelState(const std::shared_ptr<State>& state,
 
     QVector<std::weak_ptr<State>> children;
     {
-        const std::lock_guard<std::mutex> lock(state->mutex);
+        const std::scoped_lock lock(state->mutex);
         if (state->cancelled.load(std::memory_order_relaxed)) {
             return;
         }

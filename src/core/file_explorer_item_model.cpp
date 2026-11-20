@@ -29,8 +29,8 @@ namespace sak {
 
 namespace {
 
-QString displayName(const FileManagementEntry& entry, const bool showFileExtensions) {
-    if (showFileExtensions || !entry.regular_file) {
+QString displayName(const FileManagementEntry& entry, const bool show_file_extensions) {
+    if (show_file_extensions || !entry.regular_file) {
         return entry.name;
     }
 
@@ -43,10 +43,10 @@ QString displayName(const FileManagementEntry& entry, const bool showFileExtensi
 
 QString displayText(const FileManagementEntry& entry,
                     const int column,
-                    const bool showFileExtensions) {
+                    const bool show_file_extensions) {
     switch (column) {
     case FileExplorerItemModel::NameColumn:
-        return displayName(entry, showFileExtensions);
+        return displayName(entry, show_file_extensions);
     case FileExplorerItemModel::TypeColumn:
         return FileExplorerItemModel::typeText(entry);
     case FileExplorerItemModel::SizeColumn:
@@ -124,27 +124,45 @@ QVariant entryRoleValue(const FileManagementEntry& entry, const int role) {
         {Model::EntryPathRole, [](const FileManagementEntry& e) -> QVariant { return e.path; }},
         {Model::EntryNameRole, [](const FileManagementEntry& e) -> QVariant { return e.name; }},
         {Model::EntryTypeRole, [](const FileManagementEntry& e) -> QVariant { return e.type; }},
-        {Model::EntrySizeRole,
-         [](const FileManagementEntry& e) -> QVariant {
-             return QVariant::fromValue<qulonglong>(e.size_bytes);
-         }},
-        {Model::EntryIdentifierRole,
-         [](const FileManagementEntry& e) -> QVariant { return e.identifier; }},
-        {Model::EntryDirectoryRole,
-         [](const FileManagementEntry& e) -> QVariant { return e.directory; }},
-        {Model::EntryRegularFileRole,
-         [](const FileManagementEntry& e) -> QVariant { return e.regular_file; }},
-        {Model::EntrySymlinkRole,
-         [](const FileManagementEntry& e) -> QVariant { return e.symlink; }},
+        {
+            Model::EntrySizeRole,
+            [](const FileManagementEntry& e) -> QVariant {
+                return QVariant::fromValue<qulonglong>(e.size_bytes);
+            },
+        },
+        {
+            Model::EntryIdentifierRole,
+            [](const FileManagementEntry& e) -> QVariant { return e.identifier; },
+        },
+        {
+            Model::EntryDirectoryRole,
+            [](const FileManagementEntry& e) -> QVariant { return e.directory; },
+        },
+        {
+            Model::EntryRegularFileRole,
+            [](const FileManagementEntry& e) -> QVariant { return e.regular_file; },
+        },
+        {
+            Model::EntrySymlinkRole,
+            [](const FileManagementEntry& e) -> QVariant { return e.symlink; },
+        },
         {Model::EntryHiddenRole, [](const FileManagementEntry& e) -> QVariant { return e.hidden; }},
-        {Model::EntryLinkTargetRole,
-         [](const FileManagementEntry& e) -> QVariant { return e.link_target; }},
-        {Model::EntryAttributeSummaryRole,
-         [](const FileManagementEntry& e) -> QVariant { return Model::attributeSummary(e); }},
-        {Model::EntryModifiedTimeRole,
-         [](const FileManagementEntry& e) -> QVariant { return e.modified_time; }},
-        {Model::EntryCreatedTimeRole,
-         [](const FileManagementEntry& e) -> QVariant { return e.created_time; }},
+        {
+            Model::EntryLinkTargetRole,
+            [](const FileManagementEntry& e) -> QVariant { return e.link_target; },
+        },
+        {
+            Model::EntryAttributeSummaryRole,
+            [](const FileManagementEntry& e) -> QVariant { return Model::attributeSummary(e); },
+        },
+        {
+            Model::EntryModifiedTimeRole,
+            [](const FileManagementEntry& e) -> QVariant { return e.modified_time; },
+        },
+        {
+            Model::EntryCreatedTimeRole,
+            [](const FileManagementEntry& e) -> QVariant { return e.created_time; },
+        },
     };
     const auto accessor = kAccessors.find(role);
     return accessor != kAccessors.end() ? accessor.value()(entry) : QVariant();

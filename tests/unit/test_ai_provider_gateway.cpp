@@ -15,6 +15,8 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <utility>
+
 namespace {
 
 using ProviderAccess = sak::ai::AiProviderGatewayToolAccess;
@@ -55,8 +57,9 @@ private Q_SLOTS:
     void planWin32McpCallClampsTimeout();
     void checkAvailabilityAcceptsReadOnlyWin32Tool();
     void mutatingToolsAreNeverReadOnly();
-    void authorizeWin32Mcp_browserInputRequiresConfirmEveryMode();
+    void authorizeWin32Mcp_browserInputConfirmedInAssistedRefusedInUnattended();
     void authorizeWin32Mcp_hardConfirmUsesNeutralIdentity();
+    void authorizeWin32Mcp_unattendedRefusesEveryConfirmedToolWithNoPrompt();
     void authorizeWin32Mcp_assistedMutatingRequiresConfirm();
     void authorizeWin32Mcp_unattendedHighRiskRequiresRestorePoint();
     void win32McpEnvironment_refusesProtectedAndNonStringVars();  // R5-G10-9
@@ -64,6 +67,9 @@ private Q_SLOTS:
     void planWin32McpCall_refusesMalformedEnvelope();             // R5-G10-9
     void callWin32McpWithoutPoolFailsClosed();
     void callWin32McpWithoutCommandRootFailsClosed();
+    void planWin32McpCall_sendsEveryBrowserToolToOneBrowserHost();
+    void win32McpEnvironment_onlyTheBrowserProfileHostsTheBridge();
+    void classifiesProtocol2BrowserTools();
 };
 
 void AiProviderGatewayTests::mutatingToolsAreNeverReadOnly() {
@@ -592,51 +598,57 @@ void AiProviderGatewayTests::checkAvailabilityAcceptsReadOnlyWin32Tool() {
 // every win32_mcp_call through exactly this function.
 // ============================================================================
 
-void AiProviderGatewayTests::authorizeWin32Mcp_browserInputRequiresConfirmEveryMode() {
+void AiProviderGatewayTests::
+    authorizeWin32Mcp_browserInputConfirmedInAssistedRefusedInUnattended() {
     using Access = sak::ai::AiProviderGatewayToolAccess;
     sak::ai::AiProviderGateway::Win32McpCallPlan plan;
+    plan.tool_name = QStringLiteral("browser_click");
     plan.requires_confirmation = true;  // browser input injection (click/type/press-key/scroll)
     plan.read_only = false;
     plan.preview = QStringLiteral("click at (10,10)");
 
-    // No confirm callback configured -> fail closed in BOTH non-chat modes.
+    // Assisted: no confirm callback configured -> fail closed.
     const sak::ai::AiProviderGatewayToolCallbacks noConfirm;
-    for (const Access access : {Access::AssistedFullAccess, Access::UnattendedFullAccess}) {
-        const QJsonObject result = sak::ai::authorizeWin32McpCall(plan, access, noConfirm);
-        QVERIFY2(!result.isEmpty(), "browser input with no confirm callback must fail closed");
-        QCOMPARE(result.size(), 2);
-        QVERIFY(result.value(QStringLiteral("success")).isBool());
-        QCOMPARE(result.value(QStringLiteral("success")).toBool(true), false);
-        QVERIFY(result.value(QStringLiteral("error_message")).isString());
-        QCOMPARE(result.value(QStringLiteral("error_message")).toString(),
-                 QStringLiteral("Win32 MCP confirmation callback is not configured"));
-    }
+    const QJsonObject unconfigured =
+        sak::ai::authorizeWin32McpCall(plan, Access::AssistedFullAccess, noConfirm);
+    QVERIFY2(!unconfigured.isEmpty(), "browser input with no confirm callback must fail closed");
+    QCOMPARE(unconfigured.size(), 2);
+    QVERIFY(unconfigured.value(QStringLiteral("success")).isBool());
+    QCOMPARE(unconfigured.value(QStringLiteral("success")).toBool(true), false);
+    QCOMPARE(unconfigured.value(QStringLiteral("error_message")).toString(),
+             QStringLiteral("Win32 MCP confirmation callback is not configured"));
 
-    // Confirm declines -> refused in BOTH modes. Unattended must NOT bypass the browser-input
-    // confirm the way it lets ordinary win32 automation auto-run.
+    // Assisted: the confirm is consulted; declined -> refused, accepted -> authorized.
     int confirmCalls = 0;
     sak::ai::AiProviderGatewayToolCallbacks declines;
     declines.confirm = [&](const QString&, const QString&, bool) {
         ++confirmCalls;
         return false;
     };
-    for (const Access access : {Access::AssistedFullAccess, Access::UnattendedFullAccess}) {
-        const QJsonObject result = sak::ai::authorizeWin32McpCall(plan, access, declines);
-        QVERIFY(!result.isEmpty());
-        QCOMPARE(result.value(QStringLiteral("error_message")).toString(),
-                 QStringLiteral("User declined Win32 MCP action"));
-    }
-    QCOMPARE(confirmCalls, 2);  // the confirm gate was actually consulted in each mode
-
-    // Non-vacuity control: an accepted confirm authorizes the call (empty result) in both modes.
+    QCOMPARE(sak::ai::authorizeWin32McpCall(plan, Access::AssistedFullAccess, declines)
+                 .value(QStringLiteral("error_message"))
+                 .toString(),
+             QStringLiteral("User declined Win32 MCP action"));
+    QCOMPARE(confirmCalls, 1);
     sak::ai::AiProviderGatewayToolCallbacks accepts;
-    accepts.confirm = [](const QString&, const QString&, bool) {
+    accepts.confirm = [&](const QString&, const QString&, bool) {
+        ++confirmCalls;
         return true;
     };
-    for (const Access access : {Access::AssistedFullAccess, Access::UnattendedFullAccess}) {
-        QVERIFY2(sak::ai::authorizeWin32McpCall(plan, access, accepts).isEmpty(),
-                 "an accepted browser-input confirm must authorize the call");
-    }
+    QVERIFY2(sak::ai::authorizeWin32McpCall(plan, Access::AssistedFullAccess, accepts).isEmpty(),
+             "an accepted browser-input confirm must authorize the call");
+    QCOMPARE(confirmCalls, 2);
+
+    // Unattended (owner ruling 2026-11-19, U1): refused with no prompt, even with a confirm that
+    // would accept; nobody is at the PC to answer one.
+    const QJsonObject refused =
+        sak::ai::authorizeWin32McpCall(plan, Access::UnattendedFullAccess, accepts);
+    QCOMPARE(refused.size(), 2);
+    QCOMPARE(refused.value(QStringLiteral("success")).toBool(true), false);
+    QCOMPARE(refused.value(QStringLiteral("error_message")).toString(),
+             QStringLiteral("refused in Unattended: it drives another app or the clipboard; "
+                            "switch to Assisted to run this"));
+    QCOMPARE(confirmCalls, 2);
 }
 
 void AiProviderGatewayTests::authorizeWin32Mcp_hardConfirmUsesNeutralIdentity() {
@@ -651,7 +663,7 @@ void AiProviderGatewayTests::authorizeWin32Mcp_hardConfirmUsesNeutralIdentity() 
         plan.tool_name = toolName;
         plan.requires_confirmation = true;
         plan.preview = QStringLiteral("%1 exact preview").arg(toolName);
-        for (const Access access : {Access::AssistedFullAccess, Access::UnattendedFullAccess}) {
+        for (const Access access : {Access::AssistedFullAccess}) {
             QString title;
             QString preview;
             bool risky = false;
@@ -671,6 +683,76 @@ void AiProviderGatewayTests::authorizeWin32Mcp_hardConfirmUsesNeutralIdentity() 
                      QStringLiteral("User declined Win32 MCP action"));
         }
     }
+}
+
+// Every tool the gateway confirms in every mode -- each input and clipboard tool it classifies,
+// an extension change, and an unclassified tool -- is refused in Unattended before any callback:
+// zero prompts, zero restore-point offers, each with the CHAT lane's desktop-control tool error.
+void AiProviderGatewayTests::authorizeWin32Mcp_unattendedRefusesEveryConfirmedToolWithNoPrompt() {
+    using Access = sak::ai::AiProviderGatewayToolAccess;
+    const QStringList inputTools = {QStringLiteral("browser_extension_install"),
+                                    QStringLiteral("browser_extension_uninstall"),
+                                    QStringLiteral("browser_click"),
+                                    QStringLiteral("browser_click_at"),
+                                    QStringLiteral("browser_dialog"),
+                                    QStringLiteral("browser_drag"),
+                                    QStringLiteral("browser_group_tabs"),
+                                    QStringLiteral("browser_js_click"),
+                                    QStringLiteral("browser_media"),
+                                    QStringLiteral("browser_press_key"),
+                                    QStringLiteral("browser_scroll"),
+                                    QStringLiteral("browser_select"),
+                                    QStringLiteral("browser_set_value"),
+                                    QStringLiteral("browser_type"),
+                                    QStringLiteral("browser_ungroup_tabs"),
+                                    QStringLiteral("clipboard_write"),
+                                    QStringLiteral("click_text"),
+                                    QStringLiteral("uia_click_control"),
+                                    QStringLiteral("dismiss_dialog"),
+                                    QStringLiteral("mouse_click"),
+                                    QStringLiteral("type_text"),
+                                    QStringLiteral("send_keys"),
+                                    QStringLiteral("focus_window")};
+    int callbacks_called = 0;
+    sak::ai::AiProviderGatewayToolCallbacks callbacks;
+    callbacks.confirm = [&](const QString&, const QString&, bool) {
+        ++callbacks_called;
+        return true;
+    };
+    callbacks.offer_restore_point = [&](const QString&, bool) {
+        ++callbacks_called;
+        return true;
+    };
+    for (const QString& tool : inputTools) {
+        QVERIFY2(sak::ai::AiProviderGateway::isWin32InputTool(tool), qPrintable(tool));
+        sak::ai::AiProviderGateway::Win32McpCallPlan plan;
+        plan.tool_name = tool;
+        plan.requires_confirmation = true;
+        const QString error =
+            sak::ai::authorizeWin32McpCall(plan, Access::UnattendedFullAccess, callbacks)
+                .value(QStringLiteral("error_message"))
+                .toString();
+        QCOMPARE(error,
+                 QStringLiteral("refused in Unattended: it drives another app or the clipboard; "
+                                "switch to Assisted to run this"));
+    }
+    sak::ai::AiProviderGateway::Win32McpCallPlan unclassified;
+    unclassified.tool_name = QStringLiteral("mystery_tool");
+    unclassified.requires_confirmation = true;
+    const QString error =
+        sak::ai::authorizeWin32McpCall(unclassified, Access::UnattendedFullAccess, callbacks)
+            .value(QStringLiteral("error_message"))
+            .toString();
+    QCOMPARE(error,
+             QStringLiteral("refused in Unattended: it drives another app or the clipboard; "
+                            "switch to Assisted to run this"));
+    QCOMPARE(callbacks_called, 0);
+    // Control: a read-only tool and the high-risk close_window are not refused.
+    sak::ai::AiProviderGateway::Win32McpCallPlan readOnly;
+    readOnly.tool_name = QStringLiteral("list_windows");
+    readOnly.read_only = true;
+    QVERIFY(sak::ai::authorizeWin32McpCall(readOnly, Access::UnattendedFullAccess, callbacks)
+                .isEmpty());
 }
 
 void AiProviderGatewayTests::authorizeWin32Mcp_assistedMutatingRequiresConfirm() {
@@ -914,6 +996,115 @@ void AiProviderGatewayTests::callWin32McpWithoutCommandRootFailsClosed() {
     QString error;
     QVERIFY(gateway.callWin32Mcp(plan, &error).isEmpty());
     QCOMPARE(error, QStringLiteral("Win32 MCP command has no application folder to check"));
+}
+
+// The browser session -- held tabs and element refs -- lives in one server process. A snapshot
+// planned into the read-only process and a click into the interactive one were two sessions, and
+// the click was refused the snapshot's tab. Every browser bridge tool now plans into the browser
+// host, with one fixed timeout (the pool keys a process by its timeout too); the confirmation
+// decision is untouched.
+void AiProviderGatewayTests::planWin32McpCall_sendsEveryBrowserToolToOneBrowserHost() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString command_path =
+        QDir(temp.path()).filePath(QStringLiteral("tools/mcp/win32-mcp-server/server.exe"));
+    QVERIFY(writeFile(command_path, QByteArray("stub")));
+    const QJsonObject provider{{QStringLiteral("id"), QStringLiteral("win32_mcp")},
+                               {QStringLiteral("transport"), QStringLiteral("stdio")},
+                               {QStringLiteral("command"),
+                                QStringLiteral("tools/mcp/win32-mcp-server/server.exe")},
+                               {QStringLiteral("tools"),
+                                QJsonArray{QStringLiteral("browser_snapshot"),
+                                           QStringLiteral("browser_click"),
+                                           QStringLiteral("browser_release"),
+                                           QStringLiteral("browser_extension_status"),
+                                           QStringLiteral("list_windows")}}};
+    const sak::ai::AiProviderGateway gateway{sak::ai::AiProviderRegistry::withCatalogForTesting(
+        temp.path(), QJsonObject{{QStringLiteral("providers"), QJsonArray{provider}}})};
+    const auto plan = [&gateway](const QString& tool, int timeout_ms) {
+        QString error;
+        auto planned = gateway.planWin32McpCall(
+            QJsonObject{{QStringLiteral("arguments"),
+                         QJsonObject{{QStringLiteral("tool_name"), tool},
+                                     {QStringLiteral("timeout_ms"), timeout_ms}}}},
+            &error);
+        return std::make_pair(planned, error);
+    };
+    const auto [snapshot, snapshot_error] = plan(QStringLiteral("browser_snapshot"), 1500);
+    const auto [click, click_error] = plan(QStringLiteral("browser_click"), 90'000);
+    const auto [release, release_error] = plan(QStringLiteral("browser_release"), 5000);
+    QVERIFY(snapshot_error.isEmpty() && click_error.isEmpty() && release_error.isEmpty());
+    QCOMPARE(snapshot.security_profile, QStringLiteral("browser"));
+    QCOMPARE(click.security_profile, QStringLiteral("browser"));
+    QCOMPARE(release.security_profile, QStringLiteral("browser"));
+    QCOMPARE(snapshot.timeout_ms, click.timeout_ms);
+    QCOMPARE(click.timeout_ms, release.timeout_ms);
+    // The gate is as before: a read stays unconfirmed, input and cleanup are confirmed.
+    QVERIFY(snapshot.read_only && !snapshot.requires_confirmation);
+    QVERIFY(!click.read_only && click.requires_confirmation);
+    QVERIFY(!release.read_only && release.requires_confirmation);
+    // The extension's own setup needs no browser and keeps its usual process.
+    const auto [status, status_error] = plan(QStringLiteral("browser_extension_status"), 1500);
+    QVERIFY(status_error.isEmpty());
+    QCOMPARE(status.security_profile, QStringLiteral("read_only"));
+    const auto [windows, windows_error] = plan(QStringLiteral("list_windows"), 1500);
+    QVERIFY(windows_error.isEmpty());
+    QCOMPARE(windows.security_profile, QStringLiteral("read_only"));
+    QCOMPARE(windows.timeout_ms, 1500);
+}
+
+// Only the browser host serves the bridge: every other process would publish a bridge the
+// extension opens a port and a relay for, to hold nothing. A manifest or an inherited variable
+// cannot turn it on elsewhere.
+void AiProviderGatewayTests::win32McpEnvironment_onlyTheBrowserProfileHostsTheBridge() {
+    const QJsonObject provider{
+        {QStringLiteral("environment"),
+         QJsonObject{{QStringLiteral("SAK_WIN32_MCP_BROWSER_HOST"), QStringLiteral("1")}}}};
+    QString error;
+    const QProcessEnvironment browser = sak::ai::AiProviderGateway::win32McpEnvironment(
+        QStringLiteral("browser"), provider, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(browser.value(QStringLiteral("SAK_WIN32_MCP_BROWSER_HOST")), QStringLiteral("1"));
+    QVERIFY(!browser.contains(QStringLiteral("WIN32_MCP_SECURITY_PROFILE")));
+    // Everything a page, its console or its network log says is redacted on its way out.
+    QCOMPARE(browser.value(QStringLiteral("WIN32_MCP_REDACT_SENSITIVE_OUTPUT")),
+             QStringLiteral("true"));
+    for (const QString& profile : {QStringLiteral("read_only"),
+                                   QStringLiteral("interactive"),
+                                   QStringLiteral("unrestricted")}) {
+        const QProcessEnvironment other =
+            sak::ai::AiProviderGateway::win32McpEnvironment(profile, provider, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY2(!other.contains(QStringLiteral("SAK_WIN32_MCP_BROWSER_HOST")),
+                 qPrintable(profile));
+    }
+}
+
+// The protocol-2 tools: what reads the page is read-only, what types into it or carries a file
+// to it is confirmed as input, and what the gate has no list for is confirmed by default.
+void AiProviderGatewayTests::classifiesProtocol2BrowserTools() {
+    using sak::ai::AiProviderGateway;
+    for (const QString& read : {QStringLiteral("browser_find"),
+                                QStringLiteral("browser_console"),
+                                QStringLiteral("browser_network")}) {
+        QVERIFY2(AiProviderGateway::isWin32ReadOnlyTool(read), qPrintable(read));
+        QVERIFY2(AiProviderGateway::isWin32BrowserBridgeTool(read), qPrintable(read));
+    }
+    for (const QString& input : {QStringLiteral("browser_fill_form"),
+                                 QStringLiteral("browser_upload"),
+                                 QStringLiteral("browser_clipboard")}) {
+        QVERIFY2(AiProviderGateway::isWin32InputTool(input), qPrintable(input));
+        QVERIFY2(!AiProviderGateway::isWin32ReadOnlyTool(input), qPrintable(input));
+    }
+    for (const QString& other : {QStringLiteral("browser_release"),
+                                 QStringLiteral("browser_record_start"),
+                                 QStringLiteral("browser_record_stop")}) {
+        QVERIFY2(!AiProviderGateway::isWin32ReadOnlyTool(other), qPrintable(other));
+        QVERIFY2(!AiProviderGateway::isWin32HighRiskTool(other), qPrintable(other));
+    }
+    QVERIFY(
+        !AiProviderGateway::isWin32BrowserBridgeTool(QStringLiteral("browser_extension_install")));
+    QVERIFY(!AiProviderGateway::isWin32BrowserBridgeTool(QStringLiteral("list_windows")));
 }
 
 QTEST_GUILESS_MAIN(AiProviderGatewayTests)

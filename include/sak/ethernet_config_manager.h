@@ -7,6 +7,7 @@
 #pragma once
 
 // EthernetConfigInfo: the parsed shape scanEthernetConfigs returns.
+#include "sak/network_adapter_admin.h"
 #include "sak/user_profile_types.h"
 
 #include <QJsonObject>
@@ -127,6 +128,10 @@ public:
                                        const QString& adapterName,
                                        bool* dnsApplied = nullptr);
 
+    /// @brief The read-back and wait a DHCP restore gives enableAdapterDhcp. By default the
+    ///        adapter as Windows reports it and kDhcpLeaseWaitMs; a test gives a fake adapter.
+    void setDhcpLeaseCheck(AdapterReadback read_back, int lease_wait_ms);
+
     /// @brief Set an adapter's IPv4 DNS servers to a static list, leaving the
     /// adapter's IP configuration (DHCP or static) untouched.
     /// @param adapterName    Target adapter name
@@ -170,6 +175,9 @@ private:
     ///        step succeeded. IPv4 DHCP is the authoritative success; the DNS
     ///        result is surfaced here instead of being discarded.
     [[nodiscard]] bool restoreDhcpMode(const QString& adapterName, bool* dnsApplied = nullptr);
+
+    AdapterReadback m_dhcp_read_back;
+    int m_dhcp_lease_wait_ms{kDhcpLeaseWaitMs};
     [[nodiscard]] bool restoreStaticIp(const EthernetConfigSnapshot& snapshot,
                                        const QString& adapterName);
     /// @param primaryApplied Optional out: set true once the primary DNS command

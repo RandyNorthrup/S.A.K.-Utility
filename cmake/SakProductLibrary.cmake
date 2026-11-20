@@ -14,15 +14,27 @@
 # tracking); only the place the output is compiled changes.
 #
 # Usage:
-#   sak_add_product_library(<name> <root-relative sources and headers>...)
+#   sak_add_product_library(<name> [SHARED] <root-relative sources and headers>...)
+#
+# SHARED makes a DLL instead (the web host's two, cmake/SakWebHost.cmake); every other product
+# library is static.
 #
 # Headers are given as include/<dir>/<name>.h. Only headers that contain a moc macro get a unit;
 # a header that gains one later without a reconfigure still works (AUTOMOC falls back to
 # mocs_compilation), it is just not split until the next configure.
 
 function(sak_add_product_library name)
+    set(library_type STATIC)
+    set(sources ${ARGN})
+    if(sources)
+        list(GET sources 0 first)
+        if(first STREQUAL "SHARED")
+            set(library_type SHARED)
+            list(REMOVE_AT sources 0)
+        endif()
+    endif()
     set(moc_units)
-    foreach(source IN LISTS ARGN)
+    foreach(source IN LISTS sources)
         if(NOT source MATCHES "^include/(.+)/([A-Za-z0-9_]+)\\.h$")
             continue()
         endif()
@@ -42,7 +54,7 @@ function(sak_add_product_library name)
         list(APPEND moc_units "${unit}")
     endforeach()
 
-    add_library(${name} STATIC ${ARGN} ${moc_units})
+    add_library(${name} ${library_type} ${sources} ${moc_units})
     set_target_properties(${name} PROPERTIES AUTOMOC ON)
     # The application's own compile definitions. Every library object used to be compiled as part
     # of sak_utility with exactly these.

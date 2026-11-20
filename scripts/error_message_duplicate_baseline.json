@@ -7,7 +7,6 @@
     "BCrypt: streaming AES block exceeds the 32-bit BCrypt length limit",
     "Cannot navigate: operation in progress",
     "Cannot write to %1",
-    "ConversionReport: failed to create output directory {}",
     "Could not finalize %1",
     "DNS hostname cannot be empty",
     "DeletedItemScanner: constructed with a null parser; no scan performed",

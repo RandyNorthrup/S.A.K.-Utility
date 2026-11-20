@@ -61,6 +61,8 @@ public:
 
     void setLeaseManager(AiLeaseManager* manager);
     void setHealthLedger(AiToolHealthLedger* ledger);
+    /// A lease manager is set, so a call that needs a lease can take one.
+    [[nodiscard]] bool hasLeaseManager() const { return m_lease_manager != nullptr; }
 
     /// @param context what the call runs with, captured by the caller at dispatch; the handler
     ///        receives a copy carrying the lease this dispatch acquired

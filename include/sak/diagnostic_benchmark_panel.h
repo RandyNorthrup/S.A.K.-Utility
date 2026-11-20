@@ -62,7 +62,7 @@ public:
     DiagnosticBenchmarkPanel& operator=(DiagnosticBenchmarkPanel&&) = delete;
 
     /** @brief Access the log toggle switch for MainWindow connection */
-    LogToggleSwitch* logToggle() const { return m_logToggle; }
+    [[nodiscard]] LogToggleSwitch* logToggle() const { return m_logToggle; }
 
     /// @brief How the Benchmark Drive list names a volume: its letter and label, its own size, and
     ///        the disk it is on.
@@ -157,11 +157,12 @@ private:
     /// The hardware scan's entry for @p report's disk, or null.
     [[nodiscard]] const StorageDeviceInfo* inventoryDiskFor(const sak::SmartReport& report) const;
     static constexpr int kSuiteStepCount = 7;
-    /// A suite step's marks. Pending is the idle circle; the hourglass means running elsewhere.
+    /// A suite step's marks. Pending is the idle circle; running and skipped are the outlined
+    /// chevron family (owner, 2026-11-19: no filled triangles), one chevron and two.
     static constexpr char16_t kSuitePendingMark = u'\u25CB';
-    static constexpr char16_t kSuiteRunningMark = u'\u25B6';
+    static constexpr char16_t kSuiteRunningMark = u'\u203A';
     static constexpr char16_t kSuiteDoneMark = u'\u2705';
-    static constexpr char16_t kSuiteSkippedMark = u'\u23ED';
+    static constexpr char16_t kSuiteSkippedMark = u'\u00BB';
     enum SmartTableColumn {
         SmartColDrive = 0,
         SmartColType,
@@ -169,7 +170,7 @@ private:
         SmartColTemperature,
         SmartColPowerOnHours,
         SmartColWear,
-        SmartColCount
+        SmartColCount,
     };
 
     /// @brief Build the complete UI layout

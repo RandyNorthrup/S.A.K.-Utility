@@ -6,8 +6,12 @@
 
 #include "sak/no_follow_fs.h"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QRandomGenerator>
+#include <QStorageInfo>
 
 #include <array>
 #include <cstddef>
@@ -145,8 +149,8 @@ QString anchoredExpectedPath(const QString& full) {
     if (root.isEmpty()) {
         return {};
     }
-    // The plain spelling: a root is short, and the extended "\\?\C:\" reads as the volume itself
-    // to tools that screen device paths (the test hardware guard refuses it).
+    // The plain spelling: a root is short. ("\\?\C:\" with its separator is the root directory too;
+    // the test hardware guard misread it as the volume until 2026-11-17.)
     const UniqueHandle root_handle(CreateFileW(root.toStdWString().c_str(),
                                                FILE_READ_ATTRIBUTES,
                                                kAnyShare,
@@ -641,7 +645,10 @@ std::expected<HeldDirectory, QString> HeldDirectory::openAnchor(const QString& p
 }
 
 QString HeldDirectory::filePath(const QString& name) const {
-    return m_path + QLatin1Char('\\') + nativeSeparators(name);
+    // A drive root is held as "D:\" with its separator: one more would name "D:\\x", which is not
+    // where the file is, and every check that compares the two refuses it.
+    const QString separator = m_path.endsWith(QLatin1Char('\\')) ? QString() : QStringLiteral("\\");
+    return m_path + separator + nativeSeparators(name);
 }
 
 std::expected<HeldDirectory, QString> HeldDirectory::child(const QString& name, bool create) const {
@@ -786,8 +793,8 @@ bool isProtectedForAdministrators(void* handle) {
     return ours;
 }
 
-std::expected<HeldDirectory, QString> HeldDirectory::createUniqueChild(const QString& prefix,
-                                                                       const QString& sddl) const {
+std::expected<HeldDirectory, QString> HeldDirectory::createUniqueChild(
+    const QString& prefix, const QString& sddl, int random_hex_digits) const {
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     const bool protect = !sddl.isEmpty() && volumeKeepsAcls(m_handle.get());
     if (protect && ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -800,7 +807,7 @@ std::expected<HeldDirectory, QString> HeldDirectory::createUniqueChild(const QSt
     QString created;
     DWORD error = ERROR_ALREADY_EXISTS;
     for (int attempt = 0; attempt < kUniqueNameAttempts && created.isEmpty(); ++attempt) {
-        const QString name = prefix + randomToken();
+        const QString name = prefix + randomToken().left(random_hex_digits);
         if (CreateDirectoryW(win32Path(filePath(name)).c_str(), protect ? &attributes : nullptr) !=
             0) {
             created = name;
@@ -906,6 +913,12 @@ std::expected<void, QString> StagedFile::publish(Publish mode) {
         return std::unexpected(QStringLiteral("Cannot write %1").arg(m_staging_path));
     }
     const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(m_file->handle()));
+    // On the disk before the name is published, as QSaveFile::commit() did: a stick pulled or a
+    // power cut just after a "saved" must not leave an empty or garbled file under the real name.
+    if (::FlushFileBuffers(handle) == 0) {
+        return std::unexpected(QStringLiteral("Cannot write %1 to the disk: %2")
+                                   .arg(m_staging_path, lastErrorText(GetLastError())));
+    }
     if (auto renamed = renameByHandle(handle, m_directory.get(), m_name, mode); !renamed) {
         return renamed;
     }
@@ -929,10 +942,123 @@ void StagedFile::discard() noexcept {
 // Copy, move, remove, create
 // ======================================================================
 
+namespace {
+
+/// The SHA-256 of the file at @p path, read through; empty when it cannot be read.
+QByteArray sha256OfFile(const QString& path) {
+    // Read through a no-follow handle that shares delete: the staged copy is itself held open
+    // with DELETE access while it is checked, and a reader that does not share delete (QFile)
+    // would be refused with a sharing violation.
+    const UniqueHandle file(openNoFollow(path, GENERIC_READ, kAnyShare));
+    if (!file.valid()) {
+        return {};
+    }
+    constexpr DWORD kChunkBytes = 4 * 1024 * 1024;
+    std::vector<char> buffer(kChunkBytes);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    for (;;) {
+        DWORD read = 0;
+        if (ReadFile(file.get(), buffer.data(), kChunkBytes, &read, nullptr) == 0) {
+            return {};
+        }
+        if (read == 0) {
+            return hash.result();
+        }
+        hash.addData(QByteArrayView(buffer.data(), static_cast<qsizetype>(read)));
+    }
+}
+
+}  // namespace
+
+namespace {
+
+/// CopyFileExW carries the source's read-only attribute onto the staging copy, and a read-only
+/// file can neither be opened for the flush nor deleted when its publish is refused. Clear it on
+/// @p file; the attributes to put back once it is published are returned (0: nothing to put back).
+std::expected<DWORD, QString> clearReadOnly(HANDLE file, const QString& shown) {
+    FILE_BASIC_INFO basic{};
+    if (GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic)) == 0) {
+        return std::unexpected(
+            QStringLiteral("Cannot read %1: %2").arg(shown, lastErrorText(GetLastError())));
+    }
+    if ((basic.FileAttributes & FILE_ATTRIBUTE_READONLY) == 0) {
+        return DWORD{0};
+    }
+    FILE_BASIC_INFO writable{};  // times of 0 are left as they are
+    writable.FileAttributes = basic.FileAttributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY);
+    if (writable.FileAttributes == 0) {
+        writable.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+    }
+    if (SetFileInformationByHandle(file, FileBasicInfo, &writable, sizeof(writable)) == 0) {
+        return std::unexpected(QStringLiteral("Cannot make %1 writable: %2")
+                                   .arg(shown, lastErrorText(GetLastError())));
+    }
+    return basic.FileAttributes;
+}
+
+bool setAttributes(HANDLE file, DWORD attributes) {
+    FILE_BASIC_INFO basic{};  // times of 0 are left as they are
+    basic.FileAttributes = attributes;
+    return SetFileInformationByHandle(file, FileBasicInfo, &basic, sizeof(basic)) != 0;
+}
+
+/// The staging copy on the disk before its name is published, as StagedFile::publish does: the
+/// flush goes through a writable reopen of the same open file (ReOpenFile, no path).
+std::expected<void, QString> flushCopy(HANDLE file, const QString& shown) {
+    const UniqueHandle writer(
+        ReOpenFile(file, GENERIC_WRITE | SYNCHRONIZE, kAnyShare, FILE_FLAG_OPEN_REPARSE_POINT));
+    if (!writer.valid() || FlushFileBuffers(writer.get()) == 0) {
+        return std::unexpected(QStringLiteral("Cannot write %1 to the disk: %2")
+                                   .arg(shown, lastErrorText(GetLastError())));
+    }
+    return {};
+}
+
+/// Check, unprotect and flush the staging copy @p file. The attributes to put back after the
+/// publish are returned (0: nothing to put back).
+std::expected<DWORD, QString> prepareCopy(HANDLE file, const QString& staging) {
+    if (auto where = requireResolvesTo(file, staging, staging); !where) {
+        return std::unexpected(where.error());
+    }
+    auto restore = clearReadOnly(file, staging);
+    if (!restore) {
+        return restore;
+    }
+    if (auto flushed = flushCopy(file, staging); !flushed) {
+        return std::unexpected(flushed.error());
+    }
+    return restore;
+}
+
+/// prepareCopy, then the caller's check of the staging copy @p file, which is judged while it has
+/// no real name. The attributes to put back after the publish are returned (0: nothing).
+std::expected<DWORD, QString> prepareAndCheckCopy(HANDLE file,
+                                                  const QString& staging,
+                                                  const StagedCheck& before_publish) {
+    auto restore = prepareCopy(file, staging);
+    if (!restore || !before_publish) {
+        return restore;
+    }
+    if (auto checked = before_publish(staging); !checked) {
+        return std::unexpected(checked.error());
+    }
+    return restore;
+}
+
+}  // namespace
+
 std::expected<void, QString> copyFileInto(const QString& source,
                                           const HeldDirectory& directory,
                                           const QString& name,
                                           Publish mode) {
+    return copyFileIntoChecked(source, directory, name, mode, {});
+}
+
+std::expected<void, QString> copyFileIntoChecked(const QString& source,
+                                                 const HeldDirectory& directory,
+                                                 const QString& name,
+                                                 Publish mode,
+                                                 const StagedCheck& before_publish) {
     if (!isSingleName(name) || !directory.isOpen()) {
         return std::unexpected(QStringLiteral("Not a single file name: %1").arg(name));
     }
@@ -949,19 +1075,28 @@ std::expected<void, QString> copyFileInto(const QString& source,
         return std::unexpected(
             QStringLiteral("Cannot copy %1: %2").arg(source, lastErrorText(GetLastError())));
     }
-    const UniqueHandle copied(
-        openNoFollow(staging, DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kAnyShare));
+    const UniqueHandle copied(openNoFollow(
+        staging, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, kAnyShare));
     if (!copied.valid()) {
         return std::unexpected(QStringLiteral("Cannot open the copy %1").arg(staging));
     }
-    std::expected<void, QString> outcome = requireResolvesTo(copied.get(), staging, staging);
-    if (outcome) {
+    const auto restore = prepareAndCheckCopy(copied.get(), staging, before_publish);
+    std::expected<void, QString> outcome;
+    if (!restore) {
+        outcome = std::unexpected(restore.error());
+    } else {
         outcome = renameByHandle(copied.get(), directory.handle(), name, mode);
     }
     if (!outcome) {
         deleteByHandle(copied.get());
+        return outcome;
     }
-    return outcome;
+    if (*restore != 0 && !setAttributes(copied.get(), *restore)) {
+        return std::unexpected(
+            QStringLiteral("%1 was copied, but its read-only attribute could not be put back: %2")
+                .arg(directory.filePath(name), lastErrorText(GetLastError())));
+    }
+    return {};
 }
 
 std::expected<void, QString> moveInto(const QString& source,
@@ -994,6 +1129,42 @@ std::expected<void, QString> copyFileTo(const QString& source,
         return std::unexpected(folder.error());
     }
     return copyFileInto(source, *folder, info.fileName(), mode);
+}
+
+std::expected<void, QString> copyFileToVerified(const QString& source,
+                                                const QString& target,
+                                                Publish mode,
+                                                const QByteArray& expected_sha256) {
+    const QFileInfo info(target);
+    const auto folder = HeldDirectory::open(info.absolutePath());
+    if (!folder) {
+        return std::unexpected(folder.error());
+    }
+    const auto reads_back = [&](const QString& staging) -> std::expected<void, QString> {
+        if (!expected_sha256.isEmpty() && sha256OfFile(staging) == expected_sha256) {
+            return {};
+        }
+        return std::unexpected(QStringLiteral("the copy at %1 does not read back as the original, "
+                                              "so it was removed")
+                                   .arg(QDir::toNativeSeparators(target)));
+    };
+    return copyFileIntoChecked(source, *folder, info.fileName(), mode, reads_back);
+}
+
+std::expected<void, QString> placeFile(const QString& source,
+                                       const QString& target,
+                                       Publish mode,
+                                       const QByteArray& known_sha256) {
+    const QString directory = QFileInfo(target).absolutePath();
+    if (QStorageInfo(source).rootPath() == QStorageInfo(directory).rootPath()) {
+        return moveTo(source, target, mode);
+    }
+    const QByteArray expected = known_sha256.isEmpty() ? sha256OfFile(source) : known_sha256;
+    if (expected.isEmpty()) {
+        return std::unexpected(
+            QStringLiteral("Cannot read %1").arg(QDir::toNativeSeparators(source)));
+    }
+    return copyFileToVerified(source, target, mode, expected);
 }
 
 std::expected<void, QString> moveTo(const QString& source, const QString& target, Publish mode) {
@@ -1123,6 +1294,160 @@ std::expected<UniqueHandle, QString> createNewFile(const HeldDirectory& director
         return std::unexpected(where.error());
     }
     return file;
+}
+
+namespace {
+
+/// Cut @p file back to @p length after a short append. True when it worked.
+bool truncateTo(HANDLE file, LARGE_INTEGER length) {
+    return SetFilePointerEx(file, length, nullptr, FILE_BEGIN) != 0 && SetEndOfFile(file) != 0;
+}
+
+/// @p name inside @p directory opened for appending (created when missing) without following a
+/// link: a link at that name is opened as itself and refused, a folder is refused, and the file
+/// must be the one the held directory names.
+std::expected<UniqueHandle, QString> openForAppend(const HeldDirectory& directory,
+                                                   const QString& name) {
+    if (!isSingleName(name) || !directory.isOpen()) {
+        return std::unexpected(QStringLiteral("Not a single file name: %1").arg(name));
+    }
+    const QString full = directory.filePath(name);
+    UniqueHandle file(CreateFileW(win32Path(full).c_str(),
+                                  GENERIC_WRITE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                                  FILE_SHARE_READ,
+                                  nullptr,
+                                  OPEN_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                                  nullptr));
+    if (!file.valid()) {
+        return std::unexpected(
+            QStringLiteral("Cannot open %1: %2").arg(full, lastErrorText(GetLastError())));
+    }
+    const auto tag = attributeTag(file.get());
+    if (!tag) {
+        return std::unexpected(QStringLiteral("Cannot read %1: %2").arg(full, tag.error()));
+    }
+    if (attributesAreLink(tag->FileAttributes, tag->ReparseTag)) {
+        return std::unexpected(
+            QStringLiteral("%1 is a link (a junction or symbolic link), so it was not used")
+                .arg(full));
+    }
+    if ((tag->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return std::unexpected(QStringLiteral("%1 is a folder, not a file").arg(full));
+    }
+    if (auto where = requireResolvesTo(file.get(), full, full); !where) {
+        return std::unexpected(where.error());
+    }
+    return file;
+}
+
+/// Write @p bytes at the end of @p file (whose length is @p start); cut a short write back.
+std::expected<void, QString> writeAtEnd(HANDLE file,
+                                        const QString& full,
+                                        LARGE_INTEGER start,
+                                        const QByteArray& bytes) {
+    if (SetFilePointerEx(file, start, nullptr, FILE_BEGIN) == 0) {
+        return std::unexpected(
+            QStringLiteral("Cannot append to %1: %2").arg(full, lastErrorText(GetLastError())));
+    }
+    if (writeAllTo(file, bytes)) {
+        return {};
+    }
+    const QString write_error = lastErrorText(GetLastError());
+    const QString cleanup = truncateTo(file, start)
+                                ? QStringLiteral("the partial record was removed")
+                                : QStringLiteral("the partial record could NOT be removed");
+    return std::unexpected(
+        QStringLiteral("Cannot append to %1: %2; %3").arg(full, write_error, cleanup));
+}
+
+/// @p full opened for deletion without following a link. An empty handle (and no error) means
+/// nothing has that name. A link is opened as itself; anything else must be an ordinary file the
+/// held directory names.
+std::expected<UniqueHandle, QString> openForRemoval(const QString& full) {
+    UniqueHandle file(openNoFollow(full, DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kAnyShare));
+    if (!file.valid()) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            return UniqueHandle{};
+        }
+        return std::unexpected(
+            QStringLiteral("Cannot open %1: %2").arg(full, lastErrorText(error)));
+    }
+    const auto tag = attributeTag(file.get());
+    if (!tag) {
+        return std::unexpected(QStringLiteral("Cannot read %1: %2").arg(full, tag.error()));
+    }
+    if (attributesAreLink(tag->FileAttributes, tag->ReparseTag)) {
+        return file;  // removed as itself, never what it points at
+    }
+    if ((tag->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return std::unexpected(QStringLiteral("%1 is a folder, not a file").arg(full));
+    }
+    if (auto where = requireResolvesTo(file.get(), full, full); !where) {
+        return std::unexpected(where.error());
+    }
+    return file;
+}
+
+}  // namespace
+
+std::expected<void, QString> appendToFile(const HeldDirectory& directory,
+                                          const QString& name,
+                                          const QByteArray& bytes,
+                                          qint64 expected_size) {
+    // OPEN_ALWAYS with FILE_FLAG_OPEN_REPARSE_POINT: a link at the name is opened as itself, then
+    // refused before a byte is written.
+    const auto file = openForAppend(directory, name);
+    if (!file) {
+        return std::unexpected(file.error());
+    }
+    const QString full = directory.filePath(name);
+    LARGE_INTEGER start{};
+    if (GetFileSizeEx(file->get(), &start) == 0) {
+        return std::unexpected(
+            QStringLiteral("Cannot append to %1: %2").arg(full, lastErrorText(GetLastError())));
+    }
+    if (expected_size >= 0 && start.QuadPart != expected_size) {
+        return std::unexpected(QStringLiteral("%1 changed before the append").arg(full));
+    }
+    return writeAtEnd(file->get(), full, start, bytes);
+}
+
+std::expected<void, QString> replaceFile(const HeldDirectory& directory,
+                                         const QString& name,
+                                         const QByteArray& bytes) {
+    auto staged = StagedFile::create(directory, name);
+    if (!staged) {
+        return std::unexpected(staged.error());
+    }
+    if (staged->device().write(bytes) != bytes.size()) {
+        return std::unexpected(QStringLiteral("Cannot write %1: %2")
+                                   .arg(staged->finalPath(), staged->device().errorString()));
+    }
+    return staged->publish(Publish::ReplaceName);  // the destructor removes it on failure
+}
+
+std::expected<void, QString> removeFile(const HeldDirectory& directory, const QString& name) {
+    if (!isSingleName(name) || !directory.isOpen()) {
+        return std::unexpected(QStringLiteral("Not a single file name: %1").arg(name));
+    }
+    const QString full = directory.filePath(name);
+    const auto file = openForRemoval(full);
+    if (!file) {
+        return std::unexpected(file.error());
+    }
+    if (!file->valid()) {
+        return {};  // nothing has that name
+    }
+    FILE_DISPOSITION_INFO disposition{};
+    disposition.DeleteFile = TRUE;
+    if (SetFileInformationByHandle(
+            file->get(), FileDispositionInfo, &disposition, sizeof(disposition)) == 0) {
+        return std::unexpected(
+            QStringLiteral("Cannot remove %1: %2").arg(full, lastErrorText(GetLastError())));
+    }
+    return {};
 }
 
 }  // namespace sak::no_follow

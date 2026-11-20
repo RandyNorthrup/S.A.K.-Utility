@@ -174,9 +174,9 @@ IAiModelClient::Request modelRequestForTask(const AiSubagentTask& task) {
     request.context = subagentContext(task);
     request.untrusted_user_messages = task.untrusted_context_messages;
     request.expected_output_schema = task.expected_output_schema;
+    request.vendor_id = task.vendor_id;
     request.model = task.model;
     request.reasoning_effort = task.reasoning_effort;
-    request.api_key = task.api_key;
     request.safety_identifier = safetyIdentifierFromRunSeed(task.run_id);
     request.token_budget = task.token_budget;
     return request;
@@ -358,6 +358,7 @@ QString usageFieldError(const QJsonObject& payload) {
     const QStringList usage_keys{
         QStringLiteral("input_tokens"),
         QStringLiteral("cached_input_tokens"),
+        QStringLiteral("cache_write_tokens"),
         QStringLiteral("output_tokens"),
         QStringLiteral("reasoning_tokens"),
         QStringLiteral("total_tokens"),
@@ -468,6 +469,8 @@ void addUsage(TokenUsage* accumulated, const TokenUsage& turn) {
     accumulated->input_tokens = addSaturatingTokens(accumulated->input_tokens, turn.input_tokens);
     accumulated->cached_input_tokens = addSaturatingTokens(accumulated->cached_input_tokens,
                                                            turn.cached_input_tokens);
+    accumulated->cache_write_tokens = addSaturatingTokens(accumulated->cache_write_tokens,
+                                                          turn.cache_write_tokens);
     accumulated->output_tokens = addSaturatingTokens(accumulated->output_tokens,
                                                      turn.output_tokens);
     accumulated->reasoning_tokens = addSaturatingTokens(accumulated->reasoning_tokens,
@@ -740,7 +743,8 @@ ActingLoopOutcome runToolCallLoop(const AttemptContext& ctx,
             outcome.m_early_attempt = {
                 .m_result = toolIterationCapResult(
                     task, ctx.m_tools.m_max_iterations, outcome.m_executed_tools, accumulated),
-                .m_retryable = false};
+                .m_retryable = false,
+            };
             return outcome;
         }
         if (!executeToolCallsForTurn(ctx, agent_token, deadline, accumulated, &outcome)) {
@@ -966,6 +970,7 @@ QJsonObject AiSubagentTask::toJson() const {
     obj[QStringLiteral("timeout_seconds")] = timeout_seconds;
     obj[QStringLiteral("token_budget")] = token_budget;
     obj[QStringLiteral("expected_output_schema")] = expected_output_schema;
+    obj.insert(QStringLiteral("vendor"), vendor_id);
     obj[QStringLiteral("model")] = model;
     obj[QStringLiteral("reasoning_effort")] = reasoning_effort;
     return obj;
@@ -992,6 +997,7 @@ AiSubagentTask AiSubagentTask::fromJson(const QJsonObject& object) {
     task.token_budget =
         readBoundedTaskInt(object, QStringLiteral("token_budget"), kDefaultSubagentTokenBudget);
     task.expected_output_schema = object.value(QStringLiteral("expected_output_schema")).toString();
+    task.vendor_id = object.value(QStringLiteral("vendor")).toString();
     task.model = object.value(QStringLiteral("model")).toString();
     task.reasoning_effort = object.value(QStringLiteral("reasoning_effort")).toString();
     return task;
@@ -1039,6 +1045,8 @@ QJsonObject AiSubagentResult::toJson() const {
     usage_obj[QStringLiteral("input_tokens")] = static_cast<double>(usage.input_tokens);
     usage_obj[QStringLiteral("cached_input_tokens")] =
         static_cast<double>(usage.cached_input_tokens);
+    usage_obj.insert(QStringLiteral("cache_write_tokens"),
+                     static_cast<double>(usage.cache_write_tokens));
     usage_obj[QStringLiteral("output_tokens")] = static_cast<double>(usage.output_tokens);
     usage_obj[QStringLiteral("reasoning_tokens")] = static_cast<double>(usage.reasoning_tokens);
     usage_obj[QStringLiteral("total_tokens")] = static_cast<double>(usage.total_tokens);
@@ -1074,6 +1082,8 @@ AiSubagentResult AiSubagentResult::fromJson(const QJsonObject& object) {
     result.usage.input_tokens = readTokenCount(usage_obj, QStringLiteral("input_tokens"));
     result.usage.cached_input_tokens = readTokenCount(usage_obj,
                                                       QStringLiteral("cached_input_tokens"));
+    result.usage.cache_write_tokens = readTokenCount(usage_obj,
+                                                     QStringLiteral("cache_write_tokens"));
     result.usage.output_tokens = readTokenCount(usage_obj, QStringLiteral("output_tokens"));
     result.usage.reasoning_tokens = readTokenCount(usage_obj, QStringLiteral("reasoning_tokens"));
     result.usage.total_tokens = readTokenCount(usage_obj, QStringLiteral("total_tokens"));

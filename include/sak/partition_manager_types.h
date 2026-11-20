@@ -138,6 +138,9 @@ enum class PartitionOperationType {
     HfsCreateSymlink,
     HfsCreateHardlink,
     HfsDeleteHardlink,
+    /// An NVMe drive's own erase of all its user data (NVMe Sanitize: Block Erase or Crypto
+    /// Erase), sent through Windows and followed through the drive's Sanitize Status log page.
+    SanitizeDisk,
 };
 
 enum class OperationRisk {
@@ -277,14 +280,24 @@ struct PartitionDiskInfo {
     /// not authoritative, so no unallocated region is synthesized for it: a populated disk whose
     /// query failed must never be presented as entirely free space.
     bool partition_enumeration_failed{false};
+    bool reliability_query_succeeded{false};  // beside the bool above: no padding between
     /// The reported reason the partition enumeration failed (empty when it succeeded).
     QString partition_enumeration_error;
-    bool reliability_query_succeeded{false};
     QString reliability_query_error;
     bool power_on_hours_known{false};
     bool read_errors_total_known{false};
     bool write_errors_total_known{false};
     bool wear_percent_known{false};
+    /// This scan ran without administrator rights, so the drive was not asked for its NVMe
+    /// Sanitize methods (nvme_sanitize_methods); a scan with them asks. Kept with the other flags:
+    /// a lone bool at the end padded the struct by 7 bytes.
+    bool nvme_sanitize_pending{false};
+    /// The NVMe Sanitize methods the drive itself offers (its SANICAP), as the scripts name them:
+    /// "block-erase", "crypto-erase", "overwrite". Read only from an NVMe drive, and only with
+    /// administrator rights; empty when the drive offers none or was not asked.
+    QStringList nvme_sanitize_methods;
+    /// Why the drive could not be asked, when it was asked and did not answer.
+    QString nvme_sanitize_error;
 };
 
 struct PartitionInventory {
@@ -396,6 +409,9 @@ struct PartitionExecutionResult {
 };
 
 [[nodiscard]] QString toDisplayString(PartitionOperationType type);
+/// An NVMe Sanitize method as a person reads it: "block-erase" is "Block Erase", "crypto-erase"
+/// "Crypto Erase", "overwrite" "Overwrite"; anything else is returned as it is.
+[[nodiscard]] QString nvmeSanitizeMethodText(const QString& method);
 [[nodiscard]] QString toDisplayString(OperationRisk risk);
 [[nodiscard]] QString toDisplayString(PartitionManagerState state);
 [[nodiscard]] QString makePartitionOperationId();

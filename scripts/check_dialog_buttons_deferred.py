@@ -5,8 +5,9 @@ A dialog opened there holds that call, and every later one, until it closes, so 
 cannot read the dialog it has just opened. Queuing the connection lets the press return first.
 
 This reads the source, so it answers for what it can follow: a connect of a button's clicked or an
-action's triggered to a slot or lambda under src/gui, and the functions those call, a few levels
-down, by name. A dialog reached through a function pointer or a signal of its own is not seen.
+action's triggered to a slot or lambda under src/gui and its subfolders (src/gui/ai_chat and the
+like), and the functions those call, a few levels down, by name, across all of them. A dialog
+reached through a function pointer or a signal of its own is not seen.
 """
 
 from __future__ import annotations
@@ -122,8 +123,8 @@ def scan_file(path: Path, text: str, bodies: dict[str, list[str]]) -> list[dict[
 
 
 def scan(root: Path) -> list[dict[str, object]]:
-    """Every press handler under root/src/gui that opens a dialog before its press returns."""
-    sources = sorted((root / "src" / "gui").glob("*.cpp"))
+    """Every press handler under root/src/gui and its subfolders that opens a dialog first."""
+    sources = sorted((root / "src" / "gui").rglob("*.cpp"))
     if not sources:
         raise SystemExit(f"No GUI sources found under {root}")
     texts = {path: strip_comments_and_strings(path.read_text(encoding="utf-8", errors="replace"))

@@ -47,7 +47,7 @@ struct IsoInfo {
     uint64_t volume_size{0};  ///< Logical volume size from volume descriptor
 
     /// @brief Whether any meaningful info was extracted
-    bool isValid() const { return !volume_label.isEmpty() || !os_name.isEmpty(); }
+    [[nodiscard]] bool isValid() const { return !volume_label.isEmpty() || !os_name.isEmpty(); }
 };
 
 /// @brief Analyze an ISO/IMG file and extract build identity information

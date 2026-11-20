@@ -7,6 +7,7 @@
 #include "sak/network_diagnostic_panel.h"
 // sak::csvEscape -- the one CSV cell writer, with the CWE-1236 formula guard.
 #include "sak/action_constants.h"
+#include "sak/app_paths.h"
 #include "sak/bandwidth_tester.h"
 #include "sak/csv_escape.h"
 #include "sak/detachable_log_window.h"
@@ -17,6 +18,7 @@
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
 #include "sak/network_adapter_admin.h"
+#include "sak/network_adapter_inspector.h"
 #include "sak/network_constants.h"
 #include "sak/network_diagnostic_controller.h"
 #include "sak/network_reset_safeguard.h"
@@ -52,7 +54,6 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QRegularExpressionValidator>
-#include <QSaveFile>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QStandardPaths>
@@ -79,22 +80,6 @@ constexpr QLatin1StringView kLanListenAddressKey{"NetworkDiagnostics/lanServerLi
 constexpr int kNetworkDetailMinHeight = 50;
 constexpr int kFirewallAnalysisMaxHeight = 120;
 constexpr int kAdapterSelectDialogMinWidth = 350;
-constexpr int kTableColumnWidthTiny = 50;
-constexpr int kTableColumnWidthSmall = 60;
-constexpr int kTableColumnWidthCompact = 65;
-constexpr int kTableColumnWidthPort = 70;
-constexpr int kTableColumnWidthMedium = 75;
-constexpr int kTableColumnWidthStandard = 80;
-constexpr int kTableColumnWidthNarrow = 90;
-// A cell's text has the theme's padding on both sides and the grid line beside it.
-constexpr int kTableColumnWidthRemotePort = 95;
-constexpr int kTableColumnWidthWide = 100;
-constexpr int kTableColumnWidthState = 105;
-constexpr int kTableColumnWidthRadio = 110;
-constexpr int kTableColumnWidthAddress = 120;
-constexpr int kTableColumnWidthName = 130;
-constexpr int kTableColumnWidthLarge = 140;
-constexpr int kTableColumnWidthXLarge = 150;
 constexpr int kFormTargetStretch = 2;
 constexpr int kFirewallTableStretch = 2;
 constexpr int kPingMinCount = 1;
@@ -479,20 +464,9 @@ void NetworkDiagnosticPanel::setupAdapterTable(QWidget* parent, QVBoxLayout* lay
     configureStandardTable(m_adapterTable, QAbstractItemView::ExtendedSelection);
     m_adapterTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
-    auto* header = m_adapterTable->horizontalHeader();
-    header->setSectionResizeMode(KAdapterColumnName, QHeaderView::Stretch);
-    header->setSectionResizeMode(KAdapterColumnType, QHeaderView::Interactive);
-    header->resizeSection(KAdapterColumnType, kTableColumnWidthNarrow);
-    // As wide as what it holds. A width measured here came from the font before the theme's style
-    // sheet applied (10 pt, and 6 px of padding each side of an item), so "Disconnected" still read
-    // "Disconnect..." on testpc1 (review 3, S15).
-    header->setSectionResizeMode(KAdapterColumnStatus, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(KAdapterColumnAddress, QHeaderView::Interactive);
-    header->resizeSection(KAdapterColumnAddress, kTableColumnWidthName);
-    header->setSectionResizeMode(KAdapterColumnMac, QHeaderView::Interactive);
-    header->resizeSection(KAdapterColumnMac, kTableColumnWidthLarge);
-    header->setSectionResizeMode(KAdapterColumnSpeed, QHeaderView::Interactive);
-    header->resizeSection(KAdapterColumnSpeed, kTableColumnWidthAddress);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KAdapterColumnName takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_adapterTable->horizontalHeader(), KAdapterColumnName);
 
     setAccessible(m_adapterTable,
                   tr("Network adapters"),
@@ -645,16 +619,10 @@ void NetworkDiagnosticPanel::setupPingResults(QWidget* widget, QVBoxLayout* layo
     m_pingTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_pingTable->verticalHeader()->setVisible(false);
 
-    auto* ping_header = m_pingTable->horizontalHeader();
-    ping_header->setSectionResizeMode(KPingColumnSequence, QHeaderView::Interactive);
-    ping_header->resizeSection(KPingColumnSequence, kTableColumnWidthTiny);
-    ping_header->setSectionResizeMode(KPingColumnAddress, QHeaderView::Stretch);
-    ping_header->setSectionResizeMode(KPingColumnStatus, QHeaderView::Interactive);
-    ping_header->resizeSection(KPingColumnStatus, kTableColumnWidthWide);
-    ping_header->setSectionResizeMode(KPingColumnRtt, QHeaderView::Interactive);
-    ping_header->resizeSection(KPingColumnRtt, kTableColumnWidthWide);
-    ping_header->setSectionResizeMode(KPingColumnTtl, QHeaderView::Interactive);
-    ping_header->resizeSection(KPingColumnTtl, kTableColumnWidthSmall);
+    m_pingTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KPingColumnAddress takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_pingTable->horizontalHeader(), KPingColumnAddress);
 
     setAccessible(m_pingTable, tr("Ping results"));
     m_pingTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -736,16 +704,10 @@ void NetworkDiagnosticPanel::setupTracerouteResults(QWidget* widget, QVBoxLayout
     m_traceTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_traceTable->verticalHeader()->setVisible(false);
 
-    auto* tr_header = m_traceTable->horizontalHeader();
-    tr_header->setSectionResizeMode(KTraceColumnHop, QHeaderView::Interactive);
-    tr_header->resizeSection(KTraceColumnHop, kTableColumnWidthTiny);
-    tr_header->setSectionResizeMode(KTraceColumnAddress, QHeaderView::Interactive);
-    tr_header->resizeSection(KTraceColumnAddress, kTableColumnWidthAddress);
-    tr_header->setSectionResizeMode(KTraceColumnHostname, QHeaderView::Stretch);
-    for (int i = KTraceColumnRttFirst; i < KTraceColumnCount; ++i) {
-        tr_header->setSectionResizeMode(i, QHeaderView::Interactive);
-        tr_header->resizeSection(i, kTableColumnWidthStandard);
-    }
+    m_traceTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KTraceColumnHostname takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_traceTable->horizontalHeader(), KTraceColumnHostname);
 
     setAccessible(m_traceTable, tr("Traceroute results"));
     m_traceTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -830,14 +792,10 @@ void NetworkDiagnosticPanel::setupMtrResults(QWidget* widget, QVBoxLayout* layou
     m_mtrTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_mtrTable->verticalHeader()->setVisible(false);
 
-    auto* mtr_header = m_mtrTable->horizontalHeader();
-    mtr_header->setSectionResizeMode(KMtrColumnHop, QHeaderView::Interactive);
-    mtr_header->resizeSection(KMtrColumnHop, kTableColumnWidthTiny);
-    mtr_header->setSectionResizeMode(KMtrColumnAddress, QHeaderView::Stretch);
-    for (int i = KMtrColumnLoss; i < KMtrColumnCount; ++i) {
-        mtr_header->setSectionResizeMode(i, QHeaderView::Interactive);
-        mtr_header->resizeSection(i, kTableColumnWidthMedium);
-    }
+    m_mtrTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KMtrColumnAddress takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_mtrTable->horizontalHeader(), KMtrColumnAddress);
 
     setAccessible(m_mtrTable, tr("MTR results"));
     m_mtrTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -955,16 +913,10 @@ void NetworkDiagnosticPanel::setupDnsResults(QWidget* widget, QVBoxLayout* layou
     m_dnsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_dnsTable->verticalHeader()->setVisible(false);
 
-    auto* dns_header = m_dnsTable->horizontalHeader();
-    dns_header->setSectionResizeMode(KDnsColumnQuery, QHeaderView::Interactive);
-    dns_header->resizeSection(KDnsColumnQuery, kTableColumnWidthXLarge);
-    dns_header->setSectionResizeMode(KDnsColumnType, QHeaderView::Interactive);
-    dns_header->resizeSection(KDnsColumnType, kTableColumnWidthSmall);
-    dns_header->setSectionResizeMode(KDnsColumnServer, QHeaderView::Interactive);
-    dns_header->resizeSection(KDnsColumnServer, kTableColumnWidthAddress);
-    dns_header->setSectionResizeMode(KDnsColumnResponseTime, QHeaderView::Interactive);
-    dns_header->resizeSection(KDnsColumnResponseTime, kTableColumnWidthWide);
-    dns_header->setSectionResizeMode(KDnsColumnAnswers, QHeaderView::Stretch);
+    m_dnsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KDnsColumnAnswers takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_dnsTable->horizontalHeader(), KDnsColumnAnswers);
 
     setAccessible(m_dnsTable, tr("DNS results"));
     m_dnsTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1101,16 +1053,10 @@ void NetworkDiagnosticPanel::setupPortScanResults(QWidget* widget, QVBoxLayout* 
     m_portTable->verticalHeader()->setVisible(false);
     m_portTable->setSortingEnabled(true);
 
-    auto* port_header = m_portTable->horizontalHeader();
-    port_header->setSectionResizeMode(KPortColumnPort, QHeaderView::Interactive);
-    port_header->resizeSection(KPortColumnPort, kTableColumnWidthPort);
-    port_header->setSectionResizeMode(KPortColumnState, QHeaderView::Interactive);
-    port_header->resizeSection(KPortColumnState, kTableColumnWidthStandard);
-    port_header->setSectionResizeMode(KPortColumnService, QHeaderView::Interactive);
-    port_header->resizeSection(KPortColumnService, kTableColumnWidthAddress);
-    port_header->setSectionResizeMode(KPortColumnResponse, QHeaderView::Interactive);
-    port_header->resizeSection(KPortColumnResponse, kTableColumnWidthWide);
-    port_header->setSectionResizeMode(KPortColumnBanner, QHeaderView::Stretch);
+    m_portTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KPortColumnBanner takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_portTable->horizontalHeader(), KPortColumnBanner);
 
     setAccessible(m_portTable, tr("Port scan results"));
     m_portTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1135,6 +1081,9 @@ QWidget* NetworkDiagnosticPanel::createBandwidthTab() {
 
     auto* iperf_group = new QGroupBox(tr("LAN Bandwidth (iPerf3)"), widget);
     auto* iperf_layout = new QVBoxLayout(iperf_group);
+    // The theme pads a group box (UI standard section 2).
+    iperf_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     setupBandwidthIperfConfig(widget, iperf_layout);
     setupBandwidthIperfControls(widget, iperf_layout);
     setupBandwidthIperfResults(widget, iperf_layout);
@@ -1237,6 +1186,13 @@ void NetworkDiagnosticPanel::setupBandwidthIperfControls(QWidget* widget,
     m_bwServerStatus->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
     iperf_btn_row->addWidget(m_bwServerStatus);
     iperf_layout->addLayout(iperf_btn_row);
+    // The test the server served: the server is one-off, so it has stopped by the time this shows,
+    // and the result would otherwise be nowhere but the Log.
+    m_bw_served_result = new QLabel(widget);
+    m_bw_served_result->setWordWrap(true);
+    m_bw_served_result->setStyleSheet(sak::ui::fontSizeStyle(sak::ui::kFontSizeStatus));
+    m_bw_served_result->setVisible(false);
+    iperf_layout->addWidget(m_bw_served_result);
     connect(m_bwListenAddress,
             &QComboBox::currentIndexChanged,
             this,
@@ -1248,6 +1204,13 @@ void NetworkDiagnosticPanel::setupBandwidthIperfControls(QWidget* widget,
 // administrator; one this PC alone can reach needs neither. Said before Start Server is pressed,
 // as the app's other administrator-only controls say it ("(requires admin)" on Reset Network),
 // and on the server's status while it is stopped.
+void NetworkDiagnosticPanel::onIperfServerTestServed(const IperfServedTest& test) {
+    Q_ASSERT(m_bw_served_result);
+    m_bw_served_result->setText(
+        tr("Last test served: %1").arg(NetworkDiagnosticController::servedTestText(test)));
+    m_bw_served_result->setVisible(true);
+}
+
 void NetworkDiagnosticPanel::updateIperfServerAdminNote() {
     const QString address = m_bwListenAddress->currentData().toString();
     const bool needs_admin = !address.isEmpty() &&
@@ -1274,6 +1237,9 @@ void NetworkDiagnosticPanel::setupBandwidthIperfResults(QWidget* widget,
 void NetworkDiagnosticPanel::setupBandwidthHttpSection(QWidget* widget, QVBoxLayout* layout) {
     auto* http_group = new QGroupBox(tr("Internet Speed (HTTP)"), widget);
     auto* http_layout = new QVBoxLayout(http_group);
+    // The theme pads a group box (UI standard section 2).
+    http_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     auto* http_btn_row = new QHBoxLayout();
     m_httpSpeedBtn = new QPushButton(tr("Run Speed Test"), widget);
     m_httpSpeedBtn->setStyleSheet(ui::kPrimaryButtonStyle);
@@ -1345,22 +1311,10 @@ void NetworkDiagnosticPanel::setupWifiTable(QWidget* widget, QVBoxLayout* layout
     m_wifiTable->verticalHeader()->setVisible(false);
     m_wifiTable->setSortingEnabled(true);
 
-    auto* wifi_header = m_wifiTable->horizontalHeader();
-    wifi_header->setSectionResizeMode(KWifiColumnSsid, QHeaderView::Stretch);
-    wifi_header->setSectionResizeMode(KWifiColumnBssid, QHeaderView::Interactive);
-    wifi_header->resizeSection(KWifiColumnBssid, kTableColumnWidthName);
-    wifi_header->setSectionResizeMode(KWifiColumnSignal, QHeaderView::Interactive);
-    wifi_header->resizeSection(KWifiColumnSignal, kTableColumnWidthMedium);
-    wifi_header->setSectionResizeMode(KWifiColumnQuality, QHeaderView::Interactive);
-    wifi_header->resizeSection(KWifiColumnQuality, kTableColumnWidthMedium);
-    wifi_header->setSectionResizeMode(KWifiColumnChannel, QHeaderView::Interactive);
-    wifi_header->resizeSection(KWifiColumnChannel, kTableColumnWidthCompact);
-    wifi_header->setSectionResizeMode(KWifiColumnBand, QHeaderView::Interactive);
-    wifi_header->resizeSection(KWifiColumnBand, kTableColumnWidthSmall);
-    wifi_header->setSectionResizeMode(KWifiColumnSecurity, QHeaderView::Interactive);
-    wifi_header->resizeSection(KWifiColumnSecurity, kTableColumnWidthRadio);
-    wifi_header->setSectionResizeMode(KWifiColumnVendor, QHeaderView::Interactive);
-    wifi_header->resizeSection(KWifiColumnVendor, kTableColumnWidthWide);
+    m_wifiTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KWifiColumnSsid takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_wifiTable->horizontalHeader(), KWifiColumnSsid);
 
     setAccessible(m_wifiTable, tr("Wi-Fi networks"));
     m_wifiTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1480,20 +1434,10 @@ void NetworkDiagnosticPanel::setupConnectionsTable(QWidget* widget, QVBoxLayout*
     m_connTable->verticalHeader()->setVisible(false);
     m_connTable->setSortingEnabled(true);
 
-    auto* conn_header = m_connTable->horizontalHeader();
-    conn_header->setSectionResizeMode(KConnectionColumnProtocol, QHeaderView::Interactive);
-    conn_header->resizeSection(KConnectionColumnProtocol, kTableColumnWidthCompact);
-    conn_header->setSectionResizeMode(KConnectionColumnLocalAddress, QHeaderView::Interactive);
-    conn_header->resizeSection(KConnectionColumnLocalAddress, kTableColumnWidthAddress);
-    conn_header->setSectionResizeMode(KConnectionColumnLocalPort, QHeaderView::Interactive);
-    conn_header->resizeSection(KConnectionColumnLocalPort, kTableColumnWidthMedium);
-    conn_header->setSectionResizeMode(KConnectionColumnRemoteAddress, QHeaderView::Interactive);
-    conn_header->resizeSection(KConnectionColumnRemoteAddress, kTableColumnWidthAddress);
-    conn_header->setSectionResizeMode(KConnectionColumnRemotePort, QHeaderView::Interactive);
-    conn_header->resizeSection(KConnectionColumnRemotePort, kTableColumnWidthRemotePort);
-    conn_header->setSectionResizeMode(KConnectionColumnState, QHeaderView::Interactive);
-    conn_header->resizeSection(KConnectionColumnState, kTableColumnWidthState);
-    conn_header->setSectionResizeMode(KConnectionColumnProcess, QHeaderView::Stretch);
+    m_connTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KConnectionColumnProcess takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_connTable->horizontalHeader(), KConnectionColumnProcess);
 
     setAccessible(m_connTable, tr("Active connections"));
     m_connTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1579,22 +1523,10 @@ void NetworkDiagnosticPanel::setupFirewallRuleTable(QWidget* widget, QVBoxLayout
     m_fwRuleTable->verticalHeader()->setVisible(false);
     m_fwRuleTable->setSortingEnabled(true);
 
-    auto* fw_header = m_fwRuleTable->horizontalHeader();
-    fw_header->setSectionResizeMode(KFirewallColumnEnabled, QHeaderView::Interactive);
-    fw_header->resizeSection(KFirewallColumnEnabled, kTableColumnWidthSmall);
-    fw_header->setSectionResizeMode(KFirewallColumnName, QHeaderView::Stretch);
-    fw_header->setSectionResizeMode(KFirewallColumnDirection, QHeaderView::Interactive);
-    fw_header->resizeSection(KFirewallColumnDirection, kTableColumnWidthStandard);
-    fw_header->setSectionResizeMode(KFirewallColumnAction, QHeaderView::Interactive);
-    fw_header->resizeSection(KFirewallColumnAction, kTableColumnWidthSmall);
-    fw_header->setSectionResizeMode(KFirewallColumnProtocol, QHeaderView::Interactive);
-    fw_header->resizeSection(KFirewallColumnProtocol, kTableColumnWidthPort);
-    fw_header->setSectionResizeMode(KFirewallColumnLocalPorts, QHeaderView::Interactive);
-    fw_header->resizeSection(KFirewallColumnLocalPorts, kTableColumnWidthWide);
-    fw_header->setSectionResizeMode(KFirewallColumnRemotePorts, QHeaderView::Interactive);
-    fw_header->resizeSection(KFirewallColumnRemotePorts, kTableColumnWidthWide);
-    fw_header->setSectionResizeMode(KFirewallColumnApplication, QHeaderView::Interactive);
-    fw_header->resizeSection(KFirewallColumnApplication, kTableColumnWidthXLarge);
+    m_fwRuleTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KFirewallColumnName takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_fwRuleTable->horizontalHeader(), KFirewallColumnName);
 
     setAccessible(m_fwRuleTable, tr("Firewall rules"));
     m_fwRuleTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1609,6 +1541,9 @@ void NetworkDiagnosticPanel::setupFirewallAnalysis(QWidget* widget, QVBoxLayout*
 
     auto* conflict_group = new QGroupBox(tr("Conflicts"), widget);
     auto* conflict_layout = new QVBoxLayout(conflict_group);
+    // The theme pads a group box (UI standard section 2).
+    conflict_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     m_fwConflictText = new QTextEdit(widget);
     m_fwConflictText->setReadOnly(true);
     m_fwConflictText->setMaximumHeight(kFirewallAnalysisMaxHeight);
@@ -1620,6 +1555,9 @@ void NetworkDiagnosticPanel::setupFirewallAnalysis(QWidget* widget, QVBoxLayout*
 
     auto* gap_group = new QGroupBox(tr("Coverage Gaps"), widget);
     auto* gap_layout = new QVBoxLayout(gap_group);
+    // The theme pads a group box (UI standard section 2).
+    gap_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     m_fwGapText = new QTextEdit(widget);
     m_fwGapText->setReadOnly(true);
     m_fwGapText->setMaximumHeight(kFirewallAnalysisMaxHeight);
@@ -1665,15 +1603,10 @@ QWidget* NetworkDiagnosticPanel::createSharesTab() {
     m_shareTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_shareTable->verticalHeader()->setVisible(false);
 
-    auto* share_header = m_shareTable->horizontalHeader();
-    share_header->setSectionResizeMode(KShareColumnName, QHeaderView::Stretch);
-    share_header->setSectionResizeMode(KShareColumnType, QHeaderView::Interactive);
-    share_header->resizeSection(KShareColumnType, kTableColumnWidthStandard);
-    share_header->setSectionResizeMode(KShareColumnRead, QHeaderView::Interactive);
-    share_header->resizeSection(KShareColumnRead, kTableColumnWidthSmall);
-    share_header->setSectionResizeMode(KShareColumnWrite, QHeaderView::Interactive);
-    share_header->resizeSection(KShareColumnWrite, kTableColumnWidthSmall);
-    share_header->setSectionResizeMode(KShareColumnRemark, QHeaderView::Stretch);
+    m_shareTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Every column as wide as what it holds and the user's to resize; the last fills the
+    // row and KShareColumnName takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_shareTable->horizontalHeader(), KShareColumnName);
 
     setAccessible(m_shareTable, tr("Network shares"));
     m_shareTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1690,6 +1623,9 @@ QWidget* NetworkDiagnosticPanel::createSharesTab() {
 QGroupBox* NetworkDiagnosticPanel::createLanServerGroup(QWidget* parent) {
     auto* group = new QGroupBox(tr("LAN Transfer Server (Receiver)"), parent);
     auto* group_layout = new QVBoxLayout(group);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     auto* row = new QHBoxLayout();
 
     row->addWidget(new QLabel(tr("Listen on:"), parent));
@@ -1767,6 +1703,9 @@ QString NetworkDiagnosticPanel::takeListenAddress(QComboBox* combo, QAnyStringVi
 QGroupBox* NetworkDiagnosticPanel::createLanClientGroup(QWidget* parent) {
     auto* group = new QGroupBox(tr("LAN Transfer Client (Sender)"), parent);
     auto* group_layout = new QVBoxLayout(group);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
     auto* target_row = new QHBoxLayout();
     target_row->addWidget(new QLabel(tr("Target:"), parent));
@@ -2104,6 +2043,10 @@ void NetworkDiagnosticPanel::connectControllerBandwidthSignals() {
                 m_bwServerStartBtn->setEnabled(false);
                 m_bwServerStopBtn->setEnabled(true);
             });
+    connect(m_controller.get(),
+            &NetworkDiagnosticController::iperfServerTestServed,
+            this,
+            &NetworkDiagnosticPanel::onIperfServerTestServed);
     connect(m_controller.get(), &NetworkDiagnosticController::iperfServerStopped, this, [this]() {
         Q_ASSERT(m_bwServerStatus);
         Q_ASSERT(m_bwServerStartBtn);
@@ -2294,6 +2237,9 @@ void NetworkDiagnosticPanel::onAdaptersScanComplete(QVector<NetworkAdapterInfo> 
 }
 
 QString NetworkDiagnosticPanel::adapterStatusText(const NetworkAdapterInfo& adapter) const {
+    if (adapter.admin_disabled) {
+        return tr("Disabled");
+    }
     if (!adapter.isConnected) {
         return tr("Disconnected");
     }
@@ -2871,11 +2817,10 @@ void NetworkDiagnosticPanel::onAdapterProperties() {
         settings_uri = QStringLiteral("ms-settings:network");
     }
 
-    // explorer.exe by absolute Windows-directory path (it is NOT a System32 binary): a
-    // shell-open is resolved through the same search order as any other launch, so a bare
-    // name would let a planted explorer.exe run. Unresolvable -> nothing is launched.
-    if (!sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"), {settings_uri})) {
-        Q_EMIT logOutput(tr("[ERROR] Could not launch Windows Settings"));
+    // Explorer at the user's level, by its absolute Windows-directory path (openInExplorer):
+    // unresolvable, or refused when elevated and the desktop shell cannot open it -> nothing.
+    if (auto opened = sak::openInExplorer({settings_uri}); !opened) {
+        Q_EMIT logOutput(tr("[ERROR] Could not launch Windows Settings: %1").arg(opened.error()));
         return;
     }
     Q_EMIT logOutput(tr("Opened %1 properties for '%2'").arg(type, adapter->name));
@@ -2995,9 +2940,11 @@ void NetworkDiagnosticPanel::onAdapterDiagnose() {
     const QString msdt = sak::system32Path(QStringLiteral("msdt.exe"));
     const AdapterDiagnosePlan plan = adapterDiagnosePlan(type,
                                                          !msdt.isEmpty() && QFile::exists(msdt));
+    // Settings opens at the user's level (openInExplorer); the troubleshooter runs with this
+    // process's rights on purpose (an elevated diagnostic).
     const bool launched =
         plan.use_settings
-            ? sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"), {plan.settings_page})
+            ? sak::openInExplorer({plan.settings_page}).has_value()
             : sak::startDetachedSystem32Tool(QStringLiteral("msdt.exe"),
                                              {QStringLiteral("/id"), plan.diagnostic_id});
     if (!launched) {
@@ -3114,19 +3061,17 @@ void NetworkDiagnosticPanel::onOpenAdapterSettings() {
         return;
     }
 
-    // Absolute paths throughout: explorer.exe from the Windows directory, control.exe from
-    // System32 (and by its real ".exe" name). A failed resolve launches nothing.
+    // Absolute paths throughout: Settings through Explorer at the user's level
+    // (openInExplorer), control.exe from System32 (and by its real ".exe" name; the adapter page
+    // runs with this process's rights on purpose). A failed resolve launches nothing.
     const auto& type = adapter->adapterType;
     bool launched = false;
     if (type == QStringLiteral("WiFi")) {
-        launched = sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"),
-                                                 {QStringLiteral("ms-settings:network-wifi")});
+        launched = sak::openInExplorer({QStringLiteral("ms-settings:network-wifi")}).has_value();
     } else if (type == QStringLiteral("Bluetooth")) {
-        launched = sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"),
-                                                 {QStringLiteral("ms-settings:bluetooth")});
+        launched = sak::openInExplorer({QStringLiteral("ms-settings:bluetooth")}).has_value();
     } else if (type == QStringLiteral("VPN")) {
-        launched = sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"),
-                                                 {QStringLiteral("ms-settings:network-vpn")});
+        launched = sak::openInExplorer({QStringLiteral("ms-settings:network-vpn")}).has_value();
     } else {
         launched = sak::startDetachedSystem32Tool(QStringLiteral("control.exe"),
                                                   {QStringLiteral("ncpa.cpl")});
@@ -3142,9 +3087,8 @@ void NetworkDiagnosticPanel::onOpenAdapterSettings() {
 }
 
 void NetworkDiagnosticPanel::onViewBluetoothDevices() {
-    if (!sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"),
-                                       {QStringLiteral("ms-settings:bluetooth")})) {
-        Q_EMIT logOutput(tr("[ERROR] Could not launch Bluetooth settings"));
+    if (auto opened = sak::openInExplorer({QStringLiteral("ms-settings:bluetooth")}); !opened) {
+        Q_EMIT logOutput(tr("[ERROR] Could not launch Bluetooth settings: %1").arg(opened.error()));
         return;
     }
     Q_EMIT logOutput(tr("Opened Bluetooth devices settings"));
@@ -3154,10 +3098,23 @@ void NetworkDiagnosticPanel::onViewBluetoothDevices() {
 
 // -- IP Configuration Actions --------------------------------------------
 
+namespace {
+
+// The servers typed into a comma-separated DNS field, each trimmed, empty ones dropped.
+QStringList dnsServerList(const QString& text) {
+    QStringList servers;
+    for (const QString& server : text.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        if (!server.trimmed().isEmpty()) {
+            servers.append(server.trimmed());
+        }
+    }
+    return servers;
+}
+
+}  // namespace
+
 bool NetworkDiagnosticPanel::promptStaticIpInput(const NetworkAdapterInfo& adapter,
-                                                 QString& ip,
-                                                 QString& mask,
-                                                 QString& gateway) {
+                                                 sak::StaticIpv4Setup& setup) {
     constexpr int kIpDialogWidth = 420;
     const QString ip_pattern = QStringLiteral(
         "^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}"
@@ -3198,6 +3155,14 @@ bool NetworkDiagnosticPanel::promptStaticIpInput(const NetworkAdapterInfo& adapt
                                                          : current_mask,
                                   QStringLiteral("255.255.255.0"));
     auto* gw_edit = make_ip_row(tr("Gateway:"), adapter.ipv4Gateway, QStringLiteral("192.168.1.1"));
+    // A static address drops the DNS servers a lease gave, so they are shown here and kept unless
+    // changed (L5, v0.9.3: Set Static IP left the adapter with no DNS server).
+    auto* dns_edit = new QLineEdit(&dialog);
+    dns_edit->setText(QStringList(adapter.ipv4DnsServers.cbegin(), adapter.ipv4DnsServers.cend())
+                          .join(QStringLiteral(", ")));
+    dns_edit->setPlaceholderText(QStringLiteral("8.8.8.8, 1.1.1.1"));
+    dns_edit->setToolTip(tr("Kept as static DNS servers; separate several with commas"));
+    form->addRow(tr("DNS Servers:"), dns_edit);
 
     auto* button_box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
                                             &dialog);
@@ -3209,9 +3174,10 @@ bool NetworkDiagnosticPanel::promptStaticIpInput(const NetworkAdapterInfo& adapt
         return false;
     }
 
-    ip = ip_edit->text().trimmed();
-    mask = mask_edit->text().trimmed();
-    gateway = gw_edit->text().trimmed();
+    setup.address = ip_edit->text().trimmed();
+    setup.mask = mask_edit->text().trimmed();
+    setup.gateway = gw_edit->text().trimmed();
+    setup.dns_servers = dnsServerList(dns_edit->text());
     return true;
 }
 
@@ -3225,27 +3191,26 @@ void NetworkDiagnosticPanel::onSetStaticIp() {
     // what selectedAdapter() returned, so a raw pointer would dangle (use-after-free).
     const NetworkAdapterInfo adapter_snapshot = *selected;
 
-    QString ip;
-    QString mask;
-    QString gateway;
-    if (!promptStaticIpInput(adapter_snapshot, ip, mask, gateway)) {
+    sak::StaticIpv4Setup setup;
+    if (!promptStaticIpInput(adapter_snapshot, setup)) {
         return;
     }
 
-    if (ip.isEmpty() || mask.isEmpty()) {
+    if (setup.address.isEmpty() || setup.mask.isEmpty()) {
         sak::showWarningLogged(this,
                                tr("Invalid Input"),
                                tr("IP address and subnet mask are required."));
         return;
     }
 
-    applyStaticIp(adapter_snapshot.name, ip, mask, gateway);
+    applyStaticIp(adapter_snapshot.name, setup);
 }
 
 void NetworkDiagnosticPanel::applyStaticIp(const QString& adapter_name,
-                                           const QString& ip,
-                                           const QString& mask,
-                                           const QString& gateway) {
+                                           const sak::StaticIpv4Setup& setup) {
+    const QString& ip = setup.address;
+    const QString& mask = setup.mask;
+    const QString& gateway = setup.gateway;
     Q_EMIT logOutput(
         tr("Setting static IP on '%1': %2 / %3 gw %4").arg(adapter_name, ip, mask, gateway));
 
@@ -3254,15 +3219,17 @@ void NetworkDiagnosticPanel::applyStaticIp(const QString& adapter_name,
     // only in DNS registration. This used to omit gwmetric, which netsh reads as metric 1 (fix
     // round S).
     launchAdapterWork(
-        [adapter_name, ip, mask, gateway]() {
-            return sak::setAdapterStaticIpv4(
-                adapter_name, ip, mask, gateway, sak::kTechnicianIpv4Dialect);
+        [adapter_name, setup] {
+            return sak::setAdapterStaticIpv4Setup(adapter_name,
+                                                  setup,
+                                                  sak::kTechnicianIpv4Dialect,
+                                                  sak::NetworkAdapterInspector::findAdapter);
         },
         [this, adapter_name, ip, mask, gateway](const sak::AdapterAdminOutcome& outcome) {
             if (outcome.succeeded) {
                 Q_EMIT statusMessage(tr("Static IP configured on '%1'").arg(adapter_name),
                                      sak::kTimerStatusMessageMs);
-                Q_EMIT logOutput(tr("Static IP configured on '%1'").arg(adapter_name));
+                Q_EMIT logOutput(outcome.message);
                 sak::logInfo("Static IP set on {}: {} / {} gw {}",
                              adapter_name.toStdString(),
                              ip.toStdString(),
@@ -3412,7 +3379,7 @@ void NetworkDiagnosticPanel::onEnableDhcp() {
     const QString adapter_name = adapter->name;
     launchAdapterWork(
         [adapter_name]() {
-            const sak::DhcpApplyOutcome outcome = sak::setAdapterDhcpMode(adapter_name);
+            const sak::DhcpApplyOutcome outcome = sak::enableAdapterDhcp(adapter_name);
             return sak::AdapterAdminOutcome{outcome.succeeded, outcome.message};
         },
         [this, adapter_name](const sak::AdapterAdminOutcome& outcome) {
@@ -5079,19 +5046,24 @@ void NetworkDiagnosticPanel::exportTableToCsv(QTableWidget* table, const QString
     if (path.isEmpty()) {
         return;
     }
+    writeTableCsv(table, path);
+}
 
-    // QSaveFile stages to a temporary and only replaces the target on commit(). A plain QFile
-    // with Truncate destroyed any existing export on open, and nothing here checked the stream
-    // afterwards -- so a disk-full or I/O failure still reported "Exported N rows".
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        Q_EMIT statusMessage(
-            tr("Could not open '%1' for CSV export: %2").arg(path, file.errorString()),
-            sak::kTimerStatusMessageMs);
+void NetworkDiagnosticPanel::writeTableCsv(QTableWidget* table, const QString& path) {
+    Q_ASSERT(table);
+    // Staged under a random name in the held folder; the target is only replaced on publish. A
+    // plain QFile with Truncate destroyed any existing export on open, and nothing here checked
+    // the stream afterwards -- so a disk-full or I/O failure still reported "Exported N rows". A
+    // link at the folder or the name is never written through.
+    auto file = sak::app_paths::stageFile(path);
+    if (!file) {
+        Q_EMIT statusMessage(tr("Could not open '%1' for CSV export: %2").arg(path, file.error()),
+                             sak::kTimerStatusMessageMs);
         return;
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as the text-mode open wrote them
 
-    QTextStream out(&file);
+    QTextStream out(&file->device());
     // Header
     QStringList headers;
     for (int col = 0; col < table->columnCount(); ++col) {
@@ -5114,8 +5086,7 @@ void NetworkDiagnosticPanel::exportTableToCsv(QTableWidget* table, const QString
     }
 
     out.flush();
-    if (out.status() != QTextStream::Ok || !file.commit()) {
-        file.cancelWriting();
+    if (out.status() != QTextStream::Ok || !file->publish(sak::no_follow::Publish::ReplaceName)) {
         Q_EMIT statusMessage(
             tr("CSV export to '%1' failed; the existing file was left unchanged.").arg(path),
             sak::kTimerStatusMessageMs);
@@ -5493,8 +5464,9 @@ void NetworkDiagnosticPanel::showSharesContextMenu(const QPoint& pos) {
                 Q_EMIT statusMessage(tr("Copied: %1").arg(unc_path), sak::kTimerBroadcastMs);
             });
             menu.addAction(tr("Open in Explorer"), this, [this, unc_path]() {
-                if (!sak::startDetachedWindowsTool(QStringLiteral("explorer.exe"), {unc_path})) {
+                if (auto opened = sak::openInExplorer({unc_path}); !opened) {
                     Q_EMIT logOutput(tr("[ERROR] Could not launch Explorer"));
+                    sak::showOpenFailureLogged(this, opened.error());
                 }
             });
         }

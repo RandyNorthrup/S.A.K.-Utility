@@ -1,4 +1,98 @@
-# Line-Coverage Baseline (R5-G14-16)
+# Coverage: the ledger (G14) and the first baselines (R5-G14-16)
+
+## The coverage ledger (G14, 2026-11-16)
+
+Line AND branch coverage of every native product suite, per subsystem, with a ratchet. It replaces
+the curated-set line measurement below as the nightly's coverage job.
+
+- **What is measured.** `scripts/build_coverage_tree.ps1` configures a clang-cl tree (Ninja,
+  RelWithDebInfo, `-DENABLE_COVERAGE=ON`) and builds every executable test CTest runs under the
+  `product` label. `scripts/run_branch_coverage.ps1 -SummaryJson ...` runs those tests (a standard
+  user, offscreen) and writes llvm-cov's per-file summary (`export -summary-only`) next to the
+  missed-branch report. MSVC emits no coverage mapping, which is why the tree is clang-cl.
+- **Subsystems.** `scripts/coverage_subsystems.json` maps each first-party file to one subsystem by
+  path; a header under `include/sak` counts with the `src/` source of the same name. Each
+  subsystem carries a floor for lines and for branches.
+- **The ratchet.** `scripts/coverage_ledger.py check` folds the summary into subsystems and compares
+  it with `scripts/coverage_baseline.json`: no subsystem's line or branch rate may fall below the
+  ledger by more than the recorded tolerance; a file the ledger does not list is new code and must
+  meet its subsystem's floors; a subsystem that measured nothing fails. `update` raises the ledger
+  from a run that passed and never lowers it; the check also compares the ledger with the one it
+  replaced (`scripts/ratchet_history.py`), so a hand edit that lowers it fails.
+- **Tiers.** T4: the nightly's `coverage` job, and the `coverage-ledger` manual hook after a local
+  coverage build. The ledger's own logic is `tests/unit/test_coverage_ledger.py` (label
+  `coverage`).
+- **Targets the coverage tree cannot compile** are listed with their reason under
+  `excluded_targets` in `scripts/coverage_subsystems.json`: test-source defects clang reports and
+  MSVC accepts. The coverage tree keeps the project's `-Werror` diagnostics
+  (`check_build_system_lint.ps1` refuses a coverage warning silence), so each is fixed in its test
+  (phase B of `docs/QUALITY_BURNDOWN.md`) and then leaves the list, which only adds measurement.
+
+### First measurement (testpc2, 2026-11-17, main f2c45ff9)
+
+clang-cl 23.1.3 coverage tree, all 257 measured test executables linked between 07:13 and 07:37
+by builds that each exited 0 (the binaries are newer than the build start; earlier binaries
+whose build log had been overwritten were not used). 261 product tests, `ctest -j2` with test
+limits scaled x5 (testpc2 was shared with other lanes), all passing, about twelve minutes of
+tests. Total: **45.0% of lines (103,075 / 228,931), 35.9% of branches (26,215 / 72,973)**, 564
+files.
+
+| Subsystem | Lines | Line rate | Branches | Branch rate | Floor line / branch |
+|---|---:|---:|---:|---:|---:|
+| actions | 2,349 / 4,146 | 56.66% | 661 / 1,304 | 50.69% | 50 / 35 |
+| ai | 12,106 / 16,229 | 74.59% | 3,907 / 6,162 | 63.40% | 70 / 55 |
+| apple-filesystems | 5,851 / 31,879 | 18.35% | 1,458 / 10,872 | 13.41% | 70 / 55 |
+| browser-and-desktop-mcp | 4,428 / 6,474 | 68.40% | 1,048 / 1,981 | 52.90% | 60 / 45 |
+| cleanup-and-uninstall | 6,176 / 10,758 | 57.41% | 2,070 / 3,966 | 52.19% | 65 / 50 |
+| core-other | 19,443 / 36,213 | 53.69% | 5,618 / 11,900 | 47.21% | 60 / 45 |
+| downloads-and-media | 4,146 / 9,164 | 45.24% | 1,163 / 3,021 | 38.50% | 65 / 50 |
+| elevation-and-process-containment | 2,044 / 3,907 | 52.32% | 663 / 1,545 | 42.91% | 60 / 45 |
+| email | 8,054 / 12,031 | 66.94% | 2,775 / 4,796 | 57.86% | 70 / 55 |
+| gui | 28,776 / 69,421 | 41.45% | 4,199 / 18,072 | 23.23% | 40 / 25 |
+| network | 5,294 / 8,514 | 62.18% | 1,528 / 2,744 | 55.69% | 55 / 40 |
+| partition-safety | 3,100 / 18,056 | 17.17% | 775 / 5,996 | 12.93% | 70 / 55 |
+| threading | 1,308 / 2,139 | 61.15% | 350 / 614 | 57.00% | 55 / 40 |
+
+- **What the denominator is.** llvm-cov counts only code linked into an instrumented test
+  executable. `src/tools/` and `src/main.cpp` are linked into none, so they are not in the table
+  at all (each has a floor, met the day a test links it), and a source no test links is invisible
+  rather than 0%. The 20 targets under `excluded_targets` and the 11 tests under `excluded_tests`
+  (layout-, time- or session-bound under a coverage build on a loaded PC; each with its reason)
+  are outside the run. partition-safety and apple-filesystems are low because their heavy tests
+  are the certification and live-disk suites, which never run here.
+- **Floors** are the bar a new file (or a newly measured subsystem) must meet, not today's rate:
+  several subsystems sit under their own floor today, and the ledger holds them at their measured
+  rate until phase B raises them.
+- **Tolerance.** Two pairs of identical runs of one tree (266 profiles each run) differed by at
+  most 0.33 points in every subsystem except elevation-and-process-containment, which differed by
+  up to 1.23 points (process start, timeout and job-object paths that depend on timing under
+  load). The ledger's tolerance is 0.5 points, with 2.0 for that subsystem alone
+  (`--subsystem-tolerance`); the history check refuses either rising.
+- **Three runner defects found on the way**, all fixed in `scripts/run_branch_coverage.ps1`:
+  - each test process wrote `sak-%p.profraw`, and Windows reuses a process ID within one run, so
+    a later process silently replaced an earlier one's profile. Two identical runs differed by up
+    to 7.3 points in one subsystem (one file 1,129 lines apart) and left 256 and 259 profiles. Now
+    `sak-%p-%m.profraw` (the binary's signature as well): 266 profiles in every run since.
+  - `llvm-cov show` over every first-party file passed 16M characters, the capture limit of
+    `process_capture.ps1`, so the missed-branch step failed after a green test run. It now writes
+    one file per source (`-output-dir`) and the runner reads them.
+  - with the developer environment imported (as the nightly does), Visual Studio's CMake puts a
+    second `ctest.exe` on PATH and the runner stopped on an array of both; it now takes the first
+    in PATH order, as it does for the LLVM tools.
+- **Drill.** The same tree measured without `test_ai_orchestrator` (the one suite that covers
+  `ai_orchestrator.cpp`) fails the ledger: "ai: lines fell from 74.59% to 71.77%" and "ai:
+  branches fell from 63.40% to 60.01%", exit 1; the second identical run passes. Nothing in the
+  tree was changed for it.
+- **What the ratchet does not see.** It is per subsystem, so a test that leaves the run while
+  other suites still cover its code passes: without `test_ai_command_guard`, ai lost 21 lines
+  (0.13 points, inside 0.5).
+
+## The R5 line-coverage baseline (R5-G14-16, historical)
+
+Kept for its reasoning and its exclusion inventory, which still applies. The nightly job it
+describes was replaced by the ledger above on 2026-11-16, and `scripts/run_coverage.ps1`
+(OpenCppCoverage, MSVC, line only) and its `coverage-measurement` manual hook were retired on
+2026-11-17 (approved); the commands below name that retired script.
 
 CODEX_REVIEW_5 MEASURED GAP 3 was that the suite had no coverage measurement of any
 kind, so "N tests pass" carried an unknown denominator. This is the first real

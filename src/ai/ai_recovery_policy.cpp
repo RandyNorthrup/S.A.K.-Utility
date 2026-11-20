@@ -43,48 +43,58 @@ AiRecoveryDecision decision(const DecisionSeed& seed) {
 }
 
 AiRecoveryDecision abortDecision(const QString& reason) {
-    return decision({.m_action = AiRecoveryAction::Abort,
-                     .m_reason = reason,
-                     .m_requires_human = false,
-                     .m_retry_allowed = false,
-                     .m_safe_to_continue = false,
-                     .m_suggested_agent = QString()});
+    return decision({
+        .m_action = AiRecoveryAction::Abort,
+        .m_reason = reason,
+        .m_requires_human = false,
+        .m_retry_allowed = false,
+        .m_safe_to_continue = false,
+        .m_suggested_agent = QString(),
+    });
 }
 
 AiRecoveryDecision askHumanDecision(const QString& reason) {
-    return decision({.m_action = AiRecoveryAction::AskHuman,
-                     .m_reason = reason,
-                     .m_requires_human = true,
-                     .m_retry_allowed = false,
-                     .m_safe_to_continue = false,
-                     .m_suggested_agent = QString()});
+    return decision({
+        .m_action = AiRecoveryAction::AskHuman,
+        .m_reason = reason,
+        .m_requires_human = true,
+        .m_retry_allowed = false,
+        .m_safe_to_continue = false,
+        .m_suggested_agent = QString(),
+    });
 }
 
 AiRecoveryDecision retryDecision(const QString& reason) {
-    return decision({.m_action = AiRecoveryAction::Retry,
-                     .m_reason = reason,
-                     .m_requires_human = false,
-                     .m_retry_allowed = true,
-                     .m_safe_to_continue = false,
-                     .m_suggested_agent = QString()});
+    return decision({
+        .m_action = AiRecoveryAction::Retry,
+        .m_reason = reason,
+        .m_requires_human = false,
+        .m_retry_allowed = true,
+        .m_safe_to_continue = false,
+        .m_suggested_agent = QString(),
+    });
 }
 
 AiRecoveryDecision continueDecision(const QString& reason) {
-    return decision({.m_action = AiRecoveryAction::ContinueDegraded,
-                     .m_reason = reason,
-                     .m_requires_human = false,
-                     .m_retry_allowed = false,
-                     .m_safe_to_continue = true,
-                     .m_suggested_agent = QString()});
+    return decision({
+        .m_action = AiRecoveryAction::ContinueDegraded,
+        .m_reason = reason,
+        .m_requires_human = false,
+        .m_retry_allowed = false,
+        .m_safe_to_continue = true,
+        .m_suggested_agent = QString(),
+    });
 }
 
 AiRecoveryDecision reassignDecision(const QString& reason, const QString& suggested_agent) {
-    return decision({.m_action = AiRecoveryAction::Reassign,
-                     .m_reason = reason,
-                     .m_requires_human = false,
-                     .m_retry_allowed = false,
-                     .m_safe_to_continue = true,
-                     .m_suggested_agent = suggested_agent});
+    return decision({
+        .m_action = AiRecoveryAction::Reassign,
+        .m_reason = reason,
+        .m_requires_human = false,
+        .m_retry_allowed = false,
+        .m_safe_to_continue = true,
+        .m_suggested_agent = suggested_agent,
+    });
 }
 
 bool isMissingInputError(const QString& error) {
@@ -97,13 +107,15 @@ bool isPolicyGateError(const QString& error) {
 
 bool isTransientError(const QString& error) {
     return containsAny(error,
-                       {"timeout",
-                        "timed out",
-                        "connection closed",
-                        "network",
-                        "http 429",
-                        "rate limit",
-                        "temporar"});
+                       {
+                           "timeout",
+                           "timed out",
+                           "connection closed",
+                           "network",
+                           "http 429",
+                           "rate limit",
+                           "temporar",
+                       });
 }
 
 bool isMalformedModelOutput(const QString& error) {

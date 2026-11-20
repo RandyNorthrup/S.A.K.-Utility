@@ -3,8 +3,7 @@
 
 #pragma once
 
-#include "sak/email_html_sanitizer.h"
-
+#include <QLatin1String>
 #include <QTextBrowser>
 #include <QUrl>
 #include <QVariant>
@@ -27,9 +26,27 @@
 /// <img src="file:///C:/Users/Username/.ssh/id_rsa"> or a remote tracking pixel would otherwise
 /// disclose local content or phone home the moment the message is selected.
 ///
-/// The policy itself is sak::emailResourceIsAllowed() in sak/email_html_sanitizer.h -- a data:
-/// whitelist, kept QtCore-only so it is unit-testable without a display.
+/// The policy itself is sak::emailResourceIsAllowed() below -- a data: whitelist, a pure function
+/// tested on its own.
 namespace sak {
+
+/// @brief True only for a resource an untrusted-email renderer may load: a self-contained data:
+/// URI.
+///
+/// Qt's rich text has no script engine, so the live exposure in a message viewer is not code
+/// execution -- it is resource loading. QTextDocument/QTextBrowser resolve <img src=...> (and a
+/// link target on activation) through loadResource(), which will read file:/// and UNC paths off
+/// the technician's machine, so <img src="file:///C:/Users/Username/.ssh/id_rsa"> discloses local
+/// content and a remote src is a tracking pixel. data: is the one scheme that cannot reach disk or
+/// network.
+///
+/// Fail closed: anything else -- file, http(s), ftp, qrc, cid, UNC, and every relative reference
+/// that would resolve against the document base -- is refused, never passed through. Pure, so it
+/// is unit-tested on its own (test_email_safe_text_browser); pdf_email_writer.cpp enforces the same
+/// rule on its render document.
+[[nodiscard]] inline bool emailResourceIsAllowed(const QUrl& url) {
+    return url.scheme().compare(QLatin1String("data"), Qt::CaseInsensitive) == 0;
+}
 
 /// QTextBrowser for untrusted message bodies: denies every non-data: resource load, and refuses
 /// to navigate on a link activation (a click would otherwise make QTextBrowser setSource() the

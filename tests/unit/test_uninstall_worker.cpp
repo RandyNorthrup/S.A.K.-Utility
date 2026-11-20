@@ -24,6 +24,7 @@ private Q_SLOTS:
     void scanLevel_values();
     void mode_values();
     void nativeUninstallSucceeded_classifiesExitCodes();
+    void anotherAccountsProgramIsNeverRunByItsUninstaller();
 };
 
 void TestUninstallWorker::construction_default() {
@@ -106,6 +107,26 @@ void TestUninstallWorker::nativeUninstallSucceeded_classifiesExitCodes() {
     QVERIFY(!UninstallWorker::nativeUninstallSucceeded(0, 0, true));
     // A non-zero process exit status is never success.
     QVERIFY(!UninstallWorker::nativeUninstallSucceeded(1, 0, false));
+}
+
+// Owner ruling 2026-11-17: a program installed for another account would have its uninstaller
+// run as this one, removing nothing of theirs: Standard mode refuses it before anything runs
+// (an uninstaller that is not there would otherwise be the first thing tried).
+void TestUninstallWorker::anotherAccountsProgramIsNeverRunByItsUninstaller() {
+    ProgramInfo program;
+    program.displayName = QStringLiteral("Notes App");
+    program.registryKeyPath = QStringLiteral(
+        "HKU\\S-1-5-21-9-9-9-1005\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Notes");
+    program.uninstallString = QStringLiteral("C:\\no_such_uninstaller_for_this_test.exe /S");
+    program.quietUninstallString = program.uninstallString;
+    program.source = ProgramInfo::Source::RegistryHKU;
+    UninstallWorker worker(program, UninstallWorker::Mode::Standard, ScanLevel::Safe, false);
+    QSignalSpy failed(&worker, &WorkerBase::failed);
+    QSignalSpy started(&worker, &UninstallWorker::nativeUninstallerStarted);
+    worker.start();
+    QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10'000);
+    QCOMPARE(failed.first().first().toInt(), static_cast<int>(sak::error_code::permission_denied));
+    QCOMPARE(started.count(), 0);
 }
 
 QTEST_MAIN(TestUninstallWorker)

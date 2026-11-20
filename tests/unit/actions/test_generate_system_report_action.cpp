@@ -7,6 +7,9 @@
 ///        report must not be reported as a successful comprehensive report.
 
 #include "sak/actions/generate_system_report_action.h"
+#include "sak/app_paths.h"
+
+#include "../../support/junction_fixture.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -14,7 +17,6 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -37,6 +39,8 @@ private Q_SLOTS:
     void activationScriptRunsAndReportsAStatus();
     void saveReportCarriesTheWriteError();
     void failedSaveLogsItsReason();
+    void reportIsNeverWrittenThroughAJunction();
+    void reportFolderIsNeverMadeThroughAJunction();
 };
 
 void GenerateSystemReportActionTests::collectorScriptsSurfaceUnavailableQueries() {
@@ -184,9 +188,9 @@ void GenerateSystemReportActionTests::saveReportCarriesTheWriteError() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     const QString path = temp.filePath(QStringLiteral("missing-folder/report.txt"));
-    QSaveFile probe(path);
-    QVERIFY(!probe.open(QIODevice::WriteOnly | QIODevice::Text));
-    const QString reason = probe.errorString();
+    const auto probe = sak::app_paths::stageFile(path);
+    QVERIFY(!probe);
+    const QString reason = probe.error();
     QVERIFY(!reason.isEmpty());
 
     Action action(temp.path());
@@ -201,9 +205,9 @@ void GenerateSystemReportActionTests::failedSaveLogsItsReason() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     const QString path = temp.filePath(QStringLiteral("missing-folder/report.txt"));
-    QSaveFile probe(path);
-    QVERIFY(!probe.open(QIODevice::WriteOnly | QIODevice::Text));
-    const QString reason = probe.errorString();
+    const auto probe = sak::app_paths::stageFile(path);
+    QVERIFY(!probe);
+    const QString reason = probe.error();
 
     Action action(temp.path());
     QString log;
@@ -227,6 +231,51 @@ void GenerateSystemReportActionTests::failedSaveLogsItsReason() {
     QVERIFY2(message.startsWith(QStringLiteral("Failed to save system inventory report: ")),
              qPrintable(message));
     QVERIFY2(!message.contains(path), qPrintable(message));
+}
+
+// Owner ruling 2026-11-11: a junction where the report folder is never redirects the write.
+void GenerateSystemReportActionTests::reportIsNeverWrittenThroughAJunction() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString canary = temp.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("the canary must survive");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString link = temp.filePath(QStringLiteral("reports"));
+    QVERIFY(sak::test::createJunction(link, canary));
+
+    Action action(temp.path());
+    const auto saved = action.saveReport(QStringLiteral("report"), link + QStringLiteral("/r.txt"));
+    QVERIFY(!saved.has_value());
+    QVERIFY(sak::test::canaryIntact(canary, canary_name, canary_bytes));
+    QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden).size(), 1);
+}
+
+// A junction on the way to the report folder is refused, never followed: QDir::mkpath made the
+// missing folders inside the junction's target (F-L4-5). The error names the folder and why.
+void GenerateSystemReportActionTests::reportFolderIsNeverMadeThroughAJunction() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString canary = temp.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("the canary must survive");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString link = temp.filePath(QStringLiteral("reports"));
+    QVERIFY(sak::test::createJunction(link, canary));
+
+    const QString folder = link + QStringLiteral("/inventory/today");
+    Action action(folder);
+    const QString error = action.ensureOutputDirectory(QDir(folder));
+    QVERIFY2(error.startsWith(
+                 QStringLiteral("The report folder could not be created: %1: ").arg(folder)),
+             qPrintable(error));
+    QVERIFY(sak::test::canaryIntact(canary, canary_name, canary_bytes));
+    QVERIFY(QDir(canary).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty());
+
+    // An ordinary missing folder is still made.
+    const QString plain = temp.filePath(QStringLiteral("plain/inventory"));
+    QCOMPARE(Action(plain).ensureOutputDirectory(QDir(plain)), QString());
+    QVERIFY(QFileInfo(plain).isDir());
 }
 
 void GenerateSystemReportActionTests::volumeSectionHasOnePercentSign() {

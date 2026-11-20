@@ -109,7 +109,8 @@ constexpr auto kProvidersResource = ":/ai/providers/providers.json";
         status[QStringLiteral("resolved_command")] = command;
         // The folder the command must really lie in when it is started (computed, like
         // resolved_command): the launcher holds the file and checks it against this.
-        status[QStringLiteral("command_root")] = QDir::cleanPath(QDir(app_dir).absolutePath());
+        status.insert(QStringLiteral("command_root"),
+                      QDir::cleanPath(QDir(app_dir).absolutePath()));
         const bool within = commandWithinAppDir(app_dir, command);
         const bool exists = within && QFileInfo::exists(command);
         status[QStringLiteral("available")] = exists;

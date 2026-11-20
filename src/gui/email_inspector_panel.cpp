@@ -6,7 +6,6 @@
 
 #include "sak/email_inspector_panel.h"
 
-#include "sak/detachable_log_window.h"
 #include "sak/email_attachment_saver.h"
 #include "sak/email_attachments_browser_dialog.h"
 #include "sak/email_calendar_dialog.h"
@@ -14,17 +13,21 @@
 #include "sak/email_contacts_dialog.h"
 #include "sak/email_file_scanner_dialog.h"
 #include "sak/email_folder_selection.h"
-#include "sak/email_html_sanitizer.h"
+#include "sak/email_preview_content.h"
+#include "sak/email_preview_pane.h"
+#include "sak/email_remote_image_fetch.h"
 #include "sak/email_safe_text_browser.h"
 #include "sak/email_view_ids.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/panel_chrome.h"
 #include "sak/pst_recurrence.h"
 #include "sak/ribbon_tool_button.h"
 #include "sak/style_constants.h"
 #include "sak/view_empty_state.h"
+#include "sak/web_host_policy.h"
 #include "sak/widget_helpers.h"
 
 #include <QApplication>
@@ -36,6 +39,7 @@
 #include <QDateTime>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -47,12 +51,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPainter>
 #include <QPainterPath>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
@@ -109,11 +109,7 @@ constexpr int kFolderSortArchive = 4;
 constexpr int kFolderSortJunkEmail = 5;
 constexpr int kFolderSortOutbox = 6;
 constexpr int kFolderSortUserFolder = 10;
-constexpr int kTaskStatusCount = 5;
 constexpr int kDefaultNoteColorIndex = 3;
-constexpr int kInlineImageAttrPrefixCaptureGroup = 1;
-constexpr int kInlineImageAttrQuoteCaptureGroup = 2;
-constexpr int kInlineImageSrcCaptureGroup = 3;
 
 class EmailSelectHeaderView : public QHeaderView {
 public:
@@ -205,26 +201,6 @@ private:
     std::function<void(bool)> m_toggle_handler;
 };
 
-/// Detect an image MIME type from raw bytes using `QImageReader`.
-/// Returns the IANA name (e.g. `image/png`) or an empty `QByteArray` if the
-/// format is not recognised.
-QByteArray detectImageMime(const QByteArray& data) {
-    QBuffer buffer;
-    buffer.setData(data);
-    if (!buffer.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-    const QByteArray fmt = QImageReader::imageFormat(&buffer).toLower();
-    if (fmt.isEmpty()) {
-        return {};
-    }
-    // Qt returns "jpeg" for JPEG; map everything else as "image/<fmt>".
-    if (fmt == "jpg" || fmt == "jpeg") {
-        return QByteArrayLiteral("image/jpeg");
-    }
-    return QByteArrayLiteral("image/") + fmt;
-}
-
 QTableWidgetItem* makeEmailSelectItem(uint64_t item_id, const QString& tooltip) {
     auto* select_cell = new QTableWidgetItem();
     select_cell->setFlags((select_cell->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsEnabled) &
@@ -234,22 +210,6 @@ QTableWidgetItem* makeEmailSelectItem(uint64_t item_id, const QString& tooltip) 
     select_cell->setToolTip(tooltip);
     select_cell->setData(Qt::UserRole, QVariant::fromValue(item_id));
     return select_cell;
-}
-
-/// Neutralise remote image/resource references in an HTML body so that
-/// `QTextBrowser` cannot reach out to the network.  `cid:` and `data:`
-/// references are preserved.
-QString stripRemoteContent(QString html) {
-    static const QRegularExpression kRemoteAttr(
-        QStringLiteral("(\\bsrc|\\bbackground|\\bposter)\\s*=\\s*[\"'](?:https?:|//)[^\"']*[\"']"),
-        QRegularExpression::CaseInsensitiveOption);
-    html.replace(kRemoteAttr, QStringLiteral("\\1=\"\""));
-
-    static const QRegularExpression kCssRemoteUrl(
-        QStringLiteral("url\\(\\s*['\"]?(?:https?:|//)[^)'\"]*['\"]?\\s*\\)"),
-        QRegularExpression::CaseInsensitiveOption);
-    html.replace(kCssRemoteUrl, QStringLiteral("none"));
-    return html;
 }
 
 }  // namespace
@@ -306,62 +266,37 @@ void EmailInspectorPanel::setupUi() {
     m_main_splitter->setSizes({email::kFolderTreeDefaultWidth, email::kContentPaneDefaultWidth});
     root_layout->addWidget(m_main_splitter, 1);
 
-    // Status bar
-    auto* status_row = new QHBoxLayout();
-    m_status_label = new QLabel(tr("Ready"), this);
-    m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
-    status_row->addWidget(m_status_label, 1);
-
-    m_progress_bar = new QProgressBar(this);
-    m_progress_bar->setMaximumWidth(email::kInspectorProgressMaxWidth);
-    m_progress_bar->setTextVisible(true);
-    m_progress_bar->setFormat(QStringLiteral("%p%"));
-    m_progress_bar->setVisible(false);
-    m_progress_bar->setAccessibleName(QStringLiteral("Email Operation Progress"));
-    status_row->addWidget(m_progress_bar);
-
-    // Stop control for the in-flight operation. Starts hidden+disabled (matching the
-    // progress bar) and is driven purely through setOperationRunning, the single
-    // operation-lifecycle chokepoint, so it is never stranded enabled after an op ends.
-    m_cancel_operation_button = new QPushButton(tr("Stop"), this);
-    m_cancel_operation_button->setEnabled(false);
-    m_cancel_operation_button->setVisible(false);
-    m_cancel_operation_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    m_cancel_operation_button->setAccessibleName(tr("Stop Email Operation"));
-    m_cancel_operation_button->setToolTip(tr("Stop the running email operation"));
-    connect(m_cancel_operation_button,
-            &QAbstractButton::clicked,
-            m_controller.get(),
-            &EmailInspectorController::cancelOperation);
-    status_row->addWidget(m_cancel_operation_button);
-
-    root_layout->addLayout(status_row);
-
-    addPreviewControlRow(root_layout);
+    // No status row of its own: the status and the item count are the panel's status in the main
+    // window's status bar, whose progress bar shows the running operation (progressUpdate).
+    addFooterControls();
 }
 
-void EmailInspectorPanel::addPreviewControlRow(QVBoxLayout* root_layout) {
-    Q_ASSERT(root_layout);
+void EmailInspectorPanel::addFooterControls() {
+    PanelChrome* chrome = PanelChrome::of(this);
 
-    m_images_toggle_switch = new LogToggleSwitch(tr("Images"), this);
-    m_images_toggle_switch->setToolTip(
+    // Preview options, check boxes in the Email page's Log footer row.
+    m_images_check = new QCheckBox(tr("Images"), this);
+    m_images_check->setAccessibleName(tr("Images"));
+    m_images_check->setToolTip(
         tr("Load images and remote content in the preview (off by default for security)"));
-    connect(m_images_toggle_switch, &LogToggleSwitch::toggled, this, [this](bool on) {
+    connect(m_images_check, &QCheckBox::toggled, this, [this](bool on) {
         m_show_images = on;
         if (on && !m_current_detail.body_html.isEmpty()) {
             fetchRemoteImages(m_current_detail.body_html);
         }
         displayItemDetail(m_current_detail);
     });
-    m_html_toggle_switch = new LogToggleSwitch(tr("HTML"), this);
-    m_html_toggle_switch->setToolTip(tr("Render HTML body (off shows plain text)"));
-    m_html_toggle_switch->setChecked(true);
-    connect(m_html_toggle_switch, &LogToggleSwitch::toggled, this, [this](bool on) {
+    m_html_check = new QCheckBox(tr("HTML"), this);
+    m_html_check->setAccessibleName(tr("HTML"));
+    m_html_check->setToolTip(tr("Render HTML body (off shows plain text)"));
+    m_html_check->setChecked(true);
+    connect(m_html_check, &QCheckBox::toggled, this, [this](bool on) {
         m_show_html = on;
         displayItemDetail(m_current_detail);
     });
-    auto* log_toggle_layout = new QHBoxLayout();
-    log_toggle_layout->addStretch();
+    chrome->addFooterWidget(m_images_check, FooterRole::Option);
+    chrome->addFooterWidget(m_html_check, FooterRole::Option);
+
     m_export_emails_button = new QPushButton(tr("Save Selected Email"), this);
     m_export_emails_button->setEnabled(false);
     m_export_emails_button->setAccessibleName(QStringLiteral("Save Selected Email"));
@@ -372,12 +307,22 @@ void EmailInspectorPanel::addPreviewControlRow(QVBoxLayout* root_layout) {
             this,
             &EmailInspectorPanel::onExportClicked,
             Qt::QueuedConnection);
-    log_toggle_layout->addWidget(m_export_emails_button);
-    log_toggle_layout->addSpacing(sak::ui::kSpacingLarge);
-    log_toggle_layout->addWidget(m_images_toggle_switch);
-    log_toggle_layout->addSpacing(sak::ui::kSpacingLarge);
-    log_toggle_layout->addWidget(m_html_toggle_switch);
-    root_layout->addLayout(log_toggle_layout);
+    chrome->addFooterWidget(m_export_emails_button, FooterRole::Primary);
+
+    // Stop control for the in-flight operation. Starts hidden+disabled and is driven purely
+    // through setOperationRunning, the single operation-lifecycle chokepoint, so it is never
+    // stranded enabled after an op ends.
+    m_cancel_operation_button = new QPushButton(tr("Stop"), this);
+    m_cancel_operation_button->setEnabled(false);
+    m_cancel_operation_button->setVisible(false);
+    m_cancel_operation_button->setStyleSheet(ui::kSecondaryButtonStyle);
+    m_cancel_operation_button->setAccessibleName(tr("Stop Email Operation"));
+    m_cancel_operation_button->setToolTip(tr("Stop the running email operation"));
+    connect(m_cancel_operation_button,
+            &QAbstractButton::clicked,
+            m_controller.get(),
+            &EmailInspectorController::cancelOperation);
+    chrome->addFooterWidget(m_cancel_operation_button, FooterRole::Cancel);
 }
 
 // ============================================================================
@@ -386,8 +331,9 @@ void EmailInspectorPanel::addPreviewControlRow(QVBoxLayout* root_layout) {
 
 namespace {
 
-constexpr int kRibbonIconSize = 28;
-constexpr int kRibbonSearchIconInset = 6;
+/// The ribbon's icons on the icon scale (docs/UI_STANDARD.md section 7: ribbon 24 or 32); 28 was
+/// off it (L14b icon-size gate).
+constexpr int kRibbonIconSize = 24;
 constexpr int kRibbonButtonWidth = 64;
 constexpr int kRibbonButtonHeight = 56;
 
@@ -493,8 +439,8 @@ void EmailInspectorPanel::addRibbonSearchGroup(QHBoxLayout* layout, QWidget* rib
 
     m_search_button = new QPushButton(ribbon);
     m_search_button->setIcon(QIcon(QStringLiteral(":/icons/icons/icons8-search.svg")));
-    m_search_button->setIconSize(
-        QSize(kRibbonIconSize - kRibbonSearchIconInset, kRibbonIconSize - kRibbonSearchIconInset));
+    // A button's icon (docs/UI_STANDARD.md section 7), not the ribbon's: 22 px was off the scale.
+    m_search_button->setIconSize(QSize(ui::kUiIconSmall, ui::kUiIconSmall));
     m_search_button->setFixedSize(ui::kUiButtonHeightDialog, ui::kUiButtonHeightDialog);
     m_search_button->setEnabled(false);
     m_search_button->setToolTip(tr("Search"));
@@ -549,14 +495,18 @@ QWidget* EmailInspectorPanel::createSearchFilterRow() {
         QString label;
         sak::EmailItemType type{};
     };
-    const QVector<TypeChoice> types{{.label = tr("Any type"), .type = sak::EmailItemType::Unknown},
-                                    {.label = tr("Email"), .type = sak::EmailItemType::Email},
-                                    {.label = tr("Calendar"), .type = sak::EmailItemType::Calendar},
-                                    {.label = tr("Contact"), .type = sak::EmailItemType::Contact},
-                                    {.label = tr("Task"), .type = sak::EmailItemType::Task},
-                                    {.label = tr("Note"), .type = sak::EmailItemType::StickyNote},
-                                    {.label = tr("Journal"),
-                                     .type = sak::EmailItemType::JournalEntry}};
+    const QVector<TypeChoice> types{
+        {.label = tr("Any type"), .type = sak::EmailItemType::Unknown},
+        {.label = tr("Email"), .type = sak::EmailItemType::Email},
+        {.label = tr("Calendar"), .type = sak::EmailItemType::Calendar},
+        {.label = tr("Contact"), .type = sak::EmailItemType::Contact},
+        {.label = tr("Task"), .type = sak::EmailItemType::Task},
+        {.label = tr("Note"), .type = sak::EmailItemType::StickyNote},
+        {
+            .label = tr("Journal"),
+            .type = sak::EmailItemType::JournalEntry,
+        },
+    };
     for (const TypeChoice& choice : types) {
         m_filter_type_combo->addItem(choice.label, static_cast<int>(choice.type));
     }
@@ -633,7 +583,8 @@ QWidget* EmailInspectorPanel::createRibbon() {
     auto* layout = new QHBoxLayout(ribbon);
     layout->setContentsMargins(
         ui::kMarginSmall, ui::kMarginTight, ui::kMarginSmall, ui::kMarginTight);
-    layout->setSpacing(ui::kSpacingTight);
+    // Dense groups, 6 px apart (L14b): Scan/Open/Close, Search/Filters, Contacts/Calendar.
+    layout->setSpacing(ui::kSpacingSmall);
 
     addRibbonFileGroup(layout, ribbon);
     addRibbonSearchGroup(layout, ribbon);
@@ -683,13 +634,8 @@ QWidget* EmailInspectorPanel::createContentArea() {
 }
 
 QVBoxLayout* EmailInspectorPanel::createItemPagingRow(QWidget* group) {
-    m_item_count_label = new QLabel(group);
-    m_item_count_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
-    // On a line of its own, wrapping: beside the paging controls its text set the Items pane's
-    // narrowest width, so "4 search result(s) (filtered)" pushed the Folders pane from 293 to
-    // 240 px and back again with "6 items" (UI review F46).
-    m_item_count_label->setWordWrap(true);
-
+    // The item count is a status secondary (showItemCount), not a label over the list: its text
+    // set the Items pane's narrowest width there (UI review F46).
     m_page_size_combo = new QComboBox(group);
     m_page_size_combo->addItems(
         {tr("50"), tr("100"), tr("250"), tr("500"), tr("1000"), tr("5000")});
@@ -714,6 +660,9 @@ QVBoxLayout* EmailInspectorPanel::createItemPagingRow(QWidget* group) {
     });
 
     m_page_label = new QLabel(group);
+    m_page_label->setObjectName(QStringLiteral("emailPageIndicator"));
+    // "Page 2 of 5" beside the arrows is part of the paging control, the one count a panel keeps.
+    m_page_label->setProperty(sak::kCountInControlProperty, true);
     m_page_label->setMinimumWidth(email::kPageIndicatorMinWidth);
     m_page_label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
@@ -736,6 +685,7 @@ QVBoxLayout* EmailInspectorPanel::createItemPagingRow(QWidget* group) {
     // The two arrows side by side, the page after them: with the page between them ">" sat 120 px
     // from "<" in the middle of the pane (review 5, Z20).
     auto* paging_row = new QHBoxLayout();
+    paging_row->setSpacing(ui::kSpacingSmall);
     paging_row->addWidget(m_prev_page_button);
     paging_row->addWidget(m_next_page_button);
     paging_row->addWidget(m_page_label);
@@ -745,7 +695,6 @@ QVBoxLayout* EmailInspectorPanel::createItemPagingRow(QWidget* group) {
 
     auto* rows = new QVBoxLayout();
     rows->setSpacing(sak::ui::kSpacingTight);
-    rows->addWidget(m_item_count_label);
     rows->addLayout(paging_row);
     return rows;
 }
@@ -778,16 +727,10 @@ void EmailInspectorPanel::configureItemListTable(QWidget* group) {
     m_item_list->horizontalHeader()->setSortIndicator(kNoSortSection, Qt::AscendingOrder);
     m_item_list->setSortingEnabled(true);
     m_item_list->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_item_list->horizontalHeader()->setStretchLastSection(true);
-    m_item_list->horizontalHeader()->setSectionResizeMode(ColSelect, QHeaderView::Fixed);
-    m_item_list->setColumnWidth(ColSelect, email::kAttachmentIndicatorColumnWidth);
-    m_item_list->setColumnWidth(ColSubject, email::kSubjectColumnWidth);
-    m_item_list->setColumnWidth(ColFrom, email::kSenderColumnWidth);
-    m_item_list->setColumnWidth(ColDate, email::kDateColumnWidth);
-    m_item_list->setColumnWidth(ColSize, email::kSizeColumnWidth);
-    m_item_list->setColumnWidth(ColType, email::kTypeColumnWidth);
-    // "From / Name" was cut to "From / N" (UI review S15).
-    fitHeaderLabels(m_item_list);
+    // Every column the user's to resize, each as wide as its contents and never under its header
+    // ("From / Name" was cut to "From / N", UI review S15), the subject the room left, the last
+    // filling the row (docs/UI_STANDARD.md section 8; the check-box column was fixed: L14b gate).
+    fitColumnsToContents(m_item_list->horizontalHeader(), ColSubject);
     m_item_list->verticalHeader()->setVisible(false);
 
     connect(
@@ -848,14 +791,11 @@ QWidget* EmailInspectorPanel::createContentTab() {
     layout->setSpacing(ui::kSpacingTight);
 
 
-    // Renders attacker-authored message markup: EmailSafeTextBrowser denies every non-data:
-    // resource load (no file:/// disclosure, no remote tracking pixel) and refuses to navigate
-    // on a link activation. See sak/email_safe_text_browser.h.
-    m_content_browser = new EmailSafeTextBrowser(this);
-    m_content_browser->setAccessibleName(QStringLiteral("Email Content"));
-    m_content_browser->setPlaceholderText(tr("Select an email to preview its contents"));
-    m_content_browser->setStyleSheet(ui::emailContentBrowserStyle());
-    layout->addWidget(m_content_browser, 1);
+    // Message markup is shown only in the web host's UNTRUSTED view (JavaScript off, nothing
+    // fetched, a strict CSP), made on the first HTML message; everything else is plain text.
+    m_preview = new EmailPreviewPane(tr("Select an email to preview its contents"), container);
+    connect(m_preview, &EmailPreviewPane::logOutput, this, &EmailInspectorPanel::logMessage);
+    layout->addWidget(m_preview, 1);
 
     return container;
 }
@@ -898,7 +838,9 @@ QWidget* EmailInspectorPanel::createAttachmentsTab() {
         {tr("Filename"), tr("Size"), tr("MIME Type"), tr("Content ID")});
     m_attachments_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_attachments_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_attachments_table->horizontalHeader()->setStretchLastSection(true);
+    // Each column as wide as its contents, never under its header (Filename, MIME Type and
+    // Content ID started at 100 px: L14b gate), the file name the room left.
+    fitColumnsToContents(m_attachments_table->horizontalHeader(), 0);
     m_attachments_table->verticalHeader()->setVisible(false);
     // Empty-only overlay (self-managed, parented to the table): attachments arrive with
     // the item detail, not via a separate scan.
@@ -1103,7 +1045,7 @@ void EmailInspectorPanel::connectControllerCommonSignals() {
                 if (m_dialog_active) {
                     return;
                 }
-                m_progress_bar->setValue(percent);
+                Q_EMIT progressUpdate(percent, sak::kPercentMax);
                 updateStatusBar(status);
             });
 }
@@ -1140,7 +1082,17 @@ void EmailInspectorPanel::onOpenFileClicked() {
     if (path.isEmpty()) {
         return;
     }
+    openMailFile(path);
+}
+
+void EmailInspectorPanel::openMailFile(const QString& path) {
     m_controller->openFile(path);
+    // The open reads the store on a worker thread: the status says what is being opened from the
+    // click, beside the busy bar and Stop (setOperationRunning), until the folders are listed. A
+    // refused or unsupported file has said why already.
+    if (m_controller->currentState() == EmailInspectorController::State::Opening) {
+        updateStatusBar(tr("Opening %1...").arg(QFileInfo(path).fileName()));
+    }
 }
 
 void EmailInspectorPanel::onCloseFileClicked() {
@@ -1173,7 +1125,7 @@ void EmailInspectorPanel::onItemListCellClicked(int row, int column) {
     if (row < 0 || row >= m_item_list->rowCount()) {
         return;
     }
-    auto* subject_item = m_item_list->item(row, ColSubject);
+    const auto* subject_item = m_item_list->item(row, ColSubject);
     if (subject_item == nullptr) {
         return;
     }
@@ -1203,7 +1155,7 @@ void EmailInspectorPanel::onItemListContextMenu(const QPoint& pos) {
     menu.addAction(tr("Copy Subject"), this, [this] {
         const int row = m_item_list->currentRow();
         if (row >= 0) {
-            auto* subject_item = m_item_list->item(row, ColSubject);
+            const auto* subject_item = m_item_list->item(row, ColSubject);
             if (subject_item) {
                 QApplication::clipboard()->setText(subject_item->text());
             }
@@ -1280,7 +1232,8 @@ void EmailInspectorPanel::onFolderTreeContextMenu(const QPoint& pos) {
         {.label = tr("HTML..."), .format = sak::ExportFormat::Html},
         {.label = tr("Text..."), .format = sak::ExportFormat::Text},
         {.label = tr("PDF..."), .format = sak::ExportFormat::Pdf},
-        {.label = tr("CSV..."), .format = sak::ExportFormat::CsvEmails}};
+        {.label = tr("CSV..."), .format = sak::ExportFormat::CsvEmails},
+    };
     for (const AllExportChoice& choice : all_choices) {
         all_menu->addAction(choice.label, this, [this, format = choice.format] {
             exportAllMailFoldersAs(format);
@@ -1410,7 +1363,7 @@ void EmailInspectorPanel::startSearch(const QString& query,
     m_item_list->setRowCount(0);
     m_item_empty_state->setEmptyText(tr("No matches"));
     m_item_empty_state->setLoading(tr("Searching..."));
-    m_item_count_label->clear();
+    showItemCount(QString());
     updatePageControls();
 }
 
@@ -1426,7 +1379,7 @@ void EmailInspectorPanel::finishSearchResults(int total_hits) {
     } else if (searchFiltersActive()) {
         label += tr(" (filtered)");
     }
-    m_item_count_label->setText(label);
+    showItemCount(label);
     updateItemListHeaderCheckState();
 }
 
@@ -1438,7 +1391,7 @@ std::optional<uint64_t> EmailInspectorPanel::itemIdForRow(int row) const {
     if (m_item_list == nullptr || row < 0 || row >= m_item_list->rowCount()) {
         return std::nullopt;
     }
-    auto* subject_item = m_item_list->item(row, ColSubject);
+    const auto* subject_item = m_item_list->item(row, ColSubject);
     if (subject_item == nullptr) {
         return std::nullopt;
     }
@@ -1477,7 +1430,7 @@ void EmailInspectorPanel::updateItemListHeaderCheckState() {
     int selectable_count = 0;
     int checked_count = 0;
     for (int row = 0; row < m_item_list->rowCount(); ++row) {
-        auto* select_item = m_item_list->item(row, ColSelect);
+        const auto* select_item = m_item_list->item(row, ColSelect);
         if (select_item == nullptr || !select_item->flags().testFlag(Qt::ItemIsUserCheckable)) {
             continue;
         }
@@ -1503,7 +1456,7 @@ QVector<uint64_t> EmailInspectorPanel::checkedItemIds() const {
     }
     ids.reserve(m_item_list->rowCount());
     for (int row = 0; row < m_item_list->rowCount(); ++row) {
-        auto* select_item = m_item_list->item(row, ColSelect);
+        const auto* select_item = m_item_list->item(row, ColSelect);
         if (select_item == nullptr || select_item->checkState() != Qt::Checked) {
             continue;
         }
@@ -1728,8 +1681,12 @@ void EmailInspectorPanel::onSaveAttachmentClicked() {
     if (dir.isEmpty()) {
         return;
     }
-    const QVector<sak::AttachmentRef> refs{sak::AttachmentRef{
-        .message_id = *source, .index = m_current_detail.attachments.at(row).index}};
+    const QVector<sak::AttachmentRef> refs{
+        sak::AttachmentRef{
+            .message_id = *source,
+            .index = m_current_detail.attachments.at(row).index,
+        },
+    };
     startAttachmentBatch(dir, refs);
 }
 
@@ -1766,6 +1723,7 @@ void EmailInspectorPanel::onStateChanged(EmailInspectorController::State state) 
 }
 
 void EmailInspectorPanel::onFileOpened(sak::PstFileInfo info) {
+    m_store_info = info;
     m_close_button->setEnabled(true);
     m_search_edit->setEnabled(true);
     m_search_button->setEnabled(true);
@@ -1785,18 +1743,19 @@ void EmailInspectorPanel::onFolderTreeLoaded(sak::PstFolderTree tree) {
 }
 
 void EmailInspectorPanel::onFileClosed() {
+    m_store_info = {};
     m_folder_tree->clear();
     m_item_list->setRowCount(0);
     m_item_empty_state->clearLoading();
     m_showing_search_results = false;
     m_item_empty_state->setEmptyText(tr("Select a folder to list its items"));
     updateItemListHeaderCheckState();
-    m_content_browser->clear();
+    m_preview->clear();
     m_headers_browser->clear();
     m_properties_table->setRowCount(0);
     m_attachments_table->setRowCount(0);
-    m_status_label->clear();
-    m_item_count_label->clear();
+    // Nothing open is nothing to report: no "Ready" in the panel's status.
+    PanelChrome::of(this)->clearStatus();
     m_current_items.clear();
     m_current_folder_id = 0;
     m_current_item_id.reset();
@@ -1808,6 +1767,9 @@ void EmailInspectorPanel::onFileClosed() {
     m_calendar_folder_ids.clear();
     m_cached_folder_tree.clear();
     m_mbox_active = false;
+    m_inline_images.clear();
+    m_remote_images.clear();
+    cancelRemoteFetches();
     m_batch_save.reset();
 
     m_close_button->setEnabled(false);
@@ -1824,7 +1786,7 @@ void EmailInspectorPanel::onFileClosed() {
     m_filter_button->setChecked(false);
     m_filter_button->setEnabled(false);
 
-    updateStatusBar(tr("Ready"));
+    Q_EMIT statusMessage(tr("Ready"), kTimerStatusDefaultMs);
 }
 
 void EmailInspectorPanel::onFolderItemsLoaded(uint64_t /*folder_id*/,
@@ -1844,9 +1806,9 @@ void EmailInspectorPanel::onFolderItemsLoaded(uint64_t /*folder_id*/,
     const int first = (items.isEmpty()) ? 0 : ((m_current_page * page_size) + 1);
     const int last = (m_current_page * page_size) + static_cast<int>(items.size());
     if (total > items.size()) {
-        m_item_count_label->setText(tr("Showing %1\u2013%2 of %3").arg(first).arg(last).arg(total));
+        showItemCount(tr("Showing %1\u2013%2 of %3").arg(first).arg(last).arg(total));
     } else {
-        m_item_count_label->setText(tr("%1 items").arg(total));
+        showItemCount(tr("%1 items").arg(total));
     }
     updatePageControls();
 }
@@ -1858,6 +1820,7 @@ void EmailInspectorPanel::onItemDetailLoaded(sak::PstItemDetail detail) {
     // New item -- the per-message inline-image cache is invalid.
     m_inline_images.clear();
     m_remote_images.clear();
+    cancelRemoteFetches();
     m_redraw_timer->stop();
 
     // Commit the identity the response itself carries, not the most recently
@@ -1985,7 +1948,9 @@ void EmailInspectorPanel::onSearchHit(sak::EmailSearchHit hit) {
 
     auto* subject_cell = new QTableWidgetItem(hit.subject);
     subject_cell->setData(Qt::UserRole, QVariant::fromValue(hit.item_node_id));
-    subject_cell->setToolTip(tr("Found in %1 (%2)").arg(hit.folder_path, hit.match_field));
+    // The folder path comes from the mail file: the tooltip shows it as written.
+    subject_cell->setToolTip(
+        plainToolTip(tr("Found in %1 (%2)").arg(hit.folder_path, hit.match_field)));
     m_item_list->setItem(row, ColSubject, subject_cell);
 
     m_item_list->setItem(row, ColFrom, new QTableWidgetItem(hit.sender));
@@ -2007,38 +1972,33 @@ void EmailInspectorPanel::onSearchComplete(int total_hits) {
 
 void EmailInspectorPanel::onSearchCancelled(int partial_hits) {
     finishSearchResults(partial_hits);
-    // A user-initiated cancel is not a failure, but the results ARE partial -- show it in the
-    // caution colour so it never reads as a clean "Search complete". The colour is applied
-    // AFTER updateStatusBar because that method resets the label style to muted on every call.
+    // A user-initiated cancel is not a failure, but the results ARE partial -- the words say so,
+    // in the caution colour, so it never reads as a clean "Search complete".
     updateStatusBar(tr("Search cancelled: %1")
-                        .arg(countOf(partial_hits, tr("partial result"), tr("partial results"))));
-    m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorWarning));
+                        .arg(countOf(partial_hits, tr("partial result"), tr("partial results"))),
+                    StatusTone::Warning);
 }
 
 void EmailInspectorPanel::onExportStarted(int total) {
-    m_progress_bar->setVisible(true);
-    m_progress_bar->setRange(0, total);
-    m_progress_bar->setValue(0);
+    Q_EMIT progressUpdate(0, total);
     updateStatusBar(tr("Exporting %1 items...").arg(total));
 }
 
 void EmailInspectorPanel::onExportProgress(int done, int total, qint64 /*bytes*/) {
-    m_progress_bar->setRange(0, total);
-    m_progress_bar->setValue(done);
+    Q_EMIT progressUpdate(done, total);
 }
 
 void EmailInspectorPanel::onExportComplete(sak::EmailExportResult result) {
-    m_progress_bar->setVisible(false);
+    // The bar goes, as it did beside the panel's own status line: the result says how it ended.
+    Q_EMIT progressReset();
     if (result.items_failed > 0 || !result.errors.isEmpty()) {
         // A partial or failed export must not read as a clean success. Surface the failed
-        // count and every recorded error instead of the flat "Export complete". The error
-        // colour is applied AFTER updateStatusBar, which resets the label style to muted on
-        // every call -- setting it first (as this once did) was silently overwritten.
+        // count and every recorded error, in the error colour, instead of "Export complete".
         updateStatusBar(tr("Export INCOMPLETE: %1 exported, %2 failed (to %3)")
                             .arg(result.items_exported)
                             .arg(result.items_failed)
-                            .arg(result.export_path));
-        m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorError));
+                            .arg(result.export_path),
+                        StatusTone::Error);
         Q_EMIT logOutput(tr("Export INCOMPLETE: %1 exported, %2 failed (%3 bytes)")
                              .arg(result.items_exported)
                              .arg(result.items_failed)
@@ -2056,8 +2016,8 @@ void EmailInspectorPanel::onExportComplete(sak::EmailExportResult result) {
         updateStatusBar(tr("Export complete: %1 to %2, with %3 in the log")
                             .arg(exported,
                                  result.export_path,
-                                 countOf(result.notes.size(), tr("note"), tr("notes"))));
-        m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorWarning));
+                                 countOf(result.notes.size(), tr("note"), tr("notes"))),
+                        StatusTone::Warning);
         for (const QString& note : result.notes) {
             Q_EMIT logOutput(tr("  Export note: %1").arg(note));
         }
@@ -2068,10 +2028,7 @@ void EmailInspectorPanel::onErrorOccurred(QString message) {
     // A folder fetch may have failed: clear any loading overlay so the item list is
     // never left showing a loading message after the operation ended in error.
     m_item_empty_state->clearLoading();
-    // Colour applied AFTER updateStatusBar: that method resets the label style to muted every
-    // call, so an error colour set beforehand was silently overwritten and never shown.
-    updateStatusBar(tr("Error: %1").arg(message));
-    m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorError));
+    updateStatusBar(tr("Error: %1").arg(message), StatusTone::Error);
     sak::logError("Email Tools: {}", message.toStdString());
     Q_EMIT logOutput(tr("Error: %1").arg(message));
 
@@ -2177,7 +2134,7 @@ void EmailInspectorPanel::onMboxMessagesLoaded(QVector<sak::MboxMessage> message
     if (filtered > 0) {
         label += tr("  [%1 blank filtered]").arg(filtered);
     }
-    m_item_count_label->setText(label);
+    showItemCount(label);
     updatePageControls();
 }
 
@@ -2190,6 +2147,7 @@ void EmailInspectorPanel::onMboxMessageDetailLoaded(sak::MboxMessageDetail detai
     // URL would render bytes from the message just closed.
     m_inline_images.clear();
     m_remote_images.clear();
+    cancelRemoteFetches();
     m_redraw_timer->stop();
 
     // Commit the identity the response carries (attachment saves read it) and keep the full
@@ -2237,14 +2195,17 @@ void EmailInspectorPanel::onMboxMessageDetailLoaded(sak::MboxMessageDetail detai
 
 void EmailInspectorPanel::setOperationRunning(bool running) {
     m_open_button->setEnabled(!running);
-    m_progress_bar->setVisible(running);
     // Show+enable the Stop control on the running edge; hide+disable it on EVERY terminal
     // edge (success, error, or the cancel itself all reach here via onStateChanged(Idle)),
     // so the cancel is never stranded enabled after the operation ends.
     m_cancel_operation_button->setVisible(running);
     m_cancel_operation_button->setEnabled(running);
+    // The main window's status-bar bar: busy while running, gone at every end, as the panel's
+    // own bar was.
     if (running) {
-        m_progress_bar->setRange(0, 0);
+        Q_EMIT progressUpdate(0, 0);
+    } else {
+        Q_EMIT progressReset();
     }
 }
 
@@ -2310,8 +2271,7 @@ void EmailInspectorPanel::populateFolderTree(const sak::PstFolderTree& tree) {
         auto* item = new QTreeWidgetItem(m_folder_tree);
         --m_folder_tree_budget;
         item->setIcon(0, folderIcon(folder->display_name));
-        item->setText(
-            0, QStringLiteral("%1 (%2)").arg(folder->display_name).arg(folder->content_count));
+        setFolderItemText(item, *folder, &m_store_info);
         item->setData(0, Qt::UserRole, QVariant::fromValue(folder->node_id));
         for (const auto& child : folder->children) {
             addFolderToTree(item, child);
@@ -2341,8 +2301,7 @@ void EmailInspectorPanel::addFoldersOutsideMailTree(const sak::PstFolderTree& tr
         auto* item = new QTreeWidgetItem(group);
         --m_folder_tree_budget;
         item->setIcon(0, folderIcon(folder->display_name));
-        item->setText(
-            0, QStringLiteral("%1 (%2)").arg(folder->display_name).arg(folder->content_count));
+        setFolderItemText(item, *folder, nullptr);
         item->setData(0, Qt::UserRole, QVariant::fromValue(folder->node_id));
     }
 }
@@ -2357,7 +2316,7 @@ void EmailInspectorPanel::addFolderToTree(QTreeWidgetItem* parent, const sak::Ps
     auto* item = new QTreeWidgetItem(parent);
     --m_folder_tree_budget;
     item->setIcon(0, folderIcon(folder.display_name));
-    item->setText(0, QStringLiteral("%1 (%2)").arg(folder.display_name).arg(folder.content_count));
+    setFolderItemText(item, folder, nullptr);
     item->setData(0, Qt::UserRole, QVariant::fromValue(folder.node_id));
     for (const auto& child : folder.children) {
         addFolderToTree(item, child);
@@ -2367,6 +2326,37 @@ void EmailInspectorPanel::addFolderToTree(QTreeWidgetItem* parent, const sak::Ps
 // static
 const sak::PstFolder* EmailInspectorPanel::findIpmSubtree(const QVector<sak::PstFolder>& folders) {
     return sak::findIpmSubtree(folders);
+}
+
+// static
+QString EmailInspectorPanel::folderLabel(const sak::PstFolder& folder,
+                                         const sak::PstFileInfo* store) {
+    if (!folder.display_name.trimmed().isEmpty()) {
+        return folder.display_name;
+    }
+    if (store == nullptr) {
+        return tr(email::kNamelessFolderLabel);
+    }
+    // A nameless top-level folder stands for the store: its display name, else its file name.
+    if (!store->display_name.trimmed().isEmpty()) {
+        return store->display_name;
+    }
+    const QString file_name = QFileInfo(store->file_path).fileName();
+    return file_name.isEmpty() ? tr(email::kNamelessFolderLabel) : file_name;
+}
+
+// static
+void EmailInspectorPanel::setFolderItemText(QTreeWidgetItem* item,
+                                            const sak::PstFolder& folder,
+                                            const sak::PstFileInfo* store) {
+    const QString text =
+        QStringLiteral("%1 (%2)").arg(folderLabel(folder, store)).arg(folder.content_count);
+    item->setText(0, text);
+    item->setData(0, Qt::AccessibleTextRole, text);
+    // "(no name)" in italics, so it does not read as a folder called that.
+    QFont font = item->font(0);
+    font.setItalic(store == nullptr && folder.display_name.trimmed().isEmpty());
+    item->setFont(0, font);
 }
 
 // static
@@ -2453,10 +2443,13 @@ void EmailInspectorPanel::collectSpecialFolderIds(const sak::PstFolder& folder) 
 
 void EmailInspectorPanel::onScanForFilesClicked() {
     EmailFileScannerDialog dialog(this);
+    // The scan's count goes to the main window's status bar, as this panel's own status does.
+    connect(
+        &dialog, &EmailFileScannerDialog::statusMessage, this, &EmailInspectorPanel::statusMessage);
     if (dialog.exec() == QDialog::Accepted) {
         const QString path = dialog.selectedFilePath();
         if (!path.isEmpty()) {
-            m_controller->openFile(path);
+            openMailFile(path);
         }
     }
 }
@@ -2525,91 +2518,14 @@ void EmailInspectorPanel::populateItemList(const QVector<sak::PstItemSummary>& i
     updateItemListHeaderCheckState();
 }
 
-void EmailInspectorPanel::displayTaskDetail(const sak::PstItemDetail& detail) {
-    QString html = QString::fromLatin1(ui::kHtmlDetailHeading2Open)
-                       .arg(ui::kHtmlDetailPaddingPx)
-                       .arg(ui::htmlColor(ui::kColorTextHeading))
-                       .arg(detail.subject.toHtmlEscaped());
-    static const std::array<const char*, kTaskStatusCount> kTaskStatus = {
-        "Not Started", "In Progress", "Complete", "Waiting", "Deferred"};
-    if (detail.task_status >= 0 && detail.task_status < kTaskStatusCount) {
-        html += QStringLiteral("<p><b>Status:</b> %1 (%2%)</p>")
-                    .arg(QLatin1String(kTaskStatus[detail.task_status]))
-                    .arg(static_cast<int>(detail.task_percent_complete * sak::kPercentMax));
-    }
-    if (detail.task_due_date.isValid()) {
-        html += QStringLiteral("<p><b>Due:</b> %1</p>")
-                    .arg(detail.task_due_date.toString(Qt::RFC2822Date));
-    }
-    if (detail.task_start_date.isValid()) {
-        html += QStringLiteral("<p><b>Start:</b> %1</p>")
-                    .arg(detail.task_start_date.toString(Qt::RFC2822Date));
-    }
-    html += QString::fromLatin1(ui::kHtmlHorizontalRule)
-                .arg(ui::kCssBorderWidthDefaultPx)
-                .arg(ui::htmlColor(ui::kColorBorderDefault));
-    if (!detail.body_html.isEmpty()) {
-        // A task body is untrusted markup exactly like a mail body; route it through the same
-        // choke point instead of splicing it in raw (this path previously skipped both the
-        // sanitizer and the inline/remote image neutralization).
-        html += buildPreviewHtml(detail.body_html);
-    } else if (!detail.body_plain.isEmpty()) {
-        html += QString::fromLatin1(ui::kHtmlPreWrap).arg(detail.body_plain.toHtmlEscaped());
-    }
-    html += QStringLiteral("</div>");
-    m_content_browser->setHtml(html);
-    if (!detail.transport_headers.isEmpty()) {
-        m_headers_browser->setPlainText(detail.transport_headers);
-    } else {
-        m_headers_browser->setPlainText(tr("No transport headers available"));
-    }
-}
-
-void EmailInspectorPanel::displayJournalDetail(const sak::PstItemDetail& detail) {
-    QString html = QString::fromLatin1(ui::kHtmlDetailHeading2Open)
-                       .arg(ui::kHtmlDetailPaddingPx)
-                       .arg(ui::htmlColor(ui::kColorTextHeading))
-                       .arg(detail.subject.toHtmlEscaped());
-    if (!detail.journal_type.isEmpty()) {
-        html += QStringLiteral("<p><b>Type:</b> %1</p>").arg(detail.journal_type.toHtmlEscaped());
-    }
-    if (detail.is_all_day && detail.start_time.isValid()) {
-        html += QStringLiteral("<p><b>Date:</b> %1 (all day)</p>")
-                    .arg(sak::pst::allDayDate(detail.time_zone, detail.start_time)
-                             .toString(Qt::RFC2822Date));
-    } else {
-        if (detail.start_time.isValid()) {
-            html += QStringLiteral("<p><b>Start:</b> %1</p>")
-                        .arg(detail.start_time.toString(Qt::RFC2822Date));
-        }
-        if (detail.end_time.isValid()) {
-            html += QStringLiteral("<p><b>End:</b> %1</p>")
-                        .arg(detail.end_time.toString(Qt::RFC2822Date));
-        }
-    }
-    if (detail.journal_duration_minutes > 0) {
-        html += QStringLiteral("<p><b>Duration:</b> %1 minutes</p>")
-                    .arg(detail.journal_duration_minutes);
-    }
-    html += QString::fromLatin1(ui::kHtmlHorizontalRule)
-                .arg(ui::kCssBorderWidthDefaultPx)
-                .arg(ui::htmlColor(ui::kColorBorderDefault));
-    if (!detail.body_html.isEmpty()) {
-        html += buildPreviewHtml(detail.body_html);
-    } else if (!detail.body_plain.isEmpty()) {
-        html += QString::fromLatin1(ui::kHtmlPreWrap).arg(detail.body_plain.toHtmlEscaped());
-    }
-    html += QStringLiteral("</div>");
-    m_content_browser->setHtml(html);
-    m_headers_browser->setPlainText(tr("No transport headers available"));
-}
-
 void EmailInspectorPanel::displayNoteDetail(const sak::PstItemDetail& detail) {
-    static const std::array<const char*, 5> kNoteColors = {ui::kColorNoteBlue,
-                                                           ui::kColorNoteGreen,
-                                                           ui::kColorNotePink,
-                                                           ui::kColorNoteYellow,
-                                                           ui::kColorNoteGray};
+    static const std::array<const char*, 5> kNoteColors = {
+        ui::kColorNoteBlue,
+        ui::kColorNoteGreen,
+        ui::kColorNotePink,
+        ui::kColorNoteYellow,
+        ui::kColorNoteGray,
+    };
     constexpr int kNoteColorCount = 5;
     const int color_idx = (detail.note_color >= 0 && detail.note_color < kNoteColorCount)
                               ? detail.note_color
@@ -2619,250 +2535,81 @@ void EmailInspectorPanel::displayNoteDetail(const sak::PstItemDetail& detail) {
                              .arg(ui::htmlColor(QLatin1String(kNoteColors[color_idx])))
                              .arg(ui::kCssRadiusLargePx)
                              .arg(ui::kHtmlNoteMinHeightPx)
-                             .arg(ui::htmlColor(ui::kColorTextHeading))
+                             .arg(QString::fromLatin1(ui::kColorTextHeading))
                              .arg(detail.subject.toHtmlEscaped())
-                             .arg(ui::htmlColor(ui::kColorTextBody))
+                             .arg(QString::fromLatin1(ui::kColorTextBody))
                              .arg(detail.body_plain.toHtmlEscaped());
-    m_content_browser->setHtml(html);
+    // S.A.K.'s own card around the escaped subject and plain text: no message markup in it.
+    m_preview->showHostHtml(html);
     m_headers_browser->setPlainText(tr("No transport headers available"));
-}
-
-QString EmailInspectorPanel::buildPreviewHtml(const QString& body_html) const {
-    // Single choke point for every untrusted body this panel renders. Strip active content
-    // first, with the SAME sanitizer the HTML and PDF export writers use -- one authority, not a
-    // second dialect -- so script blocks, inline event handlers, javascript:/vbscript: URIs and
-    // framing/loading tags (iframe/object/embed/link/meta/...) never reach the document.
-    //
-    // Bound the untrusted body first: a pathologically large PST/MBOX body would otherwise
-    // drive several full-size allocations and a long global-regex pass on the UI thread.
-    // Truncate with a visible notice rather than process an unbounded blob (fail closed
-    // against UI-thread DoS).
-    constexpr int kMaxPreviewHtmlChars = 4 * 1024 * 1024;
-    QString bounded_body = body_html;
-    if (bounded_body.size() > kMaxPreviewHtmlChars) {
-        bounded_body.truncate(kMaxPreviewHtmlChars);
-        bounded_body += QStringLiteral("<p>[preview truncated]</p>");
-    }
-    const QString safe_html = sanitizeEmailBodyHtml(bounded_body);
-
-    // Then inline every image `src` we can resolve offline -- both `cid:`
-    // attachment references and any already-downloaded http(s) URLs.  The
-    // result is self-contained HTML that `QTextBrowser` can render without
-    // a network stack.  Anything we cannot resolve gets blanked out so the
-    // browser never attempts a fetch (tracking-pixel + privacy defence).
-    static const QRegularExpression kImgSrc(QStringLiteral(R"((src\s*=\s*)(["'])([^"']+)\2)"),
-                                            QRegularExpression::CaseInsensitiveOption);
-
-    QString out;
-    out.reserve(safe_html.size());
-    qsizetype pos = 0;
-    auto it = kImgSrc.globalMatch(safe_html);
-    while (it.hasNext()) {
-        const QRegularExpressionMatch m = it.next();
-        out.append(safe_html.mid(pos, m.capturedStart() - pos));
-        pos = m.capturedEnd();
-
-        const QString src = m.captured(kInlineImageSrcCaptureGroup).trimmed();
-        const QString lower = src.toLower();
-
-        if (lower.startsWith(QStringLiteral("data:"))) {
-            // Already self-contained -- pass through unchanged.
-            out.append(m.captured(0));
-            continue;
-        }
-
-        const QByteArray image_data = resolveInlineImageData(src, lower);
-        appendInlineImageAttr(out, m, image_data);
-    }
-    out.append(safe_html.mid(pos));
-
-    // Neutralise any lingering remote refs that are not `src=...` attributes
-    // (CSS url(...), background/poster attributes) when images are off.
-    if (!m_show_images) {
-        out = stripRemoteContent(out);
-    }
-    return out;
-}
-
-QByteArray EmailInspectorPanel::resolveInlineImageData(const QString& src,
-                                                       const QString& lower_src) const {
-    if (lower_src.startsWith(QStringLiteral("cid:"))) {
-        const QString cid = src.mid(4).trimmed();
-        return m_inline_images.value(cid);
-    }
-    if (!m_show_images) {
-        return {};
-    }
-    const bool is_remote = lower_src.startsWith(QStringLiteral("http://")) ||
-                           lower_src.startsWith(QStringLiteral("https://")) ||
-                           lower_src.startsWith(QStringLiteral("//"));
-    if (!is_remote) {
-        return {};
-    }
-    QString key = src;
-    if (key.startsWith(QStringLiteral("//"))) {
-        key = QStringLiteral("https:") + key;
-    }
-    return m_remote_images.value(key);
-}
-
-void EmailInspectorPanel::appendInlineImageAttr(QString& out,
-                                                const QRegularExpressionMatch& m,
-                                                const QByteArray& image_data) {
-    out.append(m.captured(kInlineImageAttrPrefixCaptureGroup));
-    out.append(m.captured(kInlineImageAttrQuoteCaptureGroup));
-    if (image_data.isEmpty()) {
-        // Unknown scheme, or data not yet loaded, or images disabled.
-        out.append(m.captured(kInlineImageAttrQuoteCaptureGroup));
-        return;
-    }
-    QByteArray mime = detectImageMime(image_data);
-    if (mime.isEmpty()) {
-        mime = QByteArrayLiteral("application/octet-stream");
-    }
-    out.append(QStringLiteral("data:"));
-    out.append(QString::fromLatin1(mime));
-    out.append(QStringLiteral(";base64,"));
-    out.append(QString::fromLatin1(image_data.toBase64()));
-    out.append(m.captured(kInlineImageAttrQuoteCaptureGroup));
 }
 
 namespace {
 
-// Remote-image fetch bounds: cap the requests dispatched per message and the
-// bytes read per reply so a hostile mail server cannot open unbounded
-// connections or exhaust memory with a giant response.
+// Requests per message: a message cannot open unbounded fetches.
 constexpr int kMaxRemoteImageRequests = 64;
-constexpr qint64 kMaxRemoteImageBytes = 8LL * 1024 * 1024;
-
-// Normalize a raw img src to an http(s) URL, or empty when it is not an eligible
-// remote reference (data:, cid:, relative, unknown scheme).
-QString normalizeRemoteImageSrc(const QString& raw) {
-    const QString lower = raw.toLower();
-    if (lower.startsWith(QStringLiteral("//"))) {
-        return QStringLiteral("https:") + raw;
-    }
-    if (lower.startsWith(QStringLiteral("http://")) ||
-        lower.startsWith(QStringLiteral("https://"))) {
-        return raw;
-    }
-    return QString();
-}
-
-bool remoteImageOverBudget(const qint64 received, const qint64 total) {
-    return received > kMaxRemoteImageBytes || total > kMaxRemoteImageBytes;
-}
-
-// Store a finished reply's payload only when it is current, succeeded, non-empty,
-// and within the byte cap; otherwise release the reserved slot. Fail-closed: a
-// stale, failed, empty, or oversized fetch is dropped, never rendered.
-void applyRemoteImageReply(QNetworkReply* reply,
-                           const QString& src,
-                           const bool current,
-                           QHash<QString, QByteArray>& images,
-                           QTimer* redraw) {
-    reply->deleteLater();
-    if (!current || reply->error() != QNetworkReply::NoError) {
-        images.remove(src);
-        return;
-    }
-    const QByteArray payload = reply->readAll();
-    if (payload.isEmpty() || payload.size() > kMaxRemoteImageBytes) {
-        images.remove(src);
-        return;
-    }
-    images.insert(src, payload);
-    redraw->start();
-}
 
 }  // namespace
 
-void EmailInspectorPanel::fetchRemoteImages(const QString& body_html) {
-    if (m_remote_image_nam == nullptr) {
-        m_remote_image_nam = new QNetworkAccessManager(this);
+void EmailInspectorPanel::cancelRemoteFetches() {
+    if (m_remote_fetch != nullptr) {
+        m_remote_fetch->cancelAll();
     }
+}
 
-    static const QRegularExpression kImgSrc(QStringLiteral(R"((src\s*=\s*)(["'])([^"']+)\2)"),
-                                            QRegularExpression::CaseInsensitiveOption);
-
-    auto it = kImgSrc.globalMatch(body_html);
-    while (it.hasNext()) {
-        const QRegularExpressionMatch m = it.next();
-        const QString src =
-            normalizeRemoteImageSrc(m.captured(kInlineImageSrcCaptureGroup).trimmed());
-        if (src.isEmpty() || m_remote_images.contains(src)) {
+void EmailInspectorPanel::fetchRemoteImages(const QString& body_html) {
+    if (m_remote_fetch == nullptr) {
+        // The hardened fetch (email_remote_image_fetch.h): public addresses only, pinned to the
+        // checked address, no cookies or credentials, capped while streaming, timed, real images
+        // only. Only while the Images switch is on.
+        m_remote_fetch = new email_remote::RemoteImageFetcher(this);
+        connect(m_remote_fetch,
+                &email_remote::RemoteImageFetcher::imageFetched,
+                this,
+                [this](std::uint64_t message_id, const QString& url, const QByteArray& bytes) {
+                    if (m_current_detail.node_id != message_id) {
+                        return;
+                    }
+                    m_remote_images.insert(url, bytes);
+                    m_redraw_timer->start();
+                });
+        connect(m_remote_fetch,
+                &email_remote::RemoteImageFetcher::imageRefused,
+                this,
+                [this](std::uint64_t message_id, const QString& url, const QString& reason) {
+                    if (m_current_detail.node_id != message_id) {
+                        return;
+                    }
+                    m_remote_images.remove(url);
+                    logMessage(tr("An image in this email was not fetched (%1): %2")
+                                   .arg(web_host::quotedUrl(QUrl(url)), reason));
+                });
+    }
+    for (const QString& src : email_preview::remoteImageSources(body_html)) {
+        if (m_remote_images.contains(src)) {
             continue;
         }
         if (m_remote_images.size() >= kMaxRemoteImageRequests) {
-            // Per-message request cap: stop dispatching once the budget is spent.
             break;
         }
-        // Reserve the slot so duplicate `src` references in the body only
-        // dispatch one request per URL.
+        // Reserve the slot so a repeated address is fetched once.
         m_remote_images.insert(src, {});
-
-        const uint64_t message_id = m_current_detail.node_id;
-        QNetworkRequest request{QUrl(src)};
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                             QNetworkRequest::NoLessSafeRedirectPolicy);
-        QNetworkReply* reply = m_remote_image_nam->get(request);
-        // Bound in-flight buffering and abort a stream that blows the byte budget.
-        reply->setReadBufferSize(kMaxRemoteImageBytes + 1);
-        connect(reply,
-                &QNetworkReply::downloadProgress,
-                this,
-                [reply](const qint64 received, const qint64 total) {
-                    if (remoteImageOverBudget(received, total)) {
-                        reply->abort();
-                    }
-                });
-        connect(reply, &QNetworkReply::finished, this, [this, reply, src, message_id]() {
-            applyRemoteImageReply(reply,
-                                  src,
-                                  m_current_detail.node_id == message_id,
-                                  m_remote_images,
-                                  m_redraw_timer);
-        });
+        m_remote_fetch->fetch(m_current_detail.node_id, src);
     }
 }
 
 void EmailInspectorPanel::displayItemDetail(const sak::PstItemDetail& detail) {
-    if (detail.item_type == sak::EmailItemType::Task) {
-        displayTaskDetail(detail);
-        return;
-    }
-
     if (detail.item_type == sak::EmailItemType::StickyNote) {
         displayNoteDetail(detail);
         return;
     }
-
-    if (detail.item_type == sak::EmailItemType::JournalEntry) {
-        displayJournalDetail(detail);
-        return;
-    }
-
-    // Default: email / RSS / conversation history.
-    // No cross-format fallback: the toggle is authoritative.
-    if (m_show_html) {
-        if (detail.body_html.isEmpty()) {
-            m_content_browser->clear();
-        } else {
-            const QString wrapped = QString::fromLatin1(ui::kHtmlEmailPreviewDocument)
-                                        .arg(ui::kHtmlPreviewBodyFontPx)
-                                        .arg(ui::kHtmlPreviewBodyPaddingPx)
-                                        .arg(buildPreviewHtml(detail.body_html));
-            m_content_browser->setHtml(wrapped);
-        }
-    } else {
-        if (detail.body_plain.isEmpty()) {
-            m_content_browser->clear();
-        } else {
-            m_content_browser->setPlainText(detail.body_plain);
-        }
-    }
-
-    if (!detail.transport_headers.isEmpty()) {
+    // Mail, RSS, conversation history, tasks and journal entries. The pane shows message markup
+    // only in the web host's UNTRUSTED view, and text otherwise; the HTML switch is authoritative
+    // for a message (no cross-format fallback).
+    m_preview->showMessage(sak::email_preview::inputFor(
+        detail, m_inline_images, m_remote_images, m_show_html, m_show_images));
+    if (detail.item_type != sak::EmailItemType::JournalEntry &&
+        !detail.transport_headers.isEmpty()) {
         m_headers_browser->setPlainText(detail.transport_headers);
     } else {
         m_headers_browser->setPlainText(tr("No transport headers available"));
@@ -2933,10 +2680,18 @@ void EmailInspectorPanel::updateFileInfoBar(const sak::PstFileInfo& info) {
                         .arg(info.total_items));
 }
 
-void EmailInspectorPanel::updateStatusBar(const QString& message) {
-    m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
-    m_status_label->setText(message);
+void EmailInspectorPanel::updateStatusBar(const QString& message, StatusTone tone) {
+    // The panel's status in the main window's status bar while Email Tools shows this sub-tab; a
+    // warning or an error keeps its colour there, as it had on the panel's own status line.
+    // The text goes to PanelChrome as written: the status strip draws it as text and shows its
+    // tooltip through ui::asLiteralRichText, so the store's and folders' names from the mail file
+    // are never read as markup (escaping it here as well showed the tooltip's escapes).
+    PanelChrome::of(this)->setPrimary(message, {}, tone);
     Q_EMIT statusMessage(message, kTimerStatusDefaultMs);
+}
+
+void EmailInspectorPanel::showItemCount(const QString& text) {
+    PanelChrome::of(this)->setSecondary(QString::fromLatin1(kItemCountStatusKey), text);
 }
 
 void EmailInspectorPanel::logMessage(const QString& message) {

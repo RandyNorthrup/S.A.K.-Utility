@@ -9,9 +9,30 @@
 #include "sak/uup_dump_api.h"
 #include "sak/windows_iso_downloader.h"
 
+#include "../support/loopback_http_server.h"
+
+#include <QNetworkProxy>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+/// The longest the loopback proxy keeps a tunnel request unanswered (the test lets it go sooner).
+constexpr int kProxyHoldMs = 30'000;
+constexpr int kProxyPollMs = 10;
+/// How long the fetch may take to reach the loopback proxy.
+constexpr int kProxyRequestWaitMs = 10'000;
+
+}  // namespace
 
 class WindowsISODownloaderTests : public QObject {
     Q_OBJECT
@@ -152,14 +173,48 @@ void WindowsISODownloaderTests::testFetchBuilds() {
  * being walked. Iterating that list directly is use-after-free / iterator invalidation, so
  * "the process is still alive after this line" is the assertion QVERIFY(true) stands for.
  * The spy makes the functional half non-vacuous: once aborted, the fetch must never deliver
- * results. (It can be latched before the cancel if the network was fast, hence the baseline.)
+ * results.
+ *
+ * No request leaves the PC (CI's network gate, run 46884381461, found this test reaching
+ * api.uupdump.net). Qt's application proxy is a loopback server that reads the tunnel request and
+ * answers nothing, so the fetch is a real QNetworkReply still in flight when cancel() runs, which
+ * is what the crash claim needs: an injected reply's abort() finishes asynchronously.
  */
 void WindowsISODownloaderTests::testCancel() {
+    const auto let_go = std::make_shared<std::atomic<bool>>(false);
+    sak::test::ScriptedLoopbackHttpServer proxy(
+        std::vector<sak::test::LoopbackHttpReply>{{.deferred = [let_go]() {
+            for (int waited = 0; waited < kProxyHoldMs && !let_go->load(); waited += kProxyPollMs) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(kProxyPollMs));
+            }
+            return sak::test::LoopbackHttpReply{.head = "HTTP/1.1 502 Bad Gateway\r\n"};
+        }}});
+    // Declared after the server, so it runs first on every exit path and the server's thread,
+    // waiting in the reply above, can end before the server is destroyed.
+    const auto release_proxy = qScopeGuard([let_go]() { let_go->store(true); });
+    QVERIFY(proxy.listening());
+
+    const QNetworkProxy previous_proxy = QNetworkProxy::applicationProxy();
+    const auto restore_proxy =
+        qScopeGuard([previous_proxy]() { QNetworkProxy::setApplicationProxy(previous_proxy); });
+    const QNetworkProxy loopback(QNetworkProxy::HttpProxy,
+                                 QStringLiteral("127.0.0.1"),
+                                 proxy.port());
+    QNetworkProxy::setApplicationProxy(loopback);
+
     QSignalSpy buildsSpy(downloader, &WindowsISODownloader::buildsFetched);
     downloader->fetchBuilds("amd64", UupDumpApi::ReleaseChannel::Retail);
-    QTest::qWait(500);
+
+    // The fetch asked the loopback proxy for a tunnel to the API, so it went nowhere else.
+    QTRY_VERIFY2_WITH_TIMEOUT(!proxy.requests().empty(),
+                              "The fetch never reached the loopback proxy: it went to the network",
+                              kProxyRequestWaitMs);
+    const std::string tunnel = proxy.requests().front();
+    QVERIFY2(tunnel.starts_with("CONNECT api.uupdump.net:443 "), tunnel.c_str());
 
     const auto delivered_before_cancel = buildsSpy.count();
+    // The proxy has answered nothing, so the reply is still in flight.
+    QCOMPARE(delivered_before_cancel, 0);
     downloader->cancel();
     QTest::qWait(500);
 

@@ -28,6 +28,11 @@
 using namespace sak;
 
 namespace {
+// How long a test waits for the worker's temperature reader to start. It starts at once on an
+// idle PC; 5 s left no room on a loaded hosted runner. A passing run returns as soon as the
+// reader starts, so the room costs it nothing.
+constexpr int kReaderStartWaitMs = 30'000;
+
 // Exposes the protected execute() so a test can drive the config-validation fast
 // path. Every config used here is INVALID, so execute() fails closed and returns
 // before launching any stress thread -- no CPU/memory/disk/GPU work is done.
@@ -474,7 +479,10 @@ void TestStressTestWorker::stressThreadsRunAtIdlePriority() {
 // below-normal process, and a UI Automation client and the app's own PowerShell waited 20 to 35 s
 // for the CPU. Here a thread one step below normal (where a below-normal process's threads run)
 // stands for them. With both of the test's cores held by the stress, it still gets its work done
-// at once.
+// at once. "At once" is measured against the same work at the same priority on the same cores
+// just before the stress starts, so other programs on a busy test PC slow both alike (T2 r5: 150
+// ms of work took 6.4 s on testpc2 with other lanes building); a boosted stress starves the thread
+// for the whole run instead, and the run outlasts any bound the baseline gives.
 void TestStressTestWorker::aBelowNormalThreadKeepsRunningWhileTheStressRuns() {
     const sak::test::TwoCoreAffinity two_cores;
     // About 150 ms of work on this machine, measured before the stress starts: several of
@@ -495,6 +503,23 @@ void TestStressTestWorker::aBelowNormalThreadKeepsRunningWhileTheStressRuns() {
         }
         rounds *= 2;
     }
+    const auto below_normal_ms = [&spin, rounds]() {
+        qint64 took_ms = -1;
+        std::thread below_normal([&spin, rounds, &took_ms]() {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+            Sleep(20);  // give up the slice it started with: from here it runs at its own priority
+            QElapsedTimer took;
+            took.start();
+            spin(rounds);
+            took_ms = took.elapsed();
+        });
+        below_normal.join();
+        return took_ms;
+    };
+    const qint64 bound_ms = 1500 + (3 * below_normal_ms());
+    // At least four bounds long, so a starved thread always overruns the bound, however busy the
+    // machine; a healthy run ends as soon as the measurement does (the guard below stops it).
+    const qint64 run_ms = (4 * bound_ms > 60'000) ? 4 * bound_ms : qint64{60'000};
 
     StressTestWorker worker;
     worker.setConfig(cpuOnlyConfig(static_cast<int>(std::thread::hardware_concurrency()) + 1));
@@ -503,30 +528,23 @@ void TestStressTestWorker::aBelowNormalThreadKeepsRunningWhileTheStressRuns() {
         reader_started.store(true);
         return -1.0;
     };
-    std::thread run([&worker, &note_reader_started]() {
-        (void)worker.executeForTesting(std::chrono::seconds(8), note_reader_started);
+    std::thread run([&worker, &note_reader_started, run_ms]() {
+        (void)worker.executeForTesting(std::chrono::milliseconds(run_ms), note_reader_started);
     });
     const auto end_run = qScopeGuard([&worker, &run]() {
         worker.requestStop();
         run.join();
     });
-    QTRY_VERIFY_WITH_TIMEOUT(reader_started.load(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(reader_started.load(), kReaderStartWaitMs);
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
 
-    qint64 took_ms = -1;
-    std::thread below_normal([&spin, rounds, &took_ms]() {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-        Sleep(20);  // give up the slice it started with: from here it runs at its own priority
-        QElapsedTimer took;
-        took.start();
-        spin(rounds);
-        took_ms = took.elapsed();
-    });
-    below_normal.join();
-    QVERIFY2(took_ms >= 0 && took_ms < 1500,
+    const qint64 took_ms = below_normal_ms();
+    QVERIFY2(took_ms >= 0 && took_ms < bound_ms,
              qPrintable(
-                 QStringLiteral("150 ms of below-normal work took %1 ms while the stress ran")
-                     .arg(took_ms)));
+                 QStringLiteral("150 ms of below-normal work took %1 ms while the stress ran "
+                                "(the bound from the same work just before: %2 ms)")
+                     .arg(took_ms)
+                     .arg(bound_ms)));
 }
 
 // A process started while the stress runs comes back at once. The run starts one spinning thread
@@ -551,7 +569,7 @@ void TestStressTestWorker::aProcessReturnsWhileTheStressRuns() {
         worker.requestStop();
         run.join();
     });
-    QTRY_VERIFY_WITH_TIMEOUT(reader_started.load(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(reader_started.load(), kReaderStartWaitMs);
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
     QElapsedTimer took;
@@ -576,6 +594,7 @@ void TestStressTestWorker::aRunEndsOnTimeWhileTheTemperatureReadHangs() {
     worker.setConfig(cpuOnlyConfig(1));
 
     constexpr qint64 kRunMs = 6000;  // past the first status update at 5 s
+    constexpr qint64 kMsPerSecond = 1000;
     QElapsedTimer wall;
     wall.start();
     const auto status = worker.executeForTesting(std::chrono::milliseconds(kRunMs),
@@ -583,20 +602,53 @@ void TestStressTestWorker::aRunEndsOnTimeWhileTheTemperatureReadHangs() {
     const qint64 took_ms = wall.elapsed();
 
     QVERIFY(status.has_value());
-    QVERIFY2(took_ms >= kRunMs && took_ms < kRunMs + 2000,
+    // Waiting for the read would take its whole minute; a loaded PC adds seconds, not that.
+    QVERIFY2(took_ms >= kRunMs && took_ms < kRunMs + 10'000,
              qPrintable(QStringLiteral("a %1 ms run ended after %2 ms").arg(kRunMs).arg(took_ms)));
-    QCOMPARE(worker.result().duration_seconds, 6);
+    // The duration is the run's own clock in whole seconds: at least the run's length, and no more
+    // than this test's clock around it (on a loaded PC the run ends 6.x s in, and says 6 or 7).
+    const int duration = worker.result().duration_seconds;
+    QVERIFY2(duration >= kRunMs / kMsPerSecond && duration <= took_ms / kMsPerSecond,
+             qPrintable(QStringLiteral("a run of %1 ms that took %2 ms says %3 s")
+                            .arg(kRunMs)
+                            .arg(took_ms)
+                            .arg(duration)));
     QVERIFY(worker.result().abort_reason.isEmpty());
     QVERIFY(worker.result().passed);
 }
 
-// Stop ends a run within moments, even while the temperature read hangs.
+// Stop ends a run within moments, even while the temperature read hangs and the PC is busy. The
+// stress threads run at idle priority, so anything above it on their cores left them no time to
+// see the stop until Windows' starvation boost reached them: T2 on GitHub's runner, 2026-11-28,
+// Stop at 1000 ms ended the run at 3051 ms, and with four busy processes beside it a stop took 4
+// to 5 s. Here the load is two threads per core one step below normal (where a below-normal
+// process's threads run): with two per core one is always ready, so an idle thread gets nothing
+// (one per core still let it run now and then, on a workstation, 2026-11-28).
 void TestStressTestWorker::stopEndsARunWithinAFewSeconds() {
     const sak::test::TwoCoreAffinity two_cores;
     StressTestWorker worker;
     worker.setConfig(cpuOnlyConfig(1));
 
-    constexpr int kStopAfterMs = 1000;
+    static constexpr int kStopAfterMs = 1000;
+    // The load holds both of the test's cores until the run returns, or for this long, so a run
+    // that waits for a starved thread still ends, and shows.
+    static constexpr qint64 kLoadCapMs = 10'000;
+    static constexpr int kLoadThreads = 4;  // two for each of the test's two cores
+    std::atomic<bool> run_returned{false};
+    std::vector<std::jthread> load;
+    // Declared after `load`, so a failed check that leaves early ends the load before its join.
+    const auto end_load = qScopeGuard([&run_returned]() { run_returned.store(true); });
+    for (int i = 0; i < kLoadThreads; ++i) {
+        load.emplace_back([&run_returned]() {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            QElapsedTimer held;
+            held.start();
+            volatile std::uint64_t sink = 0;
+            while (!run_returned.load() && held.elapsed() < kLoadCapMs) {
+                sink = sink + 1;
+            }
+        });
+    }
     std::thread stopper([&worker]() {
         std::this_thread::sleep_for(std::chrono::milliseconds(kStopAfterMs));
         worker.requestStop();
@@ -605,7 +657,9 @@ void TestStressTestWorker::stopEndsARunWithinAFewSeconds() {
     wall.start();
     const auto status = worker.executeForTesting(std::chrono::minutes(1), hangingTemperatureRead);
     const qint64 took_ms = wall.elapsed();
+    run_returned.store(true);
     stopper.join();
+    qInfo("Stop at %d ms ended the run at %lld ms", kStopAfterMs, static_cast<long long>(took_ms));
 
     QVERIFY(status.has_value());
     QVERIFY2(

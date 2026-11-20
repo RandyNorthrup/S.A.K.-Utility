@@ -1,0 +1,13 @@
+{
+  "kind": "step",
+  "title": "Tidy this job's files in S.A.K.'s work folder",
+  "sub": "Remove only what this job left behind",
+  "body": "Remove the installers, scratch files and temporary logs this job put in S.A.K.'s work folder. Do not touch anything that was there before the job, anything outside S.A.K.'s folder, or the customer's files. Keep the report, the evidence it cites, and any backup or key file the customer is to receive. This step runs even when an earlier step failed or the workflow was cancelled.",
+  "checks": [
+    "Only files this job created were removed",
+    "The report, its evidence and any customer backup are still in place"
+  ],
+  "evidence": "The files removed and the space freed, or a note that nothing was left to remove.",
+  "always": true,
+  "origin": "Built-in workflow written for S.A.K. 0.10.0."
+}

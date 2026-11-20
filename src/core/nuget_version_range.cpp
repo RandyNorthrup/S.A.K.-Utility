@@ -59,7 +59,7 @@ bool splitVersionText(const QString& text, QString& release_out, QString& prerel
         }
     } else {
         prerelease_out.clear();
-        release_out = core;
+        release_out = std::move(core);
     }
     return !release_out.isEmpty();
 }
@@ -100,7 +100,7 @@ int compareNumericIdentifiers(const QString& a, const QString& b) {
 
 /// @brief Parse dotted numeric release components. Returns false on any empty or
 ///        non-numeric segment (an unusual version is incomparable, not misread).
-bool parseReleaseComponents(const QString& release, QVector<long long>& out) {
+bool parseReleaseComponents(const QString& release, QVector<qint64>& out) {
     const QStringList segments = release.split(QLatin1Char('.'));
     if (segments.size() > kMaxReleaseComponents) {
         return false;  // NuGet allows at most four release components
@@ -110,7 +110,7 @@ bool parseReleaseComponents(const QString& release, QVector<long long>& out) {
             return false;
         }
         bool ok = false;
-        const long long value = segment.toLongLong(&ok);
+        const qint64 value = segment.toLongLong(&ok);
         // Each release component is a non-negative 32-bit integer in NuGet; a wider
         // value is a malformed feed token, not a version, so reject it.
         if (!ok || value < 0 || value > std::numeric_limits<int>::max()) {
@@ -161,11 +161,11 @@ std::optional<NuGetVersion> NuGetVersion::parse(const QString& text) {
     return version;
 }
 
-int NuGetVersion::compareRelease(const QVector<long long>& a, const QVector<long long>& b) {
+int NuGetVersion::compareRelease(const QVector<qint64>& a, const QVector<qint64>& b) {
     const qsizetype count = std::max(a.size(), b.size());
     for (qsizetype i = 0; i < count; ++i) {
-        const long long lhs = (i < a.size()) ? a.at(i) : 0;
-        const long long rhs = (i < b.size()) ? b.at(i) : 0;
+        const qint64 lhs = (i < a.size()) ? a.at(i) : 0;
+        const qint64 rhs = (i < b.size()) ? b.at(i) : 0;
         if (lhs != rhs) {
             return (lhs < rhs) ? -1 : 1;
         }

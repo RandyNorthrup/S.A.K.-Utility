@@ -46,7 +46,7 @@ public:
     /// @note Fail-closed: a failed probe (non-zero exit / timeout) is reported as
     ///       NOT enabled, never guessed from an unrelated signal (e.g. the VSS
     ///       service state, which is independent of System Protection).
-    [[nodiscard]] static bool restoreEnabledFromProbe(bool probeSucceeded, const QString& output);
+    [[nodiscard]] static bool restoreEnabledFromProbe(bool probe_succeeded, const QString& output);
 
     /// @brief Create a system restore point
     /// @param description Description for the restore point (max 64 chars)
@@ -58,7 +58,7 @@ public:
         enum class Kind {
             Created,
             ReusedRecent,
-            Failed
+            Failed,
         };
         Kind kind{Kind::Failed};
         QString message;  ///< What to tell the user (why it failed, or which point is reused).

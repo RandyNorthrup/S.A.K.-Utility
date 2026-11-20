@@ -6,14 +6,16 @@
 
 #include "sak/script_rewriter.h"
 
+#include "sak/app_paths.h"
 #include "sak/logger.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QTextStream>
+
+#include <utility>
 
 namespace sak {
 
@@ -52,7 +54,7 @@ QString rewriteFailure(const QStringList& unreplaced,
             "No declared download URL matched the script; "
             "nothing was internalized");
     }
-    return QString();
+    return {};
 }
 
 }  // namespace
@@ -104,7 +106,7 @@ RewrittenScript ScriptRewriter::rewrite(const ParsedInstallScript& parsed,
         return result;  // fail closed: do NOT report a half-rewritten script as done
     }
 
-    result.script_content = rewritten;
+    result.script_content = std::move(rewritten);
     result.success = true;
 
     sak::logInfo("[ScriptRewriter] Rewrote script: {} replacements applied",
@@ -121,28 +123,26 @@ RewrittenScript ScriptRewriter::rewriteToFile(const ParsedInstallScript& parsed,
         return result;
     }
 
-    // Ensure the output directory exists
-    const QFileInfo info(output_path);
-    const QDir dir = info.dir();
-    if (!dir.exists()) {
-        dir.mkpath(".");
-    }
+    // Ensure the output directory exists: created when missing and held without following a link.
+    const bool folder_ready =
+        app_paths::holdFolder(QFileInfo(output_path).absolutePath(), true).has_value();
 
-    // QSaveFile: write to a temp file and atomically commit, so a crash or a
-    // stream error never leaves a truncated/half-rewritten install script in
-    // place of the original.
-    QSaveFile file(output_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // Staged under a random name in that folder and published by name, so a crash or a stream
+    // error never leaves a truncated/half-rewritten install script in place of the original, and
+    // a link at the folder or the name is never written through.
+    auto file = app_paths::stageFile(output_path);
+    if (!folder_ready || !file) {
         result.success = false;
         result.error_message = QString("Cannot write to: %1").arg(output_path);
         sak::logError("[ScriptRewriter] {}", result.error_message.toStdString());
         return result;
     }
 
-    QTextStream stream(&file);
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as the text-mode open wrote them
+    QTextStream stream(&file->device());
     stream << result.script_content;
     stream.flush();
-    if (stream.status() != QTextStream::Ok || !file.commit()) {
+    if (stream.status() != QTextStream::Ok || !file->publish(no_follow::Publish::ReplaceName)) {
         result.success = false;
         result.error_message = QString("Failed to write: %1").arg(output_path);
         sak::logError("[ScriptRewriter] {}", result.error_message.toStdString());

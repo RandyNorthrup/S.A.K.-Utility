@@ -205,7 +205,7 @@ HANDLE openBenchmarkFileForOverwrite(const std::wstring& path) {
     return rejectReparseOrLinkedFile(h);
 }
 
-void fillRandomWriteBuffer(AlignedBuffer& buffer) {
+void fillRandomWriteBuffer(const AlignedBuffer& buffer) {
     std::mt19937 fill_rng(kRandomWriteFillSeed);
     auto* data32 = reinterpret_cast<uint32_t*>(buffer.data());
     for (size_t i = 0; i < buffer.size() / sizeof(uint32_t); ++i) {
@@ -845,9 +845,9 @@ auto DiskBenchmarkWorker::runSequentialRead() -> std::expected<void, sak::error_
 
 size_t DiskBenchmarkWorker::readSequentialPass(void* file_handle,
                                                uint8_t* buffer,
-                                               size_t bufSize,
+                                               size_t buf_size,
                                                size_t total_bytes) {
-    HANDLE h = static_cast<HANDLE>(file_handle);
+    auto* h = static_cast<HANDLE>(file_handle);
     LARGE_INTEGER const zero{};
     if (SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) == 0) {
         return 0;
@@ -856,7 +856,7 @@ size_t DiskBenchmarkWorker::readSequentialPass(void* file_handle,
     size_t bytes_read_total = 0;
     while (bytes_read_total < total_bytes) {
         DWORD bytes_read = 0;
-        if ((ReadFile(h, buffer, static_cast<DWORD>(bufSize), &bytes_read, nullptr) == 0) ||
+        if ((ReadFile(h, buffer, static_cast<DWORD>(buf_size), &bytes_read, nullptr) == 0) ||
             bytes_read == 0) {
             break;
         }
@@ -925,9 +925,9 @@ auto DiskBenchmarkWorker::runSequentialWrite() -> std::expected<void, sak::error
 
 size_t DiskBenchmarkWorker::writeSequentialPass(void* file_handle,
                                                 const uint8_t* buffer,
-                                                size_t bufSize,
+                                                size_t buf_size,
                                                 size_t total_bytes) {
-    HANDLE h = static_cast<HANDLE>(file_handle);
+    auto* h = static_cast<HANDLE>(file_handle);
     size_t written_total = 0;
     while (written_total < total_bytes) {
         // Stop promptly on cancellation; the short return fails the pass in the caller.
@@ -935,7 +935,7 @@ size_t DiskBenchmarkWorker::writeSequentialPass(void* file_handle,
             break;
         }
         DWORD bytes_written = 0;
-        const DWORD to_write = static_cast<DWORD>(std::min(bufSize, total_bytes - written_total));
+        const DWORD to_write = static_cast<DWORD>(std::min(buf_size, total_bytes - written_total));
         // A TRUE WriteFile that advanced 0 bytes would spin forever; treat a zero-byte
         // (or failed) write as a stop so the caller fails the pass.
         if (WriteFile(h, buffer, to_write, &bytes_written, nullptr) == 0 || bytes_written == 0) {
@@ -967,7 +967,8 @@ auto DiskBenchmarkWorker::runRandom4KRead(int queue_depth,
         return std::unexpected(sak::error_code::read_error);
     }
 
-    AlignedBuffer buf(m_rand_block_bytes * static_cast<size_t>(queue_depth), kSectorAlignment);
+    const AlignedBuffer buf(m_rand_block_bytes * static_cast<size_t>(queue_depth),
+                            kSectorAlignment);
     if (!buf.valid()) {
         CloseHandle(h);
         return std::unexpected(sak::error_code::out_of_memory);
@@ -982,8 +983,17 @@ auto DiskBenchmarkWorker::runRandom4KRead(int queue_depth,
     uint64_t total_ops = 0;
     uint64_t total_bytes = 0;
     uint64_t total_failures = 0;
-    RandomIoStats stats{latencies, total_ops, total_bytes, total_failures};
-    const RandomIoLoopConfig loop_config{queue_depth, max_offset, duration_ms};
+    RandomIoStats stats{
+        .latencies = latencies,
+        .total_ops = total_ops,
+        .total_bytes = total_bytes,
+        .total_failures = total_failures,
+    };
+    const RandomIoLoopConfig loop_config{
+        .queue_depth = queue_depth,
+        .max_offset = max_offset,
+        .duration_ms = duration_ms,
+    };
 
     const double elapsed_sec = runRandom4KReadLoop(h, buf.data(), loop_config, stats);
 
@@ -1012,7 +1022,7 @@ auto DiskBenchmarkWorker::runRandom4KRead(int queue_depth,
 
 void DiskBenchmarkWorker::processRandomReadOp(
     void* file_handle, uint8_t* buf_data, int queue_index, uint64_t offset, RandomIoStats& stats) {
-    HANDLE h = static_cast<HANDLE>(file_handle);
+    auto* h = static_cast<HANDLE>(file_handle);
 
     LARGE_INTEGER li;
     li.QuadPart = static_cast<LONGLONG>(offset);
@@ -1084,7 +1094,7 @@ void DiskBenchmarkWorker::processRandomWriteOp(void* file_handle,
                                                int queue_index,
                                                uint64_t offset,
                                                RandomIoStats& stats) {
-    HANDLE h = static_cast<HANDLE>(file_handle);
+    auto* h = static_cast<HANDLE>(file_handle);
 
     LARGE_INTEGER li;
     li.QuadPart = static_cast<LONGLONG>(offset);
@@ -1179,9 +1189,17 @@ auto DiskBenchmarkWorker::runRandom4KWrite(int queue_depth,
     uint64_t total_ops = 0;
     uint64_t total_bytes = 0;
     uint64_t total_failures = 0;
-    RandomIoStats stats{latencies, total_ops, total_bytes, total_failures};
+    RandomIoStats stats{
+        .latencies = latencies,
+        .total_ops = total_ops,
+        .total_bytes = total_bytes,
+        .total_failures = total_failures,
+    };
     const RandomIoLoopConfig loop_config{
-        queue_depth, max_offset, m_config.random_duration_sec * kBenchmarkMillisecondsPerSecond};
+        .queue_depth = queue_depth,
+        .max_offset = max_offset,
+        .duration_ms = m_config.random_duration_sec * kBenchmarkMillisecondsPerSecond,
+    };
 
     const double elapsed_sec = runRandom4KWriteLoop(h, buf.data(), loop_config, stats);
 
@@ -1212,7 +1230,7 @@ double DiskBenchmarkWorker::calculateP99(std::vector<double>& latencies) const {
         return 0.0;
     }
     std::ranges::sort(latencies);
-    const size_t idx = static_cast<size_t>(static_cast<double>(latencies.size()) * kP99Percentile);
+    const auto idx = static_cast<size_t>(static_cast<double>(latencies.size()) * kP99Percentile);
     return latencies[std::min(idx, latencies.size() - 1)];
 }
 

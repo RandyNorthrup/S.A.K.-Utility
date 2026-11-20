@@ -7,6 +7,11 @@
 #include "sak/ai/ai_conversation_store.h"
 #include "sak/ai/ai_execution_broker.h"
 #include "sak/ai/ai_mcp_session_pool.h"
+#include "sak/ai/ai_model_client.h"
+#include "sak/ai/ai_model_credential_source.h"
+#include "sak/ai/ai_model_credential_store.h"
+#include "sak/ai/ai_model_list.h"
+#include "sak/ai/ai_model_picker.h"
 #include "sak/ai/ai_orchestrator.h"
 #include "sak/ai/ai_run_state.h"
 #include "sak/ai/ai_subagent_tool_executor.h"
@@ -17,10 +22,21 @@
 #include "sak/ai/ai_tool_policy.h"
 #include "sak/ai/ai_tool_turn.h"
 #include "sak/ai/ai_trace_store.h"
-#include "sak/ai/openai_responses_client.h"
+#include "sak/ai/ai_turn_history.h"
+#include "sak/ai/approval/ai_restore_point_service.h"
+#include "sak/ai/tools/ai_app_action_tool_handler.h"
+#include "sak/ai/tools/ai_family_tool_runner.h"
+#include "sak/ai/tools/ai_gateway_tool_handler.h"
+#include "sak/ai/tools/ai_offline_tool_handler.h"
+#include "sak/ai/tools/ai_package_tool_handler.h"
+#include "sak/ai/tools/ai_screenshot_tool_handler.h"
+#include "sak/ai/tools/ai_skill_tool_handler.h"
+#include "sak/ai/tools/ai_subagent_tool_handler.h"
+#include "sak/ai/tools/ai_web_fetch_tool_handler.h"
 #include "sak/app_action_registry.h"
 #include "sak/offline_deployment_worker.h"
 #include "sak/widget_helpers.h"
+#include "sak/win32mcp/browser_control_status.h"
 #include "sak/win32mcp/browser_extension_installer.h"
 
 #include <QByteArray>
@@ -28,12 +44,15 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QPair>
 #include <QPointer>
 #include <QStringList>
 #include <QVector>
 #include <QWidget>
 
 #include <atomic>
+#include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <type_traits>
@@ -45,13 +64,16 @@ class QFrame;
 class QGroupBox;
 class QLabel;
 class QListWidget;
+class QAction;
+class QBoxLayout;
+class QDialog;
+class QMenu;
+class QMessageBox;
 class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
-class QSemaphore;
 class QSplitter;
 class QTextBrowser;
-class QThread;
 class QTimer;
 class QUrl;
 class QVBoxLayout;
@@ -62,10 +84,13 @@ class AppActionService;
 class QuickActionController;
 class ChocolateyManager;
 class ElevationBroker;
+class HostedJobDone;
+class HostedJobGate;
 class AiTranscriptView;
+class FlowsPanel;
 class LogToggleSwitch;
-class OfflineDeploymentWorker;
 class PackageListManager;
+class PanelSubTabs;
 
 namespace ai {
 struct AiCommandRequest;
@@ -88,6 +113,25 @@ class AiAsyncToolRunner;
 struct AiPromptAssembly;
 struct AiProviderGatewayToolCallbacks;
 enum class AiAccessMode;
+class AiChatDeferredPage;
+class AiChatSessionHost;
+struct AiChatSessionHostDeps;
+struct AiChatWorkflowEntry;
+class AiChatRunRoutes;
+class AiFlowChatRunsForwarder;
+class AiApprovalService;
+struct AiQuestionSettledEvent;
+class IAiToolRunner;
+class AiMcpIdleReaper;
+class AiToolServiceHost;
+struct AiToolServices;
+class IAiToolRunner;
+enum class AiChatAccountsFocus : std::uint8_t;
+class ModelSelection;
+class ModelVendorRegistry;
+struct UnattendedPrompt;
+enum class UnattendedPromptChoice : std::uint8_t;
+class AiElevationHolds;
 }  // namespace ai
 
 #ifdef SAK_AI_TEST_HOOKS
@@ -113,6 +157,11 @@ class AiAssistantPanel : public QWidget {
     // Certification test for the off-GUI-thread built-in tool dispatch (P10-04):
     // drives beginToolTurn/dispatch and inspects the private async state.
     friend class AiAssistantPanelToolDispatchTest;
+    // The panel with the web host (tests/unit/test_ai_panel_web_mount.cpp): checks the Chat
+    // mount's connections to the model client by the slots' own pointers-to-member, and reads the
+    // panel's host, forwarder and pages for the Workflows-first join, the chat-folder count and
+    // the smoke turn.
+    friend class AiPanelWebMountTest;
 
 public:
     /// @param quick_actions the application's quick-action controller, whose built-in actions the
@@ -170,6 +219,8 @@ private Q_SLOTS:
     void onNewSessionClicked();
     void onLoadApiKeyClicked();
     void onBrowserExtensionButtonClicked();
+    void onBrowserExtensionSecondaryClicked();
+    void onBrowserEdgeManualClicked();
     void onAddContextFilesClicked();
     void onAddInstructionContextClicked();
     void onClearContextClicked();
@@ -181,6 +232,8 @@ private Q_SLOTS:
     void onRequestFinished();
     void onResponseReady(const sak::ai::OpenAIResponseResult& result);
     void onModelsReady(const QStringList& model_ids);
+    void onModelEntriesReady(const QString& vendor_id, const QVector<QJsonObject>& entries);
+    void onModelRefused(const QString& vendor_id, const QString& model_id, const QString& message);
     void onRequestFailed(const QString& error_message);
     // The async built-in tool runner's pool task left the pool (attached OR detached).
     // A job detached by Stop emits nothing else, so this is what lets a cancelled-but-
@@ -205,11 +258,6 @@ private:
         Html,
         Markdown,
         PlainText,
-    };
-
-    enum class WorkflowSendResult {
-        NoWorkflow,
-        Handled,
     };
 
     struct ContextItem {
@@ -243,15 +291,6 @@ private:
         QJsonObject metadata;
     };
 
-    struct OfflineToolRunResult {
-        QString manifest_written;
-        QString operation_error;
-        QStringList log_lines;
-        QJsonArray package_events;
-        BatchStats final_stats;
-        bool completed{false};
-    };
-
     struct WorkflowToolDispatchPlan {
         ai::AiToolPolicy policy{ai::AiToolPolicy::NoLocalExecution};
         ai::AiToolCallRequest request;
@@ -263,6 +302,83 @@ private:
 
     void setupUi();
     QWidget* createChatWorkspace();
+    /// The sub-tab row: @p workspace as Chat, and Workflows (made when first opened).
+    QWidget* createSubTabs(QWidget* workspace);
+    // The Chat page in a build with the web host (chat mount ruling 1): the chat view on the
+    // session host's open chat, made after the page's first paint. Other builds never call these.
+    QWidget* createChatMount();
+    QWidget* mountChatView(QWidget* page);
+    void ensureChatSessionHost(const ai::ModelVendorRegistry& vendors);
+    /// The Workflows tab's page factory (a build with the web host): the chat's session host and
+    /// its one runner joined to the tab, even if the Chat page was never shown (no view is made);
+    /// a vendor catalog that cannot be read is said on the tab, as the Chat page says it.
+    void joinWorkflowsToChatHost();
+    [[nodiscard]] ai::AiChatSessionHostDeps chatSessionHostDeps(
+        const ai::ModelVendorRegistry& vendors);
+    /// The chat's ONE tool runner (H3): makeProductToolRunner over the chat's own tool services
+    /// (AiToolServiceHost, made here on first use, on the GUI thread, never at start-up). Null,
+    /// logged, if a family could not be added.
+    [[nodiscard]] std::unique_ptr<ai::IAiToolRunner> makeChatToolRunner();
+    /// What that runner runs on: the chat's own AiToolServiceHost's services (made on first use),
+    /// with each sub-agent's model client and the command record (each command the runner ran
+    /// written by the session host, on the GUI thread, into the open chat's command log).
+    [[nodiscard]] ai::AiToolServices chatToolServices();
+    /// The app's one AiChatRunRoutes (H5), made on first use: the chat runner's chat_runs, and
+    /// where the session host attaches each open chat's session tools.
+    [[nodiscard]] ai::AiChatRunRoutes* chatRunRoutes();
+    /// A run's card answered in the chat, given to the Workflows tab's chat runs through the
+    /// forwarder: refused, with the reason, when they are not joined or know no such question.
+    [[nodiscard]] std::expected<void, QString> answerChatRunQuestion(
+        const QString& chat_id, const ai::AiQuestionSettledEvent& settled);
+    /// Hands the chat's ONE runner to the Workflows tab (connectToolRunner) and joins the
+    /// forwarder to the tab's chat runs; nothing without a built tab or a runner.
+    void connectWorkflowsToChat(ai::IAiToolRunner* runner, ai::AiApprovalService& approvals);
+    /// At the chat's first show: builds the Workflows page through its own page factory if it was
+    /// never opened (the build time logged once), then connectWorkflowsToChat.
+    void buildWorkflowsForChat(ai::IAiToolRunner* runner, ai::AiApprovalService& approvals);
+    /// Whether the Workflows tab's chat runs list @p flow_id (the chat's flow_listed).
+    [[nodiscard]] bool chatFlowListed(const QString& flow_id) const;
+    /// The chat's workflow catalog (AiChatSessionHostDeps::workflow_catalog): the forwarder's
+    /// catalog(), field for field.
+    [[nodiscard]] QList<ai::AiChatWorkflowEntry> chatWorkflowCatalog() const;
+    /// The chat's "+ Add workflow..." (D-C24): shows the Workflows tab, where New and Import are.
+    void openWorkflowsForAdd();
+    /// Whether the chat's runner serializes PC changes with a lease manager: its services exist.
+    [[nodiscard]] bool chatToolLeaseManagerAvailable() const;
+    /// The chat's own services' elevation broker (the AI and flow side's, never the session
+    /// broker) and the holds on its helper; null before the services exist.
+    [[nodiscard]] ElevationBroker* chatToolElevationBroker() const;
+    [[nodiscard]] std::shared_ptr<ai::AiElevationHolds> chatToolElevationHolds() const;
+    /// One of the chat's Unattended questions (AiChatSessionHostPresenters::ask_unattended): a
+    /// window-modal message box opened with open(), never exec(), its default button and Escape
+    /// the prompt's default_choice; the answer comes through @p answer when it is closed.
+    void askChatUnattendedQuestion(const ai::UnattendedPrompt& prompt,
+                                   std::function<void(ai::UnattendedPromptChoice)> answer);
+    /// Closes that question unanswered (close_unattended_prompt); no-op with none open.
+    void closeChatUnattendedQuestion();
+    /// Tells the chat's runner (the product runner) whether S.A.K. runs elevated.
+    static void setChatToolRunnerElevated(ai::IAiToolRunner& runner, bool elevated);
+    void openChatAccounts(ai::AiChatAccountsFocus focus);
+    void openChatSettings();
+    /// The chat page's footer actions (D-C22), on @p owner's PanelChrome: Browser Control, which
+    /// opens the browser section in a dialog, and the old chat's tools (Artifacts, Report, Resume
+    /// Waiting Run), each queued to its existing slot and enabled as its hidden button is. Other
+    /// builds never call it.
+    void addLegacyChatFooterActions(QWidget* owner);
+    /// The browser section, moved into a window-modal dialog; it goes back to the rail when the
+    /// dialog closes, so there is one implementation.
+    void openBrowserControlDialog();
+    void returnBrowserControlSection();
+    /// One old-chat tool in the footer menu: @p text queued to @p slot, mirroring @p source.
+    void addOldChatTool(const QString& text, QPushButton* source, void (AiAssistantPanel::*slot)());
+    /// Each old-chat tool enabled as its hidden button is (the menu's aboutToShow).
+    void syncOldChatTools();
+    /// The status bar's words for the chat on the web host: whether the chat is open (or why
+    /// not), the provider and model, and the access mode.
+    [[nodiscard]] QString chatStatusDetails() const;
+    /// The chat's state word in it: Starting, Open, or Cannot start with the reason.
+    [[nodiscard]] QString chatStateText() const;
+    void onSubTabChanged(int index);
     void createContextPane(QSplitter* splitter);
     QWidget* createConversationPane();
     void createStatusStrip(QVBoxLayout* root_layout);
@@ -281,8 +397,26 @@ private:
     void setupContextPaneWorkflowDetails(QVBoxLayout* layout, QWidget* pane);
     void setupContextPaneAccessSection(QVBoxLayout* layout, QWidget* pane);
     void setupContextPaneCredentialSection(QVBoxLayout* layout, QWidget* pane);
-    void setupContextPaneBrowserExtensionSection(QVBoxLayout* layout, QWidget* pane);
+    void setupContextPaneBrowserExtensionSection(QVBoxLayout* rail, QWidget* rail_pane);
     void refreshBrowserExtensionStatus();
+    void setupBrowserControlExtras(QVBoxLayout* layout, QWidget* pane);
+    void installBrowserControlSeams();
+    static void showBrowserControlAction(QPushButton* button,
+                                         sak::win32mcp::BrowserControlAction action);
+    void turnBrowserControlOn(sak::win32mcp::BrowserExtensionInstaller& installer);
+    void turnBrowserControlOff(const sak::win32mcp::BrowserExtensionInstaller& installer);
+    void installBrowserControlManually(sak::win32mcp::BrowserExtensionInstaller& installer,
+                                       bool in_edge);
+    void showBrowserControlEdge(const sak::win32mcp::BrowserControlFacts& facts);
+    void openChromeExtensionsPage();
+    /// Starts @p browser (its full path) on @p page at the user's level; false, with the reason
+    /// in the event list, when it did not start.
+    bool openBrowserExtensionsPage(const QString& browser, const QString& page);
+    void runBrowserControlAction(sak::win32mcp::BrowserControlAction action,
+                                 sak::win32mcp::BrowserExtensionInstaller& installer);
+    void clickBrowserControl(bool secondary);
+    bool browserControlMayChange(sak::win32mcp::BrowserControlAction action);
+    void showBrowserControlBusy(const QString& text);
     void onWorkflowTemplatePickerChanged(int index);
     void clearWorkflowSelectionPreview();
     void previewWorkflowTemplateSelection(const ai::WorkflowTemplate& workflow);
@@ -299,11 +433,38 @@ private:
     void setupComposerSendActions(QHBoxLayout* action_row, QWidget* composer);
     void connectAiClient();
     void connectOpenAiClientSignals();
+    /// Whether the old chat takes m_client's turns: never once the Chat page is the chat view on
+    /// the web host (m_chat_mount, made in setupUi before the client is connected), whose turns
+    /// run on m_client too. Guards both connectOpenAiClientSignals and handleResponseToolCalls.
+    [[nodiscard]] bool oldChatTakesClientTurns() const;
+    /// The old chat's four turn slots: requestStarted, requestFinished, responseReady and
+    /// requestFailed. Only while oldChatTakesClientTurns().
+    void connectOldChatTurnSlots();
+    /// The chat on the web host shares m_client (its credentials, spend ledger and price book):
+    /// the old chat's turn slots stop listening to it, so a new-chat reply never drives the old
+    /// turn loop. The model-list slots stay. A belt: they are never connected there
+    /// (oldChatTakesClientTurns), and this runs once more after connectAiClient().
+    void detachLegacyChatFromClient();
+    /// What the old chat's Unattended confirmation shows (catastrophic steps still ask there).
+    /// The chat on the web host asks ai::UnattendedSession's own questions instead.
+    [[nodiscard]] static ai::UnattendedPrompt legacyUnattendedPrompt();
+    [[nodiscard]] bool askUnattendedAccess(const ai::UnattendedPrompt& prompt);
     void connectExecutionBrokerSignals();
     void connectElevationBrokerSignals();
     void handleElevationBrokerProgress(int percent, const QString& status);
     void ensureActivityTimer();
+    void loadModelEndpointSettings();
+    void loadModelUserFacts();
+    void loadChatSpendSettings();
+
+    [[nodiscard]] bool modelVendorHasHostedWebSearch() const;
     void loadRememberedApiKey();
+    /// Offers the vendor's last fetched model list (data/config); with none kept and a
+    /// credential loaded, fetches it once.
+    void loadCachedModelList();
+    /// D1: offers the models of @p model_ids that call tools, keeping the current choice when it
+    /// is still offered, else the vendor row's default_model, else the first.
+    ai::ModelListSelection offerModels(const QStringList& model_ids);
     void updateCredentialControls();
     void updateLoadKeyButton(bool has_key, bool busy);
     void updateReportButton(bool busy);
@@ -379,7 +540,26 @@ private:
     void applySteeringMessage(const QString& message);
     void queuePromptForLater(const QString& message, const QString& reason);
     void dispatchQueuedPromptIfIdle();
-    [[nodiscard]] QString apiKey() const;
+    /// True when a credential is loaded for the vendor the assistant uses.
+    [[nodiscard]] bool hasModelCredential() const;
+    /// The vendor every model request is routed to (P1: OpenAI; the provider picker is P3).
+    [[nodiscard]] static QString modelVendorId();
+    void refuseShortApiKey();
+    /// Asks, then clears the loaded key from this session and the encrypted credential file.
+    void clearLoadedApiKey();
+    /// Appends @p items to the open session's turn history, reporting a failure in the event
+    /// list (a chat is never stopped by it).
+    void recordTurnItems(const QVector<ai::TurnItem>& items);
+    /// True when the vendor keeps the conversation itself (OpenAI's previous_response_id); a
+    /// vendor that keeps none is sent the chat's own turn history instead (plan 4.2).
+    [[nodiscard]] bool modelVendorKeepsConversation() const;
+    /// Sets @p request's history to the open session's turns followed by @p pending (items of
+    /// this turn not written yet), replayed for its vendor and model. A history that cannot be
+    /// read refuses the request: a vendor that keeps nothing would answer without the chat.
+    void applyReplayedHistory(ai::OpenAIResponseRequest& request,
+                              const QVector<ai::TurnItem>& pending) const;
+    /// The attached context, by reference (kind, label, path), for the turn history.
+    [[nodiscard]] QVector<ai::TurnItem> contextAttachmentReferences() const;
     [[nodiscard]] QString messageText() const;
     [[nodiscard]] bool filterMessageEditKeyPress(QEvent* event);
     [[nodiscard]] bool handleComposerKeyAction(int action);
@@ -549,28 +729,26 @@ private:
                                             const QString& message);
     [[nodiscard]] bool createRestorePoint();
     [[nodiscard]] bool handleRestorePointBrokerUnavailable();
-    [[nodiscard]] QString restorePointDescription() const;
-    [[nodiscard]] QString restorePointScript(const QString& description) const;
-    [[nodiscard]] QJsonObject restorePointPayload(const QString& script) const;
     void traceRestorePointStart(QJsonObject* trace_metadata, const QString& description);
     [[nodiscard]] bool handleRestorePointExecutionError(const QString& error_message,
                                                         QJsonObject trace_metadata);
-    [[nodiscard]] bool handleRestorePointResponse(const QJsonObject& response_data,
+    // What the panel shows and traces for a finished restore point (AiRestorePointService's
+    // result: its reply rules decided whether one was created).
+    [[nodiscard]] bool handleRestorePointResponse(const ai::AiRestorePointResult& result,
                                                   QJsonObject trace_metadata);
     [[nodiscard]] QString allocateCommandId();
     void appendCitationsToList(const QVector<ai::OpenAIUrlCitation>& citations);
     [[nodiscard]] QJsonObject runScreenshotTool(const ai::AiToolCallContext& context,
                                                 const QString& reason);
-    // Validate a download request and resolve the file name it will be written under, returning
-    // an empty name with *error_message set to why it cannot proceed.
-    [[nodiscard]] static QString resolveDownloadFileName(const ai::AiToolCallContext& context,
-                                                         const QUrl& url,
-                                                         const QString& url_string,
-                                                         const QString& filename,
-                                                         QString* error_message);
+    /// The screenshot family's capture: the app's screen grab, run on the GUI thread whatever
+    /// thread the family calls it from.
+    [[nodiscard]] ai::AiScreenshotToolHandler::ScreenGrab guiThreadScreenGrab() const;
     [[nodiscard]] QJsonObject runDownloadTool(const ai::AiToolCallContext& context,
                                               const QString& url_string,
                                               const QString& filename);
+    /// @p context with its reports wired to this panel: notes to the event log, output to the
+    /// Log window, written files to the artifact list.
+    [[nodiscard]] ai::AiToolCallContext reportingToolContext(const ai::AiToolCallContext& context);
     [[nodiscard]] QJsonObject runWorkflowPowerShellTool(const ai::AiToolCallContext& context,
                                                         const QJsonObject& args,
                                                         const QString& command_preview);
@@ -595,7 +773,9 @@ private:
         const ai::AiToolCallContext& context,
         const ai::AiCommandRequest& request,
         const QString& command_id);
-    void connectWorkflowPowerShellLogging(ai::ExecutionBroker* broker, QObject* worker);
+    void connectWorkflowPowerShellLogging(ai::ExecutionBroker* broker,
+                                          QObject* worker,
+                                          const std::shared_ptr<HostedJobGate>& gate);
     static void connectWorkflowPowerShellCancelPolling(QTimer* cancel_timer,
                                                        ai::ExecutionBroker* broker,
                                                        QObject* worker,
@@ -606,13 +786,10 @@ private:
                                                      const QJsonObject& args);
     /// (Re)arms the single-shot idle reap after a provider-gateway call, so a pooled MCP server
     /// (the full-access win32 MCP child included) closes once unused for kAiMcpSessionIdleReap
-    /// instead of living until the app exits. GUI thread.
+    /// instead of living until the app exits (AiMcpIdleReaper). GUI thread.
     void armMcpIdleReap();
-    /// Runs the pool's idle reap off the GUI thread (closing can take the pool's cleanup
-    /// deadline) and re-arms while sessions remain open.
-    void reapIdleMcpSessions();
-    /// The human gates a provider-gateway Win32 MCP call uses (confirmation, restore point);
-    /// split out of runProviderGatewayTool.
+    /// The human gates a provider-gateway Win32 MCP call uses (confirmation, restore point):
+    /// the gateway family's CallGate, which only this panel passes (until phase F).
     [[nodiscard]] ai::AiProviderGatewayToolCallbacks providerGatewayCallbacks(
         const ai::AiToolCallContext& context);
     [[nodiscard]] static QJsonObject runSessionSearchTool(const ai::AiToolCallContext& context,
@@ -622,21 +799,15 @@ private:
     [[nodiscard]] QJsonObject runSkillTool(const QJsonObject& args) const;
     // sak_app_action handler: "list" returns the app-action catalog (read-only);
     // "run" executes one action by id headless, applying a human gate + restore
-    // point for mutating/destructive/admin actions before invoking.
+    // point for mutating/destructive/admin actions before invoking. Both run through
+    // m_app_action_tool with appActionGate() as the family's in-call question.
     [[nodiscard]] QJsonObject runAppActionTool(const ai::AiToolCallContext& context,
                                                const QJsonObject& args);
     [[nodiscard]] QJsonObject runAppActionRun(const ai::AiToolCallContext& context,
                                               const QString& action_id,
                                               const QJsonObject& action_args);
-    // Runs the action with a staging folder of its own, publishes what it wrote into the call's
-    // chat and removes the folder. The folder belongs to this call, not to the panel.
-    [[nodiscard]] AppActionResult invokeAppActionWithStaging(const ai::AiToolCallContext& context,
-                                                             const QString& action_id,
-                                                             const QJsonObject& action_args,
-                                                             QString* error_message);
-    static void cleanupAppActionStaging(const QString& staging_root,
-                                        AppActionResult* run,
-                                        QString* error_message);
+    /// The panel's in-call question for an app action (appActionRunGate, until phase F).
+    [[nodiscard]] ai::AiAppActionToolHandler::RunGate appActionGate();
     // Access-mode gate for a mutating/destructive/admin app action: returns an error
     // object to abort (blocked/declined), or std::nullopt to proceed. Read-only
     // actions and non-execution sessions are handled by the caller/policy. @p detail
@@ -646,92 +817,21 @@ private:
     [[nodiscard]] std::optional<QJsonObject> appActionRunGate(const ai::AiToolCallContext& context,
                                                               const AppActionDescriptor& descriptor,
                                                               const QString& detail = QString());
-    // Build the app-scoped AppActionService (on the GUI thread) and seed its actions
-    // into m_appActionRegistry exactly once. Idempotent.
+    // Build the app-scoped AppActionService (on the GUI thread), seed its actions
+    // into m_appActionRegistry and build m_app_action_tool on both, exactly once. Idempotent.
     void ensureAppActionService();
-    [[nodiscard]] QJsonObject packageManagerQueryOperation(const QJsonObject& args,
-                                                           const QString& operation,
-                                                           const QString& query);
-    [[nodiscard]] QJsonObject packageManagerPackageOperation(const ai::AiToolCallContext& context,
-                                                             const QString& operation,
-                                                             const QString& package_id,
-                                                             const QString& version,
-                                                             int timeout_seconds);
-    [[nodiscard]] QJsonObject packageManagerPackagePreflight(const QString& operation,
-                                                             const QString& package_id,
-                                                             const QString& version);
     [[nodiscard]] QJsonObject authorizePackageManagerChange(const ai::AiToolCallContext& context,
                                                             const QString& preview);
-    [[nodiscard]] QJsonObject executePackageManagerPackageChange(const QString& operation,
-                                                                 const QString& package_id,
-                                                                 const QString& version,
-                                                                 int timeout_seconds,
-                                                                 const QString& preview);
-    [[nodiscard]] QJsonObject packageAlreadyInstalledResult(const QString& operation,
-                                                            const QString& package_id,
-                                                            const QString& version,
-                                                            const QString& installed_version);
-    [[nodiscard]] QJsonObject packageManagerVersionResult() const;
-    [[nodiscard]] QJsonObject packageManagerSearchResult(const QJsonObject& args,
-                                                         const QString& query);
-    [[nodiscard]] QJsonObject packageManagerReadResult(const QString& operation,
-                                                       const QString& package_id) const;
-    [[nodiscard]] QString packageManagerChangePreview(const QString& operation,
-                                                      const QString& package_id,
-                                                      const QString& version) const;
-    [[nodiscard]] QJsonObject runPackageManagerChange(const QString& operation,
-                                                      const QString& package_id,
-                                                      const QString& version,
-                                                      int timeout_seconds);
     [[nodiscard]] QJsonObject runOfflineDownloaderTool(const ai::AiToolCallContext& context,
                                                        const QJsonObject& args);
     [[nodiscard]] QJsonObject offlineRunOperation(const ai::AiToolCallContext& context,
                                                   const QJsonObject& args,
                                                   const QString& operation);
-    [[nodiscard]] QJsonObject offlinePresetsResult() const;
-    [[nodiscard]] QJsonObject offlineSearchResult(const QJsonObject& args, const QString& query);
-    [[nodiscard]] static QString offlineOutputDirectory(const ai::AiToolCallContext& context,
-                                                        const QString& operation,
-                                                        const QJsonObject& args,
-                                                        QString* error_message);
-    static void publishManagedOfflineArtifacts(const ai::AiToolCallContext& context,
-                                               bool managed_output,
-                                               const QString& worker_output_dir,
-                                               const QString& output_dir,
-                                               OfflineToolRunResult* run_result);
-    static void cleanupManagedOfflineStaging(bool managed_output,
-                                             const QString& worker_output_dir,
-                                             OfflineToolRunResult* run_result);
+    /// The panel's in-call question for an offline operation (until phase F).
+    [[nodiscard]] ai::AiOfflineToolHandler::OperationGate offlineOperationGate();
     [[nodiscard]] bool authorizeOfflineOperation(const ai::AiToolCallContext& context,
                                                  const QString& operation,
                                                  const QJsonObject& args);
-    [[nodiscard]] OfflineToolRunResult executeOfflineOperation(
-        const ai::AiToolCallContext& context,
-        const QString& operation,
-        const QVector<QPair<QString, QString>>& packages,
-        const QString& output_dir,
-        const QJsonObject& args);
-    [[nodiscard]] bool validateOfflineOperation(const QString& operation,
-                                                OfflineToolRunResult* run) const;
-    void appendOfflineOperationStartedEvent(const QString& operation,
-                                            const QString& output_dir,
-                                            const QJsonObject& args);
-    void connectOfflineWorkerSignals(OfflineDeploymentWorker* worker,
-                                     QObject* context,
-                                     QThread* offline_thread,
-                                     QSemaphore* done,
-                                     OfflineToolRunResult* run);
-    void startOfflineWorkerOperation(OfflineDeploymentWorker* worker,
-                                     const QString& operation,
-                                     const QVector<QPair<QString, QString>>& packages,
-                                     const QString& output_dir,
-                                     const QJsonObject& args);
-    [[nodiscard]] QJsonObject offlineOperationResultJson(const QString& operation,
-                                                         const QString& output_dir,
-                                                         const OfflineToolRunResult& run_result);
-    void appendOfflineArtifacts(const QString& output_dir,
-                                const QString& manifest_path,
-                                QJsonObject* result);
     void refreshArtifactsAfterWrite(const QString& path);
     void refreshArtifactList();
     void onArtifactsClicked();
@@ -750,6 +850,8 @@ private:
 
     [[nodiscard]] ai::AiAccessMode currentAccessMode() const;
     [[nodiscard]] QString currentAccessModeLabel() const;
+    /// The words for @p mode the access box and the status bar use.
+    [[nodiscard]] static QString accessModeText(ai::AiAccessMode mode);
     [[nodiscard]] static QString contextItemLabel(const ContextItem& item);
     [[nodiscard]] static QString contextItemKindLabel(ContextItem::Type type);
     void updateAccessStatus();
@@ -819,6 +921,10 @@ private:
     void registerSessionSearchAvailabilityChecker();
     void registerAppActionAvailabilityChecker();
     void registerToolHandlers();
+    // Builds the delegate_subagent family and the runner its sub-agents' own tool calls go
+    // through, once, on the GUI thread, before the tool handlers are registered.
+    void ensureSubagentTool();
+    void registerWebFetchHandler();
     void rebuildWorkflowDetailsView();
     [[nodiscard]] QString runDetailsText() const;
     [[nodiscard]] QStringList runDetailsSummaryLines() const;
@@ -850,18 +956,6 @@ private:
     [[nodiscard]] int workflowCompletedPhaseCount() const;
     [[nodiscard]] ai::AiToolPolicy currentAccessToolPolicy() const;
     [[nodiscard]] static ai::AiToolPolicy accessToolPolicy(ai::AiAccessMode mode);
-    [[nodiscard]] const ai::WorkflowTemplate* attachedWorkflow() const;
-    [[nodiscard]] bool ensureWorkflowInputs(const ai::WorkflowTemplate& workflow,
-                                            const QString& user_message,
-                                            QJsonObject* input_values,
-                                            const QJsonObject& initial_values = {},
-                                            bool preserve_run_id = false);
-    [[nodiscard]] bool collectRequiredWorkflowInputs(const ai::WorkflowTemplate& workflow,
-                                                     QJsonObject* input_values);
-    [[nodiscard]] bool collectClarifyingWorkflowInputs(const ai::WorkflowTemplate& workflow,
-                                                       const QString& user_message,
-                                                       QJsonObject* input_values);
-    void resumeWorkflowInputGate(const ai::AiHumanGate& gate);
     void resumeApprovalGate(const ai::AiHumanGate& gate);
     [[nodiscard]] bool resumeWorkflowRecoveryGate(const ai::AiHumanGate& gate);
     [[nodiscard]] bool consumeAuthenticatedWorkflowResume(const ai::WorkflowTemplate& workflow,
@@ -913,9 +1007,10 @@ private:
                                                        const ai::AiToolCallRequest& request,
                                                        const QJsonObject& arguments,
                                                        const QString& agent_id);
-    // Handles the model's delegate_subagent tool: spawns one scoped acting
-    // sub-agent (policy clamped to the session ceiling), runs it off the GUI
-    // thread, and returns its structured result to the overseer chat model.
+    // Handles the model's delegate_subagent tool through the headless family
+    // (ai::AiSubagentToolHandler): one scoped sub-agent, its policy clamped to the session
+    // ceiling, its model route and spend from the call's context, its own tool calls
+    // through m_subagent_tool_runner. Runs off the GUI thread.
     [[nodiscard]] QJsonObject runDelegateSubagentTool(const ai::AiToolCallContext& context,
                                                       const QJsonObject& args);
     // Handles the model's run_workflow tool: validates the workflow id + required
@@ -929,7 +1024,7 @@ private:
         ai::WorkflowTemplate workflow;
         bool found{false};
         QStringList missing_inputs;
-        QString api_key;
+        QString vendor_id;
         QString model;
         QString reasoning;
         ai::CancellationToken token;
@@ -988,7 +1083,14 @@ private:
         ai::WorkflowTemplate workflow;
         QString run_id;
         ai::CancellationToken token;
-        QString api_key;
+        QString vendor_id;
+        // Where the workflow's subagent clients find the vendor's credential when they send.
+        std::shared_ptr<const ai::ModelCredentialSource> credentials;
+        // The prices their turns are costed with, and the chat's cap they count against.
+        std::shared_ptr<ai::ModelPriceBook> prices;
+        std::shared_ptr<ai::ChatSpendLedger> spend;
+        // The vendor has hosted web search (the subagents ask for it only then).
+        bool web_search{false};
         QString model;
         QString reasoning;
         QJsonObject input_values;
@@ -1061,11 +1163,6 @@ private:
                                                      QPointer<AiAssistantPanel> panel_guard);
 
     [[nodiscard]] bool handleBusySendPrompt(const QString& message);
-    /// @brief What to tell the person before a workflow starts whose local-tool steps this access
-    ///        mode will refuse. Empty when nothing will be refused.
-    [[nodiscard]] static QString blockedWorkflowStepsNotice(const ai::WorkflowTemplate& workflow,
-                                                            ai::AiAccessMode mode);
-    [[nodiscard]] WorkflowSendResult startAttachedWorkflowFromPrompt(const QString& message);
     void appendUserTurn(const QString& message,
                         const QString& workflow_id = {},
                         const QJsonObject& workflow_inputs = {});
@@ -1132,20 +1229,74 @@ private:
     int m_confirmedAccessModeIndex{0};
     /// True while they are being asked about Unattended, which is not in force until they agree.
     bool m_accessModeConfirmPending{false};
-    QPushButton* m_browserExtensionButton{nullptr};
-    QLabel* m_browserExtensionStatusLabel{nullptr};
+    QPushButton* m_browser_extension_button{nullptr};
+    QLabel* m_browser_extension_status_label{nullptr};
+    // What to do next, under the headline in m_browser_extension_status_label.
+    QLabel* m_browser_extension_next_step_label{nullptr};
+    // The second action a state offers (Install manually, or Turn off beside an Update).
+    QPushButton* m_browser_extension_secondary_button{nullptr};
+    // Re-reads the status while it waits on Chrome, so Connected shows without a click.
+    QTimer* m_browser_control_refresh_timer{nullptr};
+    // The technician started the manual install (this session): the steps stay up until Chrome
+    // connects or browser control is turned off.
+    bool m_browser_manual_requested{false};
+    // What the manual install does outside the app: show the folder in Explorer, and open
+    // Chrome's Extensions page. Seams, so a test never opens a window or starts a browser.
+    std::function<bool(const QString&)> m_open_manual_folder;
+    std::function<bool()> m_open_chrome_extensions;
+    std::function<bool()> m_open_edge_extensions;
+    std::function<bool()> m_edge_installed;  // whether Edge is on this PC (App Paths)
+    // Whether S.A.K. may change browser control now: true when it runs as administrator, which
+    // Chrome's policy keys need; otherwise it offers the restart as administrator and is false.
+    // A seam, so a test never shows that question or restarts anything.
+    std::function<bool()> m_browser_control_elevated;
+    // Edge's row: what Edge gets (the manual install), and its button.
+    QLabel* m_browser_edge_label{nullptr};
+    QPushButton* m_browser_edge_button{nullptr};
+    // The browser section as one widget, where it lives in the rail (its layout and index), and
+    // the dialog it is shown in from the chat page's footer while that is open.
+    QWidget* m_browser_control_section{nullptr};
+    QPointer<QBoxLayout> m_browser_control_home_layout;
+    int m_browser_control_home_index{0};
+    QPointer<QDialog> m_browser_control_dialog;
+    // The chat page's footer actions and the old-chat tools menu, each action with its source.
+    QPushButton* m_browser_control_button{nullptr};
+    QPushButton* m_old_chat_tools_button{nullptr};
+    QMenu* m_old_chat_tools_menu{nullptr};
+    QList<QPair<QAction*, QPointer<QPushButton>>> m_old_chat_tools;
     // Empty in production (installer uses real Chrome-policy paths); the panel test seam
     // points it at a throwaway HKCU key + temp dir so button clicks never touch real Chrome.
-    sak::win32mcp::ExtensionInstallConfig m_browserExtensionConfig;
+    sak::win32mcp::ExtensionInstallConfig m_browser_extension_config;
     // Setup state the extension button was last rendered from. A click that finds a
     // different state re-renders instead of acting on a stale label.
-    sak::win32mcp::ExtensionInstallState m_browserExtensionRenderedState{
+    sak::win32mcp::ExtensionInstallState m_browser_extension_rendered_state{
         sak::win32mcp::ExtensionInstallState::Error};
+    // The action the button was last rendered to offer; a click acts only if it still is.
+    sak::win32mcp::BrowserControlAction m_browser_extension_rendered_action =
+        sak::win32mcp::BrowserControlAction::None;
+    sak::win32mcp::BrowserControlAction m_browser_extension_rendered_secondary =
+        sak::win32mcp::BrowserControlAction::None;
 
-    std::unique_ptr<ai::OpenAIResponsesClient> m_client;
-    std::unique_ptr<ai::CredentialStore> m_credentialStore;
+    // Every model request's credential, fetched when it is sent: filled from the remembered key
+    // and the key box, and shared with the subagent clients on worker threads.
+    std::shared_ptr<ai::ModelCredentialSource> m_model_credentials;
+    // The prices every turn is costed with (plan 4.5): list prices from the vendors' model lists
+    // and the technician's own; shared with the subagent clients on worker threads.
+    std::shared_ptr<ai::ModelPriceBook> m_model_prices;
+    // The open chat's dollar cap (plan 4.5, D8): its spend, shared with the chat's subagents.
+    std::shared_ptr<ai::ChatSpendLedger> m_chat_spend = std::make_shared<ai::ChatSpendLedger>();
+    // Where each vendor's key is kept (the portable vault, this PC, this session): loads the
+    // remembered keys into m_model_credentials, and wipes the vault's plaintext when it goes away.
+    std::unique_ptr<ai::ModelCredentialStore> m_model_credential_store;
+    // The last models list's entries, cut to what S.A.K. reads, for its cache.
+    QVector<QJsonObject> m_model_list_entries;
+    std::unique_ptr<ai::ModelClient> m_client;
+
     // Shared so a session listing running on the thread pool keeps the store alive.
     std::shared_ptr<ai::ConversationStore> m_conversationStore;
+    // The session's canonical turn items (turns.jsonl), so a chat can move to a vendor that keeps
+    // no conversation; written beside the transcript on every route.
+    std::unique_ptr<ai::TurnHistoryStore> m_turn_history;
     std::unique_ptr<ElevationBroker> m_elevationBroker;
     std::unique_ptr<ai::ExecutionBroker> m_executionBroker;
     std::unique_ptr<ai::AiHumanGateStore> m_humanGateStore;
@@ -1158,12 +1309,14 @@ private:
     // so a dispatch in flight never outlives the dispatcher it is executing in.
     std::shared_ptr<ai::AiToolDispatcher> m_toolDispatcher;
     std::unique_ptr<ai::AiAsyncToolRunner> m_asyncToolRunner;
-    // Persistent MCP stdio sessions, reused across provider-gateway win32 MCP tool calls. An
-    // in-flight gateway call holds its own reference, so destroying the panel can never destroy
-    // the pool underneath that call; the last owner closes it (worker threads joined).
+    // Persistent MCP stdio sessions, reused across provider-gateway win32 MCP tool calls. The
+    // gateway family (m_gateway_tool) shares it and an in-flight call holds the family, so
+    // destroying the panel can never destroy the pool underneath that call; the last owner
+    // closes it (worker threads joined). The idle reap stays here, with the pool's owner.
     std::shared_ptr<ai::AiMcpSessionPool> m_mcpSessionPool;
-    QTimer* m_mcpIdleReapTimer{nullptr};
-    QFutureWatcher<int>* m_mcpIdleReapWatcher{nullptr};
+    // That pool's idle reap (AiMcpIdleReaper, shared with the chat's tool services), made on the
+    // first arm; a Qt child of this panel.
+    ai::AiMcpIdleReaper* m_mcp_idle_reaper{nullptr};
     // NOTE: there is deliberately no separate "async tool in flight" flag. The runner
     // itself is the single authority (isRunning()); a mirror flag went stale the moment
     // Stop detached the job and made the panel report idle while the work still ran.
@@ -1182,17 +1335,85 @@ private:
     std::unique_ptr<AppActionService> m_appActionService;
     std::unique_ptr<ChocolateyManager> m_chocoManager;
     std::unique_ptr<PackageListManager> m_packageListManager;
-    // True while executeOfflineOperation runs its operation (on its own local worker). This
+    // The one sub-tab row: Chat (m_chat_page, the assistant) and Workflows, whose panel is made the
+    // first time that sub-tab opens. Declared after m_quickActions, so it goes first; its Qt
+    // parent is the Workflows page inside this panel (createAppFlowsPanel's ownership rule).
+    PanelSubTabs* m_sub_tabs{nullptr};
+    QWidget* m_chat_page{nullptr};
+    // The chat runner's way to the Workflows tab's chat runs (AiToolServices::flow_runs and the
+    // run routes' answers), joined once both exist. Declared before the panel it joins and the
+    // runner that uses it, so both go first; it lets go when the panel starts going.
+    std::unique_ptr<ai::AiFlowChatRunsForwarder> m_flow_chat_runs;
+    // Where the Workflows page sits in m_sub_tabs (-1: no Workflows page).
+    int m_workflows_tab_index{-1};
+    std::unique_ptr<FlowsPanel> m_flows_panel;
+    // The chat in a build with the web host: its page, its provider and model choice, and the
+    // session host (made with the page's content, after its first paint). Declared after the
+    // services the host uses (the client, the credential store, the prices), so it goes first.
+    ai::AiChatDeferredPage* m_chat_mount{nullptr};
+    // The services the chat's one tool runner runs on (makeChatToolRunner) and the run routes it
+    // posts a workflow run's events to. Declared before the host, whose runner and chats use them,
+    // so the host and its runner go first.
+    std::unique_ptr<ai::AiChatRunRoutes> m_chat_run_routes;
+    std::unique_ptr<ai::AiToolServiceHost> m_chat_tool_services;
+    // The chat's Unattended question open now (askChatUnattendedQuestion); null when none is.
+    QPointer<QMessageBox> m_chat_unattended_question;
+    // The idle reap of those services' MCP session pool (a Qt child of this panel, made with the
+    // services): each provider-gateway call of the chat arms it when it returns.
+    ai::AiMcpIdleReaper* m_chat_mcp_idle_reaper{nullptr};
+    std::unique_ptr<ai::ModelSelection> m_chat_selection;
+    std::unique_ptr<ai::AiChatSessionHost> m_chat_host;
+    // Why the Chat page could not be built at all (no vendor catalogue); empty otherwise.
+    QString m_chat_mount_error;
+    // True while an offline operation runs (on its own local worker), shared with the offline
+    // family that sets it. This
     // replaced a member worker that was constructed and never started: every busy check, the
     // tool_busy availability check and both Stop paths watched that idle worker, so they never
     // saw a live offline operation. Stop reaches the live one through m_activeToolRunToken.
-    std::atomic_bool m_offline_operation_running{false};
+    std::shared_ptr<std::atomic_bool> m_offline_operation_running =
+        std::make_shared<std::atomic_bool>(false);
+    // The tool families the panel's tool code runs through (src/ai/tools), on the managers above
+    // (declared before these, so they are built first).
+    std::shared_ptr<ai::AiPackageToolHandler> m_package_tool =
+        std::make_shared<ai::AiPackageToolHandler>(m_chocoManager.get());
+    std::shared_ptr<ai::AiOfflineToolHandler> m_offline_tool =
+        std::make_shared<ai::AiOfflineToolHandler>(ai::AiOfflineToolHandler::Services{
+            .package_lists = m_packageListManager.get(),
+            .packages = m_package_tool.get(),
+            .operation_running = m_offline_operation_running,
+        });
+    // Until ensureAppActionService builds the service, the app-action family has none and
+    // refuses every call; it is then replaced, once, before any tool handler is registered.
+    std::shared_ptr<ai::AiAppActionToolHandler> m_app_action_tool =
+        std::make_shared<ai::AiAppActionToolHandler>(
+            ai::AiAppActionToolHandler::Services{.registry = &m_appActionRegistry});
+    std::shared_ptr<ai::AiSkillToolHandler> m_skill_tool =
+        std::make_shared<ai::AiSkillToolHandler>(m_skillStore.get());
+    std::shared_ptr<ai::AiScreenshotToolHandler> m_screenshot_tool =
+        std::make_shared<ai::AiScreenshotToolHandler>(guiThreadScreenGrab());
+    // delegate_subagent's family and the runner its sub-agents' own tool calls go through,
+    // on the families above (ensureSubagentTool). Declared after everything they run on, so
+    // they go first.
+    std::unique_ptr<ai::AiFamilyToolRunner> m_subagent_tool_runner;
+    std::shared_ptr<const ai::AiSubagentToolHandler> m_subagent_tool;
+    // sak_provider_gateway on the panel's MCP session pool (declared above, so it is built
+    // first). The panel keeps the pool's idle reap (armMcpIdleReap) and passes its in-call
+    // questions as the family's gate (providerGatewayCallbacks).
+    std::shared_ptr<ai::AiGatewayToolHandler> m_gateway_tool =
+        std::make_shared<ai::AiGatewayToolHandler>(
+            ai::AiGatewayToolHandler::Services{.mcp_pool = m_mcpSessionPool});
+    // web_fetch's guarded fetch family; it keeps no state and never asks.
+    std::shared_ptr<const ai::AiWebFetchToolHandler> m_web_fetch_tool =
+        std::make_shared<const ai::AiWebFetchToolHandler>();
     QVector<ContextItem> m_contextItems;
-    QString m_apiKey;
+    // A key typed into the box, kept only until the vendor's model list accepts it and it is
+    // saved; the loaded key itself is in m_model_credentials.
+    QString m_api_key_pending_save;
+    // The model the request in flight was sent to, for its turn history.
+    QString m_request_model;
     QString m_taskStatus;
     QString m_previousResponseId;
     QString m_currentRunId;
-    QString m_pendingWorkflowRunId;
     QString m_pendingSessionTitle;
     QString m_activeUserMessage;
     QString m_activeWorkflowUserMessage;

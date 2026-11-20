@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -84,6 +85,30 @@ constexpr auto kBlockedCommandText = std::to_array<std::wstring_view>({
 constexpr auto kBlockedCommandWords =
     std::to_array<std::wstring_view>({L"sfc", L"dism", L"defrag"});
 
+// The DISM commands the live UUP test's exception lets through: image files only.
+constexpr auto kImageFileDismCommands = std::to_array<std::wstring_view>({
+    L"/mount-image",
+    L"/unmount-image",
+    L"/add-package",
+    L"/cleanup-image",
+    L"/export-image",
+    L"/get-wiminfo",
+    L"/get-mountedwiminfo",
+    L"/get-packages",
+});
+
+// What makes a DISM command line more than image files, wherever it appears in it.
+constexpr auto kNeverImageFileDism = std::to_array<std::wstring_view>({
+    L"/online",
+    L"/apply-image",
+    L"/applydir",
+    L"\\\\.\\",
+    L"\\\\?\\",
+    L"physicaldrive",
+    L"harddisk",
+    L"volume{",
+});
+
 // Device namespaces other than PhysicalDriveN and drive letters, which have their own rules.
 constexpr auto kBlockedDeviceText = std::to_array<std::wstring_view>({
     L"volume{",
@@ -152,10 +177,11 @@ constexpr auto kBlockedDeviceText = std::to_array<std::wstring_view>({
     return length == 2 && std::towlower(system_drive[0]) == letter;
 }
 
-// True for "x:" and "x:\", the volume itself. "\\.\x:\folder\file" is an ordinary path.
+// True for "x:", the volume itself. With a trailing separator, "x:\" is the volume's root DIRECTORY
+// (CreateFileW opens the volume only without it), as "\\.\x:\folder\file" is an ordinary path. Read
+// as the volume, it refused the held root of a SUBST drive (test_no_follow_fs, 2026-11-17).
 [[nodiscard]] bool isVolumeAlias(std::wstring_view tail) {
-    return (tail.size() == 2 || (tail.size() == 3 && tail[2] == L'\\')) && tail[1] == L':' &&
-           std::iswalpha(tail[0]) != 0;
+    return tail.size() == 2 && tail[1] == L':' && std::iswalpha(tail[0]) != 0;
 }
 
 [[nodiscard]] bool isForeignVolumeAlias(std::wstring_view tail) {
@@ -192,9 +218,20 @@ void reportRefusal(const wchar_t* what, std::wstring_view detail) {
     return true;
 }
 
+// Set only by allowImageFileDismForLiveUupBuild, and only under its opt-in.
+std::atomic<bool> g_image_file_dism_allowed{false};
+
 [[nodiscard]] bool refusesCommand(const wchar_t* application, const wchar_t* command_line) {
+    // DISM on image files, when the live UUP test has opted in: "dism" is the only thing either
+    // text may be refused for, and the command line must be one isImageFileDism accepts.
+    const bool image_dism = g_image_file_dism_allowed.load() && command_line != nullptr &&
+                            sak::test::isImageFileDism(command_line);
     for (const wchar_t* text : {application, command_line}) {
-        if (text != nullptr && !sak::test::blockedCommand(text).empty()) {
+        if (text == nullptr) {
+            continue;
+        }
+        const std::wstring blocked = sak::test::blockedCommand(text);
+        if (!blocked.empty() && !(image_dism && blocked == L"dism")) {
             reportRefusal(L"start a process that reaches real hardware", text);
             return true;
         }
@@ -216,6 +253,13 @@ void reportRefusal(const wchar_t* what, std::wstring_view detail) {
 decltype(&CreateFileW) g_create_file_w = nullptr;
 decltype(&CreateProcessW) g_create_process_w = nullptr;
 decltype(&ShellExecuteExW) g_shell_execute_ex_w = nullptr;
+
+// Loading a registry hive puts another account's (or an offline Windows') settings into this PC's
+// registry, and locks the hive file against that person signing in. No test needs a real one.
+LSTATUS WINAPI guardedRegLoadKeyW(HKEY /*key*/, LPCWSTR /*subkey*/, LPCWSTR file) {
+    reportRefusal(L"load a registry hive", file != nullptr ? file : L"");
+    return ERROR_ACCESS_DENIED;
+}
 
 // The rest of each signature is Windows' own and passes straight through, so it is deduced from the
 // function the guard stands in for.
@@ -257,6 +301,8 @@ void patchImport(const char* name, std::uintptr_t* slot) {
     } else if (std::strcmp(name, "ShellExecuteExW") == 0) {
         g_shell_execute_ex_w = reinterpret_cast<decltype(&ShellExecuteExW)>(*slot);
         sak::test::setImportSlot(slot, reinterpret_cast<std::uintptr_t>(&guardedShellExecuteExW));
+    } else if (std::strcmp(name, "RegLoadKeyW") == 0) {
+        sak::test::setImportSlot(slot, reinterpret_cast<std::uintptr_t>(&guardedRegLoadKeyW));
     }
 }
 
@@ -336,6 +382,45 @@ void setImportSlot(std::uintptr_t* slot, std::uintptr_t replacement) {
         *slot = replacement;
         VirtualProtect(slot, sizeof(*slot), previous, &previous);
     }
+}
+
+bool isImageFileDism(std::wstring_view command_line) {
+    const std::wstring normal = lowered(command_line);
+    if (!containsWord(normal, L"dism")) {
+        return false;
+    }
+    for (const std::wstring_view text : kNeverImageFileDism) {
+        if (normal.find(text) != std::wstring::npos) {
+            return false;
+        }
+    }
+    // Nothing else the guard refuses may ride along with it.
+    for (const std::wstring_view word : kBlockedCommandWords) {
+        if (word != L"dism" && containsWord(normal, word)) {
+            return false;
+        }
+    }
+    return std::any_of(kImageFileDismCommands.begin(),
+                       kImageFileDismCommands.end(),
+                       [&normal](std::wstring_view command) {
+                           return containsWord(normal, command);
+                       });
+}
+
+bool allowImageFileDismForLiveUupBuild() {
+    std::array<wchar_t, 2> value{};
+    const DWORD length = GetEnvironmentVariableW(L"SAK_RUN_LIVE_UUP_BUILD",
+                                                 value.data(),
+                                                 static_cast<DWORD>(value.size()));
+    const bool opted_in = length == 1 && value[0] == L'1';
+    if (opted_in) {
+        g_image_file_dism_allowed.store(true);
+    }
+    return opted_in;
+}
+
+bool imageFileDismAllowed() {
+    return g_image_file_dism_allowed.load();
 }
 
 bool realHardwareAllowed() {

@@ -41,6 +41,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "process_capture.ps1")
+. (Join-Path $PSScriptRoot "partition_manager_storage.ps1")
 
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $AppleHfsGptType = "{48465300-0000-11aa-aa11-00306543ecac}"
@@ -316,7 +317,7 @@ $inventory = [ordered]@{
     disk = [ordered]@{
         number = $disk.Number
         friendly_name = "$($disk.FriendlyName)"
-        serial_number = "$($disk.SerialNumber)"
+        serial_sha256 = ConvertTo-HardwareIdHash "$($disk.SerialNumber)"
         bus_type = "$($disk.BusType)"
         size_bytes = "$($disk.Size)"
     }

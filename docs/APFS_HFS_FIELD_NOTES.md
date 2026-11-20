@@ -372,6 +372,12 @@ them that way and so must we. This applies on read *and* on write.
 A real macOS volume can share our object-id **values**, so provenance is never detectable from
 oids alone.
 
+| Real-Apple behaviour | What breaks | Defence |
+|---|---|---|
+| Every in-place commit rebuilds the whole fs-tree, directories included | a directory's owner, mode, flags, times and xattrs reset to the generated root:wheel 040000 inode -- and fsck_apfs still says OK, so only a kernel `stat` comparison sees it | recover every existing directory, the root and the private directory (`recoverTreeInodeStates`) at every rebuild site (`buildPreservedFsTreeNodes`) |
+| Apple sizes the internal pool at exactly three copies per object (a 64 MiB container: 6 blocks) | an IP reuse rule one checkpoint stricter than the queue advance finds no reusable block, and every in-place mutation refuses | reuse an IP free-queue run exactly when this commit's advance retires it (`foreignIpRunReusable`) |
+| Every volume macOS has mounted holds `.fseventsd` | a flat-root-only import refuses every real volume | import walks the whole tree (`PartitionApfsImporter`) |
+
 **Keep `writeApfsRepairBlock`'s guard** (reject a bad block index, and reject a block-0 write whose
 buffer lacks NXSB magic). A miscomputed bitmap block address zeroes the container superblock, and
 the resulting failure mode looks exactly like dead hardware.
@@ -570,5 +576,4 @@ Do not "fix" any of these by loosening the guard:
 |---|---|
 | CAB-tier far-chunk reclaim defers on the free queue | a far-cib repoint lives inside a cab; the reclaim is queued, never lost and never corrupting |
 | omap snapshot entries must fit **one** fixed-KV node (`omapSnapshotEntriesFitNode`, roughly 140 snapshots at a 4 KiB block) | fails closed; snap-meta itself is multi-node (`planVariableKvTree`), so only the omap side is bounded |
-| Directory xattrs are not carried by directory payloads | a real loss, but apfsck and the kernel both accept it silently -- so it must be tracked deliberately rather than discovered |
 | Snapshot-delete refuses a merge that would strand an extent referenced elsewhere | correctness over completeness; the coverage check is the whole point |

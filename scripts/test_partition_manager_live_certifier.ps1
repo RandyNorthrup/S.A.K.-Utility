@@ -137,6 +137,15 @@ function Test-PureAdmissionContract {
         "step-proof-assistant-route-takes-only-core-payloads", "step-administrator-scan-only-for-proof-jobs",
         "step-an-apply-that-ran-is-no-refusal", "step-a-failure-refused-at-queue-says-so"
     )
+    # Each "Windows continues" notice, with its UTC time, on the step's stdout (a live run's measure
+    # of the time-left estimate, 2026-11-17).
+    $expected += @("step-says-each-windows-continues-notice")
+    # Identifiers reach a report only as hashes (2026-11-17).
+    $expected += @(
+        "step-target-carries-the-disk-id-only-as-a-hash", "step-payload-carries-identifiers-only-as-hashes",
+        "step-report-scrubs-identifiers-from-free-text", "step-report-file-holds-no-identifier",
+        "step-administrator-scan-for-sanitize-only", "step-a-dry-run-is-never-applied"
+    )
     $checks = @($report.checks)
     Assert-Contract ($checks.Count -eq $expected.Count) "Pure guard check count changed"
     foreach ($name in $expected) {

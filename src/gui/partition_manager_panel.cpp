@@ -6,12 +6,15 @@
 
 #include "sak/partition_manager_panel.h"
 
+#include "sak/busy_feedback.h"
 #include "sak/config_manager.h"
 #include "sak/detachable_log_window.h"
+#include "sak/field_height_policy.h"
 #include "sak/file_hash.h"
 #include "sak/file_recovery_engine.h"
 #include "sak/layout_constants.h"
 #include "sak/message_box_helpers.h"
+#include "sak/panel_chrome.h"
 #include "sak/partition_apfs_file_system_reader.h"
 #include "sak/partition_apfs_writer.h"
 #include "sak/partition_ext_file_system_reader.h"
@@ -29,6 +32,7 @@
 
 #include <filesystem>
 #include <stop_token>
+#include <type_traits>
 // sak::diskLooksSsd / diskLooksHdd -- the same judgement the validator blocks an SSD defrag on.
 #include "sak/partition_safety_validator.h"
 #include "sak/process_runner.h"
@@ -47,7 +51,6 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -101,13 +104,13 @@
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
-#include <QUrl>
 #include <QVariantMap>
 #include <QVBoxLayout>
 #include <QWizard>
 #include <QWizardPage>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -213,7 +216,8 @@ constexpr int kMaxSizeInputMb =
     static_cast<int>(kMaximumApfsGeneratedContainerBytes / static_cast<uint64_t>(kMegabyteBytes));
 constexpr int kMaxPartitionNumberInput = 256;
 constexpr int kActionsPaneWidth = 304;
-constexpr int kRibbonIconSize = 30;
+// The ribbon's icon size (UI standard section 7: 24 or 32); 30 matched no size.
+constexpr int kRibbonIconSize = 32;
 // Base ribbon cell; RibbonToolButton grows past it whenever the active style
 // needs more room for the caption, so labels are never elided.
 constexpr int kRibbonButtonWidth = 74;
@@ -243,7 +247,6 @@ constexpr int kPartitionSegmentTrackLightness = 118;
 constexpr int kPartitionSegmentBorderDarkness = 130;
 constexpr int kPartitionSegmentSelectedBorderWidth = 3;
 constexpr int kPartitionSegmentLabelTopPad = 4;
-constexpr int kPartitionLegendSwatchRadius = 2;
 constexpr int kTableDiskSeparatorWidth = 1;
 constexpr int kWorkspaceInitialTableHeight = 320;
 constexpr int kWorkspaceInitialMapHeight = 280;
@@ -539,8 +542,6 @@ struct BitLockerActions {
 }
 
 const QColor kPartitionColorGptPrimary{42, 151, 207};
-// The share of a legend swatch drawn in the used-space shade.
-constexpr double kLegendUsedShare = 0.5;
 const QColor kPartitionColorLogical{35, 196, 211};
 const QColor kPartitionColorSimple{122, 183, 91};
 const QColor kPartitionColorSpanned{198, 140, 48};
@@ -1902,48 +1903,6 @@ protected:
 };
 
 QColor segmentFill(const QColor& color);
-
-class PartitionLegendSwatch : public QFrame {
-public:
-    PartitionLegendSwatch(const QString& role, const QColor& color, QWidget* parent)
-        : QFrame(parent), m_color(color) {
-        setObjectName(QStringLiteral("partitionLegendSwatch"));
-        setProperty("colorRole", role);
-        setProperty("colorValue", color.name());
-        setAccessibleName(QObject::tr("%1 legend color").arg(role));
-        setFrameShape(QFrame::NoFrame);
-        setFixedSize(ui::kUiIconCompact, ui::kUiIconCompact);
-    }
-
-protected:
-    void paintEvent(QPaintEvent* /*event*/) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF swatch_rect = rect().adjusted(1, 1, -1, -1);
-        QPainterPath path;
-        path.addRoundedRect(swatch_rect,
-                            kPartitionLegendSwatchRadius,
-                            kPartitionLegendSwatchRadius);
-        // The shades the disk map paints: used space on the left, free space on the right
-        // (unallocated space is all free).
-        painter.fillPath(path, segmentFill(m_color));
-        if (property("colorRole").toString() != QStringLiteral("Unallocated")) {
-            painter.save();
-            painter.setClipPath(path);
-            painter.fillRect(QRectF(swatch_rect.left(),
-                                    swatch_rect.top(),
-                                    swatch_rect.width() * kLegendUsedShare,
-                                    swatch_rect.height()),
-                             m_color.darker(kPartitionSegmentTrackLightness));
-            painter.restore();
-        }
-        painter.setPen(QPen(m_color.darker(kPartitionSegmentBorderDarkness), 1));
-        painter.drawPath(path);
-    }
-
-private:
-    QColor m_color;
-};
 
 /// WCAG 2 relative luminance of @p color.
 double relativeLuminance(const QColor& color) {
@@ -6760,10 +6719,24 @@ QString hfsConsistencyResultText(const PartitionHfsConsistencyCheckResult& resul
                      QObject::tr(" (see Warnings)");
 }
 
+/// Runs one read of a raw disk or image on a pool thread under the app's busy wait (L15): the
+/// window keeps painting, and a busy dialog says @p text if the read takes a while. The reader,
+/// its arguments and the result are as before; the read runs to its end, since the readers take
+/// no stop token and an export writes as it goes.
+template <typename Read>
+auto runRawTargetRead(QWidget* parent, const QString& text, Read read) {
+    using Result = std::invoke_result_t<Read>;
+    return sak::runWithBusyDialogToEnd<Result>(
+        parent, QObject::tr("Partition Manager"), text, std::function<Result()>(std::move(read)));
+}
+
 PartitionHfsConsistencyCheckResult showHfsConsistencyDialog(
     QWidget* parent, const NonNativeFilesystemCheckState& state) {
-    auto result = PartitionHfsFileSystemReader::checkConsistencyFromImage(
-        state.target_path, kPartitionHfsDefaultCheckRecordLimit);
+    const QString target_path = state.target_path;
+    auto result = runRawTargetRead(parent, QObject::tr("Checking the HFS+ catalog..."), [=] {
+        return PartitionHfsFileSystemReader::checkConsistencyFromImage(
+            target_path, kPartitionHfsDefaultCheckRecordLimit);
+    });
     QVector<PropertyRow> rows;
     addProperty(&rows,
                 QObject::tr("File system"),
@@ -6894,9 +6867,13 @@ void extractSelectedExtEntry(QWidget* parent,
         return;
     }
 
-    const auto file = PartitionExtFileSystemReader::readFileFromImage(target_path,
-                                                                      entry.path,
-                                                                      kExtBrowserExtractMaxBytes);
+    const QString entry_path = entry.path;
+    const auto file =
+        runRawTargetRead(parent, QObject::tr("Reading the file from the disk..."), [=] {
+            return PartitionExtFileSystemReader::readFileFromImage(target_path,
+                                                                   entry_path,
+                                                                   kExtBrowserExtractMaxBytes);
+        });
     if (!file.ok) {
         showWarningLogged(parent,
                           QObject::tr("Extract Non-Windows File"),
@@ -6924,8 +6901,10 @@ void exportExtDirectory(QWidget* parent, const QString& target_path, const QStri
         .max_entries = kNonNativeBrowserExportMaxEntries,
         .max_file_bytes = kExtBrowserExtractMaxBytes,
         .max_total_bytes = kNonNativeBrowserExportMaxTotalBytes};
-    const auto result = PartitionExtFileSystemReader::exportDirectoryFromImage(
-        target_path, ext_path, output_directory, options);
+    const auto result = runRawTargetRead(parent, QObject::tr("Exporting the folder..."), [=] {
+        return PartitionExtFileSystemReader::exportDirectoryFromImage(
+            target_path, ext_path, output_directory, options);
+    });
     if (!result.ok) {
         showWarningLogged(parent,
                           QObject::tr("Export ext Directory"),
@@ -7154,9 +7133,13 @@ void extractSelectedHfsEntry(QWidget* parent,
         return;
     }
 
-    const auto file = PartitionHfsFileSystemReader::readFileFromImage(target_path,
-                                                                      entry.path,
-                                                                      kExtBrowserExtractMaxBytes);
+    const QString entry_path = entry.path;
+    const auto file =
+        runRawTargetRead(parent, QObject::tr("Reading the file from the disk..."), [=] {
+            return PartitionHfsFileSystemReader::readFileFromImage(target_path,
+                                                                   entry_path,
+                                                                   kExtBrowserExtractMaxBytes);
+        });
     writeExtractedHfsFork(parent, output_path, file);
 }
 
@@ -7189,8 +7172,12 @@ void extractSelectedHfsAttribute(QWidget* parent,
     if (output_path.trimmed().isEmpty()) {
         return;
     }
-    const auto attribute = PartitionHfsFileSystemReader::readAttributeValueFromImage(
-        target_path, entry.catalog_id, attribute_name, kExtBrowserExtractMaxBytes);
+    const auto catalog_id = entry.catalog_id;
+    const auto attribute =
+        runRawTargetRead(parent, QObject::tr("Reading the attribute from the disk..."), [=] {
+            return PartitionHfsFileSystemReader::readAttributeValueFromImage(
+                target_path, catalog_id, attribute_name, kExtBrowserExtractMaxBytes);
+        });
     writeExtractedHfsAttribute(parent, output_path, attribute);
 }
 
@@ -7211,8 +7198,12 @@ void extractSelectedHfsResourceFork(QWidget* parent,
     if (output_path.trimmed().isEmpty()) {
         return;
     }
-    const auto file = PartitionHfsFileSystemReader::readResourceForkFromImage(
-        target_path, entry.path, kExtBrowserExtractMaxBytes);
+    const QString entry_path = entry.path;
+    const auto file =
+        runRawTargetRead(parent, QObject::tr("Reading the resource fork from the disk..."), [=] {
+            return PartitionHfsFileSystemReader::readResourceForkFromImage(
+                target_path, entry_path, kExtBrowserExtractMaxBytes);
+        });
     writeExtractedHfsFork(parent, output_path, file);
 }
 
@@ -7227,8 +7218,10 @@ void exportHfsDirectory(QWidget* parent, const QString& target_path, const QStri
         .max_entries = kNonNativeBrowserExportMaxEntries,
         .max_file_bytes = kExtBrowserExtractMaxBytes,
         .max_total_bytes = kNonNativeBrowserExportMaxTotalBytes};
-    const auto result = PartitionHfsFileSystemReader::exportDirectoryFromImage(
-        target_path, hfs_path, output_directory, options);
+    const auto result = runRawTargetRead(parent, QObject::tr("Exporting the folder..."), [=] {
+        return PartitionHfsFileSystemReader::exportDirectoryFromImage(
+            target_path, hfs_path, output_directory, options);
+    });
     if (!result.ok) {
         showWarningLogged(parent,
                           QObject::tr("Export HFS+ Directory"),
@@ -7433,9 +7426,13 @@ void extractSelectedApfsEntry(QWidget* parent,
         return;
     }
 
-    const auto file = PartitionApfsFileSystemReader::readFileFromImage(target_path,
-                                                                       entry.path,
-                                                                       kExtBrowserExtractMaxBytes);
+    const QString entry_path = entry.path;
+    const auto file =
+        runRawTargetRead(parent, QObject::tr("Reading the file from the disk..."), [=] {
+            return PartitionApfsFileSystemReader::readFileFromImage(target_path,
+                                                                    entry_path,
+                                                                    kExtBrowserExtractMaxBytes);
+        });
     if (!file.ok) {
         showWarningLogged(parent,
                           QObject::tr("Extract Non-Windows File"),
@@ -7463,8 +7460,10 @@ void exportApfsDirectory(QWidget* parent, const QString& target_path, const QStr
         .max_entries = kNonNativeBrowserExportMaxEntries,
         .max_file_bytes = kExtBrowserExtractMaxBytes,
         .max_total_bytes = kNonNativeBrowserExportMaxTotalBytes};
-    const auto result = PartitionApfsFileSystemReader::exportDirectoryFromImage(
-        target_path, apfs_path, output_directory, options);
+    const auto result = runRawTargetRead(parent, QObject::tr("Exporting the folder..."), [=] {
+        return PartitionApfsFileSystemReader::exportDirectoryFromImage(
+            target_path, apfs_path, output_directory, options);
+    });
     if (!result.ok) {
         showWarningLogged(parent,
                           QObject::tr("Export APFS Directory"),
@@ -7604,8 +7603,12 @@ QString nonNativeBrowseTitle(const NonNativeFilesystemBrowseState& state) {
 NonNativeBrowseResult browseHfsFileSystem(QWidget* parent,
                                           const NonNativeFilesystemBrowseState& state,
                                           const NonNativeBrowseRequest& request) {
-    const auto result = PartitionHfsFileSystemReader::listDirectoryFromImage(
-        request.target_path, request.file_system_path, kPartitionHfsDefaultBrowseEntryLimit);
+    const QString target_path = request.target_path;
+    const QString folder_path = request.file_system_path;
+    const auto result = runRawTargetRead(parent, QObject::tr("Reading the folder..."), [=] {
+        return PartitionHfsFileSystemReader::listDirectoryFromImage(
+            target_path, folder_path, kPartitionHfsDefaultBrowseEntryLimit);
+    });
     if (!result.ok) {
         return {.entries = 0, .blockers = result.blockers};
     }
@@ -7617,8 +7620,12 @@ NonNativeBrowseResult browseHfsFileSystem(QWidget* parent,
 NonNativeBrowseResult browseApfsFileSystem(QWidget* parent,
                                            const NonNativeFilesystemBrowseState& state,
                                            const NonNativeBrowseRequest& request) {
-    const auto result = PartitionApfsFileSystemReader::listDirectoryFromImage(
-        request.target_path, request.file_system_path, kPartitionApfsDefaultBrowseEntryLimit);
+    const QString target_path = request.target_path;
+    const QString folder_path = request.file_system_path;
+    const auto result = runRawTargetRead(parent, QObject::tr("Reading the folder..."), [=] {
+        return PartitionApfsFileSystemReader::listDirectoryFromImage(
+            target_path, folder_path, kPartitionApfsDefaultBrowseEntryLimit);
+    });
     if (!result.ok) {
         return {.entries = 0, .blockers = result.blockers};
     }
@@ -7630,8 +7637,12 @@ NonNativeBrowseResult browseApfsFileSystem(QWidget* parent,
 NonNativeBrowseResult browseExtFileSystem(QWidget* parent,
                                           const NonNativeFilesystemBrowseState& state,
                                           const NonNativeBrowseRequest& request) {
-    const auto result = PartitionExtFileSystemReader::listDirectoryFromImage(
-        request.target_path, request.file_system_path, kPartitionExtDefaultBrowseEntryLimit);
+    const QString target_path = request.target_path;
+    const QString folder_path = request.file_system_path;
+    const auto result = runRawTargetRead(parent, QObject::tr("Reading the folder..."), [=] {
+        return PartitionExtFileSystemReader::listDirectoryFromImage(
+            target_path, folder_path, kPartitionExtDefaultBrowseEntryLimit);
+    });
     if (!result.ok) {
         return {.entries = 0, .blockers = result.blockers};
     }
@@ -7764,13 +7775,11 @@ void launchSystem32ToolOrWarn(QWidget* parent,
     }
 }
 
-void launchWindowsToolOrWarn(QWidget* parent,
-                             const QString& executable,
-                             const QStringList& arguments,
-                             const QString& title,
-                             const QString& failure_message) {
-    if (!sak::startDetachedWindowsTool(executable, arguments)) {
-        sak::showWarningLogged(parent, title, failure_message);
+/// Opens @p path (a file, folder or drive) with its default action, at the user's level; why
+/// not, naming it, when it did not open.
+void openLocalPathOrSay(QWidget* parent, const QString& path) {
+    if (auto opened = sak::openLocalPathInShell(path); !opened) {
+        sak::showOpenFailureLogged(parent, opened.error());
     }
 }
 
@@ -8162,27 +8171,28 @@ QTableWidget* createSpaceAnalyzerTable(QWidget* parent,
                 auto* open = menu.addAction(actions.at(kSpaceAnalyzerOpenActionIndex));
                 auto* explore = menu.addAction(actions.at(kSpaceAnalyzerExploreActionIndex));
                 auto* copy = menu.addAction(actions.at(kSpaceAnalyzerCopyActionIndex));
-                QObject::connect(open, &QAction::triggered, table, [path]() {
-                    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+                QObject::connect(open, &QAction::triggered, table, [table, path] {
+                    openLocalPathOrSay(table, path);
                 });
                 QObject::connect(
                     explore,
                     &QAction::triggered,
                     table,
-                    [table, path]() {
+                    [table, path] {
                         const QFileInfo info(path);
                         if (info.isDir()) {
-                            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+                            openLocalPathOrSay(table, path);
                             return;
                         }
-                        // explorer.exe lives in the Windows directory, not System32; name it
-                        // absolutely so a planted explorer.exe cannot satisfy the launch.
-                        launchWindowsToolOrWarn(
-                            table,
-                            QStringLiteral("explorer.exe"),
-                            {QStringLiteral("/select,"), QDir::toNativeSeparators(path)},
-                            QObject::tr("Open File Location"),
-                            QObject::tr("The selected file's location could not be opened."));
+                        // Explorer at the user's level, by its absolute Windows-directory path.
+                        if (auto opened = sak::openInExplorer(
+                                {QStringLiteral("/select,"), QDir::toNativeSeparators(path)});
+                            !opened) {
+                            sak::showOpenFailureLogged(
+                                table,
+                                QObject::tr("The selected file's location could not be opened.") +
+                                    QStringLiteral("\n\n") + opened.error());
+                        }
                     },
                     Qt::QueuedConnection);
                 QObject::connect(copy, &QAction::triggered, table, [path]() {
@@ -9706,14 +9716,8 @@ void PartitionManagerPanel::setupUi() {
     body_layout->addWidget(createWorkspace(body), 1);
     root->addWidget(body, 1);
     m_log_toggle = new LogToggleSwitch(tr("Log"), this);
-    // The legend shares the Log switch's row. On a row of its own under the map, it and the shared
-    // footer together took the map's height, and the last disk's tile was cut.
-    // The footer holds the switch at 0; the gap and the legend follow it, before its stretch.
-    constexpr int kFooterGapIndex = 1;
-    constexpr int kFooterLegendIndex = kFooterGapIndex + 1;
-    QHBoxLayout* footer = addLogFooter(root, m_log_toggle);
-    footer->insertSpacing(kFooterGapIndex, ui::kSpacingLarge);
-    footer->insertWidget(kFooterLegendIndex, createLegend(this));
+    addLogFooter(root, m_log_toggle);
+    publishLegend();
 }
 
 void PartitionManagerPanel::createRibbon(QVBoxLayout* root) {
@@ -9839,9 +9843,10 @@ void PartitionManagerPanel::addPendingOperationsSection(QVBoxLayout* layout, QWi
     m_windows_phase_label->setObjectName(QStringLiteral("partitionWindowsPhaseNotice"));
     m_windows_phase_label->setVisible(false);
     layout->addWidget(m_windows_phase_label);
-    m_pending_label = new QLabel(tr("0 Operations Pending"), pane);
-    m_pending_label->setAccessibleDescription(tr("Pending operation count"));
-    layout->addWidget(m_pending_label);
+    // The count is status: the status bar's primary while this panel is shown (owner,
+    // 2026-11-19), not a label over the queue.
+    PanelChrome::of(this)->setPrimary(
+        countOf(0, tr("Operation Pending"), tr("Operations Pending")));
     m_queue_list = new QListWidget(pane);
     m_queue_list->setMinimumHeight(kPendingQueueMinHeight);
     setAccessible(m_queue_list, tr("Pending operations"), tr("Queued partition operations"));
@@ -10111,6 +10116,11 @@ PartitionManagerPanel::maintenanceOperationActionSpecs() const {
                            tr("Queue SSD/NVMe ReTrim plus full-disk overwrite"),
                            &PartitionManagerPanel::onSsdSecureErase,
                            {.target_kinds = actionTargetKindList({kActionTargetDisk})}),
+            makeActionSpec(tr("Sanitize Disk (Firmware Erase)"),
+                           kIconWipe,
+                           tr("Queue the NVMe drive's own erase of all its data"),
+                           &PartitionManagerPanel::onSanitizeDisk,
+                           {.target_kinds = actionTargetKindList({kActionTargetDisk})}),
             makeActionSpec(tr("Manage BitLocker"),
                            kIconProperties,
                            tr("Review BitLocker status and open Windows management"),
@@ -10186,7 +10196,9 @@ QWidget* PartitionManagerPanel::createWorkspace(QWidget* parent) {
     m_table->setMidLineWidth(0);
     m_table->setShowGrid(false);
     m_table->setItemDelegate(new PartitionTableDelegate(m_table));
-    m_table->horizontalHeader()->setStretchLastSection(true);
+    // Every column as wide as what it holds and the user's to resize; the last fills the row and
+    // Partition takes what is left (UI standard, column sizing).
+    fitColumnsToContents(m_table->horizontalHeader(), ColPartition);
     m_table->horizontalHeader()->setHighlightSections(false);
     m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_table->verticalHeader()->setVisible(false);
@@ -10250,21 +10262,29 @@ QWidget* PartitionManagerPanel::createDiskMapPane(QWidget* parent) {
     return frame;
 }
 
-QWidget* PartitionManagerPanel::createLegend(QWidget* parent) {
-    auto* legend = new QWidget(parent);
-    auto* layout = new QHBoxLayout(legend);
-    layout->setContentsMargins(ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
-    layout->setSpacing(ui::kSpacingMedium);
-    addLegendItem(layout, tr("GPT/Primary"), kPartitionColorGptPrimary);
-    addLegendItem(layout, tr("Logical"), kPartitionColorLogical);
-    addLegendItem(layout, tr("Simple"), kPartitionColorSimple);
-    addLegendItem(layout, tr("Spanned"), kPartitionColorSpanned);
-    addLegendItem(layout, tr("Striped"), kPartitionColorStriped);
-    addLegendItem(layout, tr("Mirrored"), kPartitionColorMirrored);
-    addLegendItem(layout, tr("RAID5"), kPartitionColorRaid5);
-    addLegendItem(layout, tr("Unallocated"), unallocatedColor());
-    layout->addStretch();
-    return legend;
+void PartitionManagerPanel::publishLegend() {
+    // The map's colour key is status: the status bar shows it while this panel is shown (owner,
+    // 2026-11-19). In the Log switch's row it was a panel's own widgets beside the footer's; on a
+    // row of its own under the map it took the map's height, and the last disk's tile was cut.
+    // Each dot is the shade the map fills its role with (UI review F13), not a base colour no
+    // segment is drawn in.
+    const auto entry = [](const QString& label, const QColor& color) {
+        return StatusLegendEntry{
+            .colour = segmentFill(color),
+            .label = label,
+            .tool_tip = tr("Disk map color for %1").arg(label),
+        };
+    };
+    PanelChrome::of(this)->setLegend({
+        entry(tr("GPT/Primary"), kPartitionColorGptPrimary),
+        entry(tr("Logical"), kPartitionColorLogical),
+        entry(tr("Simple"), kPartitionColorSimple),
+        entry(tr("Spanned"), kPartitionColorSpanned),
+        entry(tr("Striped"), kPartitionColorStriped),
+        entry(tr("Mirrored"), kPartitionColorMirrored),
+        entry(tr("RAID5"), kPartitionColorRaid5),
+        entry(tr("Unallocated"), unallocatedColor()),
+    });
 }
 
 QToolButton* PartitionManagerPanel::createRibbonButton(QWidget* parent,
@@ -10293,6 +10313,8 @@ QToolButton* PartitionManagerPanel::createActionLink(QWidget* parent,
     auto* button = new QToolButton(parent);
     button->setText(text);
     button->setObjectName(QStringLiteral("partitionActionTextLink"));
+    // An action link, not a button: compact, flat, left-aligned (docs/UI_STANDARD.md).
+    ui::markActionLink(button);
     button->setIcon(sak::themedIcon(icon_path));
     button->setIconSize(QSize(kActionIconSize, kActionIconSize));
     button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -10344,20 +10366,6 @@ void PartitionManagerPanel::addSidebarSection(QVBoxLayout* layout,
         button_layout->addStretch();
     }
     layout->addWidget(group, scroll_buttons ? 1 : 0);
-}
-
-void PartitionManagerPanel::addLegendItem(QHBoxLayout* layout,
-                                          const QString& text,
-                                          const QColor& color) {
-    auto* item = new QWidget(this);
-    auto* item_layout = new QHBoxLayout(item);
-    item_layout->setContentsMargins(
-        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
-    auto* swatch = new PartitionLegendSwatch(text, color, item);
-    auto* label = new QLabel(text, item);
-    item_layout->addWidget(swatch);
-    item_layout->addWidget(label);
-    layout->addWidget(item);
 }
 
 void PartitionManagerPanel::connectController() {
@@ -10905,10 +10913,8 @@ void PartitionManagerPanel::addUnallocatedRow(const UnallocatedRegion& region) {
 }
 
 void PartitionManagerPanel::rebuildQueue(const QVector<PartitionOperation>& operations) {
-    if (m_pending_label != nullptr) {
-        m_pending_label->setText(
-            countOf(operations.size(), tr("Operation Pending"), tr("Operations Pending")));
-    }
+    PanelChrome::of(this)->setPrimary(
+        countOf(operations.size(), tr("Operation Pending"), tr("Operations Pending")));
     if (m_queue_list == nullptr) {
         updateActionState();
         return;
@@ -11489,6 +11495,19 @@ ContextActionSpec dynamicToBasicMenuSpec(const PartitionDiskInfo* disk) {
 
 }  // namespace
 
+// The three ways to erase a whole disk: a full format, Windows' ReTrim and overwrite, and the
+// drive's own firmware sanitize.
+void PartitionManagerPanel::addDiskEraseContextMenuActions(QMenu& menu) {
+    addContextMenuAction(menu, this, {tr("Wipe Disk"), kIconWipe}, [this]() { onWipeSelected(); });
+    addContextMenuAction(menu, this, {tr("Erase SSD (TRIM + Overwrite)"), kIconWipe}, [this]() {
+        onSsdSecureErase();
+    });
+    addContextMenuAction(menu,
+                         this,
+                         {.text = tr("Sanitize Disk (Firmware Erase)"), .icon_path = kIconWipe},
+                         [this] { onSanitizeDisk(); });
+}
+
 void PartitionManagerPanel::addDiskContextMenuActions(QMenu& menu) {
     addContextMenuAction(menu, this, {tr("Migrate OS to SSD/HDD Wizard"), kIconOsDrive}, [this]() {
         onMigrateOs();
@@ -11523,10 +11542,7 @@ void PartitionManagerPanel::addDiskContextMenuActions(QMenu& menu) {
     });
     // No TRIM entry here: TRIM acts on one mounted volume, so on a disk row it could only ever
     // refuse. The partition menu and the ribbon carry it.
-    addContextMenuAction(menu, this, {tr("Wipe Disk"), kIconWipe}, [this]() { onWipeSelected(); });
-    addContextMenuAction(menu, this, {tr("Erase SSD (TRIM + Overwrite)"), kIconWipe}, [this]() {
-        onSsdSecureErase();
-    });
+    addDiskEraseContextMenuActions(menu);
     addContextMenuAction(menu, this, {tr("Initialize to MBR/GPT"), kIconDisk}, [this]() {
         onInitializeDisk();
     });
@@ -11738,10 +11754,10 @@ void PartitionManagerPanel::onExploreSelected() {
         return;
     }
 
-    const QUrl location =
-        QUrl::fromLocalFile(QStringLiteral("%1:/").arg(partition->volume->drive_letter.left(1)));
-    if (!QDesktopServices::openUrl(location)) {
+    const QString location = QStringLiteral("%1:\\").arg(partition->volume->drive_letter.left(1));
+    if (auto opened = sak::openLocalPathInShell(location); !opened) {
         Q_EMIT statusMessage(tr("Could not open selected partition"), sak::kTimerStatusDefaultMs);
+        sak::showOpenFailureLogged(this, opened.error());
     }
 }
 
@@ -13928,6 +13944,122 @@ static std::optional<PartitionOperationType> showWipeSelectionDialog(QWidget* pa
     return mode->currentData().toString() == QStringLiteral("partition")
                ? PartitionOperationType::WipePartition
                : PartitionOperationType::WipeFreeSpace;
+}
+
+namespace {
+
+constexpr auto kSanitizeMethodsWindowsSends =
+    std::to_array<const char*>({"block-erase", "crypto-erase"});
+
+// What a person reads before a sanitize is queued: what it does, and that nothing stops it.
+QString sanitizeWarningText() {
+    return QObject::tr(
+        "Sanitize asks the drive itself to erase all of its user data, at the firmware level, "
+        "below "
+        "anything Windows can see: every partition and file on the whole drive. It cannot be "
+        "cancelled once it has started, by S.A.K. Utility or by turning the PC off, and nothing on "
+        "the drive can be recovered afterwards.");
+}
+
+// Why the sanitize cannot be queued with @p method, from what the scan knows (the typed
+// confirmation comes after this dialog, so it is not asked for here).
+QStringList sanitizeDialogRefusals(const PartitionDiskInfo& disk, const QString& method) {
+    PartitionOperation probe;
+    probe.type = PartitionOperationType::SanitizeDisk;
+    probe.payload.insert(QStringLiteral("sanitize_method"), method);
+    probe.payload.insert(QStringLiteral("sanitize_confirmed"), true);
+    QStringList refusals = PartitionSafetyValidator::sanitizeRefusals(disk, probe);
+    if (disk.is_system || disk.is_boot) {
+        refusals.prepend(QObject::tr("Disk %1 holds the running Windows or what it starts from")
+                             .arg(disk.disk_number.value()));
+    }
+    return refusals;
+}
+
+// The methods offered are the ones the drive itself reports and Windows' request can send; the
+// method chosen comes back, or nothing when the dialog is closed.
+std::optional<QString> showSanitizeDialog(QWidget* parent,
+                                          const PartitionDiskInfo& disk,
+                                          const QString& target_text) {
+    PartitionOperationDialog dialog(
+        QObject::tr("Sanitize Disk"), target_text, sanitizeWarningText(), parent);
+    dialog.setObjectName(QStringLiteral("partitionSanitizeDialog"));
+    auto* method = new QComboBox(&dialog);
+    method->setObjectName(QStringLiteral("partitionSanitizeMethod"));
+    method->setAccessibleName(QObject::tr("Sanitize method"));
+    for (const char* offered : kSanitizeMethodsWindowsSends) {
+        const QString name = QString::fromLatin1(offered);
+        if (disk.nvme_sanitize_methods.contains(name)) {
+            method->addItem(nvmeSanitizeMethodText(name), name);
+        }
+    }
+    dialog.formLayout()->addRow(QObject::tr("Method:"), method);
+    if (disk.nvme_sanitize_methods.contains(QStringLiteral("overwrite"))) {
+        auto* note = new QLabel(
+            QObject::tr("The drive also offers Overwrite, which Windows' sanitize request cannot "
+                        "send."),
+            &dialog);
+        note->setWordWrap(true);
+        dialog.formLayout()->addRow(note);
+    }
+    auto* refusals = new QLabel(&dialog);
+    refusals->setObjectName(QStringLiteral("partitionSanitizeRefusals"));
+    refusals->setWordWrap(true);
+    refusals->setTextFormat(Qt::PlainText);
+    dialog.formLayout()->addRow(refusals);
+    dialog.setAcceptText(QObject::tr("Add to Queue"));
+    const auto update = [&] {
+        const QStringList reasons = sanitizeDialogRefusals(disk, method->currentData().toString());
+        refusals->setText(
+            reasons.isEmpty()
+                ? QString()
+                : QObject::tr("Cannot be queued: %1.").arg(reasons.join(QStringLiteral("; "))));
+        refusals->setVisible(!reasons.isEmpty());
+        dialog.setAcceptEnabled(reasons.isEmpty() && method->count() > 0);
+    };
+    QObject::connect(method, &QComboBox::currentIndexChanged, &dialog, update);
+    update();
+    if (dialog.exec() != QDialog::Accepted) {
+        return std::nullopt;
+    }
+    return method->currentData().toString();
+}
+
+}  // namespace
+
+void PartitionManagerPanel::onSanitizeDisk() {
+    const auto selected = selectedTarget();
+    const PartitionDiskInfo* disk = selectedDisk();
+    if (!selected || selected->kind != PartitionTargetKind::Disk || disk == nullptr) {
+        showWarningLogged(this, tr("Sanitize Disk"), tr("Select a disk before sanitizing it."));
+        return;
+    }
+    const QString expected_layout_hash = m_controller->inventory().layout_hash;
+    const QString target_text = targetIdentityText(selected, disk, nullptr);
+    const auto method = showSanitizeDialog(this, *disk, target_text);
+    if (!method) {
+        Q_EMIT statusMessage(tr("Sanitize not queued"), sak::kTimerStatusDefaultMs);
+        return;
+    }
+    // Typed, as for the SSD erase: a click alone does not queue the erase of a whole drive.
+    const QString expected = QStringLiteral("SANITIZE DISK %1").arg(disk->disk_number.value());
+    bool ok = false;
+    const QString typed = QInputDialog::getText(this,
+                                                tr("Sanitize Disk"),
+                                                tr("Type %1 to queue:").arg(expected),
+                                                QLineEdit::Normal,
+                                                QString(),
+                                                &ok)
+                              .trimmed()
+                              .toUpper();
+    if (!ok || typed != expected) {
+        Q_EMIT statusMessage(tr("Sanitize not queued"), sak::kTimerStatusDefaultMs);
+        return;
+    }
+    QJsonObject payload;
+    payload.insert(QStringLiteral("sanitize_method"), *method);
+    payload.insert(QStringLiteral("sanitize_confirmed"), true);
+    queueOperation(PartitionOperationType::SanitizeDisk, *selected, expected_layout_hash, payload);
 }
 
 void PartitionManagerPanel::onWipeSelected() {

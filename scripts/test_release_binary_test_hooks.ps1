@@ -21,6 +21,11 @@
     sak_core's own seams (ConfigManager's clear and reset, which only the config suites use, and
     the quick-action controller's broker factory) are compiled only under SAK_CORE_TEST_HOOKS.
 
+    So are the Email Inspector Images fetch's seams in sak_gui (setRemoteImageFetchHooksForTesting
+    and RemoteImageFetchHooks: a test resolver and address rule, and the switches that take away
+    one of the two cookie or login layers). They can only weaken the fetch, so neither the
+    application nor the elevated helper may carry them, by symbol or by name.
+
     A Release executable has no symbol table, so the function names are checked where they would
     be: the static product libraries every shipped binary links. A static library's linker member
     and each object's COFF string table name every external symbol it defines, so a hook compiled
@@ -39,7 +44,8 @@ param(
     [Parameter(Mandatory = $true)][string]$CoreLibrary,
     [Parameter(Mandatory = $true)][string]$AiCoreLibrary,
     [Parameter(Mandatory = $true)][string]$GuiLibrary,
-    [Parameter(Mandatory = $true)][string]$ApplicationExe
+    [Parameter(Mandatory = $true)][string]$ApplicationExe,
+    [Parameter(Mandatory = $true)][string]$ElevatedHelperExe
 )
 
 $ErrorActionPreference = "Stop"
@@ -121,6 +127,7 @@ $aiEscapeHatch = "SAK_AI_POLICY_DISK_OVERRIDE"
 $partitionFsHooks = @(
     "ForTesting@PartitionApfsWriter@sak@@",
     "ForTesting@PartitionApfsFileSystemReader@sak@@",
+    "ForTesting@PartitionApfsImporter@sak@@",
     "ForTesting@PartitionExtFileSystemReader@sak@@",
     "ForTesting@PartitionHfsFileSystemReader@sak@@",
     "?readGeneratedLiveCibAddr@PartitionApfsWriter@sak@@",
@@ -147,6 +154,22 @@ $coreHooks = @(
     $escapeHatch
 )
 
+# The Images fetch's test seams (sak_gui): decorated names in the library, plain names in the
+# programs.
+$fetchHookSymbols = @(
+    "?setRemoteImageFetchHooksForTesting@email_remote@sak@@",
+    "?clearRemoteImageFetchHooksForTesting@email_remote@sak@@",
+    "URemoteImageFetchHooks@email_remote@sak@@"
+)
+$fetchHookNames = @(
+    "RemoteImageFetchHooks",
+    "setRemoteImageFetchHooksForTesting",
+    "make_cookie_jar",
+    "manual_cookies",
+    "answer_login",
+    "manual_credentials"
+)
+
 # Every file is scanned before failing, so one report names every hook that came back.
 $allFailures = @()
 $allFailures += Assert-Scan -Path $PartitionFsLibrary `
@@ -170,15 +193,19 @@ $allFailures += Assert-Scan -Path $AiCoreLibrary `
     -MustNotContain @("ForTesting@", $aiEscapeHatch)
 
 $allFailures += Assert-Scan -Path $GuiLibrary `
-    -MustContain @("@AiAssistantPanel@sak@@") `
-    -MustNotContain @(
+    -MustContain @("@AiAssistantPanel@sak@@", "@RemoteImageFetcher@email_remote@sak@@") `
+    -MustNotContain (@(
         "ForTesting@",
         "?aiApprovalPromptTestHook@sak@@",
-        "?aiDelegateSubagentModelFactoryTestHook@sak@@")
+        "?aiDelegateSubagentModelFactoryTestHook@sak@@") + $fetchHookSymbols)
 
 $allFailures += Assert-Scan -Path $ApplicationExe `
     -MustContain @("tools/filesystem/manifest.json") `
-    -MustNotContain @($escapeHatch, $aiEscapeHatch)
+    -MustNotContain (@($escapeHatch, $aiEscapeHatch) + $fetchHookNames)
+
+$allFailures += Assert-Scan -Path $ElevatedHelperExe `
+    -MustContain @("Missing or invalid path in payload") `
+    -MustNotContain (@($escapeHatch, $aiEscapeHatch) + $fetchHookNames)
 
 if ($allFailures.Count -gt 0) {
     throw ("Release binaries carry test hooks or escape hatches:`n  " + ($allFailures -join "`n  "))

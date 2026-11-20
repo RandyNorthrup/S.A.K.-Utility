@@ -1,0 +1,292 @@
+{
+ "schema": 1,
+ "name": "PC Cleanup, Bloatware, and Adware Review",
+ "group": "Cleanup",
+ "icon": "cleanup",
+ "summary": "Review disk pressure, temp files, startup clutter, unwanted apps, and browser/proxy adware clues before approved cleanup and verification.",
+ "order": 0,
+ "requires": [
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  },
+  {
+   "id": "sak_package_manager",
+   "kind": "sak_tool",
+   "required": false,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:software_install_policy",
+  "instruction:windows_repair_safety",
+  "instruction:security_cleanup_safety",
+  "instruction:reporting_standard",
+  "skill:system-cleanup-bloatware-adware",
+  "skill:package-selection",
+  "skill:artifact-verification",
+  "skill:cleanup-after-job",
+  "skill:customer-handoff-report"
+ ],
+ "origin": "Converted from the workflow \"pc_cleanup_bloatware_adware\". Changes: role and agents dropped; collect_storage_cleanup_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; collect_bloatware_adware_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_cleanup_candidates: the read_only risk of a step that runs nothing was dropped; approval_gate: the system_change risk of a step that runs nothing was dropped; verify_cleanup: risk raised from read_only to system_change to match S.A.K.'s policy class.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Clean up this PC and review bloatware or adware. Start read-only, show findings, use Windows/SAK built-in tools first, do not remove user data or apps without approval, verify afterward, and report.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "scope",
+   "kind": "check",
+   "title": "Scope",
+   "body": "Confirm cleanup scope. State that safe temp/component cleanup can be approved in this workflow, but application removal and browser/profile resets require a separate explicit approval for exact targets.",
+   "evidence": "Cleanup scope and safety limits are clear.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-storage-cleanup-evidence",
+   "kind": "step",
+   "title": "Collect storage cleanup evidence",
+   "body": "Collect read-only disk, temp, component store, and high-level user folder evidence. Do not delete files.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Stop'; function Section($n){ Write-Output ('== ' + $n + ' ==') }; function TrySection($n,[scriptblock]$b){ Section $n; try { & $b } catch { Write-Output ('[warning] ' + $n + ' unavailable: ' + $_.Exception.Message) } }; $dism=Join-Path $env:SystemRoot 'System32\\Dism.exe'; TrySection 'Volumes' { Get-Volume | Select-Object DriveLetter,FileSystemLabel,FileSystem,HealthStatus,OperationalStatus,SizeRemaining,Size | Format-List }; TrySection 'Temp folder top-level size' { $paths=@($env:TEMP,(Join-Path $env:windir 'Temp')); @(foreach($p in $paths){ if(Test-Path -LiteralPath $p){ $items=@(Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue); $sum=($items | Measure-Object Length -Sum).Sum; [pscustomobject]@{Path=$p; Exists=$true; TopLevelItems=$items.Count; TopLevelBytes=[int64]$sum} } else { [pscustomobject]@{Path=$p; Exists=$false; TopLevelItems=0; TopLevelBytes=0} } }) | Format-List }; TrySection 'Component store analysis' { if(-not (Test-Path -LiteralPath $dism -PathType Leaf)){ throw ('Dism.exe not found at ' + $dism) }; & $dism /Online /Cleanup-Image /AnalyzeComponentStore; Write-Output ('DISM AnalyzeComponentStore exit code: ' + $LASTEXITCODE) }; TrySection 'Large user profile folders sample' { $userRoot=$env:USERPROFILE; $folders='Desktop','Documents','Downloads','Pictures','Videos','AppData\\Local\\Temp'; @(foreach($f in $folders){ $p=Join-Path $userRoot $f; if(Test-Path -LiteralPath $p){ $items=@(Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue); $sum=($items | Measure-Object Length -Sum).Sum; [pscustomobject]@{Path=$p; Exists=$true; TopLevelItems=$items.Count; TopLevelBytes=[int64]$sum} } else { [pscustomobject]@{Path=$p; Exists=$false; TopLevelItems=0; TopLevelBytes=0} } }) | Format-List }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 600
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Storage cleanup opportunities and risks are captured.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "collect-bloatware-adware-evidence",
+   "kind": "step",
+   "title": "Collect bloatware adware evidence",
+   "body": "Collect read-only bloatware/adware evidence: installed apps, Appx packages, package-manager list, startup items, scheduled tasks, auto services, browser extension folders, proxy, and browser policy clues.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; function Section($n){ Write-Output ('== ' + $n + ' ==') }; function TrySection($n,[scriptblock]$b){ Section $n; try { & $b } catch { Write-Output ('[warning] ' + $n + ' unavailable: ' + $_.Exception.Message) } }; TrySection 'Installed desktop apps sample' { Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | Select-Object DisplayName,DisplayVersion,Publisher,InstallDate,EstimatedSize,UninstallString | Sort-Object DisplayName | Select-Object -First 240 | Format-List }; TrySection 'Appx packages sample' { Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { -not $_.IsFramework } | Select-Object Name,Publisher,Version,PackageFullName | Sort-Object Name | Select-Object -First 180 | Format-List }; TrySection 'Winget installed apps sample' { winget list --disable-interactivity --accept-source-agreements 2>$null | Select-Object -First 220 }; TrySection 'Startup commands' { Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Select-Object Name,Command,Location,User | Format-List }; TrySection 'Enabled non-Microsoft scheduled tasks sample' { Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' -and $_.State -ne 'Disabled' } | Select-Object TaskPath,TaskName,State | Sort-Object TaskPath,TaskName | Select-Object -First 180 | Format-Table -AutoSize }; TrySection 'Auto services non-Microsoft sample' { Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.StartMode -eq 'Auto' -and $_.PathName -notmatch 'Windows\\\\System32|Microsoft' } | Select-Object Name,DisplayName,State,StartName,PathName | Select-Object -First 160 | Format-List }; TrySection 'Browser extension folders and policy/proxy clues' { $netsh=Join-Path $env:SystemRoot 'System32\\netsh.exe'; $reg=Join-Path $env:SystemRoot 'System32\\reg.exe'; foreach($exe in @($netsh,$reg)){ if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){ throw ('Required Windows tool not found: ' + $exe) } }; $paths=@((Join-Path $env:LOCALAPPDATA 'Google\\Chrome\\User Data\\Default\\Extensions'),(Join-Path $env:LOCALAPPDATA 'Microsoft\\Edge\\User Data\\Default\\Extensions'),(Join-Path $env:APPDATA 'Mozilla\\Firefox\\Profiles')); foreach($p in $paths){ if(Test-Path -LiteralPath $p){ Get-ChildItem -LiteralPath $p -Directory -ErrorAction SilentlyContinue | Select-Object FullName,LastWriteTime | Select-Object -First 120 | Format-List } else { Write-Output ('absent=' + $p) } }; & $netsh winhttp show proxy; Write-Output ('netsh winhttp show proxy exit code: ' + $LASTEXITCODE); Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' -ErrorAction SilentlyContinue | Select-Object ProxyEnable,ProxyServer,AutoConfigURL | Format-List; foreach($policyKey in @('HKCU\\Software\\Policies\\Microsoft\\Edge','HKLM\\Software\\Policies\\Microsoft\\Edge','HKCU\\Software\\Policies\\Google\\Chrome','HKLM\\Software\\Policies\\Google\\Chrome')){ Write-Output ('-- ' + $policyKey); & $reg query $policyKey /s 2>$null; Write-Output ('reg query exit code: ' + $LASTEXITCODE) } }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 240
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Bloatware/adware candidates and startup clutter evidence are captured.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "analyze-cleanup-candidates",
+   "kind": "step",
+   "title": "Analyze cleanup candidates",
+   "body": "Analyze cleanup, bloatware, adware, startup, proxy, browser policy, and installed software evidence. Separate safe cleanup actions from app removals that require exact user approval. Flag OEM/security/driver/business apps to preserve by default.",
+   "evidence": "Cleanup findings are prioritized and safe boundaries are explicit. Output: cleanup_findings.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "approval-gate",
+   "kind": "check",
+   "title": "Approval gate",
+   "body": "Ask human or apply access-mode policy before deleting temp files or running Windows component cleanup. Offer restore point when a cleanup may be hard to roll back. Do not remove apps in this workflow unless the user already gave exact approval; recommend Clean Uninstall for exact app removal.",
+   "evidence": "Risk gate is resolved.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "run-safe-cleanup-gate",
+   "kind": "decision",
+   "title": "Did approval gate succeed?",
+   "decide": "result:approval-gate",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "run-safe-cleanup",
+   "kind": "step",
+   "title": "Run safe cleanup",
+   "body": "After approval, remove only temp entries whose whole subtree is older than the cutoff from the user/Windows temp folders, and trigger the supported Windows StartComponentCleanup task. Do not touch Downloads, documents, browser profiles, app data, or exact app removal targets.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "repair",
+    "args": {
+     "command": "$ErrorActionPreference='Stop'; function Section($n){ Write-Output ('== ' + $n + ' ==') }; $schtasks=Join-Path $env:SystemRoot 'System32\\schtasks.exe'; if(-not (Test-Path -LiteralPath $schtasks -PathType Leaf)){ throw ('schtasks.exe not found at ' + $schtasks) }; Section 'Disk before cleanup'; Get-Volume | Select-Object DriveLetter,FileSystemLabel,SizeRemaining,Size | Format-List; Section 'Remove old temp files only'; $cutoff=(Get-Date).AddDays(-7); $targets=@($env:TEMP,(Join-Path $env:windir 'Temp')); $removed=0; $skipped=0; foreach($target in $targets){ if([string]::IsNullOrWhiteSpace($target)){ throw 'Temp cleanup target is empty, refusing to delete' }; $dir=Get-Item -LiteralPath $target -Force; if(-not $dir.PSIsContainer){ throw ('Temp cleanup target is not a directory: ' + $target) }; if($dir.Attributes -band [System.IO.FileAttributes]::ReparsePoint){ throw ('Temp cleanup target is a reparse point, refusing to follow it: ' + $dir.FullName) }; if($dir.Name -ne 'Temp'){ throw ('Temp cleanup target does not name a Temp directory: ' + $dir.FullName) }; Write-Output ('Target: ' + $dir.FullName); foreach($entry in @(Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction SilentlyContinue)){ if($entry.LastWriteTime -ge $cutoff){ continue }; if($entry.PSIsContainer){ $recent=@(); try { $recent=@(Get-ChildItem -LiteralPath $entry.FullName -Force -Recurse -ErrorAction Stop | Where-Object { $_.LastWriteTime -ge $cutoff } | Select-Object -First 1) } catch { $skipped=$skipped+1; Write-Output ('skipped=' + $entry.FullName + ' reason=subtree not readable: ' + $_.Exception.Message); continue }; if($recent.Count -gt 0){ $skipped=$skipped+1; Write-Output ('skipped=' + $entry.FullName + ' reason=subtree holds files newer than the cutoff'); continue } }; try { Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction Stop; $removed=$removed+1; Write-Output ('removed=' + $entry.FullName) } catch { $skipped=$skipped+1; Write-Output ('skipped=' + $entry.FullName + ' reason=' + $_.Exception.Message) } } }; Write-Output ('temp_cleanup removed=' + $removed + ' skipped=' + $skipped); Section 'Start Windows component cleanup scheduled task'; & $schtasks /Run /TN '\\Microsoft\\Windows\\Servicing\\StartComponentCleanup'; $taskExit=$LASTEXITCODE; Write-Output ('schtasks /Run exit code: ' + $taskExit); Section 'Disk after cleanup request'; Get-Volume | Select-Object DriveLetter,FileSystemLabel,SizeRemaining,Size | Format-List; if($taskExit -ne 0){ throw ('schtasks /Run StartComponentCleanup failed with exit code ' + $taskExit) }",
+     "max_output_bytes": 1048576,
+     "requires_admin": true,
+     "timeout_seconds": 900
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Safe cleanup output lists every removed and skipped entry with counts, before/after disk evidence is captured, and the phase fails if a cleanup target or the component cleanup task could not be trusted or run.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "verify-cleanup-gate",
+   "kind": "decision",
+   "title": "Did run safe cleanup succeed?",
+   "decide": "result:run-safe-cleanup",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "verify-cleanup",
+   "kind": "step",
+   "title": "Verify cleanup",
+   "body": "Verify disk space, temp top-level state, and component cleanup task state after cleanup.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Stop'; $schtasks=Join-Path $env:SystemRoot 'System32\\schtasks.exe'; if(-not (Test-Path -LiteralPath $schtasks -PathType Leaf)){ throw ('schtasks.exe not found at ' + $schtasks) }; Write-Output '== Volumes after cleanup =='; Get-Volume | Select-Object DriveLetter,FileSystemLabel,SizeRemaining,Size | Format-List; Write-Output '== Temp folder top-level after cleanup =='; $paths=@($env:TEMP,(Join-Path $env:windir 'Temp')); @(foreach($p in $paths){ if(Test-Path -LiteralPath $p){ $items=@(Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue); $sum=($items | Measure-Object Length -Sum).Sum; [pscustomobject]@{Path=$p; Exists=$true; TopLevelItems=$items.Count; TopLevelBytes=[int64]$sum} } else { [pscustomobject]@{Path=$p; Exists=$false; TopLevelItems=0; TopLevelBytes=0} } }) | Format-List; Write-Output '== Component cleanup task state =='; & $schtasks /Query /TN '\\Microsoft\\Windows\\Servicing\\StartComponentCleanup' /V /FO LIST; $queryExit=$LASTEXITCODE; Write-Output ('schtasks /Query exit code: ' + $queryExit); if($queryExit -ne 0){ throw ('schtasks /Query StartComponentCleanup failed with exit code ' + $queryExit) }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Cleanup effect is verified or remaining cleanup debt is visible.",
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "critic",
+   "kind": "step",
+   "title": "Critic",
+   "body": "Review whether cleanup claims are supported by evidence, whether app-removal recommendations are not overstated, and whether protected user data/app categories were preserved.",
+   "evidence": "Quality review passes or lists gaps. Output: cleanup_quality_review.",
+   "x": 0,
+   "y": 1000
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician-readable cleanup handoff report with issue/symptoms, evidence collected, storage findings, bloatware/adware candidates, actions/tools used, what was intentionally not removed, verification results, artifacts/logs, cleanup status, residual risk, and recommended next steps such as exact app uninstall workflow or malware scan.",
+   "evidence": "User has an easy-to-read cleanup report. Output: cleanup_report.",
+   "x": 0,
+   "y": 1100
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve evidence and reports; remove only temporary scratch files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 1200
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Read-only cleanup and adware evidence is collected before deletion.",
+    "No user documents, Downloads folder, browser profile, or app data are removed automatically.",
+    "Safe cleanup is approval-gated and uses Windows-supported cleanup paths.",
+    "Bloatware/adware candidates are recommendations unless exact app removal is approved.",
+    "Verification captures before/after state.",
+    "Report clearly says what changed and what still needs user decision."
+   ],
+   "x": 0,
+   "y": 1300
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "scope",
+   "type": "flow"
+  },
+  {
+   "from": "scope",
+   "to": "collect-storage-cleanup-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-storage-cleanup-evidence",
+   "to": "collect-bloatware-adware-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-bloatware-adware-evidence",
+   "to": "analyze-cleanup-candidates",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-cleanup-candidates",
+   "to": "approval-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approval-gate",
+   "to": "run-safe-cleanup-gate",
+   "type": "flow"
+  },
+  {
+   "from": "run-safe-cleanup-gate",
+   "to": "run-safe-cleanup",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "run-safe-cleanup",
+   "to": "verify-cleanup-gate",
+   "type": "flow"
+  },
+  {
+   "from": "run-safe-cleanup-gate",
+   "to": "verify-cleanup-gate",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "verify-cleanup-gate",
+   "to": "verify-cleanup",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "verify-cleanup",
+   "to": "critic",
+   "type": "flow"
+  },
+  {
+   "from": "verify-cleanup-gate",
+   "to": "critic",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "critic",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

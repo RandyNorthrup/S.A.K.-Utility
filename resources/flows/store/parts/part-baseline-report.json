@@ -1,0 +1,17 @@
+{
+  "kind": "step",
+  "title": "Record a baseline system report",
+  "sub": "What the PC looked like before work started",
+  "body": "Run S.A.K.'s system inventory report: hardware, Windows version, drives, installed programs and network. It is the before picture the customer report compares against, and the record of what was there if anything is questioned later. Save it with the job.",
+  "action": {
+    "tool": "sak_app_action",
+    "operation": "run",
+    "args": {
+      "id": "action.system_inventory_report",
+      "args": {}
+    }
+  },
+  "risk": "system_change",
+  "evidence": "The path of the saved inventory report.",
+  "origin": "Built-in workflow written for S.A.K. 0.10.0."
+}

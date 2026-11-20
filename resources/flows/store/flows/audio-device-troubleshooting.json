@@ -1,0 +1,215 @@
+{
+ "schema": 1,
+ "name": "Audio Device Troubleshooting",
+ "group": "Repair",
+ "icon": "audio",
+ "summary": "Diagnose audio devices, services, and related events before applying approved audio service restart.",
+ "order": 32,
+ "requires": [
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:windows_repair_safety",
+  "instruction:reporting_standard",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"audio_device_troubleshooting\". Changes: category Troubleshooting became group Repair; role and agents dropped; collect_audio_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_audio: the read_only risk of a step that runs nothing was dropped; verify_audio: risk raised from read_only to system_change to match S.A.K.'s policy class.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Troubleshoot audio output or microphone problems and only restart services after approval.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "plan",
+   "kind": "check",
+   "title": "Plan",
+   "body": "Scope playback/microphone symptom and collect evidence before restarting services.",
+   "evidence": "Audio scope is clear.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-audio-evidence",
+   "kind": "step",
+   "title": "Collect audio evidence",
+   "body": "Collect read-only audio device, service, and event evidence.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; function Section($n){ Write-Output ('== {0} ==' -f [string]$n) }; Section 'Audio devices'; Get-PnpDevice -Class AudioEndpoint,MEDIA -ErrorAction SilentlyContinue | Select-Object Class,FriendlyName,Status,InstanceId | Format-List; Section 'Audio services'; Get-Service Audiosrv,AudioEndpointBuilder -ErrorAction SilentlyContinue | Select-Object Name,Status,StartType,CanStop | Format-Table -AutoSize; Section 'Audio events'; Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 120 -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'Audio|Kernel-PnP|Service Control Manager' } | Select-Object TimeCreated,ProviderName,Id,LevelDisplayName,Message | Format-List",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 150
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Audio evidence is captured.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "analyze-audio",
+   "kind": "step",
+   "title": "Analyze audio",
+   "body": "Analyze audio evidence. Identify service, driver, endpoint, mute/default-device, or permission causes and safe next steps.",
+   "evidence": "Audio findings are prioritized. Output: audio_findings.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "approval-gate",
+   "kind": "check",
+   "title": "Approval gate",
+   "body": "Ask for explicit approval before restarting audio services. Offer restore point handling for service changes.",
+   "evidence": "Approval and restore point decision are recorded.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "approved-audio-service-restart",
+   "kind": "step",
+   "title": "Approved audio service restart",
+   "body": "Run only after approval and restore point offer. Restart audio services and capture final state.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "repair",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output 'Restarting audio services after approval (AudioEndpointBuilder first, then Audiosrv).'; Restart-Service AudioEndpointBuilder -Force -ErrorAction Stop; Restart-Service Audiosrv -Force -ErrorAction Stop; Get-Service Audiosrv,AudioEndpointBuilder | Select-Object Name,Status,StartType | Format-Table -AutoSize",
+     "max_output_bytes": 524288,
+     "requires_admin": true,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Approved audio service restart completed or failure is recorded.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "verify-audio",
+   "kind": "step",
+   "title": "Verify audio",
+   "body": "Verify audio services and endpoint status after approved action.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Get-Service Audiosrv,AudioEndpointBuilder -ErrorAction SilentlyContinue | Select-Object Name,Status,StartType | Format-Table -AutoSize; Get-PnpDevice -Class AudioEndpoint,MEDIA -ErrorAction SilentlyContinue | Select-Object Class,FriendlyName,Status | Format-Table -AutoSize",
+     "max_output_bytes": 262144,
+     "requires_admin": false,
+     "timeout_seconds": 60
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Audio verification evidence is captured.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "critic",
+   "kind": "step",
+   "title": "Critic",
+   "body": "Check that service restart was justified and that driver replacement is not recommended without separate approval.",
+   "evidence": "Quality review is complete. Output: quality_review.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician and customer-ready handoff report with evidence, findings, actions/tools used, verification status, artifacts/logs, cleanup status, residual risk, and prioritized follow-up next actions.",
+   "evidence": "Report outline is ready. Output: report_outline.",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Keep logs and reports. Remove only workflow-created scratch files.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Audio device/service evidence is collected before repair.",
+    "Service restart runs only after approval.",
+    "Verification captures audio services and device status.",
+    "Final report includes evidence, actions, cleanup status, risks, and follow-up items."
+   ],
+   "x": 0,
+   "y": 1000
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "plan",
+   "type": "flow"
+  },
+  {
+   "from": "plan",
+   "to": "collect-audio-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-audio-evidence",
+   "to": "analyze-audio",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-audio",
+   "to": "approval-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approval-gate",
+   "to": "approved-audio-service-restart",
+   "type": "flow"
+  },
+  {
+   "from": "approved-audio-service-restart",
+   "to": "verify-audio",
+   "type": "flow"
+  },
+  {
+   "from": "verify-audio",
+   "to": "critic",
+   "type": "flow"
+  },
+  {
+   "from": "critic",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

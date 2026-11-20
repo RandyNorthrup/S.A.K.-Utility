@@ -64,7 +64,7 @@ public:
     UserMigrationPanel& operator=(UserMigrationPanel&&) = delete;
 
     /** @brief Access the log toggle switch for MainWindow connection */
-    LogToggleSwitch* logToggle() const { return m_logToggle; }
+    [[nodiscard]] LogToggleSwitch* logToggle() const { return m_logToggle; }
 
     /// Where the BitLocker key picker opens: This PC, as a clsid URL Qt's Windows folder picker
     /// takes (review 3, F36).
@@ -116,8 +116,8 @@ private:
     void appendLog(const QString& message);
 
     // UI Components
-    QPushButton* m_backupButton{nullptr};
-    QPushButton* m_restoreButton{nullptr};
+    QPushButton* m_backup_button{nullptr};
+    QPushButton* m_restore_button{nullptr};
     LogToggleSwitch* m_logToggle{nullptr};
 
     // Quick action components. The controller is the application's one, shared with the

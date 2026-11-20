@@ -1,0 +1,37 @@
+{
+ "billed": false,
+ "capturedAt": "2026-11-19",
+ "provider": "meta",
+ "request": {
+  "body": {
+   "input": "Reply with OK.",
+   "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+   "max_output_tokens": 1024,
+   "model": "sak-live-no-such-model",
+   "prompt_cache_key": "sak-utility-d790236715909fdbce87b35c00c26c12",
+   "store": false,
+   "stream": true
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Authorization": "<redacted>",
+   "Content-Type": "application/json"
+  },
+  "method": "POST",
+  "url": "https://api.meta.ai/v1/responses"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "code": "model_not_found",
+    "message": "The requested model was not found. It may not exist, or this API key may not have access to it. Check the model name; GET /v1/models lists the models this API key can use.",
+    "param": null,
+    "type": "invalid_request_error"
+   }
+  },
+  "status": 404
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-02-invalid-model",
+ "run": "20261119-154734"
+}

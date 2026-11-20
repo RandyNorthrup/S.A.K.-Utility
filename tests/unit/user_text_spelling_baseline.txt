@@ -1,0 +1,403 @@
+# British spellings in text S.A.K. shows that the US English sweep has not reached yet.
+# Read by tests/unit/test_user_text_spelling.py. One hit per line: path, word and the
+# literal, value or line it sits in, separated by tabs, whitespace collapsed.
+# This list may shrink and may not grow. The commit that fixes a spelling deletes its line;
+# a line nothing matches fails the test. Never add a line: write US English instead.
+CHANGELOG.md	acknowledgement	- **Tests** - Added Partition Manager core coverage for inventory parsing, RAW disk initializability, protected-partition blockers, clone/image safety, partition-clone overwrite and capacity checks, recovery write-back acknowledgement/bounds, MBR2GPT scripts, clone verification, create selected-region scripts, resize safety, MovePartition/primary-logical/serial/dynamic-to-basic script generation and validation, adjacent-donor Allocate Free Space, create/format/change-cluster scripts, OS migration boot validation, recovered-partition scripts, merge/resize/label scripts, PowerShell escaping, layout-hash queue guards, and panel chrome. Panel tests cover the fixed sidebar, disk map, context menu, Properties, Data Recovery, Quick Partition, Extend Partition Wizard, adjacent-donor Allocate Free Space, unallocated Allocate Free Space To resize/move queueing, Change Cluster Size, primary/logical, volume serial-number, dynamic-to-basic, Space Analyzer, Disk Benchmark, BitLocker, Disk Defrag, SSD Secure Erase, Make Bootable Media, create-dialog handles, and table/disk-map synchronization. Release gates verify certification matrix integrity, commercial/destructive feature mapping, external checklist/lab package, VHD preflight, strict VHD/hardware orchestrators, certification gap/bundle, feature matrix, release claims, imported evidence reports, and malformed evidence rejection.
+CHANGELOG.md	acknowledgement	The resize preview shows its "Max online" row, and both wipe dialogs start their acknowledgement at one indent.
+CHANGELOG.md	cancelled	- **A cancelled step reads as cancelled** - The Log window's report listed a step a Cancel had stopped as "Failed:".
+CHANGELOG.md	cancelled	- **A cancelled step reads as cancelled** - The Log window's report listed a step a Cancel had stopped as "Failed:".
+CHANGELOG.md	cancelled	- **Cancel no longer calls work Windows goes on with "cancelled"** - A full format (Wipe Disk, Wipe Partition, and
+CHANGELOG.md	cancelled	It now reads "Cancelled:", in the report text, its HTML and its JSON, for a cancel from the Cancel button, a close,
+CHANGELOG.md	cancelled	Reset Network keeps settings typed in by hand; Cancel no longer calls work Windows carries on with "cancelled"; the
+CHANGELOG.md	cancelled	cancelled action says "Cancelled", a failure is reported once instead of twice, and warnings an
+CHANGELOG.md	cancelled	cancelled action says "Cancelled", a failure is reported once instead of twice, and warnings an
+CHANGELOG.md	cancelled	messages read in the error colour, a cancelled search and an export with notes in the caution colour, and the
+CHANGELOG.md	cancelled	operation batch cancelled". While Windows has such a step, Partition Manager's Cancel is off and the panel says the
+CHANGELOG.md	cancelled	reaching 2,048 files, ended with "scan cancelled" and threw away what it had found, and only the first
+CHANGELOG.md	cancelled	the OST converter left it busy. A run that is refused, fails before its first step or is cancelled now hides the
+CHANGELOG.md	cancelled	the writer stops, and the page that follows says "Flash cancelled" and what the drive holds now: nothing was
+CHANGELOG.md	cancelling	- **A stopped step's leftovers are removed** - Cancelling or closing kills a step's script, and the cleanup at its
+CHANGELOG.md	cancelling	- **Cancelling a Linux ISO download removes the partial file** - The .iso and its .aria2 file stayed if the dialog
+CHANGELOG.md	cancelling	completion message gives the full path of the file it saved. Cancelling the folder choice runs
+CHANGELOG.md	cancelling	stop it, instead of offering "Exit after cancelling". A batch stopped while such a step ran names that step as
+CHANGELOG.md	cancelling	the completion message gives the folder's full path. Cancelling the folder choice runs nothing,
+CHANGELOG.md	centred	Backup and Restore, Image Flasher and Help cards share one layout: a centred title under a 48 px picture.
+CHANGELOG.md	colour	(Partition Manager's cyan undo and redo, a red or green status mark) and multi-colour icons keep their colours.
+CHANGELOG.md	colour	- **Button icons read as their text does** - The File Explorer's icons were drawn in the window's text colour, so on
+CHANGELOG.md	colour	- **Clear button icons** - The AI page's Close, Stop, Send, Rename Chat and Attach buttons have plain one-colour
+CHANGELOG.md	colour	- **Dark theme: AI context chips and search matches are readable** - A colour already chosen for the theme went
+CHANGELOG.md	colour	- **File Explorer and Advanced Search** - The file list and sidebar select in the same colour as every other list.
+CHANGELOG.md	colour	- **Greyed menu entries look greyed** - A menu entry that cannot be used now shows its label in the disabled colour
+CHANGELOG.md	colour	- **Partition Manager's colour key and pending count are in the status bar** - The disk map's colour key in the Log
+CHANGELOG.md	colour	- **Partition Manager's colour key and pending count are in the status bar** - The disk map's colour key in the Log
+CHANGELOG.md	colour	- **Warnings and errors keep their colour in the status bar** - Email Tools' "Export INCOMPLETE" and "Error:"
+CHANGELOG.md	colour	Advanced Uninstall's name-colour key are in the main window's status bar while the page shows, and their actions
+CHANGELOG.md	colour	Duplicate Finder's last results in the caution colour when it found duplicates and the success colour when it
+CHANGELOG.md	colour	Duplicate Finder's last results in the caution colour when it found duplicates and the success colour when it
+CHANGELOG.md	colour	a Cancel that was on. They now draw in the theme's button colour, and in grey only when they are off.
+CHANGELOG.md	colour	and the disabled text colour while the button is disabled, in both themes. An icon whose colour means something
+CHANGELOG.md	colour	and the disabled text colour while the button is disabled, in both themes. An icon whose colour means something
+CHANGELOG.md	colour	colour key goes first, then the smaller items, and the main item is shortened last, all of it in its tooltip. The
+CHANGELOG.md	colour	colours have a key, its Uninstall button is the danger colour like Force Uninstall, and a registry key shows
+CHANGELOG.md	colour	counts and colour key in the main window's status bar, in place of "Ready", and its actions right-aligned in the
+CHANGELOG.md	colour	disabled switch are drawn in the theme's disabled colour, in light and dark.
+CHANGELOG.md	colour	disk's tile. The legend now shares that row, and the map gets more of the window. Size-bar labels take the colour
+CHANGELOG.md	colour	indented part too, in one colour; a table lit only the cell under the pointer. Lists picked by their check boxes
+CHANGELOG.md	colour	its text in the normal colour, in place of the blue a ticked box is drawn in.
+CHANGELOG.md	colour	messages read in the error colour, a cancelled search and an export with notes in the caution colour, and the
+CHANGELOG.md	colour	messages read in the error colour, a cancelled search and an export with notes in the caution colour, and the
+CHANGELOG.md	colour	on a button is now drawn in that button's text colour: white on a coloured button, the theme's text on a plain one,
+CHANGELOG.md	colour	rows sit on the page colour; the AI status line puts Context first, names the access mode as its box does, gives
+CHANGELOG.md	colour	secondary colour everywhere, as are a wizard's Back and Cancel; the button that does the work keeps the blue. The
+CHANGELOG.md	colour	the pane's size, its Close button is the secondary colour, and the workflow picker has the pane's width. The AI
+CHANGELOG.md	colour	the theme's blue buttons they were dark slate on blue beside white text. Every grey, black or white one-colour icon
+CHANGELOG.md	colour	through the light-theme aliases a second time, so the chips' labels took their own fill colour. Advanced Search
+CHANGELOG.md	coloured	on a button is now drawn in that button's text colour: white on a coloured button, the theme's text on a plain one,
+CHANGELOG.md	colours	(Partition Manager's cyan undo and redo, a red or green status mark) and multi-colour icons keep their colours.
+CHANGELOG.md	colours	Partition rows fit their editors; the disk map legend and the before-and-after bars use the map's colours; the
+CHANGELOG.md	colours	calendar use dark surfaces, and status, error and accent colours have their own dark shades.
+CHANGELOG.md	colours	canvas shows errors and warnings in S.A.K.'s own status colours, the ones the status bar uses, as well as
+CHANGELOG.md	colours	colours have a key, its Uninstall button is the danger colour like Force Uninstall, and a registry key shows
+CHANGELOG.md	colours	every line inside it. It now shows the icon's own drawing, in the colours every other tab shows it in, and is
+CHANGELOG.md	colours	instead of followed and the page painted in the app's own theme colours. It sets itself up in an empty folder of its
+CHANGELOG.md	colours	placeholder text and status colours reach WCAG AA contrast, a selected row is one shade in every list and table, and
+CHANGELOG.md	customise	its risk class. Built-in workflows are read-only: Duplicate makes an editable copy to customise. Your
+CHANGELOG.md	grey	Finish, drew in the disabled grey whether it was on or not, so a Finish that was still off looked the same as
+CHANGELOG.md	grey	a Cancel that was on. They now draw in the theme's button colour, and in grey only when they are off.
+CHANGELOG.md	grey	discs. The Linux ISO card's black penguin is drawn in light grey in the dark theme. Icons follow a theme change
+CHANGELOG.md	grey	email inspector's list and attachments, Wi-Fi Manager's networks) show the selected row in a soft grey band with
+CHANGELOG.md	grey	space is one grey on the map and the bars.
+CHANGELOG.md	grey	stethoscope tube is drawn in light grey. Panel headers follow the theme too.
+CHANGELOG.md	grey	that reads on their fill, where a dark label sat on the green and orange bars at 3.5:1. The wizards lost a grey
+CHANGELOG.md	grey	the theme's blue buttons they were dark slate on blue beside white text. Every grey, black or white one-colour icon
+CHANGELOG.md	grey	wizards drew a grey back arrow over the page title in light. The earlier fix looked for the arrow by a class
+CHANGELOG.md	greyed	- **A disabled slider looks disabled** - In Resize with a size that cannot change, the size box was greyed and the
+CHANGELOG.md	greyed	- **Greyed menu entries look greyed** - A menu entry that cannot be used now shows its label in the disabled colour
+CHANGELOG.md	greyed	- **Greyed menu entries look greyed** - A menu entry that cannot be used now shows its label in the disabled colour
+CHANGELOG.md	greyed	it never comes. A command-palette match that cannot run yet is listed greyed with what it needs, and Dual Pane
+CHANGELOG.md	labelled	longer labelled "Read-only" in the Apply review.
+CHANGELOG.md	licence	file by file, and refused whole if a single byte of it changes; its third-party parts are credited in the licence
+CHANGELOG.md	neighbours	room for its name and a line between neighbours (in the wizards too, where the line had drawn nothing), and free
+CHANGELOG.md	neighbours	usable as its neighbours), and so does a row of a list, table or tree that cannot be used (File Explorer's
+CHANGELOG.md	recognised	failure (on a Windows in another language netsh's text is not recognised, so a non-zero exit stays a failure). The
+CHANGELOG.md	unlabelled	- **Format to APFS asks for a volume name before it starts** - A partition with no label (a RAW or unlabelled
+include/sak/ai/tools/ai_tool_runner.h	cancelled	cancelled: the user stopped the turn
+include/sak/error_codes.h	cancelled	Operation cancelled
+include/sak/error_codes.h	cancelled	User cancelled elevation request
+resources/ai/workflows/build_offline_deployment_bundle.json	cancelled	Zero packages failed, were cancelled, or are still pending.
+resources/ai/workflows/security_advisory_check.json	labelled	Every claim is backed by a cited primary source, or it is labelled unverified.
+resources/ai/workflows/technician_service_report.json	cancelled	Draft a technician-readable service report with issue, context, evidence, actions/tools used, verification, artifacts, cleanup status, residual risk, and follow-up. Use only evidence present in this run context: when session evidence is missing, say so explicitly and never invent commands, results, or artifacts. Redact secrets, credentials, keys, tokens, and unnecessary personal data as you write, because a cancelled run preserves this draft.
+resources/flows/qc/filters.json	licence	Windows is activated (digital licence).
+resources/flows/store/flows/build-offline-deployment-bundle.json	cancelled	Zero packages failed, were cancelled, or are still pending.
+resources/flows/store/flows/data-migration-old-to-new.json	licence	List what is installed on the old PC so nothing the customer relies on is forgotten. Mark the programs they still use, and note which need a licence or a sign-in to move.
+resources/flows/store/flows/pc-decommission-wipe.json	authorisation	Where the signed authorisation is kept and who signed it.
+resources/flows/store/flows/security-advisory-check.json	labelled	Every claim is backed by a cited primary source, or it is labelled unverified. Output: citation_review.
+resources/flows/store/flows/slow-pc-diagnosis.json	optimisation	Run S.A.K.'s power settings optimisation, which switches Windows to a performance plan. On a laptop, tell the customer this uses more battery.
+resources/flows/store/flows/technician-service-report.json	cancelled	Draft a technician-readable service report with issue, context, evidence, actions/tools used, verification, artifacts, cleanup status, residual risk, and follow-up. Use only evidence present in this run context: when session evidence is missing, say so explicitly and never invent commands, results, or artifacts. Redact secrets, credentials, keys, tokens, and unnecessary personal data as you write, because a cancelled run preserves this draft.
+resources/flows/store/flows/windows-activation-check.json	licence	$ErrorActionPreference='Continue'; Write-Output '== Windows edition =='; Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OperatingSystemSKU; Write-Output '== Windows licence (last five characters of the key only) =='; try { Get-CimInstance -ClassName SoftwareLicensingProduct -Filter \"ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL\" -ErrorAction Stop | Select-Object Name,Description,ProductKeyChannel,PartialProductKey,LicenseStatus,@{n='LicenseState';e={switch ($_.LicenseStatus) { 0 {'Unlicensed'} 1 {'Licensed'} 2 {'Out-of-box grace'} 3 {'Out-of-tolerance grace'} 4 {'Non-genuine grace'} 5 {'Notification'} 6 {'Extended grace'} default {'Unknown'} }}},GracePeriodRemaining } catch { Write-Output ('[warning] Licence query failed: {0}' -f $_.Exception.Message) }; Write-Output '== Firmware product key (presence only, never the key) =='; try { Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction Stop | Select-Object @{n='FirmwareKeyPresent';e={[bool]$_.OA3xOriginalProductKey}},OA3xOriginalProductKeyDescription } catch { Write-Output ('[warning] Licensing service query failed: {0}' -f $_.Exception.Message) }
+resources/flows/store/flows/windows-activation-check.json	licence	$ErrorActionPreference='Continue'; Write-Output '== Windows edition =='; Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OperatingSystemSKU; Write-Output '== Windows licence (last five characters of the key only) =='; try { Get-CimInstance -ClassName SoftwareLicensingProduct -Filter \"ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL\" -ErrorAction Stop | Select-Object Name,Description,ProductKeyChannel,PartialProductKey,LicenseStatus,@{n='LicenseState';e={switch ($_.LicenseStatus) { 0 {'Unlicensed'} 1 {'Licensed'} 2 {'Out-of-box grace'} 3 {'Out-of-tolerance grace'} 4 {'Non-genuine grace'} 5 {'Notification'} 6 {'Extended grace'} default {'Unknown'} }}},GracePeriodRemaining } catch { Write-Output ('[warning] Licence query failed: {0}' -f $_.Exception.Message) }; Write-Output '== Firmware product key (presence only, never the key) =='; try { Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction Stop | Select-Object @{n='FirmwareKeyPresent';e={[bool]$_.OA3xOriginalProductKey}},OA3xOriginalProductKeyDescription } catch { Write-Output ('[warning] Licensing service query failed: {0}' -f $_.Exception.Message) }
+resources/flows/store/flows/windows-activation-check.json	licence	Explain the state before reporting it. Common causes of an unactivated PC: no key was ever entered, the key is for another edition (a Home key on Pro), the motherboard was replaced, or a volume licence can no longer reach its activation server.
+resources/flows/store/flows/windows-activation-check.json	licence	Is the licence state understood?
+resources/flows/store/flows/windows-activation-check.json	licence	Read the Windows edition, licence channel and activation state without ever showing a full product key, and make sure the state is understood before reporting.
+resources/flows/store/flows/windows-activation-check.json	licence	Read the Windows licence status
+resources/flows/store/flows/windows-activation-check.json	licence	Read the edition, the licence channel (Retail, OEM or Volume), the activation state and the last five characters of the installed key. The output also says whether the firmware holds a product key, without showing it. Nothing is changed.
+resources/flows/store/flows/windows-activation-check.json	licence	The edition and the licence channel are known
+resources/flows/store/flows/windows-activation-check.json	licence	The edition, licence channel, activation state and five-character partial key from the step output.
+resources/flows/store/parts/part-cleanup-downloads.json	cancelled	Remove the installers, scratch files and temporary logs this job put in S.A.K.'s work folder. Do not touch anything that was there before the job, anything outside S.A.K.'s folder, or the customer's files. Keep the report, the evidence it cites, and any backup or key file the customer is to receive. This step runs even when an earlier step failed or the workflow was cancelled.
+resources/flows/store/parts/part-restore-point.json	labelled	Ask Windows for a System Restore checkpoint labelled with this workflow's id. If System Protection is off on the system drive the step fails: record that, then decide with the customer whether to go on without a restore point or turn protection on first. Windows may skip a new restore point when another was made in the last 24 hours; if so, record the time of the existing one.
+src/actions/backup_bitlocker_keys_action.cpp	cancelled	BitLocker key backup cancelled
+src/actions/backup_bitlocker_keys_action.cpp	cancelled	BitLocker key backup cancelled
+src/actions/backup_bitlocker_keys_action.cpp	cancelled	BitLocker key backup cancelled
+src/actions/backup_bitlocker_keys_action.cpp	cancelled	BitLocker key backup cancelled
+src/actions/backup_bitlocker_keys_action.cpp	cancelled	BitLocker key backup cancelled
+src/actions/backup_bitlocker_keys_action.cpp	cancelled	BitLocker key backup cancelled, but the partial backup directory
+src/actions/check_disk_errors_action.cpp	cancelled	Disk error check cancelled
+src/actions/check_disk_errors_action.cpp	cancelled	Disk error check cancelled
+src/actions/generate_system_report_action.cpp	cancelled	System inventory report cancelled
+src/actions/generate_system_report_action.cpp	cancelled	System inventory report cancelled
+src/actions/microsoft_defender_action.cpp	cancelled	%1 was cancelled.
+src/actions/microsoft_defender_action.cpp	cancelled	%1 was cancelled.
+src/actions/microsoft_defender_action.cpp	cancelled	Defender service scan cancelled (MpCmdRun -Scan
+src/actions/microsoft_defender_action.cpp	favour	may be removed or turned off in favour of another antivirus.
+src/actions/optimize_power_settings_action.cpp	cancelled	Power settings optimization cancelled
+src/actions/optimize_power_settings_action.cpp	cancelled	Power settings optimization cancelled
+src/actions/reset_network_action.cpp	cancelled	Network reset cancelled
+src/actions/reset_network_action.cpp	cancelled	Network reset cancelled by user
+src/actions/reset_network_action.cpp	cancelled	Network reset cancelled by user
+src/actions/reset_network_action.cpp	cancelled	Network reset cancelled by user
+src/actions/screenshot_settings_action.cpp	cancelled	Screenshot capture cancelled
+src/actions/screenshot_settings_action.cpp	cancelled	Settings screenshots cancelled
+src/actions/screenshot_settings_action.cpp	cancelled	Settings screenshots cancelled
+src/actions/verify_system_files_action.cpp	cancelled	System file verification cancelled
+src/actions/verify_system_files_action.cpp	cancelled	System file verification cancelled
+src/actions/verify_system_files_action.cpp	cancelled	System file verification cancelled
+src/ai/agent/ai_question_rules.cpp	judgement	The user declined to answer. Proceed with your best judgement.
+src/ai/agent/ai_system_prompt.cpp	flavoured	- Answer in GitHub-flavoured Markdown, with commands and code in fenced
+src/ai/ai_aws_sso_sign_in.cpp	cancelled	The AWS sign-in was cancelled
+src/ai/ai_execution_broker.cpp	cancelled	Command cancelled
+src/ai/ai_execution_broker.cpp	cancelled	Command cancelled; the elevated runner did not confirm it
+src/ai/ai_mcp_stdio_session.cpp	cancelled	Cancelled MCP tool call could not terminate its server: {}
+src/ai/ai_mcp_stdio_session.cpp	cancelled	MCP tool call cancelled
+src/ai/ai_model_client.cpp	catalogue	The model vendor catalogue could not be read: %1
+src/ai/ai_model_picker.cpp	catalogue	own list, its documentation and the catalogue
+src/ai/ai_model_price.cpp	catalogue	the models.dev catalogue, %1
+src/ai/ai_model_vendor.cpp	catalogue	Model vendor catalogue: %1
+src/ai/ai_model_vendor.cpp	catalogue	Model vendor catalogue: %1
+src/ai/ai_model_vendor.cpp	catalogue	Model vendor catalogue: vendor %1 appears twice
+src/ai/ai_model_vendor.cpp	catalogue	The model vendor catalogue is missing
+src/ai/ai_model_vendor.cpp	catalogue	The model vendor catalogue is not a JSON object
+src/ai/ai_model_vendor.cpp	catalogue	The model vendor catalogue lists no vendor
+src/ai/ai_model_vendor.cpp	catalogue	The model vendor catalogue's format is unsupported
+src/ai/ai_model_vendor.cpp	catalogue	the catalogue does not define every wire family
+src/ai/ai_models_dev_catalogue.cpp	catalogue	vendor %1 names the catalogue %2, which the models.dev snapshot lacks
+src/ai/ai_orchestrator.cpp	cancelled	Phase cancelled
+src/ai/ai_provider_gateway_authorization.cpp	cancelled	Restore point handling cancelled Win32 MCP high-risk automation
+src/ai/ai_recovery_policy.cpp	cancelled	User or parent run cancelled this work.
+src/ai/ai_subagent_tool_executor.cpp	cancelled	Cancelled before tool dispatch
+src/ai/ai_tool_call_router.cpp	cancelled	Cancelled before dispatch
+src/ai/ai_tool_result_recorder.cpp	cancelled	(cancelled)
+src/ai/ai_workflow_powershell_tool_runner.cpp	cancelled	%1 exit=%2 cancelled=%3 timed_out=%4
+src/ai/ai_workflow_powershell_tool_runner.cpp	cancelled	, cancelled
+src/ai/approval/ai_approval_service.cpp	cancelled	cancelled before it was answered
+src/ai/tools/ai_download_tool_handler.cpp	cancelled	Download cancelled
+src/ai/tools/ai_offline_tool_handler.cpp	cancelled	User declined or cancelled offline downloader operation
+src/core/advanced_search_controller.cpp	cancelled	Search cancelled: %1 matches found before cancellation
+src/core/advanced_search_controller.cpp	cancelling	AdvancedSearchController: cancelling search
+src/core/advanced_search_controller.cpp	cancelling	AdvancedSearchController: search already in progress, cancelling first
+src/core/advanced_search_worker.cpp	cancelled	AdvancedSearchWorker: search cancelled
+src/core/advanced_uninstall_controller.cpp	cancelled	Automatic cleanup was cancelled.
+src/core/advanced_uninstall_controller.cpp	cancelled	Batch cancelled.
+src/core/advanced_uninstall_controller.cpp	cancelled	Batch uninstall cancelled before it started.
+src/core/advanced_uninstall_controller.cpp	cancelled	Batch uninstall cancelled.
+src/core/advanced_uninstall_controller.cpp	cancelled	Batch uninstall completed, but automatic cleanup was cancelled.
+src/core/advanced_uninstall_controller.cpp	cancelled	Batch uninstall was cancelled.
+src/core/advanced_uninstall_controller.cpp	cancelled	Cannot %1 while cancelled program enumeration is still stopping.
+src/core/advanced_uninstall_controller.cpp	cancelled	Cannot start batch while cancelled enumeration is still stopping.
+src/core/advanced_uninstall_controller.cpp	cancelled	Cleanup cancelled.
+src/core/advanced_uninstall_controller.cpp	cancelled	Uninstall cancelled.
+src/core/advanced_uninstall_controller.cpp	cancelled	Waiting for cancelled enumeration to stop.
+src/core/advanced_uninstall_controller.cpp	cancelling	Cancelling batch uninstall after the restore point...
+src/core/advanced_uninstall_controller.cpp	cancelling	Cancelling program enumeration...
+src/core/app_action_registry.cpp	cancelled	Action cancelled
+src/core/app_mutating_actions.cpp	cancelled	Cleanup was cancelled
+src/core/app_mutating_actions.cpp	cancelled	Flash to %1 was cancelled
+src/core/app_mutating_actions.cpp	cancelled	Organize of %1 cancelled after %2 moved
+src/core/app_mutating_actions.cpp	cancelled	Partition apply was cancelled
+src/core/app_mutating_actions.cpp	cancelled	Uninstall was cancelled
+src/core/app_readonly_actions.cpp	cancelled	(scan was CANCELLED; results are partial)
+src/core/app_readonly_actions.cpp	cancelled	Network probe was cancelled
+src/core/chocolatey_manager.cpp	cancelled	Cancelled
+src/core/diagnostic_controller.cpp	cancelling	Cancelling current diagnostic operation
+src/core/drive_unmounter.cpp	honoured	IOCTL_STORAGE_MEDIA_REMOVAL not honoured on drive %1: error %2
+src/core/email_export_worker.cpp	cancelled	Export was cancelled before completion; output is partial
+src/core/email_inspector_controller.cpp	cancelled	Search cancelled: %1
+src/core/file_management_file_system.cpp	cancelled	Hashing of %1 was cancelled before the read started.
+src/core/file_management_file_system.cpp	cancelled	Hashing of %1 was cancelled.
+src/core/file_scanner.cpp	cancelled	Directory scan cancelled
+src/core/firewall_rule_auditor.cpp	cancelled	Firewall audit was cancelled before completion.
+src/core/firewall_rule_auditor.cpp	cancelled	Firewall audit was cancelled before completion.
+src/core/firewall_rule_auditor.cpp	cancelled	Firewall conflict detection was cancelled.
+src/core/flash_coordinator.cpp	cancelled	%1: cancelled before writing started
+src/core/flash_coordinator.cpp	cancelled	%1: cancelled before writing started
+src/core/flash_coordinator.cpp	cancelled	Cancelled
+src/core/flash_coordinator.cpp	cancelled	Cancelled
+src/core/flash_coordinator.cpp	cancelled	Cancelled before anything was written
+src/core/flash_coordinator.cpp	cancelled	Cancelled before unmounting; no drive was taken offline
+src/core/flash_coordinator.cpp	cancelled	Cancelled by user
+src/core/flash_coordinator.cpp	cancelled	Cancelled during unmount
+src/core/flash_coordinator.cpp	cancelled	Cancelled queued drive %1 before it started
+src/core/flash_coordinator.cpp	cancelled	Cancelled, but these drives are still offline and need a
+src/core/flash_coordinator.cpp	cancelled	Cancelled: %1 successful, %2 failed
+src/core/flash_coordinator.cpp	cancelled	Flash cancelled: %1
+src/core/flash_coordinator.cpp	cancelled	Worker cancelled before completion
+src/core/flash_coordinator.cpp	cancelling	Cancelling flash operation
+src/core/hardware_inventory_scanner.cpp	cancelled	Hardware inventory scan cancelled
+src/core/hardware_inventory_scanner.cpp	cancelled	Hardware inventory scan cancelled
+src/core/hardware_inventory_scanner.cpp	cancelled	Hardware inventory scan cancelled
+src/core/linux_iso_downloader.cpp	cancelled	Cancelled
+src/core/linux_iso_downloader.cpp	cancelled	Download cancelled. Its partial files are being
+src/core/network_diagnostic_controller.cpp	cancelled	Cancelled
+src/core/network_diagnostic_controller.cpp	cancelled	LAN transfer test cancelled
+src/core/network_diagnostic_controller.cpp	cancelled	LAN transfer test cancelled
+src/core/network_diagnostic_controller.cpp	cancelled	Operation cancelled
+src/core/network_reset_recovery.cpp	recognised	exit %1; output not recognised
+src/core/network_share_browser.cpp	cancelled	Share discovery on %1 was cancelled; the partial list is not
+src/core/network_transfer_runner.cpp	cancelled	Network metadata request cancelled
+src/core/network_transfer_runner.cpp	cancelled	Network metadata request cancelled
+src/core/network_transfer_runner.cpp	cancelled	Network metadata request cancelled
+src/core/network_transfer_runner.cpp	cancelled	Network transfer cancelled
+src/core/network_transfer_runner.cpp	cancelled	Network transfer cancelled
+src/core/network_transfer_runner.cpp	cancelled	Network transfer cancelled
+src/core/offline_deployment_worker.cpp	cancelled	, %1 cancelled
+src/core/offline_deployment_worker.cpp	cancelled	Bundle build cancelled before completion
+src/core/offline_deployment_worker.cpp	cancelled	Installation cancelled
+src/core/ost_converter_controller.cpp	cancelled	OST Converter: batch complete - {} succeeded, {} failed, {} cancelled of {}
+src/core/partition_executor.cpp	cancelled	Command cancelled
+src/core/partition_executor.cpp	cancelled	Command cancelled
+src/core/partition_executor.cpp	cancelled	Command cancelled
+src/core/partition_executor.cpp	cancelled	Partition operation batch cancelled
+src/core/partition_manager_controller.cpp	cancelled	Filesystem check cancelled
+src/core/partition_manager_controller.cpp	cancelled	Not cancelled: %1
+src/core/partition_manager_controller.cpp	cancelled	Partition apply preflight cancelled
+src/core/partition_manager_controller.cpp	cancelled	Storage inventory refresh cancelled
+src/core/partition_manager_controller.cpp	cancelled	verification scan cancelled
+src/core/partition_manager_types.cpp	cancelled	Cancelled
+src/core/partition_report_generator.cpp	cancelled	Cancelled
+src/core/partition_safety_validator.cpp	acknowledgement	Recovered partition restore acknowledgement is required
+src/core/partition_safety_validator.cpp	cancelled	level, and once it has started it cannot be cancelled, even by turning
+src/core/port_scanner.cpp	cancelled	Port scan cancelled
+src/core/program_enumerator.cpp	cancelled	Enumeration cancelled.
+src/core/program_enumerator.cpp	cancelled	Enumeration cancelled.
+src/core/program_enumerator.cpp	cancelled	Enumeration cancelled.
+src/core/program_enumerator.cpp	cancelled	Enumeration cancelled.
+src/core/program_enumerator.cpp	cancelled	Enumeration cancelled.
+src/core/quick_action_controller.cpp	cancelled	Cancelled before it started
+src/core/quick_action_controller.cpp	cancelled	Cancelled: %1
+src/core/quick_action_controller.cpp	cancelled	User cancelled the UAC prompt
+src/core/running_operations.cpp	cancelling	Cancelling running operation before exit: {}
+src/core/smart_disk_analyzer.cpp	cancelled	SMART analysis cancelled
+src/core/smart_disk_analyzer.cpp	cancelled	smartctl cancelled for drive {}
+src/core/storage_inventory_worker.cpp	cancelled	Inventory scan cancelled
+src/core/storage_inventory_worker.cpp	cancelled	Inventory scan cancelled
+src/core/storage_inventory_worker.cpp	cancelled	Inventory scan cancelled
+src/core/storage_inventory_worker.cpp	cancelled	Inventory scan cancelled
+src/core/stress_test_worker.cpp	cancelled	Cancelled by user
+src/core/target_disk_guard.cpp	cancelled	Operation cancelled
+src/core/user_profile_backup_worker.cpp	cancelled	Backup cancelled
+src/core/user_profile_backup_worker.cpp	cancelled	Backup cancelled by user
+src/core/user_profile_restore_worker.cpp	cancelled	Restore cancelled
+src/core/user_profile_restore_worker.cpp	cancelled	Restore cancelled by user
+src/core/uup_iso_builder.cpp	cancelled	Build cancelled by user
+src/core/uup_iso_builder.cpp	cancelling	Windows ISO build: cancelling at teardown failed (non-standard exception)
+src/core/uup_iso_builder.cpp	cancelling	Windows ISO build: cancelling at teardown failed: {}
+src/core/ventoy_drive_writer.cpp	cancelled	Cancelled.
+src/core/ventoy_drive_writer.cpp	cancelled	Cancelled.
+src/core/ventoy_drive_writer.cpp	labelled	volume labelled \"Ventoy\" on it to copy
+src/core/volume_check_outcome.cpp	cancelled	: Not checked; the check was cancelled, and
+src/core/windows_image_servicer.cpp	cancelled	Cancelled.
+src/core/windows_image_servicer.cpp	cancelled	Cancelled.
+src/core/windows_usb_creator.cpp	cancelled	Diskpart timed out or was cancelled
+src/core/windows_usb_creator.cpp	cancelled	Operation cancelled
+src/core/windows_usb_creator.cpp	cancelled	Operation cancelled
+src/core/windows_usb_creator.cpp	cancelled	Operation cancelled
+src/core/windows_usb_creator.cpp	cancelled	Operation cancelled
+src/core/windows_usb_creator.cpp	cancelled	Operation cancelled
+src/core/windows_usb_creator.cpp	cancelled	Windows USB creation cancelled
+src/core/windows_usb_creator_extract.cpp	cancelled	Extraction cancelled by user
+src/core/windows_usb_creator_extract.cpp	cancelled	FINAL VERIFICATION FAILED: cancelled before completion
+src/core/windows_usb_creator_extract.cpp	cancelled	ISO extraction cancelled by user
+src/elevated/elevated_helper_main.cpp	cancelled	Command cancelled
+src/elevated/elevated_helper_main.cpp	cancelled	Raw probe cancelled
+src/elevated/elevated_helper_main.cpp	cancelled	Raw probe cancelled
+src/elevated/elevated_helper_main.cpp	cancelled	Task cancelled
+src/elevated/elevated_helper_main.cpp	cancelled	Task cancelled before it started
+src/elevated/elevated_helper_main.cpp	cancelled	Task cancelled before it started
+src/elevated/elevated_helper_main.cpp	cancelled	Task cancelled before it started
+src/elevated/elevated_helper_main.cpp	cancelled	Task cancelled before it started
+src/elevated/elevated_helper_main.cpp	cancelled	Thermal query cancelled
+src/elevated/elevated_helper_main.cpp	cancelling	ElevatedHelper: client pipe broken during active task; cancelling
+src/elevated/elevated_helper_main.cpp	cancelling	ElevatedHelper: read failed during active task ({}); cancelling
+src/flow/flow_harness_host.cpp	cancelled	The restore point question was cancelled, so the workflow did not start
+src/flow/flow_harness_host.cpp	cancelled	Workflow run {}: call {} was not running when the run was cancelled
+src/flow/flow_harness_host.cpp	cancelled	cancelled before it started
+src/flow/flow_harness_host.cpp	cancelled	cancelled: %1
+src/flow/flow_harness_host.cpp	cancelled	the workflow run was cancelled
+src/flow/flow_lint_policy.cpp	labelled	labelled \"succeeded\", \"failed\" or
+src/flow/flow_runner.cpp	cancelled	cancelled: %1
+src/gui/advanced_search_panel.cpp	cancelled	Search cancelled
+src/gui/advanced_search_panel.cpp	cancelled	Search cancelled
+src/gui/advanced_uninstall_panel.cpp	cancelled	Cancelled
+src/gui/advanced_uninstall_panel.cpp	cancelled	Cleanup cancelled
+src/gui/advanced_uninstall_panel.cpp	cancelled	Cleanup cancelled.
+src/gui/advanced_uninstall_panel.cpp	cancelled	Enumeration cancelled
+src/gui/advanced_uninstall_panel.cpp	cancelled	Program enumeration cancelled.
+src/gui/advanced_uninstall_panel.cpp	cancelled	Uninstall cancelled
+src/gui/advanced_uninstall_panel.cpp	cancelled	Uninstall operation cancelled by user.
+src/gui/advanced_uninstall_panel.cpp	colour	A program name in this colour has no program files
+src/gui/advanced_uninstall_panel.cpp	colour	A program name in this colour may be bloatware
+src/gui/ai_accounts_dialog.cpp	cancelled	The sign-in was cancelled.
+src/gui/ai_assistant_panel.cpp	cancelled	%1 exit=%2 cancelled=%3 timed_out=%4
+src/gui/ai_assistant_panel.cpp	cancelled	, cancelled
+src/gui/ai_assistant_panel.cpp	cancelled	AI request cancelled
+src/gui/ai_assistant_panel.cpp	cancelled	Cancelled
+src/gui/ai_assistant_panel.cpp	cancelled	Cancelled: %1/%2 complete
+src/gui/ai_assistant_panel.cpp	cancelled	Marked stale AI run as cancelled: %1
+src/gui/ai_assistant_panel.cpp	cancelled	Restore point cancelled
+src/gui/ai_assistant_panel.cpp	cancelled	Restore-point offer cancelled
+src/gui/ai_assistant_panel.cpp	cancelled	User cancelled before package manager operation
+src/gui/ai_assistant_panel.cpp	cancelled	User cancelled before risky %1 command
+src/gui/ai_assistant_panel.cpp	cancelled	Workflow PowerShell command was cancelled and did not stop
+src/gui/ai_assistant_panel.cpp	cancelled	Workflow cancelled
+src/gui/ai_assistant_panel.cpp	cancelled	{\"error\":\"User cancelled before risky command\"}
+src/gui/ai_assistant_panel.cpp	cancelling	Cancelling
+src/gui/ai_assistant_panel.cpp	cancelling	Cancelling
+src/gui/ai_assistant_panel.cpp	catalogue	AI chat: the Accounts dialog needs the model vendor catalogue: {}
+src/gui/ai_assistant_panel.cpp	catalogue	AI chat: the model vendor catalogue could not be read: {}
+src/gui/ai_assistant_panel.cpp	catalogue	The AI chat cannot start: the model vendor catalogue could
+src/gui/ai_assistant_panel.cpp	catalogue	The model vendor catalogue has no %1 row; no model is offered
+src/gui/ai_assistant_panel.cpp	catalogue	the model vendor catalogue could not be read (%1)
+src/gui/ai_chat/ai_chat_controller.cpp	cancelling	Cancelling the question
+src/gui/ai_chat/ai_chat_session_host.cpp	cancelled	cancelled: the chat was closed
+src/gui/ai_chat/ai_flow_chat_runs_forwarder.cpp	cancelled	AI chat: a chat's workflow runs were cancelled with no Workflows runs joined
+src/gui/app_installation_panel.cpp	cancelled	, %1 cancelled
+src/gui/app_installation_panel.cpp	cancelled	[AppInstallationPanel] {} cancelled: {}
+src/gui/app_installation_panel_actions.cpp	cancelled	Installation cancelled by user
+src/gui/app_installation_panel_actions.cpp	cancelled	Offline operation cancelled by user
+src/gui/diagnostic_benchmark_panel.cpp	cancelled	System Inventory Report cancelled: no folder was chosen
+src/gui/diagnostic_benchmark_panel.cpp	licence	Collect a live inventory of this PC (Windows and licence status, hardware,
+src/gui/diagnostic_benchmark_panel_slots.cpp	cancelled	Suite cancelled
+src/gui/diagnostic_benchmark_panel_slots.cpp	cancelling	Cancelling diagnostic suite...
+src/gui/email_inspector_panel.cpp	cancelled	Search cancelled: %1
+src/gui/file_management_explorer_panel.cpp	cancelled	Hashing of %1 cancelled
+src/gui/flows_panel_run.cpp	cancelled	cancelled by the technician
+src/gui/image_flasher_panel.cpp	cancelled	Flash Cancelled
+src/gui/image_flasher_panel.cpp	cancelled	Flash cancelled
+src/gui/image_flasher_panel.cpp	cancelled	Flash cancelled:
+src/gui/image_flasher_panel.cpp	cancelled	Image Flasher: Flash cancelled
+src/gui/image_flasher_panel.cpp	cancelling	Image Flasher: cancelling the running write so the application can close
+src/gui/image_flasher_panel.cpp	cancelling	WARNING: Cancelling mid-write may leave the target drive in an \n
+src/gui/image_flasher_panel.cpp	cancelling	WARNING: Cancelling mid-write may leave the target drives in an \n
+src/gui/image_flasher_settings_dialog.cpp	cancelled	Any in-progress downloads should be cancelled first.\n\n
+src/gui/install_summary_dialog.cpp	cancelled	%1 succeeded, %2 failed, %3 skipped, %4 cancelled
+src/gui/install_summary_dialog.cpp	cancelled	Cancelled
+src/gui/organizer_panel.cpp	cancelled	Duplicate scan cancelled
+src/gui/organizer_panel.cpp	cancelled	Duplicate scan cancelled by user
+src/gui/organizer_panel.cpp	cancelled	Organization cancelled
+src/gui/organizer_panel.cpp	cancelled	Organization cancelled by user
+src/gui/organizer_panel.cpp	cancelling	Cancelling duplicate scan...
+src/gui/organizer_panel.cpp	cancelling	Cancelling...
+src/gui/ost_converter_widget.cpp	cancelled	Cancelled
+src/gui/partition_manager_panel.cpp	cancelled	APFS container action cancelled
+src/gui/partition_manager_panel.cpp	cancelled	BitLocker unlock cancelled
+src/gui/partition_manager_panel.cpp	cancelled	Boot repair cancelled: this PC's Windows folder could not be
+src/gui/partition_manager_panel.cpp	cancelled	Data Recovery scan cancelled
+src/gui/partition_manager_panel.cpp	cancelled	Filesystem browse cancelled
+src/gui/partition_manager_panel.cpp	cancelled	Filesystem check cancelled
+src/gui/partition_manager_panel.cpp	cancelled	Filesystem check cancelled
+src/gui/partition_manager_panel.cpp	cancelled	Fingerprinting was cancelled; nothing was queued.
+src/gui/partition_manager_panel.cpp	cancelled	Partition operation cancelled
+src/gui/partition_manager_panel.cpp	cancelled	SSD erase queue cancelled
+src/gui/partition_manager_panel.cpp	cancelled	Scan cancelled. Partial total: %1 across %2.
+src/gui/partition_manager_panel.cpp	cancelled	Wipe cancelled
+src/gui/partition_manager_panel.cpp	cancelled	cancelled once it has started, by S.A.K. Utility or by turning the PC off, and nothing on
+src/gui/running_work_exit_guard.cpp	cancelled	The work the exit prompt asked about ended; nothing cancelled
+src/gui/running_work_exit_guard.cpp	cancelling	Exit after cancelling
+src/gui/running_work_exit_guard.cpp	cancelling	Restart after cancelling
+src/gui/single_instance_guard.cpp	signalling	Signalling the running instance
+src/gui/user_migration_panel.cpp	cancelled	%1 cancelled at the warning about %2: nothing was written
+src/gui/user_migration_panel.cpp	cancelled	Backup wizard cancelled
+src/gui/user_migration_panel.cpp	cancelled	BitLocker key backup cancelled: no destination was chosen
+src/gui/user_migration_panel.cpp	cancelled	Restore wizard cancelled
+src/gui/user_migration_panel.cpp	cancelled	Screenshot Settings cancelled: no folder was chosen
+src/gui/user_migration_panel.cpp	cancelled	User profile backup wizard cancelled
+src/gui/user_migration_panel.cpp	cancelled	User profile restore wizard cancelled
+src/gui/user_profile_backup_wizard_execute.cpp	cancelling	[WARNING] Cancelling backup...
+src/gui/vulnerability_panel.cpp	cancelled	Cancelled
+src/gui/vulnerability_panel.cpp	cancelled	Scan cancelled.
+src/gui/vulnerability_panel.cpp	cancelling	Cancelling...
+src/gui/windows_iso_download_dialog.cpp	cancelled	Build cancelled
+src/threading/flash_worker.cpp	cancelled	Checksum calculation cancelled
+src/threading/thread_custody.cpp	signalled	Retained thread signalled finished but did not exit; keeping it in custody: {}
+src/win32mcp/browser_contract.cpp	colour	with the same name share one tab group with its own colour, so the
+src/win32mcp/win32_mcp_desktop.cpp	acknowledgement	Close an acknowledgement pop-up by invoking its affirmative button

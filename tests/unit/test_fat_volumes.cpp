@@ -13,7 +13,15 @@
 /// file and directory cases, the program-file check on a copy of the program's files, and the
 /// SafeFiles holds with TEMP on the volume. Making and mounting a virtual disk needs administrator
 /// rights and reaches disks, so it runs in CI's elevated step and skips everywhere else.
+///
+/// The AI stores are saved and loaded back on each volume too: their own file loader refused every
+/// load (and every artifact write) on FAT32 and exFAT, because it read FileAttributeTagInfo and
+/// took the refusal those file systems give for a reparse point (F-L4-4).
 
+#include "sak/ai/ai_conversation_store.h"
+#include "sak/ai/ai_credential_store.h"
+#include "sak/ai/ai_run_state.h"
+#include "sak/ai/ai_run_state_store.h"
 #include "sak/no_follow_fs.h"
 #include "sak/partition_script_builder.h"
 #include "sak/process_runner.h"
@@ -129,6 +137,20 @@ QByteArray readAll(const QString& path) {
 
 }  // namespace
 
+// CredentialStore's path seam (saveApiKeyToPathForTesting, loadApiKeyFromPathForTesting) is
+// private to its own suite, which it names as a friend (::AiCredentialStoreTests). This is another
+// program, so it declares a class of that name for the seam alone; the store is compiled here with
+// SAK_AI_TEST_HOOKS from its source, as that suite does.
+class AiCredentialStoreTests {
+public:
+    [[nodiscard]] static bool save(const QString& path, const QString& key, QString* error) {
+        return sak::ai::CredentialStore::saveApiKeyToPathForTesting(path, key, error);
+    }
+    [[nodiscard]] static QString load(const QString& path, QString* error) {
+        return sak::ai::CredentialStore::loadApiKeyFromPathForTesting(path, error);
+    }
+};
+
 class FatVolumeTests : public QObject {
     Q_OBJECT
 
@@ -143,6 +165,12 @@ private Q_SLOTS:
     void programFolderOnTheVolume();
     void scriptSafeFilesWithTempOnTheVolume_data();
     void scriptSafeFilesWithTempOnTheVolume();
+    void aiCredentialStoreSavesAndLoadsOnTheVolume_data();
+    void aiCredentialStoreSavesAndLoadsOnTheVolume();
+    void aiConversationStoreSavesAndLoadsOnTheVolume_data();
+    void aiConversationStoreSavesAndLoadsOnTheVolume();
+    void aiRunStateStoreSavesAndLoadsOnTheVolume_data();
+    void aiRunStateStoreSavesAndLoadsOnTheVolume();
 
 private:
     void addVolumeRows();
@@ -382,6 +410,120 @@ void FatVolumeTests::scriptSafeFilesWithTempOnTheVolume() {
         QVERIFY2(out.contains(QLatin1String(step)), qPrintable(out));
     }
     QVERIFY(nf::removeTree(temp));
+}
+
+void FatVolumeTests::aiCredentialStoreSavesAndLoadsOnTheVolume_data() {
+    addVolumeRows();
+}
+
+// The API key file on the volume: written through a held folder and a staged file (no ACL to set
+// there; DPAPI still binds it to this user), then read back.
+void FatVolumeTests::aiCredentialStoreSavesAndLoadsOnTheVolume() {
+    QFETCH(QString, root);
+    const QString base = root + QStringLiteral("cred-") + nf::randomToken();
+    QVERIFY(QDir().mkpath(base));
+    const QString path = base + QStringLiteral("/credentials/key.json");
+    // Spelt in pieces, as test_ai_credential_store does, so no key-shaped literal is in source.
+    const QString key = QStringLiteral("sk-") + QStringLiteral("test") + nf::randomToken();
+    QString error;
+
+    QVERIFY2(AiCredentialStoreTests::save(path, key, &error), qPrintable(error));
+    QCOMPARE(AiCredentialStoreTests::load(path, &error), key);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(nf::removeTree(base));
+}
+
+void FatVolumeTests::aiConversationStoreSavesAndLoadsOnTheVolume_data() {
+    addVolumeRows();
+}
+
+// A chat session on the volume: started, two messages, an artifact written and one copied in
+// through the store's file loader, then listed, opened and read back by a new store object.
+void FatVolumeTests::aiConversationStoreSavesAndLoadsOnTheVolume() {
+    QFETCH(QString, root);
+    const QString base = root + QStringLiteral("ai-") + nf::randomToken();
+    const QString sessions = base + QStringLiteral("/sessions");
+    QVERIFY(QDir().mkpath(sessions));
+    const QString source = base + QStringLiteral("/source.txt");
+    const QByteArray source_bytes("copied bytes");
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(source_bytes), source_bytes.size());
+    }
+    QString session_id;
+    QString written;
+    QString copied;
+    {
+        sak::ai::ConversationStore store(sessions);
+        QString error;
+        QVERIFY2(store.startSession(QStringLiteral("On the stick"), &error), qPrintable(error));
+        session_id = store.currentSessionId();
+        QVERIFY2(
+            store.appendTranscript(QStringLiteral("You"), QStringLiteral("check disk"), {}, &error),
+            qPrintable(error));
+        QVERIFY2(store.appendTranscript(
+                     QStringLiteral("Assistant"), QStringLiteral("disk ok"), {}, &error),
+                 qPrintable(error));
+        written = store.writeArtifactFile(
+            QStringLiteral("reports"), QStringLiteral("report.txt"), "report bytes", &error);
+        QVERIFY2(!written.isEmpty(), qPrintable(error));
+        copied = store.copyArtifactFile(
+            QStringLiteral("imports"), QStringLiteral("copy.txt"), source, &error);
+        QVERIFY2(!copied.isEmpty(), qPrintable(error));
+    }
+    QCOMPARE(readAll(written), QByteArray("report bytes"));
+    QCOMPARE(readAll(copied), source_bytes);
+
+    sak::ai::ConversationStore reopened(sessions);
+    QString error;
+    const auto listed = reopened.listSessions(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(listed.size(), 1);
+    QCOMPARE(listed.first().id, session_id);
+    QCOMPARE(listed.first().title, QStringLiteral("On the stick"));
+    QVERIFY2(reopened.openSession(session_id, &error), qPrintable(error));
+    const QStringList lines = reopened.loadTranscriptLines(session_id, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(lines.size(), 2);
+    QVERIFY2(lines.at(0).endsWith(QStringLiteral("check disk")), qPrintable(lines.at(0)));
+    QVERIFY2(lines.at(1).endsWith(QStringLiteral("disk ok")), qPrintable(lines.at(1)));
+    reopened.clearCurrentSession();
+    QVERIFY(nf::removeTree(base));
+}
+
+void FatVolumeTests::aiRunStateStoreSavesAndLoadsOnTheVolume_data() {
+    addVolumeRows();
+}
+
+// A workflow run's snapshot on the volume: saved, loaded back by a new store object, cleared.
+void FatVolumeTests::aiRunStateStoreSavesAndLoadsOnTheVolume() {
+    QFETCH(QString, root);
+    const QString session = root + QStringLiteral("run-") + nf::randomToken();
+    QVERIFY(QDir().mkpath(session));
+    sak::ai::AiRunState state;
+    state.run_id = QStringLiteral("run_on_the_stick");
+    state.workflow_id = QStringLiteral("drive_health_deep_check");
+    state.status = sak::ai::AiRunStatus::Running;
+    state.phase_id = QStringLiteral("collect_evidence");
+    state.message = QStringLiteral("Inspecting drive");
+    QString error;
+    {
+        const sak::ai::AiRunStateStore store(session);
+        QVERIFY2(store.saveSnapshot(state, &error), qPrintable(error));
+    }
+
+    const sak::ai::AiRunStateStore reopened(session);
+    const sak::ai::AiRunState loaded = reopened.loadSnapshot(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(loaded.run_id, state.run_id);
+    QCOMPARE(loaded.workflow_id, state.workflow_id);
+    QCOMPARE(loaded.phase_id, state.phase_id);
+    QCOMPARE(loaded.message, state.message);
+    QVERIFY(loaded.status == sak::ai::AiRunStatus::Running);
+    QVERIFY2(reopened.clearSnapshot(&error), qPrintable(error));
+    QVERIFY(!QFileInfo::exists(reopened.runStatePath()));
+    QVERIFY(nf::removeTree(session));
 }
 
 QTEST_GUILESS_MAIN(FatVolumeTests)

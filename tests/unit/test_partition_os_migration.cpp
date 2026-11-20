@@ -503,7 +503,7 @@ void PartitionOsMigrationTests::scriptWithoutConsentStopsOnNoSnapshot() {
 
 void PartitionOsMigrationTests::scriptNeedsPinnedIdentityAndConfirmation() {
     const auto source = gptWindowsDisk();
-    const auto build = [&source](const QJsonObject& payload, const PartitionTarget& target) {
+    const auto build = [](const QJsonObject& payload, const PartitionTarget& target) {
         return PartitionScriptBuilder().buildScript(PartitionOperationPlanner::makeOperation(
             PartitionOperationType::MigrateOs, target, payload));
     };

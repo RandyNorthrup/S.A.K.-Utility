@@ -15,6 +15,8 @@
 #include "sak/style_constants.h"
 #include "sak/windows11_theme.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
@@ -46,8 +48,12 @@
 #include <memory>
 
 namespace {
-// One read-only adapter enumeration (GetAdaptersAddresses plus the per-adapter details).
-constexpr int kAdapterScanTimeoutMs = 30'000;
+// One read-only adapter enumeration (GetAdaptersAddresses plus the per-adapter details). Its
+// disabled-adapter list is a PowerShell query with a 30 s budget of its own
+// (network_adapter_inspector.cpp kDisabledAdaptersTimeoutMs), so a 30 s wait here could run out
+// before the scan did: it did, twice, on loaded testpc2 (2026-11-21, a 151 s run). Three times that
+// ceiling.
+constexpr int kAdapterScanTimeoutMs = 90'000;
 constexpr int kDialogPollMs = 20;
 constexpr int kDialogTimeoutMs = 30'000;
 constexpr int kReportTimeoutMs = 30'000;
@@ -478,6 +484,7 @@ private Q_SLOTS:
     void generateReportAddsTheExtensionItWasNotGiven();
     void generateReportWaitsForARunningDiagnostic();
     void speedTestResultStaysOnScreenAfterTheRunEnds();
+    void tableCsvIsNeverWrittenThroughAJunction();
     void speedTestSaysSoWhenItCouldNotMeasureLatency();
     void stoppedSpeedTestShowsNoResultRatherThanZeros();
     void iperfResultStaysOnScreenAfterTheRunEnds();
@@ -555,6 +562,8 @@ void NetworkDiagnosticPanelTests::aListeningConnectionUsesTheTablesTextColour() 
 void NetworkDiagnosticPanelTests::everyColumnFitsItsHeaderLabel() {
     sak::QuickActionController quick_actions;
     sak::NetworkDiagnosticPanel panel(quick_actions);
+    // The tables fit their columns to their contents once events run (fitColumnsToContents).
+    QCoreApplication::processEvents();
     QStringList cut;
     for (QTableWidget* table : panel.findChildren<QTableWidget*>()) {
         QHeaderView* header = table->horizontalHeader();
@@ -1476,6 +1485,36 @@ void NetworkDiagnosticPanelTests::iperfServerSaysBeforeStartWhenItNeedsRunAsAdmi
     QVERIFY2(errors.first().at(0).toString().contains(
                  sak::BandwidthTester::needsElevationMessage()),
              qPrintable(errors.first().at(0).toString()));
+}
+
+// F-L4-3 (RELEASE_READINESS item 14): a table's CSV export into a folder planted as a junction
+// lands nothing where it points (it was written with QSaveFile, which followed the junction).
+void NetworkDiagnosticPanelTests::tableCsvIsNeverWrittenThroughAJunction() {
+    sak::QuickActionController quick_actions;
+    sak::NetworkDiagnosticPanel panel(quick_actions);
+    QTableWidget table(1, 1);
+    table.setHorizontalHeaderItem(0, new QTableWidgetItem(QStringLiteral("Host")));
+    table.setItem(0, 0, new QTableWidgetItem(QStringLiteral("example-host")));
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString canary = temp.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("the canary must survive");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString link = temp.filePath(QStringLiteral("exports"));
+    QVERIFY(sak::test::createJunction(link, canary));
+
+    panel.writeTableCsv(&table, link + QStringLiteral("/hosts.csv"));
+    QVERIFY(sak::test::canaryIntact(canary, canary_name, canary_bytes));
+    QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System),
+             QStringList{canary_name});
+
+    // An ordinary folder still gets the export.
+    const QString plain = temp.filePath(QStringLiteral("hosts.csv"));
+    panel.writeTableCsv(&table, plain);
+    QFile written(plain);
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    QVERIFY(written.readAll().contains("example-host"));
 }
 
 QTEST_MAIN(NetworkDiagnosticPanelTests)

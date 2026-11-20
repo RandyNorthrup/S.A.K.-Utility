@@ -1,0 +1,160 @@
+{
+ "schema": 1,
+ "name": "Build Offline Deployment Bundle",
+ "group": "Software",
+ "icon": "package",
+ "summary": "Build an offline Chocolatey deployment bundle with package manifests, cached payloads, checksums, and install instructions.",
+ "order": 0,
+ "inputs": [
+  {
+   "id": "app_list",
+   "label": "Applications",
+   "type": "list",
+   "required": true
+  },
+  {
+   "id": "output_dir",
+   "label": "Output directory",
+   "type": "path",
+   "required": false
+  }
+ ],
+ "requires": [
+  {
+   "id": "sak_offline_downloader",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  },
+  {
+   "id": "chocolatey_portable",
+   "kind": "bundled_tool",
+   "required": true,
+   "install": "already_bundled"
+  }
+ ],
+ "guidance": [
+  "instruction:offline_downloader_priority",
+  "instruction:software_install_policy",
+  "instruction:reporting_standard",
+  "skill:package-selection",
+  "skill:artifact-verification",
+  "skill:cleanup-after-job",
+  "skill:customer-handoff-report"
+ ],
+ "origin": "Converted from the workflow \"build_offline_deployment_bundle\". Changes: role and agents dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Build an offline deployment bundle for the requested apps using SAK offline downloader.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "map-packages",
+   "kind": "step",
+   "title": "Map packages",
+   "body": "Search the built-in SAK offline downloader/package catalog for every requested app before building the bundle.",
+   "action": {
+    "tool": "sak_offline_downloader",
+    "operation": "search"
+   },
+   "risk": "read_only",
+   "evidence": "Built-in package candidates are captured or ambiguity is reported.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "build-bundle",
+   "kind": "step",
+   "title": "Build bundle",
+   "body": "Build offline bundle with internalized packages and manifest.",
+   "action": {
+    "tool": "sak_offline_downloader",
+    "operation": "build_bundle"
+   },
+   "risk": "download_and_package",
+   "evidence": "Bundle manifest and package files are created.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "verify-bundle",
+   "kind": "check",
+   "title": "Verify bundle",
+   "body": "Check manifest, package count, failed packages, sizes, and hashes.",
+   "evidence": "Bundle success/failure is clear.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician-readable deployment handoff report with evidence, manifest path, packages, actions/tools used, failures, verification status, hashes/artifacts, cleanup status, residual risk, and install instructions.",
+   "evidence": "Deployment notes are ready. Output: bundle_report.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Remove work folders, keep bundle files and logs.",
+   "evidence": "Cleanup state is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "SAK offline bundle builder was used.",
+    "Manifest path is reported.",
+    "Every requested application is present in the bundle manifest.",
+    "Zero packages failed, were cancelled, or are still pending.",
+    "Every bundled package is offline-capable (requires_network is 0); a bundle that still needs network at deploy time is NOT accepted.",
+    "Failed packages are not hidden.",
+    "Install-from-bundle instructions are included."
+   ],
+   "x": 0,
+   "y": 600
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "map-packages",
+   "type": "flow"
+  },
+  {
+   "from": "map-packages",
+   "to": "build-bundle",
+   "type": "flow"
+  },
+  {
+   "from": "build-bundle",
+   "to": "verify-bundle",
+   "type": "flow"
+  },
+  {
+   "from": "verify-bundle",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

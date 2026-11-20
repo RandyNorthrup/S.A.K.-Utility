@@ -13,6 +13,8 @@
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/panel_chrome.h"
+#include "sak/process_runner.h"
 #include "sak/restore_point_manager.h"
 #include "sak/rich_text_safety.h"
 #include "sak/running_operations.h"
@@ -24,7 +26,6 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileInfo>
@@ -32,13 +33,14 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QMap>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPair>
 #include <QPixmap>
 #include <QProcess>
 #include <QRadioButton>
 #include <QScrollArea>
-#include <QUrl>
 #include <QVBoxLayout>
 
 namespace sak {
@@ -50,8 +52,6 @@ constexpr int kLeftoverCheckColumnWidth = 30;
 constexpr int kLeftoverRiskColumnWidth = 70;
 constexpr int kLeftoverTypeColumnWidth = 100;
 constexpr int kLeftoverSizeColumnWidth = 80;
-constexpr int kProgramCheckColumnWidth = sak::kCheckboxColumnW;
-constexpr int kProgramIconColumnWidth = sak::ui::kUiButtonSizeInline;
 constexpr int kProgramTableStretch = 3;
 constexpr int kLeftoverSectionStretch = 2;
 constexpr qint64 kEstimatedSizeBytesPerKb = sak::kBytesPerKB;
@@ -194,8 +194,6 @@ struct ProgramTableColumns {
 
 struct ProgramTableUi {
     QTableWidget* program_table = nullptr;
-    QLabel* program_count_label = nullptr;
-    QLabel* total_size_label = nullptr;
 };
 
 ProgramTableUi buildProgramTableUi(AdvancedUninstallPanel* panel,
@@ -217,47 +215,16 @@ ProgramTableUi buildProgramTableUi(AdvancedUninstallPanel* panel,
     ui.program_table->setSortingEnabled(true);
     ui.program_table->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    auto* header = ui.program_table->horizontalHeader();
-    header->setSectionResizeMode(cols.check, QHeaderView::Fixed);
-    header->resizeSection(cols.check, kProgramCheckColumnWidth);
-    header->setSectionResizeMode(cols.icon, QHeaderView::Fixed);
-    header->resizeSection(cols.icon, kProgramIconColumnWidth);
-    header->setSectionResizeMode(cols.name, QHeaderView::Stretch);
-    // Publisher, Version, Size and Install Date as wide as what they hold, the name taking the
-    // rest: a fixed Version cut "10.0.19640...." beside half-empty Size and Install Date (review
-    // 3, S15), and a fixed Publisher cut its names (review 4, Y8).
-    for (const int column : {cols.publisher, cols.version, cols.size, cols.date}) {
-        header->setSectionResizeMode(column, QHeaderView::ResizeToContents);
-    }
+    // Every column as wide as what it holds and the user's to resize; the last fills the row and
+    // the name takes what is left (UI standard, column sizing).
+    fitColumnsToContents(ui.program_table->horizontalHeader(), cols.name);
 
     setAccessible(ui.program_table,
                   QObject::tr("Program list"),
                   QObject::tr("List of installed programs with details"));
     group_layout->addWidget(ui.program_table);
-
-    auto* count_row = new QHBoxLayout();
-    ui.program_count_label = new QLabel(QObject::tr("0 programs"), panel);
-    ui.program_count_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
-    count_row->addWidget(ui.program_count_label);
-    // What the name colours mean, in those colours: a red or orange name with nothing to say why
-    // read as an error (review 2, DF10). The same words are each name's tooltip.
-    auto* bloat_key = new QLabel(QObject::tr("Potential bloatware"), panel);
-    bloat_key->setObjectName(QStringLiteral("programColorKeyBloatware"));
-    bloat_key->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorWarning));
-    auto* orphan_key = new QLabel(QObject::tr("Orphaned - program files not found"), panel);
-    orphan_key->setObjectName(QStringLiteral("programColorKeyOrphaned"));
-    orphan_key->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorError));
-    count_row->addSpacing(sak::ui::kSpacingLarge);
-    count_row->addWidget(bloat_key);
-    count_row->addSpacing(sak::ui::kSpacingLarge);
-    count_row->addWidget(orphan_key);
-    count_row->addStretch();
-
-    ui.total_size_label = new QLabel(panel);
-    ui.total_size_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
-    count_row->addWidget(ui.total_size_label);
-    group_layout->addLayout(count_row);
-
+    // The program count, the name-colour key and the total size are the panel's status, in the
+    // main window's status bar (updateStatusCounts); the list keeps no count row of its own.
     return ui;
 }
 
@@ -273,26 +240,11 @@ struct LeftoverTableColumns {
 struct LeftoverSectionUi {
     QGroupBox* section = nullptr;
     QTableWidget* table = nullptr;
-    QLabel* count_label = nullptr;
     QPushButton* select_all_button = nullptr;
     QPushButton* select_safe_button = nullptr;
     QPushButton* deselect_all_button = nullptr;
     QPushButton* delete_selected_button = nullptr;
 };
-
-void addLeftoverHeader(AdvancedUninstallPanel* panel,
-                       QVBoxLayout* section_layout,
-                       LeftoverSectionUi* ui) {
-    // The section's name is its group box's title, as Installed Programs' is: a bold label of
-    // its own read as another kind of section (review 5, Z19). The count stays at the right.
-    auto* header_row = new QHBoxLayout();
-    header_row->addStretch();
-
-    ui->count_label = new QLabel(panel);
-    ui->count_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
-    header_row->addWidget(ui->count_label);
-    section_layout->addLayout(header_row);
-}
 
 void configureLeftoverTableHeader(QTableWidget* table, const LeftoverTableColumns& cols) {
     auto* header = table->horizontalHeader();
@@ -376,7 +328,8 @@ LeftoverSectionUi buildLeftoverSectionUi(AdvancedUninstallPanel* panel,
     auto* section_layout = new QVBoxLayout(ui.section);
     section_layout->setSpacing(ui::kSpacingSmall);
 
-    addLeftoverHeader(panel, section_layout, &ui);
+    // The section's name is its group box's title, as Installed Programs' is: a bold label of
+    // its own read as another kind of section (review 5, Z19). Its count is a status secondary.
     addLeftoverTable(panel, section_layout, cols, &ui);
     addLeftoverButtons(panel, section_layout, &ui);
     return ui;
@@ -575,7 +528,9 @@ void AdvancedUninstallPanel::setupUi() {
     createToolbar(main_layout);
     createProgramTable(main_layout);
     createLeftoverSection(main_layout);
-    createStatusBar(main_layout);
+    createFooterActions();
+    // No count until the first scan reports one: "0 programs" before it would say none exist.
+    showNameColourLegend();
 }
 
 void AdvancedUninstallPanel::createToolbar(QVBoxLayout* layout) {
@@ -625,6 +580,9 @@ void AdvancedUninstallPanel::createProgramTable(QVBoxLayout* layout) {
     Q_ASSERT(layout);
     auto* group = new QGroupBox(tr("Installed Programs"), this);
     auto* group_layout = new QVBoxLayout(group);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     group_layout->setSpacing(ui::kSpacingSmall);
 
     const ProgramTableColumns cols{
@@ -641,8 +599,6 @@ void AdvancedUninstallPanel::createProgramTable(QVBoxLayout* layout) {
     {
         const ProgramTableUi ui = buildProgramTableUi(this, group_layout, cols);
         m_program_table = ui.program_table;
-        m_program_count_label = ui.program_count_label;
-        m_total_size_label = ui.total_size_label;
     }
 
     // Designed empty state over the table body; the loading message is raised/cleared from the
@@ -682,7 +638,6 @@ void AdvancedUninstallPanel::createLeftoverSection(QVBoxLayout* layout) {
         const LeftoverSectionUi ui = buildLeftoverSectionUi(this, cols);
         m_leftover_section = ui.section;
         m_leftover_table = ui.table;
-        m_leftover_count_label = ui.count_label;
         m_select_all_button = ui.select_all_button;
         m_select_safe_button = ui.select_safe_button;
         m_deselect_all_button = ui.deselect_all_button;
@@ -721,27 +676,22 @@ void AdvancedUninstallPanel::createLeftoverSection(QVBoxLayout* layout) {
             &AdvancedUninstallPanel::onProgramTickChanged);
 }
 
-void AdvancedUninstallPanel::createStatusBar(QVBoxLayout* layout) {
-    Q_ASSERT(layout);
-    auto* status_row = new QHBoxLayout();
-    status_row->setContentsMargins(
-        sak::ui::kMarginNone, sak::ui::kSpacingTight, sak::ui::kMarginNone, sak::ui::kMarginNone);
-
-    // Settings on the left; the Log switch is under the Application Management tabs
+void AdvancedUninstallPanel::createFooterActions() {
+    // Settings and Cancel sit in the Log footer row under the Application Management tabs, not in
+    // a row of the panel's own.
+    PanelChrome* chrome = PanelChrome::of(this);
     m_settings_button = new QPushButton(tr("Settings"), this);
     m_settings_button->setToolTip(
         tr("Configure uninstall preferences - recycle bin, restore points, "
            "default scan level, and more"));
     m_settings_button->setAccessibleName(tr("Uninstall settings"));
     m_settings_button->setStyleSheet(ui::kSecondaryButtonStyle);
-    status_row->addWidget(m_settings_button);
+    chrome->addFooterWidget(m_settings_button, FooterRole::Action);
     connect(m_settings_button,
             &QPushButton::clicked,
             this,
             &AdvancedUninstallPanel::showSettingsDialog,
             Qt::QueuedConnection);
-
-    status_row->addStretch();
 
     // R5-G20-2: in-panel Stop for the running enumeration/uninstall/cleanup. It is the single
     // control setOperationRunning(true) leaves enabled (every other control is disabled), so the
@@ -754,13 +704,11 @@ void AdvancedUninstallPanel::createStatusBar(QVBoxLayout* layout) {
     m_cancel_button->setStyleSheet(ui::kDangerButtonStyle);
     m_cancel_button->setVisible(false);
     m_cancel_button->setEnabled(false);
-    status_row->addWidget(m_cancel_button);
+    chrome->addFooterWidget(m_cancel_button, FooterRole::Cancel);
     connect(m_cancel_button,
             &QPushButton::clicked,
             m_controller.get(),
             &AdvancedUninstallController::cancelOperation);
-
-    layout->addLayout(status_row);
 }
 
 // -- Toolbar Slots -----------------------------------------------------------
@@ -1330,8 +1278,40 @@ void AdvancedUninstallPanel::onDeleteSelectedLeftovers() {
         this, tr("Confirm Deletion"), msg, QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
 
     if (result == QMessageBox::Yes) {
-        m_controller->cleanLeftovers(leftovers);
+        m_controller->cleanLeftovers(leftovers, confirmAccounts(leftovers));
     }
+}
+
+QStringList AdvancedUninstallPanel::confirmAccounts(const QVector<LeftoverItem>& leftovers) {
+    // Owner ruling 2026-11-17: another account's leftovers are deleted only when the technician
+    // confirms that account, one account at a time.
+    QMap<QString, QPair<QString, int>> accounts;  // SID -> (name, items)
+    for (const LeftoverItem& item : leftovers) {
+        if (!item.account_sid.isEmpty()) {
+            auto entry = accounts.find(item.account_sid);
+            if (entry == accounts.end()) {
+                entry = accounts.insert(item.account_sid, {});
+            }
+            entry->first = item.account_name.isEmpty() ? item.account_sid : item.account_name;
+            ++entry->second;
+        }
+    }
+    QStringList confirmed;
+    for (auto it = accounts.cbegin(); it != accounts.cend(); ++it) {
+        const auto answer = sak::showQuestionLogged(
+            this,
+            tr("Another Account's Leftovers"),
+            tr("%1 of the selected items belong to the account %2, not to you. Delete them "
+               "too?\n\nNo leaves them in place; the rest are still cleaned.")
+                .arg(it.value().second)
+                .arg(it.value().first),
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No);
+        if (answer == QMessageBox::Yes) {
+            confirmed.append(it.key());
+        }
+    }
+    return confirmed;
 }
 
 // -- Context Menu Actions ----------------------------------------------------
@@ -1395,10 +1375,14 @@ void AdvancedUninstallPanel::contextOpenInstallLocation() {
     }
 
     const QString canonical = info.canonicalFilePath();
-    if (canonical.isEmpty() || !QDesktopServices::openUrl(QUrl::fromLocalFile(canonical))) {
+    if (canonical.isEmpty()) {
         sak::showWarningLogged(this,
                                tr("Cannot Open Location"),
                                tr("The install location could not be opened."));
+        return;
+    }
+    if (auto opened = sak::openLocalPathInShell(canonical); !opened) {
+        sak::showOpenFailureLogged(this, opened.error());
     }
 }
 
@@ -1531,7 +1515,12 @@ void AdvancedUninstallPanel::populateLeftoverTable(const QVector<LeftoverItem>& 
             ++safe_count;
         }
     }
-    m_leftover_count_label->setText(tr("%1 items (%2 safe)").arg(leftovers.size()).arg(safe_count));
+    // The count is a status secondary while the section shows; an empty scan hides the section.
+    PanelChrome::of(this)->setSecondary(
+        QStringLiteral("leftovers"),
+        leftovers.isEmpty()
+            ? QString()
+            : tr("%1 leftover items (%2 safe)").arg(leftovers.size()).arg(safe_count));
 }
 
 QString AdvancedUninstallPanel::leftoverTypeText(LeftoverItem::Type type) const {
@@ -1619,7 +1608,7 @@ void AdvancedUninstallPanel::populateLeftoverRow(int row, const LeftoverItem& it
 void AdvancedUninstallPanel::clearLeftoverTable() {
     m_leftover_table->setRowCount(0);
     m_current_leftovers.clear();
-    m_leftover_count_label->clear();
+    PanelChrome::of(this)->setSecondary(QStringLiteral("leftovers"), QString());
 }
 
 // -- Filtering ---------------------------------------------------------------
@@ -1841,20 +1830,36 @@ QVector<LeftoverItem> AdvancedUninstallPanel::selectedLeftovers(bool* all_resolv
     return result;
 }
 
+void AdvancedUninstallPanel::showNameColourLegend() {
+    // What the name colours mean, in those colours: a red or orange name with nothing to say why
+    // read as an error (review 2, DF10). The same words are each name's tooltip. Set again with
+    // each count, so the dots take the theme the names were last coloured in.
+    PanelChrome::of(this)->setLegend({
+        StatusLegendEntry{
+            .colour = ui::themedColor(ui::kColorWarning),
+            .label = tr("Potential bloatware"),
+            .tool_tip = tr("A program name in this colour may be bloatware"),
+        },
+        StatusLegendEntry{
+            .colour = ui::themedColor(ui::kColorError),
+            .label = tr("Orphaned - program files not found"),
+            .tool_tip = tr("A program name in this colour has no program files"),
+        },
+    });
+}
+
 void AdvancedUninstallPanel::updateStatusCounts() {
-    m_program_count_label->setText(
-        countOf(m_filtered_programs.size(), tr("program"), tr("programs")));
+    PanelChrome* chrome = PanelChrome::of(this);
+    chrome->setPrimary(countOf(m_filtered_programs.size(), tr("program"), tr("programs")));
+    showNameColourLegend();
 
     qint64 total_size = 0;
     for (const auto& prog : m_filtered_programs) {
         total_size += prog.estimatedSizeKB * kEstimatedSizeBytesPerKb;
     }
 
-    if (total_size > 0) {
-        m_total_size_label->setText(tr("Total: %1").arg(formatSize(total_size)));
-    } else {
-        m_total_size_label->clear();
-    }
+    chrome->setSecondary(QStringLiteral("total"),
+                         total_size > 0 ? tr("Total: %1").arg(formatSize(total_size)) : QString());
 }
 
 }  // namespace sak

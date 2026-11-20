@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QMutex>
 #include <QPointer>
 #include <QProcessEnvironment>
 #include <QString>
@@ -11,6 +12,7 @@
 #include <QVector>
 
 #include <atomic>
+#include <chrono>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -64,6 +66,24 @@ struct AiMcpToolsListPage {
     QString next_cursor;
 };
 
+/// S.A.K.'s own win32 MCP server (sak_utility.exe in MCP mode) starts no process of its own.
+inline constexpr int kAiMcpOwnServerActiveProcessLimit = 1;
+/// Default cap for any other stdio server (node, npx, uvx, ...): room for a launcher, its runtime
+/// and a few helpers. Configurable (AiMcpSessionPool::processLimitSettingsFrom).
+inline constexpr int kAiMcpExternalActiveProcessLimit = 16;
+/// Spawn-rate window, after prior research's resource-tree spawn cap and window (MIT, same owner):
+/// a server whose family starts more than this many processes within the window is stopped.
+inline constexpr int kAiMcpSpawnRateLimit = 64;
+inline constexpr std::chrono::milliseconds kAiMcpSpawnRateWindow{15'000};
+
+/// Process containment for one MCP server's kill-on-close Job. A session never runs uncapped:
+/// values the Job does not accept (zero, negative, too large) refuse open().
+struct AiMcpProcessLimits {
+    int active_processes{kAiMcpExternalActiveProcessLimit};
+    int spawn_limit{kAiMcpSpawnRateLimit};
+    std::chrono::milliseconds spawn_window{kAiMcpSpawnRateWindow};
+};
+
 /// Configuration for opening a session against one MCP server executable.
 struct AiMcpSessionConfig {
     QString command;
@@ -75,6 +95,10 @@ struct AiMcpSessionConfig {
     /// until the server has started (no_follow::holdFileWithinRoot), and started by that path.
     /// When empty it is still held and started by its real path, with no folder to stay in.
     QString trusted_root;
+    /// Names the server in the log and in the error a process-limit stop returns; empty names it
+    /// by the command's file name.
+    QString server_name;
+    AiMcpProcessLimits process_limits{};
 };
 
 /// Owns a long-lived MCP server process and issues JSON-RPC requests to it. The
@@ -149,6 +173,12 @@ private:
 
     class Worker;
     struct PendingCleanup;
+    /// Why the server's Job was ended for a process limit. Written once by the Job's watch thread
+    /// before it terminates the family; read by whichever thread reports the resulting failure.
+    struct ProcessLimitStop {
+        mutable QMutex mutex;
+        QString reason;
+    };
     enum class CancellableDispatch {
         NotDispatched,  ///< The worker's event loop refused the call.
         Completed,      ///< The work ran to its own result.
@@ -173,6 +203,11 @@ private:
         const QDeadlineTimer& deadline,
         const std::function<QString()>& timeout_message);
     [[nodiscard]] QString closeAfterFailure(const QString& primary_error);
+    /// The process-limit stop of the current server, or empty when it was not stopped for one.
+    [[nodiscard]] QString processLimitStopReason() const;
+    /// @p error, unless the server was stopped for a process limit: then that reason, which is
+    /// what the caller needs to hear (the transport error is only its consequence).
+    [[nodiscard]] QString stoppedForLimitOr(const QString& error) const;
     /// Moves every retained cleanup obligation (controller, Worker, pending close, liveness flag)
     /// into a new session object and leaves this one closed. Used only after cleanup failed.
     [[nodiscard]] std::unique_ptr<AiMcpStdioSession> takeRetainedOwnership();
@@ -193,6 +228,8 @@ private:
     // Shared with the Worker, which writes process liveness from its own thread; shared ownership
     // keeps that write target valid when a failed teardown moves the Worker into custody.
     std::shared_ptr<std::atomic_bool> m_open{std::make_shared<std::atomic_bool>(false)};
+    // Shared with the Job's watch thread through the Worker, for the same custody reason.
+    std::shared_ptr<ProcessLimitStop> m_limit_stop{std::make_shared<ProcessLimitStop>()};
     // Private boundary-test seed, copied into the real Worker before it starts serving requests.
     // Normal sessions always start with zero IDs issued; no public counter override exists.
     int m_initial_request_id_for_testing{0};

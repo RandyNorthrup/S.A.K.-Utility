@@ -8,6 +8,7 @@
 #include "sak/email_export_worker.h"
 #include "sak/email_types.h"
 #include "sak/mbox_parser.h"
+#include "sak/no_follow_fs.h"
 #include "sak/pst_parser.h"
 
 #include "../support/junction_fixture.h"
@@ -23,6 +24,8 @@
 #include <QTime>
 #include <QTimeZone>
 #include <QtTest/QtTest>
+
+#include <optional>
 
 using namespace sak::pst_fixture;
 
@@ -80,6 +83,19 @@ private Q_SLOTS:
     void mboxRejectsNonMessageFormat();
     void sidecarAttachmentsNeverFollowAJunction();
     void junctionOutputFolderIsRefused();
+    void csvExportRefusesAJunctionAtItsName();
+    void icsExportRefusesAJunctionAtItsName();
+    void textExportsEndLinesWithPlainCrlf();
+    void csvExportReplacesAFileLinkAtItsNameNeverWritingThroughIt();
+    void icsExportReplacesAFileLinkAtItsNameNeverWritingThroughIt();
+    void plainTextExportSkipsANameADanglingJunctionHolds();
+    void plainTextExportSkipsANameADanglingFileLinkHolds();
+    void csvExportIntoAJunctionedOutputFolderWritesNothing();
+    void outputFolderIsNeverMadeThroughAJunction();
+    void attachmentFolderIsNeverMadeThroughAJunction();
+
+private:
+    void plainTextExportSkipsANameADanglingLink(bool file_link);
 };
 
 namespace {
@@ -772,7 +788,8 @@ void TestEmailExportWorker::sidecarAttachmentsNeverFollowAJunction() {
     mail.attachments.append(
         BuilderAttachment{.name = QStringLiteral("data.bin"),
                           .mime_type = QStringLiteral("application/octet-stream"),
-                          .data = QByteArrayLiteral("Hello Attach")});
+                          .data = QByteArrayLiteral("Hello Attach"),
+                          .content_id = QString()});
     BuilderFolder inbox;
     inbox.name = QStringLiteral("Inbox");
     inbox.messages.append(mail);
@@ -845,6 +862,385 @@ void TestEmailExportWorker::junctionOutputFolderIsRefused() {
     QCOMPARE(result.items_exported, 0);
     QVERIFY2(!result.errors.isEmpty() && result.errors.first().contains(QStringLiteral("link")),
              qPrintable(result.errors.join(QLatin1Char('|'))));
+}
+
+namespace {
+
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+
+/// root/store.pst: one plain message, body @p body, in an Inbox. Empty when it could not be made.
+QString buildPlainStore(const QDir& root, const QString& body) {
+    BuilderMessage mail;
+    mail.subject = QStringLiteral("Plain");
+    mail.body_plain = body;
+    mail.date = QDateTime(QDate(2024, 1, 1), QTime(0, 0), QTimeZone::UTC);
+    BuilderFolder inbox;
+    inbox.name = QStringLiteral("Inbox");
+    inbox.messages.append(mail);
+    const QString store = root.filePath(QStringLiteral("store.pst"));
+    QFile file(store);
+    if (!file.open(QIODevice::WriteOnly) || file.write(PstStoreBuilder{}.build({inbox})) < 0) {
+        return {};
+    }
+    return store;
+}
+
+/// The Inbox of the PST @p store exported in @p format into @p out_dir. Empty when the export
+/// did not run to its one exportComplete.
+std::optional<sak::EmailExportResult> exportInbox(const QString& store,
+                                                  sak::ExportFormat format,
+                                                  const QString& out_dir) {
+    PstParser parser;
+    parser.open(store);
+    const sak::PstFolder* folder = folderNamed(parser.folderTree(), QStringLiteral("Inbox"));
+    if (!parser.isOpen() || folder == nullptr) {
+        return std::nullopt;
+    }
+    sak::EmailExportConfig config;
+    config.format = format;
+    config.output_path = out_dir;
+    config.has_folder = true;
+    config.folder_id = folder->node_id;
+    EmailExportWorker worker;
+    QSignalSpy complete_spy(&worker, &EmailExportWorker::exportComplete);
+    worker.exportItems(&parser, config);
+    parser.close();
+    if (complete_spy.count() != 1) {
+        return std::nullopt;
+    }
+    return complete_spy.first().first().value<sak::EmailExportResult>();
+}
+
+/// root/out, empty, and root/outside holding the canary file.
+bool prepareOutAndCanary(const QDir& root) {
+    return root.mkpath(QStringLiteral("out")) &&
+           sak::test::createCanary(root.filePath(QStringLiteral("outside")),
+                                   kCanaryName,
+                                   kCanaryBytes);
+}
+
+/// A file symbolic link at root/out/@p link_name to the canary file in root/outside. False when
+/// it cannot be made (no Developer Mode and not elevated), so the caller skips.
+bool plantFileLinkAtOutputName(const QDir& root, const QString& link_name) {
+    return sak::test::createFileSymlink(
+        root.filePath(QStringLiteral("out/") + link_name),
+        QDir(root.filePath(QStringLiteral("outside"))).filePath(kCanaryName));
+}
+
+/// The name @p link_name in root/out is an ordinary file now holding @p fragment, the canary in
+/// root/outside is untouched and alone, and no staging file was left behind in root/out.
+bool fileLinkReplacedAndCanaryIntact(const QDir& root,
+                                     const QString& link_name,
+                                     const QByteArray& fragment) {
+    const QDir out(root.filePath(QStringLiteral("out")));
+    const QString outside = root.filePath(QStringLiteral("outside"));
+    const auto every_file = QDir::Files | QDir::Hidden | QDir::System;
+    QFile written(out.filePath(link_name));
+    return sak::no_follow::entryKind(out.filePath(link_name)) == sak::no_follow::EntryKind::File &&
+           written.open(QIODevice::ReadOnly) && written.readAll().contains(fragment) &&
+           sak::test::canaryIntact(outside, kCanaryName, kCanaryBytes) &&
+           QDir(outside).entryList(every_file).size() == 1 &&
+           out.entryList({QStringLiteral("*.sakpart")}, every_file).isEmpty();
+}
+
+/// Export one plain message in @p format into root/out, after planting a junction at the fixed
+/// output name @p link_name that points at root/outside, a folder holding a canary. Empty when
+/// the setup failed; the caller checks the result, the name and the canary.
+std::optional<sak::EmailExportResult> exportOverAJunctionedName(sak::ExportFormat format,
+                                                                const QDir& root,
+                                                                const QString& link_name) {
+    const QString store = buildPlainStore(root, QStringLiteral("Body text."));
+    const QString out_dir = root.filePath(QStringLiteral("out"));
+    if (store.isEmpty() || !prepareOutAndCanary(root) ||
+        !sak::test::createJunction(QDir(out_dir).filePath(link_name),
+                                   root.filePath(QStringLiteral("outside")))) {
+        return std::nullopt;
+    }
+    return exportInbox(store, format, out_dir);
+}
+
+/// The name @p link_name in root/out is still the planted junction, the canary in root/outside is
+/// untouched and alone, and no staging file was left behind in root/out.
+bool junctionKeptAndCanaryIntact(const QDir& root, const QString& link_name) {
+    const QDir out(root.filePath(QStringLiteral("out")));
+    const QString outside = root.filePath(QStringLiteral("outside"));
+    const auto every_file = QDir::Files | QDir::Hidden | QDir::System;
+    return sak::no_follow::entryKind(out.filePath(link_name)) == sak::no_follow::EntryKind::Link &&
+           sak::test::canaryIntact(outside, kCanaryName, kCanaryBytes) &&
+           QDir(outside).entryList(every_file).size() == 1 &&
+           out.entryList({QStringLiteral("*.sakpart")}, every_file).isEmpty();
+}
+
+/// The bytes of the one file matching @p pattern in @p folder; empty unless there is exactly one.
+QByteArray onlyFileBytes(const QDir& folder, const QString& pattern) {
+    const QStringList names = folder.entryList({pattern}, QDir::Files);
+    if (names.size() != 1) {
+        return {};
+    }
+    QFile file(folder.filePath(names.first()));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/// True when every line end in @p bytes is a plain "\r\n" and there is at least one.
+bool endsLinesWithPlainCrlf(const QByteArray& bytes) {
+    return bytes.contains("\r\n") && !bytes.contains("\r\r\n") &&
+           bytes.count('\n') == bytes.count("\r\n");
+}
+
+}  // namespace
+
+// F-L4-3: a directory junction planted at the CSV's fixed name. NTFS refuses to rename a file over
+// a directory, so the export is refused and reported, the junction stays as it was, what it
+// points at is untouched, and the staged file is not left behind (EmailExportWorker::writeCsv).
+void TestEmailExportWorker::csvExportRefusesAJunctionAtItsName() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString name = QStringLiteral("emails_export.csv");
+    const auto result = exportOverAJunctionedName(sak::ExportFormat::CsvEmails, root.path(), name);
+    QVERIFY(result.has_value());
+    QCOMPARE(result->items_exported, 0);
+    QCOMPARE(result->errors, QStringList{QStringLiteral("Failed to write CSV file")});
+    QVERIFY(junctionKeptAndCanaryIntact(root.path(), name));
+}
+
+// The same for the one .ics a calendar export writes (EmailExportWorker::writeIcs).
+void TestEmailExportWorker::icsExportRefusesAJunctionAtItsName() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString name = QStringLiteral("calendar_export.ics");
+    const auto result = exportOverAJunctionedName(sak::ExportFormat::Ics, root.path(), name);
+    QVERIFY(result.has_value());
+    QCOMPARE(result->errors, QStringList{QStringLiteral("Failed to write ICS file")});
+    QVERIFY(junctionKeptAndCanaryIntact(root.path(), name));
+}
+
+// The CSV and plain-text exports wrote their explicit "\r\n" line ends through Windows text mode,
+// which turned each into "\r\r\n". Every line end, a body's own "\r\n" or bare "\n" included, is
+// now a plain "\r\n" (EmailExportWorker::writeCsv, writePlainText and appendTextHeader).
+void TestEmailExportWorker::textExportsEndLinesWithPlainCrlf() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    const QString store = buildPlainStore(root,
+                                          QStringLiteral("first line\r\nsecond line\nthird line"));
+    QVERIFY(!store.isEmpty());
+    QVERIFY(root.mkpath(QStringLiteral("csv")) && root.mkpath(QStringLiteral("txt")));
+
+    const auto csv =
+        exportInbox(store, sak::ExportFormat::CsvEmails, root.filePath(QStringLiteral("csv")));
+    QVERIFY(csv.has_value());
+    QVERIFY2(csv->errors.isEmpty(), qPrintable(csv->errors.join(QLatin1Char('|'))));
+    const QByteArray csv_bytes = onlyFileBytes(root.filePath(QStringLiteral("csv")),
+                                               QStringLiteral("*.csv"));
+    QVERIFY2(endsLinesWithPlainCrlf(csv_bytes), csv_bytes.toHex(' ').constData());
+
+    const auto txt =
+        exportInbox(store, sak::ExportFormat::Text, root.filePath(QStringLiteral("txt")));
+    QVERIFY(txt.has_value());
+    QVERIFY2(txt->errors.isEmpty(), qPrintable(txt->errors.join(QLatin1Char('|'))));
+    QCOMPARE(txt->items_exported, 1);
+    const QByteArray txt_bytes = onlyFileBytes(root.filePath(QStringLiteral("txt")),
+                                               QStringLiteral("*.txt"));
+    QVERIFY(txt_bytes.contains("first line\r\nsecond line\r\nthird line"));
+    QVERIFY2(endsLinesWithPlainCrlf(txt_bytes), txt_bytes.toHex(' ').constData());
+}
+
+// F-L4-3: a file symbolic link at the CSV's fixed name, pointing at a canary file. QSaveFile
+// resolved the link and wrote the canary; the CSV is now renamed over the link's NAME, so the name
+// becomes an ordinary file with the export and the canary is untouched
+// (EmailExportWorker::writeCsv). Making the link needs Developer Mode or an elevated run (the
+// elevated CI step "File links at an output name").
+void TestEmailExportWorker::csvExportReplacesAFileLinkAtItsNameNeverWritingThroughIt() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    const QString name = QStringLiteral("emails_export.csv");
+    const QString store = buildPlainStore(root, QStringLiteral("Body text."));
+    QVERIFY(!store.isEmpty() && prepareOutAndCanary(root));
+    if (!plantFileLinkAtOutputName(root, name)) {
+        QSKIP("creating a file symbolic link needs Developer Mode or an elevated run");
+    }
+    const auto result =
+        exportInbox(store, sak::ExportFormat::CsvEmails, root.filePath(QStringLiteral("out")));
+    QVERIFY(result.has_value());
+    QVERIFY2(result->errors.isEmpty(), qPrintable(result->errors.join(QLatin1Char('|'))));
+    QCOMPARE(result->items_exported, 1);
+    QVERIFY(fileLinkReplacedAndCanaryIntact(root, name, "Plain"));
+}
+
+// The same for the one .ics a calendar export writes (EmailExportWorker::writeIcs).
+void TestEmailExportWorker::icsExportReplacesAFileLinkAtItsNameNeverWritingThroughIt() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    const QString name = QStringLiteral("calendar_export.ics");
+    const QString store = buildPlainStore(root, QStringLiteral("Body text."));
+    QVERIFY(!store.isEmpty() && prepareOutAndCanary(root));
+    if (!plantFileLinkAtOutputName(root, name)) {
+        QSKIP("creating a file symbolic link needs Developer Mode or an elevated run");
+    }
+    const auto result =
+        exportInbox(store, sak::ExportFormat::Ics, root.filePath(QStringLiteral("out")));
+    QVERIFY(result.has_value());
+    QVERIFY2(result->errors.isEmpty(), qPrintable(result->errors.join(QLatin1Char('|'))));
+    QVERIFY(fileLinkReplacedAndCanaryIntact(root, name, "BEGIN:VCALENDAR"));
+}
+
+// A junction to a folder that does not exist holds the name the plain-text export picks first:
+// the name is taken, so the message lands on the next name and the junction is left alone
+// (EmailExportWorker::resolveFilenameConflict, through writePlainText). Qt 6's QFile::exists
+// counts a dangling junction as there, so this held with the old check too (drill F34); the
+// file-link case below is the one the old check failed.
+void TestEmailExportWorker::plainTextExportSkipsANameADanglingJunctionHolds() {
+    plainTextExportSkipsANameADanglingLink(false);
+}
+
+// A file symbolic link to a file that does not exist holds that name. QFile::exists followed it,
+// called the name free, and the NoReplace publish then failed the message.
+void TestEmailExportWorker::plainTextExportSkipsANameADanglingFileLinkHolds() {
+    plainTextExportSkipsANameADanglingLink(true);
+}
+
+void TestEmailExportWorker::plainTextExportSkipsANameADanglingLink(bool file_link) {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    const QString store = buildPlainStore(root, QStringLiteral("Body text."));
+    QVERIFY(!store.isEmpty());
+    // The name the export picks (it carries the message's date) is learned from a first export.
+    QVERIFY(root.mkpath(QStringLiteral("probe")) && root.mkpath(QStringLiteral("out")));
+    const auto probe =
+        exportInbox(store, sak::ExportFormat::Text, root.filePath(QStringLiteral("probe")));
+    QVERIFY(probe.has_value() && probe->items_exported == 1);
+    const QStringList probed =
+        QDir(root.filePath(QStringLiteral("probe"))).entryList({QStringLiteral("*.txt")});
+    QCOMPARE(probed.size(), 1);
+    const QFileInfo first_name(probed.first());
+
+    const QDir out(root.filePath(QStringLiteral("out")));
+    const QString gone = root.filePath(QStringLiteral("gone"));
+    if (!file_link) {
+        QVERIFY(sak::test::createJunction(out.filePath(first_name.fileName()), gone));
+    } else if (!sak::test::createFileSymlink(out.filePath(first_name.fileName()), gone)) {
+        QSKIP("creating a file symbolic link needs Developer Mode or an elevated run");
+    }
+    const auto result = exportInbox(store, sak::ExportFormat::Text, out.path());
+    QVERIFY(result.has_value());
+    QVERIFY2(result->errors.isEmpty(), qPrintable(result->errors.join(QLatin1Char('|'))));
+    QCOMPARE(result->items_exported, 1);
+    const QString next_name = first_name.completeBaseName() + QStringLiteral("_2.txt");
+    QFile written(out.filePath(next_name));
+    QVERIFY2(written.open(QIODevice::ReadOnly), qPrintable(next_name));
+    QVERIFY(written.readAll().contains("Body text."));
+    QVERIFY(sak::no_follow::entryKind(out.filePath(first_name.fileName())) ==
+            sak::no_follow::EntryKind::Link);
+    QVERIFY(!QFileInfo::exists(gone));
+}
+
+// The output folder itself as a junction, for a CSV export: nothing lands where it points. Two
+// layers refuse on their own -- openOutputFolder holds the folder strictly for the whole export,
+// and the CSV is staged in a folder held strictly again -- so the export fails with nothing written
+// whichever one refuses (EmailExportWorker::openOutputFolder and writeCsv).
+void TestEmailExportWorker::csvExportIntoAJunctionedOutputFolderWritesNothing() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    const QString store = buildPlainStore(root, QStringLiteral("Body text."));
+    QVERIFY(!store.isEmpty());
+    const QString outside = root.filePath(QStringLiteral("outside"));
+    const QString link = root.filePath(QStringLiteral("export"));
+    QVERIFY(sak::test::createCanary(outside, kCanaryName, kCanaryBytes));
+    QVERIFY(sak::test::createJunction(link, outside));
+
+    const auto result = exportInbox(store, sak::ExportFormat::CsvEmails, link);
+    QVERIFY(result.has_value());
+    QCOMPARE(result->items_exported, 0);
+    QVERIFY(!result->errors.isEmpty());
+    QCOMPARE(QDir(outside).entryList(QDir::Files | QDir::Hidden | QDir::System),
+             QStringList{kCanaryName});
+    QVERIFY(sak::test::canaryIntact(outside, kCanaryName, kCanaryBytes));
+}
+
+// A missing output folder below a junction is refused, never made inside the junction's target:
+// QDir::mkpath made it there before the held open refused the export (F-L4-5).
+void TestEmailExportWorker::outputFolderIsNeverMadeThroughAJunction() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    const QString store = buildPlainStore(root, QStringLiteral("Body text."));
+    QVERIFY(!store.isEmpty());
+    const QString outside = root.filePath(QStringLiteral("outside"));
+    const QString link = root.filePath(QStringLiteral("export"));
+    QVERIFY(sak::test::createCanary(outside, kCanaryName, kCanaryBytes));
+    QVERIFY(sak::test::createJunction(link, outside));
+
+    const auto result =
+        exportInbox(store, sak::ExportFormat::CsvEmails, link + QStringLiteral("/new/out"));
+    QVERIFY(result.has_value());
+    QCOMPARE(result->items_exported, 0);
+    QVERIFY(!result->errors.isEmpty());
+    QVERIFY2(QDir(outside).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty(),
+             "a folder was made through the junction");
+    QCOMPARE(QDir(outside).entryList(QDir::Files | QDir::Hidden | QDir::System),
+             QStringList{kCanaryName});
+    QVERIFY(sak::test::canaryIntact(outside, kCanaryName, kCanaryBytes));
+}
+
+// An attachments-only export with a folder per message: a junction at that folder's name is
+// refused as the folder, before any attachment is extracted, and nothing lands where it points
+// (F-L4-5; the folder was made with QDir::mkpath, which accepts a junction that is there).
+void TestEmailExportWorker::attachmentFolderIsNeverMadeThroughAJunction() {
+    BuilderMessage mail;
+    mail.subject = QStringLiteral("Report");
+    mail.body_plain = QStringLiteral("Body text.");
+    mail.date = QDateTime(QDate(2024, 1, 1), QTime(0, 0), QTimeZone::UTC);
+    mail.attachments.append(
+        BuilderAttachment{.name = QStringLiteral("data.bin"),
+                          .mime_type = QStringLiteral("application/octet-stream"),
+                          .data = QByteArrayLiteral("Hello Attach")});
+    BuilderFolder inbox;
+    inbox.name = QStringLiteral("Inbox");
+    inbox.messages.append(mail);
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    const QString store = root.filePath(QStringLiteral("store.pst"));
+    {
+        QFile file(store);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(PstStoreBuilder{}.build({inbox})) > 0);
+    }
+    QVERIFY(prepareOutAndCanary(root));
+    const QString outside = root.filePath(QStringLiteral("outside"));
+    QVERIFY(sak::test::createJunction(root.filePath(QStringLiteral("out/Report")), outside));
+
+    PstParser parser;
+    parser.open(store);
+    QVERIFY(parser.isOpen());
+    const sak::PstFolder* folder = folderNamed(parser.folderTree(), QStringLiteral("Inbox"));
+    QVERIFY(folder != nullptr);
+    sak::EmailExportConfig config;
+    config.format = sak::ExportFormat::Attachments;
+    config.output_path = root.filePath(QStringLiteral("out"));
+    config.has_folder = true;
+    config.folder_id = folder->node_id;
+    config.flatten_attachments = false;
+    EmailExportWorker worker;
+    QSignalSpy complete_spy(&worker, &EmailExportWorker::exportComplete);
+    worker.exportItems(&parser, config);
+    parser.close();
+
+    QCOMPARE(complete_spy.count(), 1);
+    const auto result = complete_spy.first().first().value<sak::EmailExportResult>();
+    QCOMPARE(result.items_exported, 0);
+    const QString errors = result.errors.join(QLatin1Char('|'));
+    QVERIFY2(errors.contains(QStringLiteral("failed to create attachment folder: ")),
+             qPrintable(errors));
+    QCOMPARE(QDir(outside).entryList(QDir::Files | QDir::Hidden | QDir::System),
+             QStringList{kCanaryName});
+    QVERIFY(sak::test::canaryIntact(outside, kCanaryName, kCanaryBytes));
 }
 
 QTEST_MAIN(TestEmailExportWorker)

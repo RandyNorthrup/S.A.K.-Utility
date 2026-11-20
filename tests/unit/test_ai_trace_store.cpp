@@ -3,6 +3,7 @@
 
 #include "sak/ai/ai_trace_store.h"
 
+#include "../support/junction_fixture.h"
 #include "../support/large_allocation_counter.h"
 
 #include <QDir>
@@ -74,6 +75,7 @@ class AiTraceStoreTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void appendNeverGoesThroughAJunctionedSessionFolder();
     void appendActivityEvent_writesActivityJsonl();
     void loadActivityEvents_setsAsideOneLineBufferNotOnePerLine();
     void largeAllocationCounter_seesWhatQtSetsAside();
@@ -501,6 +503,52 @@ void AiTraceStoreTests::rotation_keepsBoundedRingAndNewestLive() {
     QVERIFY(doc.isObject());
     QCOMPARE(doc.object().value(QStringLiteral("run_id")).toString(),
              QStringLiteral("run_%1").arg(kEvents - 1));
+}
+
+
+namespace {
+
+/// A session folder that is a junction to a canary folder holding one file.
+struct JunctionedSession {
+    QTemporaryDir temp;
+    QString session;
+    QString canary;
+};
+
+bool makeJunctionedSession(JunctionedSession& fixture) {
+    if (!fixture.temp.isValid()) {
+        return false;
+    }
+    fixture.canary = fixture.temp.filePath(QStringLiteral("canary"));
+    fixture.session = fixture.temp.filePath(QStringLiteral("session"));
+    return sak::test::createCanary(fixture.canary,
+                                   QStringLiteral("keep.txt"),
+                                   QByteArrayLiteral("survive")) &&
+           sak::test::createJunction(fixture.session, fixture.canary);
+}
+
+bool canaryUntouched(const JunctionedSession& fixture) {
+    return sak::test::canaryIntact(fixture.canary,
+                                   QStringLiteral("keep.txt"),
+                                   QByteArrayLiteral("survive")) &&
+           QDir(fixture.canary)
+                   .entryList(QDir::Files | QDir::Hidden | QDir::Dirs | QDir::NoDotAndDotDot) ==
+               QStringList{QStringLiteral("keep.txt")};
+}
+
+}  // namespace
+
+// F-L4-1 (owner ruling 2026-11-11). The session folder lives in the data folder, which on a flash
+// drive other accounts may write to. When it is a junction, the store's write is refused and
+// nothing lands where the junction points.
+void AiTraceStoreTests::appendNeverGoesThroughAJunctionedSessionFolder() {
+    JunctionedSession fixture;
+    QVERIFY(makeJunctionedSession(fixture));
+    const sak::ai::TraceStore store(fixture.session);
+    QString error;
+    QVERIFY(!store.appendActivityEvent(paddedActivityEvent(1), &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(canaryUntouched(fixture));
 }
 
 QTEST_GUILESS_MAIN(AiTraceStoreTests)

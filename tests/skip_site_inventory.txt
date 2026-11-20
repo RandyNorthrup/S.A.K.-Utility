@@ -10,15 +10,23 @@
 
 tests/support/test_hardware_guard.h = 1 | a test that reaches real drives or the application runs only where SAK_TEST_ALLOW_REAL_HARDWARE=1, which is CI
 tests/integration/test_offline_package_builder.cpp = 1 | initial opt-out for live Chocolatey service/CDN integration
-tests/unit/test_ai_assistant_panel_tool_dispatch.cpp = 4 | file-symlink privilege and destructive certification
+tests/unit/test_ai_app_action_family_ported_2.cpp = 1 | file-symlink privilege: a file symbolic link needs Developer Mode or an elevated token
+tests/unit/test_ai_assistant_panel_tool_dispatch.cpp = 3 | destructive certification
+tests/unit/test_ai_compaction_eval_live.cpp = 1 | paid live model requests for the compaction evaluation (plan F1): run only on a test PC with capped test keys
+tests/unit/test_ai_conversation_store.cpp = 1 | file-symlink privilege: a file symbolic link needs Developer Mode or an elevated token; an elevated CI step runs it
 tests/unit/test_elevated_helper_connection.cpp = 1 | standard-user token: starting the helper needs a consent prompt nobody can answer; an elevated CI step runs it
+tests/unit/test_email_attachment_saver.cpp = 2 | file-symlink privilege: a file symbolic link needs Developer Mode or an elevated token; an elevated CI step runs it
+tests/unit/test_email_export_worker.cpp = 3 | file-symlink privilege: a file symbolic link needs Developer Mode or an elevated token; an elevated CI step runs it
 tests/unit/test_fat_volumes.cpp = 1 | standard-user token: making and mounting FAT32 and exFAT virtual disks needs administrator rights; an elevated CI step runs it
 tests/unit/test_file_management_file_system.cpp = 2 | external raw APFS/HFS certification images
-tests/unit/test_linux_iso_downloader.cpp = 1 | initial opt-out for live Linux ISO network tests
+tests/unit/test_image_catalog_live.cpp = 2 | live vendor network: the nightly freshness check opts in, and the download-every-image suite runs only on a test PC
+tests/unit/test_no_follow_fs.cpp = 1 | file-symlink privilege: a file symbolic link needs Developer Mode or an elevated token; an elevated CI step runs it
+tests/unit/test_uup_iso_build_live.cpp = 1 | a live UUP build downloads about 9 GB from Microsoft: run on a test PC by hand (SAK_RUN_LIVE_UUP_BUILD=1)
 tests/unit/test_openai_responses_client.cpp = 2 | initial opt-out for paid live OpenAI requests
-tests/unit/test_partition_manager_core.cpp = 10 | external Apple certification inputs, disk, and time budget
+tests/unit/test_partition_manager_core.cpp = 11 | external Apple certification inputs, disk, and time budget
 tests/unit/test_quick_action_controller.cpp = 5 | elevated test process: administrator actions skip the elevated-helper route these cases drive
 tests/unit/test_quick_action_panels.cpp = 1 | elevated test process: administrator actions skip the elevated-helper route these cases drive
 tests/unit/test_raw_partition_write.cpp = 1 | standard-user token: making, mounting and writing NTFS, FAT32 and exFAT virtual disks needs administrator rights; an elevated CI step runs it
 tests/unit/test_user_profile_app_restore_flow.cpp = 1 | elevated test process: no gate to show, and the case would really run choco install
+tests/unit/test_web_host_elevated_sandbox.cpp = 1 | standard-user token: only an elevated run proves the elevated renderer sandbox; label web-runtime (no CI tier), W0 runs it elevated
 tests/unit/test_windows_iso_downloader.cpp = 1 | initial opt-out for live UUP dump API

@@ -1,0 +1,110 @@
+{
+ "about": "QC filters every workflow report passes before it leaves S.A.K. Each filter proves itself: its bad examples must be caught and its good examples must pass.",
+ "filters": [
+  {
+   "id": "never-say-guarantees",
+   "type": "never-say",
+   "severity": "block",
+   "message": "The report promises what no technician can promise",
+   "words": ["virus-free", "100%", "guaranteed", "guarantee", "permanently fixed", "will never happen again"],
+   "applies": ["report"],
+   "examples": {
+    "bad": [
+     {"text": "Your PC is now virus-free."},
+     {"text": "The slowdown is permanently fixed."},
+     {"text": "Scan coverage was 100% guaranteed."}
+    ],
+    "good": [
+     {"text": "Microsoft Defender's full scan found no threats on 19 November."},
+     {"text": "The slowdown did not come back during a 20 minute test."}
+    ]
+   }
+  },
+  {
+   "id": "no-secrets",
+   "type": "secret",
+   "severity": "block",
+   "message": "The report holds a secret that must not leave the shop",
+   "applies": ["report", "notes"],
+   "examples": {
+    "bad": [
+     {"text": "Windows was activated with key ABCDE-12345-FGHIJ-67890-KLMNO."},
+     {"text": "Wi-Fi password=CorrectHorse99 was saved."},
+     {"text": "Contact the customer at someone@example.com."}
+    ],
+    "good": [
+     {"text": "Windows is activated (digital licence)."},
+     {"text": "The Wi-Fi profile was exported to the backup drive."}
+    ]
+   }
+  },
+  {
+   "id": "claims-match-the-change-log",
+   "type": "unlogged-claim",
+   "severity": "block",
+   "message": "The report says something was changed that S.A.K. has no record of changing",
+   "verbs": ["removed", "deleted", "uninstalled", "installed", "fixed", "repaired", "replaced", "reset", "updated", "cleaned"],
+   "applies": ["report"],
+   "examples": {
+    "bad": [
+     {"text": "We uninstalled Toolbar Helper.", "context": {"changes": []}},
+     {"text": "Repaired the Windows Update service.", "context": {"changes": [{"target": "Print Spooler", "operation": "restart", "status": "succeeded"}]}}
+    ],
+    "good": [
+     {"text": "We uninstalled Toolbar Helper.", "context": {"changes": [{"target": "Toolbar Helper", "operation": "uninstall", "status": "succeeded"}]}},
+     {"text": "Disk health was checked and is good."}
+    ]
+   }
+  },
+  {
+   "id": "skips-are-disclosed",
+   "type": "undisclosed-skip",
+   "severity": "block",
+   "message": "A step that failed or was skipped is not mentioned in the report",
+   "applies": ["report"],
+   "examples": {
+    "bad": [
+     {"text": "Everything went well.", "context": {"steps": [{"title": "Run the full scan", "status": "skipped", "reason": "declined by the technician"}]}}
+    ],
+    "good": [
+     {"text": "Run the full scan was skipped: the customer needed the PC back.", "context": {"steps": [{"title": "Run the full scan", "status": "skipped", "reason": "declined by the technician"}]}},
+     {"text": "Everything went well.", "context": {"steps": [{"title": "Healthy", "status": "skipped", "reason": "not on the path this run took"}]}}
+    ]
+   }
+  },
+  {
+   "id": "report-sections",
+   "type": "missing-section",
+   "severity": "block",
+   "message": "The report is missing a section the customer needs",
+   "sections": ["Changes made", "Recommendations"],
+   "applies": ["report"],
+   "examples": {
+    "bad": [
+     {"text": "# Disk check\n\nAll fine."},
+     {"text": "## Changes made\n\nNone."}
+    ],
+    "good": [
+     {"text": "## Changes made\n\nNone.\n\n## Recommendations\n\nReplace the drive within a month."}
+    ]
+   }
+  },
+  {
+   "id": "report-length",
+   "type": "length",
+   "severity": "warn",
+   "message": "The report is very short or very long for a customer to read",
+   "min": 80,
+   "max": 20000,
+   "applies": ["report"],
+   "examples": {
+    "bad": [
+     {"text": "Done."}
+    ],
+    "good": [
+     {"text": "The drive was checked with SMART and a surface scan; both passed, and nothing was changed on this PC."}
+    ]
+   }
+  }
+ ]
+}

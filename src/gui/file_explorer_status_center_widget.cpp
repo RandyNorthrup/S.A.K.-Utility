@@ -69,9 +69,9 @@ constexpr int kBadgeFontPixelSize = 9;
 QColor stateColor(const FileExplorerStatusItemKind kind, const QPalette& palette) {
     switch (kind) {
     case FileExplorerStatusItemKind::Successful:
-        return QColor(QString::fromLatin1(ui::kColorSuccess));
+        return {QString::fromLatin1(ui::kColorSuccess)};
     case FileExplorerStatusItemKind::Error:
-        return QColor(QString::fromLatin1(ui::kColorError));
+        return {QString::fromLatin1(ui::kColorError)};
     case FileExplorerStatusItemKind::Canceled:
         return palette.color(QPalette::Disabled, QPalette::Text);
     case FileExplorerStatusItemKind::InProgress:
@@ -212,7 +212,7 @@ void FileExplorerStatusCardWidget::buildHeaderRow(QVBoxLayout* column) {
     // Files CloseItemButton: completed cards only.
     m_dismiss_button = makeCardButton(this, "fileExplorerStatusCardDismiss", tr("Clear"));
     m_dismiss_button->setIcon(FileExplorerIconRegistry::iconForKey(QStringLiteral("close")));
-    connect(m_dismiss_button, &QToolButton::clicked, this, [this]() {
+    connect(m_dismiss_button, &QToolButton::clicked, this, [this] {
         Q_EMIT dismissRequested(m_item);
     });
     row->addWidget(m_dismiss_button, 0, Qt::AlignTop);

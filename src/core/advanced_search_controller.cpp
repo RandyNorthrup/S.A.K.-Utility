@@ -57,10 +57,10 @@ AdvancedSearchController::State AdvancedSearchController::currentState() const {
     return m_state;
 }
 
-void AdvancedSearchController::setState(State newState) {
-    if (m_state != newState) {
-        m_state = newState;
-        Q_EMIT stateChanged(newState);
+void AdvancedSearchController::setState(State new_state) {
+    if (m_state != new_state) {
+        m_state = new_state;
+        Q_EMIT stateChanged(new_state);
     }
 }
 
@@ -79,16 +79,16 @@ void AdvancedSearchController::startSearch(const SearchConfig& config) {
     m_total_files = 0;
 
     // Apply preferences to config
-    SearchConfig effectiveConfig = config;
-    if (m_preferences.max_results > 0 && effectiveConfig.max_results == 0) {
-        effectiveConfig.max_results = m_preferences.max_results;
+    SearchConfig effective_config = config;
+    if (m_preferences.max_results > 0 && effective_config.max_results == 0) {
+        effective_config.max_results = m_preferences.max_results;
     }
     if (m_preferences.max_search_file_size_mb > 0) {
-        effectiveConfig.max_file_size = static_cast<qint64>(m_preferences.max_search_file_size_mb) *
-                                        kBytesPerMB;
+        effective_config.max_file_size =
+            static_cast<qint64>(m_preferences.max_search_file_size_mb) * kBytesPerMB;
     }
 
-    m_worker = makeWorker<AdvancedSearchWorker>(effectiveConfig);
+    m_worker = makeWorker<AdvancedSearchWorker>(effective_config);
 
     // Connect worker signals, tagged with the generation of this search so that
     // any queued signal from a superseded worker is dropped rather than allowed
@@ -325,7 +325,7 @@ const SearchPreferences& AdvancedSearchController::preferences() const {
 }
 
 void AdvancedSearchController::loadPreferences() {
-    auto& cfg = ConfigManager::instance();
+    const auto& cfg = ConfigManager::instance();
 
     m_preferences.max_results = std::max(0, cfg.getValue("advsearch/max_results", 0).toInt());
     m_preferences.max_preview_file_size_mb = std::clamp(

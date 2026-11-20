@@ -42,29 +42,29 @@ constexpr int kVolumeProbeFailed = -2;  // opened but the device-number IOCTL
 int queryVolumeDriveNumber(const wchar_t* volumePath) {
     // Both callers pass the stack volume-name buffer FindFirstVolumeW/FindNextVolumeW filled in.
     Q_ASSERT(volumePath);
-    HANDLE hVolume = CreateFileW(
+    HANDLE h_volume = CreateFileW(
         volumePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
 
-    if (hVolume == INVALID_HANDLE_VALUE) {
+    if (h_volume == INVALID_HANDLE_VALUE) {
         return kVolumeUnopenable;
     }
 
-    STORAGE_DEVICE_NUMBER deviceNumber = {};
-    DWORD bytesReturned = 0;
+    STORAGE_DEVICE_NUMBER device_number = {};
+    DWORD bytes_returned = 0;
     int result = kVolumeProbeFailed;
 
-    if (DeviceIoControl(hVolume,
+    if (DeviceIoControl(h_volume,
                         IOCTL_STORAGE_GET_DEVICE_NUMBER,
                         nullptr,
                         0,
-                        &deviceNumber,
-                        sizeof(deviceNumber),
-                        &bytesReturned,
+                        &device_number,
+                        sizeof(device_number),
+                        &bytes_returned,
                         nullptr) != 0) {
-        result = static_cast<int>(deviceNumber.DeviceNumber);
+        result = static_cast<int>(device_number.DeviceNumber);
     }
 
-    CloseHandle(hVolume);
+    CloseHandle(h_volume);
     return result;
 }
 
@@ -77,26 +77,26 @@ bool classifyEnumeratedVolume(wchar_t* volumeName,
                               QStringList& volumes,
                               bool* fatal) {
     const size_t length = wcslen(volumeName);
-    const bool hadSlash = (length > 0 && volumeName[length - 1] == L'\\');
-    if (hadSlash) {
+    const bool had_slash = (length > 0 && volumeName[length - 1] == L'\\');
+    if (had_slash) {
         volumeName[length - 1] = L'\0';
     }
-    const int volumeDrive = queryVolumeDriveNumber(volumeName);
-    bool keepScanning = true;
-    if (volumeDrive == kVolumeProbeFailed) {
+    const int volume_drive = queryVolumeDriveNumber(volumeName);
+    bool keep_scanning = true;
+    if (volume_drive == kVolumeProbeFailed) {
         // Opened but its physical-disk identity could not be read -- it could be a
         // mounted volume on the target we are about to raw-write, so fail closed.
         // (An unopenable volume -- e.g. an empty card-reader slot -- is never the
         // mounted target and is simply not matched.)
         *fatal = true;
-        keepScanning = false;
-    } else if (volumeDrive == driveNumber) {
+        keep_scanning = false;
+    } else if (volume_drive == driveNumber) {
         volumes.append(QString::fromWCharArray(volumeName));
     }
-    if (hadSlash) {
+    if (had_slash) {
         volumeName[length - 1] = L'\\';
     }
-    return keepScanning;
+    return keep_scanning;
 }
 
 /// @brief Write the optional enumeration-authority out-param (no-op when the caller did not
@@ -140,12 +140,12 @@ DriveUnmounter::~DriveUnmounter() {
 }
 
 void DriveUnmounter::closeLockedVolumeHandles() {
-    for (auto it = m_lockedVolumes.constBegin(); it != m_lockedVolumes.constEnd(); ++it) {
+    for (auto it = m_locked_volumes.constBegin(); it != m_locked_volumes.constEnd(); ++it) {
         if (it.value() != INVALID_HANDLE_VALUE) {
             CloseHandle(it.value());
         }
     }
-    m_lockedVolumes.clear();
+    m_locked_volumes.clear();
 }
 
 bool DriveUnmounter::unmountDrive(int driveNumber) {
@@ -154,24 +154,25 @@ bool DriveUnmounter::unmountDrive(int driveNumber) {
 
     // Fail closed if enumeration itself failed: an empty list from a failed enumeration must
     // not be treated as "no volumes, safe to proceed" -- that would raw-write a mounted disk.
-    QString offlineError;
-    const UnmountSteps steps{.list_volumes =
-                                 [this, driveNumber](bool* enumeration_ok) {
-                                     return getVolumesOnDrive(driveNumber, enumeration_ok);
-                                 },
-                             .lock_and_dismount =
-                                 [this](const QString& volumePath) {
-                                     Q_EMIT statusMessage(
-                                         QString("Unmounting volume %1...").arg(volumePath));
-                                     return lockAndDismountVolume(volumePath);
-                                 },
-                             .set_offline =
-                                 [this, driveNumber, &offlineError]() {
-                                     const bool set = preventAutoMount(driveNumber);
-                                     offlineError = m_lastError;
-                                     return set;
-                                 },
-                             .release_locks = [this]() { closeLockedVolumeHandles(); }};
+    QString offline_error;
+    const UnmountSteps steps{
+        .list_volumes =
+            [this, driveNumber](bool* enumeration_ok) {
+                return getVolumesOnDrive(driveNumber, enumeration_ok);
+            },
+        .lock_and_dismount =
+            [this](const QString& volumePath) {
+                Q_EMIT statusMessage(QString("Unmounting volume %1...").arg(volumePath));
+                return lockAndDismountVolume(volumePath);
+            },
+        .set_offline =
+            [this, driveNumber, &offline_error] {
+                const bool set = preventAutoMount(driveNumber);
+                offline_error = m_lastError;
+                return set;
+            },
+        .release_locks = [this] { closeLockedVolumeHandles(); },
+    };
     switch (runUnmountSteps(steps)) {
     case UnmountOutcome::EnumerationFailed:
         m_lastError = QString("Failed to enumerate volumes on drive %1").arg(driveNumber);
@@ -186,7 +187,7 @@ bool DriveUnmounter::unmountDrive(int driveNumber) {
     case UnmountOutcome::OfflineFailed:
         m_lastError = QString("Failed to prevent auto-mount on drive %1: %2")
                           .arg(driveNumber)
-                          .arg(offlineError);
+                          .arg(offline_error);
         Q_EMIT statusMessage("Failed to prevent auto-mount; aborting");
         sak::logError(m_lastError.toStdString());
         return false;
@@ -240,10 +241,10 @@ void DriveUnmounter::advisoryCloseHandles(int driveNumber) {
 bool DriveUnmounter::lockAndDismountVolume(const QString& volumePath) {
     // Lock the volume with retry. The mount points go only once it is locked: removed first, a
     // lock that then failed left the drive without its letter.
-    HANDLE volumeHandle = INVALID_HANDLE_VALUE;
-    const bool locked = retryWithBackoff([&]() {
-        volumeHandle = lockVolume(volumePath);
-        return volumeHandle != INVALID_HANDLE_VALUE;
+    HANDLE volume_handle = INVALID_HANDLE_VALUE;
+    const bool locked = retryWithBackoff([&] {
+        volume_handle = lockVolume(volumePath);
+        return volume_handle != INVALID_HANDLE_VALUE;
     });
 
     if (!locked) {
@@ -258,17 +259,17 @@ bool DriveUnmounter::lockAndDismountVolume(const QString& volumePath) {
     }
 
     // Dismount the volume with retry
-    const bool dismounted = retryWithBackoff([&]() { return dismountVolume(volumeHandle); });
+    const bool dismounted = retryWithBackoff([&] { return dismountVolume(volume_handle); });
 
     if (!dismounted) {
         m_lastError = QString("Failed to dismount volume %1: %2").arg(volumePath).arg(m_lastError);
         sak::logError(m_lastError.toStdString());
-        CloseHandle(volumeHandle);
+        CloseHandle(volume_handle);
         return false;
     }
 
     // Keep handle open until we're done with the drive
-    m_lockedVolumes.insert(volumePath, volumeHandle);
+    m_locked_volumes.insert(volumePath, volume_handle);
     sak::logInfo(QString("Successfully unmounted %1").arg(volumePath).toStdString());
     return true;
 }
@@ -290,8 +291,8 @@ QStringList DriveUnmounter::getVolumesOnDrive(int driveNumber, bool* enumeration
 
     // Enumerate all volumes using FindFirstVolume/FindNextVolume
     WCHAR volumeName[MAX_PATH];
-    HANDLE hFind = FindFirstVolumeW(volumeName, ARRAYSIZE(volumeName));
-    if (hFind == INVALID_HANDLE_VALUE) {
+    HANDLE h_find = FindFirstVolumeW(volumeName, ARRAYSIZE(volumeName));
+    if (h_find == INVALID_HANDLE_VALUE) {
         // Distinguish an enumeration failure from a genuinely empty result so the
         // caller can fail closed instead of proceeding to raw-write a mounted disk.
         setEnumerationOk(enumerationOk, false);
@@ -304,10 +305,10 @@ QStringList DriveUnmounter::getVolumesOnDrive(int driveNumber, bool* enumeration
             if (fatal) {
                 setEnumerationOk(enumerationOk, false);
             }
-            FindVolumeClose(hFind);
+            FindVolumeClose(h_find);
             return volumes;
         }
-    } while (FindNextVolumeW(hFind, volumeName, ARRAYSIZE(volumeName)) != 0);
+    } while (FindNextVolumeW(h_find, volumeName, ARRAYSIZE(volumeName)) != 0);
 
     // FindNextVolumeW returns FALSE at the end of enumeration; only ERROR_NO_MORE_FILES
     // is a clean end. Any other error means the list may be incomplete -> fail closed.
@@ -315,33 +316,33 @@ QStringList DriveUnmounter::getVolumesOnDrive(int driveNumber, bool* enumeration
         setEnumerationOk(enumerationOk, false);
     }
 
-    FindVolumeClose(hFind);
+    FindVolumeClose(h_find);
     return volumes;
 }
 
 HANDLE DriveUnmounter::lockVolume(const QString& volumePath) {
-    const std::wstring wVolumePath = volumePath.toStdWString();
+    const std::wstring w_volume_path = volumePath.toStdWString();
 
     // Open the volume
-    HANDLE hVolume = CreateFileW(wVolumePath.c_str(),
-                                 GENERIC_READ | GENERIC_WRITE,
-                                 FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                 nullptr,
-                                 OPEN_EXISTING,
-                                 0,
-                                 nullptr);
+    HANDLE h_volume = CreateFileW(w_volume_path.c_str(),
+                                  GENERIC_READ | GENERIC_WRITE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr,
+                                  OPEN_EXISTING,
+                                  0,
+                                  nullptr);
 
-    if (hVolume == INVALID_HANDLE_VALUE) {
+    if (h_volume == INVALID_HANDLE_VALUE) {
         m_lastError = QString("CreateFile failed: error %1").arg(GetLastError());
         return INVALID_HANDLE_VALUE;
     }
 
     // Lock the volume
-    DWORD bytesReturned = 0;
+    DWORD bytes_returned = 0;
     if (DeviceIoControl(
-            hVolume, FSCTL_LOCK_VOLUME, nullptr, 0, nullptr, 0, &bytesReturned, nullptr) == 0) {
+            h_volume, FSCTL_LOCK_VOLUME, nullptr, 0, nullptr, 0, &bytes_returned, nullptr) == 0) {
         m_lastError = QString("FSCTL_LOCK_VOLUME failed: error %1").arg(GetLastError());
-        CloseHandle(hVolume);
+        CloseHandle(h_volume);
         return INVALID_HANDLE_VALUE;
     }
 
@@ -352,25 +353,30 @@ HANDLE DriveUnmounter::lockVolume(const QString& volumePath) {
     // remount the drive the user was just told they could remove.
     // A second lock of the same volume replaces the entry, so close the previous handle
     // rather than dropping it out of the map unclosed.
-    const auto existing = m_lockedVolumes.constFind(volumePath);
-    if (existing != m_lockedVolumes.constEnd() && existing.value() != INVALID_HANDLE_VALUE) {
+    const auto existing = m_locked_volumes.constFind(volumePath);
+    if (existing != m_locked_volumes.constEnd() && existing.value() != INVALID_HANDLE_VALUE) {
         CloseHandle(existing.value());
     }
-    m_lockedVolumes.insert(volumePath, hVolume);
-    return hVolume;
+    m_locked_volumes.insert(volumePath, h_volume);
+    return h_volume;
 }
 
-bool DriveUnmounter::dismountVolume(HANDLE volumeHandle) {
-    if (volumeHandle == INVALID_HANDLE_VALUE) {
+bool DriveUnmounter::dismountVolume(HANDLE volume_handle) {
+    if (volume_handle == INVALID_HANDLE_VALUE) {
         m_lastError = "Invalid volume handle";
         return false;
     }
 
     // Dismount the volume
-    DWORD bytesReturned = 0;
-    if (DeviceIoControl(
-            volumeHandle, FSCTL_DISMOUNT_VOLUME, nullptr, 0, nullptr, 0, &bytesReturned, nullptr) ==
-        0) {
+    DWORD bytes_returned = 0;
+    if (DeviceIoControl(volume_handle,
+                        FSCTL_DISMOUNT_VOLUME,
+                        nullptr,
+                        0,
+                        nullptr,
+                        0,
+                        &bytes_returned,
+                        nullptr) == 0) {
         m_lastError = QString("FSCTL_DISMOUNT_VOLUME failed: error %1").arg(GetLastError());
         return false;
     }
@@ -394,15 +400,15 @@ bool DriveUnmounter::deleteMountPoints(const QString& volumePath) {
         // Success with a zero-length buffer means there are no mount points.
         return true;
     }
-    const DWORD firstError = GetLastError();
-    if (firstError != ERROR_MORE_DATA) {
+    const DWORD first_error = GetLastError();
+    if (first_error != ERROR_MORE_DATA) {
         // Do NOT treat access-denied / invalid-parameter as "no mount points" (a
         // fail-open coercion that would drop this volume's mount points silently).
         // Fail closed: report the real failure. ERROR_MORE_DATA is the ONLY expected
         // outcome here (the zero-length probe could not hold the path-name list).
         sak::logWarning(QString("GetVolumePathNamesForVolumeNameW probe failed for %1: error %2")
                             .arg(volumePath)
-                            .arg(firstError)
+                            .arg(first_error)
                             .toStdString());
         return false;
     }
@@ -422,24 +428,24 @@ bool DriveUnmounter::deleteMountPoints(const QString& volumePath) {
     return deleteVolumePathNames(names.data(), names.size());
 }
 
-bool DriveUnmounter::deleteVolumePathNames(const wchar_t* multiSz, size_t count) {
+bool DriveUnmounter::deleteVolumePathNames(const wchar_t* multi_sz, size_t count) {
     // deleteMountPoints is the only caller; it passes names.data() of a vector sized to the
     // charCount GetVolumePathNamesForVolumeNameW reported, having already rejected charCount 0.
-    Q_ASSERT(multiSz != nullptr);
+    Q_ASSERT(multi_sz != nullptr);
     // multiSz is a double-null-terminated list of path names, each already ending
     // in a trailing backslash as required by DeleteVolumeMountPointW.
-    const wchar_t* const end = multiSz + count;
-    bool allSucceeded = true;
-    for (const wchar_t* p = multiSz; p < end && *p != L'\0';) {
+    const wchar_t* const end = multi_sz + count;
+    bool all_succeeded = true;
+    for (const wchar_t* p = multi_sz; p < end && *p != L'\0';) {
         if (DeleteVolumeMountPointW(p) == 0) {
             sak::logWarning(QString("Failed to delete mount point: %1")
                                 .arg(QString::fromWCharArray(p))
                                 .toStdString());
-            allSucceeded = false;
+            all_succeeded = false;
         }
         p += wcslen(p) + 1;
     }
-    return allSucceeded;
+    return all_succeeded;
 }
 
 bool DriveUnmounter::preventAutoMount(int driveNumber) {
@@ -467,14 +473,14 @@ bool DriveUnmounter::preventAutoMount(int driveNumber) {
     attributes.Attributes = DISK_ATTRIBUTE_OFFLINE;
     attributes.AttributesMask = DISK_ATTRIBUTE_OFFLINE;
 
-    DWORD bytesReturned = 0;
+    DWORD bytes_returned = 0;
     const bool success = DeviceIoControl(hDrive,
                                          IOCTL_DISK_SET_DISK_ATTRIBUTES,
                                          &attributes,
                                          sizeof(attributes),
                                          nullptr,
                                          0,
-                                         &bytesReturned,
+                                         &bytes_returned,
                                          nullptr) != 0;
 
     if (!success) {
@@ -511,14 +517,14 @@ bool DriveUnmounter::allowAutoMount(int driveNumber) {
     attributes.Attributes = 0;
     attributes.AttributesMask = DISK_ATTRIBUTE_OFFLINE;
 
-    DWORD bytesReturned = 0;
+    DWORD bytes_returned = 0;
     const bool success = DeviceIoControl(hDrive,
                                          IOCTL_DISK_SET_DISK_ATTRIBUTES,
                                          &attributes,
                                          sizeof(attributes),
                                          nullptr,
                                          0,
-                                         &bytesReturned,
+                                         &bytes_returned,
                                          nullptr) != 0;
 
     if (!success) {
@@ -572,11 +578,11 @@ bool DriveUnmounter::lockAndDismountForEject(const QString& volumePath) {
     // write, on the UI thread, and its failure costs the user a manual "Safely
     // Remove Hardware" -- not a corrupted disk. The full five-attempt backoff would
     // block the UI for seconds per volume to save an outcome that is already safe.
-    HANDLE volumeHandle = INVALID_HANDLE_VALUE;
+    HANDLE volume_handle = INVALID_HANDLE_VALUE;
     const bool locked = retryWithBackoff(
-        [&]() {
-            volumeHandle = lockVolume(volumePath);
-            return volumeHandle != INVALID_HANDLE_VALUE;
+        [&] {
+            volume_handle = lockVolume(volumePath);
+            return volume_handle != INVALID_HANDLE_VALUE;
         },
         kEjectRetryAttempts);
     if (!locked) {
@@ -586,17 +592,17 @@ bool DriveUnmounter::lockAndDismountForEject(const QString& volumePath) {
         return false;
     }
 
-    if (!retryWithBackoff([&]() { return dismountVolume(volumeHandle); }, kEjectRetryAttempts)) {
+    if (!retryWithBackoff([&] { return dismountVolume(volume_handle); }, kEjectRetryAttempts)) {
         m_lastError =
             QString("Failed to dismount volume %1 for eject: %2").arg(volumePath, m_lastError);
         sak::logWarning(m_lastError.toStdString());
-        CloseHandle(volumeHandle);
+        CloseHandle(volume_handle);
         return false;
     }
 
     // Hold the handle until the eject has been issued: releasing the lock here
     // lets Windows remount the volume in the gap and the eject then fails.
-    m_lockedVolumes.insert(volumePath, volumeHandle);
+    m_locked_volumes.insert(volumePath, volume_handle);
     return true;
 }
 
@@ -621,16 +627,16 @@ bool DriveUnmounter::issueEjectIoctls(int driveNumber) {
     // Clear any software removal lock first. Not every device has one, so this is
     // informational rather than fatal -- the eject below is the operation whose
     // result is reported.
-    DWORD bytesReturned = 0;
-    PREVENT_MEDIA_REMOVAL allowRemoval = {};
-    allowRemoval.PreventMediaRemoval = FALSE;
+    DWORD bytes_returned = 0;
+    PREVENT_MEDIA_REMOVAL allow_removal = {};
+    allow_removal.PreventMediaRemoval = FALSE;
     if (DeviceIoControl(hDrive,
                         IOCTL_STORAGE_MEDIA_REMOVAL,
-                        &allowRemoval,
-                        sizeof(allowRemoval),
+                        &allow_removal,
+                        sizeof(allow_removal),
                         nullptr,
                         0,
-                        &bytesReturned,
+                        &bytes_returned,
                         nullptr) == 0) {
         sak::logInfo(QString("IOCTL_STORAGE_MEDIA_REMOVAL not honoured on drive %1: error %2")
                          .arg(driveNumber)
@@ -640,7 +646,7 @@ bool DriveUnmounter::issueEjectIoctls(int driveNumber) {
 
     const bool ejected =
         DeviceIoControl(
-            hDrive, IOCTL_STORAGE_EJECT_MEDIA, nullptr, 0, nullptr, 0, &bytesReturned, nullptr) !=
+            hDrive, IOCTL_STORAGE_EJECT_MEDIA, nullptr, 0, nullptr, 0, &bytes_returned, nullptr) !=
         FALSE;
     if (!ejected) {
         m_lastError = QString("IOCTL_STORAGE_EJECT_MEDIA failed on drive %1: error %2")
@@ -683,21 +689,21 @@ bool DriveUnmounter::closeAllHandles(int driveNumber) {
     // set by preventAutoMount(), which survives the flash and blocks Windows auto-mount.
     // The volume locks were belt-and-suspenders; they cannot be held across the separate
     // FlashWorker write handle anyway. Fail-closed protection does not depend on them.
-    for (auto it = m_lockedVolumes.constBegin(); it != m_lockedVolumes.constEnd(); ++it) {
+    for (auto it = m_locked_volumes.constBegin(); it != m_locked_volumes.constEnd(); ++it) {
         if (it.value() != INVALID_HANDLE_VALUE) {
             CloseHandle(it.value());
         }
     }
-    m_lockedVolumes.clear();
+    m_locked_volumes.clear();
 
     DWORD dwSession;
     WCHAR szSessionKey[CCH_RM_SESSION_KEY + 1] = {0};
-    DWORD const dwError = RmStartSession(&dwSession, 0, szSessionKey);
+    DWORD const dw_error = RmStartSession(&dwSession, 0, szSessionKey);
 
-    if (dwError != ERROR_SUCCESS) {
+    if (dw_error != ERROR_SUCCESS) {
         // Honest outcome: the Restart Manager pass could not run at all.
         sak::logWarning(
-            QString("Failed to start Restart Manager session: %1").arg(dwError).toStdString());
+            QString("Failed to start Restart Manager session: %1").arg(dw_error).toStdString());
         return false;
     }
 
@@ -713,10 +719,10 @@ bool DriveUnmounter::closeAllHandles(int driveNumber) {
         RmEndSession(dwSession);
         return false;
     }
-    const bool rmOk = shutdownHandlesViaRestartManager(dwSession, mountPoints);
+    const bool rm_ok = shutdownHandlesViaRestartManager(dwSession, mountPoints);
 
     RmEndSession(dwSession);
-    return rmOk;
+    return rm_ok;
 }
 
 QStringList DriveUnmounter::findVolumesForDrive(int driveNumber, bool* enumerationOk) const {
@@ -726,9 +732,9 @@ QStringList DriveUnmounter::findVolumesForDrive(int driveNumber, bool* enumerati
     QStringList mountPoints;
     setEnumerationOk(enumerationOk, true);
     wchar_t volumeName[MAX_PATH];
-    HANDLE hFind = FindFirstVolumeW(volumeName, MAX_PATH);
+    HANDLE h_find = FindFirstVolumeW(volumeName, MAX_PATH);
 
-    if (hFind == INVALID_HANDLE_VALUE) {
+    if (h_find == INVALID_HANDLE_VALUE) {
         setEnumerationOk(enumerationOk, false);
         return mountPoints;
     }
@@ -741,18 +747,18 @@ QStringList DriveUnmounter::findVolumesForDrive(int driveNumber, bool* enumerati
         if (len > 0 && volumeName[len - 1] == L'\\') {
             volumeName[len - 1] = L'\0';
         }
-        const int volumeDrive = queryVolumeDriveNumber(volumeName);
-        if (volumeDrive == kVolumeProbeFailed) {
+        const int volume_drive = queryVolumeDriveNumber(volumeName);
+        if (volume_drive == kVolumeProbeFailed) {
             // Opened, but its physical-disk identity could not be read: it may well sit on
             // the target, so the resource list handed to the Restart Manager is short.
             setEnumerationOk(enumerationOk, false);
             continue;
         }
-        if (volumeDrive != driveNumber) {
+        if (volume_drive != driveNumber) {
             continue;
         }
         mountPoints.append(QString::fromWCharArray(volumeName));
-    } while (FindNextVolumeW(hFind, volumeName, MAX_PATH) != 0);
+    } while (FindNextVolumeW(h_find, volumeName, MAX_PATH) != 0);
 
     // Only ERROR_NO_MORE_FILES is a clean end of enumeration; any other error means the
     // list may be short (same fail-closed rule as getVolumesOnDrive).
@@ -760,7 +766,7 @@ QStringList DriveUnmounter::findVolumesForDrive(int driveNumber, bool* enumerati
         setEnumerationOk(enumerationOk, false);
     }
 
-    FindVolumeClose(hFind);
+    FindVolumeClose(h_find);
     return mountPoints;
 }
 
@@ -775,39 +781,39 @@ bool DriveUnmounter::shutdownHandlesViaRestartManager(DWORD dwSession,
         return true;  // Nothing to register -- nothing left holding a handle.
     }
 
-    DWORD dwError = RmRegisterResources(
+    DWORD dw_error = RmRegisterResources(
         dwSession, files.size(), const_cast<LPCWSTR*>(files.data()), 0, nullptr, 0, nullptr);
 
-    if (dwError != ERROR_SUCCESS) {
-        sak::logWarning(QString("RmRegisterResources failed: %1").arg(dwError).toStdString());
+    if (dw_error != ERROR_SUCCESS) {
+        sak::logWarning(QString("RmRegisterResources failed: %1").arg(dw_error).toStdString());
         return false;
     }
 
-    DWORD dwReason = 0;
-    UINT nProcInfoNeeded = 0;
+    DWORD dw_reason = 0;
+    UINT n_proc_info_needed = 0;
     // In/out: on input the CAPACITY of rgpi, on output how many entries were filled.
     // Passing 0 here (as this did) leaves the array untouched, so the holder processes
     // the force-shutdown below is about to kill could never be named.
-    UINT nProcInfo = static_cast<UINT>(kRestartManagerProcessCapacity);
+    UINT n_proc_info = static_cast<UINT>(kRestartManagerProcessCapacity);
     RM_PROCESS_INFO rgpi[kRestartManagerProcessCapacity] = {};
 
-    dwError = RmGetList(dwSession, &nProcInfoNeeded, &nProcInfo, rgpi, &dwReason);
+    dw_error = RmGetList(dwSession, &n_proc_info_needed, &n_proc_info, rgpi, &dw_reason);
 
-    if ((dwError != ERROR_SUCCESS && dwError != ERROR_MORE_DATA) || nProcInfoNeeded == 0) {
+    if ((dw_error != ERROR_SUCCESS && dw_error != ERROR_MORE_DATA) || n_proc_info_needed == 0) {
         // Could not list holders (or none held a handle): report the real outcome.
-        return dwError == ERROR_SUCCESS || dwError == ERROR_MORE_DATA;
+        return dw_error == ERROR_SUCCESS || dw_error == ERROR_MORE_DATA;
     }
 
     sak::logInfo(
-        QString("Found %1 processes with open handles").arg(nProcInfoNeeded).toStdString());
+        QString("Found %1 processes with open handles").arg(n_proc_info_needed).toStdString());
     // rgpi is populated only when the whole list fit; ERROR_MORE_DATA means there were
     // more holders than the fixed capacity, and then nothing was copied.
-    logRestartManagerHolders(rgpi, dwError == ERROR_SUCCESS ? nProcInfo : 0, nProcInfoNeeded);
-    dwError = RmShutdown(dwSession, RmForceShutdown, nullptr);
-    if (dwError == ERROR_SUCCESS) {
+    logRestartManagerHolders(rgpi, dw_error == ERROR_SUCCESS ? n_proc_info : 0, n_proc_info_needed);
+    dw_error = RmShutdown(dwSession, RmForceShutdown, nullptr);
+    if (dw_error == ERROR_SUCCESS) {
         sak::logInfo("Successfully closed all file handles");
         return true;
     }
-    sak::logWarning(QString("Failed to close handles: %1").arg(dwError).toStdString());
+    sak::logWarning(QString("Failed to close handles: %1").arg(dw_error).toStdString());
     return false;
 }

@@ -39,7 +39,7 @@ public:
     }
     int executionTimeoutMs() const override { return kCheckDiskErrorsTimeoutMs; }
     QString description() const override { return "Run read-only online scans on all drives"; }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::Maintenance; }
     bool requiresAdmin() const override { return true; }
 

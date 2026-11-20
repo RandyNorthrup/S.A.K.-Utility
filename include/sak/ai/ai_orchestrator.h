@@ -54,8 +54,9 @@ struct AiOrchestrationOptions {
     // (e.g. a Chat/Research session must not gain package/mutating tools via a workflow agent).
     // Defaults to the most restrictive policy so an unset ceiling fails closed.
     AiToolPolicy session_policy_ceiling{AiToolPolicy::NoLocalExecution};
+    /// The route every agent's model calls take: vendor id and model (never a credential).
+    QString default_vendor_id;
     QString default_model;
-    QString api_key;
     QString user_message;
     QJsonObject input_values;
     bool resume_enabled{false};

@@ -6,8 +6,10 @@
 
 #include "sak/email_contacts_dialog.h"
 
+#include "sak/busy_feedback.h"
 #include "sak/email_constants.h"
 #include "sak/email_inspector_controller.h"
+#include "sak/email_safe_text_browser.h"
 #include "sak/layout_constants.h"
 #include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
@@ -35,7 +37,7 @@ enum ContactColumn {
     ColEmail,
     ColCompany,
     ColPhone,
-    ColCount
+    ColCount,
 };
 
 namespace {
@@ -81,7 +83,12 @@ EmailContactsDialog::EmailContactsDialog(::EmailInspectorController* controller,
     loadContacts();
 }
 
-EmailContactsDialog::~EmailContactsDialog() = default;
+EmailContactsDialog::~EmailContactsDialog() {
+    // The read holds nothing of this dialog: ask it to stop and do not wait.
+    if (m_reading && m_controller != nullptr) {
+        m_controller->stopFolderRead();
+    }
+}
 
 // ============================================================================
 // UI Setup
@@ -131,7 +138,9 @@ void EmailContactsDialog::setupContactSplitter(QVBoxLayout* layout) {
     m_splitter->addWidget(m_contact_table);
 
     // Detail panel
-    m_detail_browser = new QTextBrowser(this);
+    // The card is S.A.K.'s template with every contact field escaped; the browser still
+    // loads no resource (no file: or remote image), like every mail view.
+    m_detail_browser = new EmailSafeTextBrowser(this);
     m_detail_browser->setAccessibleName(tr("Contact details"));
     m_detail_browser->setOpenExternalLinks(false);
     m_detail_browser->setMinimumWidth(email::kContactsDetailMinWidth);
@@ -169,6 +178,13 @@ void EmailContactsDialog::setupButtonRow(QVBoxLayout* layout) {
     m_status_label = new QLabel(this);
     m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
     button_row->addWidget(m_status_label);
+    m_read_strip = new BusyStrip(this);
+    connect(m_read_strip, &BusyStrip::stopRequested, this, [this] {
+        if (m_controller != nullptr) {
+            m_controller->stopFolderRead();
+        }
+    });
+    button_row->addWidget(m_read_strip, 1);
 
     button_row->addStretch();
 
@@ -205,11 +221,7 @@ void EmailContactsDialog::loadContacts() {
     m_truncated = false;
     m_all_contacts.clear();
 
-    // Connect to controller to receive folder items
-    connect(m_controller,
-            &::EmailInspectorController::folderItemsLoaded,
-            this,
-            &EmailContactsDialog::onItemsLoaded);
+    // A selected contact's record still comes through the controller's navigation.
     connect(m_controller,
             &::EmailInspectorController::itemDetailLoaded,
             this,
@@ -220,9 +232,50 @@ void EmailContactsDialog::loadContacts() {
             this,
             &EmailContactsDialog::onControllerError);
 
-    for (const uint64_t folder_id : m_folder_ids) {
-        m_controller->loadFolderItems(folder_id, 0, kMaxContactsPerFolder);
+    // The folders and every contact's record are read on a worker thread, so the dialog opens at
+    // once and says what it is reading; the reads are the ones the panel's navigation makes (L15).
+    connect(m_controller,
+            &::EmailInspectorController::foldersRead,
+            this,
+            &EmailContactsDialog::onFoldersRead);
+    connect(m_controller,
+            &::EmailInspectorController::foldersReadProgress,
+            this,
+            [this](int done, int total) {
+                m_read_strip->setText(tr("Reading contacts: %1 of %2").arg(done).arg(total));
+                m_read_strip->setProgress(done, total);
+            });
+    m_reading = true;
+    m_read_strip->start(tr("Reading the contact folders..."), tr("Stop"));
+    m_controller->readFoldersWithDetails({
+        .folder_ids = m_folder_ids,
+        .per_folder_limit = kMaxContactsPerFolder,
+        .detail_types = {EmailItemType::Contact, EmailItemType::DistList},
+        .max_details = kMaxTotalContacts,
+    });
+}
+
+void EmailContactsDialog::onFoldersRead(const EmailFolderReadResult& result) {
+    if (!m_reading) {
+        return;  // Another view's read.
     }
+    m_reading = false;
+    if (!result.error.isEmpty()) {
+        m_read_strip->fail(tr("Could not read the contacts"));
+        onControllerError(result.error);
+        return;
+    }
+    m_prefetched_details = result.details;
+    if (result.stopped) {
+        // Stopped part way: what was read is shown as a whole, as if those were all the folders.
+        m_folders_loaded = static_cast<int>(m_folder_ids.size() - result.pages.size());
+    }
+    for (const EmailFolderReadPage& page : result.pages) {
+        onItemsLoaded(page.folder_id, page.items, page.total);
+    }
+    m_prefetched_details.clear();
+    m_read_strip->finish(result.stopped ? tr("Stopped: only the contacts read so far are shown.")
+                                        : QString());
 }
 
 // ============================================================================
@@ -238,7 +291,7 @@ void EmailContactsDialog::onContactSelected(int row, int /*column*/) {
     if (row < 0 || row >= m_contact_table->rowCount()) {
         return;
     }
-    auto* hidden_item = m_contact_table->item(row, 0);
+    const auto* hidden_item = m_contact_table->item(row, 0);
     if (hidden_item == nullptr) {
         return;
     }
@@ -312,10 +365,13 @@ void EmailContactsDialog::onItemsLoaded(uint64_t /*folder_id*/,
 }
 
 void EmailContactsDialog::loadContactDetails() {
-    // Item reads run on this thread, one at a time, so each reply lands before the next request.
+    // The records were read with the folders, on the worker thread (readFoldersWithDetails).
     m_loading_contact_details = true;
     for (const auto& contact : m_all_contacts) {
-        m_controller->loadItemDetail(contact.node_id);
+        if (const auto read = m_prefetched_details.constFind(contact.node_id);
+            read != m_prefetched_details.cend()) {
+            onDetailLoaded(*read);
+        }
     }
     m_loading_contact_details = false;
 }

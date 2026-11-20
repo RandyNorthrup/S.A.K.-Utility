@@ -235,6 +235,36 @@ std::optional<QJsonObject> nativeToolInputSchema(const QString& name) {
     return std::nullopt;
 }
 
+// A tools/call of a tool browser control does not drive, after the call's envelope was checked.
+QJsonObject callNativeTool(const QJsonValue& id,
+                           const QString& name,
+                           const QJsonObject& arguments,
+                           const BrowserControl* browser,
+                           const Win32McpServerPolicy& policy) {
+    // Independent server-side enforcement of the advertised inputSchema for NATIVE tools (never
+    // trust the client): reject a call whose arguments violate the tool's schema -- missing
+    // required, an unknown key under additionalProperties:false, or a wrong-typed value -- rather
+    // than dispatch it. Only validated when the tool is in the native catalog, so an unknown tool
+    // still takes the existing invokeTool error path.
+    const std::optional<QJsonObject> schema = nativeToolInputSchema(name);
+    if (schema.has_value()) {
+        const QString invalid = win32McpValidateArgsAgainstSchema(*schema, arguments);
+        if (!invalid.isEmpty()) {
+            return errorResponse(id, kInvalidParams, invalid);
+        }
+    }
+    // The status tool also reports what is running: the extension and relay versions each
+    // connected Chrome profile announced, which only browser control knows.
+    if (browser != nullptr && name == QLatin1String("browser_extension_status")) {
+        return resultResponse(id,
+                              redactToolCallResult(toolCallResult(browserExtensionStatus(
+                                                       browser->connectionVersions())),
+                                                   policy));
+    }
+    return resultResponse(
+        id, redactToolCallResult(toolCallResult(invokeTool(name, arguments)), policy));
+}
+
 std::optional<QJsonObject> handleToolsCall(const QJsonValue& id,
                                            const QJsonObject& params,
                                            BrowserControl* browser,
@@ -263,23 +293,26 @@ std::optional<QJsonObject> handleToolsCall(const QJsonValue& id,
     }
     const QJsonObject arguments = arguments_value.toObject();
     if (browser != nullptr && browser->handles(name)) {
+        const ToolResult result = browser->invoke(name, arguments);
         return resultResponse(
-            id, redactToolCallResult(toolCallResult(browser->invoke(name, arguments)), policy));
+            id, redactToolCallResult(toolCallResult(result, browser->takeVersionNotice()), policy));
     }
-    // Independent server-side enforcement of the advertised inputSchema for NATIVE tools (never
-    // trust the client): reject a call whose arguments violate the tool's schema -- missing
-    // required, an unknown key under additionalProperties:false, or a wrong-typed value -- rather
-    // than dispatch it. Only validated when the tool is in the native catalog, so an unknown tool
-    // still takes the existing invokeTool error path.
-    const std::optional<QJsonObject> schema = nativeToolInputSchema(name);
-    if (schema.has_value()) {
-        const QString invalid = win32McpValidateArgsAgainstSchema(*schema, arguments);
-        if (!invalid.isEmpty()) {
-            return errorResponse(id, kInvalidParams, invalid);
-        }
+    return callNativeTool(id, name, arguments, browser, policy);
+}
+
+// Hand the connecting client's name to browser control, which titles the tab group marking this
+// session's tabs with it. A missing or non-string name clears it rather than keeping a previous
+// client's: a re-initialize is a new client, and an unknown one is better than a wrong one.
+void captureClientName(const QJsonObject& request, BrowserControl* browser) {
+    if (browser == nullptr) {
+        return;
     }
-    return resultResponse(
-        id, redactToolCallResult(toolCallResult(invokeTool(name, arguments)), policy));
+    const QJsonValue name = request.value(QStringLiteral("params"))
+                                .toObject()
+                                .value(QStringLiteral("clientInfo"))
+                                .toObject()
+                                .value(QStringLiteral("name"));
+    browser->setClientName(name.isString() ? name.toString() : QString());
 }
 
 }  // namespace
@@ -315,9 +348,12 @@ bool win32McpToolIsReadOnly(const QString& tool_name) {
     static const QSet<QString> kReadOnly{
         QStringLiteral("assert_text_visible"),
         QStringLiteral("browser_box"),
+        QStringLiteral("browser_console"),
         QStringLiteral("browser_extension_status"),
+        QStringLiteral("browser_find"),
         QStringLiteral("browser_get_attribute"),
         QStringLiteral("browser_get_value"),
+        QStringLiteral("browser_network"),
         QStringLiteral("browser_read"),
         QStringLiteral("browser_screenshot"),
         QStringLiteral("browser_snapshot"),
@@ -380,7 +416,7 @@ QString redactWin32McpSensitiveText(const QString& text) {
     return ai::redactSecrets(text);
 }
 
-QJsonObject toolCallResult(const ToolResult& result) {
+QJsonObject toolCallResult(const ToolResult& result, const QString& notice) {
     QJsonArray content;
     if (!result.image_base64.isEmpty()) {
         const QString mime = result.image_mime.isEmpty() ? QStringLiteral("image/png")
@@ -394,6 +430,14 @@ QJsonObject toolCallResult(const ToolResult& result) {
     if (!result.text.isEmpty() || content.isEmpty()) {
         content.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
                                    {QStringLiteral("text"), result.text}});
+    }
+    // A note for the agent about this connection (a version disagreement), in a block of its
+    // own so it never runs into the tool's own text.
+    if (!notice.isEmpty()) {
+        content.append(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("text")},
+            {QStringLiteral("text"), notice},
+        });
     }
     return QJsonObject{{QStringLiteral("content"), content},
                        {QStringLiteral("isError"), result.is_error}};
@@ -423,6 +467,7 @@ std::optional<QJsonObject> handleRequest(const QJsonObject& request,
     }
 
     if (method == QLatin1String("initialize")) {
+        captureClientName(request, browser);
         return resultResponse(id, initializeResult());
     }
     if (method == QLatin1String("tools/list")) {

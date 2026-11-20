@@ -6,16 +6,18 @@
 
 #include "sak/port_scanner.h"
 
+#include "sak/hosted_job_thread.h"
+
 #include <QElapsedTimer>
-#include <QSemaphore>
 #include <QSet>
 #include <QTcpSocket>
-#include <QThread>
 #include <QTimer>
 
 #include <algorithm>
+#include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -31,8 +33,8 @@ constexpr int kMaxScanConcurrency = 256;  // upper bound on ports probed at once
 // INT_MAX would block a probe for ~25 days. Clamp the untrusted config value fail-closed.
 constexpr int kMinPortScanTimeoutMs = 1;
 constexpr int kMaxPortScanTimeoutMs = 60'000;
-// Grace beyond a probe's own connect+banner timeouts before its blocking wait gives up;
-// only a genuine QThread start failure can consume it (matches the ai-client semaphore
+// Grace beyond a probe's own connect+banner timeouts before its wait gives up; only a thread
+// that never started or a loop that never ran can consume it (matches the ai-client semaphore
 // grace). Kept generous so no normal probe is ever cut short.
 constexpr int kProbeThreadStartGraceMs = 30'000;
 // A real hostname is <= 253 bytes and an IPv6 literal ~45; reject anything longer rather
@@ -58,21 +60,16 @@ struct TcpProbeSettings {
     bool grab_banner{false};
 };
 
+/// One probe's state, shared by the caller waiting in runTcpProbe() and the probe's thread. The
+/// caller reads `result` only after the probe called `done`.
 struct TcpProbeContext {
-    TcpProbeContext(TcpProbeResult& resultRef,
-                    QThread& workerThread,
-                    QSemaphore& completionSignal,
-                    TcpProbeSettings probeSettings)
-        : result(resultRef)
-        , thread(workerThread)
-        , done(completionSignal)
-        , target(std::move(probeSettings.target))
-        , banner_timeout_ms(probeSettings.banner_timeout_ms)
-        , grab_banner(probeSettings.grab_banner) {}
+    explicit TcpProbeContext(TcpProbeSettings probe_settings)
+        : target(std::move(probe_settings.target))
+        , banner_timeout_ms(probe_settings.banner_timeout_ms)
+        , grab_banner(probe_settings.grab_banner) {}
 
-    TcpProbeResult& result;
-    QThread& thread;
-    QSemaphore& done;
+    TcpProbeResult result;
+    std::optional<HostedJobDone> done;
     QString target;
     int banner_timeout_ms{0};
     bool grab_banner{false};
@@ -101,8 +98,9 @@ void finishTcpProbe(const TcpProbeContextPtr& probe) {
     probe->socket->disconnectFromHost();
     probe->socket->deleteLater();
     probe->owner->deleteLater();
-    probe->thread.quit();
-    probe->done.release();
+    if (probe->done) {  // set when the probe starts, before any of its signals can arrive
+        (*probe->done)();
+    }
 }
 
 void sendHttpBannerProbe(const TcpProbeContextPtr& probe) {
@@ -182,43 +180,45 @@ void startTcpProbe(const TcpProbeContextPtr& probe, uint16_t port, int connectTi
     probe->socket->connectToHost(probe->target, port);
 }
 
-TcpProbeResult runTcpProbe(const QString& target,
+TcpProbeResult runTcpProbe(TcpProbeSettings settings,
                            uint16_t port,
                            int connectTimeoutMs,
-                           bool grabBanner,
-                           int bannerTimeoutMs) {
-    TcpProbeResult result;
-    QThread thread;
-    QSemaphore done;
-    auto* context = new QObject();
-    context->moveToThread(&thread);
-    TcpProbeSettings settings{.target = target,
-                              .banner_timeout_ms = bannerTimeoutMs,
-                              .grab_banner = grabBanner};
-    auto probe = std::make_shared<TcpProbeContext>(result, thread, done, std::move(settings));
-    probe->owner = context;
-
-    QObject::connect(&thread, &QThread::started, context, [probe, port, connectTimeoutMs]() {
-        startTcpProbe(probe, port, connectTimeoutMs);
-    });
-
-    thread.start();
-    // Bound the wait. On every normal path the probe releases `done` from its own
-    // connect/banner timers (the connect timer's interval is clamped positive by the
-    // caller, so it always fires within connectTimeoutMs). Only a genuine QThread start
-    // failure -- started() never runs, so nothing ever releases `done` -- can leave it
-    // unsignalled, and an unconditional acquire would then hang this scan thread forever.
-    // Fail closed: give up after a budget that already exceeds the probe's own timeouts.
-    const int waitBudgetMs = connectTimeoutMs + (2 * bannerTimeoutMs) + kProbeThreadStartGraceMs;
-    if (!done.tryAcquire(1, waitBudgetMs)) {
-        result.timed_out = true;
-        result.error_message = QStringLiteral("Probe thread did not start");
+                           const std::function<bool()>& cancelled) {
+    const QString target = settings.target;
+    const int banner_timeout_ms = settings.banner_timeout_ms;
+    const auto probe = std::make_shared<TcpProbeContext>(std::move(settings));
+    // On every normal path the probe calls done from its own connect/banner timers (the connect
+    // timer's interval is clamped positive by the caller, so it always fires within
+    // connectTimeoutMs). The budget, which already exceeds the probe's own timeouts, covers what
+    // nothing else can: a thread that never started, or a loop that never delivers a timer.
+    // Cancel ends the probe at once: quitting its loop deletes its socket and timers, and an
+    // unfinished probe has no answer worth waiting for.
+    const HostedJobEnd end = runHostedJob(
+        [probe, port, connectTimeoutMs](QObject* context, const HostedJobDone& done) {
+            probe->done = done;
+            probe->owner = new QObject(context);
+            startTcpProbe(probe, port, connectTimeoutMs);
+        },
+        probe,
+        {
+            .budget_ms = connectTimeoutMs + (2 * banner_timeout_ms) + kProbeThreadStartGraceMs,
+            .should_cancel = cancelled,
+            .request_stop = nullptr,
+            .stop_grace_ms = 0,
+            .what = QStringLiteral("Port probe of %1:%2").arg(target).arg(port),
+            .gate = nullptr,
+        });
+    if (end == HostedJobEnd::Finished) {
+        return probe->result;
     }
-    // SAK-ALLOW-BLOCKING: `thread` is a stack local destroyed on return, and ~QThread on
-    // a live thread aborts the process, so this join is not optional. A started probe
-    // always quits via finishTcpProbe; a thread that never started returns immediately.
-    thread.wait();
-    return result;
+    TcpProbeResult abandoned;
+    if (cancelled && cancelled()) {
+        abandoned.error_message = QStringLiteral("Port scan cancelled");
+    } else {
+        abandoned.timed_out = true;
+        abandoned.error_message = QStringLiteral("Probe did not finish in time");
+    }
+    return abandoned;
 }
 
 const QHash<uint16_t, QString> kServiceDatabase = {
@@ -490,8 +490,11 @@ PortScanResult PortScanner::scanPort(const QString& target,
     // connect timer always fires (no infinite wait) and cannot block for weeks.
     const int connectTimeoutMs =
         std::clamp(timeoutMs, kMinPortScanTimeoutMs, kMaxPortScanTimeoutMs);
-    const TcpProbeResult probe =
-        runTcpProbe(target, port, connectTimeoutMs, grabBanner, kBannerGrabTimeout);
+    const TcpProbeResult probe = runTcpProbe(
+        {.target = target, .banner_timeout_ms = kBannerGrabTimeout, .grab_banner = grabBanner},
+        port,
+        connectTimeoutMs,
+        [this] { return m_cancelled.load(); });
 
     result.responseTimeMs = probe.response_time_ms;
 

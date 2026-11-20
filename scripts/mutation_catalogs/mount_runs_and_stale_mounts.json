@@ -1,0 +1,49 @@
+{
+  "_comment": "v0.9.4 lane L11 (coordinator decision 2026-11-17): only servicing's /Mount-Image runs let DISM's children (wimserv.exe) leave the Job; before servicing, mounts an earlier S.A.K. run left below data\\temp are discarded and reported, other programs' mounts are left alone, and /Cleanup-Mountpoints is never run. Proved with the fake dism in test_windows_image_servicer. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/mount_runs_and_stale_mounts.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_image_servicer",
+  "ctest_regex": "^test_windows_image_servicer$",
+  "mutants": [
+    {
+      "id": "mount runs keep wimserv in the Job",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    return runChecked(m_dism, *line, kDismCallTimeoutMs, m_callbacks, true);",
+      "replace": "    return runChecked(m_dism, *line, kDismCallTimeoutMs, m_callbacks, false);",
+      "expect": "killed",
+      "why": "The mount server would fail the mount: theMountServerMayOutliveDismButNothingElseMay fails."
+    },
+    {
+      "id": "every tool's children leave",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "                bool children_leave_job = false) {\n    const auto result",
+      "replace": "                bool children_leave_job = true) {\n    const auto result",
+      "expect": "killed",
+      "why": "7-Zip's lingering child would leave the Job and pass: aToolsHelperThatOutlivesTheWaitFailsTheStep fails."
+    },
+    {
+      "id": "another program's mount discarded",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    if (!isBelow(mount_folder, temp_root)) {",
+      "replace": "    if (!isBelow(mount_folder, temp_root) && mount_folder.isEmpty()) {",
+      "expect": "killed",
+      "why": "C:\\Other Program\\mount would be discarded: onlySaksOwnStaleMountsAreDiscarded and the recovery run fail."
+    },
+    {
+      "id": "no recovery before servicing",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "        [&] { return recoverStaleMounts(&report.recovered_mounts); },",
+      "replace": "        [&] { return Step{}; },",
+      "expect": "killed",
+      "why": "A stale S.A.K. mount would be left: aStaleSakMountIsDiscardedBeforeServicingAndReported fails."
+    },
+    {
+      "id": "a recovery not reported",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "        recovered->append(folder);\n",
+      "replace": "        (void)recovered;\n",
+      "expect": "killed",
+      "why": "The technician would not be told: recovered_mounts stays empty and the recovery test fails. (Deleting the line left the parameter unused: C4100 under /WX.)"
+    }
+  ]
+}

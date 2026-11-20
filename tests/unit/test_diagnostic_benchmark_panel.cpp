@@ -11,6 +11,7 @@
 #include "sak/process_runner.h"
 #include "sak/quick_action_controller.h"
 #include "sak/thermal_monitor.h"
+#include "sak/widget_helpers.h"
 
 #include "../support/test_hardware_guard.h"
 
@@ -551,7 +552,7 @@ private Q_SLOTS:
         // every mark is one fixed width, room for the widest of the four.
         int widest = 0;
         for (const char16_t glyph :
-             {char16_t{0x25CB}, char16_t{0x25B6}, char16_t{0x2705}, char16_t{0x23ED}}) {
+             {char16_t{0x25CB}, char16_t{0x203A}, char16_t{0x2705}, char16_t{0x00BB}}) {
             widest = std::max(widest, marks.first()->fontMetrics().horizontalAdvance(QChar(glyph)));
         }
         for (const QLabel* mark : marks) {
@@ -563,7 +564,7 @@ private Q_SLOTS:
         }
         // Two done, one running, four pending.
         QCOMPARE(shown.join(QString()),
-                 QString(QChar(0x2705)) + QChar(0x2705) + QChar(0x25B6) + QChar(0x25CB) +
+                 QString(QChar(0x2705)) + QChar(0x2705) + QChar(0x203A) + QChar(0x25CB) +
                      QChar(0x25CB) + QChar(0x25CB) + QChar(0x25CB));
     }
     void initTestCase();
@@ -576,6 +577,7 @@ private Q_SLOTS:
     void inventoryReportCancelledFolderRunsNothing();
     void stressStatusSaysWhenThereIsNoSensor();
     void aStoppedStressTestSaysStoppedAndEndsWhereItEnded();
+    void noStatusLineUntilAStressTestOrTheSuiteRuns();
     void thermalLimitTooltipSaysWhatHappens();
     void anUnreadableDriveShowsNoFakeNumbers();
     void thermalDiskRowSaysItIsTheHottestDisk();
@@ -1059,6 +1061,42 @@ void DiagnosticBenchmarkPanelTests::aStoppedStressTestSaysStoppedAndEndsWhereItE
     QCOMPARE(progress.last().at(0).toInt(), progress.last().at(1).toInt());
 }
 
+// The owner (2026-11-19): no idle "Ready"-style label. "Status: Not Running" and "Suite not
+// started" stood under the stress and suite controls before anything had run; each line is hidden
+// until its job starts, and keeps the last result once it ends.
+void DiagnosticBenchmarkPanelTests::noStatusLineUntilAStressTestOrTheSuiteRuns() {
+    sak::QuickActionController quick_actions;
+    sak::DiagnosticBenchmarkPanel panel(quick_actions);
+    auto* controller = panel.findChild<sak::DiagnosticController*>();
+    QVERIFY(controller != nullptr);
+    auto* stress = panel.findChild<QLabel*>(QStringLiteral("diagnosticStressStatusLabel"));
+    auto* suite = panel.findChild<QLabel*>(QStringLiteral("diagnosticSuiteStatusLabel"));
+    QVERIFY(stress != nullptr && suite != nullptr);
+    // The label's own hidden flag: the panel is never shown, so isVisible() is false throughout.
+    QVERIFY2(stress->isHidden(), qPrintable(stress->text()));
+    QVERIFY2(suite->isHidden(), qPrintable(suite->text()));
+    for (const auto* label : panel.findChildren<QLabel*>()) {
+        QVERIFY2(label->isHidden() || (label->text() != QStringLiteral("Status: Not Running") &&
+                                       label->text() != QStringLiteral("Suite not started")),
+                 qPrintable(label->text()));
+    }
+
+    sak::StressTestResult passed;
+    passed.passed = true;
+    passed.duration_seconds = 60;
+    Q_EMIT controller->stressTestComplete(passed);
+    QVERIFY(!stress->isHidden());
+    QCOMPARE(stress->text(), QStringLiteral("Status: PASSED"));
+    QVERIFY2(suite->isHidden(), "the suite's line came with the stress test's");
+
+    Q_EMIT controller->suiteProgress(10, QStringLiteral("Scanning hardware..."));
+    QVERIFY(!suite->isHidden());
+    QCOMPARE(suite->text(), QStringLiteral("Scanning hardware..."));
+    Q_EMIT controller->suiteComplete();
+    QVERIFY(!suite->isHidden());
+    QCOMPARE(suite->text(), QStringLiteral("Suite complete!"));
+}
+
 void DiagnosticBenchmarkPanelTests::thermalLimitTooltipSaysWhatHappens() {
     sak::QuickActionController quick_actions;
     sak::DiagnosticBenchmarkPanel panel(quick_actions);
@@ -1098,12 +1136,13 @@ void DiagnosticBenchmarkPanelTests::anUnreadableDriveShowsNoFakeNumbers() {
     QCOMPARE(table->item(0, 3)->text(), QStringLiteral("N/A"));
     QCOMPARE(table->item(0, 4)->text(), QStringLiteral("N/A"));
     // Review 4 (Y8): the last column, Wear, stretched to 378 px beside a cut drive name. The
-    // name takes the room and every other column its contents' width.
+    // name takes the room and every other column its contents' width (sak::ReadableColumns), and
+    // every column stays the user's to resize (owner, 2026-11-19).
     QHeaderView* header = table->horizontalHeader();
-    QVERIFY(!header->stretchLastSection());
-    QCOMPARE(header->sectionResizeMode(0), QHeaderView::Stretch);
-    for (int column = 1; column < table->columnCount(); ++column) {
-        QCOMPARE(header->sectionResizeMode(column), QHeaderView::ResizeToContents);
+    QVERIFY(header->stretchLastSection());
+    QVERIFY(sak::hasReadableColumns(header));
+    for (int column = 0; column < table->columnCount(); ++column) {
+        QCOMPARE(header->sectionResizeMode(column), QHeaderView::Interactive);
     }
 }
 

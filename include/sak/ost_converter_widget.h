@@ -95,7 +95,7 @@ private:
     void addFilterDateRow(QVBoxLayout* layout);
     void addFilterTextRows(QVBoxLayout* layout);
     QWidget* createRecoverySection();
-    QWidget* createButtonBar();
+    void createFooterActions();
 
     // Helpers
     void updateFilterControlsEnabled();

@@ -6,10 +6,10 @@
 
 #include "sak/image_flasher_panel.h"
 
+#include "sak/busy_feedback.h"
 #include "sak/config_manager.h"
 #include "sak/detachable_log_window.h"
 #include "sak/drive_scanner.h"
-#include "sak/elevation_banner.h"
 #include "sak/elevation_gate.h"
 #include "sak/flash_coordinator.h"
 // flash_worker.h, for ValidationMode and validationModeFromSetting. flash_coordinator.h
@@ -18,6 +18,7 @@
 #include "sak/flash_worker.h"
 #include "sak/flasher_policy.h"
 #include "sak/format_utils.h"
+#include "sak/image_flash_rules.h"
 #include "sak/image_flasher_settings_dialog.h"
 #include "sak/iso_analyzer.h"
 #include "sak/layout_constants.h"
@@ -25,9 +26,12 @@
 #include "sak/linux_iso_downloader.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/panel_chrome.h"
+#include "sak/process_runner.h"
 #include "sak/running_operations.h"
 #include "sak/style_constants.h"
 #include "sak/thread_custody.h"
+#include "sak/ventoy_drive_writer.h"
 #include "sak/view_empty_state.h"
 #include "sak/widget_helpers.h"
 #include "sak/windows_iso_download_dialog.h"
@@ -35,12 +39,13 @@
 #include "sak/windows_usb_creator.h"
 
 #include <QCoreApplication>
-#include <QDesktopServices>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QPointer>
 #include <QRegularExpression>
@@ -112,36 +117,33 @@ QString imageFormatLabel(ImageFormat format) {
 
 ImageFlasherPanel::ImageFlasherPanel(QWidget* parent)
     : QWidget(parent)
-    , m_stackedWidget(new QStackedWidget(this))
-    , m_driveScanner(std::make_unique<DriveScanner>(this))
-    , m_flashCoordinator(std::make_unique<FlashCoordinator>(this))
-    , m_isoDownloader(std::make_unique<WindowsISODownloader>(this))
-    , m_linuxIsoDownloader(std::make_unique<LinuxISODownloader>(this))
-    , m_imageSize(0)
-    , m_isFlashing(false)
-    , m_currentPage(0) {
+    , m_stacked_widget(new QStackedWidget(this))
+    , m_drive_scanner(std::make_unique<DriveScanner>(this))
+    , m_flash_coordinator(std::make_unique<FlashCoordinator>(this))
+    , m_iso_downloader(std::make_unique<WindowsISODownloader>(this))
+    , m_linux_iso_downloader(std::make_unique<LinuxISODownloader>(this)) {
     setupUi();
 
     // Connect drive scanner signals
-    connect(m_driveScanner.get(),
+    connect(m_drive_scanner.get(),
             &DriveScanner::drivesUpdated,
             this,
             &ImageFlasherPanel::onDriveListUpdated);
 
     // Connect flash coordinator signals
-    connect(m_flashCoordinator.get(),
+    connect(m_flash_coordinator.get(),
             &FlashCoordinator::stateChanged,
             this,
             &ImageFlasherPanel::onFlashStateChanged);
-    connect(m_flashCoordinator.get(),
+    connect(m_flash_coordinator.get(),
             &FlashCoordinator::progressUpdated,
             this,
             &ImageFlasherPanel::onFlashProgress);
-    connect(m_flashCoordinator.get(),
+    connect(m_flash_coordinator.get(),
             &FlashCoordinator::flashCompleted,
             this,
             &ImageFlasherPanel::onFlashCompleted);
-    connect(m_flashCoordinator.get(),
+    connect(m_flash_coordinator.get(),
             &FlashCoordinator::flashError,
             this,
             &ImageFlasherPanel::onFlashError);
@@ -149,7 +151,7 @@ ImageFlasherPanel::ImageFlasherPanel(QWidget* parent)
     // Started in every mode. Startup smoke and the accessibility audit exist to exercise the
     // start-up work users get, so they must not skip it. The scan is read-only and, with no
     // periodic timer, runs once here and then only when a disk or volume arrives or leaves.
-    m_driveScanner->start();
+    m_drive_scanner->start();
 
     // Closing the app mid-write used to cancel it silently. It now asks first, then cancels
     // both writers without this panel's own confirmation, and waits until they have stopped --
@@ -158,8 +160,8 @@ ImageFlasherPanel::ImageFlasherPanel(QWidget* parent)
         this,
         tr("USB write"),
         [this]() {
-            return m_flashCoordinator->isFlashing() || m_flashCoordinator->hasRunningWriters() ||
-                   (m_windowsUsbThread != nullptr && m_windowsUsbThread->isRunning());
+            return m_flash_coordinator->isFlashing() || m_flash_coordinator->hasRunningWriters() ||
+                   (m_drive_tool_thread != nullptr && m_drive_tool_thread->isRunning());
         },
         [this]() { cancelWritesForExit(); });
 
@@ -168,14 +170,14 @@ ImageFlasherPanel::ImageFlasherPanel(QWidget* parent)
 
 void ImageFlasherPanel::cancelWritesForExit() {
     logWarning("Image Flasher: cancelling the running write so the application can close");
-    if (m_windowsUsbCreator != nullptr) {
-        m_windowsUsbCreator->cancel();
+    if (m_cancel_drive_tool) {
+        m_cancel_drive_tool();
     }
-    m_flashCoordinator->cancel();
+    m_flash_coordinator->cancel();
 }
 
 ImageFlasherPanel::~ImageFlasherPanel() {
-    m_driveScanner->stop();
+    m_drive_scanner->stop();
     retireWindowsUsbCreationOnDestroy();
 }
 
@@ -183,13 +185,14 @@ void ImageFlasherPanel::retireWindowsUsbCreationOnDestroy() {
     // A Windows USB creation may still be running on its worker thread (a child of this panel).
     // Destroying a running QThread aborts the process and terminate() would kill it mid raw-disk
     // write, so cancel the creator -- it polls an atomic flag -- and give it a bounded join.
-    QThread* const thread = std::exchange(m_windowsUsbThread, nullptr);
-    WindowsUSBCreator* const creator = std::exchange(m_windowsUsbCreator, nullptr);
+    QThread* const thread = std::exchange(m_drive_tool_thread, nullptr);
+    QObject* const creator = std::exchange(m_drive_tool, nullptr);
+    const std::function<void()> cancel_tool = std::exchange(m_cancel_drive_tool, {});
     if (thread == nullptr || !thread->isRunning()) {
         return;
     }
-    if (creator != nullptr) {
-        creator->cancel();
+    if (cancel_tool) {
+        cancel_tool();
     }
     thread->quit();
     if (thread->wait(kWindowsUsbStopWaitMs)) {
@@ -202,7 +205,7 @@ void ImageFlasherPanel::retireWindowsUsbCreationOnDestroy() {
     thread->setParent(nullptr);
     struct RetainedUsbCreation {
         std::unique_ptr<QThread> thread;
-        std::unique_ptr<WindowsUSBCreator> creator;  // Destroyed first, once the thread is done.
+        std::unique_ptr<QObject> creator;  // Destroyed first, once the thread is done.
     };
     auto retained = std::make_shared<RetainedUsbCreation>();
     retained->thread.reset(thread);
@@ -250,11 +253,6 @@ void ImageFlasherPanel::setupUi() {
     title_row->addStretch();
     main_layout->addLayout(title_row);
 
-    // Elevation info banner (hidden when already admin)
-    if (auto* banner = sak::createElevationBanner(content_widget)) {
-        main_layout->addWidget(banner);
-    }
-
     main_layout->addSpacing(sak::ui::kSpacingDefault);
 
     // Create pages
@@ -263,52 +261,51 @@ void ImageFlasherPanel::setupUi() {
     createFlashProgressPage();
     createCompletionPage();
 
-    main_layout->addWidget(m_stackedWidget);
+    main_layout->addWidget(m_stacked_widget);
 
-    // Navigation buttons: the page's footer, below the scrolling content, so the step buttons
-    // and Flash! stay in view at any window height.
+    // The step buttons are in the page's Log footer row, below the scrolling content, so Flash
+    // stays in view at any window height.
     setupNavigationButtons(root_layout);
 
-    connect(
-        m_stackedWidget, &QStackedWidget::currentChanged, this, &ImageFlasherPanel::fitStackToPage);
+    connect(m_stacked_widget,
+            &QStackedWidget::currentChanged,
+            this,
+            &ImageFlasherPanel::fitStackToPage);
 
     // Show first page
     fitStackToPage(kImageSelectionPageIndex);
-    m_stackedWidget->setCurrentIndex(kImageSelectionPageIndex);
+    m_stacked_widget->setCurrentIndex(kImageSelectionPageIndex);
     updateNavigationButtons();
 }
 
 void ImageFlasherPanel::fitStackToPage(int current) {
     // The stack is as tall as the page it shows. As tall as the tallest page, the target list's
     // page ran on below the window, the list with no bottom edge (review 4, Y13).
-    for (int index = 0; index < m_stackedWidget->count(); ++index) {
+    for (int index = 0; index < m_stacked_widget->count(); ++index) {
         const QSizePolicy::Policy policy = index == current ? QSizePolicy::Preferred
                                                             : QSizePolicy::Ignored;
-        m_stackedWidget->widget(index)->setSizePolicy(policy, policy);
+        m_stacked_widget->widget(index)->setSizePolicy(policy, policy);
     }
-    m_stackedWidget->updateGeometry();
+    m_stacked_widget->updateGeometry();
 }
 
-void ImageFlasherPanel::setupBackButton(QHBoxLayout* button_layout) {
-    m_backButton = new QPushButton("Back", this);
-    m_backButton->setEnabled(false);
-    m_backButton->setAccessibleName(QStringLiteral("Back"));
-    m_backButton->setAccessibleDescription(QStringLiteral("Previous Step"));
-    m_backButton->setToolTip(QStringLiteral("Go back to the previous step"));
+void ImageFlasherPanel::setupBackButton() {
+    m_back_button = new QPushButton(tr("Back"), this);
+    m_back_button->setEnabled(false);
+    m_back_button->setAccessibleName(QStringLiteral("Back"));
+    m_back_button->setAccessibleDescription(QStringLiteral("Previous Step"));
+    m_back_button->setToolTip(QStringLiteral("Go back to the image"));
     // Back only goes back: secondary, beside the one primary step button (review 4, Y12).
-    m_backButton->setStyleSheet(ui::kSecondaryButtonStyle);
-    button_layout->addWidget(m_backButton);
-    connect(m_backButton, &QPushButton::clicked, this, [this]() {
-        const int current_index = m_stackedWidget->currentIndex();
-        if (m_isFlashing) {
+    m_back_button->setStyleSheet(ui::kSecondaryButtonStyle);
+    PanelChrome::of(this)->addFooterWidget(m_back_button, FooterRole::Back);
+    connect(m_back_button, &QPushButton::clicked, this, [this] {
+        if (m_is_flashing) {
             return;  // Never navigate away during flash
         }
-
-        if (current_index == kCompletionPageIndex) {
-            // From completion page, go back to image selection (skip progress page)
-            m_stackedWidget->setCurrentIndex(kImageSelectionPageIndex);
-        } else if (current_index > 0) {
-            m_stackedWidget->setCurrentIndex(current_index - 1);
+        // Only drive selection offers Back: the image page is the first step, and the
+        // completion page starts over with Flash Another.
+        if (m_stacked_widget->currentIndex() == kDriveSelectionPageIndex) {
+            m_stacked_widget->setCurrentIndex(kImageSelectionPageIndex);
         }
         updateNavigationButtons();
     });
@@ -316,29 +313,21 @@ void ImageFlasherPanel::setupBackButton(QHBoxLayout* button_layout) {
 
 void ImageFlasherPanel::setupNavigationButtons(QVBoxLayout* page_layout) {
     Q_ASSERT(page_layout);
-    Q_ASSERT(m_stackedWidget);
-    // The steps have a row of their own above the Log switch, which every tool's footer holds
-    // alone: Settings, Back and Flash! shared it, and the target list ran under them with no edge
-    // (review 4, Y13). The row stays outside the scrolling page, so Flash! is in view at any
-    // height.
-    auto* button_layout = new QHBoxLayout();
-    const QMargins page = page_layout->contentsMargins();
-    button_layout->setContentsMargins(std::max(ui::kMarginNone, ui::kMarginMedium - page.left()),
-                                      ui::kSpacingTight,
-                                      std::max(ui::kMarginNone, ui::kMarginMedium - page.right()),
-                                      ui::kMarginNone);
-    button_layout->setSpacing(ui::kSpacingMedium);
-    button_layout->addStretch();
-    page_layout->addLayout(button_layout);
-    m_logToggle = new LogToggleSwitch(tr("Log"), this);
-    addLogFooter(page_layout, m_logToggle);
+    Q_ASSERT(m_stacked_widget);
+    // Every step button is in the page's one Log footer row, outside the scrolling page, so Flash
+    // is in view at any height. A row of their own above the footer was a second footer row
+    // (owner, 2026-11-19); in the Log switch's row with nothing to order them, the target list
+    // ran under them with no edge (review 4, Y13).
+    m_log_toggle = new LogToggleSwitch(tr("Log"), this);
+    addLogFooter(page_layout, m_log_toggle);
+    PanelChrome* chrome = PanelChrome::of(this);
 
-    m_settingsButton = new QPushButton("Settings", this);
-    m_settingsButton->setAccessibleName(QStringLiteral("Flasher Settings"));
-    m_settingsButton->setToolTip(QStringLiteral("Configure image flasher settings"));
-    m_settingsButton->setStyleSheet(ui::kSecondaryButtonStyle);
+    m_settings_button = new QPushButton(tr("Settings"), this);
+    m_settings_button->setAccessibleName(QStringLiteral("Flasher Settings"));
+    m_settings_button->setToolTip(QStringLiteral("Configure image flasher settings"));
+    m_settings_button->setStyleSheet(ui::kSecondaryButtonStyle);
     connect(
-        m_settingsButton,
+        m_settings_button,
         &QPushButton::clicked,
         this,
         [this]() {
@@ -346,31 +335,33 @@ void ImageFlasherPanel::setupNavigationButtons(QVBoxLayout* page_layout) {
             dialog.exec();
         },
         Qt::QueuedConnection);
-    button_layout->insertWidget(0, m_settingsButton);
+    chrome->addFooterWidget(m_settings_button, FooterRole::Action);
 
-    setupBackButton(button_layout);
+    setupBackButton();
 
-    m_nextButton = new QPushButton("Next", this);
-    m_nextButton->setEnabled(false);
-    m_nextButton->setAccessibleName(QStringLiteral("Next Step"));
-    m_nextButton->setToolTip(QStringLiteral("Proceed to the next step"));
-    m_nextButton->setStyleSheet(ui::kPrimaryButtonStyle);
-    button_layout->addWidget(m_nextButton);
-    connect(m_nextButton, &QPushButton::clicked, this, [this]() {
-        const int current_index = m_stackedWidget->currentIndex();
-        if (current_index < m_stackedWidget->count() - 1) {
-            m_stackedWidget->setCurrentIndex(current_index + 1);
-            updateNavigationButtons();
+    // The image page's one way on, once an image is selected. There is no Next: no step follows
+    // drive selection but the write itself, which Flash starts.
+    m_flash_to_disk_button = new QPushButton(tr("Flash to Disk"), this);
+    m_flash_to_disk_button->setEnabled(false);
+    m_flash_to_disk_button->setAccessibleName(QStringLiteral("Flash to Disk"));
+    m_flash_to_disk_button->setToolTip(QStringLiteral("Choose the drives to write the image to"));
+    m_flash_to_disk_button->setStyleSheet(ui::kPrimaryButtonStyle);
+    chrome->addFooterWidget(m_flash_to_disk_button, FooterRole::Primary);
+    connect(m_flash_to_disk_button, &QPushButton::clicked, this, [this] {
+        if (m_is_flashing || m_selected_image_path.isEmpty()) {
+            return;
         }
+        m_stacked_widget->setCurrentIndex(kDriveSelectionPageIndex);
+        updateNavigationButtons();
     });
 
-    m_flashButton = new QPushButton("Flash!", this);
-    m_flashButton->setEnabled(false);
-    m_flashButton->setAccessibleName(QStringLiteral("Flash Drive"));
-    m_flashButton->setToolTip(QStringLiteral("Write the selected image to the target drive"));
-    m_flashButton->setStyleSheet(ui::kPrimaryButtonStyle);
-    button_layout->addWidget(m_flashButton);
-    connect(m_flashButton,
+    m_flash_button = new QPushButton(tr("Flash"), this);
+    m_flash_button->setEnabled(false);
+    m_flash_button->setAccessibleName(QStringLiteral("Flash Drive"));
+    m_flash_button->setToolTip(QStringLiteral("Write the selected image to the target drive"));
+    m_flash_button->setStyleSheet(ui::kPrimaryButtonStyle);
+    chrome->addFooterWidget(m_flash_button, FooterRole::Primary);
+    connect(m_flash_button,
             &QPushButton::clicked,
             this,
             &ImageFlasherPanel::onFlashClicked,
@@ -378,12 +369,15 @@ void ImageFlasherPanel::setupNavigationButtons(QVBoxLayout* page_layout) {
 }
 
 void ImageFlasherPanel::createImageSelectionPage() {
-    Q_ASSERT(m_stackedWidget);
-    m_imageSelectionPage = new QWidget();
-    auto* layout = new QVBoxLayout(m_imageSelectionPage);
+    Q_ASSERT(m_stacked_widget);
+    m_image_selection_page = new QWidget();
+    auto* layout = new QVBoxLayout(m_image_selection_page);
+    // A stacked page sits inside the panel's own margin (UI standard section 2).
+    layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
     layout->setSpacing(sak::ui::kSpacingLarge);
 
-    auto* step_label = new QLabel("Step 1: Select Image", m_imageSelectionPage);
+    auto* step_label = new QLabel("Step 1: Select Image", m_image_selection_page);
     step_label->setStyleSheet(sak::ui::fontSizeWeightColorStyle(
         sak::ui::kFontSizeSection, sak::ui::kFontWeightBold, sak::ui::kColorTextHeading));
     layout->addWidget(step_label);
@@ -391,52 +385,52 @@ void ImageFlasherPanel::createImageSelectionPage() {
     createDownloadCards(layout);
 
     // Selected file indicator (later filled with the chosen image's file name).
-    m_imagePathLabel = sak::plainTextLabel("No image selected", m_imageSelectionPage);
-    m_imagePathLabel->setWordWrap(true);
-    layout->addWidget(m_imagePathLabel);
+    m_image_path_label = sak::plainTextLabel("No image selected", m_image_selection_page);
+    m_image_path_label->setWordWrap(true);
+    layout->addWidget(m_image_path_label);
 
     // ISO detailed info group (hidden until an image is analyzed)
-    m_isoInfoGroup = new QGroupBox("Image Details", m_imageSelectionPage);
-    m_isoInfoGroup->setStyleSheet(
-        sak::ui::groupBoxPanelStyle(sak::ui::kColorTextHeading, sak::ui::kColorBorderDefault));
-    m_isoInfoGrid = new QGridLayout(m_isoInfoGroup);
-    m_isoInfoGrid->setSpacing(sak::ui::kSpacingSmall);
-    m_isoInfoGrid->setColumnMinimumWidth(0, kIsoInfoLabelColumnMinWidth);
+    // The theme's one group-box look: its own sheet drew a second legend style, and its bold title
+    // weight cascaded into every label of the group.
+    m_iso_info_group = new QGroupBox("Image Details", m_image_selection_page);
+    m_iso_info_grid = new QGridLayout(m_iso_info_group);
+    m_iso_info_grid->setSpacing(sak::ui::kSpacingSmall);
+    m_iso_info_grid->setColumnMinimumWidth(0, kIsoInfoLabelColumnMinWidth);
     // The values take the spare width: shared equally, it put them ~590 px from their labels.
-    m_isoInfoGrid->setColumnStretch(1, 1);
+    m_iso_info_grid->setColumnStretch(1, 1);
 
     auto add_info_row = [this](int row, const QString& label_text, QLabel*& value_out) {
-        auto* key = new QLabel(label_text, m_isoInfoGroup);
+        auto* key = new QLabel(label_text, m_iso_info_group);
         key->setStyleSheet(sak::ui::fontWeightAndColorStyle(sak::ui::kFontWeightSemibold,
                                                             sak::ui::kColorTextSecondary));
         // Every value here is parsed out of the selected image (volume label, publisher, OS name,
         // edition list), so it is author-controlled and is shown verbatim, never as markup.
-        value_out = sak::plainTextLabel("-", m_isoInfoGroup);
+        value_out = sak::plainTextLabel("-", m_iso_info_group);
         value_out->setWordWrap(true);
         value_out->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        m_isoInfoGrid->addWidget(key, row, 0, Qt::AlignTop);
-        m_isoInfoGrid->addWidget(value_out, row, 1);
+        m_iso_info_grid->addWidget(key, row, 0, Qt::AlignTop);
+        m_iso_info_grid->addWidget(value_out, row, 1);
     };
 
     int info_row = 0;
-    add_info_row(info_row++, "OS:", m_infoOsLabel);
-    add_info_row(info_row++, "Architecture:", m_infoArchLabel);
-    add_info_row(info_row++, "Size:", m_infoSizeLabel);
-    add_info_row(info_row++, "Format:", m_infoFormatLabel);
-    add_info_row(info_row++, "Boot Type:", m_infoBootLabel);
-    add_info_row(info_row++, "File System:", m_infoFilesysLabel);
-    add_info_row(info_row++, "Volume Label:", m_infoVolLabel);
-    add_info_row(info_row++, "Publisher:", m_infoPublisherLabel);
-    add_info_row(info_row++, "Created:", m_infoDateLabel);
-    add_info_row(info_row++, "Editions:", m_infoEditionsLabel);
+    add_info_row(info_row++, "OS:", m_info_os_label);
+    add_info_row(info_row++, "Architecture:", m_info_arch_label);
+    add_info_row(info_row++, "Size:", m_info_size_label);
+    add_info_row(info_row++, "Format:", m_info_format_label);
+    add_info_row(info_row++, "Boot Type:", m_info_boot_label);
+    add_info_row(info_row++, "File System:", m_info_filesys_label);
+    add_info_row(info_row++, "Volume Label:", m_info_vol_label);
+    add_info_row(info_row++, "Publisher:", m_info_publisher_label);
+    add_info_row(info_row++, "Created:", m_info_date_label);
+    add_info_row(info_row++, "Editions:", m_info_editions_label);
 
-    m_isoInfoGroup->hide();
-    layout->addWidget(m_isoInfoGroup);
+    m_iso_info_group->hide();
+    layout->addWidget(m_iso_info_group);
 
     layout->addStretch();
 
-    Q_ASSERT(m_imagePathLabel);
-    m_stackedWidget->addWidget(m_imageSelectionPage);
+    Q_ASSERT(m_image_path_label);
+    m_stacked_widget->addWidget(m_image_selection_page);
 }
 
 // ============================================================================
@@ -467,7 +461,7 @@ QFrame* ImageFlasherPanel::buildIsoDownloadCard(QWidget* parent,
 
 void ImageFlasherPanel::addMicrosoftDownloadCard(QHBoxLayout* card_row) {
     auto* ms_card =
-        buildIsoDownloadCard(m_imageSelectionPage,
+        buildIsoDownloadCard(m_image_selection_page,
                              {.icon_path = QStringLiteral(":/icons/icons/microsoft_logo.svg"),
                               .title = tr("Windows from Microsoft"),
                               .description = tr("Download an official Windows ISO directly"
@@ -476,7 +470,7 @@ void ImageFlasherPanel::addMicrosoftDownloadCard(QHBoxLayout* card_row) {
                               .access_name = QStringLiteral("Open Microsoft Download"),
                               .tip = QStringLiteral("Open the official Microsoft Windows ISO"
                                                     " download page")},
-                             m_microsoftWindowsDownloadButton);
+                             m_microsoft_windows_download_button);
 
     // Add a tip label to the MS card
     auto* ms_tip = new QLabel(tr("Tip: Downloading directly from Microsoft is often faster "
@@ -486,12 +480,12 @@ void ImageFlasherPanel::addMicrosoftDownloadCard(QHBoxLayout* card_row) {
     ms_tip->setAlignment(Qt::AlignCenter);
     ms_tip->setStyleSheet(sak::ui::cardDescriptionTextStyle());
     auto* ms_layout = ms_card->layout();
-    ms_layout->removeWidget(m_microsoftWindowsDownloadButton);
+    ms_layout->removeWidget(m_microsoft_windows_download_button);
     ms_layout->addWidget(ms_tip);
     static_cast<QVBoxLayout*>(ms_layout)->addStretch();
-    ms_layout->addWidget(m_microsoftWindowsDownloadButton);
+    ms_layout->addWidget(m_microsoft_windows_download_button);
 
-    connect(m_microsoftWindowsDownloadButton,
+    connect(m_microsoft_windows_download_button,
             &QPushButton::clicked,
             this,
             &ImageFlasherPanel::onOpenMicrosoftWindowsDownloadClicked,
@@ -501,7 +495,7 @@ void ImageFlasherPanel::addMicrosoftDownloadCard(QHBoxLayout* card_row) {
 
 void ImageFlasherPanel::addUupDownloadCard(QHBoxLayout* card_row) {
     card_row->addWidget(
-        buildIsoDownloadCard(m_imageSelectionPage,
+        buildIsoDownloadCard(m_image_selection_page,
                              {.icon_path = QStringLiteral(":/icons/icons/uup_logo.svg"),
                               .title = tr("Windows via UUP"),
                               .description = tr("Build a custom Windows ISO from UUP update"
@@ -509,8 +503,8 @@ void ImageFlasherPanel::addUupDownloadCard(QHBoxLayout* card_row) {
                               .button_text = tr("Download and Build ISO"),
                               .access_name = QStringLiteral("Download and Build ISO"),
                               .tip = QStringLiteral("Download a Windows 11 ISO using UUP dump")},
-                             m_downloadWindowsButton));
-    connect(m_downloadWindowsButton,
+                             m_download_windows_button));
+    connect(m_download_windows_button,
             &QPushButton::clicked,
             this,
             &ImageFlasherPanel::onDownloadWindowsClicked,
@@ -519,16 +513,20 @@ void ImageFlasherPanel::addUupDownloadCard(QHBoxLayout* card_row) {
 
 void ImageFlasherPanel::addLinuxDownloadCard(QHBoxLayout* card_row) {
     card_row->addWidget(
-        buildIsoDownloadCard(m_imageSelectionPage,
-                             {.icon_path = QStringLiteral(":/icons/icons/tux_logo.svg"),
-                              .title = tr("Linux ISO"),
-                              .description = tr("Download a Linux distribution ISO"
-                                                " - Ubuntu, Fedora, Debian, and more."),
-                              .button_text = tr("Download Linux ISO"),
-                              .access_name = QStringLiteral("Download Linux ISO"),
-                              .tip = QStringLiteral("Download a Linux distribution ISO image")},
-                             m_downloadLinuxButton));
-    connect(m_downloadLinuxButton,
+        buildIsoDownloadCard(m_image_selection_page,
+                             {
+                                 .icon_path = QStringLiteral(":/icons/icons/tux_logo.svg"),
+                                 .title = tr("Linux & Boot Tools"),
+                                 .description = tr("Linux, rescue, disk, memory-test and server"
+                                                   " images, each checked against its vendor's"
+                                                   " checksum and signature."),
+                                 .button_text = tr("Download Boot Image"),
+                                 .access_name = QStringLiteral("Download Boot Image"),
+                                 .tip = QStringLiteral("Download a verified boot image: Linux, "
+                                                       "rescue, disk tools, memory tests, servers"),
+                             },
+                             m_download_linux_button));
+    connect(m_download_linux_button,
             &QPushButton::clicked,
             this,
             &ImageFlasherPanel::onDownloadLinuxClicked,
@@ -554,136 +552,157 @@ void ImageFlasherPanel::createSelectImageButton(QVBoxLayout* page_layout) {
     auto* select_row = new QHBoxLayout();
     select_row->addStretch();
 
-    m_selectImageButton = new QPushButton(tr("Select Image File"), m_imageSelectionPage);
-    m_selectImageButton->setMinimumHeight(sak::kButtonHeightTall);
-    m_selectImageButton->setMinimumWidth(kSelectImageButtonWidth);
-    m_selectImageButton->setStyleSheet(sak::ui::kPrimaryButtonStyle);
-    m_selectImageButton->setAccessibleName(QStringLiteral("Select Image File"));
-    m_selectImageButton->setAccessibleDescription(QStringLiteral("Browse ISO File"));
-    m_selectImageButton->setToolTip(QStringLiteral("Browse for a local disk image file to flash"));
-    connect(m_selectImageButton,
+    // A text button below the download cards, not on one: the standard 32 px (owner, 2026-11-19),
+    // which the field-height policy gives it; only an action card's buttons are 48.
+    m_select_image_button = new QPushButton(tr("Select Image File"), m_image_selection_page);
+    m_select_image_button->setMinimumWidth(kSelectImageButtonWidth);
+    m_select_image_button->setStyleSheet(sak::ui::kPrimaryButtonStyle);
+    m_select_image_button->setAccessibleName(QStringLiteral("Select Image File"));
+    m_select_image_button->setAccessibleDescription(QStringLiteral("Browse ISO File"));
+    m_select_image_button->setToolTip(
+        QStringLiteral("Browse for a local disk image file to flash"));
+    connect(m_select_image_button,
             &QPushButton::clicked,
             this,
             &ImageFlasherPanel::onSelectImageClicked,
             Qt::QueuedConnection);
 
-    select_row->addWidget(m_selectImageButton);
+    select_row->addWidget(m_select_image_button);
     select_row->addStretch();
 
     page_layout->addLayout(select_row);
 }
 
 void ImageFlasherPanel::createDriveSelectionPage() {
-    m_driveSelectionPage = new QWidget();
-    auto* layout = new QVBoxLayout(m_driveSelectionPage);
+    m_drive_selection_page = new QWidget();
+    auto* layout = new QVBoxLayout(m_drive_selection_page);
+    // A stacked page sits inside the panel's own margin (UI standard section 2).
+    layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
-    auto* group_box = new QGroupBox("Step 2: Select Target Drives", m_driveSelectionPage);
+    auto* group_box = new QGroupBox("Step 2: Select Target Drives", m_drive_selection_page);
     auto* group_layout = new QVBoxLayout(group_box);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
-    // The empty-state message now lives in the list overlay below; this label carries only the
-    // running drive count, filled in by onDriveListUpdated once a scan result arrives.
-    m_driveCountLabel = new QLabel(group_box);
-    group_layout->addWidget(m_driveCountLabel);
-
-    m_driveListWidget = new QListWidget(group_box);
-    m_driveListWidget->setSelectionMode(QAbstractItemView::MultiSelection);
-    m_driveListWidget->setAccessibleName(QStringLiteral("Target Drive List"));
-    m_driveListWidget->setToolTip(QStringLiteral("Select one or more target drives to flash"));
-    group_layout->addWidget(m_driveListWidget);
+    // The empty-state message lives in the list overlay below; the drive count is in the status
+    // bar while this page is shown (updateDriveCountStatus), not in a label of its own.
+    m_drive_list_widget = new QListWidget(group_box);
+    m_drive_list_widget->setSelectionMode(QAbstractItemView::MultiSelection);
+    m_drive_list_widget->setAccessibleName(QStringLiteral("Target Drive List"));
+    m_drive_list_widget->setToolTip(QStringLiteral("Select one or more target drives to flash"));
+    group_layout->addWidget(m_drive_list_widget);
     // Designed empty state over the drive-list body (R5-G20-7). DriveScanner exposes no
     // scan-start signal and emits drivesUpdated only on a change, so there is no reliable hook
     // to lift a loading overlay on a machine with zero drives; an empty-only overlay avoids a
     // stranded "loading" message. Parented to the list, it self-manages its lifetime.
-    new sak::ui::ViewEmptyState(m_driveListWidget,
+    new sak::ui::ViewEmptyState(m_drive_list_widget,
                                 tr("No removable drives detected - insert a USB drive or SD card"));
-    connect(m_driveListWidget,
+    connect(m_drive_list_widget,
             &QListWidget::itemSelectionChanged,
             this,
             &ImageFlasherPanel::onDriveSelectionChanged);
 
-    m_showAllDrivesCheckBox = new QCheckBox("Show all drives (including system drive)", group_box);
-    m_showAllDrivesCheckBox->setAccessibleName(m_showAllDrivesCheckBox->text());
-    m_showAllDrivesCheckBox->setToolTip(
+    m_show_all_drives_check_box = new QCheckBox("Show all drives (including system drive)",
+                                                group_box);
+    m_show_all_drives_check_box->setAccessibleName(m_show_all_drives_check_box->text());
+    m_show_all_drives_check_box->setToolTip(
         QStringLiteral("Include non-removable and system drives in "
                        "the list"));
-    group_layout->addWidget(m_showAllDrivesCheckBox);
-    connect(m_showAllDrivesCheckBox, &QCheckBox::toggled, [this]() { onDriveListUpdated(); });
+    group_layout->addWidget(m_show_all_drives_check_box);
+    connect(m_show_all_drives_check_box, &QCheckBox::toggled, [this] { onDriveListUpdated(); });
 
     layout->addWidget(group_box);
-    m_stackedWidget->addWidget(m_driveSelectionPage);
+    m_stacked_widget->addWidget(m_drive_selection_page);
 }
 
 void ImageFlasherPanel::createFlashProgressPage() {
-    m_flashProgressPage = new QWidget();
-    auto* layout = new QVBoxLayout(m_flashProgressPage);
+    m_flash_progress_page = new QWidget();
+    auto* layout = new QVBoxLayout(m_flash_progress_page);
+    // A stacked page sits inside the panel's own margin (UI standard section 2).
+    layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
-    auto* group_box = new QGroupBox("Step 3: Flashing...", m_flashProgressPage);
+    auto* group_box = new QGroupBox("Step 3: Flashing...", m_flash_progress_page);
     auto* group_layout = new QVBoxLayout(group_box);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
-    m_flashStateLabel = new QLabel("Preparing...", group_box);
-    QFont state_font = m_flashStateLabel->font();
+    m_flash_state_label = new QLabel("Preparing...", group_box);
+    QFont state_font = m_flash_state_label->font();
     state_font.setBold(true);
-    m_flashStateLabel->setFont(state_font);
-    group_layout->addWidget(m_flashStateLabel);
+    m_flash_state_label->setFont(state_font);
+    group_layout->addWidget(m_flash_state_label);
 
-    m_flashDetailsLabel = new QLabel("", group_box);
-    group_layout->addWidget(m_flashDetailsLabel);
+    m_flash_details_label = new QLabel("", group_box);
+    group_layout->addWidget(m_flash_details_label);
 
-    m_flashSpeedLabel = new QLabel("", group_box);
-    group_layout->addWidget(m_flashSpeedLabel);
+    m_flash_speed_label = new QLabel("", group_box);
+    group_layout->addWidget(m_flash_speed_label);
 
     group_layout->addStretch();
 
-    m_cancelButton = new QPushButton("Cancel", group_box);
-    m_cancelButton->setAccessibleName(QStringLiteral("Cancel Flash"));
-    m_cancelButton->setToolTip(QStringLiteral("Cancel the current flash operation"));
-    m_cancelButton->setStyleSheet(ui::kDangerButtonStyle);
-    group_layout->addWidget(m_cancelButton);
-    connect(m_cancelButton,
+    // The running write's Cancel is the footer row's last button, as on every page with a job.
+    m_cancel_button = new QPushButton(tr("Cancel"), this);
+    m_cancel_button->setAccessibleName(QStringLiteral("Cancel Flash"));
+    m_cancel_button->setToolTip(QStringLiteral("Cancel the current flash operation"));
+    m_cancel_button->setStyleSheet(ui::kDangerButtonStyle);
+    m_cancel_button->hide();
+    PanelChrome::of(this)->addFooterWidget(m_cancel_button, FooterRole::Cancel);
+    connect(m_cancel_button,
             &QPushButton::clicked,
             this,
             &ImageFlasherPanel::onCancelClicked,
             Qt::QueuedConnection);
 
     layout->addWidget(group_box);
-    m_stackedWidget->addWidget(m_flashProgressPage);
+    m_stacked_widget->addWidget(m_flash_progress_page);
 }
 
 void ImageFlasherPanel::createCompletionPage() {
-    m_completionPage = new QWidget();
-    auto* layout = new QVBoxLayout(m_completionPage);
+    m_completion_page = new QWidget();
+    auto* layout = new QVBoxLayout(m_completion_page);
+    // A stacked page sits inside the panel's own margin (UI standard section 2).
+    layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
-    auto* group_box = new QGroupBox("Flash Complete", m_completionPage);
-    m_completionGroup = group_box;
+    auto* group_box = new QGroupBox("Flash Complete", m_completion_page);
+    m_completion_group = group_box;
     auto* group_layout = new QVBoxLayout(group_box);
+    // The theme pads a group box (UI standard section 2).
+    group_layout->setContentsMargins(
+        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
-    m_completionMessageLabel = new QLabel("", group_box);
-    QFont msg_font = m_completionMessageLabel->font();
+    m_completion_message_label = new QLabel("", group_box);
+    QFont msg_font = m_completion_message_label->font();
     msg_font.setPointSize(kCompletionMessageFontSize);
     msg_font.setBold(true);
-    m_completionMessageLabel->setFont(msg_font);
-    group_layout->addWidget(m_completionMessageLabel);
+    m_completion_message_label->setFont(msg_font);
+    group_layout->addWidget(m_completion_message_label);
 
-    m_completionDetailsLabel = new QLabel("", group_box);
-    m_completionDetailsLabel->setWordWrap(true);
-    group_layout->addWidget(m_completionDetailsLabel);
+    m_completion_details_label = new QLabel("", group_box);
+    m_completion_details_label->setWordWrap(true);
+    group_layout->addWidget(m_completion_details_label);
 
-    // Under the details, not at the foot of a page as tall as the tallest page: there the fixed
-    // footer cut it to a 9 px strip (dark re-check DN3, both themes).
-    m_flashAnotherButton = new QPushButton("Flash Another", group_box);
-    m_flashAnotherButton->setAccessibleName(QStringLiteral("Flash Another Drive"));
-    m_flashAnotherButton->setToolTip(QStringLiteral("Start over and flash another drive"));
-    m_flashAnotherButton->setStyleSheet(ui::kPrimaryButtonStyle);
-    group_layout->addWidget(m_flashAnotherButton);
-    connect(m_flashAnotherButton, &QPushButton::clicked, [this]() {
-        m_stackedWidget->setCurrentIndex(kImageSelectionPageIndex);
-        m_currentPage = kImageSelectionPageIndex;
+    // The completion page's primary, in the footer row: at the foot of a page as tall as the
+    // tallest page, the fixed footer cut it to a 9 px strip (dark re-check DN3, both themes).
+    m_flash_another_button = new QPushButton(tr("Flash Another"), this);
+    m_flash_another_button->setAccessibleName(QStringLiteral("Flash Another Drive"));
+    m_flash_another_button->setToolTip(QStringLiteral("Start over and flash another drive"));
+    m_flash_another_button->setStyleSheet(ui::kPrimaryButtonStyle);
+    m_flash_another_button->hide();
+    PanelChrome::of(this)->addFooterWidget(m_flash_another_button, FooterRole::Primary);
+    connect(m_flash_another_button, &QPushButton::clicked, this, [this] {
+        m_stacked_widget->setCurrentIndex(kImageSelectionPageIndex);
+        m_current_page = kImageSelectionPageIndex;
         updateNavigationButtons();
     });
 
     layout->addWidget(group_box);
     layout->addStretch();
-    m_stackedWidget->addWidget(m_completionPage);
+    m_stacked_widget->addWidget(m_completion_page);
 }
 
 bool ImageFlasherPanel::loadImageFile(const QString& file_path) {
@@ -704,34 +723,18 @@ void ImageFlasherPanel::onSelectImageClicked() {
 }
 
 void ImageFlasherPanel::onDownloadWindowsClicked() {
-    Q_ASSERT(m_isoDownloader);
-    Q_ASSERT(m_stackedWidget);
-    auto* dialog = new WindowsISODownloadDialog(m_isoDownloader.get(), this);
+    Q_ASSERT(m_iso_downloader);
+    Q_ASSERT(m_stacked_widget);
+    auto* dialog = new WindowsISODownloadDialog(m_iso_downloader.get(), this);
 
     connect(dialog,
             &WindowsISODownloadDialog::downloadCompleted,
             this,
             [this](const QString& file_path) {
-                // onImageSelected returns false when the downloaded file fails
-                // validation, and has already said why. Offering to flash it then
-                // -- and navigating to drive selection -- advertised an image that
-                // was never selected, and left Flash reachable with no image at all.
-                if (!onImageSelected(file_path)) {
-                    return;
-                }
-
-                auto reply = sak::showQuestionLogged(
-                    this,
-                    "ISO Downloaded",
-                    QString("Windows ISO downloaded successfully!\n\n%1\n\n"
-                            "Would you like to flash this image to a USB drive now?")
-                        .arg(QFileInfo(file_path).fileName()),
-                    QMessageBox::Yes | QMessageBox::No);
-
-                if (reply == QMessageBox::Yes) {
-                    m_stackedWidget->setCurrentIndex(kDriveSelectionPageIndex);
-                    updateNavigationButtons();
-                }
+                offerToFlashDownloadedImage(file_path,
+                                            QStringLiteral("ISO Build Complete"),
+                                            QStringLiteral(
+                                                "The Windows ISO was built and checked."));
             });
 
     dialog->exec();
@@ -740,7 +743,7 @@ void ImageFlasherPanel::onDownloadWindowsClicked() {
 
 void ImageFlasherPanel::onOpenMicrosoftWindowsDownloadClicked() {
     const QUrl microsoft_windows_iso_url("https://www.microsoft.com/software-download/windows11");
-    if (!QDesktopServices::openUrl(microsoft_windows_iso_url)) {
+    if (!sak::openWebUrlInShell(microsoft_windows_iso_url)) {
         logWarning("Could not open the Microsoft download page in your default browser.");
         // Tell the user what to do next: the URL is a fixed, author-controlled literal, so
         // handing it back for a manual copy/paste is safe and leaves them a way forward.
@@ -754,75 +757,84 @@ void ImageFlasherPanel::onOpenMicrosoftWindowsDownloadClicked() {
 }
 
 void ImageFlasherPanel::onDownloadLinuxClicked() {
-    Q_ASSERT(m_linuxIsoDownloader);
-    Q_ASSERT(m_stackedWidget);
-    auto* dialog = new LinuxISODownloadDialog(m_linuxIsoDownloader.get(), this);
+    Q_ASSERT(m_linux_iso_downloader);
+    Q_ASSERT(m_stacked_widget);
+    auto* dialog = new LinuxISODownloadDialog(m_linux_iso_downloader.get(), this);
 
     connect(
         dialog, &LinuxISODownloadDialog::downloadCompleted, this, [this](const QString& file_path) {
-            // Same as the Windows download flow: a downloaded image that fails
-            // validation is not a selected image, so do not offer to flash it.
-            if (!onImageSelected(file_path)) {
-                return;
-            }
-
-            auto reply = sak::showQuestionLogged(
-                this,
-                "ISO Downloaded",
-                QString("Linux ISO downloaded successfully!\n\n%1\n\n"
-                        "Would you like to flash this image to a USB drive now?")
-                    .arg(QFileInfo(file_path).fileName()),
-                QMessageBox::Yes | QMessageBox::No);
-
-            if (reply == QMessageBox::Yes) {
-                m_stackedWidget->setCurrentIndex(kDriveSelectionPageIndex);
-                updateNavigationButtons();
-            }
+            offerToFlashDownloadedImage(file_path,
+                                        QStringLiteral("Image Downloaded"),
+                                        QStringLiteral("The image was downloaded and verified."));
         });
 
     dialog->exec();
     dialog->deleteLater();
 }
 
+void ImageFlasherPanel::offerToFlashDownloadedImage(const QString& file_path,
+                                                    const QString& title,
+                                                    const QString& headline) {
+    Q_ASSERT(m_stacked_widget);
+    // The one box a finished download gets: the download dialogs close without one of their own.
+    // onImageSelected returns false when the file fails validation, and has already said why;
+    // offering to flash it then advertised an image that was never selected.
+    if (!onImageSelected(file_path)) {
+        return;
+    }
+    const auto reply =
+        sak::showQuestionLogged(this,
+                                title,
+                                QString("%1\n\nSaved to: %2\nSize: %3\n\n"
+                                        "Would you like to flash this image to a USB drive now?")
+                                    .arg(headline,
+                                         QDir::toNativeSeparators(file_path),
+                                         sak::formatBytes(QFileInfo(file_path).size())),
+                                QMessageBox::Yes | QMessageBox::No);
+    if (reply == QMessageBox::Yes) {
+        m_stacked_widget->setCurrentIndex(kDriveSelectionPageIndex);
+        updateNavigationButtons();
+    }
+}
+
 bool ImageFlasherPanel::onImageSelected(const QString& image_path) {
-    Q_ASSERT(m_imagePathLabel);
+    Q_ASSERT(m_image_path_label);
     // Fail closed: never select (or enable navigation for) an image that fails validation.
     if (!validateImageFile(image_path)) {
         return false;
     }
-    m_selectedImagePath = image_path;
+    m_selected_image_path = image_path;
 
     const QFileInfo file_info(image_path);
-    m_imageSize = file_info.size();
-    m_imageLastModified = file_info.lastModified();
+    m_image_size = file_info.size();
+    m_image_last_modified = file_info.lastModified();
 
-    m_imagePathLabel->setText(QString("Selected: %1").arg(file_info.fileName()));
+    m_image_path_label->setText(QString("Selected: %1").arg(file_info.fileName()));
 
-    m_detectedFormat = imageFormatLabel(FileImageSource::detectFormat(image_path));
+    m_detected_format = imageFormatLabel(FileImageSource::detectFormat(image_path));
 
     // Run ISO analyzer for detailed info
     populateIsoInfo(image_path);
 
-    m_nextButton->setEnabled(true);
     updateNavigationButtons();
 
     Q_EMIT statusMessage(QString("Image Flasher: %1 selected (%2)")
-                             .arg(file_info.fileName(), formatFileSize(m_imageSize)),
+                             .arg(file_info.fileName(), formatFileSize(m_image_size)),
                          kImageFlasherStatusTimeoutMs);
     logInfo(QString("Image selected: %1").arg(image_path).toStdString());
     return true;
 }
 
 void ImageFlasherPanel::onDriveListUpdated() {
-    Q_ASSERT(m_driveListWidget);
-    Q_ASSERT(m_driveScanner);
-    m_driveListWidget->clear();
+    Q_ASSERT(m_drive_list_widget);
+    Q_ASSERT(m_drive_scanner);
+    m_drive_list_widget->clear();
 
     QList<DriveInfo> drives;
-    if (m_showAllDrivesCheckBox->isChecked()) {
-        drives = m_driveScanner->getDrives();
+    if (m_show_all_drives_check_box->isChecked()) {
+        drives = m_drive_scanner->getDrives();
     } else {
-        drives = m_driveScanner->getRemovableDrives();
+        drives = m_drive_scanner->getRemovableDrives();
     }
 
     for (const auto& drive : drives) {
@@ -835,7 +847,7 @@ void ImageFlasherPanel::onDriveListUpdated() {
             text += " [SYSTEM DRIVE]";
         }
 
-        auto* item = new QListWidgetItem(text, m_driveListWidget);
+        auto* item = new QListWidgetItem(text, m_drive_list_widget);
         item->setData(Qt::UserRole, drive.devicePath);
         // Bind the concrete device identity to the row so a later swap can be detected.
         item->setData(Qt::UserRole + 1, driveIdentitySignature(drive));
@@ -846,19 +858,28 @@ void ImageFlasherPanel::onDriveListUpdated() {
         }
     }
 
-    m_driveCountLabel->setText(
-        tr("%1 available").arg(sak::countOf(drives.size(), tr("drive"), tr("drives"))));
+    updateDriveCountStatus(m_stacked_widget->currentIndex());
+}
+
+void ImageFlasherPanel::updateDriveCountStatus(int current_index) {
+    // In the status bar, not in a label on the page (owner, 2026-11-19); only while the drives
+    // are shown, as nothing on the other pages is about them.
+    PanelChrome::of(this)->setPrimary(
+        current_index == kDriveSelectionPageIndex
+            ? tr("%1 available")
+                  .arg(sak::countOf(m_drive_list_widget->count(), tr("drive"), tr("drives")))
+            : QString());
 }
 
 void ImageFlasherPanel::onDriveSelectionChanged() {
-    m_selectedDrives.clear();
-    m_selectedDriveSignatures.clear();
+    m_selected_drives.clear();
+    m_selected_drive_signatures.clear();
 
-    auto selected_items = m_driveListWidget->selectedItems();
+    const auto selected_items = m_drive_list_widget->selectedItems();
     for (auto* item : selected_items) {
         const QString path = item->data(Qt::UserRole).toString();
-        m_selectedDrives.append(path);
-        m_selectedDriveSignatures.insert(path, item->data(Qt::UserRole + 1).toString());
+        m_selected_drives.append(path);
+        m_selected_drive_signatures.insert(path, item->data(Qt::UserRole + 1).toString());
     }
 
     updateNavigationButtons();
@@ -888,26 +909,26 @@ void ImageFlasherPanel::onFlashProgress(const FlashProgress& progress) {
     Q_EMIT progressUpdate(static_cast<int>(progress.percentage), kPercentMax);
     if (progress.state == FlashState::Decompressing) {
         // Nothing is being written yet: these are bytes of the compressed file read so far.
-        m_flashDetailsLabel->setText(QString("Read: %1 / %2")
-                                         .arg(formatFileSize(progress.bytesWritten))
-                                         .arg(formatFileSize(progress.totalBytes)));
-        m_flashSpeedLabel->clear();
+        m_flash_details_label->setText(QString("Read: %1 / %2")
+                                           .arg(formatFileSize(progress.bytesWritten))
+                                           .arg(formatFileSize(progress.totalBytes)));
+        m_flash_speed_label->clear();
         return;
     }
-    m_flashDetailsLabel->setText(QString("Written: %1 / %2")
-                                     .arg(formatFileSize(progress.bytesWritten))
-                                     .arg(formatFileSize(progress.totalBytes)));
-    m_flashSpeedLabel->setText(QString("Speed: %1").arg(formatSpeed(progress.speedMBps)));
+    m_flash_details_label->setText(QString("Written: %1 / %2")
+                                       .arg(formatFileSize(progress.bytesWritten))
+                                       .arg(formatFileSize(progress.totalBytes)));
+    m_flash_speed_label->setText(QString("Speed: %1").arg(formatSpeed(progress.speedMBps)));
 }
 
 void ImageFlasherPanel::onFlashStateChanged(FlashState new_state, const QString& message) {
     (void)new_state;
-    if (m_cancelRequested) {
+    if (m_cancel_requested) {
         // "Stopping the write..." stays until the writer reports how it ended.
         logInfo(QString("Flash state: %1").arg(message).toStdString());
         return;
     }
-    m_flashStateLabel->setText(message);
+    m_flash_state_label->setText(message);
     // In the status bar as well, as the Windows USB steps are: a raw flash read "Ready" beside its
     // bar at 95% (review 3, S22).
     Q_EMIT statusMessage(QString("Image Flasher: %1").arg(message), sak::kTimerStatusDefaultMs);
@@ -915,9 +936,9 @@ void ImageFlasherPanel::onFlashStateChanged(FlashState new_state, const QString&
 }
 
 void ImageFlasherPanel::onFlashCompleted(const FlashResult& result) {
-    Q_ASSERT(m_completionDetailsLabel);
-    Q_ASSERT(m_completionMessageLabel);
-    if (m_cancelRequested && !result.success) {
+    Q_ASSERT(m_completion_details_label);
+    Q_ASSERT(m_completion_message_label);
+    if (m_cancel_requested && !result.success) {
         // Workers that had written report the bytes they wrote; a run stopped before its first
         // block (still reading a compressed image, or queued) reports none.
         showCancelledOutcome(cancelledDriveState(result.bytesWritten > 0
@@ -927,24 +948,24 @@ void ImageFlasherPanel::onFlashCompleted(const FlashResult& result) {
                              &result);
         return;
     }
-    m_isFlashing = false;
-    m_cancelRequested = false;
-    m_settingsButton->setEnabled(true);
-    m_completionGroup->setTitle(tr("Flash Complete"));
+    m_is_flashing = false;
+    m_cancel_requested = false;
+    m_settings_button->setEnabled(true);
+    m_completion_group->setTitle(tr("Flash Complete"));
 
     if (result.success) {
-        m_completionMessageLabel->setText(QString::fromUtf8(sak::ui::kStatusPrefixSuccess) +
-                                          tr("Flash completed successfully"));
-        m_completionMessageLabel->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorSuccess));
+        m_completion_message_label->setText(QString::fromUtf8(sak::ui::kStatusPrefixSuccess) +
+                                            tr("Flash completed successfully"));
+        m_completion_message_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorSuccess));
     } else {
-        m_completionMessageLabel->setText(QString::fromUtf8(sak::ui::kStatusPrefixError) +
-                                          tr("Flash completed with errors"));
-        m_completionMessageLabel->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorError));
+        m_completion_message_label->setText(QString::fromUtf8(sak::ui::kStatusPrefixError) +
+                                            tr("Flash completed with errors"));
+        m_completion_message_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorError));
     }
 
-    m_completionDetailsLabel->setText(buildCompletionDetails(result));
+    m_completion_details_label->setText(buildCompletionDetails(result));
 
-    m_stackedWidget->setCurrentWidget(m_completionPage);
+    m_stacked_widget->setCurrentWidget(m_completion_page);
     updateNavigationButtons();
 
     notifyFlashFinished(result);
@@ -1002,12 +1023,12 @@ void ImageFlasherPanel::notifyFlashFinished(const FlashResult& result) {
         return;
     }
 
-    if (m_notificationTray == nullptr) {
-        m_notificationTray = new QSystemTrayIcon(
+    if (m_notification_tray == nullptr) {
+        m_notification_tray = new QSystemTrayIcon(
             QIcon(QStringLiteral(":/icons/icons/panel_image_flasher.svg")), this);
     }
-    m_notificationTray->show();
-    m_notificationTray->showMessage(
+    m_notification_tray->show();
+    m_notification_tray->showMessage(
         tr("Image Flasher"),
         QString("Flash %1: %2 successful, %3 failed.")
             .arg(result.success ? tr("completed") : tr("finished with errors"))
@@ -1018,9 +1039,9 @@ void ImageFlasherPanel::notifyFlashFinished(const FlashResult& result) {
 
     // Drop the tray icon again once the message has had its time on screen; it exists
     // only to carry the notification, not to give the app a permanent tray presence.
-    QTimer::singleShot(kNotificationTimeoutMs, m_notificationTray, [this]() {
-        if (m_notificationTray) {
-            m_notificationTray->hide();
+    QTimer::singleShot(kNotificationTimeoutMs, m_notification_tray, [this] {
+        if (m_notification_tray) {
+            m_notification_tray->hide();
         }
     });
 }
@@ -1029,16 +1050,16 @@ void ImageFlasherPanel::onFlashError(const QString& error) {
     // Everything the coordinator reports this way happens before a writer starts: a write that
     // fails after that ends in flashCompleted, with the failed drives listed.
     showFlashFailure(error,
-                     m_selectedDrives.size() == 1
+                     m_selected_drives.size() == 1
                          ? QStringLiteral("Nothing was written to the target drive.")
                          : QStringLiteral("Nothing was written to the target drives."));
 }
 
 void ImageFlasherPanel::showFlashFailure(const QString& error, const QString& drive_state) {
-    Q_ASSERT(m_stackedWidget);
-    m_isFlashing = false;
-    m_cancelRequested = false;
-    m_settingsButton->setEnabled(true);
+    Q_ASSERT(m_stacked_widget);
+    m_is_flashing = false;
+    m_cancel_requested = false;
+    m_settings_button->setEnabled(true);
 
     // The message crosses a boundary from FlashCoordinator or from the Windows USB
     // creator's lastError(), which is default-empty. An empty reason must not turn
@@ -1053,7 +1074,7 @@ void ImageFlasherPanel::showFlashFailure(const QString& error, const QString& dr
         QString("The flash operation failed:\n\n%1\n\n%2").arg(reported, drive_state));
 
     // Return to drive selection so the user can see the state
-    m_stackedWidget->setCurrentIndex(1);
+    m_stacked_widget->setCurrentIndex(1);
     updateNavigationButtons();
 
     Q_EMIT flashFailed(reported);
@@ -1064,12 +1085,12 @@ void ImageFlasherPanel::showFlashFailure(const QString& error, const QString& dr
 }
 
 void ImageFlasherPanel::onCancelClicked() {
-    Q_ASSERT(m_flashStateLabel);
+    Q_ASSERT(m_flash_state_label);
     logWarning("Cancel Flash: User prompted to cancel flash operation.");
     auto reply = sak::showWarningLogged(
         this,
         "Cancel Flash",
-        m_selectedDrives.size() == 1
+        m_selected_drives.size() == 1
             ? "Are you sure you want to cancel the flash operation?\n\n"
               "WARNING: Cancelling mid-write may leave the target drive in an \n"
               "unusable state. You may need to reformat it before it can be used again."
@@ -1079,7 +1100,7 @@ void ImageFlasherPanel::onCancelClicked() {
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No);
 
-    if (reply != QMessageBox::Yes || !m_isFlashing) {
+    if (reply != QMessageBox::Yes || !m_is_flashing) {
         return;  // Declined, or the run ended while the question was open.
     }
 
@@ -1088,9 +1109,9 @@ void ImageFlasherPanel::onCancelClicked() {
     // terminal report (onFlashCompleted, or the Windows USB creator's failed), which says
     // whether anything had been written. Set before signalling: a coordinator with nothing
     // left running reports its outcome inside cancel().
-    m_cancelRequested = true;
-    m_flashStateLabel->setText(tr("Stopping the write..."));
-    m_flashSpeedLabel->clear();
+    m_cancel_requested = true;
+    m_flash_state_label->setText(tr("Stopping the write..."));
+    m_flash_speed_label->clear();
     updateNavigationButtons();
     Q_EMIT statusMessage(tr("Image Flasher: Stopping the write..."), sak::kTimerStatusDefaultMs);
 
@@ -1099,23 +1120,23 @@ void ImageFlasherPanel::onCancelClicked() {
     // Cancel previously signalled only the coordinator, so cancelling a Windows USB
     // creation asked nothing to stop. Signal every writer that currently exists. Both
     // cancels set an atomic flag the worker polls.
-    if (m_windowsUsbCreator != nullptr) {
-        m_windowsUsbCreator->cancel();
+    if (m_cancel_drive_tool) {
+        m_cancel_drive_tool();
     }
-    m_flashCoordinator->cancel();
+    m_flash_coordinator->cancel();
 
     // Nothing left running will ever report, so say what is known now rather than leave the
     // page on "Stopping" for good.
-    if (m_isFlashing && !writerStillRunning()) {
+    if (m_is_flashing && !writerStillRunning()) {
         logError("Cancel Flash: no writer was running to report the outcome");
-        showCancelledOutcome(cancelledDriveState(CancelledWrite::Unknown, m_selectedDrives.size()),
+        showCancelledOutcome(cancelledDriveState(CancelledWrite::Unknown, m_selected_drives.size()),
                              nullptr);
     }
 }
 
 bool ImageFlasherPanel::writerStillRunning() const {
-    return m_flashCoordinator->isFlashing() || m_flashCoordinator->hasRunningWriters() ||
-           (m_windowsUsbThread != nullptr && m_windowsUsbThread->isRunning());
+    return m_flash_coordinator->isFlashing() || m_flash_coordinator->hasRunningWriters() ||
+           (m_drive_tool_thread != nullptr && m_drive_tool_thread->isRunning());
 }
 
 QString ImageFlasherPanel::cancelledDriveState(CancelledWrite written, qsizetype drive_count) {
@@ -1140,21 +1161,21 @@ QString ImageFlasherPanel::cancelledDriveState(CancelledWrite written, qsizetype
 
 void ImageFlasherPanel::showCancelledOutcome(const QString& drive_state,
                                              const FlashResult* result) {
-    Q_ASSERT(m_completionMessageLabel);
-    m_isFlashing = false;
-    m_cancelRequested = false;
-    m_settingsButton->setEnabled(true);
+    Q_ASSERT(m_completion_message_label);
+    m_is_flashing = false;
+    m_cancel_requested = false;
+    m_settings_button->setEnabled(true);
 
-    m_completionGroup->setTitle(tr("Flash Cancelled"));
-    m_completionMessageLabel->setText(QString::fromUtf8(sak::ui::kStatusPrefixWarning) +
-                                      tr("Flash cancelled"));
-    m_completionMessageLabel->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorWarning));
-    m_completionDetailsLabel->setText(
+    m_completion_group->setTitle(tr("Flash Cancelled"));
+    m_completion_message_label->setText(QString::fromUtf8(sak::ui::kStatusPrefixWarning) +
+                                        tr("Flash cancelled"));
+    m_completion_message_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorWarning));
+    m_completion_details_label->setText(
         result == nullptr
             ? drive_state
             : QStringLiteral("%1\n\n%2").arg(drive_state, buildCompletionDetails(*result)));
 
-    m_stackedWidget->setCurrentWidget(m_completionPage);
+    m_stacked_widget->setCurrentWidget(m_completion_page);
     updateNavigationButtons();
 
     logWarning(("Flash cancelled: " + drive_state).toStdString());
@@ -1164,46 +1185,38 @@ void ImageFlasherPanel::showCancelledOutcome(const QString& drive_state,
 }
 
 void ImageFlasherPanel::updateNavigationButtons() {
-    Q_ASSERT(m_stackedWidget);
-    Q_ASSERT(m_backButton);
-    const int current_index = m_stackedWidget->currentIndex();
+    Q_ASSERT(m_stacked_widget);
+    Q_ASSERT(m_back_button);
+    const int current_index = m_stacked_widget->currentIndex();
 
-    // Back button: enabled on pages 1 (drive selection) and 3 (completion)
-    // Disabled during flashing (page 2) and on page 0 (nothing to go back to)
-    const bool can_go_back = !m_isFlashing && (current_index == kDriveSelectionPageIndex ||
-                                               current_index == kCompletionPageIndex);
-    m_backButton->setEnabled(can_go_back);
-    m_backButton->setVisible(current_index != kFlashProgressPageIndex);
+    // Back only on drive selection, to the image. The image page is the first step, no write is
+    // left mid-way, and the completion page starts over with Flash Another.
+    const bool on_drives = current_index == kDriveSelectionPageIndex && !m_is_flashing;
+    m_back_button->setEnabled(on_drives);
+    m_back_button->setVisible(on_drives);
 
-    // Next button: enabled based on page state
-    switch (current_index) {
-    case kImageSelectionPageIndex:
-        m_nextButton->setEnabled(!m_selectedImagePath.isEmpty());
-        m_nextButton->setVisible(true);
-        break;
-    case kDriveSelectionPageIndex:
-    case kFlashProgressPageIndex:
-    case kCompletionPageIndex:
-    default:
-        m_nextButton->setEnabled(false);
-        m_nextButton->setVisible(current_index == kImageSelectionPageIndex);
-        break;
-    }
+    // The image page has no Next: Flash to Disk appears once an image is selected.
+    const bool has_image = !m_selected_image_path.isEmpty();
+    m_flash_to_disk_button->setEnabled(has_image && !m_is_flashing);
+    m_flash_to_disk_button->setVisible(current_index == kImageSelectionPageIndex && has_image);
+
+    m_flash_another_button->setVisible(current_index == kCompletionPageIndex);
 
     updateFlashAndCancelButtons(current_index);
+    updateDriveCountStatus(current_index);
 }
 
 void ImageFlasherPanel::updateFlashAndCancelButtons(int current_index) {
     // Flash button: only visible and enabled on drive selection page when not flashing
-    m_flashButton->setVisible(current_index == kDriveSelectionPageIndex && !m_isFlashing);
+    m_flash_button->setVisible(current_index == kDriveSelectionPageIndex && !m_is_flashing);
     // An image is as necessary as a target. This used to gate on the drive list
     // alone, so a download whose image failed validation still left Flash enabled.
-    m_flashButton->setEnabled(!m_selectedDrives.isEmpty() && !m_selectedImagePath.isEmpty() &&
-                              !m_isFlashing);
+    m_flash_button->setEnabled(!m_selected_drives.isEmpty() && !m_selected_image_path.isEmpty() &&
+                               !m_is_flashing);
 
     // Cancel button: visible during flashing, spent once asked while the writer stops
-    m_cancelButton->setVisible(current_index == kFlashProgressPageIndex);
-    m_cancelButton->setEnabled(m_isFlashing && !m_cancelRequested);
+    m_cancel_button->setVisible(current_index == kFlashProgressPageIndex);
+    m_cancel_button->setEnabled(m_is_flashing && !m_cancel_requested);
 }
 
 bool ImageFlasherPanel::validateImageFile(const QString& file_path) {
@@ -1256,21 +1269,21 @@ bool ImageFlasherPanel::validateImageFile(const QString& file_path) {
 }
 
 bool ImageFlasherPanel::selectedImageUnchanged() const {
-    const QFileInfo info(m_selectedImagePath);
+    const QFileInfo info(m_selected_image_path);
     // Refuse if the source was swapped/truncated/removed since selection (identity == size + mtime
     // captured at selection). A same-size, same-mtime replacement is not detectable without a full
     // rehash, which is infeasible for multi-GB images on the UI thread.
-    return info.exists() && info.isFile() && info.size() == m_imageSize && m_imageSize > 0 &&
-           info.lastModified() == m_imageLastModified;
+    return info.exists() && info.isFile() && info.size() == m_image_size && m_image_size > 0 &&
+           info.lastModified() == m_image_last_modified;
 }
 
 bool ImageFlasherPanel::selectedDrivesIdentityUnchanged() const {
-    const QList<DriveInfo> current = m_driveScanner->getDrives();
-    for (const QString& path : m_selectedDrives) {
+    const QList<DriveInfo> current = m_drive_scanner->getDrives();
+    for (const QString& path : m_selected_drives) {
         const auto match =
             std::ranges::find_if(current, [&](const DriveInfo& d) { return d.devicePath == path; });
         if (match == current.cend() ||
-            driveIdentitySignature(*match) != m_selectedDriveSignatures.value(path)) {
+            driveIdentitySignature(*match) != m_selected_drive_signatures.value(path)) {
             return false;
         }
     }
@@ -1298,7 +1311,7 @@ bool ImageFlasherPanel::confirmSelectionStillValid() {
 QStringList ImageFlasherPanel::buildDriveDetailsList(bool& has_system_drive) const {
     QStringList drive_details;
     has_system_drive = false;
-    for (const auto& drive_path : m_selectedDrives) {
+    for (const auto& drive_path : m_selected_drives) {
         const QString label = findDriveDisplayText(drive_path);
         drive_details << QString("  \u2022 %1").arg(label);
         if (isSystemDrive(drive_path)) {
@@ -1309,9 +1322,9 @@ QStringList ImageFlasherPanel::buildDriveDetailsList(bool& has_system_drive) con
 }
 
 QStringList ImageFlasherPanel::selectedDrivesOverThreshold(qint64 threshold_bytes) const {
-    const QList<DriveInfo> current = m_driveScanner->getDrives();
+    const QList<DriveInfo> current = m_drive_scanner->getDrives();
     QStringList oversized;
-    for (const QString& drive_path : m_selectedDrives) {
+    for (const QString& drive_path : m_selected_drives) {
         const auto match = std::ranges::find_if(current, [&](const DriveInfo& d) {
             return d.devicePath == drive_path;
         });
@@ -1377,8 +1390,8 @@ bool ImageFlasherPanel::confirmLargeDrives() {
 }
 
 QString ImageFlasherPanel::findDriveDisplayText(const QString& device_path) const {
-    for (int i = 0; i < m_driveListWidget->count(); ++i) {
-        auto* item = m_driveListWidget->item(i);
+    for (int i = 0; i < m_drive_list_widget->count(); ++i) {
+        const auto* item = m_drive_list_widget->item(i);
         if (item->data(Qt::UserRole).toString() == device_path) {
             return item->text();
         }
@@ -1387,9 +1400,13 @@ QString ImageFlasherPanel::findDriveDisplayText(const QString& device_path) cons
 }
 
 QString ImageFlasherPanel::buildFlashConfirmationMessage(const QStringList& drive_details,
-                                                         bool is_windows_iso) const {
+                                                         ImageWriter writer) const {
     QString method_info;
-    if (is_windows_iso) {
+    if (writer == ImageWriter::Ventoy) {
+        method_info =
+            "\nMethod: Make it a Ventoy drive (Ventoy2Disk), then copy the image onto it\n"
+            "(Ventoy shows a menu of the images on the drive when it starts)";
+    } else if (writer == ImageWriter::WindowsUsb) {
         method_info =
             "\nMethod: Extract ISO to a FAT32 drive\n"
             "(Starts UEFI and BIOS PCs; a large install.wim is split into parts)";
@@ -1407,41 +1424,59 @@ QString ImageFlasherPanel::buildFlashConfirmationMessage(const QStringList& driv
                "ALL DATA on the %5 will be PERMANENTLY ERASED.\n"
                "This action CANNOT be undone.\n\n"
                "Are you absolutely sure you want to continue?")
-        .arg(QFileInfo(m_selectedImagePath).fileName(),
+        .arg(QFileInfo(m_selected_image_path).fileName(),
              one ? QStringLiteral("Target Drive") : QStringLiteral("Target Drives"),
              drive_details.join("\n"),
              method_info,
              one ? QStringLiteral("target drive") : QStringLiteral("target drives"));
 }
 
-bool ImageFlasherPanel::decideImageWriter(bool* is_windows_iso) {
+std::optional<ImageFlasherPanel::ImageWriter> ImageFlasherPanel::decideImageWriter() {
+    // An image the download library says starts only from a Ventoy drive (Hiren's BootCD PE)
+    // goes on one, never raw (owner's ruling, v0.9.4).
+    if (sak::image_catalog::needsVentoyDrive(m_selected_image_path)) {
+        return ImageWriter::Ventoy;
+    }
     // Which writer this image needs is decided from what is inside it. If that cannot be read,
     // stop here: guessing wrong erases the drive and then fails.
-    const WindowsUSBCreator::InstallImageCheck install_image =
-        CompressedImageSource::isCompressed(m_selectedImagePath)
-            ? WindowsUSBCreator::InstallImageCheck::NotFound
-            : WindowsUSBCreator::checkInstallImage(m_selectedImagePath);
+    // Looking inside runs the bundled 7-Zip over the image, which takes seconds on a large one:
+    // it runs on a worker thread, and a busy dialog says so if it takes a while (L15).
+    const QString image_path = m_selected_image_path;
+    const std::optional<WindowsUSBCreator::InstallImageCheck> checked =
+        sak::runWithBusyDialog<WindowsUSBCreator::InstallImageCheck>(
+            this,
+            tr("Flash"),
+            tr("Looking inside the image to choose how to write it..."),
+            [image_path] {
+                return CompressedImageSource::isCompressed(image_path)
+                           ? WindowsUSBCreator::InstallImageCheck::NotFound
+                           : WindowsUSBCreator::checkInstallImage(image_path);
+            });
+    if (!checked.has_value()) {
+        return std::nullopt;  // Cancelled before anything was changed.
+    }
+    const WindowsUSBCreator::InstallImageCheck install_image = *checked;
     if (install_image == WindowsUSBCreator::InstallImageCheck::Failed) {
         sak::showCriticalLogged(this,
                                 "Could Not Read Image",
                                 "Could not look inside the image to tell how it has to be written, "
                                 "so nothing was changed. The bundled 7-Zip tool may be missing "
                                 "from the application folder.");
-        return false;
+        return std::nullopt;
     }
-    *is_windows_iso = install_image == WindowsUSBCreator::InstallImageCheck::Found;
-    return true;
+    return install_image == WindowsUSBCreator::InstallImageCheck::Found ? ImageWriter::WindowsUsb
+                                                                        : ImageWriter::Raw;
 }
 
 void ImageFlasherPanel::showConfirmationDialog() {
-    Q_ASSERT(m_flashButton);
+    Q_ASSERT(m_flash_button);
     // Reaching here with no image selected is a real state, not an impossible one:
     // the Flash button's enabled state is derived from the drive list, and the two
     // download flows navigate to drive selection after offering "flash this now?".
     // Refuse with the accurate reason rather than continuing into
     // confirmSelectionStillValid(), which would report the image as CHANGED when in
     // fact none was ever selected.
-    if (m_selectedImagePath.isEmpty()) {
+    if (m_selected_image_path.isEmpty()) {
         sak::showWarningLogged(this,
                                "No Image Selected",
                                "No image is selected. Go back to step 1 and choose an image "
@@ -1449,8 +1484,8 @@ void ImageFlasherPanel::showConfirmationDialog() {
         return;
     }
 
-    bool is_windows_iso = false;
-    if (!decideImageWriter(&is_windows_iso)) {
+    const std::optional<ImageWriter> writer = decideImageWriter();
+    if (!writer) {
         return;
     }
 
@@ -1483,11 +1518,11 @@ void ImageFlasherPanel::showConfirmationDialog() {
         return;
     }
 
-    const QString message = buildFlashConfirmationMessage(drive_details, is_windows_iso);
-
-    const std::unique_ptr<QMessageBox> confirmation = eraseConfirmation(this, message);
-    sak::logDialogWarning(confirmation->windowTitle(), message, {});
-    if (confirmation->exec() != QMessageBox::Yes) {
+    bool may_install = false;
+    const bool confirmed = *writer == ImageWriter::Ventoy
+                               ? confirmVentoyTarget(drive_details, &may_install)
+                               : confirmErase(drive_details, *writer);
+    if (!confirmed) {
         return;
     }
 
@@ -1497,7 +1532,55 @@ void ImageFlasherPanel::showConfirmationDialog() {
         return;
     }
 
-    beginConfirmedFlash(is_windows_iso);
+    beginConfirmedFlash(*writer, may_install);
+}
+
+bool ImageFlasherPanel::confirmErase(const QStringList& drive_details, ImageWriter writer) {
+    const QString message = buildFlashConfirmationMessage(drive_details, writer);
+    const std::unique_ptr<QMessageBox> confirmation = eraseConfirmation(this, message);
+    sak::logDialogWarning(confirmation->windowTitle(), message, {});
+    return confirmation->exec() == QMessageBox::Yes;
+}
+
+bool ImageFlasherPanel::confirmVentoyTarget(const QStringList& drive_details, bool* may_install) {
+    const QString disk = m_selected_drives.size() == 1
+                             ? parseDiskNumberFromDevicePath(m_selected_drives.first())
+                             : QString();
+    if (disk.isEmpty()) {
+        sak::showWarningLogged(this,
+                               "Select One Drive",
+                               "An image that starts from a Ventoy drive goes on one drive at a "
+                               "time; select a single USB drive.");
+        return false;
+    }
+    if (sak::VentoyDriveWriter::driveLayout(disk.toInt()).has_ventoy) {
+        *may_install = false;
+        const auto answer = sak::showQuestionLogged(
+            this,
+            "Add to Ventoy Drive",
+            QString("Add %1 to this Ventoy drive?\n\n%2\n\nNothing on the drive is erased. A "
+                    "file of the same name on it is replaced.")
+                .arg(QFileInfo(m_selected_image_path).fileName(), drive_details.join("\n")),
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No);
+        return answer == QMessageBox::Yes;
+    }
+    // Not a Ventoy drive yet: Ventoy2Disk erases it, so the erase is confirmed twice.
+    *may_install = true;
+    return confirmErase(drive_details, ImageWriter::Ventoy) &&
+           typedEraseConfirmed(drive_details.join(QStringLiteral("; ")));
+}
+
+bool ImageFlasherPanel::typedEraseConfirmed(const QString& drive) {
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Type ERASE to Confirm"));
+    dialog.setLabelText(QString("Making this drive a Ventoy drive erases everything on it:\n\n"
+                                "%1\n\nType ERASE to continue.")
+                            .arg(drive));
+    dialog.setTextValue(QString());
+    sak::logDialogWarning(dialog.windowTitle(), dialog.labelText(), {});
+    return dialog.exec() == QDialog::Accepted &&
+           dialog.textValue().trimmed() == QStringLiteral("ERASE");
 }
 
 std::unique_ptr<QMessageBox> ImageFlasherPanel::eraseConfirmation(QWidget* parent,
@@ -1512,22 +1595,22 @@ std::unique_ptr<QMessageBox> ImageFlasherPanel::eraseConfirmation(QWidget* paren
     return box;
 }
 
-void ImageFlasherPanel::beginConfirmedFlash(bool is_windows_iso) {
+void ImageFlasherPanel::beginConfirmedFlash(ImageWriter writer, bool may_install) {
     // Disable UI immediately upon confirmation
-    m_isFlashing = true;
-    m_cancelRequested = false;
-    m_flashButton->setEnabled(false);
-    m_flashButton->setVisible(false);
-    m_settingsButton->setEnabled(false);
+    m_is_flashing = true;
+    m_cancel_requested = false;
+    m_flash_button->setEnabled(false);
+    m_flash_button->setVisible(false);
+    m_settings_button->setEnabled(false);
 
     // The progress page first, then its buttons: they are chosen by the page shown, and chosen
     // before the switch they were drive selection's, so a write had no Cancel (review 5, Z1).
     // The page shows this run only: a refusal before the first block left the last run's
     // "Written: 3.2 GB / 3.2 GB" and its speed on it, under the error box (fix batch 5, F).
-    m_flashStateLabel->setText("Preparing...");
-    m_flashDetailsLabel->clear();
-    m_flashSpeedLabel->clear();
-    m_stackedWidget->setCurrentWidget(m_flashProgressPage);
+    m_flash_state_label->setText("Preparing...");
+    m_flash_details_label->clear();
+    m_flash_speed_label->clear();
+    m_stacked_widget->setCurrentWidget(m_flash_progress_page);
     updateNavigationButtons();
 
     // The bar shows the run from its start, so each step's message stays in the status bar
@@ -1535,11 +1618,22 @@ void ImageFlasherPanel::beginConfirmedFlash(bool is_windows_iso) {
     // 5 s and the bar read "Ready" beside 6% (review 5, Z3).
     Q_EMIT progressUpdate(0, kPercentMax);
 
-    if (is_windows_iso) {
+    if (writer == ImageWriter::WindowsUsb) {
         createWindowsUSB();
         return;
     }
+    if (writer == ImageWriter::Ventoy) {
+        createVentoyDrive(may_install);
+        return;
+    }
 
+    // The raw start validates the targets and takes their volumes offline before the workers
+    // run, on this thread: start it from the event loop, so the "Preparing..." page above has
+    // painted by then instead of the click looking dead (L15).
+    QTimer::singleShot(0, this, &ImageFlasherPanel::startRawFlash);
+}
+
+void ImageFlasherPanel::startRawFlash() {
     // Apply the persisted Image Flasher settings before starting. Nothing read them back
     // before this: the settings dialog wrote validation mode and buffer size to
     // ConfigManager and no code ever asked for them, so every flash ran with the worker's
@@ -1547,17 +1641,16 @@ void ImageFlasherPanel::beginConfirmedFlash(bool is_windows_iso) {
     applyFlasherSettings();
 
     // Use raw disk imaging for other ISOs
-    if (!m_flashCoordinator->startFlash(m_selectedImagePath, m_selectedDrives)) {
-        // startFlash fails closed: every false-return path first emits flashError, wired to
-        // onFlashError on this same thread, so the specific reason has already been shown and
-        // m_isFlashing reset before startFlash returned. Only surface a generic last-resort
-        // error if -- against that contract -- nothing did, so a refused start can never leave
-        // the panel stuck on the progress page with no message. Naming the coordinator, as the
-        // old text did, leaked an internal identifier and told the user nothing to act on.
-        if (m_isFlashing) {
-            m_isFlashing = false;
-            onFlashError("The flash could not be started, and no reason was reported.");
-        }
+    // startFlash fails closed: every false-return path first emits flashError, wired to
+    // onFlashError on this same thread, so the specific reason has already been shown and
+    // m_is_flashing reset before startFlash returned. Only surface a generic last-resort error if
+    // -- against that contract -- nothing did, so a refused start can never leave the panel stuck
+    // on the progress page with no message. Naming the coordinator, as the old text did, leaked
+    // an internal identifier and told the user nothing to act on.
+    if (!m_flash_coordinator->startFlash(m_selected_image_path, m_selected_drives) &&
+        m_is_flashing) {
+        m_is_flashing = false;
+        onFlashError("The flash could not be started, and no reason was reported.");
     }
 }
 
@@ -1566,10 +1659,10 @@ void ImageFlasherPanel::connectWindowsUSBCreatorSignals(WindowsUSBCreator* creat
     Q_ASSERT(creator);
     Q_ASSERT(thread);
     connect(creator, &WindowsUSBCreator::statusChanged, this, [this](const QString& status) {
-        if (m_cancelRequested) {
+        if (m_cancel_requested) {
             return;  // "Stopping the write..." stays until the creator reports how it ended.
         }
-        m_flashStateLabel->setText(status);
+        m_flash_state_label->setText(status);
         // testpc1: the status bar read "Ready" beside its progress bar for a whole Windows USB
         // run, because each step reached only this page.
         Q_EMIT statusMessage(QString("Image Flasher: %1").arg(status), sak::kTimerStatusDefaultMs);
@@ -1579,23 +1672,7 @@ void ImageFlasherPanel::connectWindowsUSBCreatorSignals(WindowsUSBCreator* creat
         Q_EMIT progressUpdate(percentage, kPercentMax);
     });
 
-    connect(creator, &WindowsUSBCreator::completed, this, [this]() {
-        m_isFlashing = false;
-        FlashResult result;
-        result.success = true;
-        result.successfulDrives = m_selectedDrives;
-        result.bytesWritten = m_imageSize * m_selectedDrives.size();
-
-        // Windows installation media is written by WindowsUSBCreator, not by
-        // FlashCoordinator, so this path has to apply the eject-on-completion setting
-        // itself. Both paths run the same coordinator routine, so a Windows USB and a
-        // raw image report removal identically.
-        if (sak::ConfigManager::instance().getImageFlasherUnmountOnCompletion()) {
-            FlashCoordinator::ejectCompletedDrives(result);
-        }
-
-        onFlashCompleted(result);
-    });
+    connect(creator, &WindowsUSBCreator::completed, this, [this] { onDriveToolCompleted(); });
 
     const QPointer<WindowsUSBCreator> tracked(creator);
     connect(creator, &WindowsUSBCreator::failed, this, [this, tracked](const QString& error) {
@@ -1609,15 +1686,39 @@ void ImageFlasherPanel::connectWindowsUSBCreatorSignals(WindowsUSBCreator* creat
     connect(thread, &QThread::finished, this, [this]() {
         // The operation ended; forget the tracked pointers so the destructor
         // does not touch objects that deleteLater is about to reclaim.
-        m_windowsUsbCreator = nullptr;
-        m_windowsUsbThread = nullptr;
+        adoptDriveTool(nullptr, {}, nullptr);
     });
     connect(thread, &QThread::finished, creator, &QObject::deleteLater);
     connect(thread, &QThread::finished, thread, &QObject::deleteLater);
 }
 
+void ImageFlasherPanel::onDriveToolCompleted() {
+    m_is_flashing = false;
+    FlashResult result;
+    result.success = true;
+    result.successfulDrives = m_selected_drives;
+    result.bytesWritten = m_image_size * m_selected_drives.size();
+
+    // Windows installation media and Ventoy drives are written by their own tools, not by
+    // FlashCoordinator, so this path has to apply the eject-on-completion setting itself. Every
+    // path runs the same coordinator routine, so each reports removal identically.
+    if (sak::ConfigManager::instance().getImageFlasherUnmountOnCompletion()) {
+        FlashCoordinator::ejectCompletedDrives(result);
+    }
+
+    onFlashCompleted(result);
+}
+
+void ImageFlasherPanel::adoptDriveTool(QObject* tool,
+                                       std::function<void()> cancel,
+                                       QThread* thread) {
+    m_drive_tool = tool;
+    m_cancel_drive_tool = std::move(cancel);
+    m_drive_tool_thread = thread;
+}
+
 void ImageFlasherPanel::onWindowsUsbFailed(const QString& error, bool target_written) {
-    if (m_cancelRequested) {
+    if (m_cancel_requested) {
         // The technician stopped it: say what the drive holds now, not that the run failed.
         showCancelledOutcome(cancelledDriveState(target_written ? CancelledWrite::Written
                                                                 : CancelledWrite::NothingWritten,
@@ -1625,9 +1726,9 @@ void ImageFlasherPanel::onWindowsUsbFailed(const QString& error, bool target_wri
                              nullptr);
         return;
     }
-    m_isFlashing = false;
-    m_flashButton->setEnabled(true);
-    m_flashButton->setVisible(true);
+    m_is_flashing = false;
+    m_flash_button->setEnabled(true);
+    m_flash_button->setVisible(true);
     updateNavigationButtons();
     // This writer erases the drive first, so a failure after that may leave it with nothing
     // usable on it. One before it, a safety check that could not answer, left it as it was,
@@ -1652,11 +1753,11 @@ QString ImageFlasherPanel::parseDiskNumberFromDevicePath(const QString& device_p
 }
 
 void ImageFlasherPanel::createWindowsUSB() {
-    Q_ASSERT(m_flashStateLabel);
-    Q_ASSERT(m_flashButton);
-    if (m_selectedDrives.isEmpty()) {
+    Q_ASSERT(m_flash_state_label);
+    Q_ASSERT(m_flash_button);
+    if (m_selected_drives.isEmpty()) {
         sak::logError("Windows USB creation attempted with no target drives selected");
-        m_isFlashing = false;
+        m_is_flashing = false;
         Q_EMIT progressReset();
         sak::showCriticalLogged(this, "Error", "No target drives selected");
         return;
@@ -1665,50 +1766,107 @@ void ImageFlasherPanel::createWindowsUSB() {
     // Windows USB creation targets a single disk (diskpart). Extra drives were
     // silently dropped yet reported as written; reject instead of claiming
     // success for drives never touched.
-    if (m_selectedDrives.size() > 1) {
-        m_isFlashing = false;
-        m_flashButton->setEnabled(true);
-        m_flashButton->setVisible(true);
+    if (m_selected_drives.size() > 1) {
+        m_is_flashing = false;
+        m_flash_button->setEnabled(true);
+        m_flash_button->setVisible(true);
         updateNavigationButtons();
         onFlashError("Windows USB creation writes one drive at a time; select a single drive.");
         return;
     }
 
     // Initialize progress display
-    m_flashStateLabel->setText("Initializing...");
+    m_flash_state_label->setText("Initializing...");
 
     // Create Windows USB creator -- no parent, will be moved to worker thread
     auto* creator = new WindowsUSBCreator();
     auto* thread = new QThread(this);
     creator->moveToThread(thread);
-    m_windowsUsbCreator = creator;
-    m_windowsUsbThread = thread;
+    adoptDriveTool(creator, [creator] { creator->cancel(); }, thread);
 
     connectWindowsUSBCreatorSignals(creator, thread);
 
     // Extract disk number (hardware ID) from device path
-    const QString device_path = m_selectedDrives.first();
+    const QString device_path = m_selected_drives.first();
     const QString disk_number = parseDiskNumberFromDevicePath(device_path);
 
     if (disk_number.isEmpty()) {
         // Could not parse disk number - fail immediately
-        m_isFlashing = false;
-        m_flashButton->setEnabled(true);
-        m_flashButton->setVisible(true);
+        m_is_flashing = false;
+        m_flash_button->setEnabled(true);
+        m_flash_button->setVisible(true);
         updateNavigationButtons();
         onFlashError(QString("Could not identify disk number from %1").arg(device_path));
-        m_windowsUsbCreator = nullptr;
-        m_windowsUsbThread = nullptr;
+        adoptDriveTool(nullptr, {}, nullptr);
         creator->deleteLater();
         thread->deleteLater();
         return;
     }
 
     // Start the creation on the worker thread
-    const QString iso_path = m_selectedImagePath;
+    const QString iso_path = m_selected_image_path;
     connect(thread, &QThread::started, creator, [creator, iso_path, disk_number]() {
         creator->createBootableUSB(iso_path, disk_number);
     });
+    thread->start();
+}
+
+void ImageFlasherPanel::connectVentoyWriterSignals(sak::VentoyDriveWriter* writer,
+                                                   QThread* thread) {
+    Q_ASSERT(writer);
+    Q_ASSERT(thread);
+    connect(writer, &sak::VentoyDriveWriter::statusChanged, this, [this](const QString& status) {
+        if (m_cancel_requested) {
+            return;
+        }
+        m_flash_state_label->setText(status);
+        Q_EMIT statusMessage(QString("Image Flasher: %1").arg(status), sak::kTimerStatusDefaultMs);
+    });
+    connect(writer, &sak::VentoyDriveWriter::progressUpdated, this, [this](int percentage) {
+        Q_EMIT progressUpdate(percentage, kPercentMax);
+    });
+    connect(writer, &sak::VentoyDriveWriter::completed, this, [this](const QString& placed) {
+        logInfo(QString("Image Flasher: the image is on the Ventoy drive as %1")
+                    .arg(placed)
+                    .toStdString());
+        onDriveToolCompleted();
+    });
+    const QPointer<sak::VentoyDriveWriter> tracked(writer);
+    connect(writer, &sak::VentoyDriveWriter::failed, this, [this, tracked](const QString& error) {
+        onWindowsUsbFailed(error, tracked.isNull() || tracked->targetWasWritten());
+    });
+    connect(writer, &sak::VentoyDriveWriter::completed, thread, &QThread::quit);
+    connect(writer, &sak::VentoyDriveWriter::failed, thread, &QThread::quit);
+    connect(thread, &QThread::finished, this, [this] { adoptDriveTool(nullptr, {}, nullptr); });
+    connect(thread, &QThread::finished, writer, &QObject::deleteLater);
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+}
+
+void ImageFlasherPanel::createVentoyDrive(bool may_install) {
+    Q_ASSERT(m_flash_state_label);
+    const QString disk_number = m_selected_drives.size() == 1
+                                    ? parseDiskNumberFromDevicePath(m_selected_drives.first())
+                                    : QString();
+    if (disk_number.isEmpty()) {
+        m_is_flashing = false;
+        m_flash_button->setEnabled(true);
+        m_flash_button->setVisible(true);
+        updateNavigationButtons();
+        onFlashError("A Ventoy drive is made one drive at a time; select a single USB drive.");
+        return;
+    }
+    m_flash_state_label->setText("Initializing...");
+    auto* writer = new sak::VentoyDriveWriter();
+    auto* thread = new QThread(this);
+    writer->moveToThread(thread);
+    adoptDriveTool(writer, [writer] { writer->cancel(); }, thread);
+    connectVentoyWriterSignals(writer, thread);
+    const sak::VentoyJob job{
+        .image_path = m_selected_image_path,
+        .disk_number = disk_number,
+        .may_install = may_install,
+    };
+    connect(thread, &QThread::started, writer, [writer, job] { writer->run(job); });
     thread->start();
 }
 
@@ -1718,19 +1876,19 @@ void ImageFlasherPanel::applyFlasherSettings() {
     const QString mode_setting = config.getImageFlasherValidationMode();
     const auto mode = sak::validationModeFromSetting(mode_setting);
     if (mode.has_value()) {
-        m_flashCoordinator->setValidationMode(*mode);
+        m_flash_coordinator->setValidationMode(*mode);
     } else {
         // Do not quietly pick one. Name the unrecognized value, then use the most thorough
         // mode rather than the least: a corrupted setting must not silently downgrade
         // verification on a destructive write.
         sak::logError("Image flasher: unrecognized validation mode '{}'; using full verification",
                       mode_setting.toStdString());
-        m_flashCoordinator->setValidationMode(sak::ValidationMode::Full);
+        m_flash_coordinator->setValidationMode(sak::ValidationMode::Full);
     }
 
     const int buffer_size_mb = config.getImageFlasherBufferSize();
     if (buffer_size_mb > 0) {
-        m_flashCoordinator->setBufferSize(static_cast<qint64>(buffer_size_mb) * sak::kBytesPerMB);
+        m_flash_coordinator->setBufferSize(static_cast<qint64>(buffer_size_mb) * sak::kBytesPerMB);
     } else {
         sak::logError("Image flasher: non-positive buffer size {} MB in settings; keeping default",
                       buffer_size_mb);
@@ -1739,22 +1897,22 @@ void ImageFlasherPanel::applyFlasherSettings() {
     // setMaxConcurrentWrites refuses a value below 1 and says so, so a corrupt
     // setting keeps the previous ceiling instead of stalling the run.
     const int max_concurrent = config.getImageFlasherMaxConcurrentWrites();
-    m_flashCoordinator->setMaxConcurrentWrites(max_concurrent);
+    m_flash_coordinator->setMaxConcurrentWrites(max_concurrent);
 
     const bool eject_on_completion = config.getImageFlasherUnmountOnCompletion();
-    m_flashCoordinator->setEjectOnCompletion(eject_on_completion);
+    m_flash_coordinator->setEjectOnCompletion(eject_on_completion);
 
     sak::logInfo(
         "Image flasher settings applied: validation='{}', buffer={} MB, "
         "max concurrent writes={}, eject on completion={}",
         mode_setting.toStdString(),
         buffer_size_mb,
-        m_flashCoordinator->maxConcurrentWrites(),
+        m_flash_coordinator->maxConcurrentWrites(),
         eject_on_completion);
 }
 
 bool ImageFlasherPanel::isSystemDrive(const QString& device_path) const {
-    return m_driveScanner->isSystemDrive(device_path);
+    return m_drive_scanner->isSystemDrive(device_path);
 }
 
 QString ImageFlasherPanel::formatFileSize(qint64 bytes) {
@@ -1774,35 +1932,35 @@ QString ImageFlasherPanel::formatSpeed(double mbps) const {
 
 void ImageFlasherPanel::populateIsoInfo(const QString& image_path) {
     Q_ASSERT(!image_path.isEmpty());
-    Q_ASSERT(m_isoInfoGroup);
+    Q_ASSERT(m_iso_info_group);
 
     const sak::IsoInfo iso = sak::IsoAnalyzer::analyze(image_path);
 
     // Always show size and format
-    m_infoSizeLabel->setText(formatFileSize(m_imageSize));
-    m_infoFormatLabel->setText(m_detectedFormat);
+    m_info_size_label->setText(formatFileSize(m_image_size));
+    m_info_format_label->setText(m_detected_format);
 
     // Populate all fields -- show dash for empty fields
     auto set_field = [](QLabel* label, const QString& value) {
         label->setText(value.isEmpty() ? QStringLiteral("-") : value);
     };
 
-    set_field(m_infoOsLabel, iso.os_name);
-    set_field(m_infoArchLabel, iso.architecture);
+    set_field(m_info_os_label, iso.os_name);
+    set_field(m_info_arch_label, iso.architecture);
 
     QString boot_text;
     if (iso.is_bootable) {
         boot_text = iso.boot_type.isEmpty() ? QStringLiteral("Yes") : iso.boot_type;
     }
-    set_field(m_infoBootLabel, boot_text);
+    set_field(m_info_boot_label, boot_text);
 
-    set_field(m_infoFilesysLabel, iso.filesystem);
-    set_field(m_infoVolLabel, iso.volume_label);
-    set_field(m_infoPublisherLabel, iso.publisher);
-    set_field(m_infoDateLabel, iso.creation_date);
-    set_field(m_infoEditionsLabel, iso.windows_editions.join(", "));
+    set_field(m_info_filesys_label, iso.filesystem);
+    set_field(m_info_vol_label, iso.volume_label);
+    set_field(m_info_publisher_label, iso.publisher);
+    set_field(m_info_date_label, iso.creation_date);
+    set_field(m_info_editions_label, iso.windows_editions.join(", "));
 
-    m_isoInfoGroup->show();
+    m_iso_info_group->show();
 
     logInfo(QString("ISO analysis: %1 | Vol: %2 | Boot: %3")
                 .arg(iso.os_name.isEmpty() ? "Unknown OS" : iso.os_name)

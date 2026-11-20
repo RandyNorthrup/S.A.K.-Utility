@@ -89,11 +89,13 @@ QVector<CheckDiskErrorsAction::MountedVolume> CheckDiskErrorsAction::mountedVolu
     for (const QStorageInfo& storage : mounted) {
         const QString root = storage.rootPath();
         const std::wstring wide_root = root.toStdWString();
-        volumes.append({.root = root,
-                        .valid = storage.isValid(),
-                        .read_only = storage.isReadOnly(),
-                        .drive_type = GetDriveTypeW(wide_root.c_str()),
-                        .file_system = QString::fromUtf8(storage.fileSystemType())});
+        volumes.append({
+            .root = root,
+            .valid = storage.isValid(),
+            .read_only = storage.isReadOnly(),
+            .drive_type = GetDriveTypeW(wide_root.c_str()),
+            .file_system = QString::fromUtf8(storage.fileSystemType()),
+        });
     }
     return volumes;
 }
@@ -487,7 +489,7 @@ void CheckDiskErrorsAction::executeRunVolumeScan(const QVector<QChar>& drives,
         const int granted_ms =
             static_cast<int>(std::min<qint64>(kDriveScanTimeoutMs, remaining_ms));
         const ProcessResult proc =
-            runScanProcess(ps_cmd, granted_ms, [this]() { return isCancelled(); });
+            runScanProcess(ps_cmd, granted_ms, [this] { return isCancelled(); });
         if (proc.cancelled) {
             noteScanLeftToWindows(drive, proc.std_out);
             return;

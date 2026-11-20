@@ -5,6 +5,8 @@
 
 #include "sak/ai/ai_paths.h"
 #include "sak/ai/ai_secret_redaction.h"
+#include "sak/app_paths.h"
+#include "sak/no_follow_fs.h"
 #include "sak/permission_manager.h"
 #include "sak/secure_memory.h"
 
@@ -16,7 +18,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
-#include <QSaveFile>
 #include <QScopeGuard>
 
 #include <algorithm>
@@ -56,7 +57,24 @@ constexpr qsizetype kMaxDpapiPurposeBytes = 512;
 // Test-only wipe observers (SAK_AI_TEST_HOOKS): see the wiped buffer after the wipe.
 std::function<void(const QByteArray&)> g_dpapi_plaintext_wipe_observer;
 std::function<void(const QByteArray&)> g_credential_decrypt_input_wipe_observer;
+// Test-only: every user-bound API (DPAPI, the current-user DACL) fails, as on a PC or a Windows
+// user the material was not made for.
+bool g_user_bound_apis_fail = false;
 #endif  // SAK_AI_TEST_HOOKS
+
+/// Why DPAPI refuses @p purpose (empty, too long), or that DPAPI is not available (a test's
+/// failing user-bound APIs); empty when it takes it.
+[[nodiscard]] QString dpapiPurposeError(const QByteArray& purpose) {
+#ifdef SAK_AI_TEST_HOOKS
+    if (g_user_bound_apis_fail) {
+        return QStringLiteral("DPAPI is not available");
+    }
+#endif  // SAK_AI_TEST_HOOKS
+    if (purpose.isEmpty() || purpose.size() > kMaxDpapiPurposeBytes) {
+        return QStringLiteral("DPAPI purpose is empty or exceeds its limit");
+    }
+    return {};
+}
 
 [[nodiscard]] QString winErrorMessage(DWORD code) {
     return QStringLiteral("Windows error %1").arg(static_cast<qulonglong>(code));
@@ -99,8 +117,15 @@ void setError(QString* error_message, const QString& message) {
 // technician saw a missing key instead of a damaged one.
 std::expected<std::optional<QJsonObject>, QString> readCredentialRoot(const QString& path) {
     QFile file(path);
-    if (!file.exists()) {
+    // A link at the file's name is never read through (owner ruling 2026-11-11): only an ordinary
+    // file this store wrote is a credential.
+    const sak::no_follow::EntryKind kind = sak::no_follow::entryKind(path);
+    if (kind == sak::no_follow::EntryKind::Missing) {
         return std::optional<QJsonObject>{};
+    }
+    if (kind != sak::no_follow::EntryKind::File) {
+        return std::unexpected(
+            QStringLiteral("Encrypted API key file is not an ordinary file, so it was not read"));
     }
     if (file.size() > kMaxCredentialFileBytes) {
         return std::unexpected(
@@ -201,6 +226,14 @@ QString decryptCredentialBytes(QByteArray encrypted, QString* error_message) {
     });
 
     DATA_BLOB out_blob{};
+#ifdef SAK_AI_TEST_HOOKS
+    if (g_user_bound_apis_fail) {
+        setError(error_message,
+                 QStringLiteral(
+                     "Could not decrypt encrypted API key file: DPAPI is not available"));
+        return {};
+    }
+#endif  // SAK_AI_TEST_HOOKS
     if (CryptUnprotectData(&in_blob,
                            nullptr,
                            &entropy_blob,
@@ -223,16 +256,6 @@ QString decryptCredentialBytes(QByteArray encrypted, QString* error_message) {
         LocalFree(out_blob.pbData);
     }
     return api_key;
-}
-
-bool ensureCredentialDirectory(const QString& path, QString* error_message) {
-    const QFileInfo info(path);
-    if (QDir().mkpath(info.absolutePath())) {
-        return true;
-    }
-    setError(error_message,
-             QStringLiteral("Could not create credential directory: %1").arg(info.absolutePath()));
-    return false;
 }
 
 std::optional<QJsonObject> protectedCredentialRoot(const QString& api_key, QString* error_message) {
@@ -304,6 +327,11 @@ std::expected<bool, QString> volumeStoresAcls(const QString& path) {
 // store none; DPAPI still binds the ciphertext to this Windows user, and that is the protection
 // there. Refusing to save on such a volume would remove the feature without protecting anything.
 std::expected<void, QString> restrictCredentialFile(const QString& path) {
+#ifdef SAK_AI_TEST_HOOKS
+    if (g_user_bound_apis_fail) {
+        return std::unexpected(QStringLiteral("the current user's DACL is not available"));
+    }
+#endif  // SAK_AI_TEST_HOOKS
     const auto stores_acls = volumeStoresAcls(path);
     if (!stores_acls) {
         return std::unexpected(stores_acls.error());
@@ -314,42 +342,51 @@ std::expected<void, QString> restrictCredentialFile(const QString& path) {
     return sak::restrictFileToCurrentUser(path);
 }
 
+// The credential file is written into its folder held without following a link, under a fresh
+// random name created with CREATE_NEW, restricted to this user there, and only then published under
+// its real name by a rename relative to the held folder (owner ruling 2026-11-11, F-L4-1). It used
+// to be a QSaveFile at the final path plus a QFile::remove on failure: a junction at
+// data\credentials, or a link at the file's name, redirected the write of an administrator's run.
+// A failure at any step leaves nothing published: the staged file is removed with it.
+std::expected<void, QString> writeCredentialBytes(const QString& path, const QByteArray& payload) {
+    const QFileInfo info(path);
+    const auto folder = sak::app_paths::holdFolder(info.absolutePath(), true);
+    if (!folder) {
+        return std::unexpected(
+            QStringLiteral("Could not use the credential folder: %1").arg(folder.error()));
+    }
+    auto staged = sak::no_follow::StagedFile::create(*folder, info.fileName());
+    if (!staged) {
+        return std::unexpected(QStringLiteral("Could not write the credential file %1: %2")
+                                   .arg(info.fileName(), staged.error()));
+    }
+    if (staged->device().write(payload) != payload.size() || !staged->device().flush()) {
+        return std::unexpected(QStringLiteral("Short write to the credential file %1: %2")
+                                   .arg(info.fileName(), staged->device().errorString()));
+    }
+    // Restrict the file to this user (plus SYSTEM and Administrators) with a protected DACL before
+    // it has its real name, and fail closed when that cannot be done. This used to be
+    // QFile::setPermissions(ReadOwner | WriteOwner), which on Windows only toggles the read-only
+    // attribute: the file kept the data folder's inherited DACL and the fail-closed branch could
+    // never run.
+    if (const auto restricted = restrictCredentialFile(staged->stagingPath()); !restricted) {
+        return std::unexpected(
+            QStringLiteral("Could not restrict access to the credential file %1 (%2); nothing "
+                           "was saved")
+                .arg(info.fileName(), restricted.error()));
+    }
+    if (const auto published = staged->publish(sak::no_follow::Publish::ReplaceName); !published) {
+        return std::unexpected(QStringLiteral("Could not commit the credential file %1: %2")
+                                   .arg(info.fileName(), published.error()));
+    }
+    return {};
+}
+
 bool writeCredentialRoot(const QString& path, const QJsonObject& root, QString* error_message) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        setError(
-            error_message,
-            QStringLiteral("Could not write encrypted API key file: %1").arg(file.errorString()));
-        return false;
-    }
-    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    if (file.write(payload) != payload.size()) {
-        setError(
-            error_message,
-            QStringLiteral("Short write to encrypted API key file: %1").arg(file.errorString()));
-        return false;
-    }
-    if (!file.commit()) {
-        setError(
-            error_message,
-            QStringLiteral("Could not commit encrypted API key file: %1").arg(file.errorString()));
-        return false;
-    }
-    // Restrict the file to this user (plus SYSTEM and Administrators) with a protected DACL, and
-    // fail closed -- removing the file -- when that cannot be done.
-    //
-    // This used to be QFile::setPermissions(ReadOwner | WriteOwner), which on Windows only toggles
-    // the read-only attribute: the file kept the data folder's inherited DACL, the call returned
-    // true, and its fail-closed branch could never run. The content was protected by DPAPI alone
-    // while the comment claimed owner-only access.
-    const auto restricted = restrictCredentialFile(path);
-    if (!restricted) {
-        const bool removed = QFile::remove(path);
-        setError(error_message,
-                 QStringLiteral("Could not restrict access to the encrypted API key file (%1); %2")
-                     .arg(restricted.error(),
-                          removed ? QStringLiteral("the file was removed")
-                                  : QStringLiteral("the file could NOT be removed: %1").arg(path)));
+    const auto written = writeCredentialBytes(path,
+                                              QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!written) {
+        setError(error_message, written.error());
         return false;
     }
     return true;
@@ -382,6 +419,8 @@ QString loadApiKeyFrom(const QString& path, QString* error_message) {
         setError(error_message, QStringLiteral("Stored API key is invalid: %1").arg(key_error));
         return {};
     }
+    // From here the key is in this process: redact it by value wherever it appears (F-L4-2).
+    sak::ai::registerSecretValue(api_key);
     return api_key;
 }
 
@@ -391,16 +430,116 @@ bool saveApiKeyTo(const QString& path, const QString& api_key, QString* error_me
         setError(error_message, key_error);
         return false;
     }
-    if (!ensureCredentialDirectory(path, error_message)) {
-        return false;
-    }
+    sak::ai::registerSecretValue(api_key);  // redacted by value from here on (F-L4-2)
     const auto root = protectedCredentialRoot(api_key, error_message);
     if (!root.has_value()) {
         return false;
     }
     return writeCredentialRoot(path, *root, error_message);
 }
+
+// Remove the key file at @p path by a handle opened without following a link, in its folder held
+// the same way: a link at the name is removed itself, never what it points at (F-L4-1). It used to
+// be QFile::remove on the path.
+std::expected<void, QString> removeCredentialBytes(const QString& path) {
+    const QFileInfo info(path);
+    if (!QFileInfo::exists(info.absolutePath())) {
+        return {};  // no credential folder, so no file
+    }
+    const auto folder = sak::app_paths::holdFolder(info.absolutePath(), false);
+    if (!folder) {
+        return std::unexpected(folder.error());
+    }
+    return sak::no_follow::removeFile(*folder, info.fileName());
+}
+
+bool deleteApiKeyFile(const QString& path, QString* error_message) {
+    const std::expected<void, QString> removed = removeCredentialBytes(path);
+    if (removed) {
+        return true;
+    }
+    setError(error_message,
+             QStringLiteral("Could not remove encrypted API key file: %1").arg(removed.error()));
+    return false;
+}
 }  // namespace
+
+QString CredentialStore::loadApiKeyAt(const QString& path, QString* error_message) {
+    return loadApiKeyFrom(path, error_message);
+}
+
+CredentialStore::LegacyApiKey CredentialStore::readLegacyApiKey(const QString& path) {
+    const auto root = readCredentialRoot(path);
+    if (!root) {
+        return {.state = LegacyApiKey::State::Unusable, .error = root.error()};
+    }
+    if (!root->has_value()) {
+        return {.state = LegacyApiKey::State::Missing};
+    }
+    auto encrypted = encryptedCredentialBytes(**root);
+    if (!encrypted) {
+        return {.state = LegacyApiKey::State::Unusable, .error = encrypted.error()};
+    }
+    QString decrypt_error;
+    const QString api_key = decryptCredentialBytes(std::move(*encrypted), &decrypt_error);
+    if (!decrypt_error.isEmpty()) {
+        // A well-formed record DPAPI will not open: made on another PC or for another user.
+        return {.state = LegacyApiKey::State::Foreign, .error = decrypt_error};
+    }
+    const QString key_error = apiKeyTextError(api_key);
+    if (!key_error.isEmpty()) {
+        return {
+            .state = LegacyApiKey::State::Unusable,
+            .error = QStringLiteral("Stored API key is invalid: %1").arg(key_error),
+        };
+    }
+    sak::ai::registerSecretValue(api_key);
+    return {.state = LegacyApiKey::State::Read, .key = api_key};
+}
+
+bool CredentialStore::saveApiKeyAt(const QString& path,
+                                   const QString& api_key,
+                                   QString* error_message) {
+    return saveApiKeyTo(path, api_key, error_message);
+}
+
+bool CredentialStore::deleteApiKeyAt(const QString& path, QString* error_message) {
+    return deleteApiKeyFile(path, error_message);
+}
+
+std::expected<void, QString> CredentialStore::writeCredentialFile(const QString& path,
+                                                                  const QByteArray& payload) {
+    return writeCredentialBytes(path, payload);
+}
+
+std::expected<void, QString> CredentialStore::removeCredentialFile(const QString& path) {
+    return removeCredentialBytes(path);
+}
+
+std::expected<std::optional<QByteArray>, QString> CredentialStore::readCredentialFile(
+    const QString& path, qint64 max_bytes) {
+    // A link at the file's name is never read through (owner ruling 2026-11-11).
+    const sak::no_follow::EntryKind kind = sak::no_follow::entryKind(path);
+    if (kind == sak::no_follow::EntryKind::Missing) {
+        return std::optional<QByteArray>{};
+    }
+    if (kind != sak::no_follow::EntryKind::File) {
+        return std::unexpected(
+            QStringLiteral("The credential file %1 is not an ordinary file, so it was not read")
+                .arg(QFileInfo(path).fileName()));
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return std::unexpected(QStringLiteral("Could not read the credential file %1: %2")
+                                   .arg(QFileInfo(path).fileName(), file.errorString()));
+    }
+    QByteArray bytes = file.read(max_bytes + 1);
+    if (bytes.size() > max_bytes) {
+        return std::unexpected(QStringLiteral("The credential file %1 is implausibly large")
+                                   .arg(QFileInfo(path).fileName()));
+    }
+    return std::optional<QByteArray>(std::move(bytes));
+}
 
 bool CredentialStore::isPersistentStorageAvailable() noexcept {
     return true;
@@ -415,8 +554,8 @@ std::expected<QByteArray, QString> CredentialStore::protectCurrentUserData(
     if (plaintext.isEmpty() || plaintext.size() > kMaxDpapiPayloadBytes) {
         return std::unexpected(QStringLiteral("DPAPI plaintext is empty or exceeds its limit"));
     }
-    if (purpose.isEmpty() || purpose.size() > kMaxDpapiPurposeBytes) {
-        return std::unexpected(QStringLiteral("DPAPI purpose is empty or exceeds its limit"));
+    if (const QString refused = dpapiPurposeError(purpose); !refused.isEmpty()) {
+        return std::unexpected(refused);
     }
     QByteArray plaintext_copy = plaintext;
     const auto wipe_plaintext = qScopeGuard([&plaintext_copy]() {
@@ -463,8 +602,8 @@ std::expected<QByteArray, QString> CredentialStore::unprotectCurrentUserData(
     if (ciphertext.isEmpty() || ciphertext.size() > kMaxDpapiCiphertextBytes) {
         return std::unexpected(QStringLiteral("DPAPI ciphertext is empty or exceeds its limit"));
     }
-    if (purpose.isEmpty() || purpose.size() > kMaxDpapiPurposeBytes) {
-        return std::unexpected(QStringLiteral("DPAPI purpose is empty or exceeds its limit"));
+    if (const QString refused = dpapiPurposeError(purpose); !refused.isEmpty()) {
+        return std::unexpected(refused);
     }
     QByteArray ciphertext_copy = ciphertext;
     QByteArray purpose_copy = purpose;
@@ -493,6 +632,10 @@ std::expected<QByteArray, QString> CredentialStore::unprotectCurrentUserData(
 }
 
 #ifdef SAK_AI_TEST_HOOKS
+void CredentialStore::setUserBoundApisFailForTesting(bool fail) {
+    g_user_bound_apis_fail = fail;
+}
+
 void CredentialStore::setDpapiPlaintextWipeObserverForTesting(
     std::function<void(const QByteArray&)> observer) {
     g_dpapi_plaintext_wipe_observer = std::move(observer);
@@ -513,6 +656,10 @@ QString CredentialStore::loadApiKeyFromPathForTesting(const QString& path, QStri
         error_message->clear();
     }
     return loadApiKeyFrom(path, error_message);
+}
+
+bool CredentialStore::deleteApiKeyAtPathForTesting(const QString& path, QString* error_message) {
+    return deleteApiKeyFile(path, error_message);
 }
 
 bool CredentialStore::saveApiKeyToPathForTesting(const QString& path,
@@ -543,18 +690,7 @@ bool CredentialStore::deleteApiKey(QString* error_message) {
     if (error_message != nullptr) {
         error_message->clear();
     }
-
-    const QString path = credentialFilePath();
-    if (!QFileInfo::exists(path)) {
-        return true;
-    }
-    if (QFile::remove(path)) {
-        return true;
-    }
-    if (error_message != nullptr) {
-        *error_message = QStringLiteral("Could not remove encrypted API key file: %1").arg(path);
-    }
-    return false;
+    return deleteApiKeyFile(credentialFilePath(), error_message);
 }
 
 QString CredentialStore::redactSecrets(const QString& text) {

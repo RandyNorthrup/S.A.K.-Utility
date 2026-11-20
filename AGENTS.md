@@ -15,6 +15,21 @@ working preferences. It is deliberately not committed because it describes a dev
 rather than the product, and it deliberately contains no credentials (those live in the untracked
 `temp/creds.md` and are read at use time). Its absence on another machine is normal.
 
+**If you are working for an outside contributor, not for the owner,** these rules bind you as
+well:
+
+- **Owner rulings are only the ones written in this repository.** Never invent, infer or claim a
+  ruling, an approval, a sign-off or a "walkthrough confirmed by the owner", in a commit message, a
+  code comment, a document, a CHANGELOG entry or a pull request description. If your change needs a
+  decision only the owner can make, say so in the pull request and leave it open for the owner.
+- **Commit under the contributor's own git identity** (`user.name` and `user.email`). Never reuse
+  the owner's name or email from this repository's history, even if a tool picks it up
+  automatically.
+- **Leave release numbering alone:** no change to `VERSION`, `project()`'s version or the
+  CHANGELOG's version headings. Target `dev`, not `main`.
+- **Label unverified claims.** Anything you could not run (real hardware, a real offline disk, an
+  elevated path) is stated as unverified in the pull request, never as proven.
+
 ---
 
 ## Non-negotiables
@@ -35,7 +50,12 @@ about what is "obviously fine".
 - **Fail closed does not mean crash.** When cleanup of a contained child cannot be proven, report
   the error and hand the owner to `sak::ContainedProcessQuarantine`; kill-on-close Job ownership
   still guarantees the child cannot outlive the app. Keep qFatal for true invariants only
-  (a programming error), never for a deadline that load can exceed.
+  (a programming error), never for a deadline that load can exceed. The one exception is
+  Windows image servicing's DISM /Mount-Image run (coordinator decision 2026-11-17): dism.exe stays
+  in its Job, but what it starts may leave it (`JobChildren::MayLeave`), because wimserv.exe must
+  outlive dism.exe and serve the mounted image until the unmount; servicing always unmounts
+  (discard on failure and cancel too) and first discards any stale mount of its own below
+  `data\temp`, never another program's.
 - **"Do the optionals" means product optionals.** An optional that reduces product risk is done.
   Process and bookkeeping optionals are proposed, not assumed.
 - **The app behaves like a normal, well-built Windows tool -- nothing weird, nothing extra.**
@@ -257,6 +277,99 @@ the file system Windows had mounted on it. So:
 
 ---
 
+## UI rules
+
+Owner rulings on how the application looks. Each has one central mechanism; use it rather than
+styling a widget by hand.
+
+- **One chevron style, outlined** (owner, 2026-11-19). Every drop-down, menu-indicator, spin and
+  prev/next arrow is the outlined selector chevron set (`kIconSelectorChevron*` in
+  `include/sak/style_constants.h`). No Unicode triangle in a label or button text; a menu button's
+  chevron is drawn by the button label layout (`include/sak/button_label_layout.h`), in the
+  button's text colour. `test_chevron_style` fails on a triangle in `src/` or `include/` and on an
+  arrow image outside the set.
+- **Status goes in the main window's status bar** (owner, 2026-11-19). A panel's persistent
+  status, counts and colour legend are its `sak::PanelChrome` (`include/sak/panel_chrome.h`):
+  `PanelChrome::of(this)->setPrimary/setSecondary/setLegend`, shown in place of "Ready" while the
+  panel or sub-tab is on screen (the deepest one shown wins). When the bar is narrow the legend
+  drops first, then the secondaries, and the primary shortens last, its whole text in the
+  tooltip. No panel draws a status row, a "Ready" label or a count label of its own; a count that
+  is part of a control ("1 of 5") carries `sak::kCountInControlProperty`. A warning or an error
+  passes its `sak::StatusTone`, so it keeps its colour in the bar. `test_panel_chrome`
+  holds the budget; `test_app_theme` (`panelStatusFitsTheStatusBarAtTheMinimumWidth`,
+  `noPanelShowsAnIdleStatusLabel`, `noPanelShowsACountLabel`) holds the rest.
+- **One Log footer row per page** (owner, 2026-11-19). `sak::addLogFooter` makes it: the Log
+  switch at the left, then the actions of the deepest panel or sub-tab shown under the page,
+  right-aligned in role order [options and actions] [Back] [Next] [primary] [Cancel]. A panel
+  adds them with `PanelChrome::addFooterWidget(widget, FooterRole)`, never to the row itself, so
+  a wrapper tab shows its active sub-tab's actions. `test_panel_chrome` and
+  `test_app_theme` (`everyFooterRowFollowsRoleOrder`) fail on a widget out of role order or put
+  in the row by hand.
+- **A row is one band** (owner, 2026-11-20). Hover, selection and alternate-row striping in every
+  table, tree (QTreeWidget too) and row list (list mode, top to bottom) fill the whole row, viewport
+  edge to edge: a tree's indentation and branch area and the empty area past the last column too.
+  One painter draws them, under the cells before the view paints (`include/sak/item_view_rows.h`,
+  installed by `initializeAppTheme`); the theme gives cells no alternate fill and a selected cell
+  the band's own opaque colour. A check-box view (pick-a-set: `NoSelection`, or
+  `kCheckBoxSelectionProperty`) lights on hover only. A check-box view whose code also uses the
+  row selection (a details pane follows it) is detected from its model, as it is set, reset or
+  filled (`hasSubtleSelection`: the first non-header row has a check box drawn in column 0) and
+  selects in `rowSubtleSelectionColor()` (hover one step stronger), not the accent, with its
+  normal text colour, so selected is never read as ticked (owner, 2026-11-20); the painter sets
+  `kSubtleSelectionProperty` for the theme's cell rules, and a view whose check boxes mirror the
+  selection (File Explorer) opts out with `kCheckBoxesFollowSelectionProperty`. A header row
+  (no flags, or enabled only) does not light at all, and one with no flags takes no stripe either, so a
+  sectioned list's separator line is never painted over; a row view that draws its own cards sets
+  `kNoRowBandProperty`. No panel styles a row's `::item:hover` or `alternate-background-color`;
+  icon grids, which have no rows, keep their own hover. `test_item_view_rows` holds it.
+- **Sections are divided by one helper** (owner, 2026-11-20). A sidebar or list's section header and
+  the 1 px `kColorBorderDefault` line between sections come from `include/sak/section_separator.h`:
+  `ui::useSectionedRows` and `ui::addSectionHeader` for a `QListWidget` (headers smaller, semibold,
+  muted, non-selectable; one height per row kind; a muted badge for an exception such as
+  "Read-only"), `ui::makeSeparatorLine` / `ui::addSeparatorLine` in a layout. An empty section is
+  left out. No panel draws a separator or styles a header of its own. `test_file_management_explorer_panel`
+  (`sidebarSeparatorLines*`, `sidebarSectionHeaders*`, `separatorLineFillsItsLayoutInTheBorderColour`)
+  holds it.
+- **One location row** (owner, 2026-11-20). Where a file tool works (File Organizer, Duplicate
+  Finder, Advanced Search) is one `sak::LocationPicker` (`include/sak/location_picker.h`): an
+  editable box listing the targets and Browse beside it, at field height. Its list starts with
+  the actions "+ Add raw disk or image..." and "Scan disks...", a separator under them, put there
+  by `sak::ui::ComboAddEntry` (one mechanism for a drop-down's actions); an action runs and is
+  never left as the chosen value. No Refresh button: the quick targets (Home, mounted
+  volumes) are read again off the UI thread each time the list opens; anything slow stays behind
+  "Scan disks...". A typed path names the target it is on, or is a plain local folder. No panel
+  builds a target combo with Refresh / Scan Disks / Add Raw/Image buttons of its own.
+  `test_location_picker` holds it.
+- **Multi-select menus stay open** (owner, 2026-11-20). A menu whose checkable entries choose
+  several things at once (Regex Patterns, the File Explorer column chooser, its sidebar sections
+  and tags) is made with `sak::MultiSelectMenu::attach(menu)` (`include/sak/multi_select_menu.h`):
+  each entry is a check box (the theme draws it, empty when off), a toggle leaves the menu open,
+  and Esc, a click outside or its button closes it. A button that opens one binds it with
+  `bindButton(button, label)` and reads "Label (N)" while N are checked. An exclusive choice (a
+  radio group, a sort order) is not one. `test_multi_select_menu` and
+  `test_advanced_search_panel` hold it.
+- **A drop-down's Add action is its top entry** (owner, 2026-11-19). "+ Add <thing>..." sits at the
+  top of the drop-down with a separator under it, and further one-off actions ("Scan Disks...") go
+  above the separator: `sak::ui::ComboAddEntry::install` and `addAction`
+  (`include/sak/combo_add_entry.h`).
+  No "Add" or "New" button beside or under a drop-down. Choosing the entry runs the add and keeps
+  the choice; the entry is never the current item. Values start at `firstValueIndex()`: refill with
+  `clear()` and `addItem(s)`, and select `firstValueIndex()`, not 0. `test_combo_add_entry` holds the
+  mechanism.
+- **A button's glyph is in its text colour** (owner, 2026-11-20). The button label layout draws every
+  neutral one-colour icon on a push or tool button (`sak::ui::isMonochromeGlyph`: one colour among
+  the pixels at least half opaque, and that colour a grey, black or white, the slate text tones
+  included) in the button's text colour for its state, white on a toned button and the theme's text
+  on a plain one, disabled included. An icon of one saturated colour keeps it, because the colour
+  means something (Partition Manager's cyan undo and redo, a red or green status mark), and so does
+  a drawing of two colours or more (an app or brand icon, an icons8 colour illustration). Give a
+  button a neutral one-colour glyph and let the layout colour it; do not tint it by hand.
+  `test_button_label_layout` (`monochromeGlyphIsOneColour`, `glyphIconTakesTheLabelColour`,
+  `multiColourIconKeepsItsColours`, `semanticColourIconKeepsItsColour`) holds it. A Q_OBJECT button
+  subclass (`InfoButton`, the status-center button) is outside the layout and colours its own icon.
+
+---
+
 ## The gate
 
 Gates are tiered (owner ruling 2026-10-24). Each tier states its scope; never cite a narrower
@@ -266,9 +379,9 @@ tier as proof of a wider one.
 |---|---|---|---|
 | T1 | pre-commit, changed files only | under 60 s | hygiene, format, lizard, cppcheck, staged secret scan, ASCII, blocking patterns, test registration, claim/manifest checks when their inputs change |
 | T1p | pre-push | ~1 min | full-history secret scan |
-| T2 | CI on every push to `dev` and every PR | ~25 min | build, CTest in parallel over the `product`, `release-tooling`, `tooling` and `cert` labels, whole-tree style gates, licenses, startup budget, accessibility, skip audit, runtime DLLs |
+| T2 | CI on every push to `dev` and every PR | ~25 min | build, CTest in parallel over the `product`, `release-tooling`, `tooling` and `cert` labels, whole-tree style gates, licenses, startup budget, accessibility, skip audit, runtime DLLs, the clang-tidy ratchet over the translation units the push changes |
 | T3 | CI on a version tag only | -- | package, smoke, end-to-end, readiness, sign, verify, publish, certification evidence checks (including the generated certification-state block) |
-| T4 | nightly and manual | -- | ASan, coverage, whole-tree cppcheck and dead code, clang-tidy, mutation, and the `tooling-extended`, `mutation`, `coverage`, `tidy`, `cert-tooling` and `fuzz-extended` CTest labels |
+| T4 | nightly and manual | -- | ASan, the coverage ledger (line and branch per subsystem), whole-tree cppcheck and dead code, clang-tidy (the ratchet over every translation unit, naming included), mutation (catalog integrity nightly; the generated sweep on manual dispatch), and the `tooling-extended`, `mutation`, `coverage`, `tidy`, `cert-tooling` and `fuzz-extended` CTest labels |
 
 CTest labels are set in one block at the end of `tests/CMakeLists.txt`; `tests/README.md` lists
 what each holds. Configure fails for a script test with no label.
@@ -292,11 +405,36 @@ program. The four programs linked with `/DEPENDENTLOADFLAG:0x1000` resolve impor
 folder and System32, never PATH, so each configuration stages its own DLLs beside them (Debug:
 vcpkg's `zd.dll` and `bz2d.dll`), and the program manifest pins what each configuration puts there.
 
+A merge that adds `-text` lines to `.gitattributes` does not rewrite the files they cover in a
+clone checked out before it: git writes a file again only when its blob changes, so a clone with
+`core.autocrlf` (the test PCs have it) keeps its CRLF copies, and the SHA-pinned web bundles are
+refused. After such a merge, delete the working copies under the new paths (0.10.0:
+`tests/fixtures/web_host` and `resources/web`) and check them out again; `git hash-object
+--no-filters <file>` equal to the blob in `git ls-files -s` proves each one.
+
 Before a local commit that touches code: T1 hooks, a build, and the tests your change can reach
 (`ctest -L <label>` or `-R`). A fix that changes a message another subsystem asserts on is not
 proved by its own file's tests -- search for the message and run those too. The full suite runs
 in T2 on every push; a red T2 is fixed before anything else lands on `dev`. Nothing merges to
 `main` without a green T2.
+
+**The quality ratchets move one way.** Three committed baselines hold debt that is being burned
+down rather than allowed to grow, and each tool's check also compares its baseline with the one
+it replaced (`scripts/ratchet_history.py`), so a hand edit that raises one fails:
+
+- `scripts/clang_tidy_baseline.txt` -- every clang-tidy finding of the root `.clang-tidy`, by file,
+  check and identity (the message plus the flagged line's text). A new finding fails even when a
+  fixed one keeps the total equal; a fixed one fails until the same change lowers the baseline
+  with `python scripts/clang_tidy_ratchet.py --mode changed --files <files> --update-baseline`
+  (on a PC that builds). A finding is fixed, never baselined. T2 checks the translation units a
+  push changes, T4 all of them. Its `# total:` header is the sum of its rows: a merge or rebase
+  that changes rows recomputes it from them (16612 after f6f25681), never adjusts the number by
+  hand.
+- `scripts/coverage_baseline.json` -- line and branch coverage per subsystem
+  (`scripts/coverage_ledger.py`, T4). No subsystem falls by more than its measured run-to-run
+  tolerance; a new file meets its subsystem's floor.
+- `scripts/mutation_sweep_baseline.json` -- the score and the surviving mutants of each high-risk
+  subsystem (`scripts/mutation_sweep.py`, T4 manual). No new survivor, no lower score.
 
 Before every push to `dev`: read the latest T2 conclusion
 (`gh run list --branch dev --workflow "CI (T2)" --limit 1`) -- if it is red, your push fixes it
@@ -359,7 +497,26 @@ unrelated six-word title cap dropped the tokens anyway; two tests asserted that 
 credential appeared in output, so the suite was pinning the bug; a clamp test pinned a hard-coded
 ceiling that was four times what the enforcer accepted.
 
+That holds for a test-only fix too, and for one made for another lane during an integration
+rehearsal: it lands with its drill or not at all. f583e3f8 emptied a gate's pending rows for the
+Email lane, unbuilt and undrilled, saying that lane had moved a status label; nothing had moved it,
+and the integration T2 went red on it (95da6b9c, 2026-11-24).
+
 Drill each guard SEPARATELY. A combined drill cannot tell you which guard the red belongs to.
+Mutants may share one build only when they are in different files, each is caught by a different
+named test that goes red by name, and no two are on the same code path: a mutant that widens a
+check can mask another drill's mutant in the same function, so that drill's test goes red for the
+other mutant's reason, the drill passes, and it proves nothing. Drill those alone.
+
+A drill's red must be a real catch (2026-11-20, found by the Workflows lane). A test that refuses to
+run reports failure too -- "TESTS NOT RUN" under an administrator token, a missing executable, a
+crash, a timeout, the hardware guard -- and so does a build that failed. A mutant counts as RED
+only when the named test ran and printed an assertion failure: Qt Test's `FAIL!  :` line for that
+test (a script test: its own assertion's failure line). A test that also fails now and then without
+the mutant proves nothing either. Anything else is not red and the drill is void. A memory-safety
+mutant whose only symptom is a crash is drilled under the Debug + ASan build, and its red is ASan
+naming the error class with a stack through the mutated function; a bare crash never counts. Run
+drill tests as a standard-user (Interactive) task, never S4U, which has no standard-user token.
 
 A drill harness restores the original bytes in a `finally`. **Killing the process defeats that
 `finally` and leaves production source mutated.** It happened here: a drill was stopped
@@ -376,9 +533,10 @@ Every one of these has happened here.
 
 | Trap | What you see | Defence |
 |---|---|---|
-| Stale binary | Build FAILED, ctest runs the previous .exe and prints "Passed" | Capture and read BUILD EXIT separately |
+| Stale binary | Build FAILED, ctest runs the previous .exe and prints "Passed". A build that succeeded can leave one too: a drill rebuilt only `test_ui_uniformity` with `--target`, MSBuild re-archived `sak_ai_core.lib` on the way, and `sak_utility.exe` was not relinked, so the next T2's suites ran against a program older than its library until `test_windows_runtime_dependencies` failed "Built target is stale" (integration, 2026-11-24) | Capture and read BUILD EXIT separately. After any `--target` build (drills, touched targets), run the full incremental build before T2 or any result that involves the program. A "Built target is stale" failure is fixed with a relink, never by rerunning the test |
 | A toolchain bump proved by a local run that skips the CI steps that consume it | CMake 3.31 -> 4.4.5 passed a local build and a direct `ctest` run, but T2 went red: `scripts/plan_ci_build_shards.ps1` parses `CTestTestfile.cmake`, whose format changed (2026-10-31) | A CI toolchain change is proved by the CI scripts that read its output -- run the shard planner (and any other parser of generated files) against the new tree before pushing |
 | Drill restore keeps the old timestamp | A drill restores the original bytes by copying them back with their original mtime; the object built from the mutated source is now NEWER than the source, so MSBuild skips the rebuild and the next "green" run still executes the mutated binary (seen 2026-10-25: the first full suite after a restore failed exactly on the drilled targets) | After restoring, touch every restored file (or rebuild that target clean) before believing any later result |
+| A Python drill runs the previous mutant | Python trusts a cached `.pyc` while the source keeps its size and its whole-second mtime. A same-length mutant planted in the same second the previous drill's file was restored ran the PREVIOUS mutant, and the drill reported another test failing (2026-11-30, test_repository_cleanup) | A Python test that loads the module it tests sets `sys.dont_write_bytecode = True` first; a drill harness touches each restored file and waits a second or more before the next plant |
 | Wrong exit code | `ctest ... \| Select-String` leaves `$LASTEXITCODE` from the cmdlet, printing 0 for a failed run | Capture the code straight after the native command |
 | Mutation that will not compile | `if (false && ...)` trips C4127 under warnings-as-errors; the build dies and the old binary runs green | Write mutations that still compile and still use their operands (`if (indent < 0 && ...)`, or compare a value with itself) |
 | PowerShell `-File` array binding | `powershell -File x.ps1 -Files a.cpp b.cpp c.cpp` binds ONLY `a.cpp` to a plain `[string[]]` parameter and drops the rest **silently**. Dropping the `-Files` name does not help; bare positional values behave the same. This is how pre-commit invokes every PowerShell hook, so **four gates -- cppcheck, clang-format, powershell-syntax, ascii-only -- were each checking one file per invocation while printing PASSED**. Proven end to end: a file containing `function Broken( {` in SECOND position exited 0 with "PowerShell syntax check passed" | In-process (`& ./x.ps1 -Files $files`) binds correctly and is what CI uses -- but a pre-commit hook CANNOT call in-process, which is why documenting only that defence did not prevent this. The fix a hook needs is in the SCRIPT: `[CmdletBinding(PositionalBinding = $false)]` plus `[Parameter(ValueFromRemainingArguments = $true)] [string[]]$Files`, and the hook `entry` must NOT name `-Files`. Verified against both call styles. `PositionalBinding` alone is not enough -- it turns the silent drop into a hard error on the hook's normal case |
@@ -400,8 +558,13 @@ Every one of these has happened here.
 | Redirected Start-Process loses the exit code | Windows PowerShell 5.1 can leave `.ExitCode` null after `Start-Process -PassThru` with redirected output, even after both WaitForExit forms and Refresh; a successful accessibility audit then false-reds as "code unknown" | Use `scripts/process_capture.ps1`: ProcessStartInfo plus asynchronous stdout/stderr drain, bounded wait, and captured integer exit code. Its registered test runs the exit/pipe/timeout contract |
 | Concurrent analyzer redirects share one file | `pre-commit run --all-files` may split one hook into parallel processes. `run_cppcheck.ps1` once redirected every process to `build/cppcheck_errors.txt`, so they truncated each other's diagnostics, emitted NUL-corrupted output, and hid the real findings behind unexplained exit 1 failures. The dead-code wrapper had the same defect in its generated suppression/findings files and failed with `Stream was not readable` | Both cppcheck hooks are `require_serial: true`, and every default/generated capture is PID-local in the system temp directory. Explicit `-ErrorsFile` paths remain available for callers that deliberately retain separate passes |
 | Suppression that suppresses nothing | A `// cppcheck-suppress` whose check no longer fires looks like documented risk and is dead code -- it will silence the check again the day an edit makes it fire | The gate's reveal pass re-enables `unmatchedSuppression`. It found two dead ones on its first run |
+| A truncated pipeline after `git commit` | In PowerShell, `git commit ... 2>&1 \| Select-Object -First N` stops the pipeline once it has N lines, which ends the hook process early; a commit whose hooks had failed landed anyway (G83), and the lines shown were the passing ones. The same pipeline also leaves `$LASTEXITCODE` unset under pwsh 7 (the smartctl bundle check, 2026-11-10) | Never cut a commit's (or any gate's) output short in the pipeline. Send it whole to a file or a variable (`git commit -F msg.txt *> commit.log`), read `$LASTEXITCODE` in the next statement, then read the log; check `git log -1` names the commit you meant before trusting it. A script that runs gates and commits in a loop stops at the first red gate, so nothing is committed past a failure |
 | Commit during a build | pre-commit stashes unstaged changes while its hooks run, so for that minute the working tree holds the committed version of every file not staged; a build running then compiles the mix, and a reconfigure re-stamps source fingerprints from it (2026-11-08: test_partition_manager_live_certifier "Raw source sidecar hash mismatch" in the next suite) | Commit only while no build or test run uses the tree; after a commit made during one, rebuild before believing any result |
 | Static-analysis fix that compiles | Making a member const or static is a LOCAL edit with a NON-LOCAL consequence: it can remove the last instance-bound call from its own CALLER, which the analyzer then reports as newly const-able. The build stays green, and the file you just "cleaned" is a fresh landmine. Four of these were introduced in one batch | Re-run the analyzer, not the compiler, and diff against the pre-fix baseline. "I followed the cascade" is a reading; a cascade check is a re-run |
+| An exclude pattern that never matches the path the tool builds | The chat lane excluded its vendored bundle from lizard with `"*/resources/web/*"`. lizard matches each `-x` pattern (fnmatch) against the path its own walk builds from the directory it was given, and JS_DIRS holds `resources/web`, so the bundle is the RELATIVE path `resources/web\chat\main.js`, which no `*/...` pattern matches. The hook filters explicit files through `is_vendored` and passed, so the lane saw green; the whole-tree scan read every minified function as a new violation (integration, 2026-11-24). The mirror of the `./path` baseline key above | Write the pattern for the path the tool builds (`resources/web/chat/*`) and pin it with a test that builds the path as the walk does and requires it excluded, with a first-party neighbour that is not (`test_run_lizard_js_baseline::test_exclude_patterns_drop_the_chat_bundle_as_the_walk_names_it`). An exclusion is done when the whole-tree mode passes, not only the hook |
+| A whole-tree gate reads an analysis tree inside the clone | The clang-tidy ratchet's `generate_compile_commands.ps1` makes `build-tidy/` inside the repository, and the next whole-tree qrc gate failed on its `.qt\rcc\*.qrc` copies (integration, 2026-11-24). A gate started while a job is generating such a tree can read it half-written | Keep analysis and build trees out of the tree the static gates scan, or remove them before the gates run, and never run whole-tree gates while a job generates into the clone. On a failure, read the path first: an untracked generated folder is the clone's state, not the product's |
+| Chained `QString::arg` over a template with a gap | Each `.arg` fills the lowest-numbered placeholder left, so a template with a gap (`%1 %2 %4`) shifts every later value, and nothing fails to build: a header arrow's width took an image path and a branch image took its padding, which surfaced only as another suite's 1024 px status fit (c778b5fd, 2026-11-24) | Number placeholders with no gap and fill them in one multi-arg `.arg(a, b, c)`. A test of a generated style sheet reads the sheet itself: no `%N` left, every `url()` a resource that exists, every size a number with a unit (`test_chevron_style::arrowAndBranchRulesAreWhole`) |
+| A pending row that passes or fails by timing | A gate's pending (allowlist) row covered the Email File Scanner's status label, which shows only once the dialog's first scan ends, so the row passed on one run and failed on the next (l14-postmerge, 1x on one batch and 1.5x on the next). The gate was non-deterministic, whatever the row said | Make the gate wait deterministically: a bounded wait for the dialog's first work, with a named failure, opted into per dialog (`firstWorkShows` in `test_ui_uniformity`, f583e3f8). Then drop the row, and only once the finding is fixed |
 
 ---
 
@@ -418,7 +581,8 @@ Status belongs in exactly one place, and that place is versioned.
   level computed from it are the only truth. Doc status blocks are generated from that JSON,
   never hand-written. This tool writes to raw disks; an uncertified operation appearing as
   certified is a data-destruction risk, not a documentation problem.
-- Any version number: the file that owns it (e.g. `browser/extension/manifest.json`).
+- Any version number: the file that owns it (e.g. `browser/shared-extension.lock.json` for the
+  vendored browser extension).
 
 **`docs/` has three buckets, and which one a file sits in IS its status.** A plan in the wrong
 bucket is a false claim, because the location is what a reader trusts before reading a word.

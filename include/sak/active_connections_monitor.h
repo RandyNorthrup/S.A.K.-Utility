@@ -62,7 +62,7 @@ public:
     /// (NO_ERROR, zero entries) from a failed read (e.g. ERROR_NOT_SUPPORTED) so a caller can
     /// report the failure honestly instead of a misleading empty success. Additive; the GUI
     /// path ignores it and is unaffected.
-    [[nodiscard]] bool lastRefreshHadError() const noexcept { return m_lastRefreshError; }
+    [[nodiscard]] bool lastRefreshHadError() const noexcept { return m_last_refresh_error; }
 
     /// Build a PID -> process-name map from ONE Toolhelp snapshot, so a refresh pays a single
     /// snapshot instead of one per connection (was O(connections * processes)).
@@ -75,21 +75,21 @@ Q_SIGNALS:
     void errorOccurred(QString error);
 
 private:
-    QTimer* m_refreshTimer = nullptr;  ///< Owned; QObject parent = this
-    QVector<ConnectionInfo> m_lastConnections;
+    QTimer* m_refresh_timer = nullptr;  ///< Owned; QObject parent = this
+    QVector<ConnectionInfo> m_last_connections;
     MonitorConfig m_config;
-    bool m_lastRefreshError = false;
-    bool m_hasBaseline = false;  ///< True once a first successful refresh established a baseline
+    bool m_last_refresh_error = false;
+    bool m_has_baseline = false;  ///< True once a first successful refresh established a baseline
 
     // readError receives the exact kernel table-read status (0 == NO_ERROR; otherwise the
     // GetExtendedTcpTable/GetExtendedUdpTable result DWORD) so refreshNow can surface the real
     // error instead of silently publishing a stale/empty snapshot. Caller pre-initializes to 0.
     [[nodiscard]] QVector<ConnectionInfo> enumerateTcpConnections(
-        const QHash<uint32_t, QString>& processNames, quint32& readError);
+        const QHash<uint32_t, QString>& process_names, quint32& read_error);
     [[nodiscard]] QVector<ConnectionInfo> enumerateUdpListeners(
-        const QHash<uint32_t, QString>& processNames, quint32& readError);
+        const QHash<uint32_t, QString>& process_names, quint32& read_error);
     [[nodiscard]] static QString lookupProcessName(uint32_t pid,
-                                                   const QHash<uint32_t, QString>& processNames);
+                                                   const QHash<uint32_t, QString>& process_names);
     [[nodiscard]] static QString getProcessPath(uint32_t pid);
     [[nodiscard]] static QString resolveHostname(const QString& ip);
 

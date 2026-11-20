@@ -78,7 +78,7 @@ public:
     ///         launch zero threads (that would skip the component while still reporting PASSED),
     ///         and a bogus/hostile positive count is clamped so it cannot spawn unbounded threads.
     /// @note Pure + static for unit testing.
-    [[nodiscard]] static int resolveCpuThreadCount(int configThreads, unsigned int hwConcurrency);
+    [[nodiscard]] static int resolveCpuThreadCount(int config_threads, unsigned int hw_concurrency);
 
     /// @brief What one write-then-verify memory pass did before it ended or was stopped.
     struct MemoryPassOutcome {
@@ -147,6 +147,10 @@ private:
     ///          one before returning, so none outlives this worker's state.
     std::expected<void, sak::error_code> runStressThreadsToCompletion(
         std::chrono::milliseconds run_length, const CpuTemperatureReader& read_temperature);
+
+    /// @brief Tell every child to stop, and raise the idle-priority stress threads so they can
+    ///        see it at once however busy the PC is
+    void stopChildren(DedicatedThreads& threads);
 
     /// @brief Launch the configured stress threads and the temperature reader
     void launchStressThreads(DedicatedThreads& threads,

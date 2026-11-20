@@ -50,7 +50,8 @@ struct ProgramInfo {
         RegistryHKLM_WOW64,
         RegistryHKCU,
         UWP,
-        Provisioned
+        Provisioned,
+        RegistryHKU,  ///< another signed-in account's hive, read through HKEY_USERS\<SID>
     };
     Source source = Source::RegistryHKLM;
 
@@ -117,6 +118,13 @@ struct LeftoverItem {
     /// every other producer yields an ordinarily deletable item.
     bool deletable = true;
 
+    /// The account it belongs to, when that is not this one and not the machine's: a key under
+    /// HKEY_USERS\<SID>, a file in that account's profile (owner ruling 2026-11-17). Deleting it
+    /// needs the technician to confirm that account; CleanupWorker works the account out again
+    /// from the path rather than trusting this.
+    QString account_sid;
+    QString account_name;  ///< for showing ("PC\name")
+
     // Registry-specific
     QString registryValueName;
     QString registryValueData;
@@ -155,6 +163,11 @@ struct UninstallReport {
     UninstallResult uninstallResult = UninstallResult::Success;
     int nativeExitCode = 0;
 
+    // What the installer recorded, captured before the native uninstaller ran
+    QStringList footprint_sources;     ///< what was read ("Windows Installer ...: 41 records")
+    QStringList footprint_refused;     ///< what was not used, and why
+    int footprint_recorded_items = 0;  ///< recorded folders, loose files and registry entries
+
     // Leftover scan phase
     ScanLevel scanLevel = ScanLevel::Moderate;
     QVector<LeftoverItem> foundLeftovers;
@@ -170,6 +183,11 @@ struct UninstallReport {
     int startupEntriesRemoved = 0;
     int failedDeletions = 0;
     qint64 totalSpaceRecovered = 0;
+
+    // Verification after the cleanup: what the installer recorded that is still there
+    bool footprint_verified = false;
+    int footprint_checked = 0;
+    QStringList footprint_remaining;
 
     QStringList errorLog;
 };

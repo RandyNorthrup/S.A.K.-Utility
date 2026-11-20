@@ -7,6 +7,8 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
+
 // Pure decision logic behind the SendInput tools (mouse_click / type_text), split out of
 // win32_mcp_input.cpp so the coordinate mapping, bounds check, button mapping, and keystroke plan
 // can be pinned by deterministic unit tests. Portable integer widths at the boundary (long == LONG,
@@ -18,8 +20,10 @@ namespace sak::win32mcp {
 // A point in the 0..65535 normalized absolute space SendInput uses with
 // MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK.
 struct AbsPoint {
+    // NOLINTBEGIN(google-runtime-int) ; MOUSEINPUT's LONG dx/dy; the header is windows.h-free
     long nx{0};
     long ny{0};
+    // NOLINTEND(google-runtime-int)
 };
 
 // The virtual-screen rect (origin + size) in physical pixels (SM_X/Y/CX/CYVIRTUALSCREEN).
@@ -42,13 +46,14 @@ AbsPoint toAbsCoord(int px, int py, const ScreenBox& screen);
 // Map a button name to its MOUSEEVENTF down/up flags (unsigned long == DWORD). Case-insensitive and
 // trimmed; an empty name defaults to "left". Returns false (leaving down/up untouched) on an
 // unknown name so the tool refuses rather than firing an unintended button.
+// NOLINTNEXTLINE(google-runtime-int) ; MOUSEINPUT's DWORD dwFlags; the header is windows.h-free
 [[nodiscard]] bool mouseButtonFlags(const QString& button, unsigned long& down, unsigned long& up);
 
 // One planned keystroke: either a UTF-16 code unit typed via KEYEVENTF_UNICODE (is_vk == false) or
 // a virtual-key press (is_vk == true, e.g. VK_RETURN for a newline). key_up distinguishes the
 // press from the release.
 struct KeyStroke {
-    unsigned short code{0};
+    std::uint16_t code{0};
     bool is_vk{false};
     bool key_up{false};
 

@@ -6,21 +6,20 @@
 
 #include "sak/eml_writer.h"
 
+#include "sak/app_paths.h"
 #include "sak/email_content_id.h"
 #include "sak/email_mime_layout.h"
 #include "sak/email_types.h"
 #include "sak/error_codes.h"
-#include "sak/io_write_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
+#include "sak/no_follow_fs.h"
 #include "sak/ost_converter_constants.h"
 
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QRandomGenerator>
 #include <QRegularExpression>
-#include <QSaveFile>
 
 #include <algorithm>
 #include <vector>
@@ -394,9 +393,12 @@ std::expected<QString, error_code> resolveTargetDir(const QString& output_dir,
         }
     }
 
-    const QDir dir;
-    if (!dir.mkpath(target_dir)) {
-        logError("EmlWriter: failed to create directory: {}", target_dir.toStdString());
+    // Each folder on the way is created and opened without following a link.
+    const auto held = app_paths::holdFolder(target_dir, true);
+    if (!held) {
+        logError("EmlWriter: failed to create directory: {}: {}",
+                 target_dir.toStdString(),
+                 held.error().toStdString());
         return std::unexpected(error_code::write_error);
     }
 
@@ -445,15 +447,15 @@ std::expected<QString, error_code> EmlWriter::writeMessage(
         return std::unexpected(content.error());
     }
 
-    // QSaveFile writes to a temp sibling and atomically renames on commit(), so a
-    // write/flush/close error never leaves a truncated .eml the caller trusts.
-    QSaveFile file(full_path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        logError("EmlWriter: failed to open file for writing: {}", full_path.toStdString());
-        return std::unexpected(error_code::write_error);
-    }
-    if (!writeFully(file, content.value()) || !file.commit()) {
-        logError("EmlWriter: incomplete write to: {}", full_path.toStdString());
+    // Staged under a random name in the held folder and published without replacing a name made
+    // since resolveCollisionPath() chose this one, so a write/flush/close error never leaves a
+    // truncated .eml the caller trusts, and a link is never followed.
+    const auto saved =
+        app_paths::saveFile(full_path, content.value(), no_follow::Publish::NoReplace);
+    if (!saved) {
+        logError("EmlWriter: incomplete write to: {}: {}",
+                 full_path.toStdString(),
+                 saved.error().toStdString());
         return std::unexpected(error_code::write_error);
     }
 
@@ -464,15 +466,16 @@ std::expected<QString, error_code> EmlWriter::writeMessage(
 // Resolve collisions. Keep incrementing until the suffixed candidate is actually
 // free: a single _(n) attempt could still collide (e.g. a message whose subject
 // already ends in "_(1)", or a file left by a prior run), which would silently
-// overwrite a distinct earlier message.
+// overwrite a distinct earlier message. A name is taken when anything has it, a link included
+// (QFile::exists follows a link, so a dangling one looked free and the write then failed).
 QString EmlWriter::resolveCollisionPath(const QString& target_dir, const QString& filename) {
     QString full_path = target_dir + "/" + filename + ".eml";
-    if (QFile::exists(full_path)) {
+    if (no_follow::entryKind(full_path) != no_follow::EntryKind::Missing) {
         int& counter = m_filename_counters[target_dir + "/" + filename];
         do {
             ++counter;
             full_path = target_dir + "/" + filename + "_(" + QString::number(counter) + ").eml";
-        } while (QFile::exists(full_path));
+        } while (no_follow::entryKind(full_path) != no_follow::EntryKind::Missing);
     }
     return full_path;
 }

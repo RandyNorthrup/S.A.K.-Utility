@@ -1,0 +1,17 @@
+{
+  "_comment": "v0.9.4 lane L11 (testpc1 flash test, 2026-11-17): a file in a drive root, as on a Ventoy partition, is named with one separator, or every check that compares paths refuses it. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/drive_root_file_names.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_no_follow_fs",
+  "ctest_regex": "^test_no_follow_fs$",
+  "mutants": [
+    {
+      "id": "a second separator after a drive root",
+      "file": "src/core/no_follow_fs.cpp",
+      "find": "m_path.endsWith(QLatin1Char('\\\\')) ? QString()",
+      "replace": "m_path.isEmpty() ? QString()",
+      "expect": "killed",
+      "why": "A drive root's file would be named with two separators: aDriveRootNamesItsFilesWithOneSeparator fails."
+    }
+  ]
+}

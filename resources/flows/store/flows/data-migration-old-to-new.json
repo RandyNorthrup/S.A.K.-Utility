@@ -1,0 +1,221 @@
+{
+  "schema": 1,
+  "name": "Move data from an old PC to a new one",
+  "group": "Data",
+  "icon": "migrate",
+  "summary": "Inventory the old PC, move user profiles and email data to the new PC with S.A.K.'s tools, then reinstall apps or verify everything with the customer.",
+  "order": 120,
+  "guidance": [
+    "instruction:evidence_policy",
+    "skill:cleanup-after-job",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin the old-to-new PC move",
+      "sub": "Start on the old PC",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "list-programs",
+      "kind": "step",
+      "title": "List the installed programs",
+      "body": "List what is installed on the old PC so nothing the customer relies on is forgotten. Mark the programs they still use, and note which need a licence or a sign-in to move.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "security.list_installed_programs",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The installed-program list with the programs still in use marked.",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "list-users",
+      "kind": "step",
+      "title": "List the user accounts",
+      "body": "List the local accounts and profile folders on the old PC. Ask the customer which accounts move and what each is called on the new PC.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "system.list_users",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The account names and profile paths, each marked to move or not.",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "list-email",
+      "kind": "step",
+      "title": "List the email profiles",
+      "body": "Find each mail client, its profiles and its data files. Local stores (PST, Thunderbird) must be exported; server mailboxes only need signing in again on the new PC.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "email.list_profiles",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The mail clients, profiles and data-file paths, each marked local or server.",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "transfer-profiles",
+      "kind": "step",
+      "title": "Transfer the user profiles with User Migration",
+      "body": "Use S.A.K.'s User Migration tool to move each in-use profile from the old PC to the new one, over the network or through an external drive. Map each old account to its account on the new PC. Read the tool's summary for skipped or locked files.",
+      "checks": [
+        "Every account marked to move has been moved",
+        "Skipped or locked files are listed, not ignored"
+      ],
+      "evidence": "The profiles moved, the old-to-new account mapping, file count and size, and any skipped files.",
+      "x": 0,
+      "y": 400
+    },
+    {
+      "id": "export-email",
+      "kind": "step",
+      "title": "Export the email data with the Email tool",
+      "body": "In S.A.K.'s Email tool, export each local mailbox (PST, OST converted to PST, Thunderbird or another local store) so the new PC's mail client can open it. Close the mail client first so its files are not locked. Mark server mailboxes (Exchange, Microsoft 365, IMAP) as sign-in only.",
+      "evidence": "Each exported mail file's path and size, and the accounts marked sign-in only.",
+      "x": 0,
+      "y": 500
+    },
+    {
+      "id": "list-wifi",
+      "kind": "step",
+      "title": "List the saved Wi-Fi profiles",
+      "body": "List the saved networks so the new PC can join the same ones. The list carries network names and security types only.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "network.list_wifi_profiles",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The Wi-Fi profile names and security types from the step output.",
+      "x": 0,
+      "y": 600
+    },
+    {
+      "id": "apps-needed",
+      "kind": "decision",
+      "title": "Do apps need reinstalling on the new PC?",
+      "body": "Compare the old PC's program list with what the new PC already has.",
+      "decide": "technician",
+      "x": 0,
+      "y": 700
+    },
+    {
+      "id": "to-bundle",
+      "kind": "goto",
+      "title": "Build an offline deployment bundle",
+      "goto": "build-offline-deployment-bundle",
+      "x": -300,
+      "y": 800
+    },
+    {
+      "id": "verify-new-pc",
+      "kind": "step",
+      "title": "Verify everything on the new PC",
+      "body": "Sign in to each moved account on the new PC. Open the customer's priority files, check Desktop and Documents, open the mail and confirm older messages are there, join Wi-Fi, and check browser bookmarks. Let the customer confirm what matters to them.",
+      "checks": [
+        "Each account signs in and shows its files",
+        "Mail opens with older messages present",
+        "The customer has confirmed their priority data"
+      ],
+      "evidence": "What was opened and checked on the new PC, and the customer's confirmation.",
+      "x": 0,
+      "y": 800
+    },
+    {
+      "id": "tidy-up",
+      "part": "part-cleanup-downloads",
+      "x": 0,
+      "y": 900
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 1000
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "list-programs",
+      "type": "flow"
+    },
+    {
+      "from": "list-programs",
+      "to": "list-users",
+      "type": "flow"
+    },
+    {
+      "from": "list-users",
+      "to": "list-email",
+      "type": "flow"
+    },
+    {
+      "from": "list-email",
+      "to": "transfer-profiles",
+      "type": "flow"
+    },
+    {
+      "from": "transfer-profiles",
+      "to": "export-email",
+      "type": "flow"
+    },
+    {
+      "from": "export-email",
+      "to": "list-wifi",
+      "type": "flow"
+    },
+    {
+      "from": "list-wifi",
+      "to": "apps-needed",
+      "type": "flow"
+    },
+    {
+      "from": "apps-needed",
+      "to": "to-bundle",
+      "type": "flow",
+      "label": "yes"
+    },
+    {
+      "from": "apps-needed",
+      "to": "verify-new-pc",
+      "type": "flow",
+      "label": "no"
+    },
+    {
+      "from": "verify-new-pc",
+      "to": "tidy-up",
+      "type": "flow"
+    },
+    {
+      "from": "tidy-up",
+      "to": "report",
+      "type": "flow"
+    }
+  ]
+}

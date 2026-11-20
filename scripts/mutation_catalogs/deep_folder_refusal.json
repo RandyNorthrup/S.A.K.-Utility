@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11: a Windows build whose set has updates is refused before anything is downloaded when the program's folder is too deep for the mounted image's paths; a set without updates is not; and without this run's folder in the data folder nothing starts, so servicing never uses the PC's own TEMP. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/deep_folder_refusal.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_uup_iso_builder",
+  "ctest_regex": "^test_uup_iso_builder$",
+  "mutants": [
+    {
+      "id": "the refusal skipped for a set with updates",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "    if (updates) {",
+      "replace": "    if (!updates) {",
+      "expect": "killed",
+      "why": "A too-deep folder would be found an hour later, in servicing: aTooDeepProgramFolderIsRefusedBeforeAnythingIsDownloaded fails."
+    },
+    {
+      "id": "a build without the run folder",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "    if (run_folder.isEmpty()) {",
+      "replace": "    if (run_folder.isEmpty() && request.lang.isEmpty()) {",
+      "expect": "killed",
+      "why": "A build with no run folder would start and could service outside the data folder: the empty-run-folder refusal check fails."
+    }
+  ]
+}

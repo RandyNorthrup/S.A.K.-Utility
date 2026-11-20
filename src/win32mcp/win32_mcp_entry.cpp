@@ -39,6 +39,7 @@ namespace {
 
 // The provider gateway sets this in the spawned server's environment (providers.json).
 constexpr char kWin32McpModeEnv[] = "SAK_WIN32_MCP_MODE";
+constexpr const char* kWin32McpBrowserHostEnv = "SAK_WIN32_MCP_BROWSER_HOST";
 
 // A single MCP request is one compact JSON object on its own line; a legitimate one is small. Cap
 // the read so a peer that never sends a newline cannot force unbounded memory growth on this
@@ -138,6 +139,11 @@ bool wantsMcpServerMode() {
     return GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE;
 }
 
+// The browser-host process: the gateway's one server process for browser bridge tools.
+bool wantsBrowserHost() {
+    return qEnvironmentVariable(kWin32McpBrowserHostEnv) == QLatin1String("1");
+}
+
 }  // namespace
 
 bool isWin32McpHelperInvocation(int argc, char** argv) {
@@ -173,16 +179,22 @@ int runWin32McpProcess(int argc, char** argv) {
         return sak::win32mcp::runBrowserRelay();
     }
 
-    // MCP server mode: own the browser authority (pipe server + session) so a browser_*
-    // tool call drives the live extension through the relay. If the pipe fails to start
-    // (e.g. squatted), keep serving the built-in win32 tools with browser control off.
+    // MCP server mode. The browser-host process (the gateway sets SAK_WIN32_MCP_BROWSER_HOST for
+    // the one process every browser bridge tool goes to) owns the browser authority -- pipe
+    // server + session -- so a browser_* tool call drives the live extension through the relay.
+    // Every other server process leaves it off: each would publish a bridge the extension then
+    // opens a port and a relay process for, to hold nothing. If the pipe fails to start (e.g.
+    // squatted), keep serving the built-in win32 tools with browser control off.
     sak::win32mcp::BrowserControl browser;
-    QString browser_error;
-    const bool browser_ready = browser.start(&browser_error);
-    if (!browser_ready) {
-        (void)std::fprintf(stderr,
-                           "browser control unavailable: %s\n",
-                           browser_error.toUtf8().constData());
+    bool browser_ready = false;
+    if (wantsBrowserHost()) {
+        QString browser_error;
+        browser_ready = browser.start(&browser_error);
+        if (!browser_ready) {
+            (void)std::fprintf(stderr,
+                               "browser control unavailable: %s\n",
+                               browser_error.toUtf8().constData());
+        }
     }
     sak::win32mcp::BrowserControl* const browser_ptr = browser_ready ? &browser : nullptr;
 
