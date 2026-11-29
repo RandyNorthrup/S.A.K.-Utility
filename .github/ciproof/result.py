@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""Lane proof kit, result job: one proof.json for the whole run, and the run's verdict.
+
+Reads the job results (NEEDS = toJSON(needs)), every job's part artifact (tree check, the tree
+steps it ran, drill and tidy records) under --parts, and the shard logs under --shards. The run
+passes only when everything the spec asked for passed; whatever the spec left out is listed under
+"not_covered", so a partial run cannot be read as a full proof.
+
+Usage: result.py --parts <dir> --shards <dir> --out <dir>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import KIT_VERSION, control_check, parse_qt, read_text, write_json  # noqa: E402
+
+
+def load(path: Path, default=None):
+    try:
+        return json.loads(read_text(path))
+    except (OSError, ValueError):
+        return default
+
+
+def job_timings() -> list[dict]:
+    token = os.environ.get("GH_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    if not (token and repo and run):
+        return []
+    jobs: list[dict] = []
+    try:
+        for page in range(1, 6):
+            request = urllib.request.Request(
+                f"https://api.github.com/repos/{repo}/actions/runs/{run}/jobs?per_page=100&page={page}",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(request, timeout=30) as response:
+                batch = json.load(response).get("jobs", [])
+            jobs += [{"name": j["name"], "conclusion": j.get("conclusion"), "started_at": j.get("started_at"),
+                      "completed_at": j.get("completed_at"), "url": j.get("html_url")} for j in batch]
+            if len(batch) < 100:
+                break
+    except Exception as error:  # timings are a convenience; the verdict never depends on them
+        print(f"note: job timings not read: {error}")
+    return jobs
+
+
+def last_test_log(text: str) -> dict[str, str]:
+    """ctest's LastTest.log: test name -> the status line ctest wrote for it."""
+    statuses: dict[str, str] = {}
+    current = None
+    for line in text.replace("\r\n", "\n").split("\n"):
+        start = re.match(r"^\d+/\d+ Test: (\S+)$", line)
+        if start:
+            current = start.group(1)
+            statuses.setdefault(current, "no status")
+            continue
+        status = re.match(r"^Test (Passed|Failed|Skipped|Not Run|Timeout)\b.*$", line)
+        if status and current:
+            statuses[current] = status.group(1)
+    return statuses
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--parts", required=True)
+    parser.add_argument("--shards", required=True)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args()
+    parts_root, shards_root, out = Path(args.parts), Path(args.shards), Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    needs = json.loads(os.environ.get("NEEDS") or "{}")
+    results = {name: (needs.get(name) or {}).get("result", "missing")
+               for name in ("plan", "static", "base", "test", "drill", "tidy")}
+    plan_outputs = (needs.get("plan") or {}).get("outputs") or {}
+    spec = json.loads(plan_outputs["spec"]) if plan_outputs.get("spec") else None
+    expected_tree = os.environ.get("CIPROOF_TREE", "")
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    proof: dict = {
+        "schema": "sak-lane-proof 1",
+        "kit": {"version": KIT_VERSION, "runner_ref": os.environ.get("GITHUB_REF_NAME", ""),
+                "runner_sha": os.environ.get("GITHUB_SHA", "")},
+        "lane": os.environ.get("CIPROOF_LANE", ""),
+        "tree": expected_tree,
+        "snapshot": os.environ.get("CIPROOF_SNAPSHOT", ""),
+        "run_id": run_id,
+        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+        "run_url": f"{server}/{repo}/actions/runs/{run_id}",
+        "jobs": results,
+        "spec": spec,
+        "drills": [],
+        "tidy": {"requested": False},
+    }
+    required: list[dict] = []
+    not_covered: list[str] = ["page and web-runtime suites (CI builds with the web host off): test PC",
+                              "live AI keys and anything certification needs: test PC"]
+
+    def require(name: str, ok: bool, detail: str = "") -> None:
+        required.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    require("plan: inputs, spec, drill anchors, the tree's workflow", results["plan"] == "success",
+            f"job result {results['plan']}")
+
+    # Every job that touched the tree recorded the tree it verified.
+    checks = []
+    for folder in sorted(parts_root.glob("*")) if parts_root.is_dir() else []:
+        record = load(folder / "tree.json")
+        if record:
+            checks.append({"job": record.get("job"), "tree": record.get("tree"),
+                           "snapshot": record.get("snapshot"), "artifact": folder.name})
+    proof["tree_checks"] = checks
+    tree_ok = bool(checks) and all(c["tree"] == expected_tree for c in checks)
+    proof["tree_verified"] = tree_ok
+    require("tree verified by the workflow in every job", tree_ok,
+            f"{len(checks)} job(s) checked out the snapshot and found tree {expected_tree}" if tree_ok
+            else f"{len(checks)} tree record(s); expected {expected_tree}")
+
+    if spec is None:
+        proof.update({"required": required, "not_covered": not_covered, "verdict": "FAIL"})
+        write_json(out / "proof.json", proof)
+        print("VERDICT: FAIL (the plan job gave no spec)")
+        return 1
+
+    mode = spec["tests"]["mode"]
+
+    def tree_steps(folder: str) -> list[dict]:
+        steps = []
+        for group in load(parts_root / folder / "tree-steps.json", []) or []:
+            for step in group["steps"]:
+                if not step["note"].startswith("handled by the kit"):
+                    steps.append({"name": step["name"], "outcome": step["outcome"],
+                                  "seconds": step["seconds"], "label": group["label"]})
+        return steps
+
+    # Static gates
+    if spec["static"]:
+        gates = tree_steps("proof-part-static")
+        proof["static_gates"] = gates
+        failed = [g["name"] for g in gates if g["outcome"] != "success"]
+        require("static gates (the tree's own whole-tree list)",
+                results["static"] == "success" and bool(gates) and not failed,
+                f"{len(gates)} gate(s), failed: {', '.join(failed) or 'none'}; job {results['static']}")
+    else:
+        not_covered.append("whole-tree static gates (spec static: false)")
+
+    # Build and tests
+    shard_dirs = sorted(shards_root.glob("t2-shard-*")) if shards_root.is_dir() else []
+    result_files: dict[str, str] = {}
+    statuses: dict[str, str] = {}
+    if mode == "none":
+        not_covered.append("build and suites (spec tests: none)")
+    else:
+        base_used = [load(folder / "base-used.json") for folder in sorted(parts_root.glob("proof-part-*"))]
+        base_used = [b for b in base_used if b]
+        reused = spec["base_run"] != ""
+        base_ok = (results["base"] == "success" or (reused and results["base"] == "skipped")) and \
+            all(b.get("tree") == expected_tree for b in base_used)
+        proof["build"] = {"base": results["base"], "reused_from_run": spec["base_run"] or None,
+                          "base_run_ids": sorted({str(b.get("run_id")) for b in base_used}),
+                          "base_part": load(parts_root / "proof-part-base" / "base.json")}
+        require("base set built once from this tree", base_ok,
+                ("reused from run " + spec["base_run"]) if reused else f"job {results['base']}")
+
+        planned: list[str] = []
+        totals = {"passed": 0, "failed": 0, "skipped": 0, "blacklisted": 0, "files": 0}
+        shard_rows = []
+        for folder in shard_dirs:
+            plan = load(folder / "ci-plan.json", {}) or {}
+            names = list(plan.get("tests") or [])
+            planned += names
+            log = folder / "Testing" / "Temporary" / "LastTest.log"
+            shard_status = last_test_log(read_text(log)) if log.is_file() else {}
+            statuses.update(shard_status)
+            for path in sorted((folder / "test_results").glob("*.txt")) \
+                    if (folder / "test_results").is_dir() else []:
+                text = read_text(path)
+                result_files[path.stem] = text
+                parsed = parse_qt(text)
+                if parsed["totals"]:
+                    totals["files"] += 1
+                    for key in ("passed", "failed", "skipped", "blacklisted"):
+                        totals[key] += parsed["totals"][key]
+            shard_rows.append({"shard": folder.name, "planned": len(names),
+                               "passed": sum(1 for n in names if shard_status.get(n) == "Passed")})
+        steps_by_shard = {}
+        for folder in sorted(parts_root.glob("proof-part-test-*")):
+            steps = tree_steps(folder.name)
+            steps_by_shard[folder.name] = [s for s in steps if s["outcome"] == "failure"]
+        failed_steps = {k: [s["name"] for s in v] for k, v in steps_by_shard.items() if v}
+        not_passed = sorted(n for n in planned if statuses.get(n) != "Passed")
+        proof["tests"] = {
+            "mode": mode, "regex": spec["tests"]["regex"], "labels": spec["tests"]["labels"] or "the tree's T2 labels",
+            "shards": len(shard_dirs), "planned": len(planned),
+            "passed": sum(1 for n in planned if statuses.get(n) == "Passed"),
+            "not_passed": {n: statuses.get(n, "not run") for n in not_passed},
+            "qt_totals": totals, "per_shard": shard_rows, "failed_tree_steps": failed_steps,
+        }
+        require("suites: every planned test passed in every shard",
+                results["test"] == "success" and bool(planned) and not not_passed and not failed_steps,
+                f"{proof['tests']['passed']} of {len(planned)} ctest tests passed over {len(shard_dirs)} shard(s); "
+                f"job {results['test']}"
+                + (f"; not passed: {', '.join(not_passed[:20])}" if not_passed else "")
+                + (f"; failed steps: {failed_steps}" if failed_steps else ""))
+        if mode == "full":
+            audit = load(Path(os.environ.get("CIPROOF_PART_DIR", ".")) / "tree-steps.json", []) or []
+            audit_steps = [s for group in audit for s in group["steps"]
+                           if not s["note"].startswith("handled by the kit")]
+            proof["t2_audit"] = [{"name": s["name"], "outcome": s["outcome"]} for s in audit_steps]
+            bad = [s["name"] for s in audit_steps if s["outcome"] != "success"]
+            require("T2 audit (one plan over all shards, must-run-elevated proofs, skip audit)",
+                    bool(audit_steps) and not bad,
+                    f"{len(audit_steps)} step(s), failed or skipped: {', '.join(bad) or 'none'}")
+        else:
+            not_covered.append("full T2: only the tests the regex selects ran, and only their "
+                               "executables were built (no T2 skip audit)")
+
+    # Drills
+    drills_out = []
+    for index, drill in enumerate(spec["drills"]):
+        record = load(parts_root / f"proof-drill-{index:03d}" / "drill.json")
+        control = control_check(drill, {name: result_files.get(name) for name in drill["tests"]},
+                                {name for name, status in statuses.items() if status == "Passed"})
+        entry = {"id": drill["id"], "tests": drill["tests"], "expect": drill["expect"],
+                 "files": [e["file"] for e in drill["edits"]],
+                 "verdict": record["verdict"] if record else "NOT RUN",
+                 "reason": record["reason"] if record else "the drill job left no record",
+                 "fail_lines": record["fail_lines"] if record else [],
+                 "failed_functions": record["failed_functions"] if record else [],
+                 "build_exit": record.get("build_exit") if record else None,
+                 "ctest_exit": record.get("ctest_exit") if record else None,
+                 "control": control}
+        drills_out.append(entry)
+        require(f"drill {drill['id']}: RED on the mutant, green unmutated",
+                entry["verdict"] == "RED" and control["ok"],
+                (entry["fail_lines"][0] if entry["verdict"] == "RED" and entry["fail_lines"]
+                 else f"{entry['verdict']}: {entry['reason']}")
+                + ("" if control["ok"] else f"; control: {control['reason']}"))
+    proof["drills"] = drills_out
+    if spec["drills"]:
+        require("drill jobs", results["drill"] == "success", f"job {results['drill']}")
+    else:
+        not_covered.append("break-every-fix drills (none in the spec)")
+
+    # Tidy
+    if spec["tidy"]:
+        parts = [load(folder / "tidy.json") for folder in sorted(parts_root.glob("proof-part-tidy-*"))]
+        parts = [p for p in parts if p]
+
+        def total(key: str):
+            values = [p[key] for p in parts if p.get(key) is not None]
+            return sum(values) if values else None
+
+        baseline = next((p["baseline"] for p in parts if p.get("baseline")), None)
+        proof["tidy"] = {
+            "requested": True, "files": len(spec["tidy"]["files"]), "parts": spec["tidy"]["shards"],
+            "exits": [p["exit"] for p in parts], "new": total("new"), "stale": total("stale"),
+            "findings": total("findings"), "translation_units": total("translation_units"),
+            "baseline_total": next((p["baseline_total"] for p in parts if p.get("baseline_total") is not None), None),
+            "update_baseline": spec["tidy"]["update_baseline"],
+            "lowered": next((p["lowered"] for p in parts if p.get("lowered")), None),
+            "baseline": baseline, "summary": [line for p in parts for line in p["summary"]][:80],
+        }
+        tidy_ok = results["tidy"] == "success" and len(parts) == spec["tidy"]["shards"] and \
+            all(p["exit"] == 0 for p in parts)
+        require("clang-tidy ratchet, changed mode over the spec's files: zero new findings", tidy_ok,
+                f"{proof['tidy']['new']} new, {proof['tidy']['stale']} fixed-but-baselined, "
+                f"{proof['tidy']['findings']} finding(s) over {proof['tidy']['translation_units']} unit(s), "
+                f"baseline total {proof['tidy']['baseline_total']}; job {results['tidy']}")
+    else:
+        proof["tidy"] = {"requested": False}
+        not_covered.append("clang-tidy ratchet (no tidy files in the spec)")
+
+    proof["required"] = required
+    proof["not_covered"] = not_covered
+    proof["verdict"] = "PASS" if all(item["ok"] for item in required) else "FAIL"
+    proof["job_timings"] = job_timings()
+    write_json(out / "proof.json", proof)
+
+    lines = [f"LANE PROOF {proof['verdict']}: lane {proof['lane']}, tree {proof['tree']}",
+             f"run: {proof['run_url']}", ""]
+    for item in required:
+        lines.append(f"  [{'ok' if item['ok'] else 'FAILED'}] {item['name']}: {item['detail']}")
+    lines.append("")
+    lines.append("not covered by this run:")
+    lines += [f"  - {item}" for item in not_covered]
+    print("\n".join(lines))
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write("```\n" + "\n".join(lines) + "\n```\n")
+    return 0 if proof["verdict"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
