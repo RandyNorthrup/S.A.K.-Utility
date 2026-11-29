@@ -115,7 +115,8 @@ def run_repeat(index: int, out: Path) -> int:
     missing = [name for name in names if name not in plan["selected_tests"]]
     if missing:
         return finish(f"NOT RUN: not a registered ctest test: {', '.join(missing)}")
-    targets = sorted({target for name in names for target in plan["test_targets"][name]})
+    # Every test ctest will run for this regex: a required fixture's executable too.
+    targets = sorted({target for name in plan["selected_tests"] for target in plan["test_targets"][name]})
     if targets:
         record["build_exit"] = run_logged(
             ["msbuild", "build/SAK_Utility.sln", "/m", "/nologo", "/verbosity:minimal",

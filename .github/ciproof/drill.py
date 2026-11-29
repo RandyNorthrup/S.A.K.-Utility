@@ -87,7 +87,11 @@ def main() -> int:
     unknown = [target for target in drill["targets"] if target not in known]
     if unknown:
         return finish(f"NOT RUN: not a build target of this tree: {', '.join(unknown)}")
-    targets = sorted({t for name in drill["tests"] for t in plan["test_targets"][name]} | set(drill["targets"]))
+    # Every test ctest will run for this regex, not only the named ones: a page suite REQUIRES a
+    # fixture test (test_web_engine_loadable), and ctest reports the suite as Not Run when the
+    # fixture's executable was never built (run 46311259824).
+    targets = sorted({t for name in plan["selected_tests"] for t in plan["test_targets"][name]}
+                     | set(drill["targets"]))
     if not targets:
         return finish("NOT RUN: the test names no build target")
     record["targets"] = targets
