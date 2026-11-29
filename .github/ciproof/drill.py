@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Lane proof kit, one drill job: a BATCH of drills on one unpacked base build, one after another.
+
+For each drill: plant ONE mutant (never two at once), rebuild only what its test runs, run that
+test as T2 runs it (standard-user token), give a verdict, restore the file byte for byte (checked
+by SHA-256), touch it, and check the tree is clean. Then the next.
+
+RED only when the build succeeded, the test executable is newer than the plant, ctest ran the test
+to an ordinary failure, and the test's own result file (written during that drill's run) has a
+FAIL! line for the expected function. A find that is not there exactly once, a build failure, a
+stale executable, a crash, a timeout, a hardware-guard hit or a FAIL! somewhere else is a FAILED
+drill, never RED.
+
+Guards around the batch, in this job, with nothing planted:
+  before the first drill   every test the batch names is built and passes;
+  after the last drill     they are rebuilt and pass again, and the tree is clean.
+If the opening guard fails no drill runs. If a restore or a clean-tree check fails the batch stops
+and the remaining drills are NOT RUN. If the closing guard fails, no verdict of the batch stands:
+every drill of it reads NOT RED. The unmutated control per test is ALSO the run's test job.
+
+Exit 0 only when every drill of the batch is RED and both guards passed. cwd = the tree.
+Usage: drill.py batch <index into the spec's batches>
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import (SOURCE_SUFFIXES, apply_edit, ctest_statuses, drill_verdict, load_spec, part_dir,  # noqa: E402
+                    read_text, run_logged, write_json)
+
+KIT = Path(__file__).resolve().parent
+ROOT = Path.cwd()
+RESULTS = ROOT / "build" / "test_results"
+
+
+def regex_of(names: list[str]) -> str:
+    return "^(" + "|".join(names) + ")$"
+
+
+def plan_tests(names: list[str], tag: str) -> dict | None:
+    """What ctest will run for these names (required fixtures included) and what must be built."""
+    plan_path = ROOT / "build" / f"ciproof-drill-plan-{tag}.json"
+    if plan_path.is_file():
+        plan_path.unlink()
+    code = subprocess.run(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(KIT / "plan_ci_build_shards.ps1"),
+         "-BuildDir", "build", "-ShardCount", "1", "-ShardIndex", "0", "-LabelRegex", ".",
+         "-TestRegex", regex_of(names), "-SelectedTestsOnly", "-OutFile", str(plan_path)], check=False).returncode
+    if code != 0 or not plan_path.is_file():
+        return None
+    return json.loads(read_text(plan_path))
+
+
+def build(targets: list[str], log: Path) -> int:
+    return run_logged(["msbuild", "build/SAK_Utility.sln", "/m", "/nologo", "/verbosity:minimal",
+                       "/p:Configuration=Release", "/p:Platform=x64", "/t:" + ";".join(targets)], log)
+
+
+def run_tests(names: list[str], log: Path) -> int:
+    command = ("& scripts/invoke_unelevated.ps1 -FilePath ctest -- --interactive-debug-mode 0 "
+               "--test-dir build -C Release --output-on-failure --no-tests=error "
+               f"-R '{regex_of(names)}'; exit $LASTEXITCODE")
+    return run_logged(["pwsh", "-NoProfile", "-NonInteractive", "-Command", command], log)
+
+
+def tree_status() -> str:
+    return subprocess.run(["git", "status", "--porcelain"], check=False, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def guard(label: str, names: list[str], out: Path) -> dict:
+    """The batch's tests, built and run with nothing planted. They must all pass."""
+    record = {"label": label, "tests": names, "ok": False, "reason": "", "build_exit": None,
+              "ctest_exit": None, "statuses": {}}
+    status = tree_status()
+    if status:
+        record["reason"] = f"the tree is not clean: {status[:300]}"
+        return record
+    plan = plan_tests(names, label)
+    if plan is None:
+        record["reason"] = "the planner found no registered test for " + regex_of(names)
+        return record
+    missing = [name for name in names if name not in plan["selected_tests"]]
+    if missing:
+        record["reason"] = "not a registered ctest test: " + ", ".join(missing)
+        return record
+    targets = sorted({t for name in plan["selected_tests"] for t in plan["test_targets"][name]})
+    if targets:
+        record["build_exit"] = build(targets, out / f"guard-{label}-build.log")
+        if record["build_exit"] != 0:
+            record["reason"] = f"the unmutated build failed (exit {record['build_exit']})"
+            return record
+    log = out / f"guard-{label}-ctest.log"
+    record["ctest_exit"] = run_tests(names, log)
+    statuses = ctest_statuses(read_text(log))
+    record["statuses"] = {name: statuses.get(name, "not run") for name in names}
+    bad = {name: status for name, status in record["statuses"].items() if status != "Passed"}
+    if record["ctest_exit"] != 0 or bad:
+        record["reason"] = "unmutated, these do not pass in this job: " + \
+            (", ".join(f"{name} {status}" for name, status in bad.items()) or f"ctest exit {record['ctest_exit']}")
+        return record
+    record["ok"] = True
+    record["reason"] = f"{len(names)} test(s) pass unmutated"
+    print(f"\nGUARD {label}: {record['reason']}")
+    return record
+
+
+def one_drill(index: int, drill: dict, out: Path) -> tuple[dict, bool]:
+    """Runs one drill. Returns its record and whether the batch may go on (restore and clean
+    check both held)."""
+    tag = f"{index:03d}"
+    record = {"index": index, "id": drill["id"], "tests": drill["tests"], "expect": drill["expect"],
+              "edits": [{"file": e["file"]} for e in drill["edits"]], "verdict": "NOT RED", "reason": "",
+              "fail_lines": [], "failed_functions": [], "build_exit": None, "ctest_exit": None,
+              "targets": [], "fresh": {}, "restored": None, "restored_clean": None, "seconds": {}}
+    print(f"\n===== drill {drill['id']}", flush=True)
+    originals: list[tuple[Path, bytes]] = []
+    try:
+        plan = plan_tests(drill["tests"], tag)
+        if plan is None:
+            record["reason"] = "NOT RUN: the planner found no registered test for " + regex_of(drill["tests"])
+            return record, True
+        missing = [name for name in drill["tests"] if name not in plan["selected_tests"]]
+        if missing:
+            record["reason"] = f"NOT RUN: not a registered ctest test: {', '.join(missing)}"
+            return record, True
+        unknown = [target for target in drill["targets"] if target not in set(plan["known_targets"])]
+        if unknown:
+            record["reason"] = f"NOT RUN: not a build target of this tree: {', '.join(unknown)}"
+            return record, True
+        # Every test ctest will run for this regex, not only the named ones: a page suite REQUIRES
+        # a fixture test, and ctest reports the suite as Not Run when the fixture was never built.
+        targets = sorted({t for name in plan["selected_tests"] for t in plan["test_targets"][name]}
+                         | set(drill["targets"]))
+        if not targets:
+            record["reason"] = "NOT RUN: the test names no build target"
+            return record, True
+        record["targets"] = targets
+
+        for edit in drill["edits"]:
+            path, original, problem = apply_edit(ROOT, edit)
+            if problem:
+                record["reason"] = f"NOT RUN: {problem}"
+                return record, True
+            originals.append((path, original))
+            print(f"mutant planted in {edit['file']}")
+        planted_at = time.time()
+        time.sleep(2)   # so "newer than the plant" is unambiguous on a coarse clock
+        if "regen" in drill:
+            regen = [sys.executable, "scripts/web_bundle_manifest.py", drill["regen"]["bundle"]]
+            if drill["regen"]["prefix"]:
+                regen += ["--prefix", drill["regen"]["prefix"]]
+            code = subprocess.run(regen, check=False).returncode
+            if code != 0:
+                record["reason"] = f"NOT RUN: writing the bundle pins again exited {code}"
+                return record, True
+        subprocess.run(["git", "--no-pager", "diff", "--stat"], check=False)
+
+        started = time.time()
+        build_log = out / f"drill-{tag}-build.log"
+        record["build_exit"] = build(targets, build_log)
+        record["seconds"]["build"] = round(time.time() - started)
+        print(f"BUILD EXIT: {record['build_exit']}")
+        if record["build_exit"] != 0:
+            record["build_errors"] = [line.strip() for line in read_text(build_log).splitlines()
+                                      if ": error " in line][:5]
+            record["reason"] = (f"BUILD FAILED with the mutant planted (exit {record['build_exit']}): a mutant "
+                                f"that does not compile proves nothing")
+            return record, True
+        if any(e["file"].endswith(SOURCE_SUFFIXES) for e in drill["edits"]):
+            named = [t for t in list(drill["tests"]) + list(drill["targets"])
+                     if (ROOT / "build" / "Release" / f"{t}.exe").is_file()]
+            candidates = named or [t for t in targets if (ROOT / "build" / "Release" / f"{t}.exe").is_file()]
+            for target in candidates:
+                record["fresh"][target] = (ROOT / "build" / "Release" / f"{target}.exe").stat().st_mtime > planted_at
+            stale = [t for t, fresh in record["fresh"].items() if not fresh]
+            if not candidates or (named and stale) or (not named and len(stale) == len(candidates)):
+                record["reason"] = f"STALE EXECUTABLE: not rebuilt after the plant: {', '.join(stale) or 'none found'}"
+                return record, True
+
+        for name in drill["tests"]:
+            stale_result = RESULTS / f"{name}.txt"
+            if stale_result.is_file():
+                stale_result.unlink()
+        started = time.time()
+        ctest_log = out / f"drill-{tag}-ctest.log"
+        record["ctest_exit"] = run_tests(drill["tests"], ctest_log)
+        record["seconds"]["test"] = round(time.time() - started)
+        print(f"CTEST EXIT: {record['ctest_exit']}")
+        results: dict[str, str | None] = {}
+        for name in drill["tests"]:
+            path = RESULTS / f"{name}.txt"
+            if path.is_file() and path.stat().st_mtime >= started - 2:
+                results[name] = read_text(path)
+                (out / f"drill-{tag}-results-{name}.txt").write_text(results[name], encoding="utf-8")
+            else:
+                results[name] = None
+        verdict = drill_verdict(drill, read_text(ctest_log), results)
+        record.update({key: verdict[key] for key in ("verdict", "reason", "fail_lines",
+                                                     "failed_functions", "ctest", "totals")})
+        if record["ctest_exit"] == 0 and record["verdict"] == "RED":
+            record["verdict"] = "NOT RED"
+            record["reason"] = "ctest exited 0"
+        return record, True
+    finally:
+        # Byte for byte, checked by hash, touched (the object built from the mutant is otherwise
+        # NEWER than the restored source and MSBuild would keep the mutated binary).
+        restored = True
+        for path, original in originals:
+            with open(path, "wb") as handle:
+                handle.write(original)
+            os.utime(path, None)
+            if hashlib.sha256(path.read_bytes()).hexdigest() != hashlib.sha256(original).hexdigest():
+                restored = False
+        if "regen" in drill:
+            subprocess.run(["git", "checkout", "--", drill["regen"]["bundle"]], check=False)
+        if drill.get("kitcheck") == "leave-dirty":   # kit self-test only (plan.py)
+            (ROOT / "ciproof-kitcheck-left-behind.txt").write_text("kit check", encoding="ascii")
+        status = tree_status()
+        record["restored"] = restored
+        record["restored_clean"] = status == ""
+        if not restored or status:
+            print(f"::error::drill {drill['id']}: the restore did not leave the tree as it was: {status[:300]}")
+        write_json(out / f"drill-{tag}.json", record)
+        mark = record["verdict"]
+        print(f"DRILL {drill['id']}: {mark} -- {record['reason']}")
+        for line in record["fail_lines"]:
+            print(f"  {line}")
+
+
+def main() -> int:
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
+    if len(sys.argv) != 3 or sys.argv[1] != "batch":
+        print("usage: drill.py batch <index>")
+        return 2
+    batch_index = int(sys.argv[2])
+    spec = load_spec()
+    batch = spec["batches"][batch_index]
+    drills = [(index, spec["drills"][index]) for index in batch["drills"]]
+    names = sorted({name for _, drill in drills for name in drill["tests"]})
+    out = part_dir()
+    summary = {"batch": batch_index, "web": batch["web"], "drills": batch["drills"], "tests": names,
+               "opening_guard": None, "closing_guard": None, "stopped_at": None}
+
+    def not_run(index: int, drill: dict, reason: str) -> None:
+        write_json(out / f"drill-{index:03d}.json", {
+            "index": index, "id": drill["id"], "tests": drill["tests"], "expect": drill["expect"],
+            "edits": [{"file": e["file"]} for e in drill["edits"]], "verdict": "NOT RUN", "reason": reason,
+            "fail_lines": [], "failed_functions": [], "build_exit": None, "ctest_exit": None})
+
+    opening = guard("opening", names, out)
+    summary["opening_guard"] = opening
+    if not opening["ok"]:
+        for index, drill in drills:
+            not_run(index, drill, "NOT RUN: the batch's opening guard failed: " + opening["reason"])
+        write_json(out / "batch.json", summary)
+        print(f"::error::opening guard failed: {opening['reason']}")
+        return 1
+
+    records = []
+    for position, (index, drill) in enumerate(drills):
+        record, go_on = one_drill(index, drill, out)
+        records.append(record)
+        if not (record["restored"] is not False and record["restored_clean"] is not False) or not go_on:
+            summary["stopped_at"] = drill["id"]
+            for later_index, later in drills[position + 1:]:
+                not_run(later_index, later, f"NOT RUN: the batch stopped after {drill['id']}: its restore "
+                                            f"did not leave the tree as it was")
+            break
+
+    closing = guard("closing", names, out)
+    summary["closing_guard"] = closing
+    if not closing["ok"]:
+        # A test that does not pass with nothing planted means some binary in this job is not what
+        # the sources say: no verdict of this batch can be trusted.
+        print(f"::error::closing guard failed: {closing['reason']}")
+        for record in records:
+            if record["verdict"] == "RED":
+                record["verdict"] = "NOT RED"
+                record["reason"] = ("the batch's closing guard failed (" + closing["reason"] +
+                                    "); the FAIL! line was: " + "; ".join(record["fail_lines"])[:300])
+                record["fail_lines"] = []
+            write_json(out / f"drill-{record['index']:03d}.json", record)
+    write_json(out / "batch.json", summary)
+
+    red = sum(1 for record in records if record["verdict"] == "RED")
+    print(f"\nBATCH {batch_index}: {red} of {len(drills)} drill(s) RED; opening guard ok; "
+          f"closing guard {'ok' if closing['ok'] else 'FAILED'}"
+          + (f"; stopped at {summary['stopped_at']}" if summary["stopped_at"] else ""))
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step_summary:
+        with open(step_summary, "a", encoding="utf-8") as handle:
+            for record in records:
+                handle.write(f"**{record['id']}: {record['verdict']}** -- {record['reason']}\n\n")
+    all_red = red == len(drills) and len(records) == len(drills)
+    return 0 if all_red and closing["ok"] and summary["stopped_at"] is None else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
