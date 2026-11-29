@@ -85,6 +85,7 @@ jobs:
       has_tidy: ${{ steps.plan.outputs.has_tidy }}
       tidy_parts: ${{ steps.plan.outputs.tidy_parts }}
       base_run: ${{ steps.plan.outputs.base_run }}
+      web_run: ${{ steps.plan.outputs.web_run }}
 
     steps:
     - name: Kit (from the runner ref, outside the tested tree)
@@ -120,6 +121,7 @@ jobs:
       shell: pwsh
       env:
         CIPROOF_SPEC_RAW: ${{ inputs.spec }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         python3 "$env:CIPROOF_KIT/plan.py"
         exit $LASTEXITCODE
@@ -428,7 +430,7 @@ jobs:
   drill:
     name: proof drill ${{ matrix.drill.id }}
     needs: [plan, base, web-base]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_drills == 'true' && (needs.base.result == 'success' || (needs.base.result == 'skipped' && (needs.plan.outputs.base_run != '' || needs.plan.outputs.need_build != 'true'))) && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && (needs.plan.outputs.base_run != '' || needs.plan.outputs.has_web != 'true'))) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_drills == 'true' && (needs.base.result == 'success' || (needs.base.result == 'skipped' && (needs.plan.outputs.base_run != '' || needs.plan.outputs.need_build != 'true'))) && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && (needs.plan.outputs.web_run != '' || needs.plan.outputs.has_web != 'true'))) }}
     runs-on: windows-2022
     timeout-minutes: 60
     strategy:
@@ -476,7 +478,7 @@ jobs:
       with:
         name: ${{ matrix.drill.web && 'web-build-tar' || 'base-build-tar' }}
         path: ${{ runner.temp }}
-        run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
+        run-id: ${{ matrix.drill.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
         github-token: ${{ github.token }}
 
     - name: Unpack the base build
@@ -526,7 +528,7 @@ jobs:
   repeat:
     name: proof repeat ${{ matrix.repeat.id }}
     needs: [plan, base, web-base]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_repeat == 'true' && (needs.base.result == 'success' || (needs.base.result == 'skipped' && (needs.plan.outputs.base_run != '' || needs.plan.outputs.need_build != 'true'))) && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && (needs.plan.outputs.base_run != '' || needs.plan.outputs.has_web != 'true'))) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_repeat == 'true' && (needs.base.result == 'success' || (needs.base.result == 'skipped' && (needs.plan.outputs.base_run != '' || needs.plan.outputs.need_build != 'true'))) && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && (needs.plan.outputs.web_run != '' || needs.plan.outputs.has_web != 'true'))) }}
     runs-on: windows-2022
     timeout-minutes: 60
     strategy:
@@ -573,7 +575,7 @@ jobs:
       with:
         name: ${{ matrix.repeat.web && 'web-build-tar' || 'base-build-tar' }}
         path: ${{ runner.temp }}
-        run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
+        run-id: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
         github-token: ${{ github.token }}
 
     - name: Unpack the base build
@@ -617,7 +619,7 @@ jobs:
   web-base:
     name: proof build (web host on, base set, once)
     needs: [plan]
-    if: ${{ needs.plan.outputs.has_web == 'true' && needs.plan.outputs.base_run == '' }}
+    if: ${{ needs.plan.outputs.has_web == 'true' && needs.plan.outputs.web_run == '' }}
     runs-on: windows-2022
     timeout-minutes: 60
 
@@ -736,7 +738,7 @@ jobs:
   web-test:
     name: proof page suites (web host on)
     needs: [plan, web-base]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_web == 'true' && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && needs.plan.outputs.base_run != '')) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_web == 'true' && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && needs.plan.outputs.web_run != '')) }}
     runs-on: windows-2022
     timeout-minutes: 60
 
@@ -779,7 +781,7 @@ jobs:
       with:
         name: web-build-tar
         path: ${{ runner.temp }}
-        run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
+        run-id: ${{ needs.plan.outputs.web_run || github.run_id }}
         github-token: ${{ github.token }}
 
     - name: Unpack the web-host base build

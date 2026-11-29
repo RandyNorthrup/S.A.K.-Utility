@@ -320,6 +320,20 @@ def check_tree_workflow(spec: dict, root: Path) -> list[str]:
     return problems
 
 
+def reusable_builds(run_id: str) -> set[str]:
+    """Which base builds an earlier run still holds (artifact names). A run that had no web part
+    has no web-host build to reuse: this run then builds that one itself."""
+    import urllib.request
+    token = os.environ.get("GH_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        artifacts = json.load(response).get("artifacts", [])
+    return {a["name"] for a in artifacts if not a.get("expired") and a["name"] in ("base-build-tar", "web-build-tar")}
+
+
 def main() -> None:
     if "--check-inputs" in sys.argv:
         check_inputs()
@@ -348,6 +362,19 @@ def main() -> None:
     need_build = run_tests or any(not d["web"] for d in spec["drills"]) or \
         any(not r["web"] for r in spec["repeat"])
     need_web = spec["web"] is not None
+    base_run = web_run = ""
+    if spec["base_run"]:
+        try:
+            held = reusable_builds(spec["base_run"])
+        except Exception as error:
+            fail(f"could not read the artifacts of run {spec['base_run']} (base_run): {error}")
+        if not held:
+            fail(f"run {spec['base_run']} holds no base build to reuse (they are kept 2 days)")
+        base_run = spec["base_run"] if "base-build-tar" in held else ""
+        web_run = spec["base_run"] if "web-build-tar" in held else ""
+        print(f"run {spec['base_run']} holds: {', '.join(sorted(held))}; "
+              f"T2 base {'reused' if base_run else 'built here' if need_build else 'not needed'}, "
+              f"web-host base {'reused' if web_run else 'built here' if need_web else 'not needed'}")
     outputs = {
         "spec": compact,
         "need_build": "true" if need_build else "false",
@@ -364,7 +391,8 @@ def main() -> None:
                              or [{"index": 0, "id": "none", "web": False}]),
         "has_tidy": "true" if spec["tidy"] else "false",
         "tidy_parts": json.dumps(list(range(spec["tidy"]["shards"])) if spec["tidy"] else [0]),
-        "base_run": spec["base_run"],
+        "base_run": base_run,
+        "web_run": web_run,
     }
     target = os.environ.get("GITHUB_OUTPUT")
     if target:

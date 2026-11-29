@@ -189,8 +189,8 @@ def main() -> int:
     else:
         base_used = [load(folder / "base-used.json") for folder in sorted(parts_root.glob("proof-*"))]
         base_used = [b for b in base_used if b]
-        reused = spec["base_run"] != ""
-        base_ok = (results["base"] == "success" or (reused and results["base"] == "skipped")) and \
+        reused = spec["base_run"] != "" and results["base"] == "skipped"
+        base_ok = (results["base"] == "success" or reused) and \
             all(b.get("tree") == expected_tree for b in base_used)
         proof["build"] = {"base": results["base"], "reused_from_run": spec["base_run"] or None,
                           "base_run_ids": sorted({str(b.get("run_id")) for b in base_used}),
@@ -272,9 +272,9 @@ def main() -> int:
                         "not_passed": bad, "elevated_rerun": record.get("elevated_rerun"),
                         "results": record.get("results") or {},
                         "base_part": load(parts_root / "proof-part-web-base" / "base.json")}
-        reused = spec["base_run"] != ""
+        reused = spec["base_run"] != "" and results["web-base"] == "skipped"
         require("web-host base set built once from this tree (SAK_WEB_HOST=ON)",
-                results["web-base"] == "success" or (reused and results["web-base"] == "skipped"),
+                results["web-base"] == "success" or reused,
                 ("reused from run " + spec["base_run"]) if reused else f"job {results['web-base']}")
         require("page suites (label web-runtime), standard-user token",
                 results["web-test"] == "success" and bool(planned_web) and not bad,
