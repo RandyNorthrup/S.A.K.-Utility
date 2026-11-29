@@ -178,7 +178,7 @@ jobs:
       shell: pwsh
       run: |
         python "$env:CIPROOF_KIT/tree_steps.py" --job static-gates --label static-gates `
-          --results "$env:CIPROOF_PART_DIR/tree-steps.json"
+          --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
 
     - name: Upload this job's record
@@ -242,7 +242,7 @@ jobs:
       shell: pwsh
       run: |
         python "$env:CIPROOF_KIT/tree_steps.py" --job build-base --job build-test --only-name Configure `
-          --ignore-if --label configure --results "$env:CIPROOF_PART_DIR/tree-steps.json"
+          --ignore-if --label configure --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
 
     # The base set does not depend on the shard count or the test selection; a one-shard plan
@@ -387,7 +387,7 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --job build-test --from-id build `
           --set "matrix.shard=$env:SHARD_INDEX" --set "strategy.job-total=$env:SHARD_COUNT" `
           --set "strategy.job-index=$env:SHARD_INDEX" --env "T2_LABELS=$env:T2_LABELS" `
-          --label "shard-$env:SHARD_INDEX" --results "$env:CIPROOF_PART_DIR/tree-steps.json"
+          --label "shard-$env:SHARD_INDEX" --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
 
     # The same files, at the same paths, as the tree's own "Upload test logs", so the tree's T2
@@ -486,7 +486,7 @@ jobs:
       shell: pwsh
       run: |
         python "$env:CIPROOF_KIT/tree_steps.py" --job build-test --only-id grant --ignore-if `
-          --label grant --results "$env:CIPROOF_PART_DIR/tree-steps.json"
+          --label grant --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
 
     - name: Plant the mutant, rebuild, run the named test, verdict
@@ -572,7 +572,7 @@ jobs:
       shell: pwsh
       run: |
         python "$env:CIPROOF_KIT/tree_steps.py" --job tidy-changed --job build-base --job build-test `
-          --only-name Configure --ignore-if --label configure --results "$env:CIPROOF_PART_DIR/tree-steps.json"
+          --only-name Configure --ignore-if --label configure --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
 
     - name: clang-tidy ratchet (changed mode, the spec's files)
@@ -661,7 +661,7 @@ jobs:
       run: |
         python "$env:CIPROOF_KIT/tree_steps.py" --job t2-result --skip-name "Every T2 job passed" `
           --set "needs.build-test.result=$env:TEST_RESULT" --label t2-audit `
-          --results "$env:CIPROOF_PART_DIR/tree-steps.json"
+          --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
 
     - name: proof.json and the verdict

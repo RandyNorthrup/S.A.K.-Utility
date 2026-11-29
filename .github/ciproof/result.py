@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import KIT_VERSION, control_check, parse_qt, read_text, write_json  # noqa: E402
+from common import KIT_VERSION, control_check, ctest_statuses, parse_qt, read_text, write_json  # noqa: E402
 
 
 def load(path: Path, default=None):
@@ -53,19 +53,15 @@ def job_timings() -> list[dict]:
     return jobs
 
 
-def last_test_log(text: str) -> dict[str, str]:
-    """ctest's LastTest.log: test name -> the status line ctest wrote for it."""
+def shard_statuses(part_folder: Path) -> dict[str, str]:
+    """Test name -> ctest's status, read from the output of the tree's own steps in one shard.
+    (ctest's LastTest.log is no record: the tree's registration step overwrites it.)"""
     statuses: dict[str, str] = {}
-    current = None
-    for line in text.replace("\r\n", "\n").split("\n"):
-        start = re.match(r"^\d+/\d+ Test: (\S+)$", line)
-        if start:
-            current = start.group(1)
-            statuses.setdefault(current, "no status")
-            continue
-        status = re.match(r"^Test (Passed|Failed|Skipped|Not Run|Timeout)\b.*$", line)
-        if status and current:
-            statuses[current] = status.group(1)
+    steps = part_folder / "steps"
+    for path in sorted(steps.glob("*.log")) if steps.is_dir() else []:
+        for name, status in ctest_statuses(read_text(path)).items():
+            if statuses.get(name, "Passed") == "Passed":
+                statuses[name] = status
     return statuses
 
 
@@ -119,6 +115,10 @@ def main() -> int:
         if record:
             checks.append({"job": record.get("job"), "tree": record.get("tree"),
                            "snapshot": record.get("snapshot"), "artifact": folder.name})
+    own = load(Path(os.environ.get("CIPROOF_PART_DIR", ".")) / "tree.json")
+    if own:
+        checks.append({"job": own.get("job"), "tree": own.get("tree"), "snapshot": own.get("snapshot"),
+                       "artifact": "proof"})
     proof["tree_checks"] = checks
     tree_ok = bool(checks) and all(c["tree"] == expected_tree for c in checks)
     proof["tree_verified"] = tree_ok
@@ -155,13 +155,13 @@ def main() -> int:
         not_covered.append("whole-tree static gates (spec static: false)")
 
     # Build and tests
-    shard_dirs = sorted(shards_root.glob("t2-shard-*")) if shards_root.is_dir() else []
+    shard_dirs = sorted(shards_root.glob("t2-shard-*"), key=lambda p: int(p.name.rsplit("-", 1)[1]))         if shards_root.is_dir() else []
     result_files: dict[str, str] = {}
     statuses: dict[str, str] = {}
     if mode == "none":
         not_covered.append("build and suites (spec tests: none)")
     else:
-        base_used = [load(folder / "base-used.json") for folder in sorted(parts_root.glob("proof-part-*"))]
+        base_used = [load(folder / "base-used.json") for folder in sorted(parts_root.glob("proof-*"))]
         base_used = [b for b in base_used if b]
         reused = spec["base_run"] != ""
         base_ok = (results["base"] == "success" or (reused and results["base"] == "skipped")) and \
@@ -179,8 +179,7 @@ def main() -> int:
             plan = load(folder / "ci-plan.json", {}) or {}
             names = list(plan.get("tests") or [])
             planned += names
-            log = folder / "Testing" / "Temporary" / "LastTest.log"
-            shard_status = last_test_log(read_text(log)) if log.is_file() else {}
+            shard_status = shard_statuses(parts_root / folder.name.replace("t2-shard-", "proof-part-test-"))
             statuses.update(shard_status)
             for path in sorted((folder / "test_results").glob("*.txt")) \
                     if (folder / "test_results").is_dir() else []:
@@ -212,7 +211,12 @@ def main() -> int:
                 f"job {results['test']}"
                 + (f"; not passed: {', '.join(not_passed[:20])}" if not_passed else "")
                 + (f"; failed steps: {failed_steps}" if failed_steps else ""))
-        if mode == "full":
+        excluded = spec["tests"].get("exclude", "")
+        proof["tests"]["exclude"] = excluded
+        if excluded:
+            not_covered.append(f"tests the spec excluded (ctest -E {excluded}); with an exclusion the "
+                               f"run is not T2 and the T2 audit is not run")
+        if mode == "full" and not excluded:
             audit = load(Path(os.environ.get("CIPROOF_PART_DIR", ".")) / "tree-steps.json", []) or []
             audit_steps = [s for group in audit for s in group["steps"]
                            if not s["note"].startswith("handled by the kit")]
@@ -221,7 +225,7 @@ def main() -> int:
             require("T2 audit (one plan over all shards, must-run-elevated proofs, skip audit)",
                     bool(audit_steps) and not bad,
                     f"{len(audit_steps)} step(s), failed or skipped: {', '.join(bad) or 'none'}")
-        else:
+        elif mode != "full":
             not_covered.append("full T2: only the tests the regex selects ran, and only their "
                                "executables were built (no T2 skip audit)")
 

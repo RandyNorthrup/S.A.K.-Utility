@@ -7,6 +7,7 @@ $arguments = @{
   BuildDir = 'build'; ShardCount = [int]$env:SHARD_COUNT; ShardIndex = [int]$env:SHARD_INDEX
   LabelRegex = $env:T2_LABELS; OutFile = 'build/ci-plan.json'
 }
+if ($spec.tests.exclude) { $arguments['ExcludeRegex'] = [string]$spec.tests.exclude }
 if ($spec.tests.mode -ne 'full') {
   $arguments['TestRegex'] = [string]$spec.tests.regex
   $arguments['SelectedTestsOnly'] = $true

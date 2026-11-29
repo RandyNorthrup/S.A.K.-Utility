@@ -129,7 +129,7 @@ def normalize(raw) -> dict:
         raw = {"drills": raw}
     if not isinstance(raw, dict):
         raise SpecError("the spec is an object, or a bare list of drills")
-    known = {"tests", "labels", "shards", "drills", "tidy", "static", "base_run", "note"}
+    known = {"tests", "exclude", "labels", "shards", "drills", "tidy", "static", "base_run", "note"}
     extra = sorted(set(raw) - known)
     if extra:
         raise SpecError(f"unknown spec field(s): {', '.join(extra)}")
@@ -159,6 +159,11 @@ def normalize(raw) -> dict:
     if not isinstance(shards, int) or isinstance(shards, bool) or not 0 <= shards <= 20 or \
             (mode != "none" and shards < 1):
         raise SpecError("shards is a whole number from 1 to 20")
+    exclude = str(raw.get("exclude", "")).strip()
+    if "(?" in exclude or len(exclude.splitlines()) > 1 or len(exclude) > 2000:
+        raise SpecError("exclude is one ctest -E regex: CMake's dialect has no (?: ) groups")
+    if exclude and mode == "none":
+        raise SpecError("exclude has nothing to leave out of tests 'none'")
     labels = str(raw.get("labels", "")).strip()
     if "\n" in labels or len(labels) > 300:
         raise SpecError("labels is one ctest -L regex")
@@ -179,7 +184,7 @@ def normalize(raw) -> dict:
         product = [f for f in files if PRODUCT_SOURCE_RE.match(f)]
         parts = tidy_raw.get("shards")
         if parts is None:
-            parts = 1 if update else max(1, min(8, math.ceil(len(product) / 25)))
+            parts = 1 if update else max(1, min(8, math.ceil(len(product) / 60)))
         if not isinstance(parts, int) or isinstance(parts, bool) or not 1 <= parts <= 8:
             raise SpecError("tidy.shards is a whole number from 1 to 8")
         if update and parts != 1:
@@ -192,7 +197,7 @@ def normalize(raw) -> dict:
     elif not re.match(r"^\d{5,20}$", str(base_run)):
         raise SpecError("base_run is the number of an earlier lane proof run of this tree")
     return {"kit": KIT_VERSION, "note": str(raw.get("note", ""))[:200],
-            "tests": {"mode": mode, "regex": regex, "labels": labels, "shards": shards},
+            "tests": {"mode": mode, "regex": regex, "exclude": exclude, "labels": labels, "shards": shards},
             "drills": drills, "tidy": tidy, "static": bool(raw.get("static", True)),
             "base_run": str(base_run)}
 
@@ -241,7 +246,7 @@ def check_tree_workflow(spec: dict, root: Path) -> list[str]:
                        "--set", "strategy.job-total=1", "--set", "strategy.job-index=0"]),
             ("standard-user environment", ["--job", "build-test", "--only-id", "grant", "--ignore-if"]),
         ]
-    if spec["tests"]["mode"] == "full":
+    if spec["tests"]["mode"] == "full" and not spec["tests"]["exclude"]:
         runs.append(("T2 audit", ["--job", "t2-result", "--skip-name", "Every T2 job passed",
                                   "--set", "needs.build-test.result=success"]))
     if spec["tidy"]:
@@ -292,7 +297,7 @@ def main() -> None:
     outputs = {
         "spec": compact,
         "need_build": "true" if need_build else "false",
-        "full": "true" if mode == "full" else "false",
+        "full": "true" if mode == "full" and not spec["tests"]["exclude"] else "false",
         "static": "true" if spec["static"] else "false",
         "shards": json.dumps(list(range(spec["tests"]["shards"])) if need_build else [0]),
         "has_drills": "true" if spec["drills"] else "false",
@@ -310,6 +315,7 @@ def main() -> None:
     print(json.dumps({k: v for k, v in outputs.items() if k != "spec"}, indent=1))
     print(f"spec: tests {mode}"
           + (f" regex {spec['tests']['regex']}" if spec['tests']['regex'] else "")
+          + (f" without {spec['tests']['exclude']}" if spec['tests']['exclude'] else "")
           + f", {len(spec['drills'])} drill(s), tidy "
           + (f"{len(spec['tidy']['files'])} file(s) in {spec['tidy']['shards']} part(s)"
              + (", lowering the baseline" if spec['tidy']['update_baseline'] else "")

@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -405,6 +406,43 @@ def script_text(shell: str | None, run: str) -> tuple[str, str]:
     raise Unsupported(f"shell '{shell}' is not reproduced by the kit")
 
 
+def run_step(command: list[str], cwd: Path, environment: dict, timeout_minutes, log_path: Path | None) -> int:
+    """Runs one step. With a log path its output goes to the job log AND to that file (ctest
+    overwrites its own LastTest.log when the tree records its registration, so the step's output
+    is the only record of which tests passed). 124 = the step's own timeout-minutes ran out."""
+    seconds = float(timeout_minutes) * 60 if timeout_minutes else None
+    if log_path is None:
+        try:
+            return subprocess.run(command, cwd=cwd, env=environment, check=False, timeout=seconds).returncode
+        except subprocess.TimeoutExpired:
+            print(f"step timed out after {timeout_minutes} minute(s)")
+            return 124
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    process = subprocess.Popen(command, cwd=cwd, env=environment, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+    assert process.stdout is not None
+
+    def pump() -> None:
+        with open(log_path, "wb") as handle:
+            for line in iter(process.stdout.readline, b""):
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+                handle.write(line)
+                handle.flush()
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    try:
+        code = process.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        code = 124
+        print(f"step timed out after {timeout_minutes} minute(s)")
+    # A grandchild that outlives the step can hold the pipe open; the step is over all the same.
+    reader.join(30)
+    return code
+
+
 def static_env(mapping, context: dict, where: str) -> dict[str, str]:
     result = {}
     for key, value in (mapping or {}).items():
@@ -450,6 +488,7 @@ def main() -> int:
     parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE",
                         help="wins over the tree's workflow, job and step env")
     parser.add_argument("--results", default="")
+    parser.add_argument("--log-dir", default="", help="also keep each step's output as a file here")
     parser.add_argument("--label", default="", help="a name for this invocation in the results file")
     parser.add_argument("--dry-run", action="store_true",
                         help="check the selection can be reproduced; run nothing")
@@ -581,13 +620,13 @@ def main() -> int:
         environment["GITHUB_PATH"] = str(files["path"])
         print(f"::group::[tree step] {name}", flush=True)
         started = time.time()
-        timeout = step.get("timeout-minutes")
-        try:
-            code = subprocess.run(shell_command(shell, script), cwd=cwd, env=environment, check=False,
-                                  timeout=float(timeout) * 60 if timeout else None).returncode
-        except subprocess.TimeoutExpired:
-            code = 124
-            print(f"step timed out after {timeout} minute(s)")
+        log_path = None
+        if args.log_dir:
+            safe = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-")[:60]
+            log_path = Path(args.log_dir) / f"{(args.label or job_id)}-{index:02d}-{safe}.log"
+            record["log"] = log_path.name
+        sys.stdout.flush()
+        code = run_step(shell_command(shell, script), cwd, environment, step.get("timeout-minutes"), log_path)
         record["seconds"] = round(time.time() - started, 1)
         record["exit_code"] = code
         print("::endgroup::", flush=True)

@@ -54,7 +54,9 @@ param(
     [string]$OutFile = "",
     [switch]$SelectedTestsOnly,
     # KIT: narrows the label's selection to the tests this ctest -R regex matches.
-    [string]$TestRegex = ""
+    [string]$TestRegex = "",
+    # KIT: leaves out the tests this ctest -E regex matches.
+    [string]$ExcludeRegex = ""
 )
 
 Set-StrictMode -Version Latest
@@ -147,10 +149,11 @@ $ctest = (Get-Command ctest -CommandType Application -ErrorAction Stop | Select-
 $showArgs = @('--interactive-debug-mode', '0', '--test-dir', $buildFull, '-C', 'Release', '--show-only=json-v1',
     '-L', $LabelRegex)
 if ($TestRegex) { $showArgs += @('-R', $TestRegex) }  # KIT
+if ($ExcludeRegex) { $showArgs += @('-E', $ExcludeRegex) }  # KIT
 $selection = (& $ctest @showArgs) -join "`n"
 if ($LASTEXITCODE -ne 0) { throw "ctest --show-only failed with exit code $LASTEXITCODE" }
 $selectedNames = @(($selection | ConvertFrom-Json).tests | ForEach-Object { [string]$_.name } | Sort-Object -Unique)
-if ($selectedNames.Count -eq 0) { throw "Label regex '$LabelRegex' with test regex '$TestRegex' selects no tests; refusing an empty plan." }
+if ($selectedNames.Count -eq 0) { throw "Label regex '$LabelRegex' with test regex '$TestRegex' and exclude regex '$ExcludeRegex' selects no tests; refusing an empty plan." }
 $selectedSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$selectedNames, [StringComparer]::Ordinal)
 
 $required = @{}
