@@ -53,6 +53,29 @@ def job_timings() -> list[dict]:
     return jobs
 
 
+def unflatten(root: Path, marker: str, name_of) -> None:
+    """actions/download-artifact puts each artifact in a folder of its own name, EXCEPT when the
+    pattern matched exactly one artifact: then its files land directly in the target folder. Move
+    such a lone artifact into the folder it would have had, so one shard or one record reads like
+    several."""
+    if not root.is_dir() or not (root / marker).is_file():
+        return
+    name = name_of(load(root / marker, {}) or {})
+    target = root / name
+    entries = [entry for entry in root.iterdir() if entry.name != name]
+    target.mkdir(exist_ok=True)
+    for entry in entries:
+        entry.rename(target / entry.name)
+    print(f"lone artifact in {root.name}: moved into {name}")
+
+
+def part_name(record: dict) -> str:
+    job = str(record.get("job", "plan"))
+    if job.startswith("drill-"):
+        return f"proof-drill-{int(job.split('-', 1)[1]):03d}"
+    return f"proof-part-{job}"
+
+
 def shard_statuses(part_folder: Path) -> dict[str, str]:
     """Test name -> ctest's status, read from the output of the tree's own steps in one shard.
     (ctest's LastTest.log is no record: the tree's registration step overwrites it.)"""
@@ -74,6 +97,8 @@ def main() -> int:
     parts_root, shards_root, out = Path(args.parts), Path(args.shards), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
+    unflatten(parts_root, "tree.json", part_name)
+    unflatten(shards_root, "ci-plan.json", lambda plan: f"t2-shard-{int(plan.get('shard_index', 0))}")
     needs = json.loads(os.environ.get("NEEDS") or "{}")
     results = {name: (needs.get(name) or {}).get("result", "missing")
                for name in ("plan", "static", "base", "test", "drill", "tidy")}

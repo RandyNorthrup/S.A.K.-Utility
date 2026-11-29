@@ -201,8 +201,6 @@ jobs:
     if: ${{ needs.plan.outputs.need_build == 'true' && needs.plan.outputs.base_run == '' }}
     runs-on: windows-2022
     timeout-minutes: 60
-    env:
-      CIPROOF_SPEC: ${{ needs.plan.outputs.spec }}
 
     steps:
     - name: Kit (from the runner ref, outside the tested tree)
@@ -317,8 +315,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
-    env:
-      CIPROOF_SPEC: ${{ needs.plan.outputs.spec }}
 
     steps:
     - name: Kit (from the runner ref, outside the tested tree)
@@ -350,6 +346,8 @@ jobs:
 
     - name: The tree's workflow environment
       shell: pwsh
+      env:
+        CIPROOF_SPEC: ${{ needs.plan.outputs.spec }}
       run: |
         $spec = $env:CIPROOF_SPEC | ConvertFrom-Json
         $extra = @()
@@ -373,6 +371,7 @@ jobs:
       id: kplan
       shell: pwsh
       env:
+        CIPROOF_SPEC: ${{ needs.plan.outputs.spec }}
         SHARD_COUNT: ${{ strategy.job-total }}
         SHARD_INDEX: ${{ strategy.job-index }}
       run: '& "$env:CIPROOF_KIT/plan_shard.ps1"'
@@ -432,8 +431,6 @@ jobs:
       fail-fast: false
       matrix:
         drill: ${{ fromJSON(needs.plan.outputs.drills) }}
-    env:
-      CIPROOF_SPEC: ${{ needs.plan.outputs.spec }}
 
     steps:
     - name: Kit (from the runner ref, outside the tested tree)
@@ -492,6 +489,7 @@ jobs:
     - name: Plant the mutant, rebuild, run the named test, verdict
       shell: pwsh
       env:
+        CIPROOF_SPEC: ${{ needs.plan.outputs.spec }}
         DRILL_INDEX: ${{ matrix.drill.index }}
       run: |
         python "$env:CIPROOF_KIT/drill.py" $env:DRILL_INDEX
@@ -529,8 +527,6 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.tidy_parts) }}
-    env:
-      CIPROOF_SPEC: ${{ needs.plan.outputs.spec }}
 
     steps:
     - name: Kit (from the runner ref, outside the tested tree)
@@ -578,6 +574,7 @@ jobs:
     - name: clang-tidy ratchet (changed mode, the spec's files)
       shell: pwsh
       env:
+        CIPROOF_SPEC: ${{ needs.plan.outputs.spec }}
         TIDY_PART: ${{ matrix.part }}
       run: |
         python "$env:CIPROOF_KIT/tidy.py" $env:TIDY_PART

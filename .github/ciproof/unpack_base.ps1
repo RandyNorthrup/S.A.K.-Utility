@@ -1,9 +1,20 @@
 # Lane proof kit: unpacks the base job's configured, built tree into this checkout.
-# -m gives every file the extraction time: the objects, stamps and logs are then newer than this
-# checkout's sources, so MSBuild finds the base set up to date and CMake does not configure again.
-# Stored times would be OLDER than the sources of this fresh checkout and every job would rebuild
-# the base set (the tar-mtime trap, 2026-11-25). The marker inside the tar names the tree it was
-# built from; a base build of any other tree is refused.
+#
+# Two timestamp traps, both seen:
+# 1. Stored times would be OLDER than the sources of this fresh checkout, and every job would
+#    rebuild the base set (the tar-mtime trap, 2026-11-25). So -m: each file gets the time it is
+#    extracted at.
+# 2. -m alone gives the files DIFFERENT times, in archive order, and files in a folder are archived
+#    before the folder's subfolders. build/CMakeFiles/4.4.5/CMakeCCompiler.cmake then comes out
+#    newer than build/CMakeFiles/generate.stamp.depend, so every job's first build says "CMake is
+#    re-running because generate.stamp is out-of-date", configures again (about 90 s), runs moc
+#    again and links sak_utility and the helpers again (run 46301087164, 2026-11-29: 484 s to
+#    build ONE test on top of the base; ci.yml's own shards do the same, run 46291614542).
+#    So every file under build/ gets ONE time, now: nothing in the tree is newer than anything
+#    else in it, and all of it is newer than the sources and the toolchain.
+#
+# The marker inside the tar names the tree it was built from; a base build of any other tree is
+# refused.
 $ErrorActionPreference = 'Stop'
 $tar = Join-Path $env:RUNNER_TEMP 't2-base-build.tar'
 if (-not (Test-Path -LiteralPath $tar -PathType Leaf)) { throw "no base build at $tar" }
@@ -18,4 +29,13 @@ if ($marker.tree -ne $env:CIPROOF_TREE) {
   throw "The base build is of tree $($marker.tree), not $env:CIPROOF_TREE"
 }
 "Unpacked in $([int]$sw.Elapsed.TotalSeconds) s; base build of tree $($marker.tree) from run $($marker.run_id)"
+$sw.Restart()
+$now = [DateTime]::UtcNow
+$files = 0
+$failed = 0
+foreach ($file in [IO.Directory]::EnumerateFiles((Join-Path (Get-Location).ProviderPath 'build'), '*', [IO.SearchOption]::AllDirectories)) {
+  try { [IO.File]::SetLastWriteTimeUtc($file, $now); $files++ } catch { $failed++; if ($failed -le 5) { "could not set the time of ${file}: $($_.Exception.Message)" } }
+}
+"One time ($($now.ToString('s'))Z) on $files file(s) under build/ in $([int]$sw.Elapsed.TotalSeconds) s; $failed could not be set"
+if ($failed -gt 0) { Write-Host "::warning::$failed file(s) under build/ kept their extraction time; the first build may configure again" }
 Copy-Item build/ciproof-base.json (Join-Path $env:CIPROOF_PART_DIR 'base-used.json')

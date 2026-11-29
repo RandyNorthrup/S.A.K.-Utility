@@ -159,6 +159,8 @@ def normalize(raw) -> dict:
     if not isinstance(shards, int) or isinstance(shards, bool) or not 0 <= shards <= 20 or \
             (mode != "none" and shards < 1):
         raise SpecError("shards is a whole number from 1 to 20")
+    if mode == "full" and shards < 2:
+        raise SpecError("a full run needs at least 2 shards (the tree's T2 audit reads one folder per shard)")
     exclude = str(raw.get("exclude", "")).strip()
     if "(?" in exclude or len(exclude.splitlines()) > 1 or len(exclude) > 2000:
         raise SpecError("exclude is one ctest -E regex: CMake's dialect has no (?: ) groups")
