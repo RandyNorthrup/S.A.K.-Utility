@@ -24,7 +24,8 @@ MAX_SPEC_CHARS = 30000   # the spec travels as one environment variable (Windows
 MAX_DRILLS = 120
 FULL_SHARDS = 8      # a lane's full run; INT's merge-tree runs ask for 12 ("shards": 12)
 DRILL_BATCH = 6      # drills per drill job, one after another; "drill_batch": 1 is one job per drill
-CTEST_GROUP_RE = re.compile(r"^\^\(([A-Za-z0-9_.+-]+(?:\|[A-Za-z0-9_.+-]+)*)\)\$$")
+# ^(a|b)$, and ^name$ as the same as the bare name (kit v4.4).
+CTEST_GROUP_RE = re.compile(r"^\^(?:\(([A-Za-z0-9_.+-]+(?:\|[A-Za-z0-9_.+-]+)*)\)|([A-Za-z0-9_.+-]+))\$$")
 
 
 def fail(message: str) -> None:
@@ -51,17 +52,19 @@ def as_list(value) -> list:
     return list(value) if isinstance(value, list) else [value]
 
 
-def test_names(value) -> list[str]:
+def test_names(value, where: str) -> list[str]:
+    """Test names from a bare name, ^name$ or ^(a|b)$ (or a list of them). where names the spec
+    field for the error, e.g. "repeat[0].tests"."""
     names: list[str] = []
     for item in as_list(value):
         text = str(item).strip()
         group = CTEST_GROUP_RE.match(text)
         if group:
-            names += group.group(1).split("|")
+            names += (group.group(1) or group.group(2)).split("|")
         elif TEST_NAME_RE.match(text):
             names.append(text)
         else:
-            raise SpecError(f"a drill's test must be a ctest name or ^(name|name)$, not {text!r}")
+            raise SpecError(f"{where}: use a bare ctest test name, ^name$ or ^(a|b)$, got {text!r}")
     return list(dict.fromkeys(names))
 
 
@@ -83,12 +86,12 @@ def normalize_drills(raw) -> list[dict]:
     walk(raw)
     drills = []
     seen = set()
-    for raw_drill in flat:
+    for position, raw_drill in enumerate(flat):
         drill_id = str(raw_drill.get("id", ""))
         if not DRILL_ID_RE.match(drill_id):
-            raise SpecError(f"drill id {drill_id!r}: letters, digits, dot, dash and underscore only")
+            raise SpecError(f"drills[{position}].id {drill_id!r}: letters, digits, dot, dash and underscore only")
         if drill_id in seen:
-            raise SpecError(f"drill id {drill_id} is used twice")
+            raise SpecError(f"drills[{position}].id {drill_id}: used twice")
         seen.add(drill_id)
         edits = raw_drill.get("edits")
         if edits is None:
@@ -97,23 +100,23 @@ def normalize_drills(raw) -> list[dict]:
         for edit in as_list(edits):
             if not all(isinstance(edit.get(key), str) and edit.get(key) != "" for key in ("file", "find")) \
                     or not isinstance(edit.get("replace"), str):
-                raise SpecError(f"drill {drill_id}: every edit needs file, find and replace strings")
+                raise SpecError(f"drills[{position}] ({drill_id}): every edit needs file, find and replace strings")
             path = edit["file"].replace("\\", "/")
             if path.startswith("/") or ".." in path.split("/") or ":" in path:
-                raise SpecError(f"drill {drill_id}: {edit['file']} is not a path inside the tree")
+                raise SpecError(f"drills[{position}] ({drill_id}): {edit['file']} is not a path inside the tree")
             clean_edits.append({"file": path, "find": edit["find"], "replace": edit["replace"]})
         tests = test_names(raw_drill.get("tests") or raw_drill.get("test") or raw_drill.get("ctest")
-                           or raw_drill.get("exe"))
+                           or raw_drill.get("exe"), f"drills[{position}] ({drill_id}).test")
         if not tests:
-            raise SpecError(f"drill {drill_id}: no test named (test, tests, ctest or exe)")
+            raise SpecError(f"drills[{position}] ({drill_id}): no test named (test, tests, ctest or exe)")
         targets = [str(t) for t in as_list(raw_drill.get("targets") or raw_drill.get("target"))]
         for target in targets:
             if not TEST_NAME_RE.match(target):
-                raise SpecError(f"drill {drill_id}: target {target!r} is not a build target name")
+                raise SpecError(f"drills[{position}] ({drill_id}): target {target!r} is not a build target name")
         expect = [str(e) for e in as_list(raw_drill.get("expect") or raw_drill.get("fn")
                                           or raw_drill.get("red_contains"))]
         if not expect or any(not e.strip() for e in expect):
-            raise SpecError(f"drill {drill_id}: no expected function (expect, fn or red_contains)")
+            raise SpecError(f"drills[{position}] ({drill_id}): no expected function (expect, fn or red_contains)")
         drill = {"id": drill_id, "edits": clean_edits, "tests": tests, "targets": targets, "expect": expect,
                  "web": bool(raw_drill.get("web", False))}
         # For proving the kit itself, never for a lane's drill: after its restore this drill leaves
@@ -123,7 +126,7 @@ def normalize_drills(raw) -> list[dict]:
         regen = raw_drill.get("regen")
         if regen:
             if not isinstance(regen, dict) or not isinstance(regen.get("bundle"), str):
-                raise SpecError(f"drill {drill_id}: regen needs a bundle folder")
+                raise SpecError(f"drills[{position}] ({drill_id}): regen needs a bundle folder")
             drill["regen"] = {"bundle": regen["bundle"].replace("\\", "/"),
                               "prefix": str(regen.get("prefix", ""))}
         drills.append(drill)
@@ -136,16 +139,16 @@ def normalize_repeat(raw) -> list[dict]:
     entries = []
     for number, item in enumerate(as_list(raw)):
         if not isinstance(item, dict):
-            raise SpecError("repeat entries are objects: {tests, count}")
-        tests = test_names(item.get("tests") or item.get("test") or item.get("ctest"))
+            raise SpecError(f"repeat[{number}]: an entry is an object: {{tests, count}}")
+        tests = test_names(item.get("tests") or item.get("test") or item.get("ctest"), f"repeat[{number}].tests")
         if not tests:
-            raise SpecError("a repeat entry names no test")
+            raise SpecError(f"repeat[{number}].tests: names no test")
         count = item.get("count", item.get("n", 5))
         jobs = item.get("jobs", 1)
         if not isinstance(count, int) or isinstance(count, bool) or not 2 <= count <= 500:
-            raise SpecError("repeat count is a whole number from 2 to 500")
+            raise SpecError(f"repeat[{number}].count: a whole number from 2 to 500, got {count!r}")
         if not isinstance(jobs, int) or isinstance(jobs, bool) or not 1 <= jobs <= 8:
-            raise SpecError("repeat jobs is a whole number from 1 to 8")
+            raise SpecError(f"repeat[{number}].jobs: a whole number from 1 to 8, got {jobs!r}")
         entries.append({"id": f"repeat-{number}", "tests": tests, "count": count, "jobs": jobs,
                         "web": bool(item.get("web", False))})
     if len(entries) > 12:
