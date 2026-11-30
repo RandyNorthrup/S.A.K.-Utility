@@ -193,7 +193,10 @@ def one_drill(index: int, drill: dict, out: Path) -> tuple[dict, bool]:
               "fail_lines": [], "failed_functions": [], "build_exit": None, "ctest_exit": None,
               "targets": [], "fresh": {}, "restored": None, "restored_clean": None, "seconds": {}}
     print(f"\n===== drill {drill['id']}", flush=True)
-    originals: list[tuple[Path, bytes]] = []
+    # Each file as it was BEFORE the drill: a drill with two edits in one file plants them one
+    # after the other, and only the first read of that file is its original (kit v4.1; v3 and v4
+    # restored the in-between version and stopped the batch, run 46331677233).
+    originals: dict[Path, bytes] = {}
     try:
         plan = plan_tests(drill["tests"], tag)
         if plan is None:
@@ -221,7 +224,7 @@ def one_drill(index: int, drill: dict, out: Path) -> tuple[dict, bool]:
             if problem:
                 record["reason"] = f"NOT RUN: {problem}"
                 return record, True
-            originals.append((path, original))
+            originals.setdefault(path, original)
             print(f"mutant planted in {edit['file']}")
         planted_at = time.time()
         time.sleep(2)   # so "newer than the plant" is unambiguous on a coarse clock
@@ -279,7 +282,7 @@ def one_drill(index: int, drill: dict, out: Path) -> tuple[dict, bool]:
         # Byte for byte, checked by hash, touched (the object built from the mutant is otherwise
         # NEWER than the restored source and MSBuild would keep the mutated binary).
         restored = True
-        for path, original in originals:
+        for path, original in originals.items():
             with open(path, "wb") as handle:
                 handle.write(original)
             os.utime(path, None)
