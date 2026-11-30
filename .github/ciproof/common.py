@@ -27,7 +27,8 @@ QT_LINE_RE = re.compile(r"^(?P<kind>PASS|FAIL!|XFAIL|XPASS|SKIP|BFAIL|BPASS|BXFA
 QT_CASE_RE = re.compile(r"^(?P<cls>[A-Za-z_][\w:]*)::(?P<fn>\w+)\((?P<tag>.*?)\)(?:\s(?P<msg>.*))?$")
 TOTALS_RE = re.compile(r"^Totals: (\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted")
 CTEST_LINE_RE = re.compile(
-    r"^\s*\d+/\d+\s+Test\s+#\d+:\s+(?P<name>\S+)\s+\.*\s*"
+    # "N/M" is missing on the lines of a test ctest is repeating (--repeat): optional (kit v4.3).
+    r"^\s*(?:\d+/\d+\s+)?Test\s+#\d+:\s+(?P<name>\S+)\s+\.*\s*"
     r"(?P<status>Passed|\*\*\*Failed|\*\*\*Timeout|\*\*\*Exception:?[^\d]*|\*\*\*Not Run|"
     r"\*\*\*Skipped|Subprocess aborted\*\*\*Exception:?[^\d]*)", re.MULTILINE)
 EXPECT_RE = re.compile(r"^(?:(?P<cls>[A-Za-z_][\w:]*)::)?(?P<fn>\w+)(?:\((?P<tag>.*)\))?$")
