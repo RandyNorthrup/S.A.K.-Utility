@@ -110,11 +110,13 @@ Phase 4 -- restore-side honesty (small, no format change)
    read, every folder is listed as skipped with the reason, because local ownership is
    unproven.
 3. **NTUSER.DAT.** Stays excluded from the payload (as in live backups).
-4. **Domain / Microsoft-account profiles.** v1 is LIMITED TO LOCAL ACCOUNTS: the hive read
-   distinguishes them, and domain profiles are listed as skipped with a reason.
+4. **Domain and Entra ID profiles.** v1 is LIMITED TO LOCAL ACCOUNTS: a profile is taken only
+   when its SID is under the offline SAM's machine SID, so domain and Entra ID profiles are
+   listed as skipped with a reason. A Microsoft account signed in on that PC is linked to a
+   local SAM account there; its SID is under the machine SID, so it is rescued like any
+   local account. Nothing here tells the two kinds of local account apart.
 5. **Elevation.** Required; unelevated runs refuse with the standard elevation message.
-6. **Version bump.** PATCH: `0.9.3` -> `0.9.4` (`VERSION`, `project()` in `CMakeLists.txt`).
-7. **Headless seam scope.** LIVE wizards ALSO get action ids in this change:
+6. **Headless seam scope.** LIVE wizards ALSO get action ids in this change:
    `backup_user_profiles` and `restore_user_profiles` join the new `backup_offline_profiles`
    (three registrations, schemas and tests).
 
@@ -147,7 +149,7 @@ and stays uncertified (see the last bullet).
   `liveSystemVolumeName`), the `OfflineRegistryHive` RAII loader with a verified unload,
   `readOfflineHives` (SOFTWARE ProfileList + ComputerName, SAM machine SID via
   `machineSidFromSamAccountValue`), `scanUsersDirectory` with the NTUSER.DAT marker and the
-  built-in-folder exclusions, `profileSkipReason` for domain/Microsoft accounts, and BitLocker
+  built-in-folder exclusions, `profileSkipReason` for domain and Entra ID accounts, and BitLocker
   offline unlock (`normalizeRecoveryKey`, `bitLockerUnlockScript`, `unlockEncryptedVolume`)
   staged through a held read-only session-temp key file that is shredded whichever way the
   runner goes. Elevated PowerShell goes through an injectable `ElevatedScriptRunner`, so every
@@ -181,23 +183,6 @@ and stays uncertified (see the last bullet).
   `scripts/check_startup_budget.ps1` (cold smoke startup 3644 ms against a 15000 ms budget,
   `SAK_STARTUP_SMOKE_OK`). `test_single_instance_app` is skipped here by design: it runs the real
   application against this PC's drives and is CI-only (`SAK_TEST_ALLOW_REAL_HARDWARE`).
-- **Two failures that suite surfaced were pre-existing on this PC, not the addon.** Both were
-  fixed, and neither touches the offline code.
-  - `tests/unit/test_file_explorer_item_model.cpp` asserted the literal `"QQZ7 File"`, but
-    `FileExplorerItemModel::typeText()` deliberately asks Windows for the type name
-    (`SHGetFileInfoW`), and Windows answers in the machine's UI language -- `"QQZ7-bestand"` on
-    this Dutch Windows. The product was correct on a localized PC and the test was wrong; it now
-    compares against what Windows reports and requires the name to carry the extension, so it
-    holds in any UI language. Drilled by making `typeText()` return a generic `"File"`: the suite
-    went red, restored, rebuilt, green.
-  - `scripts/test_sak_hfs_writer_cli.ps1` ran under this build's cached
-    `SAK_TEST_POWERSHELL_PATH`, which configure had resolved to Windows PowerShell 5.1 before
-    pwsh was installed on this workstation. Under 5.1, `$ErrorActionPreference = "Stop"` turns a
-    native tool's *expected* stderr -- the very refusal that test checks -- into a terminating
-    error, so the script died on a passing guard. Reconfigured to `pwsh.exe` 7.7, the shell CI
-    uses, it passes. A shell-agnostic rewrite of that script's ~40 native calls was NOT done: a
-    partial fix would read as covered and not be, and the wider question (require pwsh 7 at
-    configure, or route every native call through a capture helper) is the owner's call.
 - **Phase 3 (wizard source mode): implemented, suite green.** New
   `include/sak/offline_profile_source_page.h` + `src/gui/offline_profile_source_page.cpp`:
   `UserProfileBackupSourcePage` (This PC / another installation), `BitLockerRecoveryKeyDialog`
@@ -344,8 +329,8 @@ and stays uncertified (see the last bullet).
   open under SeBackupPrivilege, and the elevated test reads SAM, SYSTEM and SOFTWARE hives
   saved from the live machine at test time and compares the SID with the live account
   domain's. An unreadable SAM or ProfileList now skips every folder (fail closed). Volume
-  GUID paths get their trailing backslash for `mountvol`, the unmount is `mountvol /d` (the
-  volume stays online), `Select\Default` is read as a REG_DWORD (`ControlSet001`),
+  GUID paths get their trailing backslash where an API needs one, the unmount removes only the
+  mount point and leaves the volume online, `Select\Default` is read as a REG_DWORD (`ControlSet001`),
   `restore_user_profiles` is destructive, profile copies use the long-running timeout,
   volume requests match exactly, and the wizard page scans, prepares and unlocks off the GUI
   thread, reusing a live mount on a second Next. An `ERROR_NOT_READY` drive is reported as
@@ -359,10 +344,29 @@ and stays uncertified (see the last bullet).
   ended one statement and the next still ran (the `AGENTS.md` rule on script scope). It
   passed over a failed `diskpart format` in the VHDX test: diskpart answers "Incorrect
   function" to `format` when started from that test binary (run by hand, the same script
-  formats), and the runner went on to the next statement. The runner now passes one `-EncodedCommand`, so a failure
-  ends the script with an error, and the VHDX test formats with `Format-Volume`. The same
+  formats), and the runner went on to the next statement. The runner now runs the whole
+  script as one held read-only script file (`-File`) in the run folder, so a failure ends the
+  script with an error, and the VHDX test formats with `Format-Volume`. The same
   real run showed `GetVolumePathNamesForVolumeNameW` refusing a volume name without its
   trailing backslash (ERROR_INVALID_NAME); `queryMountPaths` now adds it.
+- **Second review fixes (PR #12 review 2).** `enumerateVolumeNames` strips the trailing
+  backslash `FindFirstVolumeW` returns, so every stored name is the form `isVolumeGuidPath`
+  accepts; the elevated `discoverThenPrepare_realLetterlessVolume` passes a real letterless
+  VHDX volume from `discover()` through `prepareVolume` (planted Windows with this PC's saved
+  hives) and reads it back after the release. The mount is made and removed in process
+  (`SetVolumeMountPointW`, `DeleteVolumeMountPointW`, `offlineInProcessMountOps`), and the page
+  releases it on a worker thread. When the run folder's drive cannot hold a mount point (exFAT
+  or FAT32, `FILE_SUPPORTS_REPARSE_POINTS` clear), the volume is mounted at a free drive letter
+  instead; `exfatRunFolder_mountsAtADriveLetter` proves it with a real exFAT VHDX. Hives and
+  their `.LOG1`/`.LOG2` files are copied into a SYSTEM/Administrators-only folder in the run
+  folder and the copies are loaded, so the source disk's hives are never written; leftover
+  `HKLM\SAK-Offline-*` keys from a crashed run are unloaded at startup. SeBackup/SeRestore are
+  enabled only while a hive is loaded and restored to their previous state afterwards. The page
+  uses a prepared source only for the row it was prepared for and drops it on Rescan; labels
+  that show disk-controlled text are plain text. Top-level reparse folders are not sized,
+  `.bak` ProfileList twins match once, `readBinary` is capped, and the profile actions refuse an
+  unknown `permission_mode` and a mapping for a user the backup does not hold
+  (`test_profile_app_actions`).
 
 ## Estimate
 

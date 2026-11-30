@@ -1925,6 +1925,15 @@ std::optional<AppActionResult> validateBackupOptions(const QJsonObject& args) {
             return refusal;
         }
     }
+    // A misspelled mode is refused, never read as strip_all: that would quietly drop the
+    // permissions the caller asked to keep.
+    if (!permissionModeFromArg(
+            args, QStringLiteral("permission_mode"), sak::PermissionMode::StripAll)) {
+        return AppActionResult{false,
+                               QStringLiteral("Unknown 'permission_mode'; use strip_all, "
+                                              "preserve_original or assign_to_destination"),
+                               {}};
+    }
     if (const auto refusal = stringListArgRefusal(args, QStringLiteral("usernames"))) {
         return refusal;
     }
@@ -2215,7 +2224,7 @@ QJsonObject offlineBackupResultData(const sak::OfflineVolumeSource& source,
 // The limit of this version, named at the point the run would have hit it.
 QString offlineNoLocalProfilesRefusal(const sak::OfflineVolumeSource& source) {
     return QStringLiteral(
-               "'%1' has no rescuable LOCAL profiles. Domain and Microsoft-account profiles, "
+               "'%1' has no rescuable LOCAL profiles. Domain and Entra ID profiles, "
                "and any whose local ownership could not be proven, are listed but skipped.")
         .arg(source.display_name);
 }
@@ -2365,6 +2374,19 @@ std::optional<AppActionResult> loadRestoreManifest(const QString& manifest_path,
 std::optional<AppActionResult> buildRestoreMappings(const sak::BackupManifest& manifest,
                                                     const QJsonArray& requested,
                                                     QVector<sak::UserMapping>& mappings) {
+    // A mapping for a user this backup does not hold is a typo or the wrong backup; restoring
+    // the others under their own names instead would not be what was asked.
+    for (const QJsonValue& value : requested) {
+        const QString wanted = value.toObject().value(QStringLiteral("source_username")).toString();
+        const bool held = std::any_of(
+            manifest.users.cbegin(), manifest.users.cend(), [&](const sak::BackupUserData& user) {
+                return user.username.compare(wanted, Qt::CaseInsensitive) == 0;
+            });
+        if (!held) {
+            return AppActionResult{
+                false, QStringLiteral("This backup holds no user '%1' to restore").arg(wanted), {}};
+        }
+    }
     for (const sak::BackupUserData& user : manifest.users) {
         sak::UserMapping mapping;
         mapping.source_username = user.username;
@@ -5544,7 +5566,7 @@ static void registerUserProfileMutatingOps(const AddMutatingActionFn& add) {
         QStringLiteral(
             "Back up LOCAL profiles from another Windows installation on a disk or drive, "
             "through the same worker as the wizard. Requires administrator; a BitLocker-locked "
-            "source must be unlocked first (wizard unlock). Domain and Microsoft-account "
+            "source must be unlocked first (wizard unlock). Domain and Entra ID "
             "profiles are listed as skipped. A volume that cannot be read is refused with the "
             "reason, never reported as empty."),
         QStringLiteral("profiles"));

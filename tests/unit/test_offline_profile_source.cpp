@@ -6,11 +6,13 @@
 ///        Users scan with a junction canary, and the recovery-key staging lifecycle.
 
 #include "sak/app_paths.h"
+#include "sak/no_follow_fs.h"
 #include "sak/offline_profile_source.h"
 
 #include "../support/junction_fixture.h"
 #include "../support/test_hardware_guard.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -19,6 +21,7 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -103,6 +106,8 @@ private Q_SLOTS:
     void unmountRunDirectory_refusesForeignPath();
     void mountVolumeToRunDirectory_requiresGuidAndSessionTemp();
     void mountAndUnmount_realVolumeWithoutLetter();
+    void discoverThenPrepare_realLetterlessVolume();
+    void exfatRunFolder_mountsAtADriveLetter();
 };
 
 void TestOfflineProfileSource::normalizeVolumeRoot_trailingSlash() {
@@ -327,17 +332,28 @@ void TestOfflineProfileSource::bitLockerUnlockScript_rejectsBadInputs() {
 
 namespace {
 
-/// @brief Runs @p script in Windows PowerShell from standard input (it stays in memory) and
-///        returns its standard output, or the failure. Used as the elevated-script runner so
-///        a generated script's own text is what runs, not a copy of it.
+/// @brief Runs @p script in Windows PowerShell and returns its standard output, or the failure.
+///        Used as the elevated-script runner so a generated script's own text is what runs, not
+///        a copy of it.
 std::expected<QString, QString> runPowerShellScript(const QString& script) {
-    // One encoded command runs as one script, the way the elevation helper runs it: a
-    // terminating error ends it with a failure. Read from standard input, each statement
-    // would run on its own and the next one would still run after a Stop.
-    const QString encoded =
-        QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(script.utf16()),
-                                       static_cast<qsizetype>(script.size() * sizeof(char16_t)))
-                                .toBase64());
+    // A script file runs as one script, the way the elevation helper runs it: a terminating
+    // error ends it with a failure (read from standard input, each statement would run on its
+    // own and the next one would still run after a Stop). The file is held read-only in this
+    // run's folder while PowerShell reads it. Its text is not on the command line, so the
+    // hardware guard's command-line scan does not see it; the unit-test scripts that use this
+    // runner put a stand-in in front of every cmdlet that would touch a device.
+    // Windows PowerShell reads a script file without a byte-order mark as ANSI.
+    const QByteArray bytes = (QChar(QChar::ByteOrderMark) + script).toUtf8();
+    auto staged = sak::app_paths::writeHeldSessionTempFile(
+        QStringLiteral("sak-test-script-%1.ps1").arg(no_follow::randomToken()), bytes);
+    if (!staged) {
+        return std::unexpected(QStringLiteral("could not stage the script: ") + staged.error());
+    }
+    const QString script_path = staged->second;
+    const auto remove_script = qScopeGuard([&staged, &script_path] {
+        staged->first.reset();
+        QFile::remove(script_path);
+    });
     QProcess shell;
     shell.start(QDir(qEnvironmentVariable("SystemRoot"))
                     .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe")),
@@ -345,10 +361,11 @@ std::expected<QString, QString> runPowerShellScript(const QString& script) {
                  QStringLiteral("-NonInteractive"),
                  QStringLiteral("-ExecutionPolicy"),
                  QStringLiteral("Bypass"),
-                 QStringLiteral("-EncodedCommand"),
-                 encoded});
+                 QStringLiteral("-File"),
+                 QDir::toNativeSeparators(script_path)});
     if (!shell.waitForStarted(10'000)) {
-        return std::unexpected(QStringLiteral("could not start powershell.exe"));
+        return std::unexpected(
+            QStringLiteral("could not start powershell.exe: %1").arg(shell.errorString()));
     }
     shell.closeWriteChannel();
     if (!shell.waitForFinished(180'000)) {
@@ -661,6 +678,17 @@ bool processIsElevated() {
 
 /// @brief Copies a loaded live registry tree into a hive file -- the shape an offline
 ///        disk hands the scanner. Returns the failure text, empty on success.
+/// @brief SHA-256 of @p path, or empty when it cannot be read.
+QByteArray fileSha256(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(&file);
+    return hash.result();
+}
+
 QString saveLiveTreeAsHive(const QString& key_name, const QString& hive_path) {
     QProcess reg;
     reg.start(QStringLiteral("reg.exe"),
@@ -734,6 +762,20 @@ QString currentUserSid() {
 
 }  // namespace
 
+/// @brief Saves this PC's live SOFTWARE, SYSTEM and SAM into @p config. Empty on success.
+QString saveLiveMachineHives(const QString& config) {
+    // The real SAM, saved under backup privilege (reg.exe enables SeBackupPrivilege): its
+    // Domains\Account key opens only with backup semantics, and its machine SID sits at the end
+    // of "V". A synthesized hive proved only the synthesis.
+    for (const QString& hive :
+         {QStringLiteral("SOFTWARE"), QStringLiteral("SYSTEM"), QStringLiteral("SAM")}) {
+        if (const QString error = saveLiveTreeAsHive(hive, config + hive); !error.isEmpty()) {
+            return error;
+        }
+    }
+    return {};
+}
+
 void TestOfflineProfileSource::readOfflineHives_liveMachineHives() {
     // The elevated hive test the header's subkey-path comment refers to. This is the
     // only end-to-end proof of the WHOLE load path: the SeRestorePrivilege lookup and
@@ -747,29 +789,37 @@ void TestOfflineProfileSource::readOfflineHives_liveMachineHives() {
             "Loading offline hives needs the SeRestorePrivilege of an elevated token; "
             "an elevated run proves it");
     }
+    SAK_SKIP_UNLESS_REAL_HARDWARE_ALLOWED();  // saves this PC's real SAM, SYSTEM and SOFTWARE
 
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString config = QDir::toNativeSeparators(dir.path()) +
-                           QStringLiteral("\\System32\\config\\");
+    // The saved hives hold this machine's account database, so they live only in an admin-only
+    // folder of this run (never %TEMP% at large) and are removed on every way out of the test.
+    QVERIFY(sak::app_paths::establishSessionTempDirectory().has_value());
+    auto run_folder = no_follow::HeldDirectory::open(sak::app_paths::sessionTempDirectory());
+    QVERIFY2(run_folder.has_value(), qPrintable(run_folder ? QString() : run_folder.error()));
+    auto fixture = run_folder->createUniqueChild(
+        QStringLiteral("livehives-"), QStringLiteral("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
+    QVERIFY2(fixture.has_value(), qPrintable(fixture ? QString() : fixture.error()));
+    const QString root = fixture->path();
+    fixture = std::unexpected(QString());
+    const auto remove_fixture = qScopeGuard([&root] { (void)no_follow::removeTree(root); });
+    const QString config = root + QStringLiteral("\\System32\\config\\");
     QVERIFY(QDir().mkpath(config));
 
-    const QString software_error = saveLiveTreeAsHive(QStringLiteral("SOFTWARE"),
-                                                      config + QStringLiteral("SOFTWARE"));
-    QVERIFY2(software_error.isEmpty(), qPrintable(software_error));
-    const QString system_error = saveLiveTreeAsHive(QStringLiteral("SYSTEM"),
-                                                    config + QStringLiteral("SYSTEM"));
-    QVERIFY2(system_error.isEmpty(), qPrintable(system_error));
-    // The real SAM, saved under backup privilege (reg.exe enables SeBackupPrivilege): its
-    // Domains\Account key opens only with backup semantics, and its machine SID sits at the end
-    // of "V". A synthesized hive proved only the synthesis.
-    const QString sam_error = saveLiveTreeAsHive(QStringLiteral("SAM"),
-                                                 config + QStringLiteral("SAM"));
-    QVERIFY2(sam_error.isEmpty(), qPrintable(sam_error));
+    const QString saved = saveLiveMachineHives(config);
+    QVERIFY2(saved.isEmpty(), qPrintable(saved));
+    const QByteArray sam_before = fileSha256(config + QStringLiteral("SAM"));
+    QVERIFY(!sam_before.isEmpty());
 
-    const OfflineHiveFacts facts = OfflineProfileSource::readOfflineHives(
-        QDir::toNativeSeparators(dir.path()) + QLatin1Char('\\'));
+    const OfflineHiveFacts facts =
+        OfflineProfileSource::readOfflineHives(root + QStringLiteral("\\"));
     QVERIFY2(facts.errors.isEmpty(), qPrintable(facts.errors.join(QStringLiteral("; "))));
+    // Windows loaded COPIES: the saved hive is byte-for-byte what it was, no SAK-Offline-*
+    // key is left in HKLM, and no copy folder is left in the run folder.
+    QCOMPARE(fileSha256(config + QStringLiteral("SAM")), sam_before);
+    QCOMPARE(OfflineRegistryHive::unloadStaleKeys(), 0);
+    QVERIFY(QDir(sak::app_paths::sessionTempDirectory())
+                .entryList({QStringLiteral("hives-*")}, QDir::AllEntries | QDir::System)
+                .isEmpty());
     QVERIFY(facts.profile_list_ok);
     const QString live_sid = liveAccountDomainSid();
     QVERIFY2(!live_sid.isEmpty(), "the LSA did not name this machine's account domain");
@@ -778,19 +828,17 @@ void TestOfflineProfileSource::readOfflineHives_liveMachineHives() {
     QCOMPARE(facts.computer_name.compare(qEnvironmentVariable("COMPUTERNAME"), Qt::CaseInsensitive),
              0);
 
-    // The current user must appear in the real hive's ProfileList with a SID under
-    // the machine's authority: proves ProfileImagePath rows parsed from a real hive.
-    const QString user = qEnvironmentVariable("USERNAME").trimmed();
-    QVERIFY(!user.isEmpty());
+    // The account running the test must appear in the real hive's ProfileList under its own
+    // SID. It may be local (S-1-5-21-<this machine>), a domain account or an Entra ID account
+    // (S-1-12-1-...): the classification against the saved SAM must agree either way.
+    const QString user_sid = currentUserSid();
+    QVERIFY(!user_sid.isEmpty());
     bool found_current_user = false;
     for (const OfflineHiveProfileRow& row : facts.profile_list) {
-        const QFileInfo image(row.profile_image_path);
-        if (image.fileName().compare(user, Qt::CaseInsensitive) == 0) {
-            QVERIFY(row.sid.startsWith(QStringLiteral("S-1-5-21-")));
-            // A local account's profile classifies as rescuable against the saved SAM's SID.
-            if (OfflineProfileSource::sidBelongsToMachine(currentUserSid(), live_sid)) {
-                QVERIFY(OfflineProfileSource::sidBelongsToMachine(row.sid, facts.machine_sid));
-            }
+        if (row.sid.compare(user_sid, Qt::CaseInsensitive) == 0) {
+            QVERIFY(!row.profile_image_path.isEmpty());
+            QCOMPARE(OfflineProfileSource::sidBelongsToMachine(row.sid, facts.machine_sid),
+                     OfflineProfileSource::sidBelongsToMachine(user_sid, live_sid));
             found_current_user = true;
         }
     }
@@ -799,13 +847,25 @@ void TestOfflineProfileSource::readOfflineHives_liveMachineHives() {
                             .arg(facts.profile_list.size())));
 }
 
+namespace {
+
+/// @brief Mount operations that touch no disk and record that they ran.
+OfflineMountOps recordingMountOps(bool& ran) {
+    return {[&ran](const QString&, const QString&) -> std::expected<void, QString> {
+                ran = true;
+                return {};
+            },
+            [&ran](const QString&) -> std::expected<void, QString> {
+                ran = true;
+                return {};
+            }};
+}
+
+}  // namespace
+
 void TestOfflineProfileSource::unmountRunDirectory_refusesForeignPath() {
     bool runner_ran = false;
-    OfflineProfileSource::ElevatedScriptRunner runner =
-        [&](const QString&, const QString&) -> std::expected<QString, QString> {
-        runner_ran = true;
-        return QStringLiteral("SAK-OFFLINE-UNMOUNT-OK");
-    };
+    const OfflineMountOps runner = recordingMountOps(runner_ran);
     const auto foreign = OfflineProfileSource::unmountRunDirectory(QStringLiteral("C:\\Windows"),
                                                                    runner);
     QVERIFY(!foreign.has_value());
@@ -818,11 +878,7 @@ void TestOfflineProfileSource::unmountRunDirectory_refusesForeignPath() {
 void TestOfflineProfileSource::mountVolumeToRunDirectory_requiresGuidAndSessionTemp() {
     QVERIFY(sak::app_paths::establishSessionTempDirectory().has_value());
     bool runner_ran = false;
-    OfflineProfileSource::ElevatedScriptRunner runner =
-        [&](const QString&, const QString&) -> std::expected<QString, QString> {
-        runner_ran = true;
-        return QStringLiteral("SAK-OFFLINE-MOUNT-OK");
-    };
+    const OfflineMountOps runner = recordingMountOps(runner_ran);
     const auto bad = OfflineProfileSource::mountVolumeToRunDirectory(QStringLiteral("E:"), runner);
     QVERIFY(!bad.has_value());
     QVERIFY(!runner_ran);
@@ -846,12 +902,14 @@ namespace {
 ///        letter, attached, and prints the volume's GUID path and (empty) letter.
 QString letterlessVhdxScript(const QString& vhdx,
                              const QString& work_dir,
-                             const QString& quoted_vhdx) {
+                             const QString& quoted_vhdx,
+                             const QString& file_system = QStringLiteral("NTFS"),
+                             int maximum_mb = 64) {
     // diskpart makes and partitions the disk; Format-Volume formats it, because diskpart's
     // format answers "Incorrect function" when started from this test binary.
     return QStringLiteral(
                "$ErrorActionPreference = 'Stop'\n"
-               "$script = \"create vdisk file=`\"%1`\" maximum=64 type=expandable`r`n"
+               "$script = \"create vdisk file=`\"%1`\" maximum=%5 type=expandable`r`n"
                "select vdisk file=`\"%1`\"`r`nattach vdisk`r`ncreate partition primary`r`n"
                "remove all noerr`r`n\"\n"
                "$file = Join-Path '%2' 'create.txt'\n"
@@ -861,14 +919,17 @@ QString letterlessVhdxScript(const QString& vhdx,
                "$said); exit 1 }\n"
                "$partition = Get-DiskImage -ImagePath '%3' | Get-Disk | Get-Partition | "
                "Where-Object { $_.Type -ne 'Reserved' }\n"
-               "$volume = $partition | Format-Volume -FileSystem NTFS -NewFileSystemLabel "
+               "$volume = $partition | Format-Volume -FileSystem %4 -NewFileSystemLabel "
                "SAKOFFLINE -Confirm:$false\n"
                "[Console]::Out.WriteLine('PATH=' + $volume.Path)\n"
                "[Console]::Out.WriteLine('LETTER=' + $volume.DriveLetter)\n")
-        .arg(vhdx, work_dir, quoted_vhdx);
+        .arg(vhdx, work_dir, quoted_vhdx, file_system)
+        .arg(maximum_mb);
 }
 
 constexpr DWORD kCanaryReadBytes = 32;
+/// Room for this PC's real SOFTWARE, SYSTEM and SAM hives.
+constexpr int kRescueVhdxMegabytes = 1024;
 
 /// @brief The first bytes of @p path read with plain Win32 calls, or the Windows error code.
 std::expected<QByteArray, DWORD> readSmallFile(const std::wstring& path) {
@@ -897,10 +958,10 @@ std::expected<QByteArray, DWORD> readSmallFile(const std::wstring& path) {
 
 void TestOfflineProfileSource::mountAndUnmount_realVolumeWithoutLetter() {
     // The real flow on a real volume: a VHDX with one NTFS partition and no drive letter is
-    // mounted through its \\?\Volume{GUID}\ path by the product's own mount script, written
-    // and read through the mount directory, then unmounted with the product's script. The
-    // unmount removes only the mount point (mountvol /d), so the volume must still answer by
-    // its GUID path afterwards; mountvol /p would have taken it offline.
+    // mounted through its \\?\Volume{GUID}\ path by the product's own in-process mount,
+    // written and read through the mount directory, then unmounted the same way. The unmount
+    // removes only the mount point (DeleteVolumeMountPointW, mountvol /d), so the volume must
+    // still answer by its GUID path afterwards; mountvol /p would have taken it offline.
     if (!processIsElevated()) {
         QSKIP(
             "Attaching a virtual disk and mounting its volume needs an elevated token; an "
@@ -932,9 +993,7 @@ void TestOfflineProfileSource::mountAndUnmount_realVolumeWithoutLetter() {
                  .hasMatch(),
              qPrintable(*created));  // no drive letter: the GUID path is the only way in
 
-    OfflineProfileSource::ElevatedScriptRunner runner = [](const QString& script, const QString&) {
-        return runPowerShellScript(script);
-    };
+    const OfflineMountOps runner = sak::offlineInProcessMountOps();  // what the product runs
     const auto mounted = OfflineProfileSource::mountVolumeToRunDirectory(volume_name, runner);
     QVERIFY2(mounted.has_value(), qPrintable(mounted ? QString() : mounted.error()));
     QVERIFY(OfflineProfileSource::isRunMountDirectory(*mounted));
@@ -961,6 +1020,166 @@ void TestOfflineProfileSource::mountAndUnmount_realVolumeWithoutLetter() {
              qPrintable(QStringLiteral("volume offline after unmount: error %1")
                             .arg(read_back ? 0UL : read_back.error())));
     QCOMPARE(*read_back, QByteArray("sak offline canary"));
+}
+
+namespace {
+
+/// @brief A VHDX in @p dir with one @p file_system volume and no drive letter: its GUID path
+///        without the trailing backslash, as the product stores it, or the reason it failed.
+std::expected<QString, QString> createLetterlessVolume(const QTemporaryDir& dir,
+                                                       const QString& name,
+                                                       const QString& file_system,
+                                                       int maximum_mb = 64) {
+    const QString vhdx = QDir::toNativeSeparators(dir.filePath(name));
+    const QString quoted = QString(vhdx).replace(QStringLiteral("'"), QStringLiteral("''"));
+    const auto created = runPowerShellScript(letterlessVhdxScript(
+        vhdx, QDir::toNativeSeparators(dir.path()), quoted, file_system, maximum_mb));
+    if (!created) {
+        return std::unexpected(created.error());
+    }
+    const QRegularExpressionMatch path =
+        QRegularExpression(QStringLiteral("PATH=(\\S+)")).match(*created);
+    const bool lettered = !QRegularExpression(QStringLiteral("LETTER=\\s*$"),
+                                              QRegularExpression::MultilineOption)
+                               .match(*created)
+                               .hasMatch();
+    if (!path.hasMatch() || lettered) {
+        return std::unexpected(QStringLiteral("unexpected VHDX setup output: ") + *created);
+    }
+    QString volume = path.captured(1);
+    volume.chop(1);
+    return volume;
+}
+
+/// @brief Detaches every VHDX in @p dir.
+void detachVhdxIn(const QTemporaryDir& dir) {
+    (void)runPowerShellScript(
+        QStringLiteral("Get-ChildItem -LiteralPath '%1' -Filter *.vhdx | ForEach-Object { "
+                       "Dismount-DiskImage -ImagePath $_.FullName | Out-Null }\n")
+            .arg(QString(QDir::toNativeSeparators(dir.path()))
+                     .replace(QStringLiteral("'"), QStringLiteral("''"))));
+}
+
+/// @brief A minimal offline Windows under @p root: a kernel file, this PC's real hives saved
+///        into its config folder, and a profile folder for @p user. Empty on success.
+QString plantWindowsInstallation(const QString& root, const QString& user) {
+    const QString config = root + QStringLiteral("\\Windows\\System32\\config\\");
+    const QString profile = root + QStringLiteral("\\Users\\") + user;
+    if (!QDir().mkpath(config) || !QDir().mkpath(profile)) {
+        return QStringLiteral("could not create the folders under ") + root;
+    }
+    for (const QString& file : {root + QStringLiteral("\\Windows\\System32\\ntoskrnl.exe"),
+                                profile + QStringLiteral("\\NTUSER.DAT")}) {
+        QFile out(file);
+        if (!out.open(QIODevice::WriteOnly) || out.write("sak") != 3) {
+            return QStringLiteral("could not write ") + file;
+        }
+    }
+    for (const QString& hive :
+         {QStringLiteral("SOFTWARE"), QStringLiteral("SYSTEM"), QStringLiteral("SAM")}) {
+        if (const QString error = saveLiveTreeAsHive(hive, config + hive); !error.isEmpty()) {
+            return error;
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
+void TestOfflineProfileSource::discoverThenPrepare_realLetterlessVolume() {
+    // What discover() hands the page and the assistant is exactly what prepareVolume() and
+    // isVolumeGuidPath() must accept: a letterless volume found by FindNextVolumeW (which
+    // ends its names in a backslash) is offered, matched, mounted and read end to end.
+    if (!processIsElevated()) {
+        QSKIP("Attaching a virtual disk needs an elevated token; an elevated run proves it");
+    }
+    SAK_SKIP_UNLESS_REAL_HARDWARE_ALLOWED();
+    QVERIFY(sak::app_paths::establishSessionTempDirectory().has_value());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto detach = qScopeGuard([&dir] { detachVhdxIn(dir); });
+    const auto volume = createLetterlessVolume(
+        dir, QStringLiteral("rescue.vhdx"), QStringLiteral("NTFS"), kRescueVhdxMegabytes);
+    QVERIFY2(volume.has_value(), qPrintable(volume ? QString() : volume.error()));
+    const QString user = qEnvironmentVariable("USERNAME").trimmed();
+    QVERIFY(!user.isEmpty());
+    const OfflineMountOps ops = sak::offlineInProcessMountOps();
+    {
+        const auto mounted = OfflineProfileSource::mountVolumeToRunDirectory(*volume, ops);
+        QVERIFY2(mounted.has_value(), qPrintable(mounted ? QString() : mounted.error()));
+        const auto unmount =
+            qScopeGuard([&] { (void)OfflineProfileSource::unmountRunDirectory(*mounted, ops); });
+        const QString planted = plantWindowsInstallation(*mounted, user);
+        QVERIFY2(planted.isEmpty(), qPrintable(planted));
+    }
+
+    const OfflineSourceDiscovery found = OfflineProfileSource::discover(true);
+    QVERIFY2(found.enumeration_ok, qPrintable(found.error));
+    const auto row = std::find_if(found.volumes.cbegin(), found.volumes.cend(), [&](const auto& v) {
+        return v.volume_name.compare(*volume, Qt::CaseInsensitive) == 0;
+    });
+    QVERIFY2(row != found.volumes.cend(), qPrintable(*volume));
+    QVERIFY(OfflineProfileSource::isVolumeGuidPath(row->volume_name));
+
+    auto prep = OfflineProfileSource::prepareVolume(row->volume_name, QStringLiteral("test"), true);
+    QVERIFY2(prep.has_value(), qPrintable(prep ? QString() : prep.error()));
+    QVERIFY(prep->mount.has_value());
+    QVERIFY(prep->source.windows_found);
+    const auto profile = std::find_if(
+        prep->source.profiles.cbegin(), prep->source.profiles.cend(), [&](const auto& e) {
+            return e.folder_name.compare(user, Qt::CaseInsensitive) == 0;
+        });
+    QVERIFY2(profile != prep->source.profiles.cend(), qPrintable(user));
+    QCOMPARE(profile->included,
+             OfflineProfileSource::sidBelongsToMachine(currentUserSid(), liveAccountDomainSid()));
+    QVERIFY(profile->estimated_size_bytes >= 0);
+    const auto released = prep->mount->release();
+    QVERIFY2(released.has_value(), qPrintable(released ? QString() : released.error()));
+    const auto read_back = readSmallFile(
+        (*volume + QStringLiteral("\\Users\\") + user + QStringLiteral("\\NTUSER.DAT"))
+            .toStdWString());
+    QVERIFY(read_back.has_value());  // released with /d semantics: still online
+}
+
+void TestOfflineProfileSource::exfatRunFolder_mountsAtADriveLetter() {
+    // S.A.K. on an exFAT flash drive: its run folder cannot hold a mount point, so the
+    // offline volume is mounted at a free drive letter instead, and the letter is removed again.
+    if (!processIsElevated()) {
+        QSKIP("Attaching a virtual disk needs an elevated token; an elevated run proves it");
+    }
+    SAK_SKIP_UNLESS_REAL_HARDWARE_ALLOWED();
+    QVERIFY(sak::app_paths::establishSessionTempDirectory().has_value());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto detach = qScopeGuard([&dir] { detachVhdxIn(dir); });
+    const auto exfat =
+        createLetterlessVolume(dir, QStringLiteral("stick.vhdx"), QStringLiteral("exFAT"));
+    QVERIFY2(exfat.has_value(), qPrintable(exfat ? QString() : exfat.error()));
+    const auto target =
+        createLetterlessVolume(dir, QStringLiteral("target.vhdx"), QStringLiteral("NTFS"));
+    QVERIFY2(target.has_value(), qPrintable(target ? QString() : target.error()));
+    const QString exfat_root = *exfat + QLatin1Char('\\');
+    QVERIFY(!OfflineProfileSource::folderSupportsMountPoints(exfat_root));
+    QVERIFY(
+        OfflineProfileSource::folderSupportsMountPoints(sak::app_paths::sessionTempDirectory()));
+
+    auto mount = OfflineVolumeMount::acquireForRunFolder(*target,
+                                                         exfat_root,
+                                                         sak::offlineInProcessMountOps());
+    QVERIFY2(mount.has_value(), qPrintable(mount ? QString() : mount.error()));
+    const QString letter = mount->directory();
+    QVERIFY2(QRegularExpression(QStringLiteral("^[D-Z]:\\\\$")).match(letter).hasMatch(),
+             qPrintable(letter));
+    {
+        QFile canary(letter + QStringLiteral("canary.txt"));
+        QVERIFY(canary.open(QIODevice::WriteOnly));
+        QCOMPARE(canary.write("sak"), qint64(3));
+    }
+    const auto released = mount->release();
+    QVERIFY2(released.has_value(), qPrintable(released ? QString() : released.error()));
+    const DWORD drives = GetLogicalDrives();
+    QCOMPARE(drives & (1UL << (letter.at(0).toLatin1() - 'A')), 0UL);
+    QVERIFY(readSmallFile((*target + QStringLiteral("\\canary.txt")).toStdWString()).has_value());
 }
 
 QTEST_GUILESS_MAIN(TestOfflineProfileSource)

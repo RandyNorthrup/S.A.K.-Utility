@@ -213,6 +213,7 @@ BitLockerRecoveryKeyDialog::BitLockerRecoveryKeyDialog(const QString& volume_dis
     m_errorLabel = new QLabel(this);
     m_errorLabel->setObjectName(QStringLiteral("bitlockerKeyError"));
     m_errorLabel->setWordWrap(true);
+    m_errorLabel->setTextFormat(Qt::PlainText);
     m_errorLabel->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorError));
     layout->addWidget(m_errorLabel);
 
@@ -273,6 +274,8 @@ void UserProfileBackupOfflineProfilesPage::setupUi() {
 
     m_statusLabel = new QLabel(tr("Click Rescan to look for other Windows installations."), this);
     m_statusLabel->setWordWrap(true);
+    // Volume labels and Windows' own messages reach this label; it never reads them as markup.
+    m_statusLabel->setTextFormat(Qt::PlainText);
     layout->addWidget(m_statusLabel);
 
     auto* controls = new QHBoxLayout();
@@ -325,6 +328,7 @@ void UserProfileBackupOfflineProfilesPage::setupUi() {
 
     m_summaryLabel = new QLabel(this);
     m_summaryLabel->setWordWrap(true);
+    m_summaryLabel->setTextFormat(Qt::PlainText);
     m_summaryLabel->setStyleSheet(sak::ui::notePanelStyle(sak::ui::kColorBgInfoPanel));
     layout->addWidget(m_summaryLabel);
     updateSummary();
@@ -386,19 +390,8 @@ void UserProfileBackupOfflineProfilesPage::cleanupPage() {
     // Leaving this page backward abandons the prepared source, so the mount that came with it
     // goes with it. A release that could not be proven is reported: the technician needs to know
     // the mount point is still on their PC.
-    if (m_mount.has_value()) {
-        const QString mount_directory = m_mount->directory();
-        const auto released = m_mount->release();
-        if (!released) {
-            sak::logWarning("The offline mount '{}' could not be removed: {}",
-                            mount_directory.toStdString(),
-                            released.error().toStdString());
-        }
-        m_mount.reset();
-    }
-    m_prepared.reset();
+    dropPrepared();
     m_checked.clear();
-    m_users.clear();
     m_volumes.clear();
     if (m_profileTable != nullptr) {
         m_profileTable->setRowCount(0);
@@ -475,6 +468,8 @@ void UserProfileBackupOfflineProfilesPage::onScanClicked() {
     if (m_busy) {
         return;
     }
+    // A rescan can change every row, so a source prepared before it is let go first.
+    dropPrepared();
     setBusy(true, tr("Looking for Windows installations on other volumes..."));
     const bool elevated = m_elevated();
     std::function<OfflineSourceDiscovery()> work = [scanner = m_scanner, elevated] {
@@ -604,8 +599,8 @@ QString UserProfileBackupOfflineProfilesPage::sourceStatusText(
                                               : source.unread_reason;
     }
     if (!source.hive_error.isEmpty()) {
-        return tr("Registry facts could not be read (%1). Profiles are listed by "
-                  "folder name only, with no account SID.")
+        return tr("Some registry facts could not be read (%1). Only a folder proven to belong to "
+                  "a local account can be rescued; every other folder says why not.")
             .arg(source.hive_error);
     }
     if (source.profiles.isEmpty()) {
@@ -643,10 +638,13 @@ void UserProfileBackupOfflineProfilesPage::rebuildUsersFromChecks() {
         m_users.clear();
         return;
     }
-    // Once a volume is prepared its paths are the mounted ones; until then they are what the scan
-    // reported. The folder names are the same list either way, which is what the checks key on.
-    const QVector<OfflineProfileEntry>& profiles = m_prepared.has_value() ? m_prepared->profiles
-                                                                          : m_volumes[row].profiles;
+    // Once the SELECTED volume is prepared its paths are the mounted ones; until then they are
+    // what the scan reported. A source prepared for another row never supplies this row's users.
+    const bool prepared_is_selected = m_prepared.has_value() &&
+                                      m_prepared->volume_name.compare(m_volumes[row].volume_name,
+                                                                      Qt::CaseInsensitive) == 0;
+    const QVector<OfflineProfileEntry>& profiles = prepared_is_selected ? m_prepared->profiles
+                                                                        : m_volumes[row].profiles;
     m_users.clear();
     for (const OfflineProfileEntry& entry : profiles) {
         if (!entry.included) {
@@ -776,15 +774,38 @@ void UserProfileBackupOfflineProfilesPage::adoptPrepared(OfflineVolumePrep& prep
     }
     m_prepared = prepared.source;
     rebuildUsersFromChecks();
-    if (previous.has_value()) {
-        const QString previous_directory = previous->directory();
-        const auto released_previous = previous->release();
-        if (!released_previous) {
-            sak::logWarning("The offline mount '{}' could not be removed: {}",
-                            previous_directory.toStdString(),
-                            released_previous.error().toStdString());
-        }
+    releaseInBackground(std::move(previous));
+}
+
+void UserProfileBackupOfflineProfilesPage::dropPrepared() {
+    m_prepared.reset();
+    m_users.clear();  // nothing may still point beneath the mount when it comes down
+    std::optional<OfflineVolumeMount> mount;
+    if (m_mount.has_value()) {
+        mount.emplace(std::move(*m_mount));
+        m_mount.reset();
     }
+    releaseInBackground(std::move(mount));
+}
+
+void UserProfileBackupOfflineProfilesPage::releaseInBackground(
+    std::optional<OfflineVolumeMount> mount) {
+    if (!mount.has_value()) {
+        return;
+    }
+    // Removing a mount point touches the disk, so it never runs on the GUI thread. A release
+    // that could not be proven is reported: the technician needs to know it is still there.
+    auto held = std::make_shared<OfflineVolumeMount>(std::move(*mount));
+    std::function<QString()> work = [held] {
+        const QString directory = held->directory();
+        const auto released = held->release();
+        return released ? QString() : QStringLiteral("'%1': %2").arg(directory, released.error());
+    };
+    runOffGuiThread(this, std::move(work), [](const QString& problem) {
+        if (!problem.isEmpty()) {
+            sak::logWarning("The offline mount {} could not be removed", problem.toStdString());
+        }
+    });
 }
 
 void UserProfileBackupOfflineProfilesPage::onUnlockClicked() {

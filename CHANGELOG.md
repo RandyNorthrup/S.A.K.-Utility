@@ -10,9 +10,9 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **Back up user profiles from an offline disk** - The User Profiles backup wizard can now point at another
   installation on a mounted offline volume (a second drive, an old PC's disk, an attached image): S.A.K. Utility
-  reads that system's registry hives offline (`RegLoadKey`, no mount of its own) to name the machine, list its
+  reads copies of that system's registry hives (`RegLoadKey` on copies in its own run folder) to name the machine, list its
   local user profiles and match folders to SIDs. Only profiles proven to belong to a local account are taken:
-  domain and Microsoft-account profiles, and every profile on a volume whose SAM or profile list cannot be read,
+  domain and Entra ID profiles, and every profile on a volume whose SAM or profile list cannot be read,
   are listed as skipped with the reason. NTUSER.DAT is never part of a backup,
   and a BitLocker-locked source volume is offered for unlock with its typed recovery key. Elevation is required;
   unelevated runs refuse with the standard message. The same seam drives the assistant actions

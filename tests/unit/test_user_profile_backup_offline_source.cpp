@@ -22,6 +22,7 @@
 #include <QThread>
 #include <QtTest/QtTest>
 
+#include <atomic>
 #include <optional>
 
 using namespace sak;
@@ -119,6 +120,16 @@ bool settle(UserProfileBackupOfflineProfilesPage* page) {
 
 /// @brief One Next press as the wizard sees it: the first validatePage starts the prepare off the
 ///        GUI thread and refuses; once it lands, Next succeeds on the prepared source.
+/// @brief Mount operations that touch no disk and count the removals; the page releases a
+///        mount on the thread pool, so the count is atomic.
+OfflineMountOps countingMountOps(std::atomic<int>& unmount_attempts) {
+    return {[](const QString&, const QString&) -> std::expected<void, QString> { return {}; },
+            [&unmount_attempts](const QString&) -> std::expected<void, QString> {
+                ++unmount_attempts;
+                return {};
+            }};
+}
+
 bool nextCompletes(UserProfileBackupOfflineProfilesPage* page) {
     if (page->validatePage()) {
         return true;
@@ -146,6 +157,8 @@ private Q_SLOTS:
     void preparedSourceNamesTheMachineAndFeedsTheUserList();
     void goingBackReleasesTheMount();
     void secondNextReusesTheLiveMount();
+    void anotherRowNeverGetsThePreparedUsers();
+    void rescanDropsThePreparedSource();
     void preparingRunsOffTheGuiThreadAndShowsBusy();
     void skippedFolderCannotBeSelectedAndNeverReachesTheBackup();
     void recoveryKeyDialogRefusesAWrongShapeWithoutClosing();
@@ -376,20 +389,51 @@ void TestOfflineSourceWizard::preparedSourceNamesTheMachineAndFeedsTheUserList()
     QVERIFY(users[1].is_selected);
 }
 
+namespace {
+
+/// @brief Volume B, readable at F:, its folders under F:.
+OfflineVolumeSource makeSecondVolume() {
+    OfflineVolumeSource second = makeReadableVolume();
+    second.volume_name = kGuidB;
+    second.root_path = QStringLiteral("F:\\");
+    second.display_name = QStringLiteral("Second Disk (F:)");
+    for (OfflineProfileEntry& entry : second.profiles) {
+        entry.profile_path = QStringLiteral("F:\\Users\\") + entry.folder_name;
+    }
+    return second;
+}
+
+/// @brief Seams whose prepare hands back volume A with its folders under the mount M:.
+UserProfileBackupOfflineProfilesPage::TestSeams twoVolumeSeams(int& scans) {
+    return {[&scans](bool) {
+                ++scans;
+                return makeDiscovery({makeReadableVolume(), makeSecondVolume()});
+            },
+            [](const QString&, bool) { return OfflineVolumeSource{}; },
+            [](const QString&) -> std::expected<OfflineVolumePrep, QString> {
+                OfflineVolumePrep prep;
+                prep.source = makeReadableVolume();
+                for (OfflineProfileEntry& entry : prep.source.profiles) {
+                    entry.profile_path = QStringLiteral("M:\\Users\\") + entry.folder_name;
+                }
+                return prep;
+            },
+            [](const QString&, const QString&) {
+                return std::unexpected(QStringLiteral("must not run"));
+            },
+            [](const QString&, QWidget*) { return std::optional<QString>{}; },
+            [] { return true; }};
+}
+
+}  // namespace
+
 void TestOfflineSourceWizard::goingBackReleasesTheMount() {
     UserProfileBackupWizard wizard;
     auto* page = offlinePage(wizard);
     QVERIFY(sak::app_paths::establishSessionTempDirectory().has_value());
 
-    int unmount_attempts = 0;
-    OfflineProfileSource::ElevatedScriptRunner mount_runner =
-        [&](const QString& script, const QString&) -> std::expected<QString, QString> {
-        if (script.contains(QStringLiteral(" /d"))) {
-            ++unmount_attempts;
-            return QStringLiteral("SAK-OFFLINE-UNMOUNT-OK");
-        }
-        return QStringLiteral("SAK-OFFLINE-MOUNT-OK");
-    };
+    std::atomic<int> unmount_attempts{0};
+    const OfflineMountOps mount_ops = countingMountOps(unmount_attempts);
 
     SeamLog log;
     page->setSeamsForTesting(
@@ -400,7 +444,7 @@ void TestOfflineSourceWizard::goingBackReleasesTheMount() {
              OfflineVolumePrep prep;
              prep.source = makeReadableVolume();
              prep.source.root_path = QStringLiteral("mounted");  // a mounted spelling
-             auto mount = OfflineVolumeMount::acquire(wanted, mount_runner);
+             auto mount = OfflineVolumeMount::acquire(wanted, mount_ops);
              if (!mount) {
                  return std::unexpected(mount.error());
              }
@@ -417,10 +461,10 @@ void TestOfflineSourceWizard::goingBackReleasesTheMount() {
     QVERIFY(settle(page));
     QVERIFY(nextCompletes(page));
     QCOMPARE(log.prepare_calls, 1);
-    QCOMPARE(unmount_attempts, 0);  // still mounted while the run needs it
+    QCOMPARE(unmount_attempts.load(), 0);      // still mounted while the run needs it
 
-    page->cleanupPage();            // what Back does to the page being left
-    QCOMPARE(unmount_attempts, 1);
+    page->cleanupPage();                       // what Back does to the page being left
+    QTRY_COMPARE(unmount_attempts.load(), 1);  // released on the thread pool, not the GUI thread
     QVERIFY(!page->preparedSource().has_value());
     QVERIFY(wizard.scannedUsers().isEmpty());
 }
@@ -434,19 +478,9 @@ void TestOfflineSourceWizard::secondNextReusesTheLiveMount() {
     auto* page = offlinePage(wizard);
     QVERIFY(sak::app_paths::establishSessionTempDirectory().has_value());
 
-    int unmount_attempts = 0;
-    OfflineProfileSource::ElevatedScriptRunner mount_runner =
-        [&](const QString& script, const QString&) -> std::expected<QString, QString> {
-        if (script.contains(QStringLiteral(" /d"))) {
-            ++unmount_attempts;
-            return QStringLiteral("SAK-OFFLINE-UNMOUNT-OK");
-        }
-        return QStringLiteral("SAK-OFFLINE-MOUNT-OK");
-    };
-    OfflineVolumeSource second = makeReadableVolume();
-    second.volume_name = kGuidB;
-    second.root_path = QStringLiteral("F:\\");
-    second.display_name = QStringLiteral("Second Disk (F:)");
+    std::atomic<int> unmount_attempts{0};
+    const OfflineMountOps mount_ops = countingMountOps(unmount_attempts);
+    const OfflineVolumeSource second = makeSecondVolume();
 
     SeamLog log;
     page->setSeamsForTesting(
@@ -457,7 +491,7 @@ void TestOfflineSourceWizard::secondNextReusesTheLiveMount() {
              log.prepared_volume = wanted;
              OfflineVolumePrep prep;
              prep.source = wanted == kGuidB ? second : makeReadableVolume();
-             auto mount = OfflineVolumeMount::acquire(wanted, mount_runner);
+             auto mount = OfflineVolumeMount::acquire(wanted, mount_ops);
              if (!mount) {
                  return std::unexpected(mount.error());
              }
@@ -479,7 +513,7 @@ void TestOfflineSourceWizard::secondNextReusesTheLiveMount() {
 
     QVERIFY(page->validatePage());  // the second Next: no prepare, no teardown
     QCOMPARE(log.prepare_calls, 1);
-    QCOMPARE(unmount_attempts, 0);
+    QCOMPARE(unmount_attempts.load(), 0);
     QVERIFY(page->preparedSource().has_value());
     QCOMPARE(wizard.scannedUsers().size(), first_users.size());
 
@@ -487,8 +521,50 @@ void TestOfflineSourceWizard::secondNextReusesTheLiveMount() {
     QVERIFY(nextCompletes(page));
     QCOMPARE(log.prepare_calls, 2);
     QCOMPARE(log.prepared_volume, kGuidB);
-    QCOMPARE(unmount_attempts, 1);  // the first mount came down; the second is still held
+    QTRY_COMPARE(unmount_attempts.load(), 1);  // the first came down; the second is still held
     QCOMPARE(page->preparedSource()->volume_name, kGuidB);
+}
+
+void TestOfflineSourceWizard::anotherRowNeverGetsThePreparedUsers() {
+    // Volume A is prepared; the technician then picks volume B. B's rows must be B's folders,
+    // never A's prepared (mounted) folders under B's name.
+    UserProfileBackupWizard wizard;
+    auto* page = offlinePage(wizard);
+    int scans = 0;
+    page->setSeamsForTesting(twoVolumeSeams(scans));
+    page->initializePage();
+    QVERIFY(settle(page));
+    QVERIFY(nextCompletes(page));
+    QVERIFY(page->preparedSource().has_value());
+    QVERIFY(wizard.scannedUsers().first().profile_path.startsWith(QStringLiteral("M:")));
+
+    page->volumeTable()->selectRow(1);
+    const QVector<UserProfile> users = wizard.scannedUsers();
+    QVERIFY(!users.isEmpty());
+    for (const UserProfile& user : users) {
+        QVERIFY2(user.profile_path.startsWith(QStringLiteral("F:")), qPrintable(user.profile_path));
+    }
+}
+
+void TestOfflineSourceWizard::rescanDropsThePreparedSource() {
+    UserProfileBackupWizard wizard;
+    auto* page = offlinePage(wizard);
+    int scans = 0;
+    page->setSeamsForTesting(twoVolumeSeams(scans));
+    page->initializePage();
+    QVERIFY(settle(page));
+    QVERIFY(nextCompletes(page));
+    QVERIFY(page->preparedSource().has_value());
+
+    QVERIFY(QMetaObject::invokeMethod(page, "onScanClicked"));
+    QVERIFY(!page->preparedSource().has_value());  // dropped before the rescan starts
+    QVERIFY(settle(page));
+    QCOMPARE(scans, 2);
+    QVERIFY(!page->preparedSource().has_value());
+    for (const UserProfile& user : wizard.scannedUsers()) {
+        QVERIFY2(!user.profile_path.startsWith(QStringLiteral("M:")),
+                 qPrintable(user.profile_path));
+    }
 }
 
 void TestOfflineSourceWizard::preparingRunsOffTheGuiThreadAndShowsBusy() {

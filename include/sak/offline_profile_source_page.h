@@ -203,6 +203,10 @@ private:
     /// @brief Takes a prepared source in: its mount and profiles replace the previous ones, and
     ///        the previous mount is released only after nothing references paths under it.
     void adoptPrepared(OfflineVolumePrep& prepared);
+    /// @brief Forgets the prepared source and its users, and releases its mount off the GUI thread.
+    void dropPrepared();
+    /// @brief Releases @p mount on the thread pool and logs a release it could not prove.
+    void releaseInBackground(std::optional<OfflineVolumeMount> mount);
     /// @brief Puts the re-read @p refreshed in @p row after @p target unlocked.
     void showUnlocked(int row, const OfflineVolumeSource& target, OfflineVolumeSource refreshed);
     void sayNoProfiles(const QString& reason);

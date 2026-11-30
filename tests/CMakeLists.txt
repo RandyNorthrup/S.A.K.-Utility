@@ -3130,6 +3130,25 @@ add_test(NAME test_app_action_registry COMMAND test_app_action_registry
          WORKING_DIRECTORY "${TEST_OUTPUT_DIR}")
 message(STATUS "Added unit test: test_app_action_registry")
 
+add_executable(test_profile_app_actions
+    unit/test_profile_app_actions.cpp
+)
+set_target_properties(test_profile_app_actions PROPERTIES
+    AUTOMOC ON
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${SAK_MAIN_OUTPUT_DIR}"
+)
+target_link_libraries(test_profile_app_actions PRIVATE
+    sak_core
+    Qt6::Core Qt6::Test
+)
+target_include_directories(test_profile_app_actions PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+add_test(NAME test_profile_app_actions COMMAND test_profile_app_actions
+         -o "${TEST_OUTPUT_DIR}/test_profile_app_actions.txt,txt" -o -,txt
+         WORKING_DIRECTORY "${TEST_OUTPUT_DIR}")
+message(STATUS "Added unit test: test_profile_app_actions")
+
 add_executable(test_app_action_service
     unit/test_app_action_service.cpp
 )

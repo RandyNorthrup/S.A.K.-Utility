@@ -416,7 +416,10 @@ jobs:
     # the Select\Default computer-name read and the SAM machine-SID parse (Domains\Account "V"
     # under backup semantics, compared with the LSA's account-domain SID).
     # mountAndUnmount_realVolumeWithoutLetter mounts a letterless VHDX volume by its GUID path
-    # and proves the /d unmount leaves it online. Both need an elevated token, so under the
+    # and proves the /d unmount leaves it online. discoverThenPrepare_realLetterlessVolume takes
+    # a letterless VHDX volume from discover() through prepareVolume, and
+    # exfatRunFolder_mountsAtADriveLetter mounts at a drive letter when the run folder is on
+    # exFAT. All need an elevated token, so under the
     # standard-user token ctest skips them (tests/skip_baseline.txt) and this step, which keeps
     # the runner's elevated token, runs the whole suite. A skip exits 0 too, so the step needs
     # each case's own PASS line.
@@ -433,7 +436,8 @@ jobs:
         $test = Start-Process -FilePath build/Release/test_offline_profile_source.exe -ArgumentList '-o', "$log,txt" -NoNewWindow -Wait -PassThru
         Get-Content -LiteralPath $log
         if ($test.ExitCode -ne 0) { exit $test.ExitCode }
-        foreach ($case in 'readOfflineHives_liveMachineHives', 'mountAndUnmount_realVolumeWithoutLetter') {
+        foreach ($case in 'readOfflineHives_liveMachineHives', 'mountAndUnmount_realVolumeWithoutLetter',
+                          'discoverThenPrepare_realLetterlessVolume', 'exfatRunFolder_mountsAtADriveLetter') {
           if (-not (Select-String -LiteralPath $log -Quiet -Pattern "^PASS\s+: TestOfflineProfileSource::$case\(\)")) {
             throw "$case did not run: a skip exits 0 too"
           }
@@ -551,7 +555,9 @@ jobs:
           test_raw_partition_write = @($rawCases)
           test_process_runner = @('ProcessRunnerTests::runPowerShell_longScriptRunsAndKeepsItsExitCode()')
           test_offline_profile_source = @('TestOfflineProfileSource::readOfflineHives_liveMachineHives()',
-                                          'TestOfflineProfileSource::mountAndUnmount_realVolumeWithoutLetter()')
+                                          'TestOfflineProfileSource::mountAndUnmount_realVolumeWithoutLetter()',
+                                          'TestOfflineProfileSource::discoverThenPrepare_realLetterlessVolume()',
+                                          'TestOfflineProfileSource::exfatRunFolder_mountsAtADriveLetter()')
         }
         $shards = @(Get-ChildItem -LiteralPath shards -Directory)
         $problems = [System.Collections.Generic.List[string]]::new()

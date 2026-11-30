@@ -13,6 +13,7 @@
 
 #include <expected>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace sak {
@@ -27,8 +28,10 @@ using OfflineElevatedScriptRunner =
  *
  * An entry is a decision, not just a discovery: @c included says whether this folder may go
  * into a backup, and @c skip_reason states plainly why it may not. Only a folder proven to
- * belong to a LOCAL account of that installation is included; a domain or Microsoft-account
- * profile, or one whose ownership could not be proven, is listed as skipped with its reason.
+ * belong to a LOCAL account of that installation is included; a domain or Entra ID profile,
+ * or one whose ownership could not be proven, is listed as skipped with its reason. A
+ * Microsoft account signed in on that machine is linked to a local SAM account there, so its
+ * profile is local and included.
  */
 struct OfflineProfileEntry {
     QString folder_name;   // The Users subfolder name; the username label v1 has
@@ -53,7 +56,7 @@ struct OfflineProfileEntry {
  * prevent).
  */
 struct OfflineVolumeSource {
-    QString volume_name;   // \\?\Volume{GUID}; mountvol needs a trailing backslash added
+    QString volume_name;   // \\?\Volume{GUID}, no trailing backslash
     QString root_path;     // Mounted path with trailing backslash; empty when unmounted
     QString display_name;  // Volume label, drive letter, or GUID tail: what a person picks
     bool windows_found{false};
@@ -75,6 +78,18 @@ struct OfflineSourceDiscovery {
     QVector<OfflineVolumeSource> volumes;
 };
 
+/// @brief How a mount point is made and removed. The default is offlineInProcessMountOps();
+///        a test injects its own so the wizard's mount lifecycle runs without a disk.
+struct OfflineMountOps {
+    std::function<std::expected<void, QString>(const QString& mount_point,
+                                               const QString& volume_name)>
+        add;
+    std::function<std::expected<void, QString>(const QString& mount_point)> remove;
+};
+
+/// @brief SetVolumeMountPointW and DeleteVolumeMountPointW in this (elevated) process.
+[[nodiscard]] OfflineMountOps offlineInProcessMountOps();
+
 /**
  * @brief RAII mount of an unmounted offline volume into this run's own temp folder.
  *
@@ -85,10 +100,14 @@ struct OfflineSourceDiscovery {
  */
 class OfflineVolumeMount {
 public:
-    /// @brief Mount @p volume_name under this run's temp folder. The runner is kept so
-    ///        release() can take the mount down again through the same elevated channel.
+    /// @brief Mount @p volume_name under this run's temp folder, or at a free drive letter when
+    ///        that folder is on a drive that cannot hold a mount point (exFAT, FAT32).
     [[nodiscard]] static std::expected<OfflineVolumeMount, QString> acquire(
-        const QString& volume_name, const OfflineElevatedScriptRunner& run_elevated);
+        const QString& volume_name, const OfflineMountOps& mount_ops = offlineInProcessMountOps());
+    /// @brief acquire() deciding mount point or drive letter by @p run_folder's drive instead
+    ///        of this run's folder; a test points it at an exFAT volume.
+    [[nodiscard]] static std::expected<OfflineVolumeMount, QString> acquireForRunFolder(
+        const QString& volume_name, const QString& run_folder, const OfflineMountOps& mount_ops);
 
     OfflineVolumeMount(OfflineVolumeMount&& other) noexcept;
     OfflineVolumeMount& operator=(OfflineVolumeMount&&) = delete;
@@ -96,7 +115,8 @@ public:
     OfflineVolumeMount& operator=(const OfflineVolumeMount&) = delete;
     ~OfflineVolumeMount();
 
-    /// @brief The directory the volume is mounted into (native path, no trailing slash).
+    /// @brief Where the volume is mounted: a run-folder directory (native, no trailing slash) or
+    ///        a drive root ("X:\").
     [[nodiscard]] const QString& directory() const { return m_directory; }
 
     /// @brief Take the mount down now. Idempotent: an already-released mount succeeds.
@@ -104,10 +124,13 @@ public:
     [[nodiscard]] std::expected<void, QString> release();
 
 private:
-    OfflineVolumeMount(QString directory, OfflineElevatedScriptRunner run_elevated)
-        : m_directory(std::move(directory)), m_runner(std::move(run_elevated)) {}
+    OfflineVolumeMount(QString directory, OfflineMountOps mount_ops, bool is_drive_letter)
+        : m_directory(std::move(directory))
+        , m_ops(std::move(mount_ops))
+        , m_is_drive_letter(is_drive_letter) {}
     QString m_directory;
-    OfflineElevatedScriptRunner m_runner;
+    OfflineMountOps m_ops;
+    bool m_is_drive_letter{false};
 };
 
 /// @brief An offline volume that is ready to be read: located, readable, and -- when it
@@ -146,6 +169,10 @@ public:
     OfflineRegistryHive& operator=(const OfflineRegistryHive&) = delete;
     ~OfflineRegistryHive();
 
+    /// @brief Unload every HKLM\SAK-Offline-* key a previous run left loaded (it died with a
+    ///        hive loaded). Run at startup; returns how many it unloaded and logs the rest.
+    static int unloadStaleKeys();
+
     /// @brief Unload now and verify the key is gone. Idempotent: an already-unloaded hive
     ///        returns success. A failure names the key Windows still holds.
     [[nodiscard]] std::expected<void, QString> unload();
@@ -174,6 +201,7 @@ private:
     explicit OfflineRegistryHive(std::wstring key_name) : m_key_name(std::move(key_name)) {}
     std::wstring m_key_name;
     bool m_loaded{false};
+    std::shared_ptr<void> m_privileges;  // backup and restore privileges, held while loaded
 };
 
 /// @brief One SOFTWARE ProfileList row (SID -> ProfileImagePath), as read from the hive.
@@ -243,15 +271,21 @@ public:
 
     /// @brief Mount an unmounted volume into a directory under this run's temp folder so a
     ///        GUID-rooted offline tree becomes a path Qt and the backup engine can walk.
-    ///        Returns the directory it mounted into. The caller unmounts when done.
+    ///        Returns the directory it mounted into. The caller unmounts when done. Refuses when
+    ///        the run folder's drive cannot hold a mount point (OfflineVolumeMount then uses a
+    ///        drive letter).
+    /// @brief True when the drive holding @p folder can carry a mount point (NTFS, ReFS);
+    ///        false on exFAT or FAT32, or when it cannot be told.
+    [[nodiscard]] static bool folderSupportsMountPoints(const QString& folder);
+
     [[nodiscard]] static std::expected<QString, QString> mountVolumeToRunDirectory(
-        const QString& volume_name, const ElevatedScriptRunner& run_elevated);
+        const QString& volume_name, const OfflineMountOps& mount_ops);
 
     /// @brief Remove a mount directory created by mountVolumeToRunDirectory(). Best effort by
     ///        necessity (the mount may already be gone), but a failure is returned, never
     ///        swallowed: a directory mount left behind is visible damage to refuse silently.
     [[nodiscard]] static std::expected<void, QString> unmountRunDirectory(
-        const QString& mount_directory, const ElevatedScriptRunner& run_elevated);
+        const QString& mount_directory, const OfflineMountOps& mount_ops);
 
     /// @brief Locate the one volume @p requested_volume names inside a discovery result, by an
     ///        exact match only: the full volume GUID path (with or without its trailing
@@ -271,13 +305,13 @@ public:
     ///        refusal is fail-closed and names what was found instead; a mount this call created is
     ///        taken down again before it returns a refusal.
     /// @p is_elevated comes from ElevationManager at the call site, as in discover().
-    /// @p run_elevated defaults to the session's helper; injected so a test can drive the
-    ///        mount lifecycle without a process.
+    /// @p mount_ops defaults to the in-process mount; injected so a test can drive the mount
+    ///        lifecycle without a disk.
     [[nodiscard]] static std::expected<OfflineVolumePrep, QString> prepareVolume(
         const QString& requested_volume,
         const QString& caller_label,
         bool is_elevated,
-        const ElevatedScriptRunner& run_elevated = sessionScriptRunner());
+        const OfflineMountOps& mount_ops = offlineInProcessMountOps());
 
     /// @brief One rescuable folder as the backup pipeline wants it: the folder name is the
     ///        honest username v1 has, the SID is recorded only when the hive gave it, and the

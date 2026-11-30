@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 #include <windows.h>
@@ -34,6 +36,9 @@ constexpr int kMountPathQueryAttempts = 3;
 constexpr int kMountPathBufferGrowth = 2;
 constexpr DWORD kRegistryStringBufferChars = 512;
 constexpr DWORD kRegistryKeyBufferChars = 256;
+// A SAM account-domain V value is a few hundred bytes; a binary value this file reads is
+// refused above this, so a crafted hive cannot make the reader allocate without bound.
+constexpr DWORD kRegistryBinaryMaxBytes = 1'048'576;
 constexpr DWORD kVolumeLabelBufferChars = 256;
 constexpr DWORD kErrorTextBufferChars = 512;
 constexpr size_t kSamSidBytes = 24;  // 1 rev + 1 count + 6 authority + 4 sub-authorities
@@ -62,12 +67,12 @@ constexpr int kFileSizeHighShift = 32;  // nFileSizeHigh holds the upper 32 bits
 // admits SYSTEM only, so reading them as an administrator also needs SeBackupPrivilege and
 // a REG_OPTION_BACKUP_RESTORE open.
 constexpr const wchar_t* kLoadHivePrivilegeName = SE_RESTORE_NAME;
+/// SeRestorePrivilege and SeBackupPrivilege, held together while a hive is loaded.
+constexpr DWORD kHivePrivilegeCount = 2;
 constexpr const wchar_t* kBackupReadPrivilegeName = SE_BACKUP_NAME;
 constexpr const char* kRecoveryKeyPlaceholder = "<SAK-RECOVERY-KEY-FILE>";
 
 constexpr const char* kUnlockMarker = "SAK-OFFLINE-UNLOCK-OK";
-constexpr const char* kMountMarker = "SAK-OFFLINE-MOUNT-OK";
-constexpr const char* kUnmountMarker = "SAK-OFFLINE-UNMOUNT-OK";
 
 /// @brief FormatMessage for the last Win32 error, in the shape a technician can read.
 QString winErrorText(const QString& action) {
@@ -109,41 +114,89 @@ QString registryErrorText(const QString& action, LSTATUS status) {
     return QStringLiteral("%1 failed: %2").arg(action, text);
 }
 
-/// @brief Enable one privilege this elevated token holds but starts with disabled.
-///        Without SeRestorePrivilege RegLoadKey fails with a reason a technician cannot act
-///        on; without SeBackupPrivilege the SAM account keys cannot be opened. Fail-closed:
-///        no privilege, no load.
-bool enableTokenPrivilege(const wchar_t* privilege_name,
-                          const QString& privilege_label,
-                          QString& error) {
-    HANDLE token = nullptr;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token) == 0) {
-        error = winErrorText(QStringLiteral("open this process token"));
-        return false;
+/// @brief SeRestorePrivilege (RegLoadKey, RegUnLoadKey) and SeBackupPrivilege (the SAM's
+///        account keys) enabled for as long as an offline hive is loaded, then put back as
+///        they were. The token is the process's, so concurrent holders share one hold.
+class HivePrivilegeHold {
+public:
+    static std::expected<std::shared_ptr<HivePrivilegeHold>, QString> acquire() {
+        static std::mutex mutex;
+        static std::weak_ptr<HivePrivilegeHold> current;
+        const std::lock_guard<std::mutex> lock(mutex);
+        if (auto held = current.lock()) {
+            return held;
+        }
+        auto hold = std::shared_ptr<HivePrivilegeHold>(new HivePrivilegeHold());
+        if (const QString error = hold->enable(); !error.isEmpty()) {
+            return std::unexpected(error);
+        }
+        current = hold;
+        return hold;
     }
-    const auto close_token = qScopeGuard([token] { CloseHandle(token); });
-    LUID privilege_luid = {};
-    if (!LookupPrivilegeValueW(nullptr, privilege_name, &privilege_luid)) {
-        error = winErrorText(QStringLiteral("look up the %1 privilege").arg(privilege_label));
-        return false;
+
+    HivePrivilegeHold(const HivePrivilegeHold&) = delete;
+    HivePrivilegeHold& operator=(const HivePrivilegeHold&) = delete;
+
+    ~HivePrivilegeHold() {
+        if (m_token == nullptr) {
+            return;
+        }
+        if (m_changed) {
+            // PreviousState names exactly the privileges this hold switched on.
+            AdjustTokenPrivileges(m_token,
+                                  FALSE,
+                                  reinterpret_cast<TOKEN_PRIVILEGES*>(&m_previous),
+                                  0,
+                                  nullptr,
+                                  nullptr);
+        }
+        CloseHandle(m_token);
     }
-    TOKEN_PRIVILEGES privileges = {};
-    privileges.PrivilegeCount = 1;
-    privileges.Privileges[0].Luid = privilege_luid;
-    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (!AdjustTokenPrivileges(token, FALSE, &privileges, sizeof(privileges), nullptr, nullptr)) {
-        error = winErrorText(QStringLiteral("enable the %1 privilege").arg(privilege_label));
-        return false;
+
+private:
+    struct TwoPrivileges {
+        DWORD PrivilegeCount;
+        LUID_AND_ATTRIBUTES Privileges[kHivePrivilegeCount];
+    };
+
+    HivePrivilegeHold() = default;
+
+    QString enable() {
+        if (OpenProcessToken(
+                GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &m_token) == 0) {
+            m_token = nullptr;
+            return winErrorText(QStringLiteral("open this process token"));
+        }
+        TwoPrivileges wanted = {};
+        wanted.PrivilegeCount = kHivePrivilegeCount;
+        if (!LookupPrivilegeValueW(nullptr, kLoadHivePrivilegeName, &wanted.Privileges[0].Luid) ||
+            !LookupPrivilegeValueW(nullptr, kBackupReadPrivilegeName, &wanted.Privileges[1].Luid)) {
+            return winErrorText(QStringLiteral("look up the backup and restore privileges"));
+        }
+        wanted.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        wanted.Privileges[1].Attributes = SE_PRIVILEGE_ENABLED;
+        DWORD previous_size = sizeof(m_previous);
+        if (!AdjustTokenPrivileges(m_token,
+                                   FALSE,
+                                   reinterpret_cast<TOKEN_PRIVILEGES*>(&wanted),
+                                   sizeof(m_previous),
+                                   reinterpret_cast<TOKEN_PRIVILEGES*>(&m_previous),
+                                   &previous_size)) {
+            return winErrorText(QStringLiteral("enable the backup and restore privileges"));
+        }
+        m_changed = true;
+        if (GetLastError() == ERROR_NOT_ALL_ASSIGNED) {
+            return QStringLiteral(
+                "Administrator access with the backup and restore privileges is required to "
+                "read an offline registry hive.");
+        }
+        return {};
     }
-    if (GetLastError() == ERROR_NOT_ALL_ASSIGNED) {
-        error = QStringLiteral(
-                    "Administrator access with the %1 privilege is required to read an offline "
-                    "registry hive.")
-                    .arg(privilege_label);
-        return false;
-    }
-    return true;
-}
+
+    HANDLE m_token{nullptr};
+    TwoPrivileges m_previous{};
+    bool m_changed{false};
+};
 
 enum class Presence {
     Present,
@@ -200,6 +253,15 @@ bool queryMountPaths(const QString& volume_name, QStringList& paths, QString& er
     return false;
 }
 
+/// @brief The volume GUID path as this file stores it: FindFirstVolumeW and FindNextVolumeW
+///        return "\\?\Volume{GUID}\", and every comparison here works on the name without it.
+QString withoutTrailingBackslash(QString volume_name) {
+    while (volume_name.endsWith(QLatin1Char('\\'))) {
+        volume_name.chop(1);
+    }
+    return volume_name;
+}
+
 /// @brief Every volume in the OS mount table, GUID names without trailing backslash.
 ///        False with a reason when the enumeration itself failed -- never a short list
 ///        presented as the complete truth.
@@ -210,12 +272,12 @@ bool enumerateVolumeNames(QStringList& names, QString& error) {
         error = winErrorText(QStringLiteral("enumerate the volumes of this machine"));
         return false;
     }
-    names.append(QString::fromWCharArray(first.data()));
+    names.append(withoutTrailingBackslash(QString::fromWCharArray(first.data())));
     bool ok = true;
     while (true) {
         std::vector<wchar_t> next(kVolumeNameBufferChars);
         if (FindNextVolumeW(find, next.data(), kVolumeNameBufferChars)) {
-            names.append(QString::fromWCharArray(next.data()));
+            names.append(withoutTrailingBackslash(QString::fromWCharArray(next.data())));
             continue;
         }
         if (GetLastError() != ERROR_NO_MORE_FILES) {
@@ -357,12 +419,9 @@ namespace sak {
 
 std::expected<OfflineRegistryHive, QString> OfflineRegistryHive::load(
     const QString& hive_file_path) {
-    QString privilege_error;
-    if (!enableTokenPrivilege(
-            kLoadHivePrivilegeName, QStringLiteral("registry-restore"), privilege_error) ||
-        !enableTokenPrivilege(
-            kBackupReadPrivilegeName, QStringLiteral("backup"), privilege_error)) {
-        return std::unexpected(privilege_error);
+    auto privileges = HivePrivilegeHold::acquire();
+    if (!privileges) {
+        return std::unexpected(privileges.error());
     }
     // The key name is random and throwaway: two rescues (or two hives of one rescue) must
     // not collide under HKLM, and nothing of ours may persist there after the run.
@@ -375,11 +434,58 @@ std::expected<OfflineRegistryHive, QString> OfflineRegistryHive::load(
     }
     OfflineRegistryHive hive(key_name);
     hive.m_loaded = true;
+    hive.m_privileges = *privileges;
     return hive;
 }
 
+int OfflineRegistryHive::unloadStaleKeys() {
+    // A run that died with a hive loaded leaves HKLM\SAK-Offline-* holding a copy in its own
+    // run folder until reboot. Only a SAK-Offline- name is ever touched.
+    QStringList stale;
+    for (DWORD index = 0;; ++index) {
+        std::vector<wchar_t> name(kRegistryKeyBufferChars);
+        DWORD name_chars = kRegistryKeyBufferChars;
+        const LSTATUS status = RegEnumKeyExW(HKEY_LOCAL_MACHINE,
+                                             index,
+                                             name.data(),
+                                             &name_chars,
+                                             nullptr,
+                                             nullptr,
+                                             nullptr,
+                                             nullptr);
+        if (status != ERROR_SUCCESS) {
+            break;
+        }
+        const QString key = QString::fromWCharArray(name.data(), static_cast<int>(name_chars));
+        if (key.startsWith(QStringLiteral("SAK-Offline-"), Qt::CaseInsensitive)) {
+            stale.append(key);
+        }
+    }
+    if (stale.isEmpty()) {
+        return 0;
+    }
+    auto privileges = HivePrivilegeHold::acquire();
+    int unloaded = 0;
+    for (const QString& key : stale) {
+        const LSTATUS status = privileges
+                                   ? RegUnLoadKeyW(HKEY_LOCAL_MACHINE, key.toStdWString().c_str())
+                                   : static_cast<LSTATUS>(ERROR_PRIVILEGE_NOT_HELD);
+        if (status == ERROR_SUCCESS) {
+            ++unloaded;
+            continue;
+        }
+        logger::instance().log(
+            log_level::warning,
+            "An offline registry hive a previous run left loaded could not be unloaded: {}",
+            registryErrorText(QStringLiteral("unload HKLM\\%1").arg(key), status).toStdString());
+    }
+    return unloaded;
+}
+
 OfflineRegistryHive::OfflineRegistryHive(OfflineRegistryHive&& other) noexcept
-    : m_key_name(std::move(other.m_key_name)), m_loaded(other.m_loaded) {
+    : m_key_name(std::move(other.m_key_name))
+    , m_loaded(other.m_loaded)
+    , m_privileges(std::move(other.m_privileges)) {
     other.m_loaded = false;
 }
 
@@ -392,7 +498,7 @@ OfflineRegistryHive::~OfflineRegistryHive() {
         // It cannot be un-done here any more than the caller could, so it is LOUD, not
         // silent: the run's log carries the key Windows still holds.
         logger::instance().log(log_level::warning,
-                               "Offline registry hive could not be unloaded: %1",
+                               "Offline registry hive could not be unloaded: {}",
                                closed.error().toStdString());
     }
 }
@@ -417,6 +523,7 @@ std::expected<void, QString> OfflineRegistryHive::unload() {
                 .arg(QString::fromStdWString(m_key_name)));
     }
     m_loaded = false;
+    m_privileges.reset();
     return {};
 }
 
@@ -503,7 +610,8 @@ QByteArray OfflineRegistryHive::readBinary(const QString& sub_key,
     // and the REG_BINARY check below would then reject every value on every hive.
     LSTATUS status =
         RegQueryValueExW(key, value_name.toStdWString().c_str(), nullptr, &type, nullptr, &needed);
-    if (status != ERROR_SUCCESS || type != REG_BINARY || needed == 0) {
+    if (status != ERROR_SUCCESS || type != REG_BINARY || needed == 0 ||
+        needed > kRegistryBinaryMaxBytes) {
         return {};
     }
     std::vector<BYTE> buffer(needed);
@@ -797,27 +905,119 @@ QString OfflineProfileSource::controlSetKeyName(const quint32 select_default) {
         .arg(select_default, kControlSetDigits, kDecimal, QLatin1Char('0'));
 }
 
+namespace {
+
+/// @brief Admin-only (SYSTEM and Administrators), as the elevated run folder itself.
+const QString kHiveCopySddl = QStringLiteral("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+
+/// @brief Copies of the offline SOFTWARE, SYSTEM and SAM hives and their transaction logs in a
+///        fresh admin-only folder of this run. RegLoadKey opens a hive read-write and replays
+///        its logs, so it is pointed at these copies, never at the customer's own files: a
+///        write-blocked disk still reads, and nothing on it is changed.
+std::expected<QString, QString> stageHiveCopies(const QString& config) {
+    const QString session = app_paths::sessionTempDirectory();
+    if (session.isEmpty()) {
+        return std::unexpected(QStringLiteral(
+            "This run's temporary folder is not established, so the offline hives could not "
+            "be copied to be read."));
+    }
+    auto run = no_follow::HeldDirectory::open(session);
+    if (!run) {
+        return std::unexpected(run.error());
+    }
+    auto work = run->createUniqueChild(QStringLiteral("hives-"), kHiveCopySddl);
+    if (!work) {
+        return std::unexpected(work.error());
+    }
+    const QString work_path = work->path();
+    const auto fail = [&work, &work_path](const QString& error) -> std::expected<QString, QString> {
+        work = std::unexpected(QString());  // let go of the folder before removing it
+        (void)no_follow::removeTree(work_path);
+        return std::unexpected(error);
+    };
+    for (const QString& hive :
+         {QStringLiteral("SOFTWARE"), QStringLiteral("SYSTEM"), QStringLiteral("SAM")}) {
+        for (const QString& suffix :
+             {QString(), QStringLiteral(".LOG1"), QStringLiteral(".LOG2")}) {
+            const QString name = hive + suffix;
+            const no_follow::EntryKind kind = no_follow::entryKind(config + name);
+            if (kind == no_follow::EntryKind::Missing && !suffix.isEmpty()) {
+                continue;  // a hive with nothing left to replay has no log
+            }
+            if (kind != no_follow::EntryKind::File) {
+                return fail(QStringLiteral("The offline hive file '%1' is missing or is not an "
+                                           "ordinary file, so it was not read.")
+                                .arg(config + name));
+            }
+            if (auto copied = no_follow::copyFileInto(
+                    config + name, *work, name, no_follow::Publish::NoReplace);
+                !copied) {
+                return fail(copied.error());
+            }
+        }
+    }
+    return work_path + QLatin1Char('\\');
+}
+
+}  // namespace
+
+namespace {
+
+void readSoftwareFacts(const QString& config, OfflineHiveFacts& facts) {
+    auto software = OfflineRegistryHive::load(config + QStringLiteral("SOFTWARE"));
+    if (!software) {
+        facts.errors.append(software.error());
+        return;
+    }
+    const QString profile_list =
+        QStringLiteral("Microsoft\\Windows NT\\CurrentVersion\\ProfileList");
+    for (const QString& sid : software->subKeyNames(profile_list)) {
+        facts.profile_list.push_back({sid,
+                                      software->readString(profile_list + QLatin1Char('\\') + sid,
+                                                           QStringLiteral("ProfileImagePath"))});
+    }
+    facts.profile_list_ok = true;  // the list itself completed; an empty one is genuine
+    if (auto closed = software->unload(); !closed) {
+        facts.errors.append(closed.error());
+    }
+}
+
+void readSamFacts(const QString& config, OfflineHiveFacts& facts) {
+    auto sam = OfflineRegistryHive::load(config + QStringLiteral("SAM"));
+    if (!sam) {
+        facts.errors.append(sam.error());
+        return;
+    }
+    facts.machine_sid = OfflineProfileSource::machineSidFromSamAccountV(
+        sam->readBinary(QStringLiteral("SAM\\Domains\\Account"),
+                        QStringLiteral("V"),
+                        OfflineRegistryHive::KeyAccess::BackupSemantics));
+    facts.machine_sid_ok = !facts.machine_sid.isEmpty();
+    if (!facts.machine_sid_ok) {
+        facts.errors.append(QStringLiteral(
+            "The offline SAM hive loaded, but its account-domain record "
+            "(SAM\\Domains\\Account, value V) could not be read as a machine SID, so no "
+            "profile on it can be proven local."));
+    }
+    if (auto closed = sam->unload(); !closed) {
+        facts.errors.append(closed.error());
+    }
+}
+
+}  // namespace
+
 OfflineHiveFacts OfflineProfileSource::readOfflineHives(const QString& windows_root) {
     OfflineHiveFacts facts;
-    const QString config = windows_root + QStringLiteral("System32\\config\\");
-
-    auto software = OfflineRegistryHive::load(config + QStringLiteral("SOFTWARE"));
-    if (software) {
-        const QString profile_list =
-            QStringLiteral("Microsoft\\Windows NT\\CurrentVersion\\ProfileList");
-        for (const QString& sid : software->subKeyNames(profile_list)) {
-            facts.profile_list.push_back(
-                {sid,
-                 software->readString(profile_list + QLatin1Char('\\') + sid,
-                                      QStringLiteral("ProfileImagePath"))});
-        }
-        facts.profile_list_ok = true;  // the list itself completed; an empty one is genuine
-        if (auto closed = software->unload(); !closed) {
-            facts.errors.append(closed.error());
-        }
-    } else {
-        facts.errors.append(software.error());
+    const auto copies = stageHiveCopies(windows_root + QStringLiteral("System32\\config\\"));
+    if (!copies) {
+        facts.errors.append(copies.error());
+        return facts;
     }
+    // Declared before the hives, so it runs after each of them has been unloaded.
+    const auto remove_copies = qScopeGuard([&copies] { (void)no_follow::removeTree(*copies); });
+    const QString& config = *copies;
+
+    readSoftwareFacts(config, facts);
 
     auto system = OfflineRegistryHive::load(config + QStringLiteral("SYSTEM"));
     if (system) {
@@ -833,25 +1033,7 @@ OfflineHiveFacts OfflineProfileSource::readOfflineHives(const QString& windows_r
         facts.errors.append(system.error());
     }
 
-    auto sam = OfflineRegistryHive::load(config + QStringLiteral("SAM"));
-    if (sam) {
-        facts.machine_sid = machineSidFromSamAccountV(
-            sam->readBinary(QStringLiteral("SAM\\Domains\\Account"),
-                            QStringLiteral("V"),
-                            OfflineRegistryHive::KeyAccess::BackupSemantics));
-        facts.machine_sid_ok = !facts.machine_sid.isEmpty();
-        if (!facts.machine_sid_ok) {
-            facts.errors.append(QStringLiteral(
-                "The offline SAM hive loaded, but its account-domain record "
-                "(SAM\\Domains\\Account, value V) could not be read as a machine SID, so no "
-                "profile on it can be proven local."));
-        }
-        if (auto closed = sam->unload(); !closed) {
-            facts.errors.append(closed.error());
-        }
-    } else {
-        facts.errors.append(sam.error());
-    }
+    readSamFacts(config, facts);
     return facts;
 }
 
@@ -979,17 +1161,25 @@ QString volumeLabelOrTail(const QString& root, const QString& volume_name) {
 
 /// @brief The SID of the hive row whose ProfileImagePath names this folder. Zero or two
 ///        matches are NO sid -- a guessed match between duplicates is exactly the wrong.
+///        Windows keeps a profile's old key as "<SID>.bak" beside a new "<SID>"; both are the
+///        same account, so the twin is counted once under its SID.
 QString matchSidForFolder(const QVector<OfflineHiveProfileRow>& rows, const QString& folder_name) {
-    QString found;
-    int matches = 0;
+    const QString bak_suffix = QStringLiteral(".bak");
+    QStringList found;
     for (const auto& row : rows) {
-        if (lastPathComponent(row.profile_image_path).compare(folder_name, Qt::CaseInsensitive) ==
+        if (lastPathComponent(row.profile_image_path).compare(folder_name, Qt::CaseInsensitive) !=
             0) {
-            found = row.sid;
-            ++matches;
+            continue;
+        }
+        QString sid = row.sid;
+        if (sid.endsWith(bak_suffix, Qt::CaseInsensitive)) {
+            sid.chop(bak_suffix.size());
+        }
+        if (!found.contains(sid, Qt::CaseInsensitive)) {
+            found.append(sid);
         }
     }
-    return matches == 1 ? found : QString();
+    return found.size() == 1 ? found.first() : QString();
 }
 
 OfflineVolumeSource buildVolumeSource(const QString& volume_name) {
@@ -1163,7 +1353,7 @@ QVector<OfflineProfileEntry> OfflineProfileSource::scanUsersDirectory(const QStr
         if (folder.is_reparse) {
             entry.included = false;
             entry.skip_reason = QStringLiteral(
-                "This folder is a link, not a real profile folder; nothing followed it.");
+                "This folder is a link, not a real profile folder; it was not opened or measured.");
         } else {
             entry.sid = matchSidForFolder(facts.profile_list, folder.name);
             entry.sid_from_hive = !entry.sid.isEmpty();
@@ -1171,9 +1361,13 @@ QVector<OfflineProfileEntry> OfflineProfileSource::scanUsersDirectory(const QStr
                 profileSkipReason(folder.name, entry.sid, facts.machine_sid, facts.profile_list_ok);
             entry.included = entry.skip_reason.isEmpty();
         }
+        // A link is never walked: on an offline disk "All Users" and "Default User" point at
+        // absolute paths that resolve into THIS PC's own folders.
         int files_remaining = kSizeWalkFileCap;
         entry.estimated_size_bytes =
-            walkSize(entry.profile_path + QLatin1Char('\\'), 0, files_remaining);
+            folder.is_reparse
+                ? -1
+                : walkSize(entry.profile_path + QLatin1Char('\\'), 0, files_remaining);
         if (entry.included) {
             entry.folder_selections =
                 WindowsUserScanner::getDefaultFolderSelections(entry.profile_path);
@@ -1246,8 +1440,70 @@ std::expected<QString, QString> OfflineProfileSource::unlockEncryptedVolume(
     return *output;
 }
 
+namespace {
+
+/// @brief @p path with exactly one trailing backslash, as the volume mount-point APIs want it.
+std::wstring mountApiPath(const QString& path) {
+    QString native = QDir::toNativeSeparators(path);
+    while (native.endsWith(QLatin1Char('\\'))) {
+        native.chop(1);
+    }
+    return (native + QLatin1Char('\\')).toStdWString();
+}
+
+/// @brief True when the volume holding @p folder can carry a mount point (NTFS, ReFS). A run
+///        folder on an exFAT or FAT32 flash drive cannot, so the mount takes a drive letter.
+bool folderSupportsMountPoints(const QString& folder) {
+    std::vector<wchar_t> root(kVolumeNameBufferChars);
+    if (!GetVolumePathNameW(mountApiPath(folder).c_str(), root.data(), kVolumeNameBufferChars)) {
+        return false;
+    }
+    DWORD flags = 0;
+    if (!GetVolumeInformationW(root.data(), nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)) {
+        return false;
+    }
+    return (flags & FILE_SUPPORTS_REPARSE_POINTS) != 0;
+}
+
+/// @brief The highest drive letter no volume, network share or substitution uses, or empty.
+QString freeDriveRoot() {
+    constexpr int kFirstUsableLetter = 3;  // D: and later; A: to C: are never handed out
+    constexpr int kLetterCount = 26;
+    const DWORD used = GetLogicalDrives();
+    for (int index = kLetterCount - 1; index >= kFirstUsableLetter; --index) {
+        if ((used & (1UL << index)) == 0) {
+            return QString(QLatin1Char(static_cast<char>('A' + index))) + QStringLiteral(":\\");
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
+OfflineMountOps offlineInProcessMountOps() {
+    // The app is elevated whenever it mounts (prepareVolume refuses otherwise), so the mount
+    // point is made and removed in this process: no helper task that could collide with another.
+    return {[](const QString& mount_point,
+               const QString& volume_name) -> std::expected<void, QString> {
+                if (!SetVolumeMountPointW(mountApiPath(mount_point).c_str(),
+                                          mountApiPath(volume_name).c_str())) {
+                    return std::unexpected(winErrorText(
+                        QStringLiteral("mount %1 at %2").arg(volume_name, mount_point)));
+                }
+                return {};
+            },
+            [](const QString& mount_point) -> std::expected<void, QString> {
+                // Removes the mount point only; the volume stays online (mountvol /d, not /p).
+                if (!DeleteVolumeMountPointW(mountApiPath(mount_point).c_str())) {
+                    return std::unexpected(
+                        winErrorText(QStringLiteral("remove the mount point %1").arg(mount_point)));
+                }
+                return {};
+            }};
+}
+
 std::expected<QString, QString> OfflineProfileSource::mountVolumeToRunDirectory(
-    const QString& volume_name, const ElevatedScriptRunner& run_elevated) {
+    const QString& volume_name, const OfflineMountOps& mount_ops) {
     if (!isVolumeGuidPath(volume_name)) {
         return std::unexpected(QStringLiteral("%1 is not a volume GUID path.").arg(volume_name));
     }
@@ -1255,65 +1511,36 @@ std::expected<QString, QString> OfflineProfileSource::mountVolumeToRunDirectory(
     if (session.isEmpty()) {
         return std::unexpected(QStringLiteral("This run's temporary folder is not established."));
     }
+    if (!folderSupportsMountPoints(session)) {
+        return std::unexpected(QStringLiteral(
+            "S.A.K. runs from a drive that cannot hold a mount point (exFAT or FAT32), so the "
+            "volume would need a drive letter instead."));
+    }
     const QString mount_dir =
         QDir(session).filePath(QStringLiteral("offline-%1").arg(no_follow::randomToken()));
     if (!QDir().mkpath(mount_dir)) {
         return std::unexpected(
             QStringLiteral("Could not create the mount directory %1.").arg(mount_dir));
     }
-    const QString script = QStringLiteral(
-                               "$ErrorActionPreference = 'Stop'\n"
-                               "$mountvol = Join-Path $env:WINDIR 'System32\\mountvol.exe'\n"
-                               "if (-not (Test-Path -LiteralPath $mountvol)) { "
-                               "Write-Error 'This Windows has no mountvol.exe; the offline volume "
-                               "cannot be mounted.'; exit 1 }\n"
-                               "& $mountvol '%1' '%2'\n"
-                               "if ($LASTEXITCODE -ne 0) { Write-Error ('mountvol failed with code "
-                               "' + $LASTEXITCODE); exit 1 }\n"
-                               "Write-Output '%3'\n")
-                               .arg(escapeSingleQuoted(QDir::toNativeSeparators(mount_dir)),
-                                    escapeSingleQuoted(volume_name + QLatin1Char('\\')),
-                                    QLatin1String(kMountMarker));
-    const auto output = run_elevated(script, QStringLiteral("Mount offline volume"));
-    if (!output) {
+    const QString native_dir = QDir::toNativeSeparators(mount_dir);
+    if (const auto added = mount_ops.add(native_dir, volume_name); !added) {
         QDir().rmdir(mount_dir);
-        return std::unexpected(output.error());
+        return std::unexpected(added.error());
     }
-    if (!hasMarker(*output, kMountMarker)) {
-        QDir().rmdir(mount_dir);
-        return std::unexpected(
-            QStringLiteral("The mount did not report success: %1").arg(outputTail(*output)));
-    }
-    return QDir::toNativeSeparators(mount_dir);
+    return native_dir;
 }
 
 std::expected<void, QString> OfflineProfileSource::unmountRunDirectory(
-    const QString& mount_directory, const ElevatedScriptRunner& run_elevated) {
+    const QString& mount_directory, const OfflineMountOps& mount_ops) {
     if (!isRunMountDirectory(mount_directory)) {
         return std::unexpected(
             QStringLiteral("%1 is not a mount directory this run created; refusing to unmount "
                            "anything else.")
                 .arg(mount_directory));
     }
-    const QString script = QStringLiteral(
-                               "$ErrorActionPreference = 'Stop'\n"
-                               "$mountvol = Join-Path $env:WINDIR 'System32\\mountvol.exe'\n"
-                               "if (-not (Test-Path -LiteralPath $mountvol)) { "
-                               "Write-Error 'This Windows has no mountvol.exe; the mount point "
-                               "cannot be removed.'; exit 1 }\n"
-                               "& $mountvol '%1' /d\n"
-                               "if ($LASTEXITCODE -ne 0) { Write-Error ('mountvol /d failed with "
-                               "code ' + $LASTEXITCODE); exit 1 }\n"
-                               "Write-Output '%2'\n")
-                               .arg(escapeSingleQuoted(QDir::toNativeSeparators(mount_directory)),
-                                    QLatin1String(kUnmountMarker));
-    const auto output = run_elevated(script, QStringLiteral("Unmount offline volume"));
-    if (!output) {
-        return std::unexpected(output.error());
-    }
-    if (!hasMarker(*output, kUnmountMarker)) {
-        return std::unexpected(
-            QStringLiteral("The unmount did not report success: %1").arg(outputTail(*output)));
+    if (const auto removed = mount_ops.remove(QDir::toNativeSeparators(mount_directory));
+        !removed) {
+        return std::unexpected(removed.error());
     }
     QDir().rmdir(QDir::fromNativeSeparators(mount_directory));  // our own now-empty directory
     return {};
@@ -1323,18 +1550,45 @@ std::expected<void, QString> OfflineProfileSource::unmountRunDirectory(
 // OfflineVolumeMount: the RAII mount the assistant action and the wizard share
 // ---------------------------------------------------------------------------
 
+bool OfflineProfileSource::folderSupportsMountPoints(const QString& folder) {
+    return sak::folderSupportsMountPoints(folder);
+}
+
 std::expected<OfflineVolumeMount, QString> OfflineVolumeMount::acquire(
-    const QString& volume_name, const OfflineElevatedScriptRunner& run_elevated) {
-    const auto directory = OfflineProfileSource::mountVolumeToRunDirectory(volume_name,
-                                                                           run_elevated);
-    if (!directory) {
-        return std::unexpected(directory.error());
+    const QString& volume_name, const OfflineMountOps& mount_ops) {
+    return acquireForRunFolder(volume_name, app_paths::sessionTempDirectory(), mount_ops);
+}
+
+std::expected<OfflineVolumeMount, QString> OfflineVolumeMount::acquireForRunFolder(
+    const QString& volume_name, const QString& run_folder, const OfflineMountOps& mount_ops) {
+    if (!OfflineProfileSource::isVolumeGuidPath(volume_name)) {
+        return std::unexpected(QStringLiteral("%1 is not a volume GUID path.").arg(volume_name));
     }
-    return OfflineVolumeMount(*directory, run_elevated);
+    if (run_folder.isEmpty() || folderSupportsMountPoints(run_folder)) {
+        const auto directory = OfflineProfileSource::mountVolumeToRunDirectory(volume_name,
+                                                                               mount_ops);
+        if (!directory) {
+            return std::unexpected(directory.error());
+        }
+        return OfflineVolumeMount(*directory, mount_ops, false);
+    }
+    // exFAT or FAT32 run folder: a temporary drive letter, removed again on release.
+    const QString letter = freeDriveRoot();
+    if (letter.isEmpty()) {
+        return std::unexpected(QStringLiteral(
+            "S.A.K. runs from a drive that cannot hold a mount point (exFAT or FAT32), and no "
+            "drive letter is free to mount the volume at instead."));
+    }
+    if (const auto added = mount_ops.add(letter, volume_name); !added) {
+        return std::unexpected(added.error());
+    }
+    return OfflineVolumeMount(letter, mount_ops, true);
 }
 
 OfflineVolumeMount::OfflineVolumeMount(OfflineVolumeMount&& other) noexcept
-    : m_directory(std::move(other.m_directory)), m_runner(std::move(other.m_runner)) {}
+    : m_directory(std::move(other.m_directory))
+    , m_ops(std::move(other.m_ops))
+    , m_is_drive_letter(other.m_is_drive_letter) {}
 
 OfflineVolumeMount::~OfflineVolumeMount() {
     if (m_directory.isEmpty()) {
@@ -1355,7 +1609,9 @@ std::expected<void, QString> OfflineVolumeMount::release() {
     if (m_directory.isEmpty()) {
         return {};  // idempotent: already released
     }
-    const auto unmounted = OfflineProfileSource::unmountRunDirectory(m_directory, m_runner);
+    const auto unmounted = m_is_drive_letter
+                               ? m_ops.remove(m_directory)
+                               : OfflineProfileSource::unmountRunDirectory(m_directory, m_ops);
     if (!unmounted) {
         return std::unexpected(unmounted.error());
     }
@@ -1505,8 +1761,8 @@ QString abandonMount(std::optional<OfflineVolumeMount>& mount) {
 std::optional<QString> mountOfflineVolume(OfflineVolumeSource& source,
                                           OfflineVolumePrep& prep,
                                           const bool is_elevated,
-                                          const OfflineElevatedScriptRunner& run_elevated) {
-    auto mounted = OfflineVolumeMount::acquire(source.volume_name, run_elevated);
+                                          const OfflineMountOps& mount_ops) {
+    auto mounted = OfflineVolumeMount::acquire(source.volume_name, mount_ops);
     if (!mounted) {
         return mounted.error();
     }
@@ -1528,7 +1784,7 @@ std::expected<OfflineVolumePrep, QString> OfflineProfileSource::prepareVolume(
     const QString& requested_volume,
     const QString& caller_label,
     const bool is_elevated,
-    const ElevatedScriptRunner& run_elevated) {
+    const OfflineMountOps& mount_ops) {
     if (!is_elevated) {
         return std::unexpected(elevationRequiredMessage());
     }
@@ -1548,15 +1804,16 @@ std::expected<OfflineVolumePrep, QString> OfflineProfileSource::prepareVolume(
     }
 
     OfflineVolumePrep prep;
-    OfflineVolumeSource source = discoverVolume(found->volume_name, is_elevated);
-    if (!source.readable) {
-        return std::unexpected(unreadSourceRefusal(source, QString(), QString()));
-    }
+    OfflineVolumeSource source = *found;
     if (source.root_path.isEmpty()) {
-        // Unmounted: mount it under this run's temp folder, then re-discover so the hive
-        // facts and the profile paths exist as a walkable directory.
-        if (const auto refusal = mountOfflineVolume(source, prep, is_elevated, run_elevated)) {
+        // Unmounted: mount it first and discover it once, through the mount.
+        if (const auto refusal = mountOfflineVolume(source, prep, is_elevated, mount_ops)) {
             return std::unexpected(*refusal);
+        }
+    } else {
+        source = discoverVolume(found->volume_name, is_elevated);
+        if (!source.readable) {
+            return std::unexpected(unreadSourceRefusal(source, QString(), QString()));
         }
     }
     if (!source.windows_found) {
