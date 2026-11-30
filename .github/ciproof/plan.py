@@ -271,22 +271,32 @@ def normalize(raw) -> dict:
 def check_anchors(spec: dict, root: Path) -> list[str]:
     problems = []
     for drill in spec["drills"]:
+        # The edits of one drill are checked in order on a copy, as the drill job plants them: a
+        # later edit's find may be text an earlier edit wrote (kit v4.1).
+        texts: dict[str, str] = {}
         for edit in drill["edits"]:
             path = root / edit["file"]
-            if not path.is_file():
-                problems.append(f"drill {drill['id']}: {edit['file']} is not a file in the tree")
-                continue
-            try:
-                text = path.read_bytes().decode("utf-8")
-            except UnicodeDecodeError:
-                problems.append(f"drill {drill['id']}: {edit['file']} is not UTF-8")
-                continue
-            count = count_find(text, edit["find"])
+            if edit["file"] not in texts:
+                if not path.is_file():
+                    problems.append(f"drill {drill['id']}: {edit['file']} is not a file in the tree")
+                    break
+                try:
+                    texts[edit["file"]] = path.read_bytes().decode("utf-8")
+                except UnicodeDecodeError:
+                    problems.append(f"drill {drill['id']}: {edit['file']} is not UTF-8")
+                    break
+            text = texts[edit["file"]]
+            find = fit_line_endings(edit["find"], text)
+            replace = fit_line_endings(edit["replace"], text)
+            count = text.count(find)
             if count != 1:
                 problems.append(f"drill {drill['id']}: the find string occurs {count} times in "
-                                f"{edit['file']} (need exactly 1)")
-            elif fit_line_endings(edit["find"], text) == fit_line_endings(edit["replace"], text):
+                                f"{edit['file']} (need exactly 1, after the drill's earlier edits)")
+                break
+            if find == replace:
                 problems.append(f"drill {drill['id']}: find and replace are the same text")
+                break
+            texts[edit["file"]] = text.replace(find, replace)
         if "regen" in drill and not (root / drill["regen"]["bundle"]).is_dir():
             problems.append(f"drill {drill['id']}: regen bundle {drill['regen']['bundle']} is not a folder")
         for text in drill["expect"]:
