@@ -14,6 +14,7 @@
 #include "sak/logger.h"
 #include "sak/main_window.h"
 #include "sak/message_box_helpers.h"
+#include "sak/offline_profile_source.h"
 #include "sak/process_runner.h"
 #include "sak/program_integrity.h"
 #include "sak/single_instance_guard.h"
@@ -464,6 +465,9 @@ bool configurePortableRuntimeDirs(const RuntimeOptions& options) {
                                  .arg(run_temp.error()));
         return false;
     }
+    // A hive a crashed run left loaded still holds its copy in that run's folder; unload it
+    // first, so the stale folder can then be removed.
+    (void)sak::OfflineRegistryHive::unloadStaleKeys();
     sak::app_paths::removeStaleSessionTempDirectories();
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, []() {
         sak::app_paths::removeSessionTempDirectory();
