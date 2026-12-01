@@ -1,4 +1,4 @@
-# Lane proof kit v4.5.2: fetch the tools vcpkg downloads during Configure (ninja, for its compiler
+# Lane proof kit v4.5.3: fetch the tools vcpkg downloads during Configure (ninja, for its compiler
 # detection) BEFORE the tree's Configure step, with retries. vcpkg itself gives up at once on a
 # failed GitHub release download ("curl operation failed with response code 618 ... Not a
 # transient network error, won't retry"), which cost whole jobs (chat-wh runs 46597030536,
@@ -8,6 +8,12 @@
 # the hash when it fetches again). This step never fails the job: if the tool is still missing,
 # the tree's Configure step tries as before and its own error is the record.
 $ErrorActionPreference = 'Continue'
+# vcpkg's own copy, even where a system ninja is on PATH (C:\ProgramData\Chocolatey\bin on the
+# hosted image): Configure's compiler detection rejected that one in runs 46597030536 and
+# 46612963001 and went to download v1.13.2, while a plain `vcpkg fetch ninja` accepted it and
+# fetched nothing (run 46623739367). With vcpkg's copy in its tool folder, Configure never needs
+# the download, whichever ninja it picks. Set for this step's vcpkg calls only.
+$env:VCPKG_FORCE_DOWNLOADED_BINARIES = '1'
 $vcpkg = Join-Path $env:VCPKG_ROOT 'vcpkg.exe'
 if (-not (Test-Path -LiteralPath $vcpkg)) {
     Write-Host "no vcpkg.exe under VCPKG_ROOT ($env:VCPKG_ROOT); nothing to fetch"
