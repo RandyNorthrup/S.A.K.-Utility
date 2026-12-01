@@ -308,6 +308,10 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env
         exit $LASTEXITCODE
 
+    - name: vcpkg's tools, fetched with retries (kit)
+      shell: pwsh
+      run: '& "$env:CIPROOF_KIT/fetch_vcpkg_tools.ps1"'
+
     - name: Configure (the tree's own step)
       shell: pwsh
       run: |
@@ -728,6 +732,10 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env
         exit $LASTEXITCODE
 
+    - name: vcpkg's tools, fetched with retries (kit)
+      shell: pwsh
+      run: '& "$env:CIPROOF_KIT/fetch_vcpkg_tools.ps1"'
+
     - name: Configure (the tree's own step)
       shell: pwsh
       run: |
@@ -938,6 +946,10 @@ jobs:
       run: |
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env
         exit $LASTEXITCODE
+
+    - name: vcpkg's tools, fetched with retries (kit)
+      shell: pwsh
+      run: '& "$env:CIPROOF_KIT/fetch_vcpkg_tools.ps1"'
 
     - name: Configure (the tree's own step)
       shell: pwsh
