@@ -18,11 +18,17 @@
 param([ValidateSet('base', 'web')][string]$Kind = 'base')
 $ErrorActionPreference = 'Stop'
 $tar = Join-Path $env:RUNNER_TEMP "t2-$Kind-build.tar"
-if (-not (Test-Path -LiteralPath $tar -PathType Leaf)) { throw "no base build at $tar" }
 $sw = [Diagnostics.Stopwatch]::StartNew()
-& "$env:SystemRoot\System32\tar.exe" -xmf $tar
-if ($LASTEXITCODE -ne 0) { throw "tar exited $LASTEXITCODE" }
-Remove-Item -LiteralPath $tar
+if (Test-Path -LiteralPath "$tar.streamed" -PathType Leaf) {
+  # Kit v4.7: fetch_base.py already streamed the tar from the zip into this checkout (CRC-checked).
+  Remove-Item -LiteralPath "$tar.streamed"
+  "The $Kind build was extracted by the fetch step (streamed from the zip)"
+} else {
+  if (-not (Test-Path -LiteralPath $tar -PathType Leaf)) { throw "no base build at $tar" }
+  & "$env:SystemRoot\System32\tar.exe" -xmf $tar
+  if ($LASTEXITCODE -ne 0) { throw "tar exited $LASTEXITCODE" }
+  Remove-Item -LiteralPath $tar
+}
 if (-not (Test-Path build/CMakeCache.txt)) { throw 'The base build has no CMakeCache.txt' }
 if (-not (Test-Path build/ciproof-base.json)) { throw 'The base build has no kit marker' }
 $marker = Get-Content -Raw build/ciproof-base.json | ConvertFrom-Json

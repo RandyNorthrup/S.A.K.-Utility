@@ -434,28 +434,30 @@ jobs:
         exit $LASTEXITCODE
 
     # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
-    # stops at 10 minutes and is tried once more (kit v4.6.2). Normal: 1.4 to 3.0 minutes.
+    # stops at 10 minutes and is tried once more (kit v4.6.2). Since v4.7 the kit fetches it itself
+    # (fetch_base.py: a fresh signed URL per try, resume by Range, a trickle aborted within 30 s,
+    # size and CRC checked before use). Normal: 1.4 to 3.0 minutes.
     - name: Download the base build (try 1 of 2, 10-minute limit)
       id: dlbase1
       continue-on-error: true
       timeout-minutes: 10
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-      with:
-        name: base-build-tar
-        path: ${{ runner.temp }}
-        run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
-        github-token: ${{ github.token }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CIPROOF_ART_NAME: base-build-tar
+        CIPROOF_ART_RUN: ${{ needs.plan.outputs.base_run || github.run_id }}
+      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
     - name: Download the base build (try 2 of 2, 10-minute limit)
       id: dlbase1b
       if: ${{ steps.dlbase1.outcome == 'failure' }}
       timeout-minutes: 10
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-      with:
-        name: base-build-tar
-        path: ${{ runner.temp }}
-        run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
-        github-token: ${{ github.token }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CIPROOF_ART_NAME: base-build-tar
+        CIPROOF_ART_RUN: ${{ needs.plan.outputs.base_run || github.run_id }}
+      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
     - name: Base build download failed twice
       if: ${{ failure() && steps.dlbase1b.outcome == 'failure' }}
@@ -593,28 +595,30 @@ jobs:
 
     # A page suite's drill (web: true) takes the web-host build, every other drill the T2 one.
     # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
-    # stops at 10 minutes and is tried once more (kit v4.6.2). Normal: 1.4 to 3.0 minutes.
+    # stops at 10 minutes and is tried once more (kit v4.6.2). Since v4.7 the kit fetches it itself
+    # (fetch_base.py: a fresh signed URL per try, resume by Range, a trickle aborted within 30 s,
+    # size and CRC checked before use). Normal: 1.4 to 3.0 minutes.
     - name: Download the base build (try 1 of 2, 10-minute limit)
       id: dlbase2
       continue-on-error: true
       timeout-minutes: 10
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-      with:
-        name: ${{ matrix.batch.web && 'web-build-tar' || 'base-build-tar' }}
-        path: ${{ runner.temp }}
-        run-id: ${{ matrix.batch.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
-        github-token: ${{ github.token }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CIPROOF_ART_NAME: ${{ matrix.batch.web && 'web-build-tar' || 'base-build-tar' }}
+        CIPROOF_ART_RUN: ${{ matrix.batch.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
+      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
     - name: Download the base build (try 2 of 2, 10-minute limit)
       id: dlbase2b
       if: ${{ steps.dlbase2.outcome == 'failure' }}
       timeout-minutes: 10
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-      with:
-        name: ${{ matrix.batch.web && 'web-build-tar' || 'base-build-tar' }}
-        path: ${{ runner.temp }}
-        run-id: ${{ matrix.batch.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
-        github-token: ${{ github.token }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CIPROOF_ART_NAME: ${{ matrix.batch.web && 'web-build-tar' || 'base-build-tar' }}
+        CIPROOF_ART_RUN: ${{ matrix.batch.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
+      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
     - name: Base build download failed twice
       if: ${{ failure() && steps.dlbase2b.outcome == 'failure' }}
@@ -713,28 +717,30 @@ jobs:
         exit $LASTEXITCODE
 
     # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
-    # stops at 10 minutes and is tried once more (kit v4.6.2). Normal: 1.4 to 3.0 minutes.
+    # stops at 10 minutes and is tried once more (kit v4.6.2). Since v4.7 the kit fetches it itself
+    # (fetch_base.py: a fresh signed URL per try, resume by Range, a trickle aborted within 30 s,
+    # size and CRC checked before use). Normal: 1.4 to 3.0 minutes.
     - name: Download the base build (try 1 of 2, 10-minute limit)
       id: dlbase3
       continue-on-error: true
       timeout-minutes: 10
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-      with:
-        name: ${{ matrix.repeat.web && 'web-build-tar' || 'base-build-tar' }}
-        path: ${{ runner.temp }}
-        run-id: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
-        github-token: ${{ github.token }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CIPROOF_ART_NAME: ${{ matrix.repeat.web && 'web-build-tar' || 'base-build-tar' }}
+        CIPROOF_ART_RUN: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
+      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
     - name: Download the base build (try 2 of 2, 10-minute limit)
       id: dlbase3b
       if: ${{ steps.dlbase3.outcome == 'failure' }}
       timeout-minutes: 10
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-      with:
-        name: ${{ matrix.repeat.web && 'web-build-tar' || 'base-build-tar' }}
-        path: ${{ runner.temp }}
-        run-id: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
-        github-token: ${{ github.token }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CIPROOF_ART_NAME: ${{ matrix.repeat.web && 'web-build-tar' || 'base-build-tar' }}
+        CIPROOF_ART_RUN: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
+      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
     - name: Base build download failed twice
       if: ${{ failure() && steps.dlbase3b.outcome == 'failure' }}
@@ -946,28 +952,30 @@ jobs:
         exit $LASTEXITCODE
 
     # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
-    # stops at 10 minutes and is tried once more (kit v4.6.2). Normal: 1.4 to 3.0 minutes.
+    # stops at 10 minutes and is tried once more (kit v4.6.2). Since v4.7 the kit fetches it itself
+    # (fetch_base.py: a fresh signed URL per try, resume by Range, a trickle aborted within 30 s,
+    # size and CRC checked before use). Normal: 1.4 to 3.0 minutes.
     - name: Download the web-host base build (try 1 of 2, 10-minute limit)
       id: dlbase4
       continue-on-error: true
       timeout-minutes: 10
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-      with:
-        name: web-build-tar
-        path: ${{ runner.temp }}
-        run-id: ${{ needs.plan.outputs.web_run || github.run_id }}
-        github-token: ${{ github.token }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CIPROOF_ART_NAME: web-build-tar
+        CIPROOF_ART_RUN: ${{ needs.plan.outputs.web_run || github.run_id }}
+      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
     - name: Download the web-host base build (try 2 of 2, 10-minute limit)
       id: dlbase4b
       if: ${{ steps.dlbase4.outcome == 'failure' }}
       timeout-minutes: 10
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-      with:
-        name: web-build-tar
-        path: ${{ runner.temp }}
-        run-id: ${{ needs.plan.outputs.web_run || github.run_id }}
-        github-token: ${{ github.token }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CIPROOF_ART_NAME: web-build-tar
+        CIPROOF_ART_RUN: ${{ needs.plan.outputs.web_run || github.run_id }}
+      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
     - name: Base build download failed twice
       if: ${{ failure() && steps.dlbase4b.outcome == 'failure' }}
