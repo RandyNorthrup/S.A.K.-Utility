@@ -57,6 +57,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Network gate (kit v4.8): report-only until the coordinator switches it to 'fail'.
+  CIPROOF_NETGATE_MODE: report
   CIPROOF_SNAPSHOT: ${{ inputs.snapshot }}
   CIPROOF_TREE: ${{ inputs.tree }}
   CIPROOF_LANE: ${{ inputs.lane }}
@@ -479,18 +481,47 @@ jobs:
         SHARD_INDEX: ${{ strategy.job-index }}
       run: '& "$env:CIPROOF_KIT/plan_shard.ps1"'
 
-    - name: Build, standard-user environment, post-build gates, tests, elevated steps (the tree's own steps)
+    # Kit v4.8: the tree's Build step on its own, so the network gate can arm on what it built; then
+    # the rest of the tree's steps (a step before the range counts as succeeded, as in one run).
+    - name: Build (the tree's own step)
+      id: treebuild
       if: ${{ steps.kplan.outputs.empty != 'true' }}
       shell: pwsh
       env:
         SHARD_COUNT: ${{ strategy.job-total }}
         SHARD_INDEX: ${{ strategy.job-index }}
       run: |
-        python "$env:CIPROOF_KIT/tree_steps.py" --job build-test --from-id build `
+        python "$env:CIPROOF_KIT/tree_steps.py" --job build-test --only-id build `
           --set "matrix.shard=$env:SHARD_INDEX" --set "strategy.job-total=$env:SHARD_COUNT" `
           --set "strategy.job-index=$env:SHARD_INDEX" --env "T2_LABELS=$env:T2_LABELS" `
           --label "shard-$env:SHARD_INDEX" --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
+
+    # Network gate (kit v4.8): block this job's test programs from any non-loopback host and audit
+    # the attempts; checked after the tests (net_gate.ps1). Fails closed.
+    - name: Network gate, arm (kit)
+      id: netarm
+      if: ${{ steps.treebuild.outcome == 'success' }}
+      shell: pwsh
+      run: '& "$env:CIPROOF_KIT/net_gate.ps1" -Mode arm -Job test-${{ matrix.shard }}'
+
+    - name: Standard-user environment, post-build gates, tests, elevated steps (the tree's own steps)
+      if: ${{ steps.netarm.outcome == 'success' }}
+      shell: pwsh
+      env:
+        SHARD_COUNT: ${{ strategy.job-total }}
+        SHARD_INDEX: ${{ strategy.job-index }}
+      run: |
+        python "$env:CIPROOF_KIT/tree_steps.py" --job build-test --after-id build `
+          --set "matrix.shard=$env:SHARD_INDEX" --set "strategy.job-total=$env:SHARD_COUNT" `
+          --set "strategy.job-index=$env:SHARD_INDEX" --env "T2_LABELS=$env:T2_LABELS" `
+          --label "shard-$env:SHARD_INDEX" --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
+        exit $LASTEXITCODE
+
+    - name: Network gate, check (kit)
+      if: ${{ always() && steps.netarm.outcome == 'success' }}
+      shell: pwsh
+      run: '& "$env:CIPROOF_KIT/net_gate.ps1" -Mode check -Job test-${{ matrix.shard }}'
 
     # Fail-fast (kit v4.6.2): a failed BUILD (not a failed test) leaves a marker artifact that the
     # stop-build job watches for. Tests that fail still run to the end.
@@ -1001,11 +1032,23 @@ jobs:
           --label web --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
 
+    # Network gate (kit v4.8): block this job's test programs from any non-loopback host and audit
+    # the attempts; checked after the tests (net_gate.ps1).
+    - name: Network gate, arm (kit)
+      id: netarm
+      shell: pwsh
+      run: '& "$env:CIPROOF_KIT/net_gate.ps1" -Mode arm -Job web-test'
+
     - name: Page suites (label web-runtime)
       shell: pwsh
       run: |
         python "$env:CIPROOF_KIT/ctest_run.py" web
         exit $LASTEXITCODE
+
+    - name: Network gate, check (kit)
+      if: ${{ always() && steps.netarm.outcome == 'success' }}
+      shell: pwsh
+      run: '& "$env:CIPROOF_KIT/net_gate.ps1" -Mode check -Job web-test'
 
     - name: Upload this job's record
       if: ${{ always() }}

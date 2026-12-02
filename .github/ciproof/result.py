@@ -282,10 +282,17 @@ def main() -> int:
             "not_passed": {n: statuses.get(n, "not run") for n in not_passed},
             "qt_totals": totals, "per_shard": shard_rows, "failed_tree_steps": failed_steps,
         }
+        # Kit v4.8.1: a shard job failed only by the network gate (fail mode) is the gate's finding, named
+        # in the network requirement; the suites themselves passed.
+        gate_failed = any(json.loads(p.read_text(encoding="utf-8-sig")).get("mode") == "fail"
+                          and json.loads(p.read_text(encoding="utf-8-sig")).get("findings")
+                          for p in Path(args.parts).glob("proof-part-test-*/netgate.json"))
+        job_ok = results["test"] == "success" or (gate_failed and not not_passed and not failed_steps)
         require("suites: every planned test passed in every shard",
-                results["test"] == "success" and bool(planned) and not not_passed and not failed_steps,
+                job_ok and bool(planned) and not not_passed and not failed_steps,
                 f"{proof['tests']['passed']} of {len(planned)} ctest tests passed over {len(shard_dirs)} shard(s); "
-                f"job {results['test']}"
+                + (f"job {results['test']}" if not (gate_failed and results["test"] != "success")
+                   else "job failed by the network gate (see the network requirement)")
                 + (f"; not passed: {', '.join(not_passed[:20])}" if not_passed else "")
                 + (f"; failed steps: {failed_steps}" if failed_steps else ""))
         excluded = spec["tests"].get("exclude", "")
@@ -438,6 +445,48 @@ def main() -> int:
         not_covered.append(proof["stopped_early"] + "; " + (
             "the run canceled: " + ", ".join(cancelled) if cancelled
             else "no other job was still running to cancel") + "; rerun after the fix")
+    # Network gate (kit v4.8): no unit or page test may reach a non-loopback host.
+    netgates = []
+    for record_path in sorted(Path(args.parts).glob("proof-part-*/netgate.json")):
+        try:
+            netgates.append(json.loads(record_path.read_text(encoding="utf-8-sig")))
+        except ValueError:
+            continue
+    # Network gate (kit v4.8): no unit or page test may reach a non-loopback host. Report-only mode:
+    # attempts are named (requirement marked report-only, and not_covered) but do not fail the run. A
+    # gate that did not arm fails the run in either mode: that is a kit fault, not a tree finding.
+    if netgates:
+        armed = [g for g in netgates if g.get("armed")]
+        unarmed = [g for g in netgates if not g.get("armed")]
+        found = [f for g in armed for f in g.get("findings", [])]
+        mode = "fail" if any(g.get("mode") == "fail" for g in armed) else "report"
+        proof["network_gate"] = {"mode": mode, "jobs": len(netgates), "armed": len(armed),
+                                 "programs": sum(int(g.get("programs", 0)) for g in armed),
+                                 "exempt": sorted({t for g in armed for t in g.get("exempt", [])}),
+                                 "script_tests_not_covered": sorted({t for g in armed for t in g.get("script_tests", [])}),
+                                 "findings": found,
+                                 "not_armed": {g.get("job", "?"): g.get("reason", "") for g in unarmed}}
+        lines = [f"test {f['test']} tried {f['address']}:{f['port']} (blocked)" for f in found]
+        summary = f"{len(armed)} job(s) armed, {proof['network_gate']['programs']} program(s) blocked outbound"
+        if mode == "report":
+            require("network (report-only): no unit or page test reached a non-loopback host", True,
+                    (f"REPORT-ONLY, {len(found)} blocked attempt(s): " + "; ".join(lines[:20])) if found
+                    else f"{summary}, no attempt")
+            by_test = {}
+            for f in found:
+                by_test.setdefault(f["test"], []).append(f"{f['address']}:{f['port']}")
+            for test, where in sorted(by_test.items()):
+                not_covered.append(f"network gate (report-only): test {test} tried {len(where)} non-loopback "
+                                   f"address(es), blocked: {', '.join(where[:10])}"
+                                   + (f" and {len(where) - 10} more" if len(where) > 10 else ""))
+        else:
+            require("network: no unit or page test reached a non-loopback host", not found,
+                    "; ".join(lines[:20]) or f"{summary}, no attempt")
+        for g in unarmed:   # fail closed in both modes
+            require(f"network gate armed in {g.get('job', '?')}", False,
+                    f"network gate not armed: {g.get('reason', '')}")
+    elif spec["tests"]["mode"] != "none":
+        not_covered.append("network gate (no job record; kit before v4.8)")
     proof["required"] = required
     proof["not_covered"] = not_covered
     proof["verdict"] = "PASS" if all(item["ok"] for item in required) else "FAIL"
