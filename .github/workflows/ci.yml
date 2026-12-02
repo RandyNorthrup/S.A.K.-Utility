@@ -85,6 +85,7 @@ jobs:
       parallel: ${{ steps.plan.outputs.parallel }}
       has_tidy: ${{ steps.plan.outputs.has_tidy }}
       has_hooks: ${{ steps.plan.outputs.has_hooks }}
+      fail_fast: ${{ steps.plan.outputs.fail_fast }}
       tidy_parts: ${{ steps.plan.outputs.tidy_parts }}
       base_run: ${{ steps.plan.outputs.base_run }}
       web_run: ${{ steps.plan.outputs.web_run }}
