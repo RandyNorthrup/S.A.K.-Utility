@@ -105,9 +105,13 @@ def main() -> int:
                             "hooks")}
     # Fail-fast (kit v4.6): a stop job runs only when its gate job failed with fail_fast on; it then
     # cancels the run. Its result is "success" or "cancelled" (the cancel can reach it first).
-    stop_jobs = {"stop-static": "static gates", "stop-hooks": "T1 commit hooks", "stop-tidy": "clang-tidy ratchet"}
-    stopped_by = [label for name, label in stop_jobs.items()
-                  if (needs.get(name) or {}).get("result", "skipped") not in ("skipped", "missing")]
+    # Only a stop job whose gate job FAILED names that gate: once the run is canceled, the other
+    # stop jobs read "cancelled" too, and their gates were canceled, not failed (run 46799146598).
+    stop_jobs = {"stop-static": ("static", "static gates"), "stop-hooks": ("hooks", "T1 commit hooks"),
+                 "stop-tidy": ("tidy", "clang-tidy ratchet")}
+    stopped_by = [label for name, (gate, label) in stop_jobs.items()
+                  if (needs.get(name) or {}).get("result", "skipped") not in ("skipped", "missing")
+                  and (needs.get(gate) or {}).get("result") == "failure"]
     plan_outputs = (needs.get("plan") or {}).get("outputs") or {}
     spec = json.loads(plan_outputs["spec"]) if plan_outputs.get("spec") else None
     expected_tree = os.environ.get("CIPROOF_TREE", "")
