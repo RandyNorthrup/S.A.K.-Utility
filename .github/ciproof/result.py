@@ -417,6 +417,17 @@ def main() -> int:
         proof["tidy"] = {"requested": False}
         not_covered.append("clang-tidy ratchet (no tidy files in the spec)")
 
+    # Every job the run canceled, by its own name (kit v4.6.3): the job API gives each matrix job
+    # (shard 0, drill 2 of 4, ...) its own conclusion, where needs gives one result per job type,
+    # so a canceled shard beside a failed one was not named. Stop jobs are left out: once the
+    # run is canceled they read "cancelled" too. Falls back to needs when the API is not read.
+    timings = job_timings()
+    if timings:
+        cancelled = [j["name"] for j in timings
+                     if j.get("conclusion") == "cancelled" and not j["name"].startswith("stop early")]
+    else:
+        cancelled = sorted(name for name, result in results.items() if result == "cancelled")
+    proof["cancelled_jobs"] = cancelled
     if stopped_by:
         gates = [s for s in stopped_by if not s.startswith("build failed")]
         builds = [s for s in stopped_by if s.startswith("build failed")]
@@ -424,14 +435,13 @@ def main() -> int:
             ([" and ".join(gates) + " failed"] if gates else []) + builds)
         if build_stops:
             proof["build_failures"] = build_stops
-        cancelled = sorted(name for name, result in results.items() if result == "cancelled")
-        proof["cancelled_jobs"] = cancelled
-        not_covered.append(proof["stopped_early"] + "; the run's other jobs were canceled ("
-                           + (", ".join(cancelled) or "none still running") + "): rerun after the fix")
+        not_covered.append(proof["stopped_early"] + "; " + (
+            "the run canceled: " + ", ".join(cancelled) if cancelled
+            else "no other job was still running to cancel") + "; rerun after the fix")
     proof["required"] = required
     proof["not_covered"] = not_covered
     proof["verdict"] = "PASS" if all(item["ok"] for item in required) else "FAIL"
-    proof["job_timings"] = job_timings()
+    proof["job_timings"] = timings
     write_json(out / "proof.json", proof)
 
     lines = [f"LANE PROOF {proof['verdict']}: lane {proof['lane']}, tree {proof['tree']}",
