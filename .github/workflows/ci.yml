@@ -433,13 +433,36 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env @extra
         exit $LASTEXITCODE
 
-    - name: Download the base build
+    # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
+    # stops at 10 minutes and is tried once more (kit v4.6.2). Normal: 1.4 to 3.0 minutes.
+    - name: Download the base build (try 1 of 2, 10-minute limit)
+      id: dlbase1
+      continue-on-error: true
+      timeout-minutes: 10
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
       with:
         name: base-build-tar
         path: ${{ runner.temp }}
         run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
         github-token: ${{ github.token }}
+
+    - name: Download the base build (try 2 of 2, 10-minute limit)
+      id: dlbase1b
+      if: ${{ steps.dlbase1.outcome == 'failure' }}
+      timeout-minutes: 10
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      with:
+        name: base-build-tar
+        path: ${{ runner.temp }}
+        run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
+        github-token: ${{ github.token }}
+
+    - name: Base build download failed twice
+      if: ${{ failure() && steps.dlbase1b.outcome == 'failure' }}
+      shell: pwsh
+      run: |
+        Write-Host '::error::base build download stalled or failed: try 1 and try 2 (10 minutes each) both failed; rerun the job'
+        exit 1
 
     - name: Unpack the base build
       shell: pwsh
@@ -466,6 +489,26 @@ jobs:
           --set "strategy.job-index=$env:SHARD_INDEX" --env "T2_LABELS=$env:T2_LABELS" `
           --label "shard-$env:SHARD_INDEX" --results "$env:CIPROOF_PART_DIR/tree-steps.json" --log-dir "$env:CIPROOF_PART_DIR/steps"
         exit $LASTEXITCODE
+
+    # Fail-fast (kit v4.6.2): a failed BUILD (not a failed test) leaves a marker artifact that the
+    # stop-build job watches for. Tests that fail still run to the end.
+    - name: Did the build fail? (fail-fast marker)
+      id: buildfail
+      if: ${{ failure() && needs.plan.outputs.fail_fast == 'true' && steps.kplan.outputs.empty != 'true' }}
+      shell: pwsh
+      run: |
+        python "$env:CIPROOF_KIT/build_failure.py" --results "$env:CIPROOF_PART_DIR/tree-steps.json" `
+          --log-dir "$env:CIPROOF_PART_DIR/steps" --shard "${{ matrix.shard }}" --out "$env:RUNNER_TEMP/stop-build"
+        exit 0
+
+    - name: Upload the build-failure marker
+      if: ${{ failure() && steps.buildfail.outputs.build_failed == 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: proof-stop-build-${{ matrix.shard }}
+        path: ${{ runner.temp }}/stop-build
+        retention-days: 14
+        if-no-files-found: error
 
     # The same files, at the same paths, as the tree's own "Upload test logs", so the tree's T2
     # audit steps read them unchanged in the result job.
@@ -549,13 +592,36 @@ jobs:
         exit $LASTEXITCODE
 
     # A page suite's drill (web: true) takes the web-host build, every other drill the T2 one.
-    - name: Download the base build
+    # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
+    # stops at 10 minutes and is tried once more (kit v4.6.2). Normal: 1.4 to 3.0 minutes.
+    - name: Download the base build (try 1 of 2, 10-minute limit)
+      id: dlbase2
+      continue-on-error: true
+      timeout-minutes: 10
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
       with:
         name: ${{ matrix.batch.web && 'web-build-tar' || 'base-build-tar' }}
         path: ${{ runner.temp }}
         run-id: ${{ matrix.batch.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
         github-token: ${{ github.token }}
+
+    - name: Download the base build (try 2 of 2, 10-minute limit)
+      id: dlbase2b
+      if: ${{ steps.dlbase2.outcome == 'failure' }}
+      timeout-minutes: 10
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      with:
+        name: ${{ matrix.batch.web && 'web-build-tar' || 'base-build-tar' }}
+        path: ${{ runner.temp }}
+        run-id: ${{ matrix.batch.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
+        github-token: ${{ github.token }}
+
+    - name: Base build download failed twice
+      if: ${{ failure() && steps.dlbase2b.outcome == 'failure' }}
+      shell: pwsh
+      run: |
+        Write-Host '::error::base build download stalled or failed: try 1 and try 2 (10 minutes each) both failed; rerun the job'
+        exit 1
 
     - name: Unpack the base build
       shell: pwsh
@@ -646,13 +712,36 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env
         exit $LASTEXITCODE
 
-    - name: Download the base build
+    # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
+    # stops at 10 minutes and is tried once more (kit v4.6.2). Normal: 1.4 to 3.0 minutes.
+    - name: Download the base build (try 1 of 2, 10-minute limit)
+      id: dlbase3
+      continue-on-error: true
+      timeout-minutes: 10
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
       with:
         name: ${{ matrix.repeat.web && 'web-build-tar' || 'base-build-tar' }}
         path: ${{ runner.temp }}
         run-id: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
         github-token: ${{ github.token }}
+
+    - name: Download the base build (try 2 of 2, 10-minute limit)
+      id: dlbase3b
+      if: ${{ steps.dlbase3.outcome == 'failure' }}
+      timeout-minutes: 10
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      with:
+        name: ${{ matrix.repeat.web && 'web-build-tar' || 'base-build-tar' }}
+        path: ${{ runner.temp }}
+        run-id: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
+        github-token: ${{ github.token }}
+
+    - name: Base build download failed twice
+      if: ${{ failure() && steps.dlbase3b.outcome == 'failure' }}
+      shell: pwsh
+      run: |
+        Write-Host '::error::base build download stalled or failed: try 1 and try 2 (10 minutes each) both failed; rerun the job'
+        exit 1
 
     - name: Unpack the base build
       shell: pwsh
@@ -856,13 +945,36 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env
         exit $LASTEXITCODE
 
-    - name: Download the web-host base build
+    # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
+    # stops at 10 minutes and is tried once more (kit v4.6.2). Normal: 1.4 to 3.0 minutes.
+    - name: Download the web-host base build (try 1 of 2, 10-minute limit)
+      id: dlbase4
+      continue-on-error: true
+      timeout-minutes: 10
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
       with:
         name: web-build-tar
         path: ${{ runner.temp }}
         run-id: ${{ needs.plan.outputs.web_run || github.run_id }}
         github-token: ${{ github.token }}
+
+    - name: Download the web-host base build (try 2 of 2, 10-minute limit)
+      id: dlbase4b
+      if: ${{ steps.dlbase4.outcome == 'failure' }}
+      timeout-minutes: 10
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      with:
+        name: web-build-tar
+        path: ${{ runner.temp }}
+        run-id: ${{ needs.plan.outputs.web_run || github.run_id }}
+        github-token: ${{ github.token }}
+
+    - name: Base build download failed twice
+      if: ${{ failure() && steps.dlbase4b.outcome == 'failure' }}
+      shell: pwsh
+      run: |
+        Write-Host '::error::base build download stalled or failed: try 1 and try 2 (10 minutes each) both failed; rerun the job'
+        exit 1
 
     - name: Unpack the web-host base build
       shell: pwsh
@@ -1030,9 +1142,46 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" || echo "the run is already stopping"
 
+  # Fail-fast (kit v4.6.2): while the test shards run, watch this run's artifacts for a shard's
+  # build-failure marker (proof-stop-build-<n>) and cancel the run when one appears. Ends by itself
+  # once every shard has uploaded its record. Like the other stop jobs: ubuntu, the only
+  # actions: write token, no checkout, no tree code. One API call every 90 s.
+  stop-build:
+    name: stop early (a shard's build failed)
+    needs: [plan, base]
+    if: ${{ !cancelled() && needs.plan.outputs.fail_fast == 'true' && needs.plan.outputs.run_tests == 'true' && (needs.base.result == 'success' || (needs.base.result == 'skipped' && needs.plan.outputs.base_run != '')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: write
+    steps:
+    - name: Watch the shards' builds; cancel the run when one fails
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SHARDS: ${{ needs.plan.outputs.shards }}
+      run: |
+        total=$(echo "$SHARDS" | jq length)
+        while true; do
+          if ! names=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" -q '.artifacts[].name'); then
+            sleep 90; continue
+          fi
+          failed=$(echo "$names" | grep '^proof-stop-build-' || true)
+          if [ -n "$failed" ]; then
+            echo "a shard's build failed: $(echo $failed)"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" || echo "the run is already stopping"
+            exit 0
+          fi
+          ended=$(echo "$names" | grep -c '^proof-part-test-' || true)
+          if [ "$ended" -ge "$total" ]; then
+            echo "all $total shard(s) ended; no build failed"
+            exit 0
+          fi
+          sleep 90
+        done
+
   result:
     name: proof result
-    needs: [plan, static, base, test, drill, tidy, web-base, web-test, repeat, hooks, stop-static, stop-hooks, stop-tidy]
+    needs: [plan, static, base, test, drill, tidy, web-base, web-test, repeat, hooks, stop-static, stop-hooks, stop-tidy, stop-build]
     if: ${{ always() }}
     runs-on: windows-2022
     timeout-minutes: 30

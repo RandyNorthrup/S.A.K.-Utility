@@ -112,6 +112,16 @@ def main() -> int:
     stopped_by = [label for name, (gate, label) in stop_jobs.items()
                   if (needs.get(name) or {}).get("result", "skipped") not in ("skipped", "missing")
                   and (needs.get(gate) or {}).get("result") == "failure"]
+    # A shard whose BUILD failed (kit v4.6.2): its marker proof-stop-build-<n>/stop.json, named
+    # only when the stop-build job ran (fail-fast on).
+    build_stops = []
+    if (needs.get("stop-build") or {}).get("result", "skipped") not in ("skipped", "missing"):
+        for marker in sorted(Path(args.parts).glob("proof-stop-build-*/stop.json")):
+            try:
+                build_stops.append(json.loads(marker.read_text(encoding="utf-8")))
+            except ValueError:
+                continue
+    stopped_by += [f"build failed in shard {b.get('shard')}: {b.get('first_error', '')}" for b in build_stops]
     plan_outputs = (needs.get("plan") or {}).get("outputs") or {}
     spec = json.loads(plan_outputs["spec"]) if plan_outputs.get("spec") else None
     expected_tree = os.environ.get("CIPROOF_TREE", "")
@@ -408,7 +418,12 @@ def main() -> int:
         not_covered.append("clang-tidy ratchet (no tidy files in the spec)")
 
     if stopped_by:
-        proof["stopped_early"] = "stopped early: " + " and ".join(stopped_by) + " failed"
+        gates = [s for s in stopped_by if not s.startswith("build failed")]
+        builds = [s for s in stopped_by if s.startswith("build failed")]
+        proof["stopped_early"] = "stopped early: " + "; ".join(
+            ([" and ".join(gates) + " failed"] if gates else []) + builds)
+        if build_stops:
+            proof["build_failures"] = build_stops
         cancelled = sorted(name for name, result in results.items() if result == "cancelled")
         proof["cancelled_jobs"] = cancelled
         not_covered.append(proof["stopped_early"] + "; the run's other jobs were canceled ("
