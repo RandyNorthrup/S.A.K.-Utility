@@ -389,7 +389,7 @@ jobs:
     needs: [plan, base]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_tests == 'true' && (needs.base.result == 'success' || (needs.base.result == 'skipped' && needs.plan.outputs.base_run != '')) }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90   # kit v4.7.1: room for a slow fetch (up to 37 min) before the job's own work
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
@@ -435,14 +435,12 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env @extra
         exit $LASTEXITCODE
 
-    # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
-    # stops at 10 minutes and is tried once more (kit v4.6.2). Since v4.7 the kit fetches it itself
-    # (fetch_base.py: a fresh signed URL per try, resume by Range, a trickle aborted within 30 s,
-    # size and CRC checked before use). Normal: 1.4 to 3.0 minutes.
-    - name: Download the base build (try 1 of 2, 10-minute limit)
+    # Kit v4.7.1: ONE step; fetch_base.py owns the time (a 27-minute download budget with up to 8
+    # resumed tries, each dropped only on its own stall or trickle rule, then a 10-minute extract
+    # budget). The 40-minute limit is a backstop for a crash, not a transfer rule (run 46887828617).
+    - name: Download the base build (kit fetch)
       id: dlbase1
-      continue-on-error: true
-      timeout-minutes: 10
+      timeout-minutes: 40
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
@@ -450,22 +448,11 @@ jobs:
         CIPROOF_ART_RUN: ${{ needs.plan.outputs.base_run || github.run_id }}
       run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
-    - name: Download the base build (try 2 of 2, 10-minute limit)
-      id: dlbase1b
-      if: ${{ steps.dlbase1.outcome == 'failure' }}
-      timeout-minutes: 10
-      shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
-        CIPROOF_ART_NAME: base-build-tar
-        CIPROOF_ART_RUN: ${{ needs.plan.outputs.base_run || github.run_id }}
-      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
-
-    - name: Base build download failed twice
-      if: ${{ failure() && steps.dlbase1b.outcome == 'failure' }}
+    - name: Base build fetch failed
+      if: ${{ failure() && steps.dlbase1.outcome == 'failure' }}
       shell: pwsh
       run: |
-        Write-Host '::error::base build download stalled or failed: try 1 and try 2 (10 minutes each) both failed; rerun the job'
+        Write-Host '::error::base build fetch failed: see the FETCH FAILED line above (or the 40-minute backstop); rerun the job'
         exit 1
 
     - name: Unpack the base build
@@ -583,7 +570,7 @@ jobs:
     needs: [plan, base, web-base]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_drills == 'true' && (needs.base.result == 'success' || (needs.base.result == 'skipped' && (needs.plan.outputs.base_run != '' || needs.plan.outputs.need_build != 'true'))) && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && (needs.plan.outputs.web_run != '' || needs.plan.outputs.has_web != 'true'))) }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90   # kit v4.7.1: room for a slow fetch (up to 37 min) before the job's own work
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
@@ -625,14 +612,12 @@ jobs:
         exit $LASTEXITCODE
 
     # A page suite's drill (web: true) takes the web-host build, every other drill the T2 one.
-    # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
-    # stops at 10 minutes and is tried once more (kit v4.6.2). Since v4.7 the kit fetches it itself
-    # (fetch_base.py: a fresh signed URL per try, resume by Range, a trickle aborted within 30 s,
-    # size and CRC checked before use). Normal: 1.4 to 3.0 minutes.
-    - name: Download the base build (try 1 of 2, 10-minute limit)
+    # Kit v4.7.1: ONE step; fetch_base.py owns the time (a 27-minute download budget with up to 8
+    # resumed tries, each dropped only on its own stall or trickle rule, then a 10-minute extract
+    # budget). The 40-minute limit is a backstop for a crash, not a transfer rule (run 46887828617).
+    - name: Download the base build (kit fetch)
       id: dlbase2
-      continue-on-error: true
-      timeout-minutes: 10
+      timeout-minutes: 40
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
@@ -640,22 +625,11 @@ jobs:
         CIPROOF_ART_RUN: ${{ matrix.batch.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
       run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
-    - name: Download the base build (try 2 of 2, 10-minute limit)
-      id: dlbase2b
-      if: ${{ steps.dlbase2.outcome == 'failure' }}
-      timeout-minutes: 10
-      shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
-        CIPROOF_ART_NAME: ${{ matrix.batch.web && 'web-build-tar' || 'base-build-tar' }}
-        CIPROOF_ART_RUN: ${{ matrix.batch.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
-      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
-
-    - name: Base build download failed twice
-      if: ${{ failure() && steps.dlbase2b.outcome == 'failure' }}
+    - name: Base build fetch failed
+      if: ${{ failure() && steps.dlbase2.outcome == 'failure' }}
       shell: pwsh
       run: |
-        Write-Host '::error::base build download stalled or failed: try 1 and try 2 (10 minutes each) both failed; rerun the job'
+        Write-Host '::error::base build fetch failed: see the FETCH FAILED line above (or the 40-minute backstop); rerun the job'
         exit 1
 
     - name: Unpack the base build
@@ -707,7 +681,7 @@ jobs:
     needs: [plan, base, web-base]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_repeat == 'true' && (needs.base.result == 'success' || (needs.base.result == 'skipped' && (needs.plan.outputs.base_run != '' || needs.plan.outputs.need_build != 'true'))) && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && (needs.plan.outputs.web_run != '' || needs.plan.outputs.has_web != 'true'))) }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90   # kit v4.7.1: room for a slow fetch (up to 37 min) before the job's own work
     strategy:
       fail-fast: false
       matrix:
@@ -747,14 +721,12 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env
         exit $LASTEXITCODE
 
-    # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
-    # stops at 10 minutes and is tried once more (kit v4.6.2). Since v4.7 the kit fetches it itself
-    # (fetch_base.py: a fresh signed URL per try, resume by Range, a trickle aborted within 30 s,
-    # size and CRC checked before use). Normal: 1.4 to 3.0 minutes.
-    - name: Download the base build (try 1 of 2, 10-minute limit)
+    # Kit v4.7.1: ONE step; fetch_base.py owns the time (a 27-minute download budget with up to 8
+    # resumed tries, each dropped only on its own stall or trickle rule, then a 10-minute extract
+    # budget). The 40-minute limit is a backstop for a crash, not a transfer rule (run 46887828617).
+    - name: Download the base build (kit fetch)
       id: dlbase3
-      continue-on-error: true
-      timeout-minutes: 10
+      timeout-minutes: 40
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
@@ -762,22 +734,11 @@ jobs:
         CIPROOF_ART_RUN: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
       run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
-    - name: Download the base build (try 2 of 2, 10-minute limit)
-      id: dlbase3b
-      if: ${{ steps.dlbase3.outcome == 'failure' }}
-      timeout-minutes: 10
-      shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
-        CIPROOF_ART_NAME: ${{ matrix.repeat.web && 'web-build-tar' || 'base-build-tar' }}
-        CIPROOF_ART_RUN: ${{ matrix.repeat.web && (needs.plan.outputs.web_run || github.run_id) || (needs.plan.outputs.base_run || github.run_id) }}
-      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
-
-    - name: Base build download failed twice
-      if: ${{ failure() && steps.dlbase3b.outcome == 'failure' }}
+    - name: Base build fetch failed
+      if: ${{ failure() && steps.dlbase3.outcome == 'failure' }}
       shell: pwsh
       run: |
-        Write-Host '::error::base build download stalled or failed: try 1 and try 2 (10 minutes each) both failed; rerun the job'
+        Write-Host '::error::base build fetch failed: see the FETCH FAILED line above (or the 40-minute backstop); rerun the job'
         exit 1
 
     - name: Unpack the base build
@@ -946,7 +907,7 @@ jobs:
     needs: [plan, web-base]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_web == 'true' && (needs.web-base.result == 'success' || (needs.web-base.result == 'skipped' && needs.plan.outputs.web_run != '')) }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90   # kit v4.7.1: room for a slow fetch (up to 37 min) before the job's own work
 
     steps:
     - name: Kit (from the runner ref, outside the tested tree)
@@ -982,14 +943,12 @@ jobs:
         python "$env:CIPROOF_KIT/tree_steps.py" --export-env
         exit $LASTEXITCODE
 
-    # A stalled download (INT run 46836191596, shard 3: 58 min, then the job's 60-minute cancel)
-    # stops at 10 minutes and is tried once more (kit v4.6.2). Since v4.7 the kit fetches it itself
-    # (fetch_base.py: a fresh signed URL per try, resume by Range, a trickle aborted within 30 s,
-    # size and CRC checked before use). Normal: 1.4 to 3.0 minutes.
-    - name: Download the web-host base build (try 1 of 2, 10-minute limit)
+    # Kit v4.7.1: ONE step; fetch_base.py owns the time (a 27-minute download budget with up to 8
+    # resumed tries, each dropped only on its own stall or trickle rule, then a 10-minute extract
+    # budget). The 40-minute limit is a backstop for a crash, not a transfer rule (run 46887828617).
+    - name: Download the web-host base build (kit fetch)
       id: dlbase4
-      continue-on-error: true
-      timeout-minutes: 10
+      timeout-minutes: 40
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
@@ -997,22 +956,11 @@ jobs:
         CIPROOF_ART_RUN: ${{ needs.plan.outputs.web_run || github.run_id }}
       run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
 
-    - name: Download the web-host base build (try 2 of 2, 10-minute limit)
-      id: dlbase4b
-      if: ${{ steps.dlbase4.outcome == 'failure' }}
-      timeout-minutes: 10
-      shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
-        CIPROOF_ART_NAME: web-build-tar
-        CIPROOF_ART_RUN: ${{ needs.plan.outputs.web_run || github.run_id }}
-      run: python "$env:CIPROOF_KIT/fetch_base.py" --name "$env:CIPROOF_ART_NAME" --run "$env:CIPROOF_ART_RUN" --dest "$env:RUNNER_TEMP" --unpack-into "$env:GITHUB_WORKSPACE"
-
-    - name: Base build download failed twice
-      if: ${{ failure() && steps.dlbase4b.outcome == 'failure' }}
+    - name: Base build fetch failed
+      if: ${{ failure() && steps.dlbase4.outcome == 'failure' }}
       shell: pwsh
       run: |
-        Write-Host '::error::base build download stalled or failed: try 1 and try 2 (10 minutes each) both failed; rerun the job'
+        Write-Host '::error::base build fetch failed: see the FETCH FAILED line above (or the 40-minute backstop); rerun the job'
         exit 1
 
     - name: Unpack the web-host base build

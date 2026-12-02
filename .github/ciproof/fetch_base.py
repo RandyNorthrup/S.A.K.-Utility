@@ -1,4 +1,4 @@
-"""Lane proof kit v4.7: fetch a base-build artifact (base-build-tar / web-build-tar) without the
+"""Lane proof kit v4.7 (v4.7.1): fetch a base-build artifact (base-build-tar / web-build-tar) without the
 download-artifact action, whose transfer only gives up when NO data arrives for 30 s, so a connection
 that trickles runs for an hour (actions/toolkit PR #2584; INT runs 46836191596 and 46852962697).
 
@@ -28,6 +28,7 @@ Self-test switches (scratch runner only; the published workflow never sets CIPRO
             try resolves a fresh URL and resumes from the byte reached. (A real URL lasts about 10
             minutes, longer than the step's limit, so the self-test cannot simply wait it out.)
   mismatch  one byte is cut off the finished file, so the size check must fail before extracting;
+  slow      every try reads at about 3 MiB/s (healthy but slow): the fetch must finish, not be cut;
   flip      one byte in the middle of the finished file is changed (same size), so the CRC-32 check
             must fail during the streamed extract and the partial build/ must be removed.
 
@@ -53,7 +54,13 @@ CHUNK = 1 << 20
 IDLE_SECONDS = 30
 WINDOW = 30
 MIN_RATE = 1 << 20          # bytes per second over the trailing window
-ATTEMPTS = 6
+ATTEMPTS = 8
+# Kit v4.7.1: this script owns the time. The step around it has only a 40-minute backstop for a
+# crash; the download and the extract each have their own budget, and a slow-but-healthy transfer
+# (above the trickle floor) is never cut by a wall clock (run 46887828617: the old 10-minute step
+# limit killed a transfer at 3-10 MiB/s, then killed the extract).
+DOWNLOAD_BUDGET = 27 * 60
+EXTRACT_BUDGET = 10 * 60
 REPORT_EVERY = 30
 TEST = os.environ.get("CIPROOF_FETCH_TEST", "")
 
@@ -154,7 +161,8 @@ def extracted_size(artifact_id: int, total: int) -> int:
         return sum(member.file_size for member in archive.infolist())
 
 
-def attempt(url: str, part: Path, total: int, number: int, last: bool, clock: dict) -> None:
+def attempt(url: str, part: Path, total: int, number: int, last: bool, clock: dict,
+            deadline: float = 0) -> None:
     have = part.stat().st_size if part.exists() else 0
     request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
     try:
@@ -184,6 +192,11 @@ def attempt(url: str, part: Path, total: int, number: int, last: bool, clock: di
             if TEST == "throttle" and number == 1:
                 time.sleep(len(block) / (200 * 1024))
                 now = time.monotonic()
+            if TEST == "slow":                      # healthy but slow: about 3 MiB/s, every try
+                time.sleep(len(block) / (3 << 20))
+                now = time.monotonic()
+            if deadline and now > deadline:
+                raise Abort(f"the download budget ({DOWNLOAD_BUDGET // 60} minutes) ran out")
             samples.append((now, got))
             while samples and samples[0][0] < now - WINDOW:
                 samples.pop(0)
@@ -201,7 +214,59 @@ def attempt(url: str, part: Path, total: int, number: int, last: bool, clock: di
                 raise Abort("self-test: stopping after 256 MiB to let the signed URL expire")
 
 
-def stream_unpack(zip_path: Path, dest: Path, into: Path) -> bool:
+def kill_tree(pid: int) -> None:
+    """End a process and every process it started (taskkill /T on Windows)."""
+    import subprocess
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, check=False)
+    else:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
+
+def take_ownership(dest: Path, name: str) -> Path:
+    """One fetch of an artifact at a time: a fetch left running by an earlier, killed step (and the
+    tar it started) is ended before this one touches the zip (run 46887828617: WinError 32 on it)."""
+    import atexit
+    owner = dest / f"{name}.fetch.pid"
+    if owner.exists():
+        for word in owner.read_text(encoding="ascii", errors="ignore").split():
+            if word.isdigit() and int(word) != os.getpid() and is_ours(int(word)):
+                kill_tree(int(word))
+                print(f"ended process {word} left by an earlier fetch of {name}", flush=True)
+    owner.write_text(str(os.getpid()), encoding="ascii")
+    atexit.register(lambda: owner.unlink(missing_ok=True))
+    return owner
+
+
+def is_ours(pid: int) -> bool:
+    """Only a process that is really an earlier fetch (python running fetch_base.py) or the tar it
+    started is ended: a PID left in the file may since belong to anything else."""
+    import subprocess
+    if os.name != "nt":
+        return False
+    query = (f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
+             f"if ($p) {{ $p.Name + '|' + $p.CommandLine }}")
+    result = subprocess.run(["pwsh", "-NoProfile", "-Command", query], capture_output=True, text=True, check=False)
+    line = result.stdout.strip().lower()
+    return line.startswith("tar.exe|") or ("fetch_base.py" in line and line.startswith("python"))
+
+
+def unlink_patiently(path: Path) -> None:
+    """Remove a file; on Windows a handle closed a moment ago can still block it briefly."""
+    for wait in (0, 0.5, 1, 2, 4):
+        time.sleep(wait)
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            continue
+    path.unlink(missing_ok=True)
+
+
+def stream_unpack(zip_path: Path, dest: Path, into: Path, owner: Path) -> bool:
     """Stream the zip's one .tar member into tar.exe -xmf - in `into`. False when the zip is not one
     .tar (the caller extracts files instead). On any failure the partly extracted build/ is removed."""
     import subprocess
@@ -220,36 +285,61 @@ def stream_unpack(zip_path: Path, dest: Path, into: Path) -> bool:
                              f"{human(member.file_size)} needed plus 1 GiB")
         tar = (os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")
                if os.name == "nt" else "tar")
+        import threading
         t1 = time.monotonic()
+        print(f"extract budget: {EXTRACT_BUDGET // 60} minutes for {human(member.file_size)}", flush=True)
         errors = dest / "tar-stderr.txt"
         error_file = open(errors, "wb")
         process = subprocess.Popen([tar, "-xmf", "-"], cwd=into, stdin=subprocess.PIPE, stderr=error_file)
+        owner.write_text(f"{os.getpid()} {process.pid}", encoding="ascii")
+        over = threading.Event()
+
+        def out_of_time():
+            over.set()
+            kill_tree(process.pid)                 # unblocks a write into a tar that stopped reading
+        timer = threading.Timer(EXTRACT_BUDGET, out_of_time)
+        timer.daemon = True
+        timer.start()
+        budget_note = f"the extract budget ({EXTRACT_BUDGET // 60} minutes) ran out"
         try:
             with archive.open(member) as source:       # zipfile checks the CRC-32 at the end
-                shutil.copyfileobj(source, process.stdin, CHUNK)
+                while True:
+                    block = source.read(CHUNK)
+                    if not block:
+                        break
+                    process.stdin.write(block)
+                    if over.is_set():
+                        raise TimeoutError(budget_note)
             process.stdin.close()
-            code = process.wait()
+            code = process.wait(timeout=max(1.0, EXTRACT_BUDGET - (time.monotonic() - t1)))
+            if over.is_set():
+                raise TimeoutError(budget_note)
             if code != 0:
                 raise RuntimeError(f"tar exited {code}")
         except BaseException as error:
+            timer.cancel()
+            kill_tree(process.pid)
             try:
-                process.kill()
+                process.wait(timeout=30)
             except Exception:
                 pass
-            process.wait()
+            if over.is_set() and not isinstance(error, TimeoutError):
+                error = TimeoutError(budget_note)
             error_file.close()
             lines = errors.read_text(encoding="utf-8", errors="replace").splitlines()
             if lines:
                 print(f"tar said ({len(lines)} line(s), first 3): " + " | ".join(lines[:3]), flush=True)
             shutil.rmtree(build, ignore_errors=True)
-            if isinstance(error, (zipfile.BadZipFile, RuntimeError, OSError)) or type(error).__name__ == "error":
+            if isinstance(error, (zipfile.BadZipFile, RuntimeError, OSError, TimeoutError)) \
+                    or type(error).__name__ in ("error", "TimeoutExpired"):
                 raise SystemExit(f"FETCH FAILED: the streamed extract failed ({type(error).__name__}: {error}); "
                                  f"the partly extracted build/ was removed") from None
             raise
+        timer.cancel()
     error_file.close()
     errors.unlink(missing_ok=True)
     (dest / (member.filename + ".streamed")).write_text("1", encoding="ascii")
-    zip_path.unlink(missing_ok=True)
+    unlink_patiently(zip_path)
     print(f"streamed {member.filename} ({human(member.file_size)}) into {into}, CRC-32 checked, in "
           f"{time.monotonic() - t1:.0f} s", flush=True)
     return True
@@ -282,11 +372,18 @@ def main() -> int:
     if free < need:
         raise SystemExit(f"FETCH FAILED: not enough disk on {dest.anchor}: {human(free)} free, "
                          f"{human(need)} needed (the zip, what it extracts to, 2 GiB to spare)")
+    owner = take_ownership(dest, args.name)
     t0 = time.monotonic()
+    deadline = t0 + DOWNLOAD_BUDGET
     clock = {"report": t0}
+    print(f"download budget: {DOWNLOAD_BUDGET // 60} minutes, up to {ATTEMPTS} tries, each dropped after "
+          f"{IDLE_SECONDS} s without data or under {MIN_RATE >> 20} MiB/s over {WINDOW} s", flush=True)
     for number in range(1, ATTEMPTS + 1):
         have = part.stat().st_size if part.exists() else 0
         if have >= total:
+            break
+        if time.monotonic() > deadline:
+            print(f"the download budget ({DOWNLOAD_BUDGET // 60} minutes) ran out before try {number}", flush=True)
             break
         last = number == ATTEMPTS
         try:
@@ -299,7 +396,7 @@ def main() -> int:
         print(f"try {number} of {ATTEMPTS}: fresh signed URL (valid until {valid_until(url)}), from byte {have:,}"
               + ("" if not last else " (last try: no rate check)"), flush=True)
         try:
-            attempt(url, part, total, number, last, clock)
+            attempt(url, part, total, number, last, clock, deadline)
         except Abort as reason:
             print(f"try {number} of {ATTEMPTS} stopped at {human(part.stat().st_size if part.exists() else 0)}: "
                   f"{reason}", flush=True)
@@ -328,6 +425,9 @@ def main() -> int:
     if have > total:
         part.unlink(missing_ok=True)          # more bytes than the artifact: a resume cannot fix that
     if have != total:
+        if have < total and time.monotonic() > deadline:
+            raise SystemExit(f"FETCH FAILED: {human(have)} of {human(total)} in the {DOWNLOAD_BUDGET // 60}-minute "
+                             f"download budget; nothing extracted")
         raise SystemExit(f"FETCH FAILED: size mismatch: {have:,} bytes on disk, the artifact is {total:,}; "
                          f"nothing extracted")
     print(f"downloaded {human(total)} in {seconds:.0f} s, average {total / max(seconds, 0.001) / (1 << 20):.1f} MiB/s",
@@ -336,10 +436,12 @@ def main() -> int:
     part.replace(zip_path)
     if args.unpack_into:
         try:
-            if stream_unpack(zip_path, dest, Path(args.unpack_into).resolve()):
+            if stream_unpack(zip_path, dest, Path(args.unpack_into).resolve(), owner):
+                owner.unlink(missing_ok=True)
                 return 0
         except BaseException:
-            zip_path.unlink(missing_ok=True)      # a damaged zip is fetched again, never reused
+            unlink_patiently(zip_path)            # a damaged zip is fetched again, never reused
+            owner.unlink(missing_ok=True)
             raise
     written: list[Path] = []
     try:
@@ -372,7 +474,8 @@ def main() -> int:
             raise SystemExit(f"FETCH FAILED: the zip is damaged ({error}); nothing extracted kept") from None
         raise
     finally:
-        zip_path.unlink(missing_ok=True)
+        unlink_patiently(zip_path)
+        owner.unlink(missing_ok=True)
     return 0
 
 
