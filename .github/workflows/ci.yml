@@ -57,8 +57,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Network gate (kit v4.8): report-only until the coordinator switches it to 'fail'.
-  CIPROOF_NETGATE_MODE: report
+  # Network gate (kit v4.8.3): FAILING, switched by the coordinator on 2026-12-03 (batch 36 had no finding).
+  CIPROOF_NETGATE_MODE: fail
   CIPROOF_SNAPSHOT: ${{ inputs.snapshot }}
   CIPROOF_TREE: ${{ inputs.tree }}
   CIPROOF_LANE: ${{ inputs.lane }}
