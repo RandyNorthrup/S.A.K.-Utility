@@ -295,6 +295,15 @@ def main() -> int:
                    else "job failed by the network gate (see the network requirement)")
                 + (f"; not passed: {', '.join(not_passed[:20])}" if not_passed else "")
                 + (f"; failed steps: {failed_steps}" if failed_steps else ""))
+        # Kit v4.10, rule 38: each source-scanning rule suite a regex run added, and its status.
+        rule_suites = list(spec["tests"].get("rule_suites") or [])
+        if rule_suites:
+            proof["tests"]["rule_suites"] = {n: (statuses.get(n, "not run") if n in planned
+                                                else "not selected") for n in rule_suites}
+            unselected = [n for n in rule_suites if n not in planned]
+            if unselected:
+                not_covered.append("rule 38 suites this tree's T2 did not select (not in the tree, or "
+                                   "outside its labels or -E): " + ", ".join(unselected))
         excluded = spec["tests"].get("exclude", "")
         proof["tests"]["exclude"] = excluded
         if excluded:
@@ -406,6 +415,7 @@ def main() -> int:
                  "fail_lines": record["fail_lines"] if record else [],
                  "failed_functions": record["failed_functions"] if record else [],
                  "build_exit": record.get("build_exit") if record else None,
+                 "build_skipped": record.get("build_skipped") if record else None,
                  "ctest_exit": record.get("ctest_exit") if record else None,
                  "restored": record.get("restored") if record else None,
                  "tree_clean_after": record.get("restored_clean") if record else None,
@@ -487,17 +497,28 @@ def main() -> int:
     # gate that did not arm fails the run in either mode: that is a kit fault, not a tree finding.
     if netgates:
         armed = [g for g in netgates if g.get("armed")]
-        unarmed = [g for g in netgates if not g.get("armed")]
+        # Kit v4.10: a job of script tests only has no program to block. Passes, named below.
+        script_only = [g for g in netgates if not g.get("armed") and g.get("nothing_to_arm")
+                       and g.get("script_tests")]
+        unarmed = [g for g in netgates if not g.get("armed") and g not in script_only]
         found = [f for g in armed for f in g.get("findings", [])]
         mode = "fail" if any(g.get("mode") == "fail" for g in armed) else "report"
         proof["network_gate"] = {"mode": mode, "jobs": len(netgates), "armed": len(armed),
                                  "programs": sum(int(g.get("programs", 0)) for g in armed),
                                  "exempt": sorted({t for g in armed for t in g.get("exempt", [])}),
-                                 "script_tests_not_covered": sorted({t for g in armed for t in g.get("script_tests", [])}),
+                                 "script_tests_not_covered": sorted({t for g in armed + script_only
+                                                                      for t in g.get("script_tests", [])}),
+                                 "nothing_to_arm": {g.get("job", "?"): list(g.get("script_tests", []))
+                                                    for g in script_only},
                                  "findings": found,
                                  "not_armed": {g.get("job", "?"): g.get("reason", "") for g in unarmed}}
         lines = [f"test {f['test']} tried {f['address']}:{f['port']} (blocked)" for f in found]
         summary = f"{len(armed)} job(s) armed, {proof['network_gate']['programs']} program(s) blocked outbound"
+        if script_only:
+            summary += f", {len(script_only)} job(s) of script tests only with nothing to arm"
+        for g in script_only:
+            not_covered.append(f"network gate: nothing to arm in {g.get('job', '?')}: script tests only, "
+                               f"not covered: {', '.join(g['script_tests'])}")
         if mode == "report":
             require("network (report-only): no unit or page test reached a non-loopback host", True,
                     (f"REPORT-ONLY, {len(found)} blocked attempt(s): " + "; ".join(lines[:20])) if found

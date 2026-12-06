@@ -191,7 +191,8 @@ def one_drill(index: int, drill: dict, out: Path) -> tuple[dict, bool]:
     record = {"index": index, "id": drill["id"], "tests": drill["tests"], "expect": drill["expect"],
               "edits": [{"file": e["file"]} for e in drill["edits"]], "verdict": "NOT RED", "reason": "",
               "fail_lines": [], "failed_functions": [], "build_exit": None, "ctest_exit": None,
-              "targets": [], "fresh": {}, "restored": None, "restored_clean": None, "seconds": {}}
+              "targets": [], "build_skipped": None, "fresh": {}, "restored": None, "restored_clean": None,
+              "seconds": {}}
     print(f"\n===== drill {drill['id']}", flush=True)
     # Each file as it was BEFORE the drill: a drill with two edits in one file plants them one
     # after the other, and only the first read of that file is its original (kit v4.1; v3 and v4
@@ -215,8 +216,10 @@ def one_drill(index: int, drill: dict, out: Path) -> tuple[dict, bool]:
         targets = sorted({t for name in plan["selected_tests"] for t in plan["test_targets"][name]}
                          | set(drill["targets"]))
         if not targets:
-            record["reason"] = "NOT RUN: the test names no build target"
-            return record, True
+            # Kit v4.10: no build target means a script test (python or pwsh). It reads the tree at
+            # run time, so the planted file, a .cpp a source scan reads included, is what it sees.
+            record["build_skipped"] = ("script test: no build target; ctest runs it on the planted "
+                                       "source tree")
         record["targets"] = targets
 
         for edit in drill["edits"]:
@@ -238,21 +241,24 @@ def one_drill(index: int, drill: dict, out: Path) -> tuple[dict, bool]:
                 return record, True
         subprocess.run(["git", "--no-pager", "diff", "--stat"], check=False)
 
-        started = time.time()
-        build_log = out / f"drill-{tag}-build.log"
-        record["build_exit"] = build(targets, build_log)
-        record["seconds"]["build"] = round(time.time() - started)
-        print(f"BUILD EXIT: {record['build_exit']}")
-        if record["build_exit"] != 0:
-            record["build_errors"] = [line.strip() for line in read_text(build_log).splitlines()
-                                      if ": error " in line][:5]
-            record["reason"] = (f"BUILD FAILED with the mutant planted (exit {record['build_exit']}): a mutant "
-                                f"that does not compile proves nothing")
-            return record, True
-        stale_reason = freshness(drill, targets, planted_at, build_log, record)
-        if stale_reason:
-            record["reason"] = stale_reason
-            return record, True
+        if record["build_skipped"]:
+            print(f"BUILD SKIPPED: {record['build_skipped']}")
+        else:
+            started = time.time()
+            build_log = out / f"drill-{tag}-build.log"
+            record["build_exit"] = build(targets, build_log)
+            record["seconds"]["build"] = round(time.time() - started)
+            print(f"BUILD EXIT: {record['build_exit']}")
+            if record["build_exit"] != 0:
+                record["build_errors"] = [line.strip() for line in read_text(build_log).splitlines()
+                                          if ": error " in line][:5]
+                record["reason"] = (f"BUILD FAILED with the mutant planted (exit {record['build_exit']}): "
+                                    f"a mutant that does not compile proves nothing")
+                return record, True
+            stale_reason = freshness(drill, targets, planted_at, build_log, record)
+            if stale_reason:
+                record["reason"] = stale_reason
+                return record, True
 
         for name in drill["tests"]:
             stale_result = RESULTS / f"{name}.txt"

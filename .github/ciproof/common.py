@@ -30,7 +30,10 @@ CTEST_LINE_RE = re.compile(
     # "N/M" is missing on the lines of a test ctest is repeating (--repeat): optional (kit v4.3).
     r"^\s*(?:\d+/\d+\s+)?Test\s+#\d+:\s+(?P<name>\S+)\s+\.*\s*"
     r"(?P<status>Passed|\*\*\*Failed|\*\*\*Timeout|\*\*\*Exception:?[^\d]*|\*\*\*Not Run|"
-    r"\*\*\*Skipped|Subprocess aborted\*\*\*Exception:?[^\d]*)", re.MULTILINE)
+    r"\*\*\*Skipped|Subprocess aborted\*\*\*Exception:?[^\d]*|"
+    # Kit v4.10: ctest 4.x names a crash by its exit code, "Exit code 0xc0000409***Exception:"
+    # (H6 (k0) rv4 47562997179, drill-021). It used to match nothing and read as "not run".
+    r"Exit code (?P<code>0x[0-9A-Fa-f]+)(?:\*\*\*Exception:?[^\d]*)?)", re.MULTILINE)
 EXPECT_RE = re.compile(r"^(?:(?P<cls>[A-Za-z_][\w:]*)::)?(?P<fn>\w+)(?:\((?P<tag>.*)\))?$")
 
 
@@ -155,9 +158,15 @@ def case_matches(expect: dict, case: dict) -> bool:
 
 
 def ctest_statuses(log: str) -> dict[str, str]:
+    """Test name -> ctest's status. A crash ctest names by its exit code reads "crashed (exit code
+    0x...)": never "Passed" or "***Failed", so it fails every check a missing test fails."""
     statuses = {}
     for match in CTEST_LINE_RE.finditer(log):
-        statuses[match.group("name")] = match.group("status").strip()
+        code = match.groupdict().get("code")
+        if code:
+            statuses[match.group("name")] = f"crashed (exit code {code.lower()})"
+        else:
+            statuses[match.group("name")] = match.group("status").strip()
     return statuses
 
 
@@ -177,7 +186,7 @@ def drill_verdict(drill: dict, ctest_log: str, results: dict[str, str | None]) -
     failed_tests = [name for name in drill["tests"] if statuses.get(name) == "***Failed"]
     odd = {name: status for name, status in out["ctest"].items() if status not in ("Passed", "***Failed")}
     if odd:
-        out["reason"] = "ctest did not run the test to a result: " + \
+        out["reason"] = "the test did not reach a result: " + \
                         ", ".join(f"{name} {status}" for name, status in odd.items())
         return out
     if not failed_tests:
@@ -290,6 +299,18 @@ def run_logged(command: list[str], log: Path, env: dict | None = None) -> int:
 # only ON-only case, panelMount, moved to test_ai_panel_web_mount (a web-runtime suite) in (pm)
 # edb017e28, and the tree drops the suite's web-host-unit label with it; a kept entry would read as
 # "missed" in label mode and fail the run.
+# Kit v4.10: rule 38 (coordinator, 2026-12-05). Suites that read files across the whole source
+# tree, not one area: an area regex never selects them, and only INT's full T2 used to meet a
+# break (INT batch 40, run 47558921809). Every regex run adds them (plan.py); a full run has them
+# already. Changing this list is a kit change.
+RULE_SUITES = [
+    "test_plural_placeholders", "test_one_byte_format", "test_user_text_spelling",
+    "test_dialog_buttons_deferred", "test_check_label_colons", "test_check_child_working_directory",
+    "test_check_no_raw_hardware_identifiers", "test_check_ctest_error_mode", "test_portable_data_lock",
+    "test_program_integrity", "test_chevron_style", "test_config_manager", "test_web_host_policy",
+]
+RULE_SUITES_REGEX = "^(" + "|".join(RULE_SUITES) + ")$"
+
 WEB_HOST_UNIT_TESTS = [
     "test_web_host_loading", "test_web_host_loading_library",                       # A
     "test_web_host_dll_layout", "test_program_integrity",                            # B

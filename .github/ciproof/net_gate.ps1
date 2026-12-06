@@ -70,6 +70,16 @@ if ($Mode -eq 'arm') {
             $native[$test] = $found
         }
         if ($missing) { throw "no built program for $($missing.Count) test(s) of this job: $(($missing | Select-Object -First 5) -join ', ')" }
+        # Kit v4.10: every test of the job a script test (a missing program threw above). There is no
+        # program to block: the job passes, and netgate.json names each script test as not covered.
+        if (-not $native.Count -and $scriptTests.Count) {
+            Write-Record @{ job = $Job; armed = $false; nothing_to_arm = $true; mode = $gateMode
+                            reason = 'nothing to arm: script tests only'; script_tests = @($scriptTests)
+                            exempt = @($exempt) }
+            "network gate: nothing to arm: script tests only ($($scriptTests.Count), not covered): " +
+                ($scriptTests -join ', ')
+            exit 0
+        }
         if (-not $native.Count) { throw "no native test program among this job's $($tests.Count) test(s)" }
         $folders = @($native.Values | ForEach-Object { $_ } | ForEach-Object { Split-Path -Parent $_ } | Select-Object -Unique)
         $programs = @{}

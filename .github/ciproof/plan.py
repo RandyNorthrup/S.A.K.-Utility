@@ -17,7 +17,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import (DRILL_ID_RE, HEX40, KIT_VERSION, LANE_RE, PRODUCT_SOURCE_RE, TEST_NAME_RE,  # noqa: E402
+from common import (DRILL_ID_RE, HEX40, KIT_VERSION, LANE_RE, PRODUCT_SOURCE_RE, RULE_SUITES,  # noqa: E402
+                    RULE_SUITES_REGEX, TEST_NAME_RE,
                     SpecError, count_find, fit_line_endings, parse_expect, part_dir, write_json)
 
 MAX_SPEC_CHARS = 30000   # the spec travels as one environment variable (Windows: 32767 characters)
@@ -203,11 +204,14 @@ def normalize(raw) -> dict:
     elif tests_raw == "drills":
         if not drill_tests:
             raise SpecError("tests 'drills' needs at least one drill")
-        mode, regex, default_shards = "regex", drill_regex, min(4, len(drill_tests))
+        mode, regex, default_shards = "regex", f"({drill_regex})|({RULE_SUITES_REGEX})", min(4, len(drill_tests))
     else:
         if "(?" in tests_raw or len(tests_raw.splitlines()) != 1:
             raise SpecError("tests is one ctest -R regex: CMake's dialect has no (?: ) groups")
         regex = f"({tests_raw})|({drill_regex})" if drill_regex else tests_raw
+        # Kit v4.10, rule 38: the source-scanning rule suites join every regex run. ctest selects a
+        # test once however many alternatives match it, so a regex that names them too runs each once.
+        regex = f"({regex})|({RULE_SUITES_REGEX})"
         mode, default_shards = "regex", 4
     shards = raw.get("shards", default_shards)
     if not isinstance(shards, int) or isinstance(shards, bool) or not 0 <= shards <= 20 or \
@@ -292,7 +296,8 @@ def normalize(raw) -> dict:
     elif not re.match(r"^\d{5,20}$", str(base_run)):
         raise SpecError("base_run is the number of an earlier lane proof run of this tree")
     return {"kit": KIT_VERSION, "note": str(raw.get("note", ""))[:200],
-            "tests": {"mode": mode, "regex": regex, "exclude": exclude, "labels": labels, "shards": shards},
+            "tests": {"mode": mode, "regex": regex, "exclude": exclude, "labels": labels, "shards": shards,
+                      "rule_suites": list(RULE_SUITES) if mode == "regex" else []},
             "drills": drills, "tidy": tidy, "static": bool(raw.get("static", True)),
             "base_run": str(base_run), "web": web, "repeat": repeat,
             "batches": batches, "parallel": parallel, "hooks": hooks, "fail_fast": fail_fast}
