@@ -372,6 +372,15 @@ void UserProfileBackupOfflineProfilesPage::setSeamsForTesting(TestSeams seams) {
 #endif
 
 void UserProfileBackupOfflineProfilesPage::initializePage() {
+    Q_ASSERT(m_statusLabel);
+    if (!m_elevated()) {
+        // The scan is refused before it opens a volume, so it is not run at all: the page says
+        // what the technician needs and what unlocks the step (the wizard is not modal, so the
+        // status bar's Run as Admin stays one click away).
+        updateSummary();
+        m_statusLabel->setText(OfflineProfileSource::elevationRequiredMessage());
+        return;
+    }
     // The scan walks every volume on the machine, so it runs once per visit and on an explicit
     // Rescan -- not on every click that lands back here.
     if (m_volumes.isEmpty()) {
@@ -466,6 +475,16 @@ void UserProfileBackupOfflineProfilesPage::sayNoProfiles(const QString& reason) 
 void UserProfileBackupOfflineProfilesPage::onScanClicked() {
     Q_ASSERT(m_statusLabel);
     if (m_busy) {
+        return;
+    }
+    if (!m_elevated()) {
+        // Running the scan here would be refused before it opened a volume and would re-set the
+        // same refusal, so the button read as dead. Say what the press needs instead.
+        m_statusLabel->setText(
+            tr("S.A.K. is still running as a standard user, so it cannot read another "
+               "installation's registry. Choose Run as Admin in the status bar to restart it as "
+               "administrator, then press Rescan again."));
+        Q_EMIT completeChanged();
         return;
     }
     // A rescan can change every row, so a source prepared before it is let go first.

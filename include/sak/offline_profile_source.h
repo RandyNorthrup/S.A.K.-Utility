@@ -269,15 +269,15 @@ public:
         const QString& typed_recovery_key,
         const ElevatedScriptRunner& run_elevated);
 
+    /// @brief True when the drive holding @p folder can carry a mount point (NTFS, ReFS);
+    ///        false on exFAT or FAT32, or when it cannot be told.
+    [[nodiscard]] static bool folderSupportsMountPoints(const QString& folder);
+
     /// @brief Mount an unmounted volume into a directory under this run's temp folder so a
     ///        GUID-rooted offline tree becomes a path Qt and the backup engine can walk.
     ///        Returns the directory it mounted into. The caller unmounts when done. Refuses when
     ///        the run folder's drive cannot hold a mount point (OfflineVolumeMount then uses a
     ///        drive letter).
-    /// @brief True when the drive holding @p folder can carry a mount point (NTFS, ReFS);
-    ///        false on exFAT or FAT32, or when it cannot be told.
-    [[nodiscard]] static bool folderSupportsMountPoints(const QString& folder);
-
     [[nodiscard]] static std::expected<QString, QString> mountVolumeToRunDirectory(
         const QString& volume_name, const OfflineMountOps& mount_ops);
 

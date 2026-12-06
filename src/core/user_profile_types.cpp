@@ -358,7 +358,13 @@ QJsonObject BackupManifest::toJson() const {
     metadata["version"] = version;
     metadata["created_date"] = created.toString(Qt::ISODate);
     metadata["source_machine"] = source_machine;
-    metadata["offline_source"] = offline_source;
+    // Written only when true. A backup sealed before this field existed has no key in its
+    // metadata, and the digest is recomputed from the manifest this code rebuilds; always
+    // writing "offline_source": false would add a key to every such manifest and fail the
+    // checksum of every backup made by an earlier build. Absent already reads back as false.
+    if (offline_source) {
+        metadata["offline_source"] = true;
+    }
     metadata["sak_utility_version"] = sak_version;
     metadata["backup_type"] = backup_type;
     obj["backup_metadata"] = metadata;

@@ -114,77 +114,58 @@ QString registryErrorText(const QString& action, LSTATUS status) {
     return QStringLiteral("%1 failed: %2").arg(action, text);
 }
 
-/// @brief SeRestorePrivilege (RegLoadKey, RegUnLoadKey) and SeBackupPrivilege (the SAM's
-///        account keys) enabled for as long as an offline hive is loaded, then put back as
-///        they were. The token is the process's, so concurrent holders share one hold.
-class HivePrivilegeHold {
-public:
-    static std::expected<std::shared_ptr<HivePrivilegeHold>, QString> acquire() {
-        static std::mutex mutex;
-        static std::weak_ptr<HivePrivilegeHold> current;
-        const std::lock_guard<std::mutex> lock(mutex);
-        if (auto held = current.lock()) {
-            return held;
-        }
-        auto hold = std::shared_ptr<HivePrivilegeHold>(new HivePrivilegeHold());
-        if (const QString error = hold->enable(); !error.isEmpty()) {
-            return std::unexpected(error);
-        }
-        current = hold;
-        return hold;
-    }
-
-    HivePrivilegeHold(const HivePrivilegeHold&) = delete;
-    HivePrivilegeHold& operator=(const HivePrivilegeHold&) = delete;
-
-    ~HivePrivilegeHold() {
-        if (m_token == nullptr) {
-            return;
-        }
-        if (m_changed) {
-            // PreviousState names exactly the privileges this hold switched on.
-            AdjustTokenPrivileges(m_token,
-                                  FALSE,
-                                  reinterpret_cast<TOKEN_PRIVILEGES*>(&m_previous),
-                                  0,
-                                  nullptr,
-                                  nullptr);
-        }
-        CloseHandle(m_token);
-    }
-
-private:
+// The state one HivePrivilegeHold shares with the others, and the mutex that guards it. The token
+// is the process's, so the holders share ONE state: the first of them records what the token
+// looked like before S.A.K. switched anything, and only the last one puts it back -- to what it
+// recorded, which means a privilege PermissionManager (or anything else) had already enabled stays
+// enabled, and a privilege this machinery enabled is switched off. Ref-counting the state (rather
+// than a weak_ptr that expires before the destructor runs) is what keeps a concurrent acquire()
+// from seeing "already enabled", recording nothing, and losing the privilege.
+struct HiveHoldState {
     struct TwoPrivileges {
         DWORD PrivilegeCount;
         LUID_AND_ATTRIBUTES Privileges[kHivePrivilegeCount];
     };
 
-    HivePrivilegeHold() = default;
+    ~HiveHoldState() {
+        if (token != nullptr && started) {
+            // before holds exactly the privileges this machinery switched, at the values they
+            // had before the first hold.
+            AdjustTokenPrivileges(
+                token, FALSE, reinterpret_cast<TOKEN_PRIVILEGES*>(&before), 0, nullptr, nullptr);
+        }
+        if (token != nullptr) {
+            CloseHandle(token);
+        }
+    }
 
-    QString enable() {
-        if (OpenProcessToken(
-                GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &m_token) == 0) {
-            m_token = nullptr;
+    QString enableAndRecord() {
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token) ==
+            0) {
+            token = nullptr;
             return winErrorText(QStringLiteral("open this process token"));
         }
         TwoPrivileges wanted = {};
         wanted.PrivilegeCount = kHivePrivilegeCount;
+        before.PrivilegeCount = kHivePrivilegeCount;
         if (!LookupPrivilegeValueW(nullptr, kLoadHivePrivilegeName, &wanted.Privileges[0].Luid) ||
             !LookupPrivilegeValueW(nullptr, kBackupReadPrivilegeName, &wanted.Privileges[1].Luid)) {
             return winErrorText(QStringLiteral("look up the backup and restore privileges"));
         }
         wanted.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
         wanted.Privileges[1].Attributes = SE_PRIVILEGE_ENABLED;
-        DWORD previous_size = sizeof(m_previous);
-        if (!AdjustTokenPrivileges(m_token,
+        before.Privileges[0].Luid = wanted.Privileges[0].Luid;
+        before.Privileges[1].Luid = wanted.Privileges[1].Luid;
+        DWORD previous_size = sizeof(before);
+        if (!AdjustTokenPrivileges(token,
                                    FALSE,
                                    reinterpret_cast<TOKEN_PRIVILEGES*>(&wanted),
-                                   sizeof(m_previous),
-                                   reinterpret_cast<TOKEN_PRIVILEGES*>(&m_previous),
+                                   sizeof(before),
+                                   reinterpret_cast<TOKEN_PRIVILEGES*>(&before),
                                    &previous_size)) {
             return winErrorText(QStringLiteral("enable the backup and restore privileges"));
         }
-        m_changed = true;
+        started = true;
         if (GetLastError() == ERROR_NOT_ALL_ASSIGNED) {
             return QStringLiteral(
                 "Administrator access with the backup and restore privileges is required to "
@@ -193,9 +174,66 @@ private:
         return {};
     }
 
-    HANDLE m_token{nullptr};
-    TwoPrivileges m_previous{};
-    bool m_changed{false};
+    HANDLE token{nullptr};
+    TwoPrivileges before{};  // what the token had before this machinery enabled its two privileges
+    bool started{false};     // this machinery is the reason the state exists
+    int holders{0};          // guarded by hiveHoldMutex()
+};
+
+std::mutex& hiveHoldMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+// The state the FIRST hold created; empty when no hold is left. Guarded by hiveHoldMutex(), which
+// the state's destructor runs under, so the restore has a lock of its own.
+std::shared_ptr<HiveHoldState>& hiveHoldState() {
+    static std::shared_ptr<HiveHoldState> state;
+    return state;
+}
+
+/// @brief SeRestorePrivilege (RegLoadKey, RegUnLoadKey) and SeBackupPrivilege (the SAM's
+///        account keys) enabled for as long as an offline hive is loaded, then put back as
+///        they were. The token is the process's, so concurrent holders share one state.
+class HivePrivilegeHold {
+public:
+    static std::expected<std::shared_ptr<HivePrivilegeHold>, QString> acquire() {
+        const std::lock_guard<std::mutex> lock(hiveHoldMutex());
+        auto& shared = hiveHoldState();
+        if (!shared) {
+            // The first hold: enable and record. A failed enable leaves nothing behind.
+            auto fresh = std::make_shared<HiveHoldState>();
+            if (const QString error = fresh->enableAndRecord(); !error.isEmpty()) {
+                return std::unexpected(error);
+            }
+            shared = fresh;
+        }
+        ++shared->holders;
+        auto hold = std::shared_ptr<HivePrivilegeHold>(new HivePrivilegeHold());
+        hold->m_state = shared;
+        return hold;
+    }
+
+    HivePrivilegeHold(const HivePrivilegeHold&) = delete;
+    HivePrivilegeHold& operator=(const HivePrivilegeHold&) = delete;
+
+    ~HivePrivilegeHold() {
+        if (!m_state) {
+            return;
+        }
+        const std::lock_guard<std::mutex> lock(hiveHoldMutex());
+        --m_state->holders;
+        if (m_state->holders == 0) {
+            // Last hold: let go of the shared state here, under the mutex, so the restore runs
+            // before the next acquire() looks at the token.
+            m_state.reset();
+            hiveHoldState().reset();
+        }
+    }
+
+private:
+    HivePrivilegeHold() = default;
+    std::shared_ptr<HiveHoldState> m_state;
 };
 
 enum class Presence {
@@ -1451,20 +1489,6 @@ std::wstring mountApiPath(const QString& path) {
     return (native + QLatin1Char('\\')).toStdWString();
 }
 
-/// @brief True when the volume holding @p folder can carry a mount point (NTFS, ReFS). A run
-///        folder on an exFAT or FAT32 flash drive cannot, so the mount takes a drive letter.
-bool folderSupportsMountPoints(const QString& folder) {
-    std::vector<wchar_t> root(kVolumeNameBufferChars);
-    if (!GetVolumePathNameW(mountApiPath(folder).c_str(), root.data(), kVolumeNameBufferChars)) {
-        return false;
-    }
-    DWORD flags = 0;
-    if (!GetVolumeInformationW(root.data(), nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)) {
-        return false;
-    }
-    return (flags & FILE_SUPPORTS_REPARSE_POINTS) != 0;
-}
-
 /// @brief The highest drive letter no volume, network share or substitution uses, or empty.
 QString freeDriveRoot() {
     constexpr int kFirstUsableLetter = 3;  // D: and later; A: to C: are never handed out
@@ -1511,7 +1535,7 @@ std::expected<QString, QString> OfflineProfileSource::mountVolumeToRunDirectory(
     if (session.isEmpty()) {
         return std::unexpected(QStringLiteral("This run's temporary folder is not established."));
     }
-    if (!folderSupportsMountPoints(session)) {
+    if (!OfflineProfileSource::folderSupportsMountPoints(session)) {
         return std::unexpected(QStringLiteral(
             "S.A.K. runs from a drive that cannot hold a mount point (exFAT or FAT32), so the "
             "volume would need a drive letter instead."));
@@ -1551,7 +1575,17 @@ std::expected<void, QString> OfflineProfileSource::unmountRunDirectory(
 // ---------------------------------------------------------------------------
 
 bool OfflineProfileSource::folderSupportsMountPoints(const QString& folder) {
-    return sak::folderSupportsMountPoints(folder);
+    // A run folder on an exFAT or FAT32 flash drive cannot carry a mount point, so the mount
+    // takes a drive letter instead (OfflineVolumeMount::acquireForRunFolder).
+    std::vector<wchar_t> root(kVolumeNameBufferChars);
+    if (!GetVolumePathNameW(mountApiPath(folder).c_str(), root.data(), kVolumeNameBufferChars)) {
+        return false;
+    }
+    DWORD flags = 0;
+    if (!GetVolumeInformationW(root.data(), nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)) {
+        return false;
+    }
+    return (flags & FILE_SUPPORTS_REPARSE_POINTS) != 0;
 }
 
 std::expected<OfflineVolumeMount, QString> OfflineVolumeMount::acquire(
@@ -1564,7 +1598,7 @@ std::expected<OfflineVolumeMount, QString> OfflineVolumeMount::acquireForRunFold
     if (!OfflineProfileSource::isVolumeGuidPath(volume_name)) {
         return std::unexpected(QStringLiteral("%1 is not a volume GUID path.").arg(volume_name));
     }
-    if (run_folder.isEmpty() || folderSupportsMountPoints(run_folder)) {
+    if (run_folder.isEmpty() || OfflineProfileSource::folderSupportsMountPoints(run_folder)) {
         const auto directory = OfflineProfileSource::mountVolumeToRunDirectory(volume_name,
                                                                                mount_ops);
         if (!directory) {

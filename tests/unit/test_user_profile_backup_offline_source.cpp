@@ -227,12 +227,23 @@ void TestOfflineSourceWizard::unelevatedRefusesWithoutTouchingADisk() {
 
     page->initializePage();
     QVERIFY(settle(page));
-    QCOMPARE(log.scan_calls, 1);
-    QVERIFY(!log.last_scan_elevated);  // the page tells the seam it is not elevated
+    // The scan is refused before it can open a volume, so the page does not run one at all.
+    QCOMPARE(log.scan_calls, 0);
     QCOMPARE(page->statusText(), OfflineProfileSource::elevationRequiredMessage());
     QVERIFY(!page->isComplete());
     QVERIFY(!page->validatePage());
     QCOMPARE(log.prepare_calls, 0);
+    QVERIFY(wizard.scannedUsers().isEmpty());
+
+    // Pressing Rescan says what unlocks it instead of re-setting the refusal, so a press is never
+    // silently a no-op on a page that cannot scan.
+    QVERIFY(QMetaObject::invokeMethod(page, "onScanClicked"));
+    QVERIFY(settle(page));
+    QCOMPARE(log.scan_calls, 0);
+    const QString pressed = page->statusText();
+    QVERIFY(pressed != OfflineProfileSource::elevationRequiredMessage());
+    QVERIFY(pressed.contains(QStringLiteral("Run as Admin"), Qt::CaseInsensitive));
+    QVERIFY(pressed.contains(QStringLiteral("Rescan"), Qt::CaseInsensitive));
     QVERIFY(wizard.scannedUsers().isEmpty());
 }
 
@@ -568,8 +579,9 @@ void TestOfflineSourceWizard::rescanDropsThePreparedSource() {
 }
 
 void TestOfflineSourceWizard::preparingRunsOffTheGuiThreadAndShowsBusy() {
-    // Preparing loads three hives and may mount through the helper (up to 120 s), so it runs off
-    // the GUI thread: the page says it is busy, cannot be completed, and refuses a second press.
+    // Preparing loads the hives and, when the volume has no mount point, mounts it in this
+    // process (up to 120 s), so it runs off the GUI thread: the page says it is busy, cannot be
+    // completed, and refuses a second press.
     UserProfileBackupWizard wizard;
     auto* page = offlinePage(wizard);
     QSemaphore release_prepare;

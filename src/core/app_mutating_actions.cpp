@@ -1903,6 +1903,15 @@ std::optional<AppActionResult> stringListArgRefusal(const QJsonObject& args, con
             return AppActionResult{
                 false, QStringLiteral("every entry of '%1' must be a string").arg(field), {}};
         }
+        // A blank name is refused, never trimmed away: stringListArg drops it, and an empty list
+        // means "every profile", so dropping one would widen the backup past what was asked.
+        if (item.toString().trimmed().isEmpty()) {
+            return AppActionResult{false,
+                                   QStringLiteral("every entry of '%1' must name a profile; a "
+                                                  "blank name would mean every profile")
+                                       .arg(field),
+                                   {}};
+        }
     }
     return std::nullopt;
 }

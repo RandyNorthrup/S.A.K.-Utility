@@ -47,6 +47,26 @@ private Q_SLOTS:
         QVERIFY(folderIsEmpty(out.path()));
     }
 
+    void blankUsernameIsRefusedRatherThanWidenedToEveryProfile() {
+        // An empty username list means "every profile". stringListArg drops blank entries, so a
+        // blank name must be refused before any scan: dropping it would back up every user.
+        for (const QString& action :
+             {QStringLiteral("backup_user_profiles"), QStringLiteral("backup_offline_profiles")}) {
+            QTemporaryDir out;
+            QVERIFY(out.isValid());
+            QJsonObject args{{QStringLiteral("destination_directory"), out.path()},
+                             {QStringLiteral("usernames"), QJsonArray{QStringLiteral("   ")}}};
+            if (action == QStringLiteral("backup_offline_profiles")) {
+                args.insert(QStringLiteral("source_volume"), QStringLiteral("D:"));
+            }
+            const AppActionResult result = m_registry.invoke(action, args);
+            QVERIFY2(!result.success, qPrintable(action));
+            QVERIFY2(result.message.contains(QStringLiteral("usernames")),
+                     qPrintable(result.message));
+            QVERIFY(folderIsEmpty(out.path()));
+        }
+    }
+
     void backupOfflineProfiles_unknownPermissionModeIsRefusedBeforeAnyVolume() {
         QTemporaryDir out;
         QVERIFY(out.isValid());
