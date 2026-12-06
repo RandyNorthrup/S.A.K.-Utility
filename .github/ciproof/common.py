@@ -279,3 +279,21 @@ def run_logged(command: list[str], log: Path, env: dict | None = None) -> int:
             sys.stdout.write(line)
             handle.write(line)
         return process.wait()
+
+# Kit v4.9 (interim until the tree labels them web-host-unit): suites that exist only in a web-host
+# build (A), carry cases or branches compiled only there (B), or exercise product code that differs
+# there (C). The web job builds and runs them in its ON build, as a standard user. Measured on
+# 0304cad46 (CIPROOF, cross-checked by CHAT-MOUNT and NETFIX, 2026-12-03; NETFIX dropped
+# test_ai_tool_families_ported and test_ai_app_action_family_ported_1..5, which link no GUI
+# library and have no ON-only path).
+# Kit v4.9.2 (coordinator, 2026-12-05): test_ai_chat_session_host is off the list (8 suites). Its
+# only ON-only case, panelMount, moved to test_ai_panel_web_mount (a web-runtime suite) in (pm)
+# edb017e28, and the tree drops the suite's web-host-unit label with it; a kept entry would read as
+# "missed" in label mode and fail the run.
+WEB_HOST_UNIT_TESTS = [
+    "test_web_host_loading", "test_web_host_loading_library",                       # A
+    "test_web_host_dll_layout", "test_program_integrity",                            # B
+    "test_ai_assistant_panel_tool_dispatch", "test_main_window_help",                # C: the panel
+    "test_email_inspector_panel",                                                    # C: email preview
+    "test_flows_panel",                                                              # C: flow canvas
+]

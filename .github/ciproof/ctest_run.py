@@ -24,7 +24,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import ctest_statuses, load_spec, parse_qt, part_dir, read_text, run_logged, write_json  # noqa: E402
+from common import (WEB_HOST_UNIT_TESTS, ctest_statuses, load_spec, parse_qt, part_dir,  # noqa: E402
+                    read_text, run_logged, write_json)
 
 KIT = Path(__file__).resolve().parent
 RESULTS = Path("build") / "test_results"
@@ -54,7 +55,16 @@ def keep_results(names: list[str], started: float, out: Path) -> dict[str, dict]
 
 def run_web(out: Path) -> int:
     plan = json.loads(read_text(Path("build") / "ci-plan.json"))
-    names = list(plan["tests"])
+    # Kit v4.9.1: plan_web.ps1's selection (label or kit list); a kit without the file means the list.
+    selection_path = Path("build") / "ci-web-unit.json"
+    selection = (json.loads(read_text(selection_path)) if selection_path.is_file()
+                 else {"selected_by": "kit list", "unit_label": "^product$", "unit": WEB_HOST_UNIT_TESTS,
+                       "missed": [], "extra": [], "absent": []})
+    chosen = set(selection.get("unit") or [])
+    missed_set = set(selection.get("missed") or [])
+    unit = [name for name in plan["tests"] if name in chosen]
+    names = [name for name in plan["tests"] if name not in chosen and name not in missed_set]
+    plan["tests_regex"] = "^(" + "|".join(re.escape(name) for name in names) + ")$" if names else plan["tests_regex"]
     record = {"planned": names, "statuses": {}, "exit": None, "elevated_rerun": None, "results": {}}
     for name in names:
         stale = RESULTS / f"{name}.txt"
@@ -81,12 +91,42 @@ def run_web(out: Path) -> int:
         elevated = ctest_statuses(read_text(elevated_log))
         record["elevated_rerun"] = {"exit": code, "statuses": {name: elevated.get(name, "not run")
                                                                 for name in not_passed}}
+    # Kit v4.9: the web-host unit suites, in this ON build, as a standard user (as T2 runs them OFF).
+    unit_record = {"planned": unit, "statuses": {}, "exit": None, "results": {},
+                   "selected_by": selection.get("selected_by"), "missed": list(selection.get("missed") or []),
+                   "extra": list(selection.get("extra") or [])}
+    if unit:
+        for name in unit:
+            stale = RESULTS / f"{name}.txt"
+            if stale.is_file():
+                stale.unlink()
+        unit_started = time.time()
+        unit_log = out / "web-host-unit-ctest.log"
+        unit_record["exit"] = unelevated_ctest(
+            ["-j", str(os.cpu_count() or 2), "-L", selection.get("unit_label") or "^product$",
+             "-R", "^(" + "|".join(re.escape(name) for name in unit) + ")$"], unit_log)
+        unit_record["seconds"] = round(time.time() - unit_started)
+        unit_statuses = ctest_statuses(read_text(unit_log))
+        unit_record["statuses"] = {name: unit_statuses.get(name, "not run") for name in unit}
+        unit_record["results"] = keep_results(unit, unit_started, out)
+        unit_bad = [name for name in unit if unit_record["statuses"][name] != "Passed"]
+        print(f"\nWEB-HOST UNIT SUITES (ON build): {len(unit) - len(unit_bad)} of {len(unit)} passed"
+              + (f"; not passed: {', '.join(n + ' ' + unit_record['statuses'][n] for n in unit_bad)}"
+                 if unit_bad else ""))
+    # A listed suite this tree's ON build doesn't define is named, never silently dropped.
+    unit_record["absent"] = list(selection.get("absent") or [])
+    if unit_record["missed"]:
+        print(f"WEB-HOST UNIT SUITES: MISSED by the label (on the kit list, defined here): "
+              f"{', '.join(unit_record['missed'])}")
+    record["web_host_unit"] = unit_record
     write_json(out / "web.json", record)
     passed = len(names) - len(not_passed)
     listed = ", ".join(name + " " + record["statuses"][name] for name in not_passed)
     print(f"\nWEB-RUNTIME: {passed} of {len(names)} page suite(s) passed as a standard user"
           + (f"; not passed: {listed}" if not_passed else ""))
-    return 0 if record["exit"] == 0 and not not_passed and names else 1
+    unit_ok = (all(status == "Passed" for status in unit_record["statuses"].values())
+               and not unit_record["missed"])
+    return 0 if record["exit"] == 0 and not not_passed and names and unit_ok else 1
 
 
 def run_repeat(index: int, out: Path) -> int:

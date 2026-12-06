@@ -338,10 +338,40 @@ def main() -> int:
         require("web-host base set built once from this tree (SAK_WEB_HOST=ON)",
                 results["web-base"] == "success" or reused,
                 ("reused from run " + spec["base_run"]) if reused else f"job {results['web-base']}")
+        unit_record = record.get("web_host_unit") or {}
+        unit_planned = list(unit_record.get("planned") or [])
+        unit_statuses = unit_record.get("statuses") or {}
+        unit_missed = list(unit_record.get("missed") or [])
+        unit_failed = any(unit_statuses.get(name) != "Passed" for name in unit_planned) or bool(unit_missed)
+        job_ok = results["web-test"] == "success" or (results["web-test"] == "failure" and unit_failed)
         require("page suites (label web-runtime), standard-user token",
-                results["web-test"] == "success" and bool(planned_web) and not bad,
+                bool(planned_web) and not bad and job_ok,
                 f"{proof['web']['passed']} of {len(planned_web)} passed; job {results['web-test']}"
                 + (f"; not passed: {bad}" if bad else ""))
+        # Kit v4.9: each web-host unit suite (ON build) is its own requirement.
+        proof["web"]["web_host_unit"] = {"planned": len(unit_planned), "statuses": unit_statuses,
+                                         "results": unit_record.get("results") or {},
+                                         "absent": unit_record.get("absent") or [],
+                                         "selected_by": unit_record.get("selected_by") or "kit list",
+                                         "missed": unit_missed, "extra": unit_record.get("extra") or []}
+        for name in unit_planned:
+            status = unit_statuses.get(name, "not run")
+            fails = ((unit_record.get("results") or {}).get(name) or {}).get("fail_lines") or []
+            require(f"web-host unit suites (ON build): {name}", status == "Passed",
+                    status + (f"; {fails[0]}" if fails else ""))
+        # Kit v4.9.1: in label mode, every kit-list suite this build defines must carry the label.
+        if unit_record.get("selected_by") == "label":
+            require("web-host unit suites (ON build): the web-host-unit label covers the kit's list",
+                    not unit_missed,
+                    ("missed: " + ", ".join(unit_missed)) if unit_missed
+                    else f"selected by label: {len(unit_planned)} suite(s)"
+                    + (f"; beyond the kit's list: {', '.join(unit_record.get('extra') or [])}"
+                       if unit_record.get("extra") else ""))
+        if not unit_planned:
+            not_covered.append("web-host unit suites (ON build): none planned (kit before v4.9, or none in this tree)")
+        elif unit_record.get("absent"):
+            not_covered.append("web-host unit suites (ON build) on the kit list but not in this tree: "
+                               + ", ".join(unit_record["absent"]))
     else:
         proof["web"] = {"requested": False}
         not_covered.insert(0, "page and web-runtime suites (no web part in the spec; the T2 build has "
