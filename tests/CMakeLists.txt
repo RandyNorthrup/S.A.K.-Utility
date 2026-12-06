@@ -7500,6 +7500,22 @@ add_test(NAME test_false_green_command_propagation_windows_powershell
 set_tests_properties(
     test_false_green_command_propagation_windows_powershell PROPERTIES TIMEOUT 60)
 
+# The MSBuild argument-escaping probe, in both shells a caller of this tree's build commands uses
+# it from: the one CI runs and Windows PowerShell. Each run prints the argument it handed over, so
+# a passing parse is MSBuild's own and not an artifact of quoting. The probe needs the toolchain the
+# build step uses; a machine without it exits 77, which CTest reports as skipped.
+add_test(NAME test_msbuild_property_escape
+         COMMAND "${SAK_PWSH_EXECUTABLE}" -NoProfile -NonInteractive
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test_msbuild_property_escape.ps1")
+set_tests_properties(test_msbuild_property_escape PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+add_test(NAME test_msbuild_property_escape_windows_powershell
+         COMMAND "${CMAKE_COMMAND}" -E env --unset=PSModulePath
+                 "${SAK_WINDOWS_POWERSHELL_EXECUTABLE}" -NoProfile -NonInteractive
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test_msbuild_property_escape.ps1")
+set_tests_properties(
+    test_msbuild_property_escape_windows_powershell PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
 # Both run the application THIS build produced, passed from the target, never a path under
 # build\Release that may hold some other build's binary; scripts/assert_built_target.ps1
 # refuses a missing, misplaced or stale target.
@@ -7775,6 +7791,7 @@ set(_sak_labels_release_tooling test_startup_budget test_windows_runtime_depende
 set(_sak_labels_tooling
     test_process_capture test_process_capture_windows_powershell test_assert_built_target
     test_run_ctest_no_dialogs test_check_ctest_error_mode test_check_program_imports
+    test_msbuild_property_escape test_msbuild_property_escape_windows_powershell
     test_pinned_download test_run_lizard_js_baseline
     test_cppcheck_qt_slot_classifier
     test_dialog_buttons_deferred
