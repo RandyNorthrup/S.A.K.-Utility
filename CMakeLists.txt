@@ -474,6 +474,7 @@ set(SAK_CORE_SOURCES
     src/core/app_installation_busy.cpp
     src/core/smart_file_filter.cpp
     src/core/windows_user_scanner.cpp
+    src/core/offline_profile_source.cpp
     src/core/permission_manager.cpp
     src/core/user_profile_backup_worker.cpp
     src/core/user_profile_restore_worker.cpp
@@ -586,6 +587,7 @@ set(SAK_CORE_SOURCES
     include/sak/user_profile_progress.h
     include/sak/smart_file_filter.h
     include/sak/windows_user_scanner.h
+    include/sak/offline_profile_source.h
     include/sak/permission_manager.h
     include/sak/user_profile_backup_worker.h
     include/sak/user_profile_restore_worker.h
@@ -833,6 +835,8 @@ set(SAK_GUI_SOURCES
     src/gui/per_user_customization_dialog.cpp
     include/sak/per_user_customization_dialog.h
     src/gui/user_profile_backup_wizard.cpp
+    src/gui/offline_profile_source_page.cpp
+    include/sak/offline_profile_source_page.h
     src/gui/user_profile_backup_wizard_pages.cpp
     src/gui/user_profile_backup_wizard_execute.cpp
     include/sak/user_profile_backup_wizard.h
