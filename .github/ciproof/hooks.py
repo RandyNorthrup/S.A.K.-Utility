@@ -46,7 +46,7 @@ def commit_stage_hooks(config: dict) -> list[tuple[str, str]]:
 
 def main() -> int:
     try:
-        sys.stdout.reconfigure(line_buffering=True)
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     except (AttributeError, ValueError):
         pass
     spec = load_spec()["hooks"]

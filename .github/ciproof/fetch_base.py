@@ -346,6 +346,10 @@ def stream_unpack(zip_path: Path, dest: Path, into: Path, owner: Path) -> bool:
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", required=True)
     parser.add_argument("--run", required=True)

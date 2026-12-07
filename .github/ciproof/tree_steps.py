@@ -494,7 +494,7 @@ def main() -> int:
                         help="check the selection can be reproduced; run nothing")
     args = parser.parse_args()
     try:
-        sys.stdout.reconfigure(line_buffering=True)
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     except (AttributeError, ValueError):
         pass
 

@@ -186,7 +186,7 @@ def run_repeat(index: int, out: Path) -> int:
 
 def main() -> int:
     try:
-        sys.stdout.reconfigure(line_buffering=True)
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     except (AttributeError, ValueError):
         pass
     out = part_dir()

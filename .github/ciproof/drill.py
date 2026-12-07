@@ -312,7 +312,7 @@ def one_drill(index: int, drill: dict, out: Path) -> tuple[dict, bool]:
 
 def main() -> int:
     try:
-        sys.stdout.reconfigure(line_buffering=True)
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     except (AttributeError, ValueError):
         pass
     if len(sys.argv) != 3 or sys.argv[1] != "batch":

@@ -89,6 +89,10 @@ def shard_statuses(part_folder: Path) -> dict[str, str]:
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
     parser = argparse.ArgumentParser()
     parser.add_argument("--parts", required=True)
     parser.add_argument("--shards", required=True)

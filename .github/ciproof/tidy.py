@@ -28,7 +28,7 @@ BASELINE = "scripts/clang_tidy_baseline.txt"
 
 def main() -> int:
     try:
-        sys.stdout.reconfigure(line_buffering=True)
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     except (AttributeError, ValueError):
         pass
     part = int(sys.argv[1])

@@ -32,6 +32,10 @@ def first_error(log: Path) -> str:
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", required=True)
     parser.add_argument("--log-dir", required=True)
