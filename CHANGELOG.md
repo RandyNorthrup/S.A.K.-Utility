@@ -6,6 +6,26 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## Unreleased
+
+- **Back up user profiles from an offline disk** - The User Profiles backup wizard can now point at another
+  installation on a mounted offline volume (a second drive, an old PC's disk, an attached image): S.A.K. Utility
+  reads copies of that system's registry hives (`RegLoadKey` on copies in its own run folder) to name the machine, list its
+  local user profiles and match folders to SIDs. Run from an exFAT or FAT32 drive, it refuses, because
+  copies of the SAM and SYSTEM hives there could not be protected. Only profiles proven to belong to a local
+  account are taken:
+  domain and Entra ID profiles, and every profile on a volume whose SAM or profile list cannot be read,
+  are listed as skipped with the reason. NTUSER.DAT is never part of a backup,
+  and a BitLocker-locked source volume is offered for unlock with its typed recovery key. Elevation is required;
+  unelevated runs refuse with the standard message. A scan of a slow or failing disk can be stopped from the
+  page: the walk asks before each volume, each profile, each file and each default folder it measures, and a
+  stopped scan shows nothing rather than a partial list. The same seam drives the assistant actions
+  `backup_offline_profiles`, `backup_user_profiles` and `restore_user_profiles` (destructive: it can overwrite
+  existing files). End-to-end proof on real
+  hardware, including the BitLocker unlock, is not certified yet; see docs/OFFLINE_PROFILE_RESCUE_PLAN.md.
+
+---
+
 ## v0.9.3 (2026-11-10)
 
 The first release with three-part version numbers; it follows v0.9.2.0. Among the changes below: Partition

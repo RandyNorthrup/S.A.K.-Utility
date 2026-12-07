@@ -455,6 +455,45 @@ private Q_SLOTS:
         QVERIFY(!app_manifest.verifyManifestChecksum());
     }
 
+    void legacyManifestWithoutOfflineSourceStillVerifies() {
+        // A backup sealed before offline_source existed: its metadata carries no such key, and the
+        // stored digest covers exactly that JSON. Loading must not invent the key -- doing so
+        // changed the hashed object and made every older backup fail verification on restore.
+        QJsonObject legacy = sampleManifest().toJson();
+        QJsonObject metadata = legacy.value(QStringLiteral("backup_metadata")).toObject();
+        metadata.remove(QStringLiteral("offline_source"));
+        legacy.insert(QStringLiteral("backup_metadata"), metadata);
+        legacy.remove(QStringLiteral("manifest_checksum"));
+        const QString digest = BackupManifest::checksumOfManifestJson(legacy);
+        legacy.insert(QStringLiteral("manifest_checksum"), digest);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("manifest.json");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(legacy).toJson(QJsonDocument::Compact));
+        file.close();
+
+        const BackupManifest loaded = BackupManifest::loadFromFile(path);
+        QVERIFY(!loaded.offline_source);
+        QCOMPARE(loaded.manifest_checksum, digest);
+        QVERIFY(loaded.verifyManifestChecksum());
+
+        // A manifest this build writes for an offline rescue still names its source, and that
+        // key is part of what the digest covers.
+        BackupManifest offline = sampleManifest();
+        offline.offline_source = true;
+        offline.manifest_checksum = offline.computeManifestChecksum();
+        QVERIFY(offline.toJson()
+                    .value(QStringLiteral("backup_metadata"))
+                    .toObject()
+                    .contains(QStringLiteral("offline_source")));
+        QVERIFY(offline.verifyManifestChecksum());
+        offline.offline_source = false;
+        QVERIFY(!offline.verifyManifestChecksum());
+    }
+
     void manifestChecksumSurvivesSaveLoad() {
         BackupManifest m = sampleManifest();
         m.manifest_checksum = m.computeManifestChecksum();

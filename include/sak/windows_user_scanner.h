@@ -7,6 +7,8 @@
 
 #include <QObject>
 
+#include <functional>
+
 namespace sak {
 
 /**
@@ -74,15 +76,25 @@ public:
     ///        folder -- so a per-folder selection reports a real size, not 0. NOTE:
     ///        the walk stops after @p fileLimit files, so a folder with more files
     ///        than that reports a LOWER-BOUND size, not the exact total.
+    /// @param cancelled Asked before every entry; true leaves the walk at once. The answer is
+    ///        then a lower bound the caller asked to stop caring about, so nothing may show it
+    ///        as a total. Empty never stops, which is what every pre-existing caller passes.
     ///        Unit-testable.
-    [[nodiscard]] static qint64 sumFolderFileSizes(const QString& folderPath, int fileLimit);
+    [[nodiscard]] static qint64 sumFolderFileSizes(const QString& folderPath,
+                                                   int fileLimit,
+                                                   const std::function<bool()>& cancelled = {});
 
     /**
      * @brief Get default folder selections for a user
      * @param profilePath User profile path
+     * @param cancelled Asked before each folder and inside each measurement; true returns no
+     *        selections at all rather than a partial set whose sizes were never read. An
+     *        offline profile on a failing disk can take minutes to measure, so the scan that
+     *        walks it passes its stop request here. Empty never stops.
      * @return Standard folder selections with basic info
      */
-    static QVector<FolderSelection> getDefaultFolderSelections(const QString& profilePath);
+    static QVector<FolderSelection> getDefaultFolderSelections(
+        const QString& profilePath, const std::function<bool()>& cancelled = {});
 
 Q_SIGNALS:
     void scanProgress(int current, int total);
