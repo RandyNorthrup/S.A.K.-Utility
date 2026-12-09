@@ -285,11 +285,18 @@ QString WindowsUserScanner::getProfilePath(const QString& username) {
     return {};
 }
 
-qint64 WindowsUserScanner::sumFolderFileSizes(const QString& folderPath, int fileLimit) {
+qint64 WindowsUserScanner::sumFolderFileSizes(const QString& folderPath,
+                                              int fileLimit,
+                                              const std::function<bool()>& cancelled) {
     qint64 total = 0;
     int count = 0;
     QDirIterator it(folderPath, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext() && count < fileLimit) {
+        // A caller that asked to stop gets the partial sum it will never show: the alternative is
+        // reading the rest of a failing disk's folder to finish a number nobody is waiting for.
+        if (cancelled && cancelled()) {
+            return total;
+        }
         it.next();
         const qint64 sz = it.fileInfo().size();
         // Saturate rather than overflow: file sizes are attacker-influenceable metadata
@@ -353,7 +360,7 @@ void WindowsUserScanner::populateFolderSelections(UserProfile& profile) {
 }
 
 QVector<FolderSelection> WindowsUserScanner::getDefaultFolderSelections(
-    const QString& profilePath) {
+    const QString& profilePath, const std::function<bool()>& cancelled) {
     QVector<FolderSelection> selections;
 
     auto createSelection = [&](FolderType type,
@@ -378,10 +385,13 @@ QVector<FolderSelection> WindowsUserScanner::getDefaultFolderSelections(
             // folder (e.g. .../Documents) looked for .../Documents/Documents and
             // reported 0 for almost every selection.
             sel.size_bytes = WindowsUserScanner::sumFolderFileSizes(fullPath,
-                                                                    kFolderSelectionFileLimit);
-            // Quick file count
+                                                                    kFolderSelectionFileLimit,
+                                                                    cancelled);
+            // Quick file count. A stop asked for during the size walk is honoured here too, so
+            // the count never re-walks the folder the technician just stopped reading.
             QDirIterator it(fullPath, QDir::Files, QDirIterator::Subdirectories);
-            while (it.hasNext() && sel.file_count < kFolderSelectionFileLimit) {
+            while (it.hasNext() && sel.file_count < kFolderSelectionFileLimit &&
+                   !(cancelled && cancelled())) {
                 it.next();
                 sel.file_count++;
             }
@@ -405,6 +415,11 @@ QVector<FolderSelection> WindowsUserScanner::getDefaultFolderSelections(
     createSelection(FolderType::AppData_Roaming, "AppData (Roaming)", "AppData\\Roaming", false);
     createSelection(FolderType::AppData_Local, "AppData (Local)", "AppData\\Local", false);
 
+    if (cancelled && cancelled()) {
+        // Nine partial selections would be read by the caller as nine folders with almost no
+        // files, which is worse than none: the caller knows what an empty answer means here.
+        return {};
+    }
     return selections;
 }
 
