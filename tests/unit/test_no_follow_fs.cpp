@@ -73,6 +73,8 @@ private Q_SLOTS:
     void createNewFileDenyWriteKeepsOthersOut();
     void createUniqueChildIsFreshAndProtected();
     void entryKindReadsTheNameItself();
+    void realizedPathFollowsAJunction();
+    void realizedParentWithinSeesThroughAJunction();
     void attributesAreReadOnEveryFileSystem();
     void heldReadOnlyFileOpensForReadersAndRefusesWriters();
 
@@ -334,6 +336,34 @@ void NoFollowFsTests::entryKindReadsTheNameItself() {
             sak::no_follow::EntryKind::File);
     QVERIFY(sak::no_follow::entryKind(m_root->filePath(QStringLiteral("none"))) ==
             sak::no_follow::EntryKind::Missing);
+}
+
+// QFileInfo::canonicalFilePath leaves a junction in the path (it names the link, not where it
+// points), so a guard built on it let a backup read through a junction under the profile.
+void NoFollowFsTests::realizedPathFollowsAJunction() {
+    const QString link = m_root->filePath(QStringLiteral("link"));
+    QVERIFY(sak::test::createJunction(link, m_canary));
+    const QString target = sak::no_follow::realizedPath(m_canary);
+    QVERIFY(!target.isEmpty());
+    QCOMPARE(sak::no_follow::realizedPath(link).compare(target, Qt::CaseInsensitive), 0);
+    QVERIFY(sak::no_follow::realizedPath(m_root->filePath(QStringLiteral("none"))).isEmpty());
+}
+
+void NoFollowFsTests::realizedParentWithinSeesThroughAJunction() {
+    const QString root_path = m_root->filePath(QStringLiteral("root"));
+    QVERIFY(QDir().mkpath(root_path + QStringLiteral("/inside")));
+    QVERIFY(QDir().mkpath(m_root->filePath(QStringLiteral("rootX"))));
+    QVERIFY(sak::test::createJunction(root_path + QStringLiteral("/link"), m_canary));
+    const QString root = sak::no_follow::realizedPath(root_path);
+    QVERIFY(!root.isEmpty());
+    using sak::no_follow::realizedParentWithin;
+    QVERIFY(realizedParentWithin(root, root_path + QStringLiteral("/file.txt")));
+    QVERIFY(realizedParentWithin(root, root_path + QStringLiteral("/inside/file.txt")));
+    QVERIFY(realizedParentWithin(root, root_path + QStringLiteral("/link")));
+    QVERIFY(!realizedParentWithin(root, root_path + QStringLiteral("/link/") + kCanaryName));
+    QVERIFY(!realizedParentWithin(root, m_root->filePath(QStringLiteral("rootX/file.txt"))));
+    QVERIFY(!realizedParentWithin(root, root_path + QStringLiteral("/missing/file.txt")));
+    QVERIFY(!realizedParentWithin(QString(), root_path + QStringLiteral("/file.txt")));
 }
 
 // Security brief 4a (owner, 2026-11-11): a script a tool reads by name (diskpart /s) is held

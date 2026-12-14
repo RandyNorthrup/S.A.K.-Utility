@@ -14,6 +14,8 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <set>
+#include <string>
 #include <vector>
 
 #include <sddl.h>
@@ -653,10 +655,31 @@ std::expected<void, QString> restrictFileToCurrentUser(const QString& path) {
     return std::unexpected(refusal);
 }
 
+namespace {
+
+/// The privileges PermissionManager enabled for the whole process. Guarded by
+/// PermissionManager::tokenPrivilegeMutex().
+std::set<std::wstring>& privilegesKeptEnabled() {
+    static std::set<std::wstring> names;
+    return names;
+}
+
+}  // namespace
+
+std::mutex& PermissionManager::tokenPrivilegeMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+bool PermissionManager::keepsPrivilegeEnabled(const wchar_t* privilegeName) {
+    return privilegesKeptEnabled().contains(std::wstring(privilegeName));
+}
+
 bool PermissionManager::enablePrivilege(const wchar_t* privilegeName) {
     // Private static; the constructor is the only caller and passes the
     // SE_BACKUP_NAME / SE_RESTORE_NAME / SE_TAKE_OWNERSHIP_NAME literals.
     Q_ASSERT(privilegeName);
+    const std::lock_guard<std::mutex> lock(tokenPrivilegeMutex());
     HANDLE hToken = nullptr;
 
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hToken) ==
@@ -684,7 +707,11 @@ bool PermissionManager::enablePrivilege(const wchar_t* privilegeName) {
     // privilege as enabled.
     const DWORD adjustError = GetLastError();
     CloseHandle(hToken);
-    return adjusted && adjustError != ERROR_NOT_ALL_ASSIGNED;
+    const bool enabled = adjusted && adjustError != ERROR_NOT_ALL_ASSIGNED;
+    if (enabled) {
+        privilegesKeptEnabled().insert(std::wstring(privilegeName));
+    }
+    return enabled;
 }
 
 }  // namespace sak
