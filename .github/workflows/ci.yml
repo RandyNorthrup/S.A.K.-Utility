@@ -516,7 +516,7 @@ jobs:
         if ($digests.Count -ne 1) { throw "Shards computed different build plans: $($digests -join ', ')" }
         $planned = @($plans | ForEach-Object { @($_.tests) } | Sort-Object)
         $tests = [System.Collections.Generic.List[object]]::new()
-        foreach ($file in Get-ChildItem shards -Recurse -Filter ci-registration.json) {
+        foreach ($file in Get-ChildItem shards -Recurse -File -Filter ci-registration.json) {
           foreach ($t in (Get-Content -Raw $file.FullName | ConvertFrom-Json).tests) {
             $tests.Add([ordered]@{ name = $t.name; command = @($t.command) })
           }
