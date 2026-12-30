@@ -1,6 +1,6 @@
 # Offline profile rescue plan (profile from a dead machine's drive into a S.A.K. backup)
 
-STATUS: PROPOSED, in review (PR #12). Not approved by the maintainer; the "Decisions" below are
+STATUS: PROPOSED, in review (PR #14). Not approved by the maintainer; the "Decisions" below are
 this proposal's design choices, open to the maintainer's review. Grounded against the live tree
 on 2026-11-21.
 
@@ -95,7 +95,7 @@ Phase 3 -- wizard source mode (GUI only)
 - The out-of-profile refusal (`per_user_customization_dialog.cpp:354-363`) stays: relative paths are computed against the OFFLINE profile root, so it needs no relaxation -- only that the wizard sets `profile_path` to the offline folder.
 
 Phase 4 -- restore-side honesty (small, no format change)
-- Mapping an offline SID to the destination system: never merge the SID; the existing `PermissionMode::StripAll` default already handles it. `AssignToDestination` works as-is (dispatched in `src/core/user_profile_restore_worker.cpp:1046-1053`). `PreserveOriginal` re-applies a SID the destination machine doesn't know -> the restore wizard must show the offline SID as unresolved rather than promise ownership it can't grant.
+- Mapping an offline SID to the destination system: never merge the SID; the existing `PermissionMode::StripAll` default already handles it. `AssignToDestination` works as-is (dispatched in `UserProfileRestoreWorker::resolvePermissionAction`, `src/core/user_profile_restore_worker.cpp:1024-1038`). `PreserveOriginal` re-applies a SID the destination machine doesn't know -> the restore wizard must show the offline SID as unresolved rather than promise ownership it can't grant.
 - A username collision (destination already has "bob") is the existing path: the technician pairs the source user with the existing account or `CreateNewUser` under the rules at `src/gui/user_profile_restore_wizard_pages.cpp:108-130`, and file-level conflicts follow the existing `ConflictResolution` combo on the options page (`:1481-1484`). Not new behavior.
 - NTUSER.DAT stays out of the payload (filters), so the restored profile gets a fresh hive -- honest behavior, and it must be stated in the wizard's restore summary ("settings and files, not registry settings").
 
@@ -401,7 +401,7 @@ and stays uncertified (see the last bullet).
   between volumes, between profiles, inside each size walk (250,000 files per profile) and
   inside each default-folder measurement (nine folders, up to 10,000 files each, walked for size
   and again for the count). `getDefaultFolderSelections` and `sumFolderFileSizes` take that check
-  with an empty default, so the live scanner keeps its behaviour and a stopped measurement
+  with an empty default, so the live scanner keeps its behavior and a stopped measurement
   returns no selections rather than nine folders that look empty. A stopped scan returns
   `cancelled` with no list at all: a partial list would read as the whole list. `cancelled` is
   checked before `enumeration_ok` by the page, so a stop is never reported as "no offline

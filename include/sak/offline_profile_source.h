@@ -28,7 +28,7 @@ using OfflineElevatedScriptRunner =
 ///        hives are read. A scan of a slow or failing disk takes minutes, and the technician who
 ///        started it must be able to stop it; the check is what lets the walk leave at the next
 ///        boundary instead of at the end. An empty function never cancels, so every existing
-///        caller keeps its behaviour.
+///        caller keeps its behavior.
 using OfflineScanCancel = std::function<bool()>;
 
 /**
