@@ -11,6 +11,7 @@
 #include "sak/rsa_signature.h"
 
 #include <QCryptographicHash>
+#include <QLocale>
 #include <QRegularExpression>
 
 namespace sak::image_catalog {
@@ -41,8 +42,17 @@ bool isHttpsUrl(const QString& url) {
            !parsed.host().isEmpty();
 }
 
+/// A listing's date: ISO ("2026-12-29", with or without a time after it) or written out in
+/// English, as hirensbootcd.org does ("29 December 2026").
 QDate dateFromText(const QString& text) {
-    return QDate::fromString(text.left(kIsoDateLength), Qt::ISODate);
+    const QDate iso = QDate::fromString(text.left(kIsoDateLength), Qt::ISODate);
+    return iso.isValid() ? iso : QLocale::c().toDate(text, QStringLiteral("d MMMM yyyy"));
+}
+
+/// A listing's size in bytes, which a page written for people groups with commas
+/// ("4,728,356,864"); 0 when it is not a number.
+qint64 sizeFromText(QString text) {
+    return text.remove(QLatin1Char(',')).toLongLong();
 }
 
 QString keyDescription(const Catalog& catalog, const QString& key_id) {
@@ -142,7 +152,7 @@ std::expected<void, QString> locateDownload(const Entry& entry,
         }
         release.download_urls.append(*url);
     }
-    const qint64 vendor_size = vars.value(QStringLiteral("size")).toLongLong();
+    const qint64 vendor_size = sizeFromText(vars.value(QStringLiteral("size")));
     release.size_bytes = vendor_size > 0 ? vendor_size : entry.approximate_size_bytes;
     return {};
 }

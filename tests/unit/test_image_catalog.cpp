@@ -292,7 +292,8 @@ void TestImageCatalog::anEntryWithNeitherDiscoveryNorARollingFileIsRefused() {
 }
 
 // Hiren's BootCD PE starts only from a Ventoy drive (owner's ruling, v0.9.4). The flasher knows a
-// copy on disk by its ISO volume label, "HBCD_PE_x64" in v1.0.8, whatever the file is called.
+// copy on disk by its ISO volume label, "HBCD_PE_x64" in v1.0.8 and "HBCD_PE_X64" in v2.0.3,
+// whatever the file is called.
 void TestImageCatalog::hirensIsVentoyOnlyAndKnownByItsVolumeLabel() {
     QStringList ventoy_only;
     QStringList tools;
@@ -310,6 +311,7 @@ void TestImageCatalog::hirensIsVentoyOnlyAndKnownByItsVolumeLabel() {
     QCOMPARE(hirens->flash_method, QStringLiteral("ventoy"));
     const QRegularExpression label(hirens->flash_volume_label);
     QVERIFY(label.match(QStringLiteral("HBCD_PE_x64")).hasMatch());
+    QVERIFY(label.match(QStringLiteral("HBCD_PE_X64")).hasMatch());
     QVERIFY(!label.match(QStringLiteral("Ubuntu 26.04.1 amd64")).hasMatch());
 }
 

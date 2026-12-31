@@ -50,6 +50,11 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   S.A.K.'s own paired evaluation on OpenAI's gpt-5.4-mini and Google's gemini-3.8-flash: with it, the assistant
   passed the required share of test tasks, recalled every fact from before the summary, and read 24% to 31%
   fewer input tokens on long chats than without it.
+- **Hiren's BootCD PE downloads work again** - Hiren's released version 2.0.3 on December 29, 2026 with a new
+  website and a new file name. S.A.K. could no longer read the page, offered version 1.0.8 and then refused the
+  4.4 GB it had downloaded, because the vendor's link delivered the new version. S.A.K. now reads the new page
+  and downloads the version it names. The note that Secure Boot must be turned off is gone: Hiren's says that
+  version 2.0 and later start with it on, and Ventoy asks to enroll its key the first time on each PC.
 - **Known issue: a question may not show again after Retry** - After Retry, a question the AI chat was waiting
   on may not show again. Press Stop and send your message again.
 - **Files, folders and links never open with administrator rights** - When S.A.K. runs as administrator,
@@ -153,7 +158,7 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   or a file moved in is now refused up front when that folder would then hold more than 999 items; the message
   names the folder and how many items it would hold, and nothing is changed. Replacing a file in a full folder
   still works.
-- **The new AI chat's engine (not shown yet)** - The chat that will replace the AI panel now has its own engine,
+- **The new AI chat's engine** - The chat that replaces the old AI panel has its own engine,
   separate from the window. Each message is one turn that always ends exactly once, and Stop works at every point of
   it, including the moment between a tool finishing and the next request. A message typed while the assistant works
   reaches it at its next step and is never dropped. Every tool call gets an answer, even after a Stop, so a chat no
@@ -163,16 +168,16 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   the first request, never mid-turn. A workflow attached to a message, or a call that was waiting for approval when
   S.A.K. closed, runs before the first request; what a tool returns reaches the model marked as data, never as
   instructions.
-- **The new AI chat's page and its view (not shown yet)** - The chat's page is compiled into the program, pinned
+- **The new AI chat's page and its view** - The chat's page is compiled into the program, pinned
   file by file, and refused whole if a single byte of it changes; its third-party parts are credited in the license
-  list. The view that will show it in the AI tab is built: it is made only after the window has painted, with a busy
+  list. The view that shows it in the AI tab is made only after the window has painted, with a busy
   line in its place meanwhile, says plainly why when the browser part cannot load, and offers Retry when the page is
   not ready within ten seconds instead of spinning. The chat talks to the app in a fixed order and refuses anything
   else; it speaks only to the model API. The questions a page must never answer (starting Unattended, the
   restore-point question, a step that can destroy data or asks for administrator rights) open S.A.K.'s own dialog,
   with no button pressed by a stray Enter. A setting lets the chat use the graphics card, with a note that the
-  driver then keeps a cache file in the Windows user folder. The AI tab still shows today's assistant.
-- **The new AI chat keeps its chats (not shown yet)** - Each chat is kept in its own folder inside the app's
+  driver then keeps a cache file in the Windows user folder.
+- **The new AI chat keeps its chats** - Each chat is kept in its own folder inside the app's
   data folder, one line at a time and only ever added to, and a chat opened again after S.A.K. restarts shows what
   it showed and carries on from where it stopped. A chat that was still working when S.A.K. closed opens with that
   turn stopped and any approval it was waiting for closed, to be asked again; nothing runs just because a chat is
@@ -180,7 +185,7 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   message back in the box; the original is never changed and stays in the list. A new chat takes its title from
   its first message and can be renamed. Chats from earlier versions open read-only, with a note to continue in a
   new chat.
-- **The new AI chat writes a report of a chat (not shown yet)** - Typing /report (or /report md, /report txt)
+- **The new AI chat writes a report of a chat** - Typing /report (or /report md, /report txt)
   writes the chat as an HTML, Markdown or plain-text report: what was asked, what ran, what failed and why,
   approvals still waiting, and the files the chat made. Secrets are taken out, and the report is saved only in
   the chat's own reports folder. Open report, Open folder and Save a copy... appear under the chat; a copy goes

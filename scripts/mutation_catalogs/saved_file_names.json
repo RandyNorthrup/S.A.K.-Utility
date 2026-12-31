@@ -11,7 +11,7 @@
       "find": "const QString vendor_name = release.save_as.isEmpty() ? release.file_name : release.save_as;",
       "replace": "const QString vendor_name = release.file_name;",
       "expect": "killed",
-      "why": "Hiren's would be saved as HBCD_PE_x64.iso: hirensIsCheckedAgainstTheHashOnItsOwnSite and namesItsRelease fail."
+      "why": "Hiren's would be saved as HBCD_PE_x64_v2.0.3.iso: hirensIsCheckedAgainstTheHashOnItsOwnSite and namesItsRelease fail."
     },
     {
       "id": "rolling file undated",

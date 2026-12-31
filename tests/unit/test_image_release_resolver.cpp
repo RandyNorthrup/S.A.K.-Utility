@@ -258,6 +258,7 @@ private Q_SLOTS:
     void aRollingFileIsSavedUnderItsBuildDate();
     void aZippedImagesSizeIsItsArchives();
     void hirensIsCheckedAgainstTheHashOnItsOwnSite();
+    void hirensNextReleaseTakesItsDateAndSizeFromThePage();
     void hirensWithoutItsHashOnThePageFallsBackToThePin();
     void aListingMirrorDownFailsOverToTheNext();
     void aListingFormatChangeFallsBackToThePinnedReleaseAndSaysWhy();
@@ -377,7 +378,7 @@ void TestImageReleaseResolver::everyEntryResolvesFromItsRecordedListing_data() {
     row("zorin-core", "18.1", "Zorin-OS-18.1-Core-64-bit.iso", false);
     row("systemrescue", "13.03", "systemrescue-13.03-amd64.iso", true);
     row("rescuezilla", "2.6.2", "rescuezilla-2.6.2-64bit.resolute.iso", false);
-    row("hirens-bootcd-pe", "1.0.8", "HBCD_PE_x64.iso", false);
+    row("hirens-bootcd-pe", "2.0.3", "HBCD_PE_x64_v2.0.3.iso", false);
     row("drweb-livedisk", "9.0", "drweb-livedisk-900-cd.iso", false);
     row("clonezilla", "3.3.3-37", "clonezilla-live-3.3.3-37-amd64.iso", true);
     row("gparted-live", "1.8.1-6", "gparted-live-1.8.1-6-amd64.iso", true);
@@ -467,31 +468,54 @@ void TestImageReleaseResolver::aRollingFileIsSavedUnderItsBuildDate() {
         QStringLiteral("drweb-livedisk-900-cd-%1.iso").arg(release->date.toString(Qt::ISODate)));
 }
 
-// Hiren's BootCD PE: one unversioned file behind hirensbootcd.org's own link, which redirects to a
-// supporter's mirror. The version, size, date and SHA-256 all come from hirensbootcd.org's download
-// page over HTTPS, never from the mirror; the saved name carries the version.
+// Hiren's BootCD PE: a file behind hirensbootcd.org's own link, which redirects to a supporter's
+// mirror. The version, size, date and SHA-256 all come from hirensbootcd.org's download page over
+// HTTPS, never from the mirror. The page is written for people: the date is "29 December 2026" and
+// the size "4,728,356,864 bytes".
 void TestImageReleaseResolver::hirensIsCheckedAgainstTheHashOnItsOwnSite() {
     FakeWeb web;
     const auto release = resolveWith(web, QStringLiteral("hirens-bootcd-pe"));
     QVERIFY2(release, qPrintable(release ? QString() : release.error()));
     QCOMPARE(release->source, ReleaseSource::Latest);
-    QCOMPARE(release->version, QStringLiteral("1.0.8"));
-    QCOMPARE(release->date, QDate(2024, 3, 6));
-    QCOMPARE(release->size_bytes, Q_INT64_C(3'291'686'912));
+    QCOMPARE(release->version, QStringLiteral("2.0.3"));
+    QCOMPARE(release->date, QDate(2026, 12, 29));
+    QCOMPARE(release->size_bytes, Q_INT64_C(4'728'356'864));
     QCOMPARE(release->checksum_algorithm, QStringLiteral("sha256"));
     QCOMPARE(release->expected_digest,
-             QStringLiteral("8c4c670c9c84d6c4b5a9c32e0aa5a55d8c23de851d259207d54679ea774c2498"));
+             QStringLiteral("063acf3d31be05581663d271504332cd1db310a6d8065f7bd76fcba3122c655d"));
     QCOMPARE(release->download_urls,
-             QStringList({QStringLiteral("https://www.hirensbootcd.org/files/HBCD_PE_x64.iso")}));
-    QCOMPARE(savedFileName(*release), QStringLiteral("HBCD_PE_x64-v1.0.8.iso"));
+             QStringList(
+                 {QStringLiteral("https://www.hirensbootcd.org/files/HBCD_PE_x64_v2.0.3.iso")}));
+    QCOMPARE(savedFileName(*release), QStringLiteral("HBCD_PE_x64-v2.0.3.iso"));
     QCOMPARE(web.asked, QStringList({QStringLiteral("https://www.hirensbootcd.org/download/")}));
 }
 
-// A redesigned page that no longer shows the hash is a format change: the pinned v1.0.8 and its
+// A release the catalog does not pin: nothing can fill in for a date or a size the page's own words
+// did not give (the pinned release's date stands in only for the pinned version).
+void TestImageReleaseResolver::hirensNextReleaseTakesItsDateAndSizeFromThePage() {
+    QString page = QString::fromLatin1(fixture(QStringLiteral("hbcd-download.html")));
+    page.replace(QStringLiteral("2.0.3"), QStringLiteral("2.0.10"));
+    page.replace(QStringLiteral("29 December 2026"), QStringLiteral("7 December 2026"));
+    page.replace(QStringLiteral("4,728,356,864"), QStringLiteral("12,345,678"));
+    FakeWeb web;
+    web.bodies.insert(QStringLiteral("https://www.hirensbootcd.org/download/"), page.toLatin1());
+    const auto release = resolveWith(web, QStringLiteral("hirens-bootcd-pe"));
+    QVERIFY2(release, qPrintable(release ? QString() : release.error()));
+    QCOMPARE(release->source, ReleaseSource::Latest);
+    QCOMPARE(release->version, QStringLiteral("2.0.10"));
+    QCOMPARE(release->date, QDate(2026, 12, 7));
+    QCOMPARE(release->size_bytes, Q_INT64_C(12'345'678));
+    QCOMPARE(release->download_urls,
+             QStringList(
+                 {QStringLiteral("https://www.hirensbootcd.org/files/HBCD_PE_x64_v2.0.10.iso")}));
+    QCOMPARE(savedFileName(*release), QStringLiteral("HBCD_PE_x64-v2.0.10.iso"));
+}
+
+// A redesigned page that no longer shows the hash is a format change: the pinned v2.0.3 and its
 // pinned SHA-256 are offered, labeled as the fallback, never a download without a hash.
 void TestImageReleaseResolver::hirensWithoutItsHashOnThePageFallsBackToThePin() {
     QString page = QString::fromLatin1(fixture(QStringLiteral("hbcd-download.html")));
-    page.replace(QStringLiteral("ISO SHA-256"), QStringLiteral("ISO checksum"));
+    page.replace(QStringLiteral("<dt>SHA-256</dt>"), QStringLiteral("<dt>Checksum</dt>"));
     FakeWeb web;
     web.bodies.insert(QStringLiteral("https://www.hirensbootcd.org/download/"), page.toLatin1());
     const auto release = resolveWith(web, QStringLiteral("hirens-bootcd-pe"));
@@ -500,8 +524,8 @@ void TestImageReleaseResolver::hirensWithoutItsHashOnThePageFallsBackToThePin() 
     QVERIFY2(release->fallback_reason.contains(QStringLiteral("format may have changed")),
              qPrintable(release->fallback_reason));
     QCOMPARE(release->expected_digest,
-             QStringLiteral("8c4c670c9c84d6c4b5a9c32e0aa5a55d8c23de851d259207d54679ea774c2498"));
-    QCOMPARE(savedFileName(*release), QStringLiteral("HBCD_PE_x64-v1.0.8.iso"));
+             QStringLiteral("063acf3d31be05581663d271504332cd1db310a6d8065f7bd76fcba3122c655d"));
+    QCOMPARE(savedFileName(*release), QStringLiteral("HBCD_PE_x64-v2.0.3.iso"));
 }
 
 void TestImageReleaseResolver::aListingMirrorDownFailsOverToTheNext() {

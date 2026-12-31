@@ -228,16 +228,20 @@ Excluded, with the reason:
 | TrueNAS CORE | Legacy; TrueNAS CE replaces it |
 
 **Hiren's BootCD PE (owner, 2026-11-17).** Downloaded for the user from the official link
-`https://www.hirensbootcd.org/files/HBCD_PE_x64.iso` (it redirects to a supporter's mirror,
-`mirrors.sonic.net` on 2026-11-16); never redistributed by S.A.K. Its terms are "All Rights
-Reserved". The version, size, date and SHA-256 come from `https://www.hirensbootcd.org/download/`
-over HTTPS at run time (recorded fixture `tests/fixtures/image_catalog/listings/hbcd-download.html`;
-a page that loses the hash row falls back to the pinned v1.0.8 and its pinned SHA-256
-`8c4c670c...2498`, labelled as the fallback). No vendor signature exists; the dialog says
-"Verified against the vendor's published SHA-256 (no vendor signature)" and "Secure Boot must be
-turned off to start Hiren's BootCD PE". Saved as `HBCD_PE_x64-v<version>.iso`. It goes on a Ventoy
-drive only: the raw writer refuses it by its ISO volume label (`HBCD_PE_x64`), whatever the file is
-called, and says to use "Add to a Ventoy drive".
+`https://www.hirensbootcd.org/files/HBCD_PE_x64_v<version>.iso` (it redirects to a supporter's
+mirror, `mirror.radwebhosting.com` on 2026-12-31); never redistributed by S.A.K. Its terms are "All
+Rights Reserved". The version, size, date and SHA-256 come from
+`https://www.hirensbootcd.org/download/` over HTTPS at run time (recorded fixture
+`tests/fixtures/image_catalog/listings/hbcd-download.html`; a page that loses the hash row falls back
+to the pinned v2.0.3 and its pinned SHA-256 `063acf3d...655d`, labeled as the fallback). The vendor
+released v2.0.3 with a new site and a versioned file name on 2026-12-29; the nightly's live check
+found it (issue #20). No vendor signature exists; the dialog says
+"Verified against the vendor's published SHA-256 (no vendor signature)". Secure Boot: v1.0.8 needed
+it off; the vendor states that v2.0 and later start with it on (its changelog, read 2026-12-31; not
+tested by S.A.K.), and that Ventoy asks to enroll its key once per PC, so the dialog says that.
+Saved as `HBCD_PE_x64-v<version>.iso`. It goes on a Ventoy drive only: the raw writer refuses it by
+its ISO volume label (`HBCD_PE_x64`; `HBCD_PE_X64` in v2.0.3), whatever the file is called, and says
+to use "Add to a Ventoy drive".
 
 **Integrity by default.** Vendor signatures are checked wherever the vendor signs (OpenPGP v4 in
 process: RSA through Windows CNG, Ed25519 through vendored Monocypher 4.0.3; clearsigned and

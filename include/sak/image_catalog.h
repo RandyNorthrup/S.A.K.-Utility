@@ -28,8 +28,9 @@
 ///  - pinned {version, date, vars}: the release offered when discovery cannot run. The dialog
 ///    says so. rolling_file entries (one fixed file the vendor rebuilds) have no discovery.
 ///  - file, mirrors: the file's name and every HTTPS URL it can come from, tried in order.
-///  - save_as: the name the image is saved under when the vendor's own file name carries no
-///    version (Hiren's HBCD_PE_x64.iso is saved as HBCD_PE_x64-v{version}.iso).
+///  - save_as: the name the image is saved under when it is not the vendor's own file name
+///    (Hiren's keeps HBCD_PE_x64-v{version}.iso, the name S.A.K. gave it while the vendor's file
+///    had no version in its name).
 ///  - checksum {algorithm: sha256|sha512|sha1|md5, format: sums|bare|clearsigned|var, entry,
 ///    var, quorum, sources [{url, signature}]}: where the vendor publishes the digest. An
 ///    unsigned checksum with quorum 2 must be published identically by two sources.

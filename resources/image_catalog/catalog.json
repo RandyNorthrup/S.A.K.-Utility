@@ -1074,18 +1074,18 @@
       "category": "recovery",
       "description": "A Windows 11 PE rescue desktop for PCs that will not start: backup and imaging, data recovery, password reset, partitioning, malware removal and hardware diagnostics.",
       "homepage": "https://www.hirensbootcd.org",
-      "notes": "Verified against the vendor's published SHA-256 (no vendor signature). Secure Boot must be turned off to start Hiren's BootCD PE. S.A.K. adds it to a Ventoy USB drive; it is never written to a drive raw.",
-      "approximate_size_mib": 3140,
+      "notes": "Verified against the vendor's published SHA-256 (no vendor signature). S.A.K. adds it to a Ventoy USB drive; it is never written to a drive raw. With Secure Boot on, Ventoy asks to enroll its key the first time it starts on a PC.",
+      "approximate_size_mib": 4510,
       "boot": {
         "firmware": "uefi+bios",
-        "secure_boot": false
+        "secure_boot": true
       },
       "pinned": {
-        "version": "1.0.8",
-        "date": "2024-03-06",
+        "version": "2.0.3",
+        "date": "2026-12-29",
         "vars": {
-          "sha256": "8c4c670c9c84d6c4b5a9c32e0aa5a55d8c23de851d259207d54679ea774c2498",
-          "size": "3291686912"
+          "sha256": "063acf3d31be05581663d271504332cd1db310a6d8065f7bd76fcba3122c655d",
+          "size": "4728356864"
         }
       },
       "discovery": [
@@ -1094,13 +1094,13 @@
           "urls": [
             "https://www.hirensbootcd.org/download/"
           ],
-          "pattern": "(?s)\"dateModified\":\"(?<date>\\d{4}-\\d\\d-\\d\\d)T.*?Hiren(?:'|&#0?39;|&#8217;|\\x{2019})s BootCD PE x64 \\(v(?<version>\\d+(?:\\.\\d+)+)\\).*?<strong>Filesize</strong></td>\\s*<td[^>]*>[^<]*?\\((?<size>\\d+) bytes\\).*?<strong>ISO SHA-256</strong></td>\\s*<td[^>]*>\\s*(?<sha256>[0-9a-fA-F]{64})\\s*<"
+          "pattern": "(?s)<h2>\\s*Hiren(?:'|&#0?39;|&#8217;|\\x{2019})s BootCD PE x64 v(?<version>\\d+(?:\\.\\d+)+)\\s*</h2>.*?\\breleased (?<date>\\d{1,2} [A-Z][a-z]+ \\d{4})\\b.*?href=\"/files/HBCD_PE_x64_v\\k<version>\\.iso\".*?<dt>File size</dt>\\s*<dd>[^<]*?\\((?<size>\\d[\\d,]*) bytes\\).*?<dt>SHA-256</dt>\\s*<dd>\\s*(?:<span[^>]*>\\s*)?<code[^>]*>\\s*(?<sha256>[0-9a-fA-F]{64})\\s*<"
         }
       ],
-      "file": "HBCD_PE_x64.iso",
+      "file": "HBCD_PE_x64_v{version}.iso",
       "save_as": "HBCD_PE_x64-v{version}.iso",
       "mirrors": [
-        "https://www.hirensbootcd.org/files/HBCD_PE_x64.iso"
+        "https://www.hirensbootcd.org/files/{file}"
       ],
       "checksum": {
         "algorithm": "sha256",
