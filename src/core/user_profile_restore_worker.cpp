@@ -202,9 +202,11 @@ bool createRestoreRecoveryCopy(const QString& final_dest_path) {
 // temp/old paths must not be guessable: a fixed suffix let a local attacker pre-plant a
 // dangling symlink at the known path in the window between QFile::remove and QFile::copy, so
 // the copy would follow it and write outside the profile root. A 64-bit random token closes
-// that (QFile::copy still refuses to overwrite an existing target = fail closed).
+// that (the copy also refuses an existing target = fail closed). It comes from system(), the
+// operating system's generator: global() is a seeded generator, and whoever learns its state
+// knows every later name.
 QString makeRestoreTempPath(const QString& final_dest_path, const QString& tag) {
-    const quint64 token = QRandomGenerator::global()->generate64();
+    const quint64 token = QRandomGenerator::system()->generate64();
     return final_dest_path + QStringLiteral(".sak-") + tag + QLatin1Char('-') +
            QString::number(token, kHexBase) + QStringLiteral(".tmp");
 }

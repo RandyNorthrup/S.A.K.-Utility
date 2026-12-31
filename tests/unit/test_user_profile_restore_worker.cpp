@@ -26,6 +26,7 @@
 
 #include <QDir>
 #include <QMutex>
+#include <QRandomGenerator>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -192,6 +193,7 @@ private Q_SLOTS:
 
     // ---- B7-10: overwrite replaces via rename-aside, leaving no temp artifacts ----
     void overwriteRestoreLeavesNoTempArtifacts();
+    void restoreStagingNamesCannotBePredicted();
 
     // ---- R3-02/R3-15: failures are counted and fail the overall result ----
     void unknownMergeModeFailsClosed();
@@ -1518,6 +1520,73 @@ void UserProfileRestoreWorkerTests::overwriteRestoreLeavesNoTempArtifacts() {
     QFile recovery(destBase + "data.txt.sakbak");
     QVERIFY(recovery.open(QIODevice::ReadOnly));
     QCOMPARE(recovery.readAll(), QByteArray("tiny"));
+}
+
+// ===========================================================================
+// The staging names of a replace come from the operating system's random generator. This plays
+// the attacker who knows the state of the process's shared seeded generator: a copy of it gives
+// the next names it would make, and a folder waits at each one. A restore that took its names
+// from that generator would meet a folder at its staging path and fail.
+// ===========================================================================
+void UserProfileRestoreWorkerTests::restoreStagingNamesCannotBePredicted() {
+    QTemporaryDir backupDir;
+    QVERIFY(backupDir.isValid());
+    createBackupTree(backupDir,
+                     QStringLiteral("PUser"),
+                     {QStringLiteral("Documents/data.txt")},
+                     QByteArray(5000, 'X'));
+
+    QTemporaryDir destDir;
+    QVERIFY(destDir.isValid());
+    qputenv("SystemDrive", destDir.path().toLocal8Bit());
+
+    const QString destBase = destDir.path() + "/Users/PUser/Documents/";
+    QVERIFY(writeFile(destBase + "data.txt", "tiny"));
+
+    auto folder = makeFolder(sak::FolderType::Documents,
+                             QStringLiteral("Documents"),
+                             QStringLiteral("Documents"),
+                             5000,
+                             1);
+    auto manifest = buildManifest(QStringLiteral("PUser"), {folder});
+    auto mapping = makeMapping(QStringLiteral("PUser"));
+    mapping.mode = sak::MergeMode::MergeIntoDestination;
+
+    // Two copies one 32-bit step apart: a name takes two steps, and anything else in the process
+    // may have taken an odd number of them first.
+    constexpr int kPredictedNames = 64;
+    constexpr int kHex = 16;
+    QRandomGenerator even(*QRandomGenerator::global());
+    QRandomGenerator odd(even);
+    odd.generate();
+    const QDir dest(destBase);
+    for (int i = 0; i < kPredictedNames; ++i) {
+        for (const quint64 token : {even.generate64(), odd.generate64()}) {
+            for (const auto* tag : {"restore", "old"}) {
+                QVERIFY(dest.mkdir(QStringLiteral("data.txt.sak-%1-%2.tmp")
+                                       .arg(QLatin1String(tag), QString::number(token, kHex))));
+            }
+        }
+    }
+
+    sak::UserProfileRestoreWorker worker;
+    QSignalSpy completeSpy(&worker, &sak::UserProfileRestoreWorker::restoreComplete);
+    QVERIFY(completeSpy.isValid());
+    worker.startRestore(backupDir.path(),
+                        manifest,
+                        {mapping},
+                        {sak::ConflictResolution::KeepLarger,
+                         sak::PermissionMode::PreserveOriginal,
+                         false,
+                         true,
+                         {}});
+
+    QTRY_COMPARE_WITH_TIMEOUT(completeSpy.count(), 1, kRestoreFinishWaitMs);
+    QCOMPARE(completeSpy.first().at(0).toBool(), true);
+
+    QFile result(destBase + "data.txt");
+    QVERIFY(result.open(QIODevice::ReadOnly));
+    QCOMPARE(result.readAll(), QByteArray(5000, 'X'));
 }
 
 // ===========================================================================

@@ -55,6 +55,10 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   4.4 GB it had downloaded, because the vendor's link delivered the new version. S.A.K. now reads the new page
   and downloads the version it names. The note that Secure Boot must be turned off is gone: Hiren's says that
   version 2.0 and later start with it on, and Ventoy asks to enroll its key the first time on each PC.
+- **A restore's temporary file names cannot be predicted** - When a user profile restore replaces a file, it
+  first writes the new copy under a temporary name with a random part. That part now comes from Windows' own
+  random generator, as S.A.K.'s other temporary names do, so another program on the PC cannot work out the name
+  and get in the restore's way.
 - **Known issue: a question may not show again after Retry** - After Retry, a question the AI chat was waiting
   on may not show again. Press Stop and send your message again.
 - **Files, folders and links never open with administrator rights** - When S.A.K. runs as administrator,
