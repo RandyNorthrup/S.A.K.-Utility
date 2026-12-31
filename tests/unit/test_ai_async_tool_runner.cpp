@@ -131,7 +131,7 @@ private Q_SLOTS:
         // A fresh job now runs and delivers normally. It is trivial work, so it can
         // complete before the main thread reaches the wait.
         QVERIFY(runner.start([]() { return QJsonObject{{QStringLiteral("fresh"), true}}; }));
-        // The token is per-job: start() must lower it, or the fresh job inherits the cancelled
+        // The token is per-job: start() must lower it, or the fresh job inherits the canceled
         // predecessor's raise and cooperative Work returns instantly.
         QVERIFY(!token->load());
         QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 5000);

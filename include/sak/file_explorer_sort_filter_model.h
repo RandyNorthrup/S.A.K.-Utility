@@ -42,7 +42,8 @@ private:
     QString m_name_filter;
     bool m_show_hidden_items{false};
     FileExplorerFolderSortPlacement m_folder_placement{
-        FileExplorerFolderSortPlacement::FoldersFirst};
+        FileExplorerFolderSortPlacement::FoldersFirst,
+    };
     QSet<QString> m_tag_filter_paths;
     bool m_tag_filter_active{false};
 };

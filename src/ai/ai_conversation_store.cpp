@@ -3,14 +3,17 @@
 
 #include "sak/ai/ai_conversation_store.h"
 
+#include "sak/ai/ai_conversation_files.h"
+#include "sak/ai/ai_conversation_record_log.h"
 #include "sak/ai/ai_credential_store.h"
 #include "sak/ai/ai_paths.h"
 #include "sak/ai/ai_secret_redaction.h"
 #include "sak/app_action_guards.h"
+#include "sak/app_paths.h"
 #include "sak/cleanup_worker.h"
 #include "sak/format_utils.h"
 #include "sak/logger.h"
-#include "sak/reused_line_buffer.h"
+#include "sak/no_follow_fs.h"
 #include "sak/windows_reserved_names.h"
 
 #include <QDir>
@@ -21,7 +24,6 @@
 #include <QJsonObject>
 #include <QReadWriteLock>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QUuid>
 
 #include <algorithm>
@@ -39,18 +41,25 @@ namespace {
 constexpr auto kManifestFile = "manifest.json";
 constexpr auto kTranscriptFile = "transcript.jsonl";
 constexpr auto kCommandsFile = "commands.jsonl";
-constexpr auto kContextFile = "context.jsonl";
+using conversation_files::kContextFile;
+// The canonical turn items (TurnHistoryStore, docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md 4.2).
+constexpr auto kTurnsFile = "turns.jsonl";
+// The chat's item log (AiSessionItemLog, harness phase H6): what a restarted chat shows.
+constexpr auto kItemsFile = "items.jsonl";
 constexpr auto kUsageFile = "usage.json";
 constexpr auto kMemoryFile = "memory.md";
-constexpr int kSessionArtifactSchemaVersion = 1;
 constexpr qint64 kMaxMemoryBytes = 256LL * 1024LL;
 constexpr qint64 kMaxMemoryRecoveryReadBytes = 4LL * 1024LL * 1024LL;
 constexpr qint64 kTrimmedMemoryBytes = 192LL * 1024LL;
-constexpr qint64 kMaxSessionJsonlLineBytes = 4LL * 1024LL * 1024LL;
 constexpr qint64 kMaxTranscriptJsonlBytes = 32LL * 1024LL * 1024LL;
 constexpr qint64 kMaxCommandsJsonlBytes = 32LL * 1024LL * 1024LL;
-constexpr qint64 kMaxContextJsonlBytes = 8LL * 1024LL * 1024LL;
-constexpr qint64 kMaxSearchAggregateBytes = 128LL * 1024LL * 1024LL;
+using conversation_files::kMaxContextJsonlBytes;
+// Tool outputs make the turn history the largest session file; past this a chat is far beyond
+// any model's window, and an append is refused rather than the file grown without bound.
+constexpr qint64 kMaxTurnsJsonlBytes = 64LL * 1024LL * 1024LL;
+// The item log keeps each folded item once more as the chat shows it; its own cap, the
+// same size, refuses an append past it rather than growing the file without bound.
+constexpr qint64 kMaxItemsJsonlBytes = 64LL * 1024LL * 1024LL;
 constexpr int kMaxSearchSessionsScanned = 250;
 constexpr int kMaxSessionSearchResults = 100;
 constexpr qint64 kMaxManifestBytes = 64LL * 1024LL;
@@ -74,6 +83,12 @@ std::function<void(const QString&)> g_before_manifest_write_hook;
 std::function<void(const QString&)> g_before_artifact_child_open_hook;
 std::function<void(const QString&)> g_before_artifact_leaf_temp_open_hook;
 std::function<void(const QString&)> g_before_artifact_leaf_publish_hook;
+// The root a store made without one uses, when a test has set one.
+QString g_default_root_for_testing;
+
+// The manifest hooks' file-open and file-read hooks run inside a manifest's read, and
+// beforeManifestWrite inside a manifest's write, both under manifestMutex (not recursive): a hook
+// that lists, opens or writes a store from there deadlocks.
 
 detail::StoreFileLoadHooks manifestLoadHooks() {
     return {.before_file_open = g_before_manifest_file_open_hook,
@@ -248,6 +263,36 @@ QString boundedMemorySection(const QString& body, qint64 max_bytes) {
         .arg(QString::fromUtf8(encoded.mid(cut)));
 }
 
+void setError(QString* error_message, const QString& message) {
+    if (error_message != nullptr) {
+        *error_message = message;
+    }
+}
+
+// The folder holding @p path, held without following a link (owner ruling 2026-11-11, F-L4-1).
+std::expected<sak::no_follow::HeldDirectory, QString> holdParentFolder(const QString& path,
+                                                                       bool create) {
+    return sak::app_paths::holdFolder(QFileInfo(path).absolutePath(), create);
+}
+
+// Replace the whole content of @p path: staged under a random name in its held folder and
+// published by a rename, so a reader sees the old file or the new one and a link at the name is
+// replaced, never written through. It used to be QSaveFile at the path (F-L4-1).
+bool replaceStoreFile(const QString& path,
+                      const QByteArray& bytes,
+                      const QString& failure,
+                      QString* error_message) {
+    const auto folder = holdParentFolder(path, false);
+    const std::expected<void, QString> written =
+        folder ? sak::no_follow::replaceFile(*folder, QFileInfo(path).fileName(), bytes)
+               : std::expected<void, QString>(std::unexpected(folder.error()));
+    if (written) {
+        return true;
+    }
+    setError(error_message, QStringLiteral("%1: %2").arg(failure, written.error()));
+    return false;
+}
+
 // Append one already-assembled memory record, VERIFYING that it actually reached the file.
 //
 // The three writes this replaces discarded every return value, and the close() alongside them, so
@@ -256,30 +301,16 @@ QString boundedMemorySection(const QString& body, qint64 max_bytes) {
 // "memory saved" for a memory that was not. Writing the record as a SINGLE buffer also means a
 // failure cannot leave a half-written heading with no body under it.
 bool appendMemoryRecord(const QString& path, const QByteArray& record, QString* error_message) {
-    QFile file(path);
-    if (!file.open(QIODevice::Append)) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Could not append memory: %1").arg(file.errorString());
-        }
-        return false;
-    }
-    const qint64 start_size = file.size();
-    const qint64 written = file.write(record);
-    const bool flushed = file.flush();
-    if (written == record.size() && flushed && file.error() == QFileDevice::NoError) {
+    // In the session folder held without following a link, and never through a link at the
+    // file's name (F-L4-1); appendToFile cuts a short write back so no half record is left.
+    const auto folder = holdParentFolder(path, false);
+    const std::expected<void, QString> appended =
+        folder ? sak::no_follow::appendToFile(*folder, QFileInfo(path).fileName(), record)
+               : std::expected<void, QString>(std::unexpected(folder.error()));
+    if (appended) {
         return true;
     }
-    const QString write_error = file.errorString();
-    const bool restored = start_size >= 0 && file.resize(start_size);
-    if (error_message != nullptr) {
-        *error_message = QStringLiteral("Could not append memory: wrote %1 of %2 bytes (%3)")
-                             .arg(written)
-                             .arg(record.size())
-                             .arg(write_error);
-        if (!restored) {
-            error_message->append(QStringLiteral("; partial memory record could not be removed"));
-        }
-    }
+    setError(error_message, QStringLiteral("Could not append memory: %1").arg(appended.error()));
     return false;
 }
 
@@ -305,12 +336,6 @@ QString compactedMemoryText(const QString& existing) {
         out += QStringLiteral("\n\n");
     }
     return out;
-}
-
-void setError(QString* error_message, const QString& message) {
-    if (error_message != nullptr) {
-        *error_message = message;
-    }
 }
 
 int boundedSearchResultCount(int requested) {
@@ -367,6 +392,20 @@ bool manifestPromptFieldValid(const QJsonObject& object,
     return false;
 }
 
+/// The history facts @p object records; each left none when absent or not of its type (a
+/// manifest from before them, or one we never wrote: filled again from the item log).
+void readHistoryFacts(const QJsonObject& object, AiSessionInfo* info) {
+    const QJsonValue forked_from = object.value(QStringLiteral("forked_from"));
+    if (forked_from.isString()) {
+        info->forked_from = forked_from.toString();
+    }
+    // A whole number (toInteger gives the default for anything else).
+    const qint64 count = object.value(QStringLiteral("finished_turns")).toInteger(-1);
+    if (count >= 0 && count <= std::numeric_limits<int>::max()) {
+        info->finished_turns = static_cast<int>(count);
+    }
+}
+
 std::optional<ParsedManifest> parseManifestBytes(const QString& directory_name,
                                                  const QString& session_path,
                                                  const QByteArray& bytes,
@@ -404,23 +443,181 @@ std::optional<ParsedManifest> parseManifestBytes(const QString& directory_name,
         return std::nullopt;
     }
     const QJsonValue prompt_value = object.value(QStringLiteral("has_prompt"));
-    return ParsedManifest{.info = AiSessionInfo{.id = id,
-                                                .title = title,
-                                                .path = session_path,
-                                                .created_at = created,
-                                                .updated_at = updated,
-                                                .has_prompt = prompt_value.toBool(false)},
-                          .has_prompt_recorded = prompt_value.isBool()};
+    // Keys this reader does not know are left alone: they are read by name, never all of them.
+    AiSessionInfo info{
+        .id = id,
+        .title = title,
+        .path = session_path,
+        .created_at = created,
+        .updated_at = updated,
+        .has_prompt = prompt_value.toBool(false),
+        .forked_from = std::nullopt,
+        .finished_turns = std::nullopt,
+    };
+    readHistoryFacts(object, &info);
+    return ParsedManifest{.info = std::move(info), .has_prompt_recorded = prompt_value.isBool()};
 }
 
-QByteArray manifestJson(const AiSessionInfo& session) {
+/// The manifest keys this S.A.K. knows, as @p session says them.
+QJsonObject manifestObject(const AiSessionInfo& session) {
     QJsonObject root;
     root[QStringLiteral("id")] = session.id;
     root[QStringLiteral("title")] = session.title;
     root[QStringLiteral("created_at")] = session.created_at.toString(Qt::ISODateWithMs);
     root[QStringLiteral("updated_at")] = session.updated_at.toString(Qt::ISODateWithMs);
     root[QStringLiteral("has_prompt")] = session.has_prompt;
-    return QJsonDocument(root).toJson(QJsonDocument::Indented);
+    // H6's history facts, only once recorded: a manifest without them is filled from the item log.
+    if (session.forked_from.has_value()) {
+        root.insert(QStringLiteral("forked_from"), *session.forked_from);
+    }
+    if (session.finished_turns.has_value()) {
+        root.insert(QStringLiteral("finished_turns"), *session.finished_turns);
+    }
+    return root;
+}
+
+/// @p known laid over the manifest object @p on_disk: every key in @p known is what it says, and
+/// every other key stays exactly as it was. A key this S.A.K. does not know (a newer S.A.K.'s) is
+/// never dropped by a rewrite, and neither is a known key @p known leaves out (has_prompt for a
+/// manifest from before it, when only the history facts are written).
+QByteArray mergedManifest(QJsonObject on_disk, const QJsonObject& known) {
+    for (auto it = known.constBegin(); it != known.constEnd(); ++it) {
+        on_disk.insert(it.key(), it.value());
+    }
+    return QJsonDocument(on_disk).toJson(QJsonDocument::Indented);
+}
+
+/// A chat's manifest as it is on disk now: its whole object (keys this S.A.K. does not know
+/// included) and what this S.A.K. reads in it.
+struct ManifestOnDisk {
+    QJsonObject object;
+    ParsedManifest parsed;
+};
+
+/// Chat @p session_id's manifest under @p root_dir, read as openSession reads it, through the
+/// store's child loader (never following a link). Nothing when it is missing or cannot be read.
+/// No test hooks: this is the read inside a write, not a read the hooks stand in front of.
+std::optional<ManifestOnDisk> readManifestOnDisk(const QString& root_dir,
+                                                 const QString& session_id,
+                                                 QStringList* errors) {
+    std::optional<ManifestOnDisk> found;
+    const auto consume = [&found, errors](const QString& directory_name,
+                                          const QString& session_path,
+                                          const QByteArray& bytes) {
+        auto parsed = parseManifestBytes(directory_name, session_path, bytes, errors);
+        if (!parsed) {
+            return false;
+        }
+        found = ManifestOnDisk{
+            .object = QJsonDocument::fromJson(bytes).object(),
+            .parsed = std::move(*parsed),
+        };
+        return true;
+    };
+    const detail::StoreChildFileLoadOptions options{
+        .policy = manifestLoadPolicy(),
+        .hooks = detail::StoreFileLoadHooks(),
+        .consume = consume,
+    };
+    if (detail::loadStoreChildDirectoryFile(root_dir, session_id, options, errors) !=
+        detail::StoreChildFileLoadResult::Loaded) {
+        return std::nullopt;
+    }
+    return found;
+}
+
+/// Logs a write that meets a larger finished-turn count on disk than its own: another holder of
+/// the chat counted past this store's record (kept), or an overcount the log corrects (written
+/// down, as a chat opens).
+void noteLargerTurnCount(const QString& session_id,
+                         const AiSessionInfo& on_disk,
+                         const QJsonObject& known) {
+    const QString key = QStringLiteral("finished_turns");
+    if (on_disk.finished_turns.has_value() && known.contains(key) &&
+        known.value(key).toInt() < *on_disk.finished_turns) {
+        sak::logWarning("AI session {} manifest has {} finished turns, more than this write's {}",
+                        session_id.toStdString(),
+                        *on_disk.finished_turns,
+                        known.value(key).toInt());
+    }
+}
+
+/// A store's own record never takes back a finished-turn count another holder of the chat wrote
+/// (the legacy panel's store and the chat's can both have one chat open): counts only grow, so
+/// the larger stays. Only an ordinary write: a count read from the chat's log is written exactly.
+void keepRecordedTurns(const AiSessionInfo& on_disk, QJsonObject* known) {
+    if (!on_disk.finished_turns.has_value()) {
+        return;
+    }
+    const QString key = QStringLiteral("finished_turns");
+    if (!known->contains(key) || known->value(key).toInt() < *on_disk.finished_turns) {
+        known->insert(key, *on_disk.finished_turns);
+    }
+}
+
+/// Every manifest write of this process is made under this lock, and the chats a store has open
+/// are recorded under it: a history-facts backfill (recordHistoryFacts) checks that a chat is
+/// open nowhere and rewrites its manifest as one step, never racing the store that has it open.
+QMutex& manifestMutex() {
+    static QMutex mutex;
+    return mutex;
+}
+
+/// The session folders a store of this process has open, with how many stores have each.
+QHash<QString, int>& openSessionFolders() {
+    static QHash<QString, int> folders;
+    return folders;
+}
+
+/// The folder @p session_path really is, as the open-chat registry keys it: its final path as
+/// Windows resolves it (a junction or an 8.3 name on the way resolved, which canonicalFilePath
+/// does not), case-folded, so every spelling of one chat is one key. A folder that cannot be
+/// opened (gone, or not made yet) keys by its absolute clean path. Never under manifestMutex.
+QString sessionFolderKey(const QString& session_path) {
+    if (session_path.isEmpty()) {
+        return {};
+    }
+    const QString native = QDir::toNativeSeparators(QFileInfo(session_path).absoluteFilePath());
+    const sak::no_follow::UniqueHandle folder(
+        CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),
+                    FILE_READ_ATTRIBUTES,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr,
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS,
+                    nullptr));
+    QString resolved = folder.valid() ? sak::no_follow::finalPathOfHandle(folder.get()) : QString();
+    if (resolved.isEmpty()) {
+        resolved = native;
+    }
+    return QDir::cleanPath(QDir::fromNativeSeparators(resolved)).toCaseFolded();
+}
+
+/// Records the chat at @p session_path open in one more holder (a store or a snapshot); the key
+/// that holder lets go of later with releaseSessionHold.
+QString holdSessionOpen(const QString& session_path) {
+    QString key = sessionFolderKey(session_path);
+    if (!key.isEmpty()) {
+        const QMutexLocker manifests(&manifestMutex());
+        QHash<QString, int>& folders = openSessionFolders();
+        folders.insert(key, folders.value(key, 0) + 1);
+    }
+    return key;
+}
+
+/// Lets go of one hold taken by holdSessionOpen, by the key it was taken under.
+void releaseSessionHold(const QString& key) {
+    if (key.isEmpty()) {
+        return;
+    }
+    const QMutexLocker manifests(&manifestMutex());
+    const auto found = openSessionFolders().find(key);
+    if (found == openSessionFolders().end()) {
+        return;
+    }
+    if (--found.value() <= 0) {
+        openSessionFolders().erase(found);
+    }
 }
 
 /// A folder this store created: ai_<yyyyMMddHHmmss UTC>_<8 hex>. Retention touches nothing else.
@@ -453,10 +650,12 @@ QStringList sessionFoldersBeyondRetention(const QString& root_dir,
 }
 
 bool ensureDirectory(const QString& path, QString* error_message, const QString& failure_prefix) {
-    if (QDir().mkpath(path)) {
+    // Each missing folder is created and checked as it is made, never through a link (F-L4-1).
+    const auto held = sak::app_paths::holdFolder(path, true);
+    if (held) {
         return true;
     }
-    setError(error_message, QStringLiteral("%1: %2").arg(failure_prefix, path));
+    setError(error_message, QStringLiteral("%1: %2 (%3)").arg(failure_prefix, path, held.error()));
     return false;
 }
 
@@ -464,25 +663,8 @@ bool writeMemoryFile(const QString& path,
                      const QByteArray& content,
                      const QString& action,
                      QString* error_message) {
-    QSaveFile out(path);
-    if (!out.open(QIODevice::WriteOnly)) {
-        setError(error_message,
-                 QStringLiteral("Could not %1 memory: %2").arg(action, out.errorString()));
-        return false;
-    }
-    if (out.write(content) != content.size()) {
-        setError(
-            error_message,
-            QStringLiteral("Could not %1 memory: short write (%2)").arg(action, out.errorString()));
-        out.cancelWriting();
-        return false;
-    }
-    if (!out.commit()) {
-        setError(error_message,
-                 QStringLiteral("Could not commit %1 memory: %2").arg(action, out.errorString()));
-        return false;
-    }
-    return true;
+    return replaceStoreFile(
+        path, content, QStringLiteral("Could not %1 memory").arg(action), error_message);
 }
 
 bool createInitialMemoryFile(const QString& path, const QString& header, QString* error_message) {
@@ -576,23 +758,7 @@ bool trimMemoryFile(const QString& path, QString* error_message) {
         return false;
     }
     const QString compacted = compactedMemoryText(*existing);
-
-    QSaveFile out(path);
-    if (!out.open(QIODevice::WriteOnly)) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Could not trim memory: %1").arg(out.errorString());
-        }
-        return false;
-    }
-    out.write(compacted.toUtf8());
-    if (!out.commit()) {
-        if (error_message != nullptr) {
-            *error_message =
-                QStringLiteral("Could not commit trimmed memory: %1").arg(out.errorString());
-        }
-        return false;
-    }
-    return true;
+    return writeMemoryFile(path, compacted.toUtf8(), QStringLiteral("trim"), error_message);
 }
 
 QString transcriptHeading(const QString& role) {
@@ -663,168 +829,31 @@ QDateTime objectTimestamp(const QJsonObject& object) {
                                  Qt::ISODateWithMs);
 }
 
-struct JsonlVisitRequest {
-    QString path;
-    QString label;
-    qint64 file_cap{0};
-    QString* error_message{nullptr};
-    qint64* aggregate_bytes{nullptr};
-};
-
-enum class JsonlVisitOpenResult {
-    Missing,
-    Ready,
-    Failed
-};
-
-JsonlVisitOpenResult openJsonlForVisit(const JsonlVisitRequest& request,
-                                       QFile* file,
-                                       qint64* initial_size) {
-    const QFileInfo info(request.path);
-    if (!info.exists()) {
-        if (request.error_message != nullptr) {
-            request.error_message->clear();
-        }
-        return JsonlVisitOpenResult::Missing;
-    }
-    *initial_size = info.size();
-    if (*initial_size < 0 || *initial_size > request.file_cap) {
-        setError(request.error_message,
-                 QStringLiteral("%1 exceeds the %2-byte file cap")
-                     .arg(request.label)
-                     .arg(request.file_cap));
-        return JsonlVisitOpenResult::Failed;
-    }
-    if (request.aggregate_bytes != nullptr &&
-        *request.aggregate_bytes > kMaxSearchAggregateBytes - *initial_size) {
-        setError(request.error_message,
-                 QStringLiteral("Session search input exceeds the %1-byte aggregate cap")
-                     .arg(kMaxSearchAggregateBytes));
-        return JsonlVisitOpenResult::Failed;
-    }
-    file->setFileName(request.path);
-    if (!file->open(QIODevice::ReadOnly)) {
-        setError(request.error_message,
-                 QStringLiteral("Could not read %1: %2")
-                     .arg(request.label.toLower(), file->errorString()));
-        return JsonlVisitOpenResult::Failed;
-    }
-    return JsonlVisitOpenResult::Ready;
-}
-
-QString validateJsonlLine(const QByteArray& raw_line,
-                          QFile* file,
-                          const QString& label,
-                          qint64 line_number) {
-    if (file->error() != QFileDevice::NoError) {
-        return QStringLiteral("Could not read %1 line %2: %3")
-            .arg(label.toLower())
-            .arg(line_number)
-            .arg(file->errorString());
-    }
-    if (raw_line.size() > kMaxSessionJsonlLineBytes ||
-        (!raw_line.endsWith('\n') && !file->atEnd())) {
-        return QStringLiteral("%1 line %2 exceeds the %3-byte line cap")
-            .arg(label)
-            .arg(line_number)
-            .arg(kMaxSessionJsonlLineBytes);
-    }
-    if (!raw_line.endsWith('\n')) {
-        return QStringLiteral("%1 line %2 is truncated (missing newline)")
-            .arg(label)
-            .arg(line_number);
-    }
-    return {};
-}
-
-std::optional<QJsonObject> parseJsonlObject(const QByteArray& raw_line,
-                                            const QString& label,
-                                            qint64 line_number,
-                                            QString* error_message) {
-    QJsonParseError parse_error;
-    const QJsonDocument document = QJsonDocument::fromJson(raw_line.trimmed(), &parse_error);
-    if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
-        setError(
-            error_message,
-            QStringLiteral("%1 line %2 is not a valid JSON object").arg(label).arg(line_number));
+/// The user prompts in the transcript of the chat at @p session_path (none without one); nothing,
+/// with the reason, when it cannot be read. The one reader of "did the user ask anything here".
+std::optional<int> transcriptUserPromptCount(const QString& session_path, QString* error) {
+    int count = 0;
+    const QString path = QDir(session_path).filePath(QString::fromLatin1(kTranscriptFile));
+    const bool loaded = detail::visitSessionRecords({.path = path,
+                                                     .label = QStringLiteral("Transcript"),
+                                                     .file_cap = kMaxTranscriptJsonlBytes,
+                                                     .error_message = error,
+                                                     .aggregate_bytes = nullptr},
+                                                    [&count](const QJsonObject& object) {
+                                                        if (transcriptLineIsUserPrompt(object)) {
+                                                            ++count;
+                                                        }
+                                                    });
+    if (!loaded) {
         return std::nullopt;
     }
-    const QJsonObject object = document.object();
-    const QJsonValue schema = object.value(QStringLiteral("schema_version"));
-    if (!schema.isDouble() ||
-        schema.toDouble() != static_cast<double>(kSessionArtifactSchemaVersion)) {
-        setError(error_message,
-                 QStringLiteral("%1 line %2 has unsupported schema_version")
-                     .arg(label)
-                     .arg(line_number));
-        return std::nullopt;
-    }
-    return object;
-}
-
-bool finishJsonlVisit(QFile* file,
-                      const JsonlVisitRequest& request,
-                      qint64 initial_size,
-                      qint64 loaded_bytes) {
-    if (file->size() != initial_size || loaded_bytes != initial_size) {
-        setError(request.error_message,
-                 QStringLiteral("%1 changed while it was being read").arg(request.label));
-        return false;
-    }
-    if (request.aggregate_bytes != nullptr) {
-        *request.aggregate_bytes += initial_size;
-    }
-    if (request.error_message != nullptr) {
-        request.error_message->clear();
-    }
-    return true;
-}
-
-template <typename Consumer>
-bool visitJsonLineObjects(const JsonlVisitRequest& request, Consumer&& consume) {
-    QFile file;
-    qint64 initial_size = 0;
-    const JsonlVisitOpenResult opened = openJsonlForVisit(request, &file, &initial_size);
-    if (opened != JsonlVisitOpenResult::Ready) {
-        return opened == JsonlVisitOpenResult::Missing;
-    }
-    qint64 loaded_bytes = 0;
-    qint64 line_number = 0;
-    // One byte past the cap, so a line over it is seen and refused.
-    QByteArray line_buffer = sak::makeLineBuffer(kMaxSessionJsonlLineBytes + 1);
-    while (!file.atEnd()) {
-        ++line_number;
-        const QByteArray raw_line = sak::readLineIntoBuffer(file, line_buffer);
-        loaded_bytes += raw_line.size();
-        const QString line_error = validateJsonlLine(raw_line, &file, request.label, line_number);
-        if (!line_error.isEmpty()) {
-            setError(request.error_message, line_error);
-            return false;
-        }
-        const auto object =
-            parseJsonlObject(raw_line, request.label, line_number, request.error_message);
-        if (!object.has_value()) {
-            return false;
-        }
-        consume(*object);
-    }
-    return finishJsonlVisit(&file, request, initial_size, loaded_bytes);
+    return count;
 }
 
 bool sessionHasUserPrompt(const QString& session_path) {
-    bool found = false;
     QString error;
-    const QString path = QDir(session_path).filePath(QString::fromLatin1(kTranscriptFile));
-    const bool loaded = visitJsonLineObjects({.path = path,
-                                              .label = QStringLiteral("Transcript"),
-                                              .file_cap = kMaxTranscriptJsonlBytes,
-                                              .error_message = &error,
-                                              .aggregate_bytes = nullptr},
-                                             [&found](const QJsonObject& object) {
-                                                 found = found ||
-                                                         transcriptLineIsUserPrompt(object);
-                                             });
-    return loaded && found;
+    const std::optional<int> prompts = transcriptUserPromptCount(session_path, &error);
+    return prompts.has_value() && *prompts > 0;
 }
 
 QString snippetAround(const QString& text,
@@ -889,27 +918,27 @@ bool searchSessionFiles(const AiSessionInfo& session,
                         QString* error_message) {
     const QString transcript_path =
         QDir(session.path).filePath(QString::fromLatin1(kTranscriptFile));
-    if (!visitJsonLineObjects({.path = transcript_path,
-                               .label = QStringLiteral("Transcript"),
-                               .file_cap = kMaxTranscriptJsonlBytes,
-                               .error_message = error_message,
-                               .aggregate_bytes = aggregate_bytes},
-                              [&](const QJsonObject& object) {
-                                  const QString text = QStringLiteral("%1 %2").arg(
-                                      object.value(QStringLiteral("role")).toString(),
-                                      object.value(QStringLiteral("text")).toString());
-                                  appendSearchHit(results,
-                                                  session,
-                                                  {.m_source = QStringLiteral("transcript"),
-                                                   .m_text = text,
-                                                   .m_query = query,
-                                                   .m_timestamp = objectTimestamp(object)});
-                              })) {
+    if (!detail::visitSessionRecords({.path = transcript_path,
+                                      .label = QStringLiteral("Transcript"),
+                                      .file_cap = kMaxTranscriptJsonlBytes,
+                                      .error_message = error_message,
+                                      .aggregate_bytes = aggregate_bytes},
+                                     [&](const QJsonObject& object) {
+                                         const QString text = QStringLiteral("%1 %2").arg(
+                                             object.value(QStringLiteral("role")).toString(),
+                                             object.value(QStringLiteral("text")).toString());
+                                         appendSearchHit(results,
+                                                         session,
+                                                         {.m_source = QStringLiteral("transcript"),
+                                                          .m_text = text,
+                                                          .m_query = query,
+                                                          .m_timestamp = objectTimestamp(object)});
+                                     })) {
         return false;
     }
 
     const QString commands_path = QDir(session.path).filePath(QString::fromLatin1(kCommandsFile));
-    return visitJsonLineObjects(
+    return detail::visitSessionRecords(
         {.path = commands_path,
          .label = QStringLiteral("Command log"),
          .file_cap = kMaxCommandsJsonlBytes,
@@ -934,6 +963,10 @@ bool searchSessionFiles(const AiSessionInfo& session,
 
 ConversationStore::ConversationStore(QString root_dir)
     : m_root_dir(root_dir.trimmed().isEmpty() ? defaultRootDirectory() : std::move(root_dir)) {}
+
+ConversationStore::~ConversationStore() {
+    releaseSessionHold(m_open_folder_key);
+}
 
 #ifdef SAK_AI_TEST_HOOKS
 void ConversationStore::setBeforeManifestChildOpenHookForTesting(
@@ -970,6 +1003,10 @@ void ConversationStore::setBeforeArtifactLeafPublishHookForTesting(
     std::function<void(const QString&)> hook) {
     g_before_artifact_leaf_publish_hook = std::move(hook);
 }
+
+void ConversationStore::setDefaultRootDirectoryForTesting(QString root_dir) {
+    g_default_root_for_testing = std::move(root_dir);
+}
 #endif  // SAK_AI_TEST_HOOKS
 
 QString ConversationStore::rootDirectory() const {
@@ -991,23 +1028,29 @@ std::shared_ptr<const ConversationStore> ConversationStore::sessionSnapshot() co
     // The copy is taken under the read lock, so it is one session record, never half of one
     // and half of the next. The snapshot pins its own artifact directories as it writes.
     snapshot->m_current_session = currentSessionInfo();
+    // The snapshot writes into that chat (its item log) for as long as it lives, so it holds the
+    // chat open as a store does; its destructor lets go of exactly this hold.
+    snapshot->m_open_folder_key = holdSessionOpen(snapshot->m_current_session.path);
     return snapshot;
 }
 
 QString ConversationStore::defaultRootDirectory() {
+#ifdef SAK_AI_TEST_HOOKS
+    if (!g_default_root_for_testing.isEmpty()) {
+        return g_default_root_for_testing;
+    }
+#endif  // SAK_AI_TEST_HOOKS
     return sessionRootDirectory();
 }
 
 bool ConversationStore::ensureRoot(QString* error_message) const {
-    const QDir dir(m_root_dir);
-    if (dir.exists()) {
-        return true;
-    }
-    if (dir.mkpath(QStringLiteral("."))) {
+    const auto held = sak::app_paths::holdFolder(m_root_dir, true);
+    if (held) {
         return true;
     }
     if (error_message != nullptr) {
-        *error_message = QStringLiteral("Could not create AI session root: %1").arg(m_root_dir);
+        *error_message = QStringLiteral("Could not create AI session root: %1 (%2)")
+                             .arg(m_root_dir, held.error());
     }
     return false;
 }
@@ -1028,9 +1071,14 @@ std::optional<std::vector<ParsedManifest>> listManifests(const QString& root_dir
         manifests.push_back(std::move(*parsed));
         return true;
     };
-    const detail::StoreChildFileLoadOptions options{.policy = manifestLoadPolicy(),
-                                                    .hooks = manifestLoadHooks(),
-                                                    .consume = consume};
+    // Each manifest is read under the process-wide manifest lock, and only while it is read: a
+    // manifest replace (any store's) waits for one file at most, never for the whole listing.
+    const detail::StoreChildFileLoadOptions options{
+        .policy = manifestLoadPolicy(),
+        .hooks = manifestLoadHooks(),
+        .consume = consume,
+        .file_lock = &manifestMutex(),
+    };
     if (!detail::loadStoreChildDirectoryFiles(root_dir, options, errors)) {
         return std::nullopt;
     }
@@ -1043,7 +1091,9 @@ std::optional<std::vector<ParsedManifest>> listManifests(const QString& root_dir
 /// listManifests under the store's read lock. writeManifest replaces the current session's
 /// manifest under the write lock, and Windows refuses to replace a file while any handle has it
 /// open, so a listing on the thread pool that was reading it made a rename or a prompt save on the
-/// GUI thread fail with "Could not commit manifest: Access is denied".
+/// GUI thread fail with "Could not commit manifest: Access is denied". The store's own lock covers
+/// only its own listings; another store's (the history-facts backfill lists through one of its
+/// own) is held off by the manifest lock listManifests takes around each manifest it reads.
 std::optional<std::vector<ParsedManifest>> listManifestsLocked(QReadWriteLock& lock,
                                                                const QString& root_dir,
                                                                QStringList* errors) {
@@ -1122,21 +1172,31 @@ bool ConversationStore::backfillPromptFlag(const AiSessionInfo& session,
                      .arg(manifest_path));
         return false;
     }
-    QSaveFile file(manifest_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // A chat another store has open is that store's to write (its openSession recorded the flag).
+    const QString held_key = sessionFolderKey(session.path);
+    const QMutexLocker manifests(&manifestMutex());
+    if (openSessionFolders().contains(held_key)) {
+        return true;
+    }
+    // Read again under the lock (the transcript scan before this was slow) and only has_prompt
+    // changed: history facts a backfill wrote meanwhile, and every other key, stay.
+    QStringList errors;
+    const auto on_disk = readManifestOnDisk(m_root_dir, session.id, &errors);
+    if (!on_disk) {
         setError(error_message,
-                 QStringLiteral("Could not write manifest %1: %2")
-                     .arg(manifest_path, file.errorString()));
+                 errors.isEmpty()
+                     ? QStringLiteral("AI session manifest invalid: %1").arg(manifest_path)
+                     : errors.join(QStringLiteral("; ")));
         return false;
     }
-    file.write(manifestJson(session));
-    if (!file.commit()) {
-        setError(error_message,
-                 QStringLiteral("Could not commit manifest %1: %2")
-                     .arg(manifest_path, file.errorString()));
-        return false;
+    if (on_disk->parsed.has_prompt_recorded) {
+        return true;  // recorded meanwhile
     }
-    return true;
+    const QJsonObject flag{{QStringLiteral("has_prompt"), session.has_prompt}};
+    return replaceStoreFile(manifest_path,
+                            mergedManifest(on_disk->object, flag),
+                            QStringLiteral("Could not write manifest %1").arg(manifest_path),
+                            error_message);
 }
 
 int ConversationStore::pruneSessionsBeyondRetention(int keep, QString* error_message) const {
@@ -1198,17 +1258,17 @@ QStringList ConversationStore::loadTranscriptLines(const QString& session_id,
         return lines;
     }
     const QString path = QDir(session_path).filePath(QString::fromLatin1(kTranscriptFile));
-    if (!visitJsonLineObjects({.path = path,
-                               .label = QStringLiteral("Transcript"),
-                               .file_cap = kMaxTranscriptJsonlBytes,
-                               .error_message = error_message,
-                               .aggregate_bytes = nullptr},
-                              [&lines](const QJsonObject& object) {
-                                  const auto line = transcriptDisplayLine(object);
-                                  if (line.has_value()) {
-                                      lines.append(*line);
-                                  }
-                              })) {
+    if (!detail::visitSessionRecords({.path = path,
+                                      .label = QStringLiteral("Transcript"),
+                                      .file_cap = kMaxTranscriptJsonlBytes,
+                                      .error_message = error_message,
+                                      .aggregate_bytes = nullptr},
+                                     [&lines](const QJsonObject& object) {
+                                         const auto line = transcriptDisplayLine(object);
+                                         if (line.has_value()) {
+                                             lines.append(*line);
+                                         }
+                                     })) {
         lines.clear();
     }
     return lines;
@@ -1225,7 +1285,7 @@ QString ConversationStore::latestAssistantResponseId(const QString& session_id,
         return {};
     }
     const QString path = QDir(session_path).filePath(QString::fromLatin1(kTranscriptFile));
-    if (!visitJsonLineObjects(
+    if (!detail::visitSessionRecords(
             {.path = path,
              .label = QStringLiteral("Transcript"),
              .file_cap = kMaxTranscriptJsonlBytes,
@@ -1309,9 +1369,10 @@ bool ConversationStore::startSession(const QString& title, QString* error_messag
             .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMddHHmmss")),
                  QUuid::createUuid().toString(QUuid::WithoutBraces).left(kSessionUuidSuffixChars));
     const QString path = sessionPath(id);
-    if (!QDir().mkpath(path)) {
+    if (const auto held = sak::app_paths::holdFolder(path, true); !held) {
         if (error_message != nullptr) {
-            *error_message = QStringLiteral("Could not create AI session: %1").arg(path);
+            *error_message =
+                QStringLiteral("Could not create AI session: %1 (%2)").arg(path, held.error());
         }
         return false;
     }
@@ -1328,10 +1389,14 @@ bool ConversationStore::startSession(const QString& title, QString* error_messag
     m_current_session.created_at = QDateTime::currentDateTimeUtc();
     m_current_session.updated_at = m_current_session.created_at;
     m_current_session.has_prompt = false;  // never the previous session's flag
+    // H6: a new chat is no copy and has finished no turn (a fork or a rewind says otherwise).
+    m_current_session.forked_from = QString();
+    m_current_session.finished_turns = 0;
     if (!writeManifest(error_message)) {
-        m_current_session = previous;      // never present a session that is not on disk
+        m_current_session = previous;  // never present a session that is not on disk
         return false;
     }
+    releaseSessionHold(std::exchange(m_open_folder_key, holdSessionOpen(m_current_session.path)));
     clearArtifactDirectoryPins();
     QString retention_error;
     // The write lock is held here, so the id is passed in: the public entry point's read lock
@@ -1356,6 +1421,12 @@ bool ConversationStore::openSession(const QString& session_id, QString* error_me
         }
         return false;
     }
+    // Recorded open before its manifest is read: a history-facts backfill either rewrote it
+    // already (and this read sees its facts) or now sees it open and leaves it alone.
+    const QString held_key = holdSessionOpen(path);
+    const auto not_opened = [&held_key] {
+        releaseSessionHold(held_key);
+    };
     QStringList errors;
     std::optional<ParsedManifest> info;
     const auto consume = [&info, &errors](const QString& directory_name,
@@ -1364,16 +1435,23 @@ bool ConversationStore::openSession(const QString& session_id, QString* error_me
         info = parseManifestBytes(directory_name, session_path, bytes, &errors);
         return info.has_value();
     };
-    const detail::StoreChildFileLoadOptions options{.policy = manifestLoadPolicy(),
-                                                    .hooks = manifestLoadHooks(),
-                                                    .consume = consume};
+    // Read under the manifest lock, as a listing reads each manifest: another holder's replace of
+    // this manifest waits for the read.
+    const detail::StoreChildFileLoadOptions options{
+        .policy = manifestLoadPolicy(),
+        .hooks = manifestLoadHooks(),
+        .consume = consume,
+        .file_lock = &manifestMutex(),
+    };
     const detail::StoreChildFileLoadResult loaded =
         detail::loadStoreChildDirectoryFile(m_root_dir, session_id, options, &errors);
     if (loaded == detail::StoreChildFileLoadResult::Missing) {
+        not_opened();
         setError(error_message, QStringLiteral("AI session not found: %1").arg(session_id));
         return false;
     }
     if (loaded != detail::StoreChildFileLoadResult::Loaded || !info) {
+        not_opened();
         setError(error_message,
                  errors.isEmpty()
                      ? QStringLiteral("AI session manifest invalid: %1").arg(session_id)
@@ -1381,6 +1459,7 @@ bool ConversationStore::openSession(const QString& session_id, QString* error_me
         return false;
     }
     clearArtifactDirectoryPins();
+    releaseSessionHold(std::exchange(m_open_folder_key, held_key));
     m_current_session = info->info;
     if (!info->has_prompt_recorded) {
         // A manifest from before has_prompt existed: answer it from the transcript once and
@@ -1398,7 +1477,129 @@ bool ConversationStore::openSession(const QString& session_id, QString* error_me
 void ConversationStore::clearCurrentSession() {
     const QWriteLocker locker(&m_lock);
     clearArtifactDirectoryPins();
+    releaseSessionHold(std::exchange(m_open_folder_key, QString()));
     m_current_session = {};
+}
+
+bool ConversationStore::recordFinishedTurn(const QString& session_id, QString* error_message) {
+    const QWriteLocker locker(&m_lock);
+    if (session_id.isEmpty() || session_id != m_current_session.id ||
+        !m_current_session.finished_turns.has_value()) {
+        return true;
+    }
+    const int before = *m_current_session.finished_turns;
+    m_current_session.finished_turns = before + 1;
+    if (writeManifest(error_message)) {
+        return true;
+    }
+    m_current_session.finished_turns = before;
+    return false;
+}
+
+bool ConversationStore::recordCopiedFrom(const QString& source_session_id,
+                                         int kept_turns,
+                                         QString* error_message) {
+    const QWriteLocker locker(&m_lock);
+    if (m_current_session.id.isEmpty()) {
+        setError(error_message, QStringLiteral("No active AI session"));
+        return false;
+    }
+    const AiSessionInfo before = m_current_session;
+    m_current_session.forked_from = source_session_id;
+    m_current_session.finished_turns = kept_turns;
+    if (writeManifest(error_message, TurnCountWrite::Exact)) {
+        return true;
+    }
+    m_current_session = before;
+    return false;
+}
+
+bool ConversationStore::recordOpenChatFacts(const QString& session_id,
+                                            const AiChatHistoryFacts& facts,
+                                            QString* error_message) {
+    const QWriteLocker locker(&m_lock);
+    if (session_id.isEmpty() || session_id != m_current_session.id ||
+        (m_current_session.forked_from == facts.forked_from &&
+         m_current_session.finished_turns == facts.finished_turns)) {
+        return true;
+    }
+    const AiSessionInfo before = m_current_session;
+    m_current_session.forked_from = facts.forked_from;
+    m_current_session.finished_turns = facts.finished_turns;
+    // The log is the authority as a chat opens: its count is written as it is, a larger one on
+    // disk (an overcount) corrected down.
+    if (writeManifest(error_message, TurnCountWrite::Exact)) {
+        return true;
+    }
+    m_current_session = before;
+    return false;
+}
+
+std::optional<int> ConversationStore::transcriptUserPrompts(const QString& session_id,
+                                                            QString* error_message) const {
+    const QString path = sessionPath(session_id);
+    if (path.isEmpty()) {
+        setError(error_message, QStringLiteral("Invalid AI session id: %1").arg(session_id));
+        return std::nullopt;
+    }
+    QString error;
+    std::optional<int> prompts = transcriptUserPromptCount(path, &error);
+    if (!prompts.has_value()) {
+        setError(error_message, error);
+    }
+    return prompts;
+}
+
+bool ConversationStore::sessionOpenInAnyStore(const QString& session_path) {
+    const QString key = sessionFolderKey(session_path);
+    const QMutexLocker manifests(&manifestMutex());
+    return openSessionFolders().contains(key);
+}
+
+bool ConversationStore::recordHistoryFacts(const AiSessionInfo& session,
+                                           const AiChatHistoryFacts& facts,
+                                           QString* error_message) const {
+    const QString manifest_path = QDir(session.path).filePath(QString::fromLatin1(kManifestFile));
+    if (sak::pathReparseUnsafe(manifest_path)) {
+        setError(error_message,
+                 QStringLiteral("Refusing history facts through a reparse point: %1")
+                     .arg(manifest_path));
+        return false;
+    }
+    // One step under the process-wide manifest lock: open nowhere, read as it is now, and only
+    // the facts changed.
+    const QString held_key = sessionFolderKey(session.path);
+    const QMutexLocker manifests(&manifestMutex());
+    if (openSessionFolders().contains(held_key)) {
+        setError(error_message,
+                 QStringLiteral("AI session %1 is open, so its history facts are its store's")
+                     .arg(session.id));
+        return false;
+    }
+    QStringList errors;
+    const auto on_disk = readManifestOnDisk(m_root_dir, session.id, &errors);
+    if (!on_disk) {
+        setError(error_message,
+                 errors.isEmpty()
+                     ? QStringLiteral("AI session manifest invalid: %1").arg(manifest_path)
+                     : errors.join(QStringLiteral("; ")));
+        return false;
+    }
+    // Recorded since @p session was listed (the chat was opened, counted and closed meanwhile):
+    // what its store wrote is newer than the log this backfill read, so it stays.
+    if (on_disk->parsed.info.hasHistoryFacts()) {
+        return true;
+    }
+    // Only the facts: has_prompt, absent from a manifest written before it existed, stays absent
+    // (the session picker then answers it from the transcript), and every other key stays.
+    const QJsonObject written{
+        {QStringLiteral("forked_from"), facts.forked_from},
+        {QStringLiteral("finished_turns"), facts.finished_turns},
+    };
+    return replaceStoreFile(manifest_path,
+                            mergedManifest(on_disk->object, written),
+                            QStringLiteral("Could not write manifest %1").arg(manifest_path),
+                            error_message);
 }
 
 bool ConversationStore::renameCurrentSession(const QString& title, QString* error_message) {
@@ -1454,6 +1655,24 @@ bool ConversationStore::renameCurrentSession(const QString& title, QString* erro
     return false;
 }
 
+namespace {
+
+// Renamed by a handle opened without following a link, into the artifacts folder held the same
+// way (F-L4-1). A refusal says why: a handle another process holds inside the folder (an open
+// artifact, a scanner) surfaces as the Windows or NT status that refused it.
+std::expected<void, QString> moveArtifactFolder(const QString& old_path,
+                                                const QString& artifacts_root,
+                                                const QString& new_name) {
+    const auto held_root = sak::app_paths::holdFolder(artifacts_root, false);
+    if (!held_root) {
+        return std::unexpected(held_root.error());
+    }
+    return sak::no_follow::moveInto(
+        old_path, *held_root, new_name, sak::no_follow::Publish::NoReplace);
+}
+
+}  // namespace
+
 ConversationStore::ArtifactRenameOutcome ConversationStore::renameArtifactDirectory(
     const QString& old_name,
     const QString& new_name,
@@ -1487,21 +1706,14 @@ ConversationStore::ArtifactRenameOutcome ConversationStore::renameArtifactDirect
         }
         return ArtifactRenameOutcome::Failed;
     }
-    // MoveFileExW rather than QDir::rename so a refusal says why: a handle another process
-    // holds inside the folder (an open artifact, a scanner) surfaces as Win32 error 5 or 32.
-    const QString native_old = QDir::toNativeSeparators(old_path);
-    const QString native_new = QDir::toNativeSeparators(new_path);
-    if (MoveFileExW(reinterpret_cast<LPCWSTR>(native_old.utf16()),
-                    reinterpret_cast<LPCWSTR>(native_new.utf16()),
-                    0) != 0) {
+    const std::expected<void, QString> moved =
+        moveArtifactFolder(old_path, artifacts_root, new_name);
+    if (moved) {
         return ArtifactRenameOutcome::Renamed;  // reversible: the caller can rename back
     }
-    const DWORD move_error = GetLastError();
     if (error_message != nullptr) {
-        *error_message =
-            QStringLiteral("Could not rename artifact directory '%1' to '%2' (Win32 error %3)")
-                .arg(old_path, new_path)
-                .arg(move_error);
+        *error_message = QStringLiteral("Could not rename artifact directory '%1' to '%2' (%3)")
+                             .arg(old_path, new_path, moved.error());
     }
     return ArtifactRenameOutcome::Failed;
 }
@@ -1524,6 +1736,89 @@ bool ConversationStore::appendTranscript(const QString& role,
     m_current_session.updated_at = QDateTime::currentDateTimeUtc();
     m_current_session.has_prompt = m_current_session.has_prompt || transcriptLineIsUserPrompt(obj);
     return writeManifest(error_message);
+}
+
+bool ConversationStore::appendTurnRecords(const QVector<QJsonObject>& records,
+                                          QString* error_message) const {
+    const QWriteLocker locker(&m_lock);
+    return std::ranges::all_of(records, [this, error_message](const QJsonObject& record) {
+        return appendJsonLine(QString::fromLatin1(kTurnsFile), record, error_message);
+    });
+}
+
+std::optional<QVector<QJsonObject>> ConversationStore::loadTurnRecords(
+    const QString& session_id, QString* error_message) const {
+    const QString session_path = sessionPath(session_id);
+    if (session_path.isEmpty()) {
+        setError(error_message,
+                 QStringLiteral("Invalid AI session id for turn history: %1").arg(session_id));
+        return std::nullopt;
+    }
+    return loadSessionRecords(session_path,
+                              QString::fromLatin1(kTurnsFile),
+                              QStringLiteral("Turn history"),
+                              kMaxTurnsJsonlBytes,
+                              error_message);
+}
+
+bool ConversationStore::appendItemRecords(const QVector<QJsonObject>& records,
+                                          QString* error_message) const {
+    const QWriteLocker locker(&m_lock);
+    return std::ranges::all_of(records, [this, error_message](const QJsonObject& record) {
+        return appendJsonLine(QString::fromLatin1(kItemsFile), record, error_message);
+    });
+}
+
+std::optional<QVector<QJsonObject>> ConversationStore::loadItemRecords(
+    const QString& session_id, QString* error_message) const {
+    const QString session_path = sessionPath(session_id);
+    if (session_path.isEmpty()) {
+        setError(error_message,
+                 QStringLiteral("Invalid AI session id for the item log: %1").arg(session_id));
+        return std::nullopt;
+    }
+    return loadSessionRecords(session_path,
+                              QString::fromLatin1(kItemsFile),
+                              QStringLiteral("Item log"),
+                              kMaxItemsJsonlBytes,
+                              error_message);
+}
+
+std::optional<QVector<QJsonObject>> ConversationStore::loadTranscriptRecords(
+    const QString& session_id, QString* error_message) const {
+    const QString session_path = sessionPath(session_id);
+    if (session_path.isEmpty()) {
+        setError(
+            error_message,
+            QStringLiteral("Invalid AI session id for transcript records: %1").arg(session_id));
+        return std::nullopt;
+    }
+    return loadSessionRecords(session_path,
+                              QString::fromLatin1(kTranscriptFile),
+                              QStringLiteral("Transcript"),
+                              kMaxTranscriptJsonlBytes,
+                              error_message);
+}
+
+std::optional<QVector<QJsonObject>> ConversationStore::loadSessionRecords(
+    const QString& session_path,
+    const QString& filename,
+    const QString& label,
+    qint64 file_cap,
+    QString* error_message) {
+    QVector<QJsonObject> records;
+    if (!detail::visitSessionRecords(
+            {
+                .path = QDir(session_path).filePath(filename),
+                .label = label,
+                .file_cap = file_cap,
+                .error_message = error_message,
+                .aggregate_bytes = nullptr,
+            },
+            [&records](const QJsonObject& object) { records.append(object); })) {
+        return std::nullopt;
+    }
+    return records;
 }
 
 bool ConversationStore::appendCommand(const QString& command,
@@ -1700,8 +1995,7 @@ QString ConversationStore::copyArtifactFile(const QString& subdir,
     if (!directory.valid()) {
         return {};
     }
-    return detail::copyPinnedStoreFile(
-        directory, filename, source_path, artifactLeafHooks(), error_message);
+    return detail::copyPinnedStoreFile(directory, filename, source_path, error_message);
 }
 
 QString ConversationStore::writeCommandLog(const QString& command_id,
@@ -1721,17 +2015,12 @@ bool ConversationStore::appendContext(const QString& kind,
                                       const QString& path,
                                       qint64 size_bytes,
                                       QString* error_message) {
-    const QWriteLocker locker(&m_lock);
     QJsonObject obj;
     obj[QStringLiteral("kind")] = kind;
     obj[QStringLiteral("label")] = label;
     obj[QStringLiteral("path")] = path;
     obj[QStringLiteral("size_bytes")] = static_cast<double>(size_bytes);
-    if (!appendJsonLine(QString::fromLatin1(kContextFile), obj, error_message)) {
-        return false;
-    }
-    m_current_session.updated_at = QDateTime::currentDateTimeUtc();
-    return writeManifest(error_message);
+    return appendContextRecord(obj, error_message);
 }
 
 QString ConversationStore::memoryText(int max_chars, QString* error_message) const {
@@ -1810,18 +2099,10 @@ bool ConversationStore::writeUsage(const TokenUsage& turn,
     root[QStringLiteral("last_turn")] = usageToJson(turn);
     root[QStringLiteral("session_total")] = usageToJson(session_total);
 
-    QSaveFile file(QDir(currentSessionPath()).filePath(QString::fromLatin1(kUsageFile)));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Could not write usage: %1").arg(file.errorString());
-        }
-        return false;
-    }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    if (!file.commit()) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Could not commit usage: %1").arg(file.errorString());
-        }
+    if (!replaceStoreFile(QDir(currentSessionPath()).filePath(QString::fromLatin1(kUsageFile)),
+                          QJsonDocument(root).toJson(QJsonDocument::Indented),
+                          QStringLiteral("Could not write usage"),
+                          error_message)) {
         return false;
     }
     m_current_session.updated_at = QDateTime::currentDateTimeUtc();
@@ -1845,7 +2126,7 @@ QString ConversationStore::currentSessionPath() const {
     return sessionPath(m_current_session.id);
 }
 
-bool ConversationStore::writeManifest(QString* error_message) const {
+bool ConversationStore::writeManifest(QString* error_message, TurnCountWrite counts) const {
     if (m_current_session.id.isEmpty()) {
         if (error_message != nullptr) {
             *error_message = QStringLiteral("No active AI session");
@@ -1855,23 +2136,25 @@ bool ConversationStore::writeManifest(QString* error_message) const {
 
     const QString manifest_path =
         QDir(currentSessionPath()).filePath(QString::fromLatin1(kManifestFile));
-    beforeManifestWrite(manifest_path);
-    QSaveFile file(manifest_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Could not write manifest: %1").arg(file.errorString());
+    // Every manifest write of this process under one lock (recordHistoryFacts, and each manifest
+    // a listing reads). The manifest is read again under it, and this store's keys are laid over
+    // what is there: a key a newer S.A.K. wrote stays, and so (an ordinary write) does a larger
+    // finished-turn count another holder wrote.
+    const QMutexLocker manifests(&manifestMutex());
+    beforeManifestWrite(manifest_path);  // the test hook (under the lock): the write happens next
+    QStringList ignored;  // missing (a new chat) or unreadable: written whole from this record
+    const auto on_disk = readManifestOnDisk(m_root_dir, m_current_session.id, &ignored);
+    QJsonObject known = manifestObject(m_current_session);
+    if (on_disk) {
+        noteLargerTurnCount(m_current_session.id, on_disk->parsed.info, known);
+        if (counts == TurnCountWrite::KeepLarger) {
+            keepRecordedTurns(on_disk->parsed.info, &known);
         }
-        return false;
     }
-    file.write(manifestJson(m_current_session));
-    if (!file.commit()) {
-        if (error_message != nullptr) {
-            *error_message =
-                QStringLiteral("Could not commit manifest: %1").arg(file.errorString());
-        }
-        return false;
-    }
-    return true;
+    return replaceStoreFile(manifest_path,
+                            mergedManifest(on_disk ? on_disk->object : QJsonObject(), known),
+                            QStringLiteral("Could not write manifest"),
+                            error_message);
 }
 
 namespace {
@@ -1886,70 +2169,13 @@ qint64 sessionJsonlFileCap(const QString& filename) {
     if (filename == QLatin1String(kContextFile)) {
         return kMaxContextJsonlBytes;
     }
+    if (filename == QLatin1String(kTurnsFile)) {
+        return kMaxTurnsJsonlBytes;
+    }
+    if (filename == QLatin1String(kItemsFile)) {
+        return kMaxItemsJsonlBytes;
+    }
     return 0;
-}
-
-struct JsonlAppendPlan {
-    QString path;
-    QByteArray payload;
-    qint64 current_size{0};
-};
-
-std::optional<JsonlAppendPlan> planJsonlAppend(const QString& session_path,
-                                               const QString& filename,
-                                               const QJsonObject& object,
-                                               QString* error_message) {
-    JsonlAppendPlan plan;
-    plan.path = QDir(session_path).filePath(filename);
-    plan.payload = QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
-    if (plan.payload.size() > kMaxSessionJsonlLineBytes) {
-        setError(error_message,
-                 QStringLiteral("%1 exceeds the %2-byte line cap")
-                     .arg(filename)
-                     .arg(kMaxSessionJsonlLineBytes));
-        return std::nullopt;
-    }
-    const qint64 file_cap = sessionJsonlFileCap(filename);
-    if (file_cap == 0) {
-        setError(error_message,
-                 QStringLiteral("Unsupported AI session JSONL file: %1").arg(filename));
-        return std::nullopt;
-    }
-    const QFileInfo info(plan.path);
-    plan.current_size = info.exists() ? info.size() : 0;
-    if (plan.current_size < 0 || plan.current_size > file_cap - plan.payload.size()) {
-        setError(error_message,
-                 QStringLiteral("%1 exceeds the %2-byte file cap").arg(filename).arg(file_cap));
-        return std::nullopt;
-    }
-    return plan;
-}
-
-bool executeJsonlAppend(const JsonlAppendPlan& plan,
-                        const QString& filename,
-                        QString* error_message) {
-    QFile file(plan.path);
-    if (!file.open(QIODevice::Append)) {
-        setError(error_message,
-                 QStringLiteral("Could not append %1: %2").arg(filename, file.errorString()));
-        return false;
-    }
-    const qint64 start_size = file.size();
-    if (start_size != plan.current_size) {
-        setError(error_message, QStringLiteral("%1 changed before append").arg(filename));
-        return false;
-    }
-    if (file.write(plan.payload) == plan.payload.size() && file.flush()) {
-        return true;
-    }
-    const QString write_error = file.errorString();
-    const bool restored = file.resize(start_size);
-    setError(error_message,
-             QStringLiteral("Short write appending %1: %2").arg(filename, write_error));
-    if (!restored && error_message != nullptr) {
-        error_message->append(QStringLiteral("; partial JSONL record could not be removed"));
-    }
-    return false;
 }
 
 }  // namespace
@@ -1964,20 +2190,15 @@ bool ConversationStore::appendJsonLine(const QString& filename,
         return false;
     }
 
-    object[QStringLiteral("timestamp")] = nowIso();
-    object[QStringLiteral("schema_version")] = kSessionArtifactSchemaVersion;
-    const auto plan = planJsonlAppend(currentSessionPath(), filename, object, error_message);
-    return plan.has_value() && executeJsonlAppend(*plan, filename, error_message);
+    return detail::appendSessionRecord(currentSessionPath(),
+                                       filename,
+                                       sessionJsonlFileCap(filename),
+                                       std::move(object),
+                                       error_message);
 }
 
 QJsonObject ConversationStore::usageToJson(const TokenUsage& usage) {
-    QJsonObject obj;
-    obj[QStringLiteral("input_tokens")] = static_cast<double>(usage.input_tokens);
-    obj[QStringLiteral("cached_input_tokens")] = static_cast<double>(usage.cached_input_tokens);
-    obj[QStringLiteral("output_tokens")] = static_cast<double>(usage.output_tokens);
-    obj[QStringLiteral("reasoning_tokens")] = static_cast<double>(usage.reasoning_tokens);
-    obj[QStringLiteral("total_tokens")] = static_cast<double>(usage.total_tokens);
-    return obj;
+    return TokenUsageTracker::toJson(usage);
 }
 
 QString ConversationStore::safeArtifactDirectoryName(const QString& title,

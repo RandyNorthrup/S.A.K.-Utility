@@ -1277,7 +1277,7 @@ function Invoke-OpsVolumeChurnDrill {
         $report = Invoke-OpsStep -Disk $disk -Step $StepName -Operation $OperationName -Select $Where -Choices $With -TimeoutSeconds 3600 -ReadBackOnFailure
         if ($null -eq $report) { $failed.Add($StepName); & $write "$StepName FAILED" } else { & $write "$StepName done" }
     }
-    # Drill C's candidate defence: before a volume is removed, wait until no snapshot is being
+    # Drill C's candidate defense: before a volume is removed, wait until no snapshot is being
     # made (no VSS 'snapshot creation initiated' in the last 15 s, and the volume's shadow copies
     # unchanged over 2 s), then lock and dismount the volume, which flushes it through volsnap.
     $guard = {

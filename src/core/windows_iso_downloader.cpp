@@ -178,7 +178,14 @@ void WindowsISODownloader::onFilesFetched(const QString& updateName,
                              .arg(files.size())
                              .arg(sak::formatBytes(totalBytes)));
 
-    m_builder->startBuild(files, savePath, edition, lang, updateId);
+    m_builder->startBuild({
+        .files = files,
+        .output_iso_path = savePath,
+        .edition = edition,
+        .lang = lang,
+        .update_id = updateId,
+        .expected_build = m_api->fetchedBuild(),
+    });
 }
 
 void WindowsISODownloader::onApiError(const QString& error) {

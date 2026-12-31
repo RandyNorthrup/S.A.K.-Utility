@@ -90,15 +90,17 @@ FileExplorerCommand makeCommand(const FileExplorerCommandId id,
                                 const QString& status_text,
                                 const QString& shortcut = {},
                                 const MakeCommandFlags flags = {}) {
-    return FileExplorerCommand{.id = id,
-                               .text = text,
-                               .accessible_name = text,
-                               .status_text = status_text,
-                               .shortcut = shortcut,
-                               .group = groupFor(id),
-                               .destructive = flags.destructive,
-                               .selection_required = flags.selection_required,
-                               .write_operation = flags.write_operation};
+    return FileExplorerCommand{
+        .id = id,
+        .text = text,
+        .accessible_name = text,
+        .status_text = status_text,
+        .shortcut = shortcut,
+        .group = groupFor(id),
+        .destructive = flags.destructive,
+        .selection_required = flags.selection_required,
+        .write_operation = flags.write_operation,
+    };
 }
 
 bool hasSelectedTarget(const FileExplorerCommandContext& context) {
@@ -256,16 +258,18 @@ bool isReadCommand(const FileExplorerCommandId id) {
     // reads the archive; they are also write operations, but the write gate does
     // not imply readability, so a source that cannot be read must disable them
     // too (defense in depth: on real targets write already implies read).
-    static constexpr auto kReadCommands = std::to_array({Preview,
-                                                         Hash,
-                                                         CopyOut,
-                                                         CopyItems,
-                                                         CompressIntoZip,
-                                                         ExtractFiles,
-                                                         ExtractHere,
-                                                         ExtractHereSmart,
-                                                         ExtractToChildFolder,
-                                                         FlattenFolder});
+    static constexpr auto kReadCommands = std::to_array({
+        Preview,
+        Hash,
+        CopyOut,
+        CopyItems,
+        CompressIntoZip,
+        ExtractFiles,
+        ExtractHere,
+        ExtractHereSmart,
+        ExtractToChildFolder,
+        FlattenFolder,
+    });
     return std::ranges::find(kReadCommands, id) != kReadCommands.end();
 }
 

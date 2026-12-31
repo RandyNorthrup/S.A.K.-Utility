@@ -30,7 +30,7 @@ bool StreamingDecompressor::open(const QString& filePath) {
 
     m_file.setFileName(filePath);
     if (!m_file.open(QIODevice::ReadOnly)) {
-        m_lastError = QString("Failed to open file: %1").arg(m_file.errorString());
+        m_last_error = QString("Failed to open file: %1").arg(m_file.errorString());
         return false;
     }
 
@@ -39,8 +39,8 @@ bool StreamingDecompressor::open(const QString& filePath) {
         return false;
     }
 
-    m_compressedBytesRead = 0;
-    m_decompressedBytesProduced = 0;
+    m_compressed_bytes_read = 0;
+    m_decompressed_bytes_produced = 0;
     m_eof = false;
     m_input_exhausted = false;
     m_failed = false;
@@ -72,10 +72,10 @@ qint64 StreamingDecompressor::read(char* data, qint64 maxSize) {
     // negative size (which would widen to an enormous size_t) has to be refused
     // here; there is no later check between this point and the decoder writing.
     if (data == nullptr || maxSize <= 0 || maxSize > kMaxSingleReadBytes) {
-        m_lastError = QStringLiteral(
+        m_last_error = QStringLiteral(
             "Invalid read request: the buffer is null, the size is not positive, or it "
             "exceeds the decoder's 32-bit output limit");
-        logError(m_lastError.toStdString());
+        logError(m_last_error.toStdString());
         return -1;
     }
     if (m_failed) {
@@ -85,7 +85,7 @@ qint64 StreamingDecompressor::read(char* data, qint64 maxSize) {
         return -1;
     }
     if (!isOpen()) {
-        m_lastError = "Decompressor not open";
+        m_last_error = "Decompressor not open";
         return -1;
     }
     if (m_eof) {
@@ -99,8 +99,8 @@ qint64 StreamingDecompressor::read(char* data, qint64 maxSize) {
         return -1;
     }
 
-    const qint64 bytesProduced = maxSize - static_cast<qint64>(outputRemaining());
-    m_decompressedBytesProduced += bytesProduced;
+    const qint64 bytes_produced = maxSize - static_cast<qint64>(outputRemaining());
+    m_decompressed_bytes_produced += bytes_produced;
 
     if (exceededMaxOutput()) {
         m_failed = true;
@@ -108,11 +108,11 @@ qint64 StreamingDecompressor::read(char* data, qint64 maxSize) {
     }
 
     // Emit progress every ~1 MB
-    if (m_decompressedBytesProduced % sak::kBytesPerMB < bytesProduced) {
-        Q_EMIT progressUpdated(m_compressedBytesRead, m_decompressedBytesProduced);
+    if (m_decompressed_bytes_produced % sak::kBytesPerMB < bytes_produced) {
+        Q_EMIT progressUpdated(m_compressed_bytes_read, m_decompressed_bytes_produced);
     }
 
-    return bytesProduced;
+    return bytes_produced;
 }
 
 bool StreamingDecompressor::atEnd() const {
@@ -120,17 +120,17 @@ bool StreamingDecompressor::atEnd() const {
 }
 
 qint64 StreamingDecompressor::compressedBytesRead() const {
-    return m_compressedBytesRead;
+    return m_compressed_bytes_read;
 }
 
 qint64 StreamingDecompressor::decompressedBytesProduced() const {
-    return m_decompressedBytesProduced;
+    return m_decompressed_bytes_produced;
 }
 
 void StreamingDecompressor::setMaxDecompressedBytes(qint64 maxBytes) {
     // <= 0 stores 0 (disabled): a file-target consumer opts in with a positive bound,
     // while the flash consumer leaves it unset and keeps its unbounded reads.
-    m_maxDecompressedBytes = (maxBytes > 0) ? maxBytes : 0;
+    m_max_decompressed_bytes = (maxBytes > 0) ? maxBytes : 0;
 }
 
 StreamingDecompressor::MemberBoundary StreamingDecompressor::onMemberEnd() {
@@ -145,7 +145,7 @@ StreamingDecompressor::MemberBoundary StreamingDecompressor::onMemberEnd() {
         return MemberBoundary::finished;
     }
     if (!resetStreamForNextMember()) {
-        logError(m_lastError.toStdString());
+        logError(m_last_error.toStdString());
         return MemberBoundary::failed;
     }
     return MemberBoundary::continued;
@@ -159,10 +159,10 @@ bool StreamingDecompressor::isTruncatedStream(size_t output_before) {
     if (!(m_input_exhausted && inputEmpty() && outputRemaining() == output_before)) {
         return false;
     }
-    m_lastError = QStringLiteral(
+    m_last_error = QStringLiteral(
         "Compressed stream is truncated: the input ended before the decoder "
         "reached end-of-stream");
-    logError(m_lastError.toStdString());
+    logError(m_last_error.toStdString());
     return true;
 }
 
@@ -171,13 +171,14 @@ bool StreamingDecompressor::exceededMaxOutput() {
     // flash consumer requires. An expansion RATIO is deliberately not used: a mostly-zero
     // disk image legitimately expands thousandsfold, so only an absolute total avoids
     // false-closing a real image while still bounding storage for a file target.
-    if (m_maxDecompressedBytes <= 0 || m_decompressedBytesProduced <= m_maxDecompressedBytes) {
+    if (m_max_decompressed_bytes <= 0 ||
+        m_decompressed_bytes_produced <= m_max_decompressed_bytes) {
         return false;
     }
-    m_lastError = QStringLiteral(
+    m_last_error = QStringLiteral(
         "Decompressed output exceeded the configured maximum: the stream expands "
         "beyond the allowed size");
-    logError(m_lastError.toStdString());
+    logError(m_last_error.toStdString());
     return true;
 }
 
@@ -200,7 +201,7 @@ bool StreamingDecompressor::pumpDecoder() {
             continue;
         }
         if (result == StepResult::error) {
-            logError(m_lastError.toStdString());
+            logError(m_last_error.toStdString());
             return false;
         }
         if (isTruncatedStream(output_before)) {
@@ -228,17 +229,17 @@ bool StreamingDecompressor::tryRefillInput() {
 }
 
 bool StreamingDecompressor::fillInputBuffer() {
-    const qint64 bytesRead = m_file.read(reinterpret_cast<char*>(m_inputBuffer), CHUNK_SIZE);
-    if (bytesRead < 0) {
-        m_lastError = QString("File read error: %1").arg(m_file.errorString());
-        logError(m_lastError.toStdString());
+    const qint64 bytes_read = m_file.read(reinterpret_cast<char*>(m_inputBuffer), CHUNK_SIZE);
+    if (bytes_read < 0) {
+        m_last_error = QString("File read error: %1").arg(m_file.errorString());
+        logError(m_last_error.toStdString());
         return false;
     }
-    if (bytesRead == 0) {
+    if (bytes_read == 0) {
         return false;
     }
-    setInputFromBuffer(static_cast<size_t>(bytesRead));
-    m_compressedBytesRead += bytesRead;
+    setInputFromBuffer(static_cast<size_t>(bytes_read));
+    m_compressed_bytes_read += bytes_read;
     return true;
 }
 

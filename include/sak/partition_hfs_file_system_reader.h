@@ -12,6 +12,7 @@
 #include <QVector>
 
 #include <cstdint>
+#include <functional>
 
 class QIODevice;
 
@@ -449,6 +450,16 @@ public:
         const QString& attribute_name,
         const QByteArray& data,
         const PartitionHfsFileWriteOptions& options);
+#ifdef SAK_PARTITION_FS_TEST_HOOKS
+    /// @brief Test-only seam: install @p hook in place of every checked durable flush the HFS+
+    ///        writer runs (the issue #9 write barriers before and after the volume and journal
+    ///        header writes, and the final flush of a *FromImage write). The hook receives the
+    ///        target and returns the flush outcome, so a test can record what the target holds
+    ///        at each flush or fail a chosen one; it may call @c flushDeviceBuffers for the real
+    ///        flush. Pass an empty function to restore the product flush. Never call from
+    ///        production code.
+    static void setDurableFlushHookForTesting(std::function<bool(QIODevice*, QString*)> hook);
+#endif  // SAK_PARTITION_FS_TEST_HOOKS
 };
 
 }  // namespace sak

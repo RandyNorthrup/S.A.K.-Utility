@@ -144,7 +144,7 @@ enum class NetshResetVerdict {
     /// Every item reset or was refused as protected ("Access is denied."), and netsh said a restart
     /// completes the reset. Windows does this on a stock install; it is not a failure.
     DoneRestartRequired,
-    /// Anything else: a timeout, an item that failed for another reason, or output not recognised
+    /// Anything else: a timeout, an item that failed for another reason, or output not recognized
     /// together with a non-zero exit.
     Failed,
 };
@@ -159,7 +159,7 @@ struct NetshResetReading {
 
 /// @brief Read one netsh reset's output and exit code.
 /// @note The text netsh prints is English on an English Windows only. On another language the
-///       lines are not recognised, so a non-zero exit stays a failure (fail closed) and the caller
+///       lines are not recognized, so a non-zero exit stays a failure (fail closed) and the caller
 ///       shows netsh's own output; an exit of 0 is still read as done.
 [[nodiscard]] NetshResetReading readNetshReset(const QString& output,
                                                int exit_code,

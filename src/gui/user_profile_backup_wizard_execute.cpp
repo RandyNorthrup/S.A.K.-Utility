@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "sak/app_data_program_prompt.h"
+#include "sak/app_paths.h"
 #include "sak/backup_destination_guard.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
@@ -18,7 +19,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QVBoxLayout>
 
 #include <memory>
@@ -27,27 +27,28 @@ namespace sak {
 
 namespace {
 
-// How long closing the page waits for a cancelled backup to reach its next file boundary before
+// How long closing the page waits for a canceled backup to reach its next file boundary before
 // handing the still-copying worker to thread custody.
 constexpr int kWorkerReleaseMs = 5000;
 
-// Write JSON to `path` atomically: QSaveFile stages a temp file and only renames
-// it into place on commit(), so a short or interrupted write never leaves a
-// truncated sidecar behind. `error` is set on failure.
+// Write JSON to `path` atomically: it is staged under a random name in the held
+// backup folder and only published by name when complete, so a short or interrupted
+// write never leaves a truncated sidecar behind, and a link at the folder or the name
+// is never written through. `error` is set on failure.
 bool writeJsonSidecarAtomic(const QString& path, const QJsonDocument& doc, QString& error) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        error = file.errorString();
+    auto file = app_paths::stageFile(path);
+    if (!file) {
+        error = file.error();
         return false;
     }
     const QByteArray json_bytes = doc.toJson(QJsonDocument::Indented);
-    if (file.write(json_bytes) != json_bytes.size()) {
+    if (file->device().write(json_bytes) != json_bytes.size()) {
         error = QStringLiteral("incomplete write");
-        file.cancelWriting();
-        return false;
+        return false;  // the staged file is discarded unpublished
     }
-    if (!file.commit()) {
-        error = file.errorString();
+    const auto published = file->publish(no_follow::Publish::ReplaceName);
+    if (!published) {
+        error = published.error();
         return false;
     }
     return true;
@@ -97,7 +98,7 @@ bool UserProfileBackupExecutePage::isBackupRunning() const {
 void UserProfileBackupExecutePage::cancelBackup() {
     if (isBackupRunning()) {
         m_worker->cancel();
-        appendLog(tr("[WARNING] Cancelling backup..."));
+        appendLog(tr("[WARNING] Canceling backup..."));
     }
 }
 

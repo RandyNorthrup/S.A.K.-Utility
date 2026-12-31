@@ -27,7 +27,7 @@ enum JobColumn {
     ColStatus,
     ColDuration,
     ColError,
-    ColCount
+    ColCount,
 };
 }  // namespace
 
@@ -55,7 +55,7 @@ void InstallSummaryDialog::setupUi(const AppInstallationWorker::Stats& stats,
                        ? tr("The package installed successfully.")
                        : tr("All %1 packages installed successfully.").arg(stats.success);
     } else {
-        headline = tr("%1 succeeded, %2 failed, %3 skipped, %4 cancelled")
+        headline = tr("%1 succeeded, %2 failed, %3 skipped, %4 canceled")
                        .arg(stats.success)
                        .arg(stats.failed)
                        .arg(stats.skipped)
@@ -127,7 +127,7 @@ void InstallSummaryDialog::populateJobTable(const QVector<MigrationJob>& jobs) {
             status_color = ui::kColorWarning;
             break;
         case MigrationStatus::Cancelled:
-            status_text = tr("Cancelled");
+            status_text = tr("Canceled");
             status_color = ui::kColorTextMuted;
             break;
         default:

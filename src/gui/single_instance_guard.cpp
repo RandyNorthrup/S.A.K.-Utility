@@ -57,7 +57,7 @@ std::expected<QString, QString> finalDataRootPath(const QString& data_root) {
     return QString::fromStdWString(buffer);
 }
 
-/// GENERIC_ALL to this user and SYSTEM only, labelled Medium integrity with no-write-up: an
+/// GENERIC_ALL to this user and SYSTEM only, labeled Medium integrity with no-write-up: an
 /// elevated instance and an unelevated launch of the same user can each open what the other
 /// created, and a lower-integrity process cannot signal or hold them.
 std::expected<PSECURITY_DESCRIPTOR, QString> sameUserDescriptor() {
@@ -178,7 +178,7 @@ std::expected<void, QString> SingleInstanceGuard::activateRunningInstance() cons
     // then raises its own window.
     ::AllowSetForegroundWindow(ASFW_ANY);
     if (::SetEvent(static_cast<HANDLE>(m_activation_event)) == FALSE) {
-        return std::unexpected(lastErrorText(QStringLiteral("Signalling the running instance")));
+        return std::unexpected(lastErrorText(QStringLiteral("Signaling the running instance")));
     }
     return {};
 }
@@ -188,7 +188,7 @@ void SingleInstanceGuard::listenForActivation() {
         return;
     }
     m_notifier = new QWinEventNotifier(static_cast<HANDLE>(m_activation_event), this);
-    connect(m_notifier, &QWinEventNotifier::activated, this, [this]() {
+    connect(m_notifier, &QWinEventNotifier::activated, this, [this] {
         Q_EMIT activationRequested();
     });
 }

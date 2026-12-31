@@ -120,15 +120,15 @@ Q_SIGNALS:
     void buildsFetched(const QList<UupDumpApi::BuildInfo>& builds);
 
     // ---- Language/Edition selection ----
-    void languagesFetched(const QStringList& langCodes, const QMap<QString, QString>& langNames);
-    void editionsFetched(const QStringList& editions, const QMap<QString, QString>& editionNames);
+    void languagesFetched(const QStringList& lang_codes, const QMap<QString, QString>& lang_names);
+    void editionsFetched(const QStringList& editions, const QMap<QString, QString>& edition_names);
 
     // ---- Download/Build progress ----
     void filesFetched(const QString& updateName, const QList<UupDumpApi::FileInfo>& files);
     void downloadStarted(int fileCount, qint64 totalBytes);
     void phaseChanged(UupIsoBuilder::Phase phase, const QString& description);
-    void progressUpdated(int overallPercent, const QString& detail);
-    void speedUpdated(double downloadSpeedMBps);
+    void progressUpdated(int overall_percent, const QString& detail);
+    void speedUpdated(double download_speed_m_bps);
     /// The builder's measured download, in bytes (UupIsoBuilder::downloadBytesUpdated).
     void downloadBytesUpdated(qint64 downloaded, qint64 total);
 

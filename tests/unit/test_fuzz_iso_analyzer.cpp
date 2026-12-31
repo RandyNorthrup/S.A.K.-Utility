@@ -10,7 +10,7 @@
 /// from a QIODevice behind IsoAnalyzer::analyze(const QString&), which opened a QFile, so
 /// it could not be driven with a raw buffer. A byte-in seam, IsoAnalyzer::analyzeDevice,
 /// now does the QIODevice work and analyze() just wraps it around a QFile::open(),
-/// behaviour unchanged. This harness feeds thousands of mutated images through a QBuffer
+/// behavior unchanged. This harness feeds thousands of mutated images through a QBuffer
 /// and asserts the parser never crashes or hangs on any bytes, and that it reports the
 /// media size straight from the stream it read. The seeds are sized past the ISO 9660
 /// system area so mutants reach the primary-volume-descriptor scan (LBA 16) and the

@@ -30,6 +30,12 @@ constexpr int kWin32McpMinimumTimeoutMs = 1000;
 // stays short (20s); only a call that explicitly requests a long timeout_ms gets one. These calls
 // run off the GUI thread, and Stop cancels them, so a long block never freezes the app.
 constexpr int kWin32McpMaximumTimeoutMs = 7'200'000;  // 2 hours
+// Every browser bridge call goes to one server process (see isWin32BrowserBridgeTool), and the
+// session pool keys a process by its timeout too, so browser calls share one fixed bound instead
+// of the caller's. The bridge has its own deadlines (a silent extension is given up on within
+// seconds, a working one beats progress), so this is only the backstop for a whole call -- a
+// large upload sends many pieces -- and Stop still cancels it.
+constexpr int kWin32McpBrowserTimeoutMs = 600'000;  // 10 minutes
 
 QString cappedString(const QString& value, qsizetype max_chars, bool* truncated = nullptr) {
     if (value.size() <= max_chars) {
@@ -622,7 +628,7 @@ QString mergeManifestEnvironment(const QJsonObject& provider_env, QProcessEnviro
 
 bool isKnownWin32SecurityProfile(const QString& profile) {
     return profile == QLatin1String("read_only") || profile == QLatin1String("interactive") ||
-           profile == QLatin1String("unrestricted");
+           profile == QLatin1String("unrestricted") || profile == QLatin1String("browser");
 }
 
 // Refusing to build a child environment always means returning an empty one and, when the
@@ -735,6 +741,15 @@ void populateWin32Plan(AiProviderGateway::Win32McpCallPlan* plan,
         std::clamp(extra.value(QStringLiteral("timeout_ms")).toInt(kWin32McpDefaultTimeoutMs),
                    kWin32McpMinimumTimeoutMs,
                    kWin32McpMaximumTimeoutMs);
+    // The browser session -- the tabs the assistant holds and the element refs its snapshots
+    // minted -- lives in ONE server process, so every browser bridge tool, read-only or not, goes
+    // to that process: a snapshot taken in a read-only process and a click sent to another would
+    // be two sessions, and the second is refused the first one's tab. The confirmation decision
+    // above is unchanged; only the process differs.
+    if (AiProviderGateway::isWin32BrowserBridgeTool(tool_name)) {
+        plan->security_profile = QStringLiteral("browser");
+        plan->timeout_ms = kWin32McpBrowserTimeoutMs;
+    }
     plan->preview =
         QStringLiteral("Win32 MCP %1 %2")
             .arg(tool_name,
@@ -954,7 +969,8 @@ QJsonObject AiProviderGateway::callWin32Mcp(const Win32McpCallPlan& plan,
         .environment = environment,
         .timeout_ms = plan.timeout_ms,
         .should_cancel = m_should_cancel,
-        .trusted_root = plan.provider.value(QStringLiteral("command_root")).toString()};
+        .trusted_root = plan.provider.value(QStringLiteral("command_root")).toString(),
+    };
     // A persistent pool is required: silently switching transports changes lifecycle,
     // process-reuse and failure semantics. Missing wiring fails closed.
     if (m_mcp_pool == nullptr) {
@@ -994,9 +1010,15 @@ bool AiProviderGateway::isWin32ReadOnlyTool(const QString& tool_name) {
     static const QSet<QString> kReadOnly{
         QStringLiteral("assert_text_visible"),
         QStringLiteral("browser_box"),
+        // The page's own console and network logs, as the extension recorded them for a tab the
+        // session holds: read, never changed (output redaction still applies to what they say).
+        QStringLiteral("browser_console"),
         QStringLiteral("browser_extension_status"),
+        // A search of the tab's accessibility outline, installing refs exactly as a snapshot does.
+        QStringLiteral("browser_find"),
         QStringLiteral("browser_get_attribute"),
         QStringLiteral("browser_get_value"),
+        QStringLiteral("browser_network"),
         QStringLiteral("browser_read"),
         QStringLiteral("browser_screenshot"),
         QStringLiteral("browser_snapshot"),
@@ -1031,6 +1053,14 @@ bool AiProviderGateway::isWin32ReadOnlyTool(const QString& tool_name) {
     return kReadOnly.contains(tool_name.trimmed());
 }
 
+bool AiProviderGateway::isWin32BrowserBridgeTool(const QString& tool_name) {
+    // browser_extension_* sets Chrome up and needs no browser; everything else named browser_*
+    // drives the extension through the bridge the browser-host process serves.
+    const QString name = tool_name.trimmed();
+    return name.startsWith(QLatin1String("browser_")) &&
+           !name.startsWith(QLatin1String("browser_extension_"));
+}
+
 bool AiProviderGateway::isWin32HighRiskTool(const QString& tool_name) {
     // Only tools the win32 server actually implements. list_processes/kill_process/start_process
     // were classified here (and as read-only) but were never in the server manifest, so their
@@ -1050,8 +1080,13 @@ bool AiProviderGateway::isWin32InputTool(const QString& tool_name) {
         QStringLiteral("browser_extension_uninstall"),
         QStringLiteral("browser_click"),
         QStringLiteral("browser_click_at"),
+        // The assistant's own clipboard (isolated in the extension, never the system one): what it
+        // writes there is what its next paste types into the page.
+        QStringLiteral("browser_clipboard"),
         QStringLiteral("browser_dialog"),
         QStringLiteral("browser_drag"),
+        // Types into every field of a form in one call: the same input as browser_type, at once.
+        QStringLiteral("browser_fill_form"),
         QStringLiteral("browser_group_tabs"),
         QStringLiteral("browser_js_click"),
         QStringLiteral("browser_media"),
@@ -1061,6 +1096,8 @@ bool AiProviderGateway::isWin32InputTool(const QString& tool_name) {
         QStringLiteral("browser_set_value"),
         QStringLiteral("browser_type"),
         QStringLiteral("browser_ungroup_tabs"),
+        // Reads files from this PC and gives them to a web page: the confirmation names every path.
+        QStringLiteral("browser_upload"),
         // Writing the system clipboard injects content the user may later paste elsewhere.
         QStringLiteral("clipboard_write"),
         // Live desktop input injection: physical mouse/keyboard via SendInput (mouse_click,
@@ -1113,6 +1150,13 @@ QProcessEnvironment AiProviderGateway::win32McpEnvironment(const QString& securi
         env.insert(QStringLiteral("WIN32_MCP_SECURITY_PROFILE"), QStringLiteral("read_only"));
     } else {
         env.remove(QStringLiteral("WIN32_MCP_SECURITY_PROFILE"));
+    }
+    // Only the browser profile's process serves the browser bridge (one browser session per
+    // assistant); every other process leaves it off, whatever the manifest or this process says.
+    if (profile == QLatin1String("browser")) {
+        env.insert(QStringLiteral("SAK_WIN32_MCP_BROWSER_HOST"), QStringLiteral("1"));
+    } else {
+        env.remove(QStringLiteral("SAK_WIN32_MCP_BROWSER_HOST"));
     }
     env.insert(QStringLiteral("WIN32_MCP_RESULT_ENVELOPE"), QStringLiteral("true"));
     env.insert(QStringLiteral("WIN32_MCP_REDACT_SENSITIVE_OUTPUT"), QStringLiteral("true"));

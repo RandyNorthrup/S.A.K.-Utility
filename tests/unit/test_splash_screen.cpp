@@ -34,7 +34,7 @@ void SplashScreenTests::splashAcceptsNonSquareAssets() {
 
     // The widget size above is set unconditionally by setFixedSize() and says
     // nothing about the asset, so pin the rendered content instead: a 1024x512
-    // source must be expanded to cover and then centre-cropped, leaving the whole
+    // source must be expanded to cover and then center-cropped, leaving the whole
     // square opaque -- not a letterboxed strip and not a dropped (null) pixmap.
     // Sampled relative to the grabbed image so the check is device-pixel-ratio
     // independent, and well inside the corner radius / shadow padding.

@@ -5,10 +5,12 @@
 
 #include "sak/user_profile_restore_selection.h"
 #include "sak/user_profile_types.h"
+#include "sak/windows_user_scanner.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
+#include <QFutureWatcher>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -23,6 +25,7 @@
 #include <QWizard>
 #include <QWizardPage>
 
+class QTimer;
 class QVBoxLayout;
 class UserProfileAppRestoreFlowTests;  // unit-test friend (global namespace)
 
@@ -32,7 +35,8 @@ class ViewEmptyState;
 
 namespace sak {
 
-class WindowsUserScanner;
+class BusyStrip;
+struct BackupLocationProbe;
 class UserProfileRestoreWizard;
 class UserProfileRestoreWorker;
 class ChocolateyManager;
@@ -51,19 +55,35 @@ struct RestoreAppInfo {
  */
 class UserProfileRestoreWelcomePage : public QWizardPage {
     Q_OBJECT
+    friend class ::UserProfileAppRestoreFlowTests;
 
 public:
     explicit UserProfileRestoreWelcomePage(QWidget* parent = nullptr);
+    ~UserProfileRestoreWelcomePage() override;
+
+    UserProfileRestoreWelcomePage(const UserProfileRestoreWelcomePage&) = delete;
+    UserProfileRestoreWelcomePage& operator=(const UserProfileRestoreWelcomePage&) = delete;
+    UserProfileRestoreWelcomePage(UserProfileRestoreWelcomePage&&) = delete;
+    UserProfileRestoreWelcomePage& operator=(UserProfileRestoreWelcomePage&&) = delete;
+
+    /// False while the typed location is still being checked.
+    [[nodiscard]] bool isComplete() const override;
 
 private:
     void setupUi();
     /// @brief Render a successfully loaded manifest's summary and store it in the wizard.
     void showLoadedManifest(const BackupManifest& manifest);
+    void clearStoredBackup();
+    void checkBackupPath();
+    void onBackupPathChecked();
 
     QLabel* m_infoLabel;
     QLineEdit* m_backupPathEdit;
     QPushButton* m_browseButton;
     QLabel* m_manifestInfoLabel;
+    QTimer* m_path_settle{nullptr};
+    QFutureWatcher<BackupLocationProbe>* m_probe_watcher{nullptr};
+    bool m_checking_path{false};
 
 private Q_SLOTS:
     void onBrowseBackup();
@@ -79,23 +99,36 @@ class UserProfileRestoreUserMappingPage : public QWizardPage {
 
 public:
     explicit UserProfileRestoreUserMappingPage(QWidget* parent = nullptr);
+    /// Stops the account read in flight without waiting for it.
+    ~UserProfileRestoreUserMappingPage() override;
+
+    UserProfileRestoreUserMappingPage(const UserProfileRestoreUserMappingPage&) = delete;
+    UserProfileRestoreUserMappingPage& operator=(const UserProfileRestoreUserMappingPage&) = delete;
+    UserProfileRestoreUserMappingPage(UserProfileRestoreUserMappingPage&&) = delete;
+    UserProfileRestoreUserMappingPage& operator=(UserProfileRestoreUserMappingPage&&) = delete;
 
     void initializePage() override;
+    /// Waits for this PC's accounts: the destination lists are not whole before they arrive.
+    [[nodiscard]] bool isComplete() const override;
     bool validatePage() override;
 
 private:
     void setupUi();
+    void onAccountsRead();
+    void setDestinationChoicesEnabled(bool enabled);
     void loadMappingTable();
     void updateSummary();
     /// @brief Build a single UserMapping from a table row
-    UserMapping buildMappingForRow(int row, const BackupManifest& manifest) const;
+    [[nodiscard]] UserMapping buildMappingForRow(int row, const BackupManifest& manifest) const;
 
     QTableWidget* m_mappingTable;
     sak::ui::ViewEmptyState* m_mappingEmptyState{nullptr};  ///< empty/loading overlay
     QLabel* m_summaryLabel;
     QPushButton* m_autoMapButton;
 
-    WindowsUserScanner* m_scanner;
+    QFutureWatcher<UserScanResult>* m_account_watcher{nullptr};
+    BusyStrip* m_account_strip{nullptr};
+    bool m_accounts_read{false};
     QVector<UserProfile> m_destinationUsers;
 
 private Q_SLOTS:
@@ -142,7 +175,7 @@ class UserProfileRestoreAppDataPage : public QWizardPage {
 public:
     explicit UserProfileRestoreAppDataPage(QWidget* parent = nullptr);
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
     /// Persist the per-source checkbox state onto the wizard so the restore worker
     /// skips app-data trees the user unchecked. Reconstructed from the tree (name,
     /// relative_path, checkstate) -- no display-only selection is discarded.
@@ -181,7 +214,7 @@ class UserProfileRestoreAppRestorePage : public QWizardPage {
 public:
     explicit UserProfileRestoreAppRestorePage(QWidget* parent = nullptr);
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
     /// Reset the one-time load state on a Back navigation so a later backup change
     /// cannot offer a previous backup's app list. No-op while an install is running.
     void cleanupPage() override;
@@ -206,7 +239,7 @@ private:
     [[nodiscard]] bool installPrerequisitesMet();
     /// @brief Collect checked apps from the tree widget, one entry per package: several rows can
     ///        name one package, as two installed Python versions do.
-    QVector<RestoreAppInfo> collectSelectedApps() const;
+    [[nodiscard]] QVector<RestoreAppInfo> collectSelectedApps() const;
     /// @brief Install apps sequentially on a worker thread; returns (installed,
     /// failed) counts. Static and page-agnostic: all UI updates are posted only
     /// through the guarding QPointer, so the task can safely outlive the page.
@@ -235,7 +268,7 @@ class UserProfileRestoreNetworksPage : public QWizardPage {
 public:
     explicit UserProfileRestoreNetworksPage(QWidget* parent = nullptr);
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
     /// Persist the per-profile checkbox state (including each profile's XML) onto
     /// the wizard so the restore worker re-imports exactly the selected WiFi
     /// profiles via netsh.
@@ -276,7 +309,7 @@ class UserProfileRestoreEthernetPage : public QWizardPage {
 public:
     explicit UserProfileRestoreEthernetPage(QWidget* parent = nullptr);
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
     /// Persist the per-adapter checkbox state (with full static-IP/DNS fields) onto
     /// the wizard so the restore worker applies exactly the selected configs via
     /// netsh.
@@ -362,7 +395,7 @@ public:
     UserProfileRestoreExecutePage& operator=(UserProfileRestoreExecutePage&&) = delete;
 
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
 
     /// True while the restore worker this page started is still running.
     [[nodiscard]] bool isRestoreRunning() const;
@@ -417,44 +450,44 @@ public:
     explicit UserProfileRestoreWizard(QWidget* parent = nullptr);
 
     // Shared data between pages
-    QString backupPath() const { return m_backupPath; }
+    [[nodiscard]] QString backupPath() const { return m_backupPath; }
     void setBackupPath(const QString& path) { m_backupPath = path; }
 
-    BackupManifest manifest() const { return m_manifest; }
+    [[nodiscard]] BackupManifest manifest() const { return m_manifest; }
     void setManifest(const BackupManifest& manifest) { m_manifest = manifest; }
 
-    QVector<UserMapping> userMappings() const { return m_userMappings; }
+    [[nodiscard]] QVector<UserMapping> userMappings() const { return m_userMappings; }
     void setUserMappings(const QVector<UserMapping>& mappings) { m_userMappings = mappings; }
 
-    ConflictResolution conflictResolution() const { return m_conflictResolution; }
+    [[nodiscard]] ConflictResolution conflictResolution() const { return m_conflictResolution; }
     void setConflictResolution(ConflictResolution mode) { m_conflictResolution = mode; }
 
-    PermissionMode permissionMode() const { return m_permissionMode; }
+    [[nodiscard]] PermissionMode permissionMode() const { return m_permissionMode; }
     void setPermissionMode(PermissionMode mode) { m_permissionMode = mode; }
 
-    bool verifyFiles() const { return m_verifyFiles; }
+    [[nodiscard]] bool verifyFiles() const { return m_verifyFiles; }
     void setVerifyFiles(bool verify) { m_verifyFiles = verify; }
 
-    bool createBackup() const { return m_createBackup; }
+    [[nodiscard]] bool createBackup() const { return m_createBackup; }
     void setCreateBackup(bool backup) { m_createBackup = backup; }
 
-    QString password() const { return m_password; }
+    [[nodiscard]] QString password() const { return m_password; }
     void setPassword(const QString& password) { m_password = password; }
 
-    QVector<WifiProfileInfo> wifiProfiles() const { return m_wifiProfiles; }
+    [[nodiscard]] QVector<WifiProfileInfo> wifiProfiles() const { return m_wifiProfiles; }
     void setWifiProfiles(const QVector<WifiProfileInfo>& profiles) { m_wifiProfiles = profiles; }
 
-    QVector<EthernetConfigInfo> ethernetConfigs() const { return m_ethernetConfigs; }
+    [[nodiscard]] QVector<EthernetConfigInfo> ethernetConfigs() const { return m_ethernetConfigs; }
     void setEthernetConfigs(const QVector<EthernetConfigInfo>& configs) {
         m_ethernetConfigs = configs;
     }
 
-    QVector<AppDataSourceInfo> appDataSources() const { return m_appDataSources; }
+    [[nodiscard]] QVector<AppDataSourceInfo> appDataSources() const { return m_appDataSources; }
     void setAppDataSources(const QVector<AppDataSourceInfo>& sources) {
         m_appDataSources = sources;
     }
 
-    QVector<FolderRestoreChoice> folderChoices() const { return m_folderChoices; }
+    [[nodiscard]] QVector<FolderRestoreChoice> folderChoices() const { return m_folderChoices; }
     void setFolderChoices(const QVector<FolderRestoreChoice>& choices) {
         m_folderChoices = choices;
     }

@@ -5,19 +5,17 @@
 /// @brief Unit tests for Phase 4 elevation UX components
 ///
 ///  - Shield icon extraction (getShieldIcon)
-///  - Elevation banner creation (createElevationBanner)
-///  - Banner conditional visibility (admin vs. standard)
+///  - Shared style and icon tokens
+///
+/// The elevation banner these tests also covered is gone (owner, 2026-11-19): the status bar's
+/// elevation indicator and Run as Admin say what it said.
 
-#include "sak/elevation_banner.h"
 #include "sak/shield_icon.h"
 #include "sak/style_constants.h"
 
 #include <QFile>
-#include <QFrame>
-#include <QHBoxLayout>
 #include <QIcon>
 #include <QImage>
-#include <QLabel>
 #include <QPixmap>
 #include <QSet>
 #include <QTest>
@@ -104,8 +102,8 @@ private Q_SLOTS:
         // This test is named for SIZES and asserted none. QIcon never upscales, so both requests
         // come from the one source pixmap the extractor produced, and the flag that decides its
         // dimensions -- SHGSI_SMALLICON -- is observed nowhere else in the file. A shield
-        // extracted at 256x256 would satisfy every non-null check above while the banner and the
-        // buttons scaled a large bitmap down.
+        // extracted at 256x256 would satisfy every non-null check above while the buttons
+        // scaled a large bitmap down.
         QCOMPARE(small_pm.size(), QSize(16, 16));
         QVERIFY2(large_pm.width() <= 32 && large_pm.height() <= 32,
                  qPrintable(QStringLiteral("a 32x32 request returned %1x%2")
@@ -114,110 +112,6 @@ private Q_SLOTS:
         // QIcon does not upscale, so the source really is the small icon: the 32px request
         // cannot come back larger than the 16px one.
         QCOMPARE(large_pm.size(), small_pm.size());
-    }
-
-    // ======================================================================
-    // Elevation Banner
-    // ======================================================================
-
-    void testCreateElevationBannerWhenNotAdmin() {
-        QWidget parent;
-        QFrame* banner = sak::createElevationBanner(&parent, false);
-        QVERIFY(banner != nullptr);
-        QCOMPARE(banner->objectName(), QStringLiteral("elevationBanner"));
-        // The objectName is only load-bearing BECAUSE the stylesheet selector keys on it. Pinning
-        // the name while never observing the sheet proves the two halves of that pair
-        // independently of each other: the banner can carry the right objectName and no
-        // stylesheet at all -- an unstyled, invisible warning strip -- with every assertion in all
-        // five banner tests still green. testInfoPanelColorDefined cannot stand in for this: it
-        // pins the token in isolation, and that token never even reaches the banner.
-        const QString sheet = banner->styleSheet();
-        QVERIFY2(!sheet.isEmpty(), "the elevation banner must carry its stylesheet");
-        QCOMPARE(sheet, sak::ui::elevationBannerStyle());
-        QVERIFY2(sheet.contains(QStringLiteral("QFrame#elevationBanner")), qPrintable(sheet));
-    }
-
-    void testCreateElevationBannerHasLayout() {
-        QWidget parent;
-        QFrame* banner = sak::createElevationBanner(&parent, false);
-        QVERIFY(banner != nullptr);
-
-        auto* layout = banner->layout();
-        QVERIFY(layout != nullptr);
-        // Contract: the banner visibly presents its warning ICON (a shield pixmap)
-        // beside the message. Assert an icon-bearing QLabel is laid out -- not the exact
-        // child-item count -- so adding a spacer or restructuring the layout stays green,
-        // while dropping the icon (the user-visible cue) goes red. The message text itself
-        // is pinned by testCreateElevationBannerTextContent.
-        // Copy the two observables out INSIDE the loop, so no raw pointer outlives it.
-        bool has_icon = false;
-        QPixmap icon_pixmap;
-        int icon_slot_width = 0;
-        for (int i = 0; i < layout->count(); ++i) {
-            auto* label = qobject_cast<QLabel*>(layout->itemAt(i)->widget());
-            if (label != nullptr && !label->pixmap().isNull()) {
-                has_icon = true;
-                icon_pixmap = label->pixmap();
-                icon_slot_width = label->width();
-                break;
-            }
-        }
-        QVERIFY2(has_icon, "elevation banner must present its shield icon");
-        // "Some label carries some non-null pixmap" leaves both numbers that make the shield
-        // legible unasserted: a 1x1 pixmap, or a 64px one overflowing a slot sized for 20,
-        // satisfies the probe identically. kElevationBannerIconWidth exists for exactly one call
-        // site and no test looked at it.
-        QVERIFY2(hasVisiblePixel(icon_pixmap), "the banner shield must have real pixels");
-        QCOMPARE(icon_pixmap.size(), QSize(sak::ui::kUiIconSmall, sak::ui::kUiIconSmall));
-        QCOMPARE(icon_slot_width, sak::detail::kElevationBannerIconWidth);
-        // The icon must fit the slot it is given, or it is clipped in the shipped banner.
-        QVERIFY2(icon_pixmap.width() <= sak::detail::kElevationBannerIconWidth,
-                 qPrintable(QStringLiteral("a %1px shield does not fit a %2px slot")
-                                .arg(icon_pixmap.width())
-                                .arg(sak::detail::kElevationBannerIconWidth)));
-    }
-
-    void testCreateElevationBannerTextContent() {
-        QWidget parent;
-        QFrame* banner = sak::createElevationBanner(&parent, false);
-        QVERIFY(banner != nullptr);
-
-        // Find the text label (second widget in layout)
-        auto* layout = banner->layout();
-        QVERIFY(layout->count() >= 2);
-        auto* text_label = qobject_cast<QLabel*>(layout->itemAt(1)->widget());
-        QVERIFY(text_label != nullptr);
-        // The banner is a narrow horizontal strip holding a full two-clause sentence, and it only
-        // renders correctly because the label WRAPS and because it is given the layout's spare
-        // width. QLabel::text() is identical whether the label wraps or clips and whether it gets
-        // stretch or its bare size hint, so the exact-sentence compare below -- correct as far as
-        // it goes -- can see neither, and nothing else in the file observes them.
-        QVERIFY2(text_label->wordWrap(),
-                 "the banner sentence must wrap, or it is clipped in a narrow panel");
-        QCOMPARE(layout->itemAt(1)->widget(), text_label);
-        auto* box = qobject_cast<QHBoxLayout*>(layout);
-        QVERIFY(box != nullptr);
-        QCOMPARE(box->stretch(1), 1);
-        QCOMPARE(box->stretch(0), 0);
-        // No QTranslator is installed, so tr() returns the source string verbatim -- pin the
-        // whole sentence; contains("administrator") passes on any string mentioning the word.
-        QCOMPARE(text_label->text(),
-                 QStringLiteral("Some operations on this tab require administrator privileges. You "
-                                "will be prompted when needed."));
-    }
-
-    void testCreateElevationBannerParentship() {
-        QWidget parent;
-        QFrame* banner = sak::createElevationBanner(&parent, false);
-        QVERIFY(banner != nullptr);
-        QCOMPARE(banner->parent(), &parent);
-    }
-
-    void testCreateElevationBannerReturnsNullWhenAdmin() {
-        QWidget parent;
-        const auto factory = static_cast<QFrame* (*)(QWidget*, bool)>(&sak::createElevationBanner);
-        const QFrame* banner = factory(&parent, true);
-        QVERIFY(banner == nullptr);
     }
 
     // ======================================================================

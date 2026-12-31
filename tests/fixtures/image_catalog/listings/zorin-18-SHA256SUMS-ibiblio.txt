@@ -1,0 +1,13 @@
+09959ce793b8a065b70207e46cd646b1de805fc7e0bad925ce28df6e04b7f807  Zorin-OS-18-Core-64-bit-r3.iso
+934df8549b44f8d72db8348fddd1b08f99cdd46cfee8660206fa9ec814ace69d  Zorin-OS-18-Core-64-bit-r2.iso
+b8e4e7de04448c5255420fed5f3bb22fa5a5e397d9ca1144da54a3310b3760b2  Zorin-OS-18-Core-64-bit-r1.iso
+98666287ca5afae215def4804aca479bf3b439e028bc8f4e4d8ecddb6dd27339  Zorin-OS-18-Core-64-bit.iso
+51d3732e06590395de9d5e36e6f7da24a0fa1550c1c72fc709be3d3f186d60b4  Zorin-OS-18-Core-Beta-64-bit-r1.iso
+eb75aa2c69fadb2a004ffba5faf57ef6ecea55263857f8939a81e7a0be2b6deb  Zorin-OS-18-Core-Beta-64-bit.iso
+da9b2f4003c967aec86e859614dfa8e0f826148622dd8e1467656229464827f6  Zorin-OS-18-Education-64-bit-r3.iso
+bffc80870e99ad95d23dc6903398adcc39549acfac729b53d975344723499c81  Zorin-OS-18-Education-64-bit-r2.iso
+74ff02113608b0430576b5f08d181d9bf828b1be1760df760a18ce8e30e58300  Zorin-OS-18-Education-64-bit-r1.iso
+0eb9c12166721e77c7a131e433ae8833fc2aa916104be615850795826f4cfc33  Zorin-OS-18-Education-64-bit.iso
+44649b97bd307fc4c8529205d098ebbf98575a1e1ba2ee7d7005b697af1721d5  Zorin-OS-18.1-Core-64-bit.iso
+f24b83bc1bf4f90618fb56e817fe3c1e67328e68720a8350131080db38bf9437  Zorin-OS-18.1-Education-64-bit.iso
+b29ff7674cabb3d0698bdd0b39c1dbfc9def15f84d4a396de1ace1454c1e7a6d  Zorin-OS-18.1-Lite-64-bit.iso

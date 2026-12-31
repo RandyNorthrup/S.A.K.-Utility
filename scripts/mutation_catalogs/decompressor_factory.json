@@ -47,8 +47,8 @@
     {
       "id": "min-bytes-guard-operator-inverted",
       "file": "src/core/decompressor_factory.cpp",
-      "find": "if (entry.length > bytesRead) {",
-      "replace": "if (entry.length < bytesRead) {",
+      "find": "if (entry.length > bytes_read) {",
+      "replace": "if (entry.length < bytes_read) {",
       "expect": "killed",
       "why": "the guard skips a signature only when it is LONGER than the bytes actually read; inverting > to < skips every signature shorter than the read length (all of them for a 16-byte probe) so no format is ever matched. detectFormat_xzMagic asserts QCOMPARE(fmt, QString(\"xz\")) which now returns empty (detectFormat_gzipMagic/bzip2Magic likewise)"
     },
@@ -119,8 +119,8 @@
     {
       "id": "min-bytes-guard-relaxed-fail-open",
       "file": "src/core/decompressor_factory.cpp",
-      "find": "(entry.length > bytesRead) {",
-      "replace": "(entry.length > bytesRead + kMagicHeaderProbeBytes) {",
+      "find": "(entry.length > bytes_read) {",
+      "replace": "(entry.length > bytes_read + kMagicHeaderProbeBytes) {",
       "expect": "killed",
       "why": "the guard skips a signature whenever it is longer than the bytes actually read, so the zero-filled probe tail can never complete a match on a short file. Adding kMagicHeaderProbeBytes (16) to the right-hand side makes the guard effectively never fire (max signature length is 6), the fail-OPEN direction: a too-short buffer now runs the full compare against the zero-fill tail. This survives every existing test (all write 16-byte buffers, for which the guard never fired anyway). detectFormat_shortBufferNotSpoofedByZeroFill writes a genuinely 1-byte buffer {0x5D} (the lzma/xz 5D 00 00 signature's first byte, whose remaining signature bytes are 0x00): real code skips it (length 3 > 1 byte read) and returns empty; the relaxed guard lets the zero-fill tail complete the 5D 00 00 match and returns \"xz\", failing QVERIFY(fmt.isEmpty()) / QVERIFY(!isCompressed). The test also pins the full {0x5D,0x00,0x00,...} buffer still detects as xz"
     }

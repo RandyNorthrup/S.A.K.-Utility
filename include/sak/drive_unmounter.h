@@ -82,7 +82,7 @@ public:
      * @param volumeHandle Handle to locked volume
      * @return true if successful
      */
-    bool dismountVolume(HANDLE volumeHandle);
+    bool dismountVolume(HANDLE volume_handle);
 
     /**
      * @brief Delete all mount points for a volume
@@ -130,7 +130,7 @@ public:
      * @brief Get last error message
      * @return Human-readable error description
      */
-    QString lastError() const { return m_lastError; }
+    [[nodiscard]] QString lastError() const { return m_lastError; }
 
 Q_SIGNALS:
     /**
@@ -181,7 +181,7 @@ public:
         Prepared,
         EnumerationFailed,
         LockFailed,
-        OfflineFailed
+        OfflineFailed,
     };
     /// Lock and dismount every volume, holding the locks, and only then set the persistent
     /// offline attribute. Offline first removed the volumes, so every lock that followed found
@@ -239,8 +239,8 @@ private:
      * @param count Length of the buffer in wchar_t (bounds the walk)
      * @return true if every mount point was deleted
      */
-    bool deleteVolumePathNames(const wchar_t* multiSz, size_t count);
+    bool deleteVolumePathNames(const wchar_t* multi_sz, size_t count);
 
-    QString m_lastError;                    // Last error message
-    QMap<QString, HANDLE> m_lockedVolumes;  // Volume path -> handle mapping
+    QString m_lastError;                     // Last error message
+    QMap<QString, HANDLE> m_locked_volumes;  // Volume path -> handle mapping
 };

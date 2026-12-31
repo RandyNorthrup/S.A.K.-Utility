@@ -327,7 +327,7 @@ void EmailReportGenerator::renderStatisticsSection(QTextStream& stream, const Re
         "<h2>Item Statistics</h2>\n"
         "<div class=\"stats-grid\">\n");
 
-    auto stat_card = [&stream](const QString& value, const QString& label) {
+    const auto stat_card = [&stream](const QString& value, const QString& label) {
         stream << QStringLiteral(
                       "<div class=\"stat-card\">"
                       "<div class=\"stat-value\">%1</div>"

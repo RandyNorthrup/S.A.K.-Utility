@@ -584,12 +584,131 @@ EXTERNAL_ROWS = [
 ]
 
 
+# Supplementary rows (v0.9.4, owner 2026-11-16). They widen what the evidence covers -- another Windows
+# release as the guest, and an emulated SATA bus -- without being a new claim level: the level stays
+# computed from vhd_scenarios and external_gates alone, and an accepted supplementary row only adds its
+# own sentence to the words the site may use. Each copies an existing row's steps and checks, so the
+# same row body runs it; only what it may run on is narrower.
+WINDOWS_10_BUILD = "19045"
+# Not vhd.clear-disk-wipe: Hyper-V presents every rig disk, a fixed VHDX too, as thin-provisioned on its
+# virtual SCSI bus, and the app rightly refuses Wipe Disk's full format there (trial, 2026-11-16).
+WINDOWS_10_NOT_ON_HYPER_V = {"vhd.clear-disk-wipe"}
+WINDOWS_10_ROW_IDS = [
+    *(r["id"] for r in VHD_ROWS if r["id"] not in WINDOWS_10_NOT_ON_HYPER_V),
+    "external.file-level-data-recovery",
+    "external.bitlocker",
+    "external.bitlocker-mutation",
+    "external.primary-logical-conversion",
+    "external.dynamic-to-basic",
+    "external.os-migration-reboot",
+    "external.boot-repair-uefi",
+    "external.boot-repair-bios",
+    "external.system-mbr2gpt",
+]
+# VirtualBox's Intel AHCI controller: Windows reports the disk on the SATA bus. Not a real drive.
+EMULATED_SATA = "emulated_sata"
+EMULATED_SATA_REQUIREMENT = {"bus_type": ["SATA"], "model": ["VBOX HARDDISK"]}
+EMULATED_SATA_ROW_IDS = [
+    "external.ssd-retrim",
+    "external.ssd-secure-erase",
+    "external.hardware-wipe",
+    "external.allocate-free-space",
+    "external.partition-move",
+    "external.cluster-size-change",
+    "external.volume-serial-number",
+]
+
+
+def base_row(row_id: str) -> dict[str, object]:
+    found = [r for r in VHD_ROWS + EXTERNAL_ROWS if r["id"] == row_id]
+    if len(found) != 1:
+        raise SystemExit(f"No single base row {row_id}")
+    return json.loads(json.dumps(found[0]))
+
+
+def windows_10_row(row_id: str) -> dict[str, object]:
+    copy = base_row(row_id)
+    copy["id"] = "win10." + row_id.split(".", 1)[1]
+    copy["name"] = f"{copy['name']} (Windows 10 guest)"
+    copy["base"] = row_id
+    copy["ran_on"]["physical_claim"] = False  # type: ignore[index]
+    copy["ran_on"].pop("physical_requirement", None)  # type: ignore[union-attr]
+    copy["ran_on"]["accepted"] = [c for c in copy["ran_on"]["accepted"] if c != PHYSICAL]  # type: ignore[index]
+    copy["ran_on"]["guest_os_build"] = [WINDOWS_10_BUILD]  # type: ignore[index]
+    return copy
+
+
+def emulated_sata_row(row_id: str) -> dict[str, object]:
+    copy = base_row(row_id)
+    copy["id"] = "sata." + row_id.split(".", 1)[1]
+    copy["name"] = f"{copy['name']} (emulated SATA, VirtualBox AHCI)"
+    copy["base"] = row_id
+    requirement = dict(EMULATED_SATA_REQUIREMENT)
+    media = copy["ran_on"].get("physical_requirement", {}).get("media_type")  # type: ignore[union-attr]
+    if media:
+        requirement["media_type"] = media
+    copy["ran_on"] = {"accepted": [EMULATED_SATA], "physical_claim": False, "device_requirement": requirement}
+    return copy
+
+
+# NVMe Sanitize (v0.9.4, lane L1's operation; owner 2026-11-17): rows of their own, not copies, on the
+# pinned NVMe drive. Supplementary like the others: the level stays computed from today's groups, and
+# only an accepted live row lets the words say the app sanitized a drive.
+NVME_REQUIREMENT = {"bus_type": ["NVMe"]}
+SANITIZE_ROWS = [
+    row(
+        "sanitize.refused-mounted",
+        "NVMe Sanitize refused while the drive has a mounted volume",
+        [PHYSICAL],
+        [step("refused_mounted", "SanitizeDisk", expect="refused")],
+        [
+            check("windows_reports_an_nvme_drive", "bus_type", equals="NVMe"),
+            check("a_volume_was_mounted", "volume_before.mounted", is_true=True),
+            check("the_app_refused_and_said_why", "refusal", contains="has mounted volumes"),
+            check("the_table_was_not_changed", "table_after", equals_path="table_before"),
+            check("the_volume_is_still_mounted", "volume_after.mounted", is_true=True),
+        ],
+        "That Sanitize works: only that the app will not start it while a volume on the drive is mounted.",
+        physical_claim=True,
+        physical_requirement=NVME_REQUIREMENT,
+    ),
+    row(
+        "sanitize.block-erase",
+        "NVMe Sanitize (Block Erase) through the app",
+        [PHYSICAL],
+        [step("sanitize", "SanitizeDisk")],
+        [
+            check("windows_reports_an_nvme_drive", "bus_type", equals="NVMe"),
+            check("the_drive_offers_block_erase", "sanitize_capabilities", contains="block-erase"),
+            check("no_other_lane_held_the_drive", "claims.others_holding_it", equals=0),
+            check("every_marker_was_on_the_disk", "markers_before.marker_hits", equals_path="markers_before.places_read"),
+            check("enough_of_the_disk_was_marked", "markers_before.places_read", at_least=32),
+            check("the_drive_reports_the_sanitize_completed", "sanitize_status.last_result", equals="completed"),
+            check("the_sanitize_destroyed_every_marker", "markers_after.marker_hits", equals=0),
+            check("no_partition_is_left", "snapshots.after.data_partition_count", equals=0),
+            check("the_same_device_is_still_there", "serial_sha256_after", equals_path="serial_sha256_before"),
+        ],
+        "What the firmware does inside: the proof is the drive's own Sanitize Status log and the markers "
+        "read back. Crypto Erase, which this drive does not offer, is not tested.",
+        physical_claim=True,
+        physical_requirement=NVME_REQUIREMENT,
+    ),
+]
+
+SUPPLEMENTARY_ROWS = [
+    *(windows_10_row(row_id) for row_id in WINDOWS_10_ROW_IDS),
+    *(emulated_sata_row(row_id) for row_id in EMULATED_SATA_ROW_IDS),
+    *SANITIZE_ROWS,
+]
+
+
 def matrix() -> dict[str, object]:
     return {
         "schema_version": 2,
         "generated_by": "scripts/generate_partition_manager_matrix.py",
         "vhd_scenarios": VHD_ROWS,
         "external_gates": EXTERNAL_ROWS,
+        "supplementary_gates": SUPPLEMENTARY_ROWS,
     }
 
 

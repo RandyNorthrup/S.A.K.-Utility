@@ -197,7 +197,7 @@ namespace SakCapture {
             if (!IsCompleted) throw new InvalidOperationException("Capture I/O is still running");
             if (failure != null) throw new IOException("Capture I/O failed", failure);
             if (Interlocked.CompareExchange(ref cancelled, 0, 0) != 0)
-                throw new OperationCanceledException("Capture I/O was cancelled");
+                throw new OperationCanceledException("Capture I/O was canceled");
             return output;
         }
         public void RequestCancellation() {

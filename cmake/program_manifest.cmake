@@ -13,7 +13,7 @@
 #
 # sak_write_program_manifest(<output.inc> QT_BIN <dir> QT_PLUGINS <dir> VC_RUNTIME <dir>
 #                            VCPKG_BIN <dir> TOOLS <dir>
-#                            [DEBUG_VCPKG_BIN <dir>] [DEBUG_FILES <file>...])
+#                            [DEBUG_VCPKG_BIN <dir>] [DEBUG_FILES <file>...] [QT_WEBENGINE <qt prefix>])
 # Every hashed file is a configure dependency: replacing one re-runs configure and the list.
 #
 # A Debug build (_DEBUG, the Debug CRT) compiles a list of its own: vcpkg's Debug DLLs
@@ -30,7 +30,7 @@ endfunction()
 
 function(sak_write_program_manifest output)
     cmake_parse_arguments(PARSE_ARGV 1 ARG ""
-                          "QT_BIN;QT_PLUGINS;VC_RUNTIME;VCPKG_BIN;TOOLS;DEBUG_VCPKG_BIN"
+                          "QT_BIN;QT_PLUGINS;VC_RUNTIME;VCPKG_BIN;TOOLS;DEBUG_VCPKG_BIN;QT_WEBENGINE"
                           "DEBUG_FILES")
     foreach(_sak_required QT_BIN QT_PLUGINS VC_RUNTIME TOOLS)
         if(NOT ARG_${_sak_required} OR NOT IS_DIRECTORY "${ARG_${_sak_required}}")
@@ -56,6 +56,33 @@ function(sak_write_program_manifest output)
         _sak_manifest_add(_sak_entries "${_sak_relative}" "${_sak_file}")
         list(APPEND _sak_depends "${_sak_file}")
     endforeach()
+    # Qt WebEngine's runtime, with the web host (W3): its helper program beside the programs (Qt's
+    # bin holds it, and the *.dll glob above does not take it), and the data Chromium reads by path,
+    # which carries no signature and is accepted only by these pins: everything in Qt's resources
+    # folder and every locale pak, as windeployqt lays them out beside the program.
+    if(ARG_QT_WEBENGINE)
+        set(_sak_helper "${ARG_QT_WEBENGINE}/bin/QtWebEngineProcess.exe")
+        file(GLOB _sak_resources LIST_DIRECTORIES false "${ARG_QT_WEBENGINE}/resources/*")
+        file(GLOB _sak_locales LIST_DIRECTORIES false
+             "${ARG_QT_WEBENGINE}/translations/qtwebengine_locales/*.pak")
+        if(NOT EXISTS "${_sak_helper}" OR NOT _sak_resources OR NOT _sak_locales)
+            message(FATAL_ERROR
+                "Program manifest: Qt WebEngine's helper, resources or locales are missing below "
+                "'${ARG_QT_WEBENGINE}'. Without them the elevation check would refuse the web host.")
+        endif()
+        _sak_manifest_add(_sak_entries "QtWebEngineProcess.exe" "${_sak_helper}")
+        list(APPEND _sak_depends "${_sak_helper}")
+        foreach(_sak_file IN LISTS _sak_resources)
+            get_filename_component(_sak_name "${_sak_file}" NAME)
+            _sak_manifest_add(_sak_entries "resources/${_sak_name}" "${_sak_file}")
+            list(APPEND _sak_depends "${_sak_file}")
+        endforeach()
+        foreach(_sak_file IN LISTS _sak_locales)
+            get_filename_component(_sak_name "${_sak_file}" NAME)
+            _sak_manifest_add(_sak_entries "translations/qtwebengine_locales/${_sak_name}" "${_sak_file}")
+            list(APPEND _sak_depends "${_sak_file}")
+        endforeach()
+    endif()
     # The MSVC runtime the build copies beside the program.
     file(GLOB _sak_files LIST_DIRECTORIES false "${ARG_VC_RUNTIME}/*.dll")
     foreach(_sak_file IN LISTS _sak_files)

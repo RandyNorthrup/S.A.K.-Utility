@@ -1,0 +1,32 @@
+{
+    "build_target": "amd64",
+    "channel": "stable",
+    "installations": [
+        {
+            "installation-paths": [
+                {
+                    "target-files": [
+                        {
+                            "sha256": "2dc53d11973626533379680d3cfedca91d0bbd66fe244eb1d9ee667a5ee2637a",
+                            "size": 1904214016,
+                            "url": "https://download.tails.net/tails/stable/tails-amd64-7.17.1/tails-amd64-7.17.1.img"
+                        }
+                    ],
+                    "type": "img"
+                },
+                {
+                    "target-files": [
+                        {
+                            "sha256": "1571c61ed3542535e0edd1c04a6efaceb04bcc665f9d905be239f11398919cbe",
+                            "size": 1894297600,
+                            "url": "https://download.tails.net/tails/stable/tails-amd64-7.17.1/tails-amd64-7.17.1.iso"
+                        }
+                    ],
+                    "type": "iso"
+                }
+            ],
+            "version": "7.17.1"
+        }
+    ],
+    "product-name": "Tails"
+}

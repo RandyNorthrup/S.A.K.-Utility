@@ -1,0 +1,22 @@
+{
+  "kind": "step",
+  "title": "Hash the evidence file",
+  "sub": "SHA-256 of the backup, so the copy can be proven later",
+  "body": "Compute the SHA-256 of the evidence file named when the workflow started: the backup archive, or a manifest file listing the backed-up folder. The input must be one file, not a folder. Put the hash in the report. Anyone can hash the copy later and compare; a match shows it is the same file, unchanged.",
+  "checks": [
+    "The hash is recorded with the file's full path and size"
+  ],
+  "action": {
+    "tool": "sak_app_action",
+    "operation": "run",
+    "args": {
+      "id": "files.hash_file",
+      "args": {
+        "path": "${evidence_path}"
+      }
+    }
+  },
+  "risk": "read_only",
+  "evidence": "The file path, size and SHA-256 from the step result.",
+  "origin": "Built-in workflow written for S.A.K. 0.10.0."
+}

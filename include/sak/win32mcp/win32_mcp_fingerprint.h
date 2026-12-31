@@ -16,7 +16,7 @@ constexpr int kFingerprintGrid = 16;
 constexpr int kFingerprintTolerance = 16;
 constexpr double kFingerprintChangedRatio = 0.02;
 
-// Sample a kFingerprintGrid x kFingerprintGrid grayscale grid (nearest-neighbour) from a BGRA
+// Sample a kFingerprintGrid x kFingerprintGrid grayscale grid (nearest-neighbor) from a BGRA
 // buffer and return the grid.size() == kFingerprintGrid*kFingerprintGrid fingerprint. Returns an
 // EMPTY QByteArray when width/height are non-positive or the buffer is smaller than width*height*4
 // (a degenerate/short capture), so a bad frame reads as "changed" rather than an out-of-bounds

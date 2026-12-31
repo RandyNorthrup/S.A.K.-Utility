@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "sak/ai/ai_execution_broker.h"
+#include "sak/app_paths.h"
 #include "sak/process_runner.h"
 #include "sak/windows_process_job.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -38,6 +40,7 @@ private Q_SLOTS:
     void startCmd_capturesStdoutFromCmd();
     void startCmd_rejectsElevation();
     void startProcess_launchesProgramDirectly();
+    void startProcess_childStartsInTheChildWorkingDirectoryNotOurs();
     void startProcess_refusesUnresolvableBareName();
     void startProcess_reportsInvalidProgramAsAsyncFailure();
     void startProcess_rejectsEmptyProgram();
@@ -266,7 +269,7 @@ void AiExecutionBrokerTests::runPowerShell_cancelsRunningProcess() {
     const auto result = resultFromSpy(finished_spy);
     QVERIFY(result.started);
     QVERIFY(result.cancelled);
-    QCOMPARE(result.error_message, QStringLiteral("Command cancelled"));
+    QCOMPARE(result.error_message, QStringLiteral("Command canceled"));
     QVERIFY(!result.timed_out);
     QVERIFY(!broker.isRunning());
 }
@@ -335,7 +338,7 @@ void AiExecutionBrokerTests::runPowerShell_rejectsConcurrentStarts() {
         const auto result = call.at(1).value<sak::ai::AiCommandResult>();
         if (id == QStringLiteral("cmd_first")) {
             saw_first_cancelled = result.started && result.cancelled &&
-                                  result.error_message == QStringLiteral("Command cancelled");
+                                  result.error_message == QStringLiteral("Command canceled");
         } else if (id == QStringLiteral("cmd_second")) {
             saw_second_rejected = !result.started &&
                                   result.error_message ==
@@ -434,6 +437,35 @@ void AiExecutionBrokerTests::startProcess_launchesProgramDirectly() {
     // `cmd /c echo proc-marker` is deterministic, so pin the exact line rather than a
     // substring: a leaked prologue or elision marker has to show up here.
     QCOMPARE(result.stdout_text.trimmed(), QStringLiteral("proc-marker"));
+}
+
+// W-D9: an AI command starts in app_paths::childWorkingDirectory(), never this process's own of
+// the moment (data\webwd while the web host makes a page's QtWebEngine objects, W-D7).
+void AiExecutionBrokerTests::startProcess_childStartsInTheChildWorkingDirectoryNotOurs() {
+    QTemporaryDir foreign;
+    QVERIFY(foreign.isValid());
+    const QString previous = QDir::currentPath();
+    const auto restore = qScopeGuard([&previous] { QDir::setCurrent(previous); });
+    QVERIFY(QDir::setCurrent(foreign.path()));
+    const auto comparable = [](const QString& path) {
+        return QDir::cleanPath(QDir::fromNativeSeparators(path.trimmed())).toLower();
+    };
+    const QString expected = comparable(sak::app_paths::childWorkingDirectory());
+    QVERIFY2(expected != comparable(foreign.path()), qPrintable(expected));
+
+    sak::ai::ExecutionBroker broker;
+    QSignalSpy finished_spy(&broker, &sak::ai::ExecutionBroker::finished);
+    sak::ai::AiCommandRequest request;
+    request.program = QStringLiteral("cmd.exe");
+    request.arguments =
+        QStringList{QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("cd")};
+    request.timeout_seconds = kPowerShellBudgetSeconds;
+    QVERIFY(broker.startProcess(request, QStringLiteral("cmd_wd")));
+    QVERIFY(waitForFinish(finished_spy));
+    const auto result = resultFromSpy(finished_spy);
+    QVERIFY(result.started);
+    QCOMPARE(result.exit_code, 0);
+    QCOMPARE(comparable(result.stdout_text), expected);
 }
 
 void AiExecutionBrokerTests::startProcess_refusesUnresolvableBareName() {
@@ -881,7 +913,7 @@ void AiExecutionBrokerTests::grandchildDiesWhenTheCommandIsCancelled() {
     QVERIFY(waitForFinish(finished_spy));
     QVERIFY(resultFromSpy(finished_spy).cancelled);
     QVERIFY2(grandchild.exitsWithin(kGrandchildExitBudgetMs),
-             "the grandchild survived the cancelled command");
+             "the grandchild survived the canceled command");
 }
 
 void AiExecutionBrokerTests::grandchildDiesWhenTheCommandFinishes() {

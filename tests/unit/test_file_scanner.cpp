@@ -275,7 +275,7 @@ void FileScannerTests::typeFilter_dirsOnly() {
     opts.type_filter = sak::file_type_filter::directories_only;
     // No exclude_dirs workaround any more: scan_emptyDirectory() no longer creates a directory in
     // the shared root, so this catalog is the fixture's own tree whichever functions ran before.
-    // The previous version excluded "empty_dir" to stabilise directories_found but left
+    // The previous version excluded "empty_dir" to stabilize directories_found but left
     // skipped_by_filter asserting 7, which is only true when that sibling HAD run -- so this
     // function passed in-binary and failed alone.
     auto result = scanner.scan(m_rootPath, opts);

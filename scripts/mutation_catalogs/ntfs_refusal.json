@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11 (coordinator, 2026-11-17: owners run S.A.K. from flash drives): the converter's virtual disk and a mounted Windows image need NTFS, so a UUP build whose run folder is on any other file system (FAT32, exFAT, ReFS, or one that cannot be read) is refused before anything is downloaded. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/ntfs_refusal.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_uup_iso_builder",
+  "ctest_regex": "^test_uup_iso_builder$",
+  "mutants": [
+    {
+      "id": "the run folder's drive not read",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "QString::fromLatin1(QStorageInfo(run_folder).fileSystemType())",
+      "replace": "QStringLiteral(\"NTFS\")",
+      "expect": "killed",
+      "why": "A build from a drive that is not NTFS would start and fail an hour in: aRunFolderNotOnNtfsIsRefusedBeforeAnythingIsDownloaded fails."
+    },
+    {
+      "id": "an unreadable file system taken for NTFS",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "    if (file_system.compare(QStringLiteral(\"NTFS\"), Qt::CaseInsensitive) == 0) {",
+      "replace": "    if (file_system.compare(QStringLiteral(\"NTFS\"), Qt::CaseInsensitive) == 0 || file_system.isEmpty()) {",
+      "expect": "killed",
+      "why": "A drive whose file system cannot be read would be built on: aRunFolderNotOnNtfsIsRefusedBeforeAnythingIsDownloaded fails."
+    }
+  ]
+}

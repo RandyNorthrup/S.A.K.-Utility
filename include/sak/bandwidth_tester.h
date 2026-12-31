@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <type_traits>
 
@@ -125,6 +126,14 @@ public:
     /// and static so it can be unit-tested with crafted JSON.
     [[nodiscard]] static std::optional<BandwidthTestResult> parseIperfJson(const QByteArray& json);
 
+    /// @brief Parse the JSON report the iPerf3 SERVER (`-s -J --one-off`) writes when the test
+    ///        it served ends: who ran it, what this PC received and sent, and for how long.
+    ///
+    /// Returns nullopt when the bytes are not such a report (the server stopped without serving
+    /// a test, or wrote an error object), so no result is shown for a test that did not happen.
+    [[nodiscard]] static std::optional<IperfServedTest> parseIperfServerJson(
+        const QByteArray& json);
+
     /// @brief Compose the inbound firewall-rule name for an iPerf3 server instance.
     ///
     /// The name embeds a per-instance @p uniqueToken so two concurrent servers (or
@@ -156,6 +165,8 @@ Q_SIGNALS:
     void serverStarted(uint16_t port);
     void serverStopped();
     void serverClientConnected(QString clientIP);
+    /// The server served one test and stopped (it is one-off); @p test is what it measured.
+    void serverTestServed(sak::IperfServedTest test);
     void testStarted(QString target);
     void testProgress(double currentMbps, double elapsedSec, double totalSec);
     void testComplete(sak::BandwidthTestResult result);
@@ -169,6 +180,10 @@ Q_SIGNALS:
     void errorOccurred(QString error);
 
 private:
+    void connectServerOutput(const std::shared_ptr<QByteArray>& report);
+    /// Reads what @p process has written into @p report (bounded) and returns it.
+    static QByteArray takeServerOutput(QProcess& process, QByteArray& report);
+
     QString m_iperf3Path;
     QProcess* m_serverProcess = nullptr;  ///< Owned; destroyed in destructor
     /// setElevatedForTesting's answer; empty asks ElevationManager.

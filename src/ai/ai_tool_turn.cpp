@@ -102,7 +102,7 @@ bool AiToolTurn::begin(QString response_id,
         return false;
     }
 
-    m_response_id = response_id;
+    m_response_id = std::move(response_id);
     m_calls = std::move(calls);
     m_outputs.clear();
     m_outputs.reserve(m_calls.size());

@@ -1,0 +1,345 @@
+{
+ "provider": "groq",
+ "step": "tool-call-stream",
+ "capturedAt": "2026-10-04",
+ "billed": true,
+ "request": {
+  "method": "POST",
+  "url": "https://api.groq.com/openai/v1/chat/completions",
+  "headers": {
+   "authorization": "<redacted>",
+   "content-type": "application/json"
+  },
+  "body": {
+   "model": "openai/gpt-oss-20b",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a capture assistant for an API wire-format test. When the user asks for the time, call the get_time tool, then answer in one short sentence.\n\nHouse rule 1: when a request mentions item 1, answer briefly, name the source of each fact, and never invent a value for field 1 or option 7.\nHouse rule 2: when a request mentions item 2, answer briefly, name the source of each fact, and never invent a value for field 2 or option 14.\nHouse rule 3: when a request mentions item 3, answer briefly, name the source of each fact, and never invent a value for field 3 or option 21.\nHouse rule 4: when a request mentions item 4, answer briefly, name the source of each fact, and never invent a value for field 4 or option 5.\nHouse rule 5: when a request mentions item 5, answer briefly, name the source of each fact, and never invent a value for field 5 or option 12.\nHouse rule 6: when a request mentions item 6, answer briefly, name the source of each fact, and never invent a value for field 6 or option 19.\nHouse rule 7: when a request mentions item 7, answer briefly, name the source of each fact, and never invent a value for field 7 or option 3.\nHouse rule 8: when a request mentions item 8, answer briefly, name the source of each fact, and never invent a value for field 8 or option 10.\nHouse rule 9: when a request mentions item 9, answer briefly, name the source of each fact, and never invent a value for field 9 or option 17.\nHouse rule 10: when a request mentions item 10, answer briefly, name the source of each fact, and never invent a value for field 10 or option 1.\nHouse rule 11: when a request mentions item 11, answer briefly, name the source of each fact, and never invent a value for field 11 or option 8.\nHouse rule 12: when a request mentions item 12, answer briefly, name the source of each fact, and never invent a value for field 12 or option 15.\nHouse rule 13: when a request mentions item 13, answer briefly, name the source of each fact, and never invent a value for field 13 or option 22.\nHouse rule 14: when a request mentions item 14, answer briefly, name the source of each fact, and never invent a value for field 14 or option 6.\nHouse rule 15: when a request mentions item 15, answer briefly, name the source of each fact, and never invent a value for field 15 or option 13.\nHouse rule 16: when a request mentions item 16, answer briefly, name the source of each fact, and never invent a value for field 16 or option 20.\nHouse rule 17: when a request mentions item 17, answer briefly, name the source of each fact, and never invent a value for field 0 or option 4.\nHouse rule 18: when a request mentions item 18, answer briefly, name the source of each fact, and never invent a value for field 1 or option 11.\nHouse rule 19: when a request mentions item 19, answer briefly, name the source of each fact, and never invent a value for field 2 or option 18.\nHouse rule 20: when a request mentions item 20, answer briefly, name the source of each fact, and never invent a value for field 3 or option 2.\nHouse rule 21: when a request mentions item 21, answer briefly, name the source of each fact, and never invent a value for field 4 or option 9.\nHouse rule 22: when a request mentions item 22, answer briefly, name the source of each fact, and never invent a value for field 5 or option 16.\nHouse rule 23: when a request mentions item 23, answer briefly, name the source of each fact, and never invent a value for field 6 or option 0.\nHouse rule 24: when a request mentions item 24, answer briefly, name the source of each fact, and never invent a value for field 7 or option 7.\nHouse rule 25: when a request mentions item 25, answer briefly, name the source of each fact, and never invent a value for field 8 or option 14.\nHouse rule 26: when a request mentions item 26, answer briefly, name the source of each fact, and never invent a value for field 9 or option 21.\nHouse rule 27: when a request mentions item 27, answer briefly, name the source of each fact, and never invent a value for field 10 or option 5.\nHouse rule 28: when a request mentions item 28, answer briefly, name the source of each fact, and never invent a value for field 11 or option 12.\nHouse rule 29: when a request mentions item 29, answer briefly, name the source of each fact, and never invent a value for field 12 or option 19.\nHouse rule 30: when a request mentions item 30, answer briefly, name the source of each fact, and never invent a value for field 13 or option 3.\nHouse rule 31: when a request mentions item 31, answer briefly, name the source of each fact, and never invent a value for field 14 or option 10.\nHouse rule 32: when a request mentions item 32, answer briefly, name the source of each fact, and never invent a value for field 15 or option 17.\nHouse rule 33: when a request mentions item 33, answer briefly, name the source of each fact, and never invent a value for field 16 or option 1.\nHouse rule 34: when a request mentions item 34, answer briefly, name the source of each fact, and never invent a value for field 0 or option 8.\nHouse rule 35: when a request mentions item 35, answer briefly, name the source of each fact, and never invent a value for field 1 or option 15.\nHouse rule 36: when a request mentions item 36, answer briefly, name the source of each fact, and never invent a value for field 2 or option 22."
+    },
+    {
+     "role": "user",
+     "content": "What time is it in UTC right now? Call get_time, then answer in one short sentence."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_time",
+      "description": "Returns the current time in the given IANA time zone.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "timezone": {
+         "type": "string",
+         "description": "An IANA time zone such as UTC."
+        }
+       },
+       "required": [
+        "timezone"
+       ]
+      }
+     }
+    }
+   ],
+   "tool_choice": "auto",
+   "stream": true,
+   "stream_options": {
+    "include_usage": true
+   },
+   "max_completion_tokens": 512,
+   "reasoning_effort": "low"
+  }
+ },
+ "response": {
+  "status": 200,
+  "headers": {
+   "alt-svc": "h3=\":443\"; ma=86400",
+   "cache-control": "no-cache",
+   "cf-cache-status": "DYNAMIC",
+   "cf-ray": "a457a95568325708-LAX",
+   "connection": "keep-alive",
+   "content-type": "text/event-stream",
+   "date": "Sun, 04 Oct 2026 22:35:44 GMT",
+   "server": "cloudflare",
+   "set-cookie": "<redacted>",
+   "strict-transport-security": "max-age=15552000",
+   "transfer-encoding": "chunked",
+   "vary": "Origin",
+   "x-groq-region": "geg",
+   "x-ratelimit-limit-requests": "1000",
+   "x-ratelimit-limit-tokens": "8000",
+   "x-ratelimit-remaining-requests": "999",
+   "x-ratelimit-remaining-tokens": "5966",
+   "x-ratelimit-reset-requests": "1m26.4s",
+   "x-ratelimit-reset-tokens": "15.254s",
+   "x-request-id": "req_01m44gy4bkerya7hhfpyse0mgt"
+  },
+  "events": [
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153344,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "role": "assistant",
+        "content": ""
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ],
+     "x_groq": {
+      "id": "req_01m44gy4bkerya7hhfpyse0mgt",
+      "seed": 104459820
+     }
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "reasoning": "Need",
+        "channel": "analysis"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ]
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "reasoning": " call",
+        "channel": "analysis"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ]
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "reasoning": " get",
+        "channel": "analysis"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ]
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "reasoning": "_time",
+        "channel": "analysis"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ]
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "reasoning": " with",
+        "channel": "analysis"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ]
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "reasoning": " UTC",
+        "channel": "analysis"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ]
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "reasoning": ".",
+        "channel": "analysis"
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ]
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "id": "fc_60dc2eba-1b33-4ba2-b34d-d16ab6a1b5b0",
+          "type": "function",
+          "function": {
+           "name": "get_time",
+           "arguments": "{\"timezone\":\"UTC\"}"
+          },
+          "index": 0
+         }
+        ]
+       },
+       "logprobs": null,
+       "finish_reason": null
+      }
+     ]
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {},
+       "logprobs": null,
+       "finish_reason": "tool_calls"
+      }
+     ],
+     "x_groq": {
+      "id": "req_01m44gy4bkerya7hhfpyse0mgt",
+      "usage": {
+       "queue_time": 0.070016616,
+       "prompt_tokens": 1522,
+       "prompt_time": 0.095127547,
+       "completion_tokens": 31,
+       "completion_time": 0.031954716,
+       "total_tokens": 1553,
+       "total_time": 0.127082263,
+       "completion_tokens_details": {
+        "reasoning_tokens": 8
+       }
+      }
+     },
+     "usage": {
+      "queue_time": 0.070016616,
+      "prompt_tokens": 1522,
+      "prompt_time": 0.095127547,
+      "completion_tokens": 31,
+      "completion_time": 0.031954716,
+      "total_tokens": 1553,
+      "total_time": 0.127082263,
+      "completion_tokens_details": {
+       "reasoning_tokens": 8
+      }
+     }
+    }
+   },
+   {
+    "data": {
+     "id": "chatcmpl-3493abce-2626-4066-8446-8b2659ecc5f5",
+     "object": "chat.completion.chunk",
+     "created": 1791153345,
+     "model": "openai/gpt-oss-20b",
+     "system_fingerprint": "fp_92d51d08e5",
+     "choices": [],
+     "usage": {
+      "queue_time": 0.070016616,
+      "prompt_tokens": 1522,
+      "prompt_time": 0.095127547,
+      "completion_tokens": 31,
+      "completion_time": 0.031954716,
+      "total_tokens": 1553,
+      "total_time": 0.127082263,
+      "completion_tokens_details": {
+       "reasoning_tokens": 8
+      }
+     },
+     "service_tier": "on_demand"
+    }
+   },
+   {
+    "data": "[DONE]"
+   }
+  ]
+ }
+}

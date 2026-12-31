@@ -1,0 +1,65 @@
+{
+  "_comment": "v0.9.4 lane L11: the OpenPGP checks that stand between a vendor's signature and a technician's USB stick. Each mutant is one refusal reverted. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/openpgp_verifier.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_openpgp",
+  "ctest_regex": "^test_openpgp$",
+  "mutants": [
+    {
+      "id": "revocation: || -> &&",
+      "file": "src/core/openpgp_verify.cpp",
+      "find": "if (primary.revoked.isValid() || key.revoked.isValid()) {",
+      "replace": "if (primary.revoked.isValid() && key.revoked.isValid()) {",
+      "expect": "killed",
+      "why": "A revoked subkey of a live primary would sign: revokedSubkeySignatureIsRefused."
+    },
+    {
+      "id": "signing capability inverted",
+      "file": "src/core/openpgp_verify.cpp",
+      "find": "if (!key.can_sign) {",
+      "replace": "if (key.can_sign) {",
+      "expect": "killed",
+      "why": "Every signing key is refused: every vendor signature fails."
+    },
+    {
+      "id": "primary expiry inverted",
+      "file": "src/core/openpgp_verify.cpp",
+      "find": "const bool primary_expired = primary.expires.isValid() && signature.created >= primary.expires;",
+      "replace": "const bool primary_expired = primary.expires.isValid() && signature.created < primary.expires;",
+      "expect": "killed",
+      "why": "A signature made after the key expired verifies and one made before is refused: both expiry tests."
+    },
+    {
+      "id": "weak hash allowed",
+      "file": "src/core/openpgp_verify.cpp",
+      "find": "if (isWeakDocumentHash(signature.hash_algorithm)) {",
+      "replace": "if (!isWeakDocumentHash(signature.hash_algorithm)) {",
+      "expect": "killed",
+      "why": "SHA-1 document signatures pass and SHA-256 ones fail: sha1DocumentSignatureIsRefused and every vendor."
+    },
+    {
+      "id": "future date allowed",
+      "file": "src/core/openpgp_verify.cpp",
+      "find": "if (signature.created > now.addSecs(kAllowedClockSkewSeconds)) {",
+      "replace": "if (signature.created < now.addSecs(kAllowedClockSkewSeconds)) {",
+      "expect": "killed",
+      "why": "Every past signature is 'in the future' and a future one passes: signatureDatedInTheFutureIsRefused and every vendor."
+    },
+    {
+      "id": "critical subpacket: unknown accepted",
+      "file": "src/core/openpgp_packets.cpp",
+      "find": "if (critical && !isKnownSubpacket(type)) {",
+      "replace": "if (critical && isKnownSubpacket(type)) {",
+      "expect": "killed",
+      "why": "The unknown critical subpacket is accepted (criticalUnknownSubpacketIsRefused), and gpg's critical creation time refuses real signatures."
+    },
+    {
+      "id": "armor CRC inverted",
+      "file": "src/core/openpgp_packets.cpp",
+      "find": "return expected == actual;",
+      "replace": "return expected != actual;",
+      "expect": "killed",
+      "why": "Every correct armor is refused and a corrupted one accepted: armorWithABadChecksumIsRefused and every armored key."
+    }
+  ]
+}

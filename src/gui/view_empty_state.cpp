@@ -41,7 +41,7 @@ ViewEmptyState::ViewEmptyState(QAbstractItemView* view, QString empty_text)
     // a grandchild of the view via its viewport -- may already be destroyed. Tying
     // the connection lifetime to m_label makes Qt auto-disconnect the moment the
     // label dies, so a teardown model signal can never reach a dangling setText().
-    if (auto* model = m_view->model()) {
+    if (const auto* model = m_view->model()) {
         connect(model, &QAbstractItemModel::rowsInserted, m_label, [this] { refresh(); });
         connect(model, &QAbstractItemModel::rowsRemoved, m_label, [this] { refresh(); });
         connect(model, &QAbstractItemModel::modelReset, m_label, [this] { refresh(); });

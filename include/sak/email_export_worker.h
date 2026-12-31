@@ -171,7 +171,7 @@ private:
     // Early-failure helper: emits an exportComplete result carrying a single error.
     void emitEarlyFailure(const QString& error_message);
 
-    // Append a partial/cancelled note to result.errors when the run was cancelled, so
+    // Append a partial/canceled note to result.errors when the run was canceled, so
     // a truncated export is not reported as a clean exportComplete.
     void noteIfCancelled(sak::EmailExportResult& result) const;
 

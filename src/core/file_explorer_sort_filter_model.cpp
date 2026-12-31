@@ -176,9 +176,11 @@ bool FileExplorerSortFilterModel::filterAcceptsRow(const int source_row,
     }
 
     const QString haystack =
-        QStringList{entry_name,
-                    name_index.data(FileExplorerItemModel::EntryTypeRole).toString(),
-                    name_index.data(FileExplorerItemModel::EntryPathRole).toString()}
+        QStringList{
+            entry_name,
+            name_index.data(FileExplorerItemModel::EntryTypeRole).toString(),
+            name_index.data(FileExplorerItemModel::EntryPathRole).toString(),
+        }
             .join(QLatin1Char('\n'));
     return haystack.contains(m_name_filter, Qt::CaseInsensitive);
 }

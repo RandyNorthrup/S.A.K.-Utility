@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "sak/target_disk_guard.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QMutex>
@@ -52,9 +54,9 @@ public:
 
     /// @brief How a bounded wait for Windows to surface a new partition/volume ended.
     enum class VolumeWaitOutcome {
-        Ready,     ///< The probe reported the volume present
-        TimedOut,  ///< The deadline passed first; the caller fails closed
-        Cancelled  ///< The user cancelled while waiting
+        Ready,      ///< The probe reported the volume present
+        TimedOut,   ///< The deadline passed first; the caller fails closed
+        Cancelled,  ///< The user canceled while waiting
     };
 
     /// @brief Wait until @p probe reports the volume present, at most @p timeout_ms.
@@ -208,7 +210,7 @@ public:
     /// @brief How long the disk-safety check waits for Windows to describe the target. A cold
     ///        PowerShell with the Storage module took 3.2 s on an idle physical PC; 5 s ran out
     ///        in a busy VM and failed every Windows USB job at once.
-    static constexpr int kDiskSafetyProbeTimeoutMs = 30'000;
+    static constexpr int kDiskSafetyProbeTimeoutMs = sak::target_disk::kSafetyProbeTimeoutMs;
 
 Q_SIGNALS:
     /**

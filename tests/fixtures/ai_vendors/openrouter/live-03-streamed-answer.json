@@ -1,0 +1,203 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "openrouter",
+ "request": {
+  "body": {
+   "max_tokens": 1024,
+   "messages": [
+    {
+     "content": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+     "role": "system"
+    },
+    {
+     "content": "Reply with the single word SAKLIVE and nothing else.",
+     "role": "user"
+    }
+   ],
+   "model": "openai/gpt-5-nano",
+   "provider": {
+    "zdr": true
+   },
+   "stream": true,
+   "stream_options": {
+    "include_usage": true
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Authorization": "<redacted>",
+   "Content-Type": "application/json",
+   "HTTP-Referer": "https://github.com/RandyNorthrup/S.A.K.-Utility",
+   "X-OpenRouter-Title": "S.A.K. Utility"
+  },
+  "method": "POST",
+  "url": "https://openrouter.ai/api/v1/chat/completions"
+ },
+ "response": {
+  "events": [
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": null,
+        "reasoning_details": [
+         {
+          "data": "gAAAAABq_xoz6JVXR_Owl9wy1nOnv5KakYyVEhINJJaeGdgUcVnWkMPNOfPPcwUPzefQkqQupBY5KRbs5se8BDP4xTdY47Y6zFGDvMuHsN0zBe7tduRw-Rtf7YarHEHopkEAtaPgB1drrnMBdBc91XXmxDWjhwCxBffrmUbXCCT8zmgU2NjLcO8SUzvZNPRY9A7Qr6LryD72mDAhtCQRrCfYIBR_-zgQwSyqwikj7tFOAf-b84pb8OVlYlKy1GqwTG6AZ_s4IJpS7_1Wv8eOk6phUN9z_UwKFrFw_tUgEAuqyywjp28NUmXlTx9O8STmK7ILTTXkNYlMtY2MjjQ9Qz93x3LVQtESlmBahBH9RjPxMP13qf_k3nxPltmT5n8JBzaDmhusnTpZqSw1mjhgDzttCdqHHX5-Qr8wrlGfmqK-88r1ulnPFCE8Rkr2pR_0whgF2PJOXId9r7KEdyMxGI-u-ZQaY4UwO2Fkkc6t-tziHGyxbiSHhegUJUugzeYqDRIySRiAXb2rI0K0c3xAUBOmP7VMfk62X9ia8rwSbmsWUoQfz4a87wFWJGvtYGV6IB5gdTgnJ2YG8jIEllkHeCEK3TzCPlpZpPSyNqBkmTV2XJlDMmmWTldSM0PVdBtkEi2Gg6RRh9hcqJHcqS40sE7dX8_r47t_BUeMGJRMkHhbGwv5GrW7y0rLNsMgi-4Ql9jhCnEvLtl7u-X3q9ga-0euBFG5K_9w6VEHvp7k3JzAfF_15uHPvkOKVWehv1chwcdddRTHv-GgYNB105lXn1Oi63vwcQ9mXCRqlffmvSoob2Le0bKrlsapyIi3e_ZFgVHJjeBAkSV729SPheK0-u3LGdAkEtsosOpCTLNQ7ZoAjKh_UyfLLA1Brr_P_WFYGIMe8jrQlwAUJ1Sr5wSFRd-dCLwL4RdOciP_8OdsmpLcI7nWkpcowiOQr3NEr-cRDrIk38frmOlp051gU9LETnQJ6h4aisgEG2EM7XOYQWXn4rCssfxN4JQGGTeaRpiPqwXcjPdydt6miaR1JofqVol5PhyNtj2PlgjOa_WExQZoKeUlC-FHsZjeM6AY7vJb60X0MXrftcezyZMV7qIqHWokrC-R1NN1b03jKihT1u7yCI3Hac2tpl4vz3sZxXtPZFb9cru--YgCCyxV3ktB-5S_ODRlpJquYmSbKZbKKEoszNgVgxyYS3pwFYgqKr26Iqv6Y4aq4E4u6VB4AjvXqJEX_oF-0a555YIHjIfPYVNPpkoJMsxrNIMQLq8WJtRMX3RiIPVwuEvk4zgQ4pJDIXTYBZB9LyVYk7UPPlQjvJPXkxms9sc80PmCM54O3WspFhRz2p-GaC28WYf8lXAc30YeFQXFdNKoYS7-oDJS98eXfL6Hu2LI89YaIloDXOcDw5oVmuvsMVCi3gRB004LF7xSvc73Hu1bbGxsLc0Rt9tuEj5dzGPLOVdjW0rEWhH_1D8fejPdQNBFtFCkp2uB-R-GL01zFZ-XlKqDEG0Qw100k1vMiQ2lWpwWzVzLlH7h_a-zSzPHhhHqIEFbl3_3qqwfjd1y1Z0dF1PCEGp4vwde8BtW3vSF-jukkeRu8NVg9WLLcEfdcF9S-od7dS6AU4sY1FkfjSgP59aMp2DfDq8YKlP4eKSHZTea5x2FMgu4gX7zKyCkLyEumvvzkWzYQoFxh5qSUhCZeCQiJAAVkmhj_6LRvR7SRRG_2SBAJTODg42tSytEr1tcBvJ04S8Kckylk83csZD2swvs6SZ_vXsN6sPHfiTuUANGdr-Jzz1GTNsxFPDtxAgynhjAqy9_R48Krxa2b1cIlsPOsC9zF4tGs4HFIJwE4vC3bnCzIT0bZYfnb0vcjd9Pz6q7JGTYSBe_L0nwOASRsxUd0pMiDGD6U6JuDOhy-4qs9jZO6ZHkSx4CdFGWMEDb5pjQfxRSLImyFlU3q57cA1ZeqjjyvDz-49ph0Z6kJayp-cr2UXYsnuvRuMXXjdZNIqJeCLLHCnnF9FATNK26la5AjUtq-C8vSUsFHzWxxEwl7jXb8TvtjSmIXHR7_QHvkzA9PMWMjN7vZHM-wimuMm64Xw9vJnl9TBRBC3gL6NcPa6XfO_RGuyVX6GqeVuUWeZREdvSpiqRi4aBT_7UrIAciRHVfNA4U3uzdJbLqNRWXwKFJnNpSd2PwqJ9yHbFxJNHs72iK-0qT0rz2uZd8oRDpz7N2lpKmytVCPx40SHX_Q3QWlqnDyuU1cDmezY6ja16YZqm6iP9_zz_g1oTrEWSy8IMDG8ETnIgR4e04-Zbqi2NE3OKLmjRmov8OOV0btBKs1k9rwcDEtsvYBoKecDX_KzF7u0ePYCqY7_MVSk9HbEmPguMPFKgXYDnV5ubpNAL-foybeqz00uLR7VS8H8KapRBVgdNvXJBu1vWL17NR1hOrbN-7_lqWr5KMXaHv2N-4sAjeg0tYeVznb3JehUMHy1brPibO0Dv-PKOiUGL5-FyCPJzyX4c4Md9T9DdCS21Rl38BCUCv5RO6rJHWTLbuWL9__PaGBQYhyumpSNKojulMh2o-VmKacdjXZJldGnKP4teKQdRBnOXaue5QR-f31-hCJb6wJAmOo7J32CLv-ntNvdG0O2KAzwbvbUQeRMyaoxRGEWyO2Ih5mm-zGGjbxXlbwHQViBqPsaiegP7CZjzB3fipzE6tm2n0x04v2kuXGyyKfhncmOHEMasJ4Soi8u9VIJIuXPIeUeGVfBSC6B-825CXLXxFbbNw7RxGBkAW_NlQiKXhtjM4IkNrCshqwf6uRTSJEaVpftq49ibxmPqQEiWbxLmPqiJkfcksUbFSkRRUeCY8xxcp1H76GjhwBMpiiT8wy3qeTs5DL4d9nYteEIDnJho_7aK8SIaw4arICpXXqpQabiigGdWBlcT8wTMp90_iIBXnnn4uMRkfCg3E5LB-ltV7Mt6nm2JXku7yBTYqTRxdKPg9jgtn8l-DL7D6y5rDtjcpf7f52k1C3ijIAEMQNGi83UtCqp7m4DlXT2hIrLE8qgGE46CXRDem9ZhaM8VrljWM6wPI3klEJtQAMzL7E1LeSlAj69-hMg9zFw1kuet28_zW4D9_zr2UNpwpiOPnKEFxLQFULKTSubgt5GuljE-FgkTvfAjdeaSLAoIxDTmBt99QqppD8yHXRhhEwHmclTT9IuQX2RwVEQ9U242X9Vb2rLqs2vbXCBH9jJvDyeIFB78vPywl0NYysZ8XIokDAIZmK5lJgpskZlgujo6MExVzWohXyX0_Yc8ytbYhKmXAnYK2u7bKH5wFxp6CP5AieOo4rPeTMXL6UMPgU6F9TJeXahPM6LsF1bQI8nezAo0OKBuUADUmHL2wvJHW1vD1N0y-ZN0mmpxpomIGQnBIJXWGMKcJ0boX1M2pCJYoLIEUYm4Z45v548xkNX7papinLTRK8E0dCDXJR0KRBhSQ1725mlfp_95HWM66FCkz77Af5a-PN2HKJ96Rut5Mn6Z6b4Pz5nJqdXFK7k5RW2Zg4D8-WZ299lsDNU2KgXUzptfOzL_Kyh8h20IeAfLDn3QIC6GOUmDl-oF3kzl1Uqt54fanSENQ-v4Lc06cVPlMlgBXpR4cj_Td4Kw1NDD_3ooqnZ2ZRmolZsFrkabx1F58ULrI6GosjVaTHqA4_tP90rbVr0kWj29HyYWjGmzh4DbJwvrW2ffxDeLFhQ2g1eF2SFDaIUJrK1sNavgtQrXoBkfcWs-jwSDvJFWiYRJLhOewMDmshEipR0hqDBgAmX9j42IeEe9TyWeUvJLDL5XxcZn6hNxBWr9LbfI7Dv8BGRmIxq4BT6xQb8Tt3H2TY3tUan0AjmjfHtS5WPw9YKBLsKPzr9MNB5dUNXKSzmHDy1oUUwptW2n9PxWMVwOEUvx9oyjkJC7Mo0KuIhiUF2X0AlTyHZF5aQJ9YZ7b9vEs5wl13WPXE806pC-CxKgnAtjZOVtRKRYwSoyQgR4iCExrWng19s8CiT0qhg==.eyJlbmRwb2ludF9zbHVnIjoib3BlbmFpL2dwdC01LW5hbm8tMjAyNS0wOC0wN3xhenVyZSJ9",
+          "format": "azure-openai-responses-v1",
+          "id": "rs_039a002c96b8e143016aff1a323b6081949c8df1abb9f38088",
+          "index": 0,
+          "type": "reasoning.encrypted"
+         }
+        ],
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103281,
+     "id": "gen-1795103281-8sUmR7dAgP6wZQmchx7m",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "SA",
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103281,
+     "id": "gen-1795103281-8sUmR7dAgP6wZQmchx7m",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "KL",
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103281,
+     "id": "gen-1795103281-8sUmR7dAgP6wZQmchx7m",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "IVE",
+        "role": "assistant"
+       },
+       "finish_reason": null,
+       "index": 0,
+       "native_finish_reason": null
+      }
+     ],
+     "created": 1795103281,
+     "id": "gen-1795103281-8sUmR7dAgP6wZQmchx7m",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "reasoning": null,
+        "role": "assistant"
+       },
+       "finish_reason": "stop",
+       "index": 0,
+       "native_finish_reason": "completed"
+      }
+     ],
+     "created": 1795103281,
+     "id": "gen-1795103281-8sUmR7dAgP6wZQmchx7m",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure"
+    }
+   },
+   {
+    "data": {
+     "choices": [
+      {
+       "delta": {
+        "content": "",
+        "role": "assistant"
+       },
+       "finish_reason": "stop",
+       "index": 0,
+       "native_finish_reason": "completed"
+      }
+     ],
+     "created": 1795103281,
+     "id": "gen-1795103281-8sUmR7dAgP6wZQmchx7m",
+     "model": "openai/gpt-5-nano",
+     "object": "chat.completion.chunk",
+     "provider": "Azure",
+     "service_tier": "default",
+     "usage": {
+      "completion_tokens": 218,
+      "completion_tokens_details": {
+       "audio_tokens": 0,
+       "image_tokens": 0,
+       "reasoning_tokens": 192
+      },
+      "cost": 8.93e-05,
+      "cost_details": {
+       "upstream_inference_completions_cost": 8.72e-05,
+       "upstream_inference_cost": 8.93e-05,
+       "upstream_inference_prompt_cost": 2.1e-06
+      },
+      "is_byok": false,
+      "prompt_tokens": 42,
+      "prompt_tokens_details": {
+       "audio_tokens": 0,
+       "cache_write_tokens": 0,
+       "cached_tokens": 0,
+       "video_tokens": 0
+      },
+      "total_tokens": 260
+     }
+    }
+   },
+   {
+    "data": "[DONE]"
+   }
+  ],
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-03-streamed-answer",
+ "run": "20261119-154734"
+}

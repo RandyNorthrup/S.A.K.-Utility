@@ -1,0 +1,215 @@
+{
+ "schema": 1,
+ "name": "Printer Troubleshooting",
+ "group": "Devices",
+ "icon": "printer",
+ "summary": "Diagnose Windows printer issues using spooler, queue, driver, port, and connectivity evidence before approved corrective actions.",
+ "order": 0,
+ "inputs": [
+  {
+   "id": "printer_name",
+   "label": "Printer name or symptom",
+   "type": "text",
+   "required": true
+  }
+ ],
+ "requires": [
+  {
+   "id": "powershell",
+   "kind": "system_tool",
+   "required": true,
+   "install": "already_available"
+  }
+ ],
+ "guidance": [
+  "instruction:windows_repair_safety",
+  "instruction:evidence_policy",
+  "instruction:reporting_standard",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"printer_troubleshooting\". Changes: role and agents dropped; collect_printer_state: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze: the read_only risk of a step that runs nothing was dropped; verify: risk raised from read_only to system_change to match S.A.K.'s policy class.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Troubleshoot this printer problem. Start with read-only checks and ask before clearing queues or restarting services.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "clarify",
+   "kind": "check",
+   "title": "Clarify",
+   "body": "Confirm printer name, USB/network connection, error message, affected apps, and whether other users can print.",
+   "evidence": "Printer scope is clear.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-printer-state",
+   "kind": "step",
+   "title": "Collect printer state",
+   "body": "Collect read-only printer list, default printer, queue state, spooler service status, print event logs, drivers, and ports.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output '== Printers =='; Get-Printer | Select-Object Name,PrinterStatus,Default,DriverName,PortName,Shared | Format-Table -AutoSize; Write-Output '== Print queues =='; Get-PrintJob -ErrorAction SilentlyContinue | Select-Object PrinterName,ID,JobStatus,SubmittedTime,DocumentName | Format-Table -AutoSize; Write-Output '== Spooler service =='; Get-Service Spooler | Format-List Name,Status,StartType; Write-Output '== Drivers =='; Get-PrinterDriver | Select-Object Name,Manufacturer,DriverVersion | Format-Table -AutoSize; Write-Output '== Ports =='; Get-PrinterPort | Select-Object Name,PrinterHostAddress,PortNumber,Protocol | Format-Table -AutoSize; Write-Output '== Recent print events =='; Get-WinEvent -LogName Microsoft-Windows-PrintService/Operational -MaxEvents 80 -ErrorAction SilentlyContinue | Select-Object TimeCreated,Id,LevelDisplayName,Message | Format-List",
+     "max_output_bytes": 524288,
+     "requires_admin": false,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Printer evidence is captured.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "analyze",
+   "kind": "step",
+   "title": "Analyze",
+   "body": "Identify whether issue is queue, spooler, driver, port, network, or application-specific. Recommend safest fix.",
+   "evidence": "Likely cause and repair choice are documented. Output: printer_diagnosis.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "repair",
+   "kind": "step",
+   "title": "Repair",
+   "body": "After approval/restore gate, perform only targeted repair: restart the print spooler. Do not clear queues or print a test page automatically.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "repair",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output '== Restart print spooler =='; Restart-Service Spooler -Force; Start-Sleep -Seconds 2; Get-Service Spooler | Format-List Name,Status,StartType; Write-Output 'Spooler restart complete. Queue clearing and test print are intentionally not automatic.'",
+     "max_output_bytes": 262144,
+     "requires_admin": true,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Approved printer repair completed or skipped.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "verify-gate",
+   "kind": "decision",
+   "title": "Did repair succeed?",
+   "decide": "result:repair",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "verify",
+   "kind": "step",
+   "title": "Verify",
+   "body": "Verify printer exists, spooler is running, queue is healthy, and port/driver status is readable. Do not print test page automatically unless requested.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output '== Printer state =='; Get-Printer | Select-Object Name,PrinterStatus,Default,DriverName,PortName | Format-Table -AutoSize; Write-Output '== Queue state =='; Get-PrintJob -ErrorAction SilentlyContinue | Select-Object PrinterName,ID,JobStatus,SubmittedTime,DocumentName | Format-Table -AutoSize; Write-Output '== Spooler =='; Get-Service Spooler | Format-List Name,Status,StartType",
+     "max_output_bytes": 262144,
+     "requires_admin": false,
+     "timeout_seconds": 90
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Post-repair state is verified.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician-readable printer troubleshooting report with issue, evidence, actions/tools used, repair result, verification result, logs/artifacts, cleanup status, residual risk, and any manual test-page/user action needed.",
+   "evidence": "User has a printer troubleshooting report. Output: printer_report.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve logs and report; remove only workflow-owned temporary scratch files.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Printer state and event logs were captured first.",
+    "Queue clear or service restart required approval.",
+    "Driver/port/spooler status is included in report.",
+    "No test page was printed unless user requested it."
+   ],
+   "x": 0,
+   "y": 900
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "clarify",
+   "type": "flow"
+  },
+  {
+   "from": "clarify",
+   "to": "collect-printer-state",
+   "type": "flow"
+  },
+  {
+   "from": "collect-printer-state",
+   "to": "analyze",
+   "type": "flow"
+  },
+  {
+   "from": "analyze",
+   "to": "repair",
+   "type": "flow"
+  },
+  {
+   "from": "repair",
+   "to": "verify-gate",
+   "type": "flow"
+  },
+  {
+   "from": "verify-gate",
+   "to": "verify",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "verify",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "verify-gate",
+   "to": "report",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

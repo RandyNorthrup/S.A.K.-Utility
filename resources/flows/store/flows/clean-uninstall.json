@@ -1,0 +1,208 @@
+{
+ "schema": 1,
+ "name": "Clean Uninstall",
+ "group": "Software",
+ "icon": "uninstall",
+ "summary": "Uninstall selected software with approval gates, user-data preservation by default, leftover review, verification, and reportable evidence.",
+ "order": 48,
+ "inputs": [
+  {
+   "id": "app_name",
+   "label": "Application name",
+   "type": "text",
+   "required": true
+  },
+  {
+   "id": "package_id",
+   "label": "Chocolatey package id",
+   "type": "text",
+   "required": true
+  }
+ ],
+ "requires": [
+  {
+   "id": "sak_package_manager",
+   "kind": "sak_tool",
+   "required": false,
+   "install": "built_in_only"
+  },
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:software_install_policy",
+  "instruction:windows_repair_safety",
+  "instruction:reporting_standard",
+  "skill:package-selection",
+  "skill:artifact-verification",
+  "skill:cleanup-after-job",
+  "skill:customer-handoff-report"
+ ],
+ "origin": "Converted from the workflow \"clean_uninstall\". Changes: role and agents dropped; identify_install: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_install: the read_only risk of a step that runs nothing was dropped; uninstall_plan: the system_change risk of a step that runs nothing was dropped; approval_gate: the system_change risk of a step that runs nothing was dropped; leftover_review: the system_change risk of a step that runs nothing was dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Uninstall the requested application cleanly. Preserve user data unless I explicitly ask otherwise.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "identify-install",
+   "kind": "step",
+   "title": "Identify install",
+   "body": "Collect read-only installed app entries, package ownership, install path, services, tasks, and uninstall strings.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; $name='${app_name}'; if([string]::IsNullOrWhiteSpace($name)){ Write-Error 'app_name is required'; exit 1 }; $namePattern=[System.Management.Automation.WildcardPattern]::Escape($name); Write-Output '== Installed apps: registry uninstall keys =='; Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like \"*$namePattern*\" } | Select-Object DisplayName,DisplayVersion,Publisher,InstallLocation,UninstallString,QuietUninstallString,PSChildName | Format-List; Write-Output '== Matching packages =='; Get-Package -ErrorAction SilentlyContinue | Where-Object { $_.Name -like \"*$namePattern*\" } | Select-Object Name,Version,ProviderName,Source | Format-Table -AutoSize; Write-Output '== Matching services =='; Get-Service | Where-Object { $_.Name -like \"*$namePattern*\" -or $_.DisplayName -like \"*$namePattern*\" } | Select-Object Name,DisplayName,Status,StartType | Format-Table -AutoSize; Write-Output '== Matching scheduled tasks =='; Get-ScheduledTask | Where-Object { $_.TaskName -like \"*$namePattern*\" -or $_.TaskPath -like \"*$namePattern*\" } | Select-Object TaskPath,TaskName,State | Format-Table -AutoSize",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "App install evidence is captured.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "analyze-install",
+   "kind": "step",
+   "title": "Analyze install",
+   "body": "Analyze collected installed app evidence, package manager ownership, install path, services, tasks, uninstall strings, and likely user data locations.",
+   "evidence": "App identity and ownership are known. Output: installed_app_evidence.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "uninstall-plan",
+   "kind": "step",
+   "title": "Uninstall plan",
+   "body": "Choose uninstall route: SAK package manager if owned by package, native uninstaller otherwise. Do not remove user data.",
+   "evidence": "Uninstall plan is ready. Output: uninstall_plan.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "approval-gate",
+   "kind": "check",
+   "title": "Approval gate",
+   "body": "Ask human or apply access-mode policy before uninstall. Offer restore point when needed.",
+   "evidence": "Risk gate is resolved.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "execute-uninstall",
+   "kind": "step",
+   "title": "Execute uninstall",
+   "body": "Run selected uninstall method and capture result.",
+   "action": {
+    "tool": "sak_package_manager",
+    "operation": "uninstall",
+    "args": {
+     "package_id": "${package_id}"
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Uninstall result is captured.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "leftover-review",
+   "kind": "step",
+   "title": "Leftover review",
+   "body": "Review leftovers after uninstall. Propose cleanup, but do not delete user data without approval.",
+   "evidence": "Leftovers and cleanup options are listed. Output: leftover_report.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "verify-report",
+   "kind": "check",
+   "title": "Verify report",
+   "body": "Verify removal and create a technician-readable uninstall report with app identity, evidence, actions/tools used, uninstall result, verification status, leftovers/artifacts, cleanup status, user-data preservation, residual risk, and follow-up.",
+   "evidence": "User gets uninstall result and follow-up.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve uninstall logs, leftover evidence, and report artifacts; remove only temporary scratch files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Native/package ownership is checked.",
+    "Restore-point prompt occurs before risky uninstall.",
+    "User data is preserved unless explicitly approved.",
+    "Leftovers are reported separately from removed items."
+   ],
+   "x": 0,
+   "y": 900
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "identify-install",
+   "type": "flow"
+  },
+  {
+   "from": "identify-install",
+   "to": "analyze-install",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-install",
+   "to": "uninstall-plan",
+   "type": "flow"
+  },
+  {
+   "from": "uninstall-plan",
+   "to": "approval-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approval-gate",
+   "to": "execute-uninstall",
+   "type": "flow"
+  },
+  {
+   "from": "execute-uninstall",
+   "to": "leftover-review",
+   "type": "flow"
+  },
+  {
+   "from": "leftover-review",
+   "to": "verify-report",
+   "type": "flow"
+  },
+  {
+   "from": "verify-report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

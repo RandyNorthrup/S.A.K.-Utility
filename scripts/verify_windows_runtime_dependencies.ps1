@@ -157,7 +157,9 @@ foreach ($target in $targets) {
     # Parse only WITHIN dumpbin's dependency blocks (regular AND delay-load), rather than scanning
     # every line for anything DLL-shaped. Inside a block, accept any legal bare filename (spaces
     # and Unicode allowed; path separators are not), and treat a non-blank line that is not a DLL
-    # name as a format change -> FAIL CLOSED instead of silently dropping a real dependency.
+    # name as a format change -> FAIL CLOSED instead of silently dropping a real dependency. A
+    # driver- or control-panel-named import is a DLL too: Qt6PrintSupport and Qt6WebEngineCore import
+    # WINSPOOL.DRV, and Qt6WebEngineCore imports bthprops.cpl (W3).
     $dependencies = @()
     $inSection = $false
     $sawDepInSection = $false
@@ -176,7 +178,7 @@ foreach ($target in $targets) {
             }
             continue
         }
-        if ($line -imatch '^\s+([^\\/:*?"<>|\r\n]+\.dll)\s*$') {
+        if ($line -imatch '^\s+([^\\/:*?"<>|\r\n]+\.(dll|drv|cpl))\s*$') {
             $dependencies += $matches[1].Trim()
             $sawDepInSection = $true
             continue

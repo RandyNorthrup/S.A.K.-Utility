@@ -510,7 +510,7 @@ void FlashWorkerTests::padToSectorSizeRejectsBogusSectorSize() {
 
 // A negative valid-byte count must be REFUSED, not padded: -100 % 512 != 0 would
 // otherwise reach the zero-fill loop and write buffer[i] at negative indices
-// (out-of-bounds / undefined behaviour). A real read never yields a negative count.
+// (out-of-bounds / undefined behavior). A real read never yields a negative count.
 void FlashWorkerTests::padToSectorSizeRejectsNegativeBytesRead() {
     QByteArray buf(1024, 'x');
     qint64 bytesRead = -100;

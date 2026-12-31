@@ -60,7 +60,7 @@ public:
     void addMapping(const QString& app_name, const QString& choco_package);
 
 private:
-    std::optional<MatchResult> exactMatch(const QString& app_name) const;
+    [[nodiscard]] std::optional<MatchResult> exactMatch(const QString& app_name) const;
 
     /// @brief The product name from a registry display name: "7-Zip 22.01 (x64)" -> "7-Zip".
     static QString normalizeAppName(const QString& app_name);

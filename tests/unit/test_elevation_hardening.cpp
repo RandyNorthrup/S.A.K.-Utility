@@ -174,7 +174,7 @@ void TestElevationHardening::errorCodes_elevationFailedExists() {
 
 void TestElevationHardening::errorCodes_elevationDeniedExists() {
     auto code = sak::error_code::elevation_denied;
-    QCOMPARE(std::string(sak::to_string(code)), std::string("User cancelled elevation request"));
+    QCOMPARE(std::string(sak::to_string(code)), std::string("User canceled elevation request"));
 }
 
 void TestElevationHardening::errorCodes_elevationTimeoutExists() {

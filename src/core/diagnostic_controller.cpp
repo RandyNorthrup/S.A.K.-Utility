@@ -9,6 +9,7 @@
 #include "sak/cpu_benchmark_worker.h"
 #include "sak/diagnostic_report_generator.h"
 #include "sak/disk_benchmark_worker.h"
+#include "sak/elevation_manager.h"
 #include "sak/hardware_inventory_scanner.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -16,6 +17,7 @@
 #include "sak/smart_disk_analyzer.h"
 #include "sak/stress_test_worker.h"
 #include "sak/thermal_monitor.h"
+#include "sak/thread_custody.h"
 #include "sak/worker_base.h"
 
 #include <QDateTime>
@@ -23,6 +25,12 @@
 #include <QtConcurrent>
 
 #include <atomic>
+#include <string>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
 
 namespace sak {
 
@@ -62,14 +70,21 @@ bool stopWorkerAndWait(WorkerBase* worker, const char* name) {
 
 DiagnosticController::DiagnosticController(QObject* parent)
     : QObject(parent)
-    , m_hardware_scanner(std::make_unique<HardwareInventoryScanner>(this))
-    , m_smart_analyzer(std::make_unique<SmartDiskAnalyzer>(this))
+    , m_hardware_scanner(std::make_shared<HardwareInventoryScanner>())
+    , m_smart_analyzer(std::make_shared<SmartDiskAnalyzer>())
     , m_cpu_benchmark(makeWorker<CpuBenchmarkWorker>(this))
     , m_disk_benchmark(makeWorker<DiskBenchmarkWorker>(this))
     , m_memory_benchmark(makeWorker<MemoryBenchmarkWorker>(this))
     , m_stress_test(makeWorker<StressTestWorker>(this))
     , m_thermal_monitor(std::make_unique<ThermalMonitor>(this))
-    , m_report_generator(std::make_unique<DiagnosticReportGenerator>(this)) {
+    , m_report_generator(std::make_unique<DiagnosticReportGenerator>(this))
+    , m_disk_test_check([](const QString& drive_path) {
+        const QString folder = diskTestFolder(drive_path);
+        return refuseDiskTestUpFront(drive_path,
+                                     folder,
+                                     folder.compare(drive_path, Qt::CaseInsensitive) == 0,
+                                     ElevationManager::isElevated());
+    }) {
     connectHardwareScanner();
     connectSmartAnalyzer();
     connectCpuBenchmark();
@@ -232,6 +247,21 @@ void DiagnosticController::connectReportGenerator() {
 DiagnosticController::~DiagnosticController() {
     cancelCurrent();
     m_thermal_monitor->stop();
+    // cancelCurrent() asked both scanners to stop and did not wait: a pool task cannot be joined
+    // within a bound. A scan still running keeps its scanner alive in custody until it returns,
+    // instead of this (the GUI) thread waiting for it.
+    if (m_hw_scan_future.isRunning()) {
+        ThreadCustody::retainFuture(m_hw_scan_future,
+                                    m_hardware_scanner,
+                                    QStringLiteral(
+                                        "Hardware scan running at Diagnostics teardown"));
+    }
+    if (m_smart_analysis_future.isRunning()) {
+        ThreadCustody::retainFuture(m_smart_analysis_future,
+                                    m_smart_analyzer,
+                                    QStringLiteral(
+                                        "SMART analysis running at Diagnostics teardown"));
+    }
 }
 
 // ============================================================================
@@ -272,16 +302,20 @@ void DiagnosticController::runCpuBenchmark() {
     }
 }
 
-void DiagnosticController::runDiskBenchmark(const DiskBenchmarkConfig& config) {
+bool DiagnosticController::runDiskBenchmark(const DiskBenchmarkConfig& config) {
     logInfo("Starting disk benchmark on {}", config.drive_path.toStdString());
     // setConfig writes m_config (a QString) unsynchronized; the worker thread reads it during a
     // run, so mutate it only when the worker is stopped. Ignore a duplicate start otherwise.
     if (m_disk_benchmark->isRunning()) {
         logWarning("Disk benchmark already running -- ignoring request");
-        return;
+        return false;
+    }
+    if (refuseDiskTest(QStringLiteral("Disk benchmark"), config.drive_path)) {
+        return false;
     }
     m_disk_benchmark->setConfig(config);
     m_disk_benchmark->start();
+    return true;
 }
 
 void DiagnosticController::runMemoryBenchmark() {
@@ -291,15 +325,77 @@ void DiagnosticController::runMemoryBenchmark() {
     }
 }
 
-void DiagnosticController::runStressTest(const StressTestConfig& config) {
+bool DiagnosticController::runStressTest(const StressTestConfig& config) {
     logInfo("Starting stress test ({} minutes)", config.duration_minutes);
     // Same unsynchronized-setConfig race as runDiskBenchmark: only mutate config while stopped.
     if (m_stress_test->isRunning()) {
         logWarning("Stress test already running -- ignoring request");
-        return;
+        return false;
+    }
+    if (config.stress_disk &&
+        refuseDiskTest(QStringLiteral("Stress test"), config.disk_test_drive)) {
+        return false;
     }
     m_stress_test->setConfig(config);
     m_stress_test->start();
+    return true;
+}
+
+bool DiagnosticController::refuseDiskTest(const QString& step, const QString& drive_path) {
+    const std::optional<DiskTestRefusal> refusal = m_disk_test_check(drive_path);
+    if (!refusal) {
+        return false;
+    }
+    logWarning("{} refused before it started: {}",
+               step.toStdString(),
+               refusal->message.toStdString());
+    if (m_running_suite) {
+        m_suite_refusals.append({step, refusal->message});
+    }
+    Q_EMIT diskTestRefused(refusal->message, refusal->administrator_would_help && !m_running_suite);
+    return true;
+}
+
+std::optional<DiskTestRefusal> DiagnosticController::refuseDiskTestUpFront(
+    const QString& drive_path, const QString& folder, bool in_drive_root, bool elevated) {
+    constexpr qsizetype kDriveLetterLength = 2;  // "C:"
+    const QString drive = drive_path.left(kDriveLetterLength).toUpper();
+    static std::atomic<quint64> s_counter{0};
+    const QString name = QStringLiteral("sak_disk_test_check_%1_%2_%3.tmp")
+                             .arg(GetCurrentProcessId())
+                             .arg(QDateTime::currentMSecsSinceEpoch())
+                             .arg(s_counter.fetch_add(1, std::memory_order_relaxed));
+    const std::wstring path = QDir::toNativeSeparators(QDir(folder).filePath(name)).toStdWString();
+    // Made as the test makes its own file (a new name, never through a link), and delete-on-close:
+    // closing the handle removes it, so the check leaves nothing on the drive.
+    HANDLE probe = CreateFileW(path.c_str(),
+                               GENERIC_WRITE | DELETE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr,
+                               CREATE_NEW,
+                               FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT,
+                               nullptr);
+    if (probe != INVALID_HANDLE_VALUE) {
+        CloseHandle(probe);
+        return std::nullopt;
+    }
+    const DWORD error = GetLastError();
+    if (error == ERROR_ACCESS_DENIED && in_drive_root && !elevated) {
+        return DiskTestRefusal{
+            .message = QStringLiteral("Testing %1 needs administrator rights when S.A.K. runs "
+                                      "from another drive. Run S.A.K. as administrator, or run "
+                                      "it from %1.")
+                           .arg(drive),
+            .administrator_would_help = true,
+        };
+    }
+    return DiskTestRefusal{
+        .message = QStringLiteral("Testing %1 cannot start: Windows did not let S.A.K. create "
+                                  "its test file in %2 (error %3).")
+                       .arg(drive, QDir::toNativeSeparators(folder))
+                       .arg(error),
+        .administrator_would_help = false,
+    };
 }
 
 // ============================================================================
@@ -329,6 +425,7 @@ void DiagnosticController::runFullSuite(const StressTestConfig& stress_config,
     m_report_data = DiagnosticReportData{};
     m_has_results = false;
     m_suite_failures.clear();
+    m_suite_refusals.clear();
     m_suite_stress_config = stress_config;
     m_suite_disk_config = disk_config;
 
@@ -344,22 +441,14 @@ void DiagnosticController::cancelCurrent() {
     // never reset or released, so they are non-null for this object's whole lifetime.
     Q_ASSERT(m_hardware_scanner);
     Q_ASSERT(m_smart_analyzer);
-    logInfo("Cancelling current diagnostic operation");
+    logInfo("Canceling current diagnostic operation");
 
+    // Both scans poll these flags and end on their own. Nothing waits for them here: Cancel is a
+    // button on the GUI thread, and a scan stuck in a slow WMI or SMART query would freeze the
+    // window until it returned. A new scan is refused while the old task still runs
+    // (runHardwareScan, runSmartAnalysis), and teardown hands a running one to custody.
     m_hardware_scanner->cancel();
     m_smart_analyzer->cancel();
-
-    // Wait for QtConcurrent futures to prevent dangling raw pointers
-    if (m_hw_scan_future.isRunning()) {
-        // SAK-ALLOW-BLOCKING: both scanners were cancelled on the lines above and poll that
-        // flag, and their tasks hold raw pointers into this controller. Giving up on either
-        // wait would leave a task dereferencing them.
-        m_hw_scan_future.waitForFinished();
-    }
-    if (m_smart_analysis_future.isRunning()) {
-        // SAK-ALLOW-BLOCKING: same contract as the hardware scan future above.
-        m_smart_analysis_future.waitForFinished();
-    }
 
     // Check each wait(): a worker that does not stop within the timeout is still
     // running, and proceeding to teardown while it holds raw pointers into this
@@ -450,7 +539,7 @@ void DiagnosticController::skipCurrentStep() {
     }
 
     // Advance to the next step after a brief delay for cleanup. Capture the step
-    // being skipped so the queued advance is state-matched: if the cancelled
+    // being skipped so the queued advance is state-matched: if the canceled
     // worker's own completion advances first, this queued call sees a mismatch
     // and no-ops (no double-advance).
     const SuiteState skipped_step = m_suite_state;
@@ -641,7 +730,7 @@ bool DiagnosticController::suiteAdvanceAllowed(bool runningSuite,
                                                SuiteState current,
                                                SuiteState completedStep) {
     // Only the worker for the step currently in progress may advance the suite.
-    // A stale completion (a cancelled/skipped worker whose signal arrives after
+    // A stale completion (a canceled/skipped worker whose signal arrives after
     // the suite already moved on, or skipCurrentStep's own queued advance) will
     // not match and is ignored -- preventing a double-advance that skips a step.
     return runningSuite && current == completedStep;
@@ -673,7 +762,7 @@ void DiagnosticController::advanceSuiteStep(SuiteState completedStep) {
         m_suite_state = SuiteState::DiskBenchmark;
         Q_EMIT suiteStateChanged(m_suite_state);
         Q_EMIT suiteProgress(kSuiteDiskBenchmarkProgress, "Running disk benchmark...");
-        runDiskBenchmark(m_suite_disk_config);
+        startSuiteDiskBenchmark();
         break;
 
     case SuiteState::DiskBenchmark:
@@ -688,7 +777,7 @@ void DiagnosticController::advanceSuiteStep(SuiteState completedStep) {
             m_suite_state = SuiteState::StressTest;
             Q_EMIT suiteStateChanged(m_suite_state);
             Q_EMIT suiteProgress(kSuiteStressTestProgress, "Running stress test...");
-            runStressTest(m_suite_stress_config);
+            startSuiteStressTest();
         } else {
             finalizeSuiteAndComplete();  // stress test skipped (duration 0)
         }
@@ -701,6 +790,19 @@ void DiagnosticController::advanceSuiteStep(SuiteState completedStep) {
     default:
         m_running_suite = false;
         break;
+    }
+}
+
+void DiagnosticController::startSuiteDiskBenchmark() {
+    // A worker already running sends its own completion; only a refusal leaves none.
+    if (!runDiskBenchmark(m_suite_disk_config) && !m_disk_benchmark->isRunning()) {
+        advanceSuiteStep(SuiteState::DiskBenchmark);
+    }
+}
+
+void DiagnosticController::startSuiteStressTest() {
+    if (!runStressTest(m_suite_stress_config) && !m_stress_test->isRunning()) {
+        advanceSuiteStep(SuiteState::StressTest);
     }
 }
 
@@ -839,11 +941,17 @@ void DiagnosticController::aggregateResults() {
         m_report_data.warnings.append(
             QString("%1 did not complete successfully -- results unavailable").arg(step));
     }
+    // A step refused before it started says why, in its own words: nothing ran, so nothing failed.
+    QStringList refused_steps;
+    for (const auto& [step, why] : m_suite_refusals) {
+        m_report_data.warnings.append(QString("%1 was not run: %2").arg(step, why));
+        refused_steps.append(step);
+    }
     // "All tests passed" is a claim about all of them. A report of one scan, or of a run where no
     // drive could be read, has not passed the rest; it has not looked at them.
     const QStringList no_result = stepsWithNoResult(m_report_data);
     for (const QString& step : no_result) {
-        if (!m_suite_failures.contains(step)) {
+        if (!m_suite_failures.contains(step) && !refused_steps.contains(step)) {
             m_report_data.warnings.append(
                 QString("%1 has no result in this report -- it was not run or could not read "
                         "anything")

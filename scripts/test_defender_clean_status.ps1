@@ -10,6 +10,7 @@
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'child_powershell_text.ps1')
 
 $script = Join-Path $PSScriptRoot 'test_defender_clean.ps1'
 $folder = Join-Path ([IO.Path]::GetTempPath()) "sak-defender-status-$PID"
@@ -22,7 +23,7 @@ function Invoke-WithDefenderOff {
         'AntivirusEnabled = $false; RealTimeProtectionEnabled = $false } }'
     $call = "& '$($script.Replace("'", "''"))' '$($folder.Replace("'", "''"))' $($Switches -join ' ')"
     $output = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command "$stub; $call" 2>&1
-    return [pscustomobject]@{ code = $LASTEXITCODE; text = (@($output | ForEach-Object { "$_" }) -join "`n") }
+    return [pscustomobject]@{ code = $LASTEXITCODE; text = (ConvertTo-SakChildText $output) }
 }
 
 try {

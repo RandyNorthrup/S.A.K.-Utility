@@ -1,0 +1,113 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "gemini",
+ "request": {
+  "body": {
+   "contents": [
+    {
+     "parts": [
+      {
+       "text": "Reply with the single word SAKLIVE and nothing else."
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "generationConfig": {
+    "maxOutputTokens": 1024,
+    "thinkingConfig": {
+     "thinkingLevel": "low"
+    }
+   },
+   "systemInstruction": {
+    "parts": [
+     {
+      "text": "You are checking an API connection. Follow the request exactly and keep the answer to a few words."
+     }
+    ]
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Content-Type": "application/json",
+   "x-goog-api-key": "<redacted>"
+  },
+  "method": "POST",
+  "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse"
+ },
+ "response": {
+  "events": [
+   {
+    "data": {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "SAKLIVE"
+         }
+        ],
+        "role": "model"
+       },
+       "index": 0
+      }
+     ],
+     "modelVersion": "gemini-3.1-flash-lite",
+     "responseId": "VEz_ao-YDIv96tkP1tWwiAY",
+     "usageMetadata": {
+      "candidatesTokenCount": 3,
+      "promptTokenCount": 33,
+      "promptTokensDetails": [
+       {
+        "modality": "TEXT",
+        "tokenCount": 33
+       }
+      ],
+      "serviceTier": "standard",
+      "thoughtsTokenCount": 125,
+      "totalTokenCount": 161
+     }
+    }
+   },
+   {
+    "data": {
+     "candidates": [
+      {
+       "content": {
+        "parts": [
+         {
+          "text": "",
+          "thoughtSignature": "EosFCogFAWkUfRNa5Wlj0eQjpZu113rJ4zacGAZ0gTebTZVNFWllsTR5LHsAI07SqCJy2clzlAJ01PdlCihVNQC/PBBBSz9+VIOUwbMh+ms8OS5OGgMKTaHtkYmsbflNxHC86iUWpTFI8W6uO6TtoKvHH84WlDGbxhzLyrn/SINK45UXAJKpUjWeY6YwQV731COAnt3adC6QTgflLYBjhOFfuAtNsnYsf3Rvo6mTxIsAiy9uieo9vwrboT4IBJ+buuXeSIFWb5G3nnD2lM4FGOlgWN6To7pInDPZeShwEJkqWC/Bpos2HJMF2zxDkni8zVeTXzVGcHUX9Bp8pQFXlwO0BuS8f5xFLT/U7vPF8qcAoixlOivhnZvIIZkT4vGvbmehsS8zH/IvtxrjIVr4w1PPX5Fi/QqakqWCp2jYOmSk6JS/ZWJcfYDoNV59iaVgQnd2e0m/wNIeEQogOHB/e9TK00+0g57vkQtFsdFcwiIYQQCp8CMpEIrDLe7s/swx4sQllxwhBWyk0Az27nh1I76DechtvpKdI8mYL7NswkRvEa1JYaQvlht3Qo6YDd/VinmYLdQ8tU/sZjVMM3IQVrM5VyKI3WhT+jEAUc3sX/YbugsgSm3IuG7rR/Y+ZB+dKV7QZrLknpX/1g1mpTjLjuZQgSX2GJxnnixrqS3V9XzZeCUGmHEAxbBcX7AG0jIwezUnIU8RPEEhUYz4AiTL2gov+K2e0zdaYBoSz10IdMVWqO71F0pu5yn/oRoW5gh8TnAbICXv8vj4J0l/231Tl7WBVtSggW5w/artclu63P9/MyX19/WB6K8ELm2kwFBK82nWfi2F+993m52IodOYTkVUIVXJ2WHrBvotfvTO"
+         }
+        ],
+        "role": "model"
+       },
+       "finishReason": "STOP",
+       "index": 0
+      }
+     ],
+     "modelVersion": "gemini-3.1-flash-lite",
+     "responseId": "VEz_ao-YDIv96tkP1tWwiAY",
+     "usageMetadata": {
+      "candidatesTokenCount": 3,
+      "promptTokenCount": 33,
+      "promptTokensDetails": [
+       {
+        "modality": "TEXT",
+        "tokenCount": 33
+       }
+      ],
+      "serviceTier": "standard",
+      "thoughtsTokenCount": 125,
+      "totalTokenCount": 161
+     }
+    }
+   }
+  ],
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-192155 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live3-03-streamed-answer",
+ "run": "20261119-192155"
+}

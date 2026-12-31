@@ -212,7 +212,7 @@ auto ElevationManager::restartElevated() -> std::expected<void, sak::error_code>
     return {};
 }
 
-sak::error_code ElevationManager::elevationLaunchError(unsigned long win32_error) noexcept {
+sak::error_code ElevationManager::elevationLaunchError(DWORD win32_error) noexcept {
     return win32_error == ERROR_CANCELLED ? sak::error_code::elevation_denied
                                           : sak::error_code::elevation_failed;
 }
@@ -249,7 +249,7 @@ auto ElevationManager::launchElevated(const std::wstring& executable,
     return sei.hProcess;
 }
 
-std::string ElevationManager::getElevationErrorMessage(unsigned long error_code) {
+std::string ElevationManager::getElevationErrorMessage(DWORD error_code) {
     char* message_buffer = nullptr;
 
     DWORD const size = FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |

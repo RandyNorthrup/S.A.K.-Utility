@@ -25,7 +25,7 @@ AiAsyncToolRunner::~AiAsyncToolRunner() {
         // promptly, shortening the join below. QtConcurrent::run has no built-in
         // cancellation, so this token is the only lever we have over an in-flight task.
         m_cancel->store(true, std::memory_order_relaxed);
-        // SAK-ALLOW-BLOCKING: Work that ignores the token cannot be cancelled, and it writes
+        // SAK-ALLOW-BLOCKING: Work that ignores the token cannot be canceled, and it writes
         // into m_watcher, which is destroyed the moment this body returns. Giving up on the
         // wait would hand the pool a dangling watcher AND risk the task touching owner state
         // that is being torn down, so we still join. Callers cancel the inner op first so the
@@ -82,7 +82,7 @@ void AiAsyncToolRunner::onWatcherFinished() {
     }
     // Always announce that the pool task left, even when its result was dropped: a
     // detached job emits nothing else, so without this a caller that treats a running
-    // runner as busy (a cancelled-but-still-executing mutation) would never learn that
+    // runner as busy (a canceled-but-still-executing mutation) would never learn that
     // it finally went idle.
     Q_EMIT drained();
 }

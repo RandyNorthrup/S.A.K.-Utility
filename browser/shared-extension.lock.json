@@ -1,0 +1,21 @@
+{
+  "source_repo": "https://github.com/RandyNorthrup/chrome-control-mcp",
+  "source_branch": "sak-host",
+  "source_commit": "676a10c30c2f8101be680301732fa2a395221650",
+  "version": "1.16.0",
+  "extension_id": "mbkacllnbffbadcajpkkpelifdkfgcbd",
+  "files": {
+    "background.js": "a081a92b8f1ce03330b4ca9c17096f784b7e50707859a30cec4fbe693396431c",
+    "icons/icon.svg": "e66610a56eea06e37ff4737d0411bd5d4d8e5a8ec0018c4d9a84893e569cb065",
+    "icons/icon128.png": "7b70af8972ae1cfaab9e2dac52edd7f2bc60ef01816d128b4506d0e7ec242027",
+    "icons/icon16.png": "ac9949fb7dae7f7633d9a0549ab9aef91f25ba0e97f299b2ea09e6bf4d623c03",
+    "icons/icon32.png": "094f5caf4044dd8de18d039efab9c3698d647f2f6dda74bd9d81aaafa6ea6d6a",
+    "icons/icon48.png": "13c5ddfeaee7a4f3e6d8e5454299afd4b95a58c980ed143090a7041ff88da38d",
+    "managed_schema.json": "df49e4404bcb2266beb6c3833b0a4faa01281eadd9069c1f0a24ef65da9b518d",
+    "manifest.json": "3efb75315ec7d2ddcb172a3b035178624f50b23c571c7d17536b39bdc63fc17f",
+    "offscreen.html": "5b7c61ae0e874590cf1da3900b1179a4c35489d0c2a23bb53f28d0632462e1e3",
+    "offscreen.js": "9afbb2583f34d3154dc53052d39748dfbd5e3be848a956b785fbdbbd1e7e648b",
+    "options.html": "c2660afb9f594b0a869d7ff5100f064138bae9a02597e4c4ec875aa7ce9fb56d",
+    "options.js": "b623989419f2423f594dfa643d005aa53dcb2a7d3f28d7e2a4103435a7eaf8b7"
+  }
+}

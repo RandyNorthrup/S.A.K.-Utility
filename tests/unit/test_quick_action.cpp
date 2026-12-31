@@ -122,7 +122,7 @@ private Q_SLOTS:
         QVERIFY(action.isCancelled());
         QCOMPARE(action.status(), QuickAction::ActionStatus::Idle);
 
-        // clearCancellation() is what lets a later run start un-cancelled; a
+        // clearCancellation() is what lets a later run start un-canceled; a
         // stale flag would make every future run cancel immediately.
         action.clearCancellation();
         QVERIFY(!action.isCancelled());

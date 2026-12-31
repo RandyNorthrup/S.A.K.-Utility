@@ -37,11 +37,13 @@ detail::StoreFileLoadHooks storeFileLoadHooks() {
 #endif  // SAK_AI_TEST_HOOKS
 
 const detail::StoreFileLoadPolicy& workflowFileLoadPolicy() {
-    static const detail::StoreFileLoadPolicy kPolicy{QStringLiteral("Workflow"),
-                                                     QStringLiteral(".json"),
-                                                     QStringLiteral("JSON"),
-                                                     kMaxWorkflowFileBytes,
-                                                     kMaxWorkflowFiles};
+    static const detail::StoreFileLoadPolicy kPolicy{
+        .store_name = QStringLiteral("Workflow"),
+        .file_extension = QStringLiteral(".json"),
+        .file_type_name = QStringLiteral("JSON"),
+        .max_file_bytes = kMaxWorkflowFileBytes,
+        .max_files = kMaxWorkflowFiles,
+    };
     return kPolicy;
 }
 

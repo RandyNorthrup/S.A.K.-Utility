@@ -6,9 +6,20 @@
 
 #pragma once
 
+#include <QtGlobal>
+
 #include <cstdint>
 
 namespace sak::email {
+
+// ============================================================================
+// UI Strings
+// ============================================================================
+
+/// The folder tree's label for a subfolder the mail file gives no name (translated by the panel,
+/// whose tr() context this is).
+inline constexpr auto kNamelessFolderLabel = QT_TRANSLATE_NOOP("sak::EmailInspectorPanel",
+                                                               "(no name)");
 
 // ============================================================================
 // PST Parser Limits
@@ -148,9 +159,6 @@ constexpr int kPreviewPaneDefaultWidth = 460;
 /// Default content pane width beside the folder tree
 constexpr int kContentPaneDefaultWidth = 700;
 
-/// Width for progress indicators in the email inspector
-constexpr int kInspectorProgressMaxWidth = 200;
-
 /// Width for the page-size combo box
 constexpr int kPageSizeComboWidth = 80;
 
@@ -159,15 +167,6 @@ constexpr int kPageIndicatorMinWidth = 110;
 
 /// Width for the attachment indicator column
 constexpr int kAttachmentIndicatorColumnWidth = 42;
-
-/// Width for the subject column
-constexpr int kSubjectColumnWidth = 260;
-
-/// Width for sender/name columns
-constexpr int kSenderColumnWidth = 180;
-
-/// Width for date columns
-constexpr int kDateColumnWidth = 150;
 
 /// Width for size columns
 constexpr int kSizeColumnWidth = 80;
@@ -188,11 +187,6 @@ constexpr int kAttachmentTypeFilterMinWidth = 140;
 constexpr int kAttachmentFilenameColumnWidth = 220;
 constexpr int kAttachmentSourceSubjectColumnWidth = 200;
 constexpr int kAttachmentSourceSenderColumnWidth = 140;
-
-/// File scanner table/progress dimensions
-constexpr int kFileScannerTypeColumnWidth = 80;
-constexpr int kFileScannerSizeColumnWidth = 100;
-constexpr int kFileScannerProgressMaxWidth = 200;
 
 /// Delay before triggering search (milliseconds)
 constexpr int kSearchDebounceMs = 300;

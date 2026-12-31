@@ -126,7 +126,7 @@ QString StreamingDecompressorTests::filePath(const QString& name) const {
 // Factory + Open/Close Lifecycle
 // ============================================================================
 
-// open() only opens the file and initialises the library stream -- it never looks
+// open() only opens the file and initializes the library stream -- it never looks
 // at the compressed payload -- so these fixtures (correct magic, junk content) must
 // open, report themselves open, and be closed again. A decoder that validated the
 // payload at open time, or that left isOpen() true after close(), fails here.
@@ -169,7 +169,7 @@ void StreamingDecompressorTests::open_nonExistentFile() {
     QVERIFY(decomp != nullptr);
 
     // Fail closed: a missing file leaves the decompressor shut with the reason
-    // recorded, never half-open with an initialised stream and no file behind it.
+    // recorded, never half-open with an initialized stream and no file behind it.
     QVERIFY(!decomp->open(filePath("nonexistent_file.gz")));
     QVERIFY(!decomp->isOpen());
     // The "Failed to open file: " prefix is a fixed production literal; only the
@@ -407,7 +407,7 @@ void StreamingDecompressorTests::xzOversizedDictionaryHeaderFailsClosed() {
     // declared dictionary exceeds the 512 MiB decoder memory ceiling must fail closed with
     // LZMA_MEMLIMIT_ERROR, never allocate ~gigabytes from a tiny file. Driven straight through
     // XzDecompressor (lzma_auto_decoder detects the .lzma-alone format) so factory routing on the
-    // file extension does not matter. open() only initialises the decoder -- it never reads the
+    // file extension does not matter. open() only initializes the decoder -- it never reads the
     // payload -- so it succeeds; the memory ceiling is enforced when lzma_code parses the header.
     const QString memlimitError = QString("Decompression error: lzma error code %1")
                                       .arg(static_cast<int>(LZMA_MEMLIMIT_ERROR));

@@ -337,8 +337,8 @@ struct UiaNode {
     int m_depth{0};
     bool m_enabled{true};
     bool m_offscreen{false};
-    long m_left{0};
-    long m_top{0};
+    LONG m_left{0};
+    LONG m_top{0};
 };
 
 // Bound the walk so a pathological tree (thousands of list items) cannot flood the transport
@@ -946,7 +946,7 @@ ToolResult toolUiaGetFocused(const QJsonObject&) {
 
 // -- dialog dismissal --------------------------------------------------------
 //
-// Close an acknowledgement pop-up by invoking its affirmative button WITHOUT a stored ref -- the
+// Close an acknowledgment pop-up by invoking its affirmative button WITHOUT a stored ref -- the
 // robust exit for a completion dialog whose OK/Continue button is custom-drawn and nameless (so
 // uia_click_control has no stable ref to target). Resolves the window (foreground pop-up or
 // title), collects its enabled buttons, and invokes the best affirmative match; a single-button
@@ -1076,7 +1076,7 @@ void appendDialogTools(QJsonArray& tools) {
     tools.append(toolEntry(
         QStringLiteral("dismiss_dialog"),
         QStringLiteral(
-            "Close an acknowledgement pop-up by invoking its affirmative button "
+            "Close an acknowledgment pop-up by invoking its affirmative button "
             "(OK/Close/Continue/Finish/...) via UI Automation, WITHOUT the mouse and WITHOUT a "
             "stored ref -- the robust exit for a completion dialog whose button is custom-drawn "
             "and nameless. Target the active pop-up with foreground=true or match by window_title. "

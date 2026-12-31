@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "files": [
+    {
+      "path": "app.js",
+      "bytes": 41,
+      "sha256": "d700ce7ae33d4cda274773f19a65586ec0e90a909643a729e72fde5e35540dba"
+    },
+    {
+      "path": "index.html",
+      "bytes": 627,
+      "sha256": "695532ff5573bd173b950181c93d88a64f39b53c6e2775ceb37a25cddf510ec4"
+    }
+  ],
+  "scripts": [
+    "app.js"
+  ],
+  "csp": "default-src 'none'; script-src 'sha256-1wDOeuM9TNonR3PxmmVYbsDpCpCWQ6cp5y/eXjVUDbo='; style-src qrc:; img-src qrc: data:; font-src qrc:; connect-src 'none'; frame-src 'none'; worker-src 'none'; media-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types sak-highlight"
+}

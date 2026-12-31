@@ -63,7 +63,7 @@ public:
 Q_SIGNALS:
     void statusMessage(const QString& message, int timeout_ms);
     void progressUpdate(int current, int maximum);
-    /// The operation ended without running to its end (refused, failed or cancelled): the
+    /// The operation ended without running to its end (refused, failed or canceled): the
     /// status bar hides its progress bar at once, as when idle (MainWindow::resetProgress).
     void progressReset();
     void logOutput(const QString& message);
@@ -114,12 +114,16 @@ private Q_SLOTS:
     void onDeleteSelectedLeftovers();
 
 private:
+    /// Ask, one other account at a time, whether its leftovers among @p leftovers may be deleted;
+    /// the SIDs the technician confirmed.
+    [[nodiscard]] QStringList confirmAccounts(const QVector<LeftoverItem>& leftovers);
+
     // -- UI Setup --
     void setupUi();
     void createToolbar(QVBoxLayout* layout);
     void createProgramTable(QVBoxLayout* layout);
     void createLeftoverSection(QVBoxLayout* layout);
-    void createStatusBar(QVBoxLayout* layout);
+    void createFooterActions();
     void connectEnumerationSignals();
     void connectUninstallSignals();
     void connectCleanupSignals();
@@ -205,7 +209,7 @@ private:
     void setOperationRunning(bool running);
     /// Tells the status bar the current operation ended, so it hides its progress bar.
     void endStatusBarProgress();
-    /// Tells the status bar the current operation failed or was cancelled: its progress bar
+    /// Tells the status bar the current operation failed or was canceled: its progress bar
     /// goes at once, as when idle, and never reads 100%.
     void resetStatusBarProgress();
     [[nodiscard]] ProgramInfo selectedProgram() const;
@@ -216,6 +220,7 @@ private:
     /// The checked leftover items, with the same all-or-nothing contract as @ref selectedPrograms.
     [[nodiscard]] QVector<LeftoverItem> selectedLeftovers(bool* all_resolved = nullptr) const;
     void updateStatusCounts();
+    void showNameColourLegend();
 
     // -- Controller --
     std::unique_ptr<AdvancedUninstallController> m_controller;
@@ -238,8 +243,6 @@ private:
 
     // -- Program Table --
     QTableWidget* m_program_table{nullptr};
-    QLabel* m_program_count_label{nullptr};
-    QLabel* m_total_size_label{nullptr};
     // Designed empty/loading overlay for the program table (R5-G20-7); driven from the
     // enumeration handlers. Parented to the table, so it self-manages its lifetime.
     ui::ViewEmptyState* m_program_empty_state{nullptr};
@@ -247,7 +250,6 @@ private:
     // -- Leftover Section --
     QWidget* m_leftover_section{nullptr};
     QTableWidget* m_leftover_table{nullptr};
-    QLabel* m_leftover_count_label{nullptr};
     QPushButton* m_select_all_button{nullptr};
     QPushButton* m_select_safe_button{nullptr};
     QPushButton* m_deselect_all_button{nullptr};

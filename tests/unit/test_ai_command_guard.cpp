@@ -382,7 +382,7 @@ void AiCommandGuardTests::tmpEnvironmentCacheInstallerNeedsApproval() {
 }
 
 void AiCommandGuardTests::registryHiveRootsAndWildcardsAreBroad() {
-    // NEW-5. Only HKLM:\Software and the long provider form were recognised as a broad root, so
+    // NEW-5. Only HKLM:\Software and the long provider form were recognized as a broad root, so
     // a wildcard, a bare hive root and the short provider form all recursed the whole hive.
     const auto blockError = [](const QString& command) {
         sak::ai::AiCommandRequest request;

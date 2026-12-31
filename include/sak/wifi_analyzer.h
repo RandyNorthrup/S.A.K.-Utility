@@ -50,7 +50,7 @@ public:
     void scan();
 
     /// @brief Start continuous scanning with interval
-    void startContinuousScan(int intervalMs = netdiag::kDefaultWifiScanIntervalMs);
+    void startContinuousScan(int interval_ms = netdiag::kDefaultWifiScanIntervalMs);
 
     /// @brief Stop continuous scanning
     void stopContinuousScan();
@@ -69,10 +69,10 @@ public:
     [[nodiscard]] bool isWiFiAvailable() const;
 
     /// @brief Convert frequency in kHz to channel number
-    [[nodiscard]] static int frequencyToChannel(uint32_t freqKHz);
+    [[nodiscard]] static int frequencyToChannel(uint32_t freq_k_hz);
 
     /// @brief Convert frequency in kHz to band string
-    [[nodiscard]] static QString frequencyToBand(uint32_t freqKHz);
+    [[nodiscard]] static QString frequencyToBand(uint32_t freq_k_hz);
 
     /// @brief Look up vendor by BSSID MAC prefix
     [[nodiscard]] static QString lookupVendor(const QString& bssid);
@@ -83,9 +83,9 @@ public:
     /// @param privacyBit  true if the beacon capability Privacy bit is set
     /// @param ie          pointer to the IE byte blob (may be null)
     /// @param ieLen       length of the IE blob in bytes
-    [[nodiscard]] static WiFiBssSecurity deriveBssSecurity(bool privacyBit,
+    [[nodiscard]] static WiFiBssSecurity deriveBssSecurity(bool privacy_bit,
                                                            const unsigned char* ie,
-                                                           int ieLen);
+                                                           int ie_len);
 
 Q_SIGNALS:
     void scanComplete(QVector<sak::WiFiNetworkInfo> networks);
@@ -93,10 +93,10 @@ Q_SIGNALS:
     void errorOccurred(QString error);
 
 private:
-    QVector<WiFiNetworkInfo> m_lastScan;
-    void* m_wlanHandle = nullptr;   ///< HANDLE (opaque to avoid Windows header)
-    QTimer* m_scanTimer = nullptr;  ///< Owned; QObject parent = this
-    std::atomic<bool> m_wlanInitialized{false};
+    QVector<WiFiNetworkInfo> m_last_scan;
+    void* m_wlan_handle = nullptr;   ///< HANDLE (opaque to avoid Windows header)
+    QTimer* m_scan_timer = nullptr;  ///< Owned; QObject parent = this
+    std::atomic<bool> m_wlan_initialized{false};
 
     bool initializeWlan();
     void cleanupWlan();
@@ -104,7 +104,7 @@ private:
     /// interface, or every interface's list read errored -- e.g. the radio is off) as opposed to
     /// a genuine empty result (reads succeeded with zero networks). Lets scan() report a failed
     /// scan honestly via errorOccurred rather than a misleading "0 networks" success.
-    [[nodiscard]] QVector<WiFiNetworkInfo> performWlanScan(bool triggerScan, bool& scanError);
+    [[nodiscard]] QVector<WiFiNetworkInfo> performWlanScan(bool trigger_scan, bool& scan_error);
 
     /// @brief Format MAC address bytes to colon-separated string
     [[nodiscard]] static QString formatMacAddress(const unsigned char* addr, int length);

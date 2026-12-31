@@ -26,7 +26,7 @@ struct AiCommandToolPlan {
     /// The same command rendered safe to DISPLAY: control characters, bidi overrides and
     /// zero-width marks are made visible and literal escape-like text is disambiguated, so what
     /// the approver reads cannot collide with a different command. Kept separate from @c preview
-    /// because sanitising a shell classifier's input would change which commands are judged risky.
+    /// because sanitizing a shell classifier's input would change which commands are judged risky.
     QString display_preview;
     QString guard_block_error;
     QString guard_approval_reason;

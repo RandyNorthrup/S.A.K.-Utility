@@ -209,7 +209,7 @@ void AdvancedSearchControllerTests::cancelSearch_emitsSignal() {
     ctrl.cancelSearch();
 
     // Wait for worker to process. The search may have finished before cancel took effect,
-    // or may have been cancelled -- either way the state must reach Idle, and it is
+    // or may have been canceled -- either way the state must reach Idle, and it is
     // Cancelled on entry so polling cannot pass before the worker has been heard from.
     QTRY_COMPARE_WITH_TIMEOUT(ctrl.currentState(), AdvancedSearchController::State::Idle, 1000);
 

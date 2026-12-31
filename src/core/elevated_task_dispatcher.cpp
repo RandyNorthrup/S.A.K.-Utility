@@ -26,7 +26,7 @@ auto ElevatedTaskDispatcher::dispatch(const QString& task_id,
                                       ProgressCallback progress,
                                       CancelCheck is_cancelled)
     -> std::expected<TaskHandlerResult, sak::error_code> {
-    auto it = m_handlers.find(task_id.toStdString());
+    const auto it = m_handlers.find(task_id.toStdString());
     if (it == m_handlers.end()) {
         sak::logError("ElevatedTaskDispatcher: task '{}' not in allowlist", task_id.toStdString());
         return std::unexpected(sak::error_code::task_not_allowed);

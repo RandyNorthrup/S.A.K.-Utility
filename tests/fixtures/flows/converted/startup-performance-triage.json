@@ -1,0 +1,203 @@
+{
+ "schema": 1,
+ "name": "Startup Performance Triage",
+ "group": "Performance",
+ "icon": "startup",
+ "summary": "Investigate slow startup and login performance using startup, service, boot, and process evidence before approved changes.",
+ "order": 0,
+ "inputs": [
+  {
+   "id": "symptom",
+   "label": "Startup symptom",
+   "type": "text",
+   "required": true
+  }
+ ],
+ "requires": [
+  {
+   "id": "powershell",
+   "kind": "system_tool",
+   "required": true,
+   "install": "already_available"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:reporting_standard",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"startup_performance_triage\". Changes: role and agents dropped; collect_startup_state: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze: the read_only risk of a step that runs nothing was dropped; apply_safe_changes: the system_change risk of a step that runs nothing was dropped; verify: risk raised from read_only to system_change to match S.A.K.'s policy class.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Find why startup or login is slow. Collect evidence first and do not disable anything without approval.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "clarify",
+   "kind": "check",
+   "title": "Clarify",
+   "body": "Confirm whether slowdown is boot, login, first app launch, or recurring after sleep.",
+   "evidence": "Performance scope is clear.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-startup-state",
+   "kind": "step",
+   "title": "Collect startup state",
+   "body": "Collect read-only startup items, scheduled tasks, services auto-start state, recent boot events, disk free space, and top startup impact evidence.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output '== Startup commands =='; Get-CimInstance Win32_StartupCommand | Select-Object Name,Command,Location,User | Format-List; Write-Output '== Enabled scheduled tasks =='; $enabledTasks = @(Get-ScheduledTask | Where-Object { $_.State -ne 'Disabled' } | Select-Object TaskName,TaskPath,State | Sort-Object TaskPath,TaskName); Write-Output ('Enabled task count: ' + $enabledTasks.Count + ' (showing first 200; list is truncated if the count exceeds 200)'); $enabledTasks | Select-Object -First 200 | Format-Table -AutoSize; Write-Output '== Auto services =='; Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' } | Select-Object Name,DisplayName,State,StartName | Sort-Object DisplayName | Format-Table -AutoSize; Write-Output '== Disk free space =='; Get-Volume | Select-Object DriveLetter,FileSystemLabel,SizeRemaining,Size | Format-Table -AutoSize; Write-Output '== Boot performance events (most recent 100 within the last 14 days; older or additional events are not shown) =='; Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=100,101,102,103,106,200,201; StartTime=(Get-Date).AddDays(-14)} -MaxEvents 100 | Select-Object TimeCreated,Id,LevelDisplayName,Message | Format-List",
+     "max_output_bytes": 524288,
+     "requires_admin": false,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Startup evidence is captured.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "analyze",
+   "kind": "step",
+   "title": "Analyze",
+   "body": "Identify likely startup bottlenecks and rank safe remediation candidates. Do not recommend disabling security or driver services without evidence.",
+   "evidence": "Likely causes and safe candidates are listed. Output: startup_triage.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "apply-safe-changes",
+   "kind": "step",
+   "title": "Apply safe changes",
+   "body": "Prepare exact low-risk startup change commands only for items clearly tied to the evidence. Do not disable security, driver, backup, remote access, or vendor update services blindly. Mark every proposed change as requires human approval.",
+   "evidence": "Approved change plan is ready or changes are skipped with reason. Output: startup_change_plan.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "verify-gate",
+   "kind": "decision",
+   "title": "Did apply safe changes succeed?",
+   "decide": "result:apply-safe-changes",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "verify",
+   "kind": "step",
+   "title": "Verify",
+   "body": "Verify current startup state after the reviewed plan. Do not force reboot automatically.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output '== Current startup commands =='; Get-CimInstance Win32_StartupCommand | Select-Object Name,Command,Location,User | Format-List; Write-Output '== Current enabled scheduled tasks sample =='; $enabledTasks = @(Get-ScheduledTask | Where-Object { $_.State -ne 'Disabled' } | Select-Object TaskName,TaskPath,State | Sort-Object TaskPath,TaskName); Write-Output ('Enabled task count: ' + $enabledTasks.Count + ' (showing first 100; list is truncated if the count exceeds 100)'); $enabledTasks | Select-Object -First 100 | Format-Table -AutoSize; Write-Output '== Current auto services =='; Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' } | Select-Object Name,DisplayName,State,StartName | Sort-Object DisplayName | Format-Table -AutoSize",
+     "max_output_bytes": 262144,
+     "requires_admin": false,
+     "timeout_seconds": 90
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Post-review state is captured.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician-readable startup triage report with findings, evidence, actions/tools used, skipped candidates, verification status, logs/artifacts, cleanup status, residual risk, reboot recommendation, rollback steps, and follow-up.",
+   "evidence": "User has a startup triage report. Output: startup_report.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve evidence and report; remove only workflow-owned temporary scratch files.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Read-only evidence was collected before changes.",
+    "Security/driver services were not blindly disabled.",
+    "Any change has approval and rollback notes.",
+    "Report identifies reboot/manual follow-up if needed."
+   ],
+   "x": 0,
+   "y": 900
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "clarify",
+   "type": "flow"
+  },
+  {
+   "from": "clarify",
+   "to": "collect-startup-state",
+   "type": "flow"
+  },
+  {
+   "from": "collect-startup-state",
+   "to": "analyze",
+   "type": "flow"
+  },
+  {
+   "from": "analyze",
+   "to": "apply-safe-changes",
+   "type": "flow"
+  },
+  {
+   "from": "apply-safe-changes",
+   "to": "verify-gate",
+   "type": "flow"
+  },
+  {
+   "from": "verify-gate",
+   "to": "verify",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "verify",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "verify-gate",
+   "to": "report",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

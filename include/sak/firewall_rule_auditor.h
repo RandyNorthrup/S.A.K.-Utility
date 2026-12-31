@@ -50,10 +50,10 @@ public:
                                                         FirewallRule::Direction direction) const;
 
     /// @brief Find rules matching an application path
-    [[nodiscard]] QVector<FirewallRule> findRulesByApplication(const QString& appPath) const;
+    [[nodiscard]] QVector<FirewallRule> findRulesByApplication(const QString& app_path) const;
 
     /// @brief Find rules matching a name filter
-    [[nodiscard]] QVector<FirewallRule> findRulesByName(const QString& nameFilter) const;
+    [[nodiscard]] QVector<FirewallRule> findRulesByName(const QString& name_filter) const;
 
     /// @brief Check if two port ranges overlap
     [[nodiscard]] static bool portsOverlap(const QString& a, const QString& b);
@@ -63,7 +63,7 @@ public:
     ///        port restriction" == ALL ports, so it covers the port; otherwise
     ///        the parsed port set must contain it. Exposed as a pure seam
     ///        (mirrors portsOverlap's wildcard/empty handling).
-    [[nodiscard]] static bool localPortsCoverPort(const QString& localPorts, uint16_t port);
+    [[nodiscard]] static bool localPortsCoverPort(const QString& local_ports, uint16_t port);
 
     /// @brief Whether two rules genuinely conflict (an enabled same-direction
     ///        Allow-vs-Block pair whose profile, protocol, LOCAL AND REMOTE
@@ -90,7 +90,7 @@ private:
     // Defaults to false so a standalone detectConflicts()/analyzeGaps() invoked
     // before any enumeration ran also fails closed instead of emitting a clean
     // empty result over a rule set that was never gathered.
-    bool m_enumerationOk{false};
+    bool m_enumeration_ok{false};
 
     [[nodiscard]] QVector<FirewallRule> enumerateViaCOM();
     // Fail-closed outcome check for the COM enumeration loop: returns true (and
@@ -98,6 +98,7 @@ private:
     // partway (FAILED HRESULT) or dropped an unreadable rule, so the caller
     // returns an empty set instead of a truncated "clean" audit. next_hr is an
     // HRESULT (long avoids leaking <windows.h> into this header).
+    // NOLINTNEXTLINE(google-runtime-int) ; an HRESULT (a long); this header has no windows.h
     [[nodiscard]] bool handleEnumerationBreak(long next_hr, int dropped);
     [[nodiscard]] QVector<FirewallConflict> findConflicts(const QVector<FirewallRule>& rules) const;
     [[nodiscard]] QVector<FirewallGap> findGaps(const QVector<FirewallRule>& rules) const;
@@ -110,7 +111,7 @@ private:
                                QVector<FirewallGap>& gaps) const;
 
     /// @brief Parse port range string to list of ports
-    [[nodiscard]] static QVector<uint16_t> parsePorts(const QString& portStr);
+    [[nodiscard]] static QVector<uint16_t> parsePorts(const QString& port_str);
 };
 
 }  // namespace sak

@@ -43,7 +43,9 @@ public:
     [[nodiscard]] QVector<QAbstractItemView*> itemViews() const;
     [[nodiscard]] QAbstractItemView* activeItemView() const;
     [[nodiscard]] QItemSelectionModel* sharedSelectionModel() const;
-    [[nodiscard]] QLabel* statusLabel() const;
+    /// What this pane shows (target, provider and access); the panel puts the active pane's in
+    /// the main window's status bar, so a pane keeps its own while the other one is active.
+    [[nodiscard]] QString statusText() const;
     [[nodiscard]] QLabel* stateLabel() const;
     [[nodiscard]] FileManagementEntry entryAtViewRow(int row) const;
     [[nodiscard]] bool hasViewEntry(int row) const;
@@ -65,12 +67,12 @@ public:
     void showLoadingState(const QString& message);
     void showEmptyState(const QString& message);
     void showErrorState(const QString& message);
+    void setStatusText(const QString& text);
 
 private:
     void buildStateLabel(QVBoxLayout* layout);
     void buildModels();
     void buildItemViews();
-    void buildStatusLabel(QVBoxLayout* layout);
     void connectSignals();
     void setStateMessage(const QString& message, bool visible);
     void configureListView(QListView* view, const QString& object_name, QListView::ViewMode mode);
@@ -83,6 +85,7 @@ private:
 Q_SIGNALS:
     void columnsDirectoryPreviewRequested(const QString& path);
     void columnsChildActivated(const QString& path);
+    void statusTextChanged(const QString& text);
 
 private:
     FileExplorerItemModel* m_item_model{nullptr};
@@ -100,7 +103,7 @@ private:
     QListView* m_columns_preview_view{nullptr};
     QWidget* m_columns_container{nullptr};
     QLabel* m_state_label{nullptr};
-    QLabel* m_status_label{nullptr};
+    QString m_status_text;
     QString m_columns_preview_path;
     FileExplorerViewMode m_view_mode{FileExplorerViewMode::Details};
     FileExplorerLayoutSizes m_layout_sizes;

@@ -48,7 +48,7 @@ enum AttachmentColumn {
     ColSourceSubject,
     ColSourceSender,
     ColSourceDate,
-    ColCount
+    ColCount,
 };
 
 // ============================================================================
@@ -155,13 +155,15 @@ QTableWidget* EmailAttachmentsBrowserDialog::createAttachmentTable() {
     m_table = new QTableWidget(this);
     m_table->setAccessibleName(tr("Attachments"));
     m_table->setColumnCount(ColCount);
-    m_table->setHorizontalHeaderLabels({tr("Select"),
-                                        tr("Filename"),
-                                        tr("Size"),
-                                        tr("Type"),
-                                        tr("Source Email"),
-                                        tr("Sender"),
-                                        tr("Date")});
+    m_table->setHorizontalHeaderLabels({
+        tr("Select"),
+        tr("Filename"),
+        tr("Size"),
+        tr("Type"),
+        tr("Source Email"),
+        tr("Sender"),
+        tr("Date"),
+    });
     configureStandardTable(m_table, QAbstractItemView::ExtendedSelection);
     m_table->setSortingEnabled(true);
     m_table->horizontalHeader()->setStretchLastSection(true);
@@ -393,7 +395,7 @@ void EmailAttachmentsBrowserDialog::onFolderItemsLoaded(uint64_t folder_id,
 
     // If this folder has more items, load the next page
     if (m_current_folder_offset < total && !items.isEmpty()) {
-        QTimer::singleShot(0, this, [this]() {
+        QTimer::singleShot(0, this, [this] {
             if (m_folders_scanned < m_all_folder_ids.size()) {
                 const uint64_t fid = m_all_folder_ids[m_folders_scanned];
                 m_controller->loadFolderItems(fid,
@@ -614,13 +616,13 @@ void EmailAttachmentsBrowserDialog::onSelectionChanged() {
 }
 
 void EmailAttachmentsBrowserDialog::onTableContextMenu(const QPoint& pos) {
-    auto* item = m_table->itemAt(pos);
+    const auto* item = m_table->itemAt(pos);
     if (item == nullptr) {
         return;
     }
 
     const int row = item->row();
-    auto* name_item = m_table->item(row, ColFilename);
+    const auto* name_item = m_table->item(row, ColFilename);
     if (name_item == nullptr) {
         return;
     }
@@ -685,7 +687,8 @@ void EmailAttachmentsBrowserDialog::saveOneAttachment(const AttachmentEntry& ent
         return;
     }
     const QVector<AttachmentRef> refs{
-        AttachmentRef{.message_id = entry.message_node_id, .index = entry.attachment_index}};
+        AttachmentRef{.message_id = entry.message_node_id, .index = entry.attachment_index},
+    };
     startBatch(dir, refs);
 }
 
@@ -743,7 +746,7 @@ void EmailAttachmentsBrowserDialog::onSaveAllVisibleClicked() {
 bool EmailAttachmentsBrowserDialog::collectVisibleAttachmentRefs(QVector<AttachmentRef>* refs) {
     refs->reserve(m_table->rowCount());
     for (int row = 0; row < m_table->rowCount(); ++row) {
-        auto* item = m_table->item(row, ColFilename);
+        const auto* item = m_table->item(row, ColFilename);
         if (item == nullptr) {
             return false;
         }
@@ -877,33 +880,39 @@ struct MimePrefix {
 };
 
 static QString classifyByMime(const QString& lower_mime) {
-    static const std::array<MimePrefix, 3> kPrefixes = {{
-        {.prefix = "image/", .category = &kFilterImages},
-        {.prefix = "audio/", .category = &kFilterAudio},
-        {.prefix = "video/", .category = &kFilterAudio},
-    }};
+    static const std::array<MimePrefix, 3> kPrefixes = {
+        {
+            {.prefix = "image/", .category = &kFilterImages},
+            {.prefix = "audio/", .category = &kFilterAudio},
+            {.prefix = "video/", .category = &kFilterAudio},
+        },
+    };
     for (const auto& [prefix, category] : kPrefixes) {
         if (lower_mime.startsWith(QLatin1String(prefix))) {
             return *category;
         }
     }
 
-    static const QStringList kArchiveTokens = {QStringLiteral("zip"),
-                                               QStringLiteral("compressed"),
-                                               QStringLiteral("archive")};
+    static const QStringList kArchiveTokens = {
+        QStringLiteral("zip"),
+        QStringLiteral("compressed"),
+        QStringLiteral("archive"),
+    };
     for (const auto& token : kArchiveTokens) {
         if (lower_mime.contains(token)) {
             return kFilterArchives;
         }
     }
 
-    static const QStringList kDocTokens = {QStringLiteral("pdf"),
-                                           QStringLiteral("document"),
-                                           QStringLiteral("spreadsheet"),
-                                           QStringLiteral("presentation"),
-                                           QStringLiteral("msword"),
-                                           QStringLiteral("ms-excel"),
-                                           QStringLiteral("ms-powerpoint")};
+    static const QStringList kDocTokens = {
+        QStringLiteral("pdf"),
+        QStringLiteral("document"),
+        QStringLiteral("spreadsheet"),
+        QStringLiteral("presentation"),
+        QStringLiteral("msword"),
+        QStringLiteral("ms-excel"),
+        QStringLiteral("ms-powerpoint"),
+    };
     for (const auto& token : kDocTokens) {
         if (lower_mime.contains(token)) {
             return kFilterDocuments;
@@ -919,7 +928,7 @@ QString EmailAttachmentsBrowserDialog::typeCategory(const QString& mime_type,
     const int dot = static_cast<int>(lower_name.lastIndexOf(QLatin1Char('.')));
     if (dot >= 0) {
         const QString ext = lower_name.mid(dot);
-        auto iter = extensionCategories().constFind(ext);
+        const auto iter = extensionCategories().constFind(ext);
         if (iter != extensionCategories().constEnd()) {
             return iter.value();
         }

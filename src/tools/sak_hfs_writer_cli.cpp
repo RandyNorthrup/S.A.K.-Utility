@@ -690,15 +690,18 @@ std::optional<CliInvocation> parseInvocation(const QCommandLineParser& parser,
     const bool attribute_command = isAttributeCommand(*command);
     const bool no_payload_file_command = isNoPayloadFileCommand(*command);
     const bool rename_move_command = isRenameMoveCommand(*command) || isLinkCommand(*command);
-    if (!validatePathArguments({.m_target_path = target_path,
-                                .m_hfs_path = hfs_path,
-                                .m_destination_hfs_path = destination_hfs_path,
-                                .m_payload_path = payload_path,
-                                .m_attribute_command = attribute_command,
-                                .m_rename_move_command = rename_move_command,
-                                .m_truncate_command = no_payload_file_command,
-                                .m_journal_command = isJournalCommand(*command)},
-                               error)) {
+    if (!validatePathArguments(
+            {
+                .m_target_path = target_path,
+                .m_hfs_path = hfs_path,
+                .m_destination_hfs_path = destination_hfs_path,
+                .m_payload_path = payload_path,
+                .m_attribute_command = attribute_command,
+                .m_rename_move_command = rename_move_command,
+                .m_truncate_command = no_payload_file_command,
+                .m_journal_command = isJournalCommand(*command),
+            },
+            error)) {
         return std::nullopt;
     }
     const auto attribute_arguments =
@@ -737,7 +740,8 @@ std::optional<CliInvocation> parseInvocation(const QCommandLineParser& parser,
             parser.isSet(QStringLiteral("allow-compressed-file-mutation")),
         .m_secure_wipe_released_blocks =
             parser.isSet(QStringLiteral("secure-wipe-released-blocks")),
-        .m_allow_raw_target = parser.isSet(options.m_allow_raw)};
+        .m_allow_raw_target = parser.isSet(options.m_allow_raw),
+    };
 }
 
 CliOptions buildCliOptions() {
@@ -775,33 +779,35 @@ CliOptions buildCliOptions() {
             QStringLiteral("Filename padding length for create-empty-files-image."),
             QStringLiteral("length")),
         .m_allow_raw = QCommandLineOption({QStringLiteral("allow-raw-target")},
-                                          QStringLiteral("Permit Windows raw-device mutation."))};
+                                          QStringLiteral("Permit Windows raw-device mutation.")),
+    };
 }
 
 void registerCliOptions(QCommandLineParser& parser, const CliOptions& options) {
-    parser.addOptions(
-        {options.m_target,
-         options.m_hfs_path,
-         options.m_destination_hfs_path,
-         options.m_file_id,
-         options.m_attribute_name,
-         options.m_payload,
-         options.m_output_json,
-         options.m_evidence,
-         options.m_file_count,
-         options.m_name_pad,
-         options.m_allow_raw,
-         QCommandLineOption({QStringLiteral("confirm-target")},
-                            QStringLiteral("Confirm target image mutation.")),
-         QCommandLineOption({QStringLiteral("allow-journaled-volume")},
-                            QStringLiteral("Permit journaled HFS+ image overwrite.")),
-         QCommandLineOption({QStringLiteral("allow-wrapped-volume")},
-                            QStringLiteral("Permit classic-wrapped HFS+ image overwrite.")),
-         QCommandLineOption({QStringLiteral("allow-compressed-file-mutation")},
-                            QStringLiteral("Permit compressed-file mutation.")),
-         QCommandLineOption({QStringLiteral("secure-wipe-released-blocks")},
-                            QStringLiteral(
-                                "Zero released file blocks before HFS delete operations."))});
+    parser.addOptions({
+        options.m_target,
+        options.m_hfs_path,
+        options.m_destination_hfs_path,
+        options.m_file_id,
+        options.m_attribute_name,
+        options.m_payload,
+        options.m_output_json,
+        options.m_evidence,
+        options.m_file_count,
+        options.m_name_pad,
+        options.m_allow_raw,
+        QCommandLineOption({QStringLiteral("confirm-target")},
+                           QStringLiteral("Confirm target image mutation.")),
+        QCommandLineOption({QStringLiteral("allow-journaled-volume")},
+                           QStringLiteral("Permit journaled HFS+ image overwrite.")),
+        QCommandLineOption({QStringLiteral("allow-wrapped-volume")},
+                           QStringLiteral("Permit classic-wrapped HFS+ image overwrite.")),
+        QCommandLineOption({QStringLiteral("allow-compressed-file-mutation")},
+                           QStringLiteral("Permit compressed-file mutation.")),
+        QCommandLineOption({QStringLiteral("secure-wipe-released-blocks")},
+                           QStringLiteral(
+                               "Zero released file blocks before HFS delete operations.")),
+    });
 }
 
 void registerPositionalCommand(QCommandLineParser& parser) {
@@ -941,7 +947,7 @@ QString physicalDriveTargetRefusal(const QString& path, const QString& prefix) {
         return QStringLiteral(
             "Refusing raw HFS write: target PhysicalDrive backs the OS system volume");
     }
-    return QString();
+    return {};
 }
 
 // Refuse a volume/device alias (\\.\C:, \Volume{GUID}, GLOBALROOT) whose backing
@@ -966,7 +972,7 @@ QString volumeAliasTargetRefusal(const QString& path) {
             "Refusing raw HFS write: volume/device target resolves to the OS system disk "
             "or PhysicalDrive0");
     }
-    return QString();
+    return {};
 }
 
 // Defense-in-depth OS-disk guard for --allow-raw-target HFS commands, mirroring the
@@ -977,7 +983,7 @@ QString volumeAliasTargetRefusal(const QString& path) {
 // that resolve to the OS volume.
 QString rawTargetProtectedDiskRefusal(const CliInvocation& invocation) {
     if (!invocation.m_allow_raw_target) {
-        return QString();
+        return {};
     }
     QString path = invocation.m_target_image_path.trimmed();
     path.replace(QLatin1Char('/'), QLatin1Char('\\'));
@@ -992,7 +998,7 @@ QString rawTargetProtectedDiskRefusal(const CliInvocation& invocation) {
     if (isWindowsRawVolumeAliasPath(path)) {
         return volumeAliasTargetRefusal(path);
     }
-    return QString();
+    return {};
 }
 
 }  // namespace

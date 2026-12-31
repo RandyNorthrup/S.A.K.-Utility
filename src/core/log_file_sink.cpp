@@ -91,11 +91,11 @@ auto logger::ensureLogDirectory(const std::filesystem::path& dir)
         // victim file.
         static std::atomic<std::uint64_t> probe_counter{0};
         const auto seq = probe_counter.fetch_add(1, std::memory_order_relaxed);
-        const auto stamp = static_cast<unsigned long long>(
-            std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto stamp =
+            static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
         const auto probe_name = ".sak_log_probe_" + std::to_string(stamp) + "_" +
                                 std::to_string(seq);
-        auto test_file = dir / probe_name;
+        const auto test_file = dir / probe_name;
         std::ofstream test(test_file, std::ios::out | std::ios::noreplace);
         if (!test.is_open()) {
             return std::unexpected(error_code::permission_denied);

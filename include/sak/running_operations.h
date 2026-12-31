@@ -51,7 +51,7 @@ public:
 
     /// The notes of the running operations that are now in work a cancel cannot stop, in
     /// registration order, without repeats, leaving out those @p except owns. Empty when
-    /// cancelling would stop all of it.
+    /// canceling would stop all of it.
     [[nodiscard]] static QStringList cannotStopNotes(const QObject* except = nullptr);
 
     /// An owner says what its probes report has changed -- a note came or went -- or, with

@@ -190,5 +190,6 @@ private:
     std::optional<sak::no_follow::HeldDirectory> m_target_folder;         ///< held for an apply run
     std::map<QString, sak::no_follow::HeldDirectory> m_category_folders;  ///< held for the run
     bool m_plan_truncated{
-        false};  ///< Preview hit max_preview_files (reported count is a lower bound)
+        false,
+    };  ///< Preview hit max_preview_files (reported count is a lower bound)
 };

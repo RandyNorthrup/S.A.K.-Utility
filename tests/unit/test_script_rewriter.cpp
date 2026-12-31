@@ -6,6 +6,9 @@
 
 #include "sak/script_rewriter.h"
 
+#include "../support/junction_fixture.h"
+
+#include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -40,6 +43,7 @@ private Q_SLOTS:
     // File output
     void rewriteToFile_writesContent();
     void rewriteToFile_invalidPath_failsGracefully();
+    void rewriteToFile_isNeverWrittenThroughAJunction();
 };
 
 // ============================================================================
@@ -356,6 +360,38 @@ void TestScriptRewriter::rewriteToFile_invalidPath_failsGracefully() {
 
     QVERIFY(!result.success);
     QCOMPARE(result.error_message, QStringLiteral("Cannot write to: %1").arg(output_path));
+}
+
+// Owner ruling 2026-11-11: the rewritten script's folder is held without following a link. With
+// that folder a junction to another folder, the write is refused and nothing lands where the
+// junction points (QSaveFile wrote through it).
+void TestScriptRewriter::rewriteToFile_isNeverWrittenThroughAJunction() {
+    sak::InstallScriptParser parser;
+    auto parsed = parser.parse("# empty");
+    QHash<QString, QString> filenames;
+    filenames["https://example.com/x.exe"] = "x.exe";
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString tools = root.filePath(QStringLiteral("tools"));
+    QVERIFY(sak::test::createJunction(tools, canary));
+    const QString output_path = tools + QStringLiteral("/chocolateyInstall.ps1");
+
+    sak::ScriptRewriter rewriter;
+    auto result = rewriter.rewriteToFile(parsed, filenames, output_path);
+
+    QVERIFY(!result.success);
+    QCOMPARE(result.error_message, QStringLiteral("Cannot write to: %1").arg(output_path));
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the script was written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
 }
 
 QTEST_GUILESS_MAIN(TestScriptRewriter)

@@ -829,4 +829,217 @@ public static class ShadowMapping {
     }
 }
 
+// Sanitize Disk: an NVMe drive's own erase of all its user data (NVMe Sanitize, Block Erase or
+// Crypto Erase), sent through Windows' IOCTL_STORAGE_REINITIALIZE_MEDIA, and read back through the
+// drive's Identify Controller data (SANICAP: what it offers) and its Sanitize Status log page
+// (0x81: SPROG and SSTAT). The decisions (what may run, what the drive says) are the script's; this
+// only talks to the drive and reads what it answers. Nothing here writes data.
+public static class NvmeSanitize {
+    const uint GenericRead = 0x80000000, GenericWrite = 0x40000000;
+    const uint ShareRead = 1, ShareWrite = 2;
+    const uint OpenExisting = 3;
+    const uint IoctlStorageQueryProperty = 0x002D1400;
+    // CTL_CODE(IOCTL_STORAGE_BASE, 0x0590, METHOD_BUFFERED, FILE_WRITE_ACCESS).
+    const uint IoctlStorageReinitializeMedia = 0x002D9640;
+    const int StorageAdapterProtocolSpecificProperty = 49;
+    const int StorageDeviceProtocolSpecificProperty = 50;
+    const int ProtocolTypeNvme = 3;
+    const int NvmeDataTypeIdentify = 1;
+    const int NvmeDataTypeLogPage = 2;
+    const int IdentifyCnsController = 1;
+    const int SanitizeStatusLogPage = 0x81;
+    const int IdentifyLength = 4096;
+    const int SanitizeStatusLength = 512;
+    // STORAGE_PROPERTY_QUERY's PropertyId and QueryType; STORAGE_PROTOCOL_SPECIFIC_DATA follows.
+    const int QueryHeaderLength = 8;
+    const int ProtocolDataLength = 40;
+    // STORAGE_PROTOCOL_DATA_DESCRIPTOR: Version and Size, then the protocol data.
+    const int DescriptorHeaderLength = 8;
+    const int SanicapOffset = 328;
+    const int SampleLength = 4096;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa,
+        uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle device, uint code, byte[] input, int inputLength,
+        byte[] output, int outputLength, out int returned, IntPtr overlapped);
+
+    static SafeFileHandle Open(int disk, uint access) {
+        string path = @"\\.\PhysicalDrive" + disk;
+        SafeFileHandle handle = CreateFileW(path, access, ShareRead | ShareWrite, IntPtr.Zero,
+            OpenExisting, 0, IntPtr.Zero);
+        if (handle.IsInvalid) {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot open disk " + disk);
+        }
+        return handle;
+    }
+
+    static void PutInt(byte[] buffer, int offset, int value) {
+        Array.Copy(BitConverter.GetBytes(value), 0, buffer, offset, 4);
+    }
+
+    // One NVMe data request through IOCTL_STORAGE_QUERY_PROPERTY: Identify or a log page.
+    static byte[] Query(int disk, int property, int dataType, int requestValue, int length) {
+        int total = QueryHeaderLength + ProtocolDataLength + length;
+        byte[] buffer = new byte[total];
+        PutInt(buffer, 0, property);
+        PutInt(buffer, 4, 0);
+        PutInt(buffer, QueryHeaderLength + 0, ProtocolTypeNvme);
+        PutInt(buffer, QueryHeaderLength + 4, dataType);
+        PutInt(buffer, QueryHeaderLength + 8, requestValue);
+        PutInt(buffer, QueryHeaderLength + 12, 0);
+        PutInt(buffer, QueryHeaderLength + 16, ProtocolDataLength);
+        PutInt(buffer, QueryHeaderLength + 20, length);
+        using (SafeFileHandle handle = Open(disk, GenericRead | GenericWrite)) {
+            int returned;
+            if (!DeviceIoControl(handle, IoctlStorageQueryProperty, buffer, total, buffer, total,
+                    out returned, IntPtr.Zero)) {
+                throw new Win32Exception(Marshal.GetLastWin32Error(),
+                    "Disk " + disk + " did not answer an NVMe " +
+                    (dataType == NvmeDataTypeIdentify ? "Identify" : "log page") + " request");
+            }
+        }
+        int dataOffset = DescriptorHeaderLength + BitConverter.ToInt32(buffer, DescriptorHeaderLength + 16);
+        int dataLength = BitConverter.ToInt32(buffer, DescriptorHeaderLength + 20);
+        if (dataLength < length || dataOffset < DescriptorHeaderLength || dataOffset + length > total) {
+            throw new IOException("Disk " + disk + " answered an NVMe request with " + dataLength +
+                " bytes, not the " + length + " it was asked for");
+        }
+        byte[] data = new byte[length];
+        Array.Copy(buffer, dataOffset, data, 0, length);
+        return data;
+    }
+
+    // The drive's Identify Controller data (4096 bytes).
+    public static byte[] ReadIdentifyController(int disk) {
+        return Query(disk, StorageAdapterProtocolSpecificProperty, NvmeDataTypeIdentify,
+            IdentifyCnsController, IdentifyLength);
+    }
+
+    // The drive's Sanitize Status log page (512 bytes).
+    public static byte[] ReadSanitizeStatusLog(int disk) {
+        return Query(disk, StorageDeviceProtocolSpecificProperty, NvmeDataTypeLogPage,
+            SanitizeStatusLogPage, SanitizeStatusLength);
+    }
+
+    // SANICAP: bit 0 Crypto Erase, bit 1 Block Erase, bit 2 Overwrite.
+    public static uint Sanicap(byte[] identify) {
+        if (identify == null || identify.Length < SanicapOffset + 4) {
+            throw new ArgumentException("The Identify Controller data is too short to hold SANICAP");
+        }
+        return BitConverter.ToUInt32(identify, SanicapOffset);
+    }
+
+    // What the drive offers, as the script names the methods: "block-erase,crypto-erase,overwrite".
+    public static string MethodsText(byte[] identify) {
+        uint sanicap = Sanicap(identify);
+        var methods = new System.Collections.Generic.List<string>();
+        if ((sanicap & 2) != 0) methods.Add("block-erase");
+        if ((sanicap & 1) != 0) methods.Add("crypto-erase");
+        if ((sanicap & 4) != 0) methods.Add("overwrite");
+        return string.Join(",", methods.ToArray());
+    }
+
+    // The Sanitize Status log page as the script reads it. Percent is SPROG's share done (it reads
+    // 65535 when no sanitize is running); State is SSTAT's three status bits: 0 never sanitized,
+    // 1 completed, 2 in progress, 3 failed, 4 completed without deallocation. The estimates are
+    // the drive's own, in seconds, or -1 when it gives none.
+    public sealed class Status {
+        public int Percent;
+        public int State;
+        public bool GlobalDataErased;
+        public long EstimateOverwrite;
+        public long EstimateBlockErase;
+        public long EstimateCryptoErase;
+        public bool InProgress { get { return State == 2; } }
+        public bool Completed { get { return State == 1 || State == 4; } }
+        public bool Failed { get { return State == 3; } }
+    }
+
+    static long Estimate(byte[] log, int offset) {
+        uint seconds = BitConverter.ToUInt32(log, offset);
+        return seconds == 0xFFFFFFFF ? -1L : (long)seconds;
+    }
+
+    public static Status ReadStatus(byte[] log) {
+        if (log == null || log.Length < 20) {
+            throw new ArgumentException("The Sanitize Status log page is too short");
+        }
+        int sprog = BitConverter.ToUInt16(log, 0);
+        int sstat = BitConverter.ToUInt16(log, 2);
+        var status = new Status();
+        status.State = sstat & 7;
+        status.GlobalDataErased = (sstat & 0x100) != 0;
+        status.Percent = status.InProgress ? (int)((long)sprog * 100 / 65536) : (status.Completed ? 100 : 0);
+        status.EstimateOverwrite = Estimate(log, 8);
+        status.EstimateBlockErase = Estimate(log, 12);
+        status.EstimateCryptoErase = Estimate(log, 16);
+        return status;
+    }
+
+    // A sanitize sent to the drive. Windows' IOCTL_STORAGE_REINITIALIZE_MEDIA may wait for the
+    // drive, so it runs on a thread of its own; the script follows the drive through its log page.
+    public sealed class Run {
+        public volatile bool Done;
+        public volatile string Error;
+        internal System.Threading.Thread Thread;
+    }
+
+    // Method 1 is Block Erase and 2 Crypto Erase (STORAGE_SANITIZE_METHOD). Windows' request has no
+    // Overwrite, so the script never asks for one.
+    public static Run Start(int disk, int method, int timeoutSeconds) {
+        if (method != 1 && method != 2) {
+            throw new ArgumentException("Sanitize method " + method + " is not Block Erase or Crypto Erase");
+        }
+        byte[] request = new byte[16];
+        PutInt(request, 0, 16);
+        PutInt(request, 4, 16);
+        PutInt(request, 8, timeoutSeconds);
+        PutInt(request, 12, method);
+        SafeFileHandle handle = Open(disk, GenericRead | GenericWrite);
+        var run = new Run();
+        run.Thread = new System.Threading.Thread(() => {
+            try {
+                int returned;
+                if (!DeviceIoControl(handle, IoctlStorageReinitializeMedia, request, request.Length,
+                        null, 0, out returned, IntPtr.Zero)) {
+                    run.Error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+                }
+            } catch (Exception e) {
+                run.Error = e.Message;
+            } finally {
+                handle.Dispose();
+                run.Done = true;
+            }
+        });
+        run.Thread.IsBackground = true;
+        run.Thread.Start();
+        return run;
+    }
+
+    // Three reads of the disk, at its start, its middle and its end, as one hex string each, joined
+    // by commas: what the script compares before and after. A read that fails throws.
+    public static string ReadSample(int disk, long size) {
+        long last = size / SampleLength * SampleLength - SampleLength;
+        long[] offsets = new long[] { 0, (size / 2) / SampleLength * SampleLength, last };
+        var parts = new System.Collections.Generic.List<string>();
+        using (SafeFileHandle handle = Open(disk, GenericRead))
+        using (var stream = new FileStream(handle, FileAccess.Read)) {
+            byte[] block = new byte[SampleLength];
+            foreach (long offset in offsets) {
+                stream.Seek(offset, SeekOrigin.Begin);
+                int read = 0;
+                while (read < SampleLength) {
+                    int got = stream.Read(block, read, SampleLength - read);
+                    if (got <= 0) throw new IOException("Disk " + disk + " ended before " + (offset + read));
+                    read += got;
+                }
+                parts.Add(BitConverter.ToString(block).Replace("-", ""));
+            }
+        }
+        return string.Join(",", parts.ToArray());
+    }
+}
+
 }

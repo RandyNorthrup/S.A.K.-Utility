@@ -34,7 +34,7 @@ enum class MigrationStatus {
     Success,     ///< Successfully installed
     Failed,      ///< Installation failed
     Skipped,     ///< Skipped by user
-    Cancelled    ///< Cancelled by user
+    Cancelled,   ///< Canceled by user
 };
 
 /**
@@ -152,6 +152,12 @@ public:
      */
     [[nodiscard]] bool isPaused() const;
 
+    /// The pool task running the queue (null when none started). It reaches this worker through
+    /// `this`, so an owner going away while it runs hands it, with the worker, to
+    /// sak::ThreadCustody::retainFuture instead of letting the destructor wait for it. Call on
+    /// the thread that calls startMigration.
+    [[nodiscard]] QFuture<void> queueTask() const { return m_processFuture; }
+
     /**
      * @brief Get current job statistics
      */
@@ -211,7 +217,7 @@ Q_SIGNALS:
     void migrationResumed();
 
     /**
-     * @brief Emitted when migration is cancelled
+     * @brief Emitted when migration is canceled
      */
     void migrationCancelled();
 

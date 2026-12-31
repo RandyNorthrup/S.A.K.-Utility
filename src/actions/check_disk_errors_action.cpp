@@ -89,11 +89,13 @@ QVector<CheckDiskErrorsAction::MountedVolume> CheckDiskErrorsAction::mountedVolu
     for (const QStorageInfo& storage : mounted) {
         const QString root = storage.rootPath();
         const std::wstring wide_root = root.toStdWString();
-        volumes.append({.root = root,
-                        .valid = storage.isValid(),
-                        .read_only = storage.isReadOnly(),
-                        .drive_type = GetDriveTypeW(wide_root.c_str()),
-                        .file_system = QString::fromUtf8(storage.fileSystemType())});
+        volumes.append({
+            .root = root,
+            .valid = storage.isValid(),
+            .read_only = storage.isReadOnly(),
+            .drive_type = GetDriveTypeW(wide_root.c_str()),
+            .file_system = QString::fromUtf8(storage.fileSystemType()),
+        });
     }
     return volumes;
 }
@@ -176,7 +178,7 @@ CheckDiskErrorsAction::ScanVerdict CheckDiskErrorsAction::classifyScanResult(
 
 void CheckDiskErrorsAction::execute() {
     if (isCancelled()) {
-        emitCancelledResult("Disk error check cancelled");
+        emitCancelledResult("Disk error check canceled");
         return;
     }
 
@@ -212,7 +214,7 @@ void CheckDiskErrorsAction::noteScanLeftToWindows(QChar drive, const QString& ou
 
 QString CheckDiskErrorsAction::cancelledMessage(const QString& scan_left_to_windows) {
     if (scan_left_to_windows.isEmpty()) {
-        return QStringLiteral("Disk error check cancelled");
+        return QStringLiteral("Disk error check canceled");
     }
     // Not "cancelled": the scan Windows had started goes on without this script.
     return QStringLiteral(
@@ -487,7 +489,7 @@ void CheckDiskErrorsAction::executeRunVolumeScan(const QVector<QChar>& drives,
         const int granted_ms =
             static_cast<int>(std::min<qint64>(kDriveScanTimeoutMs, remaining_ms));
         const ProcessResult proc =
-            runScanProcess(ps_cmd, granted_ms, [this]() { return isCancelled(); });
+            runScanProcess(ps_cmd, granted_ms, [this] { return isCancelled(); });
         if (proc.cancelled) {
             noteScanLeftToWindows(drive, proc.std_out);
             return;
@@ -501,7 +503,7 @@ void CheckDiskErrorsAction::executeRunVolumeScan(const QVector<QChar>& drives,
             Q_EMIT logMessage("Disk scan warning for drive " + QString(drive) + ": " +
                               proc.std_err.trimmed());
         }
-        // Fail closed: a scan whose process was cancelled, crashed, exited non-zero, or had
+        // Fail closed: a scan whose process was canceled, crashed, exited non-zero, or had
         // its output truncated is not a trustworthy result. Do not parse its stdout as a
         // successful scan -- count the drive as not scanned instead.
         if (!proc.completedSuccessfully() || proc.output_truncated) {

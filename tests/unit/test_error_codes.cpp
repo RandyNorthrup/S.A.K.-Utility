@@ -75,7 +75,7 @@ static constexpr ErrorCodeExpectation kAllErrorCodes[] = {
     {sak::error_code::not_found, "Not found"},
     // Threading
     {sak::error_code::thread_creation_failed, "Thread creation failed"},
-    {sak::error_code::operation_cancelled, "Operation cancelled"},
+    {sak::error_code::operation_cancelled, "Operation canceled"},
     {sak::error_code::timeout, "Operation timed out"},
     {sak::error_code::deadlock_detected, "Deadlock detected"},
     // Memory

@@ -6,7 +6,7 @@
   "mutants": [
     {
       "id": "app-action-tool-description-overclaims-risk-policy",
-      "file": "src/ai/openai_responses_client.cpp",
+      "file": "src/ai/ai_local_tool_definitions.cpp",
       "find": "\"task. Assisted Full Access confirms every non-read-only action; Unattended Full \"",
       "replace": "\"task. Mutating or admin actions are gated with a confirmation and, when destructive, a \"",
       "expect": "killed",

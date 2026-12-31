@@ -99,7 +99,7 @@ Q_SIGNALS:
     void failed(int error_code, const QString& message);
 
     /**
-     * @brief Emitted when worker is cancelled
+     * @brief Emitted when worker is canceled
      */
     void cancelled();
 

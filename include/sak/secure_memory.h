@@ -30,7 +30,7 @@ public:
         }
 
         // Use volatile to prevent compiler from optimizing away the zeroing
-        volatile unsigned char* vptr = static_cast<volatile unsigned char*>(ptr);
+        volatile auto* vptr = static_cast<volatile unsigned char*>(ptr);
 
         // Zero the memory
         for (std::size_t i = 0; i < size; ++i) {

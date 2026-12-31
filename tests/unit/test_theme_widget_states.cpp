@@ -5,9 +5,9 @@
 /// @brief What the theme draws for the states a screenshot review found wrong: a checked box with
 /// no tick, white text on a pale selection, disabled inputs that looked enabled, a black focus
 /// frame in item views, a selected row in three shades and in pieces, spin boxes taller than
-/// combos, faint placeholder text, page-grey patches in white dialogs, a link button painted as a
+/// combos, faint placeholder text, page-gray patches in white dialogs, a link button painted as a
 /// primary button, a submenu arrow touching its label, File Explorer buttons stuck "checked", and
-/// colour tokens under WCAG AA. Each is drawn offscreen with the real theme and read back by pixel,
+/// color tokens under WCAG AA. Each is drawn offscreen with the real theme and read back by pixel,
 /// or computed from the tokens the theme uses.
 
 #include "sak/advanced_search_panel.h"
@@ -41,6 +41,7 @@
 #include <QStatusBar>
 #include <QStyleFactory>
 #include <QStyleOptionButton>
+#include <QStyleOptionGroupBox>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QTextDocument>
@@ -50,6 +51,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <cstdlib>
 
 using sak::ui::AppThemeMode;
 
@@ -63,7 +65,7 @@ constexpr int kDisabledLightnessGap = 40;
 constexpr int kHeightTolerancePx = 2;
 constexpr int kSubmenuArrowGapPx = 10;
 constexpr int kTextDarknessThreshold = 160;
-// A glyph stem one pixel wide or more paints the text colour itself, give or take rounding.
+// A glyph stem one pixel wide or more paints the text color itself, give or take rounding.
 constexpr int kInkTolerance = 24;
 // Room for a probe list's two rows with their whole text.
 constexpr int kListProbeSidePx = 480;
@@ -157,19 +159,8 @@ QColor lightestPixel(const QImage& image, const QRect& area) {
 }
 
 bool isPrimaryFill(const QColor& color) {
-    // The checked box's fill (kColorPrimary): clearly blue, neither white nor grey.
+    // The checked box's fill (kColorPrimary): clearly blue, neither white nor gray.
     return color.blue() > 200 && color.red() < 120 && color.green() < 170;
-}
-
-/// The block of the app style sheet that starts with @p selectors.
-QString sheetBlock(const QString& selectors) {
-    const QString sheet = qApp->styleSheet();
-    const qsizetype start = sheet.indexOf(selectors);
-    if (start < 0) {
-        return {};
-    }
-    const qsizetype end = sheet.indexOf(QLatin1Char('}'), start);
-    return sheet.mid(start, end - start);
 }
 
 QString propertyIn(const QString& block, const QString& name) {
@@ -201,6 +192,9 @@ private Q_SLOTS:
     void placeholderTextReachesAa();
     void plainContainersTakeTheirParentsSurface();
     void groupBoxesCardsAndTabPanesShareOneBorder();
+    void applyingEitherThemeWarnsNothing();
+    void groupBoxTitleStopsTheBorder_data();
+    void groupBoxTitleStopsTheBorder();
     void statusBarLinkButtonsHaveNoButtonFill();
     void submenuArrowClearsTheLongestLabel();
     void explorerChromeButtonsShowTheirOwnState();
@@ -309,7 +303,7 @@ void ThemeWidgetStatesTests::checkedRadioButtonDrawsADot() {
     QVERIFY(!indicator.isEmpty());
     const QColor centre(image.pixel(indicator.center()));
     QVERIFY2(centre.lightness() >= kWhiteLightnessFloor,
-             qPrintable(QStringLiteral("centre of a chosen option is %1").arg(centre.name())));
+             qPrintable(QStringLiteral("center of a chosen option is %1").arg(centre.name())));
     QVERIFY(countPixels(image, indicator, isPrimaryFill) >= kMinFilledBoxPixels / 2);
 }
 
@@ -335,7 +329,7 @@ void ThemeWidgetStatesTests::selectedInputTextIsReadable_data() {
     checkedCheckBoxDrawsATick_data();
 }
 
-// Selected text was white on a pale blue (1.4:1). The selection colour and its text now reach AA
+// Selected text was white on a pale blue (1.4:1). The selection color and its text now reach AA
 // against each other, over the input's own fill.
 void ThemeWidgetStatesTests::selectedInputTextIsReadable() {
     QFETCH(AppThemeMode, mode);
@@ -362,8 +356,8 @@ void ThemeWidgetStatesTests::disabledInputsLookDisabled_data() {
     checkedCheckBoxDrawsATick_data();
 }
 
-// Disabled combos, date edits and line edits kept the enabled text colour. Their text is now the
-// theme's disabled colour: well away from the enabled text, towards the field's fill.
+// Disabled combos, date edits and line edits kept the enabled text color. Their text is now the
+// theme's disabled color: well away from the enabled text, towards the field's fill.
 void ThemeWidgetStatesTests::disabledInputsLookDisabled() {
     QFETCH(AppThemeMode, mode);
     sak::ui::applyWindows11Theme(*qApp, mode);
@@ -441,7 +435,7 @@ void ThemeWidgetStatesTests::itemViewsDrawNoBlackFocusFrame() {
     QVERIFY2(black == 0, qPrintable(QStringLiteral("%1 black frame pixels").arg(black)));
 }
 
-// Tables painted the selection colour and then the selected item's colour on top, so a selected
+// Tables painted the selection color and then the selected item's color on top, so a selected
 // row was darker in a table than in a tree or list on the same screen. One opaque shade now.
 void ThemeWidgetStatesTests::selectedRowIsOneShadeInEveryView() {
     QWidget window;
@@ -530,17 +524,17 @@ void ThemeWidgetStatesTests::spinBoxesAndDateEditsAreAsTallAsCombos() {
                             .arg(reference)));
 }
 
-// Placeholder text came from the text colour at half strength (2.6-3.4:1). It is the muted token,
+// Placeholder text came from the text color at half strength (2.6-3.4:1). It is the muted token,
 // which reaches AA on the input's fill.
 void ThemeWidgetStatesTests::placeholderTextReachesAa() {
     QWidget window;
     auto* layout = new QVBoxLayout(&window);
     auto* edit = new QLineEdit(&window);
-    // Its own text colour, as the email search and the AI composer set: Qt then made the
-    // placeholder that colour at half strength.
+    // Its own text color, as the email search and the AI composer set: Qt then made the
+    // placeholder that color at half strength.
     edit->setStyleSheet(sak::ui::emailInspectorSearchStyle());
     edit->setPlaceholderText(QStringLiteral("MMMM WWWW HHHH"));
-    edit->setFocusPolicy(Qt::NoFocus);  // a focused edit draws its cursor in the text colour
+    edit->setFocusPolicy(Qt::NoFocus);  // a focused edit draws its cursor in the text color
     QFont bold = edit->font();
     bold.setBold(true);
     edit->setFont(bold);
@@ -555,8 +549,8 @@ void ThemeWidgetStatesTests::placeholderTextReachesAa() {
                             .arg(ratio, 0, 'f', 2)));
 }
 
-// A plain container widget took the page grey: a label and its (?) button in a white dialog, a
-// row in a group box, and a slider were grey patches. They take the surface they sit on.
+// A plain container widget took the page gray: a label and its (?) button in a white dialog, a
+// row in a group box, and a slider were gray patches. They take the surface they sit on.
 void ThemeWidgetStatesTests::plainContainersTakeTheirParentsSurface() {
     QDialog dialog;
     auto* layout = new QVBoxLayout(&dialog);
@@ -588,6 +582,92 @@ void ThemeWidgetStatesTests::plainContainersTakeTheirParentsSurface() {
              QColor(group_image.pixel(group_fill_point)).name());
 }
 
+namespace {
+
+QStringList g_theme_warnings;
+
+void collectThemeWarning(QtMsgType type,
+                         const QMessageLogContext& /*context*/,
+                         const QString& message) {
+    if (type == QtWarningMsg && message.contains(QStringLiteral("Argument missing"))) {
+        g_theme_warnings << message;
+    }
+}
+
+}  // namespace
+
+// The theme's style sheets are templates filled by QString::arg. A placeholder taken out of a
+// template while its .arg stayed only warns at run time, and every color after it shifts by one:
+// the group-box legend took the group fill out of two templates (%17, and the dark %9; 2026-11-19).
+void ThemeWidgetStatesTests::applyingEitherThemeWarnsNothing() {
+    g_theme_warnings.clear();
+    const QtMessageHandler previous = qInstallMessageHandler(collectThemeWarning);
+    sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Dark);
+    sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Light);
+    qInstallMessageHandler(previous);
+    QVERIFY2(g_theme_warnings.isEmpty(), qPrintable(g_theme_warnings.join(QLatin1Char(';'))));
+}
+
+void ThemeWidgetStatesTests::groupBoxTitleStopsTheBorder_data() {
+    QTest::addColumn<AppThemeMode>("mode");
+    QTest::newRow("light") << AppThemeMode::Light;
+    QTest::newRow("dark") << AppThemeMode::Dark;
+}
+
+// The legend is notched into the border (owner, 2026-11-19): the border line stops a gap short of
+// the title on each side and never runs through it. A "background: transparent" on the title
+// turned Qt's clip off, and the line struck through "Thermal Monitor". Run at QT_SCALE_FACTOR 1.5
+// too (the capture job does).
+void ThemeWidgetStatesTests::groupBoxTitleStopsTheBorder() {
+    QFETCH(AppThemeMode, mode);
+    sak::ui::applyWindows11Theme(*qApp, mode);
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* group = new QGroupBox(QStringLiteral("Thermal Monitor"), &window);
+    auto* inner = new QVBoxLayout(group);
+    inner->addWidget(new QLabel(QStringLiteral("CPU"), group));
+    group->setMinimumSize(320, 90);
+    layout->addWidget(group);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QStyleOptionGroupBox option;
+    option.initFrom(group);
+    option.text = group->title();
+    option.subControls = QStyle::SC_GroupBoxFrame | QStyle::SC_GroupBoxLabel;
+    const QRect label = group->style()->subControlRect(
+        QStyle::CC_GroupBox, &option, QStyle::SC_GroupBoxLabel, group);
+    const QRect frame = group->style()->subControlRect(
+        QStyle::CC_GroupBox, &option, QStyle::SC_GroupBoxFrame, group);
+    // The border runs through the title's line.
+    QVERIFY2(
+        std::abs(label.center().y() - frame.top()) <= 1,
+        qPrintable(
+            QStringLiteral("title center %1, border %2").arg(label.center().y()).arg(frame.top())));
+    const QImage image = group->grab().toImage();
+    const qreal ratio = image.devicePixelRatio();
+    const QColor border(mode == AppThemeMode::Dark
+                            ? QString::fromLatin1(sak::ui::kColorDarkBorderDefault)
+                            : QString::fromLatin1(sak::ui::kColorBorderDefault));
+    // Along the border's row, from the title's left padding to its right padding: no border pixel.
+    constexpr int kGap = sak::ui::kSpacingSmall;
+    int crossings = 0;
+    const int y = qRound(frame.top() * ratio);
+    for (int x = qRound((label.left() - kGap + 1) * ratio);
+         x < qRound((label.right() + kGap) * ratio);
+         ++x) {
+        const QColor pixel = image.pixelColor(x, y);
+        const bool is_border = std::abs(pixel.red() - border.red()) < 12 &&
+                               std::abs(pixel.green() - border.green()) < 12 &&
+                               std::abs(pixel.blue() - border.blue()) < 12;
+        crossings += is_border ? 1 : 0;
+    }
+    QVERIFY2(crossings == 0,
+             qPrintable(QStringLiteral("%1 border pixels cross the title").arg(crossings)));
+    // And the line is there beside it: a notch, not a missing border.
+    const QColor beside = image.pixelColor(qRound((label.right() + kGap + 20) * ratio), y);
+    QVERIFY2(std::abs(beside.red() - border.red()) < 12, qPrintable(beside.name()));
+}
+
 // Cards, group boxes and tab panes drew three border shades and two fills for one role.
 void ThemeWidgetStatesTests::groupBoxesCardsAndTabPanesShareOneBorder() {
     QWidget window;
@@ -611,8 +691,13 @@ void ThemeWidgetStatesTests::groupBoxesCardsAndTabPanesShareOneBorder() {
     const QImage card_image = card->grab().toImage();
     QCOMPARE(QColor(group_image.pixel(0, group_image.height() / 2)).name(), border);
     QCOMPARE(QColor(card_image.pixel(0, card_image.height() / 2)).name(), border);
-    QCOMPARE(QColor(group_image.pixel(4, group_image.height() / 2)).name(),
-             QColor(card_image.pixel(4, card_image.height() / 2)).name());
+    // A group box has no fill of its own (its title is a legend notched into the border, and a
+    // fill drew under half of it, owner 2026-11-19): inside it is the surface it sits on.
+    const QImage window_image = window.grab().toImage();
+    const QPoint inside_group = group->mapTo(&window, QPoint(4, group->height() / 2));
+    const QPoint beside_group = group->mapTo(&window, QPoint(-2, group->height() / 2));
+    QCOMPARE(QColor(window_image.pixel(inside_group)).name(),
+             QColor(window_image.pixel(beside_group)).name());
     const QImage tab_image = tabs->grab().toImage();
     QWidget* page = tabs->widget(0);
     const QPoint pane_edge = page->mapTo(tabs, QPoint(0, page->height() / 2));
@@ -620,7 +705,7 @@ void ThemeWidgetStatesTests::groupBoxesCardsAndTabPanesShareOneBorder() {
     for (int x = pane_edge.x(); x >= 0 && !found; --x) {
         found = QColor(tab_image.pixel(x, pane_edge.y())).name() == border;
     }
-    QVERIFY2(found, "the tab pane's border is not the default border colour");
+    QVERIFY2(found, "the tab pane's border is not the default border color");
 }
 
 // The status bar's Theme and Run as Admin buttons drew the primary gradient under dark text.
@@ -677,7 +762,7 @@ void ThemeWidgetStatesTests::submenuArrowClearsTheLongestLabel() {
 }
 
 // The explorer's chrome rules wrote each state once after a list of five selectors; the state
-// bound to the last only, so the other four took every state's fill and colour at once.
+// bound to the last only, so the other four took every state's fill and color at once.
 void ThemeWidgetStatesTests::explorerChromeButtonsShowTheirOwnState() {
     QWidget window;
     window.setObjectName(QStringLiteral("fileExplorerRoot"));
@@ -728,7 +813,7 @@ void ThemeWidgetStatesTests::textTokensReachAaOnTheLightPage() {
     }
 }
 
-// The light status colours were darkened for the light page; on the dark theme the same tokens
+// The light status colors were darkened for the light page; on the dark theme the same tokens
 // paint their dark counterpart, which reaches AA on every dark surface.
 void ThemeWidgetStatesTests::darkStatusTextReachesAaOnDarkSurfaces() {
     sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Dark);
@@ -851,7 +936,7 @@ void ThemeWidgetStatesTests::pageTitlesAreSectionSized() {
     QVERIFY(header.titleLabel->font().bold());
 }
 
-// F26: QTextDocument ignores a CSS border on <hr> and drew the rule in the text colour.
+// F26: QTextDocument ignores a CSS border on <hr> and drew the rule in the text color.
 void ThemeWidgetStatesTests::richTextRulesUseTheBorderColour() {
     QTextDocument document;
     document.setHtml(QStringLiteral("<p>Above</p>") +
@@ -884,7 +969,7 @@ void ThemeWidgetStatesTests::richTextRulesUseTheBorderColour() {
     }
     QVERIFY2(rule_pixels > 0, "no rule was drawn");
     QVERIFY2(dark_rule_pixels == 0,
-             qPrintable(QStringLiteral("the rule is drawn in the text colour %1, not %2")
+             qPrintable(QStringLiteral("the rule is drawn in the text color %1, not %2")
                             .arg(text.name(), border.name())));
 }
 
@@ -1032,8 +1117,14 @@ void ThemeWidgetStatesTests::uncheckedBoxesHaveAVisibleOutline() {
     QFETCH(AppThemeMode, mode);
     sak::ui::applyWindows11Theme(*qApp, mode);
     const QString sheet = qApp->styleSheet();
-    const qsizetype start =
-        sheet.lastIndexOf(QStringLiteral("QCheckBox::indicator, QAbstractItemView::indicator {"));
+    // The rule that outlines a check box. Its selector list may go on to further indicators (a
+    // multi-select menu's entries) and wrap, so it is found by pattern; the last is the theme's.
+    static const QRegularExpression kOutlineRule(QStringLiteral(
+        R"(QCheckBox::indicator,\s*QAbstractItemView::indicator(?:,\s*[^,{:]+::indicator)*\s*\{)"));
+    qsizetype start = -1;
+    for (auto rules = kOutlineRule.globalMatch(sheet); rules.hasNext();) {
+        start = rules.next().capturedStart();
+    }
     QVERIFY(start >= 0);
     const QString block = sheet.mid(start, sheet.indexOf(QLatin1Char('}'), start) - start);
     static const QRegularExpression kBorder(
@@ -1096,7 +1187,7 @@ void ThemeWidgetStatesTests::statusBarItemsHaveNoSeparators_data() {
     checkedCheckBoxDrawsATick_data();
 }
 
-// D7: the status bar framed each permanent item with a native separator in a colour from no token
+// D7: the status bar framed each permanent item with a native separator in a color from no token
 // (#d7d7d7), bright on the dark bar.
 void ThemeWidgetStatesTests::statusBarItemsHaveNoSeparators() {
     QFETCH(AppThemeMode, mode);
@@ -1138,8 +1229,8 @@ void ThemeWidgetStatesTests::statusBarItemsHaveNoSeparators() {
     QVERIFY2(marks.isEmpty(), qPrintable(marks.join(QStringLiteral(", "))));
 }
 
-// Dark re-check RD1: the dark text colour #f8fafc is also the light surface token, and a label
-// given it went through the token aliases a second time and became the dark surface. A colour
+// Dark re-check RD1: the dark text color #f8fafc is also the light surface token, and a label
+// given it went through the token aliases a second time and became the dark surface. A color
 // that is already resolved stays itself; a token still follows the theme.
 void ThemeWidgetStatesTests::aResolvedColourIsNotAliasedAgain() {
     sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Dark);
@@ -1195,10 +1286,10 @@ void ThemeWidgetStatesTests::aSegmentTooNarrowDrawsNoLabel() {
 
 // Review 2: Create Partition's size handle sat in the middle of "New 1.00 GB | Remaining 1.98 GB".
 void ThemeWidgetStatesTests::aBarLabelStepsAroundItsHandles() {
-    const QRect track(100, 10, 300, 20);  // x 100 to 399, centre 249
-    constexpr int kText = 100;            // centred: 199 to 299
+    const QRect track(100, 10, 300, 20);  // x 100 to 399, center 249
+    constexpr int kText = 100;            // centered: 199 to 299
     constexpr int kClear = 7;
-    // Nothing in the way: the whole track, the text centred on it.
+    // Nothing in the way: the whole track, the text centered on it.
     QCOMPARE(sak::labelRectClearOfMarks(track, kText, {120, 380}, kClear), track);
     // A handle at 230 crosses it: the text goes right of it, the wider side.
     QCOMPARE(sak::labelRectClearOfMarks(track, kText, {230}, kClear), QRect(238, 10, 162, 20));
@@ -1291,7 +1382,7 @@ void ThemeWidgetStatesTests::disabledMenuEntriesLookDisabled_data() {
 
 // Review 4 (Y1): a disabled menu entry ("Convert Dynamic Disk to Basic" on a basic disk) kept the
 // enabled entries' full-contrast label; only its icon faded. Its label is the disabled label's
-// colour now: plainly lighter (or, in dark, dimmer) than its neighbours, and still readable.
+// color now: plainly lighter (or, in dark, dimmer) than its neighbors, and still readable.
 void ThemeWidgetStatesTests::disabledMenuEntriesLookDisabled() {
     QFETCH(AppThemeMode, mode);
     sak::ui::applyWindows11Theme(*qApp, mode);
@@ -1318,7 +1409,7 @@ void ThemeWidgetStatesTests::disabledMenuEntriesLookDisabled() {
                        std::abs(off_ink.green() - expected.green()) +
                        std::abs(off_ink.blue() - expected.blue());
     QVERIFY2(off_by <= kInkTolerance,
-             qPrintable(QStringLiteral("disabled entry %1, the disabled label colour %2")
+             qPrintable(QStringLiteral("disabled entry %1, the disabled label color %2")
                             .arg(off_ink.name(), expected.name())));
     QVERIFY2(contrast(off_ink, surface) >= kWcagAaNormalText,
              qPrintable(
@@ -1350,7 +1441,7 @@ void ThemeWidgetStatesTests::disabledListRowsLookDisabled_data() {
 // Review 5: Y1's rule for a list, table or tree. File Explorer's command palette lists a command
 // that cannot run yet as a disabled row ("Compare Panes - Enable dual pane first."), and under the
 // theme it was drawn as dark as the commands that run (#0f172a light, #f8fafc dark). Its text is
-// the disabled label's colour now, as a disabled menu entry's is, and still readable.
+// the disabled label's color now, as a disabled menu entry's is, and still readable.
 void ThemeWidgetStatesTests::disabledListRowsLookDisabled() {
     QFETCH(AppThemeMode, mode);
     sak::ui::applyWindows11Theme(*qApp, mode);
@@ -1383,7 +1474,7 @@ void ThemeWidgetStatesTests::disabledListRowsLookDisabled() {
                        std::abs(off_ink.green() - expected.green()) +
                        std::abs(off_ink.blue() - expected.blue());
     QVERIFY2(off_by <= kInkTolerance,
-             qPrintable(QStringLiteral("disabled row %1, the disabled label colour %2")
+             qPrintable(QStringLiteral("disabled row %1, the disabled label color %2")
                             .arg(off_ink.name(), expected.name())));
     QVERIFY2(contrast(off_ink, surface) >= kWcagAaNormalText,
              qPrintable(

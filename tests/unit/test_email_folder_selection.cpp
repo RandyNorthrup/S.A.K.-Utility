@@ -7,7 +7,7 @@
 /// These two must agree exactly. If the export walked folders the tree hides, a technician
 /// asking for EML would receive calendar entries and contact cards written out as .eml
 /// files; if it walked fewer, mail would be silently missing from an export the user was
-/// told covered everything. One function decides both, and this pins its behaviour.
+/// told covered everything. One function decides both, and this pins its behavior.
 
 #include "sak/email_folder_selection.h"
 #include "sak/email_types.h"

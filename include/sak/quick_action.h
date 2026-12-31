@@ -40,7 +40,7 @@ public:
         SystemOptimization,
         Maintenance,
         Troubleshooting,
-        EmergencyRecovery
+        EmergencyRecovery,
     };
     Q_ENUM(ActionCategory)
 
@@ -48,11 +48,11 @@ public:
      * @brief Current status of the action
      */
     enum class ActionStatus {
-        Idle,      // Not started
-        Running,   // Currently executing
-        Success,   // Completed successfully
-        Failed,    // Failed with error
-        Cancelled  // Cancelled by user
+        Idle,       // Not started
+        Running,    // Currently executing
+        Success,    // Completed successfully
+        Failed,     // Failed with error
+        Cancelled,  // Canceled by user
     };
     Q_ENUM(ActionStatus)
 
@@ -166,7 +166,7 @@ public:
     void updateStatus(ActionStatus status) { setStatus(status); }
 
     /// @brief Clear the cancellation flag before a fresh run (a stale flag from a prior
-    ///        completed/cancelled run would otherwise make every future run cancel immediately).
+    ///        completed/canceled run would otherwise make every future run cancel immediately).
     void clearCancellation() { resetCancelled(); }
 
     /**
@@ -284,13 +284,13 @@ protected:
     // === Shared helpers to eliminate boilerplate across action subclasses ===
 
     /**
-     * @brief Emit a cancelled result and return (pre-execution, no duration)
+     * @brief Emit a canceled result and return (pre-execution, no duration)
      * @param message Cancellation message
      */
     void emitCancelledResult(const QString& message);
 
     /**
-     * @brief Emit a cancelled result with duration tracking
+     * @brief Emit a canceled result with duration tracking
      * @param message Cancellation message
      * @param start_time When execution started (for duration calculation)
      */

@@ -118,9 +118,9 @@ No disk number is accepted as input. Existing VM disks 0 and 1 are not disposabl
 
 The harness must seed:
 
-- Source: one mounted NTFS volume labelled SAKRESTSRC; file
+- Source: one mounted NTFS volume labeled SAKRESTSRC; file
   sak-partition-manager-restore.txt contains partition-manager-restore-certification:<run-id>.
-- Target: one mounted NTFS volume labelled SAKRESTDST; file
+- Target: one mounted NTFS volume labeled SAKRESTDST; file
   sak-partition-manager-pre-restore.txt contains target-before-restore:<run-id>.
 
 Runner refreshes real inventory, validates both markers and native attachments, then queues
@@ -427,7 +427,7 @@ preparation, not production source-state mutation or permission to force-close u
 
 Busy mode holds the admitted source volume in the contained worker while the controller executes
 its real PowerShell child. Inventory refresh happens while held. Acceptance requires one failed,
-non-skipped, non-dry-run, non-cancelled, non-timeout CreateImage step containing the owned native
+non-skipped, non-dry-run, non-canceled, non-timeout CreateImage step containing the owned native
 open/lock refusal; unrelated failures and verification output refuse. No image may exist. The
 helper verifies source native binding again, unlocks and closes its holder, and records release
 before supervisor job quiescence. Failure handles remain RAII-owned through worker exit.

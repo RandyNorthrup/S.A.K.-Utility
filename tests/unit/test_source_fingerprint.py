@@ -21,9 +21,20 @@ class SourceFingerprintFixture(unittest.TestCase):
     def setUp(self):
         self.cmake = shutil.which("cmake")
         self.assertIsNotNone(self.cmake, "CMake is required for source stamp tests")
+        # Every configure and build here runs MSBuild, which makes an MSBuildTemp folder in its
+        # TEMP and never removes it: the 0b6286416 nightly found one left in this test's TEMP.
+        # The children get a TEMP inside this test's own folder, which goes with it, and no MSBuild
+        # node outlives its build to hold that folder open. Registered first, so it runs last,
+        # once the folder is gone: the TEMP this test was given must have gained nothing.
+        given_temp = Path(tempfile.gettempdir())
+        self.addCleanup(self.assert_nothing_left, given_temp, set(os.listdir(given_temp)))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        child_temp = self.root / "child-temp"
+        child_temp.mkdir()
+        self.child_env = dict(os.environ, TMP=str(child_temp), TEMP=str(child_temp),
+                              MSBUILDDISABLENODEREUSE="1")
         self.source = self.root / "source"
         self.source.mkdir()
         self.build = self.root / "build"
@@ -45,8 +56,13 @@ class SourceFingerprintFixture(unittest.TestCase):
         return subprocess.run(
             [self.cmake, "-S", str(self.source), "-B", str(self.build),
              "-G", "Visual Studio 17 2022", "-A", "x64"],
-            capture_output=True, text=True, check=False, timeout=30,
+            capture_output=True, text=True, check=False, timeout=30, env=self.child_env,
         )
+
+    def assert_nothing_left(self, given_temp, before):
+        left = sorted(set(os.listdir(given_temp)) - before)
+        if left:
+            self.fail(f"left in the TEMP it was given: {', '.join(left)}")
 
     def stamp(self):
         return self.build.joinpath("stamp.txt").read_text(encoding="ascii")
@@ -71,7 +87,8 @@ class SourceFingerprintFixture(unittest.TestCase):
 
     def make_junction(self, link, destination):
         subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(destination)],
-                       capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                       capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                       env=self.child_env)
         self.addCleanup(self.remove_junction, link)
 
     def remove_junction(self, link):
@@ -107,7 +124,7 @@ class SourceFingerprintTests(SourceFingerprintFixture):
         self.date_after_configure(self.source / "b.h")
         result = subprocess.run(
             [self.cmake, "--build", str(self.build), "--config", "Release"],
-            capture_output=True, text=True, check=False, timeout=30,
+            capture_output=True, text=True, check=False, timeout=30, env=self.child_env,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotEqual(self.stamp(), original)
@@ -165,7 +182,7 @@ class SourceFingerprintTests(SourceFingerprintFixture):
                 result = subprocess.run(
                     [sys.executable, str(VERIFIER), "verify", "--source-root", str(self.source),
                      "--manifest", str(manifest), "--expected-sha256", digest],
-                    capture_output=True, text=True, timeout=30)
+                    capture_output=True, text=True, timeout=30, env=self.child_env)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(diagnostic, result.stdout + result.stderr)
 
@@ -175,7 +192,7 @@ class SourceFingerprintTests(SourceFingerprintFixture):
         return subprocess.run(
             [sys.executable, str(VERIFIER), "check-paths", "--source-root", str(source_root),
              "--paths-file", str(paths_file)],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30, env=self.child_env)
 
     def test_short_and_long_spellings_of_one_path_agree(self):
         # The first nightly (2026-11-10) failed 11 native cases: its TEMP was in RUNNER~1, so
@@ -242,17 +259,19 @@ class NativeSourceFingerprintTests(SourceFingerprintFixture):
         return subprocess.run(
             [self.cmake, "-S", str(self.source), "-B", str(self.build),
              "-G", "Visual Studio 17 2022", "-A", "x64"],
-            capture_output=True, text=True, timeout=90, creationflags=subprocess.CREATE_NO_WINDOW)
+            capture_output=True, text=True, timeout=90, creationflags=subprocess.CREATE_NO_WINDOW,
+            env=self.child_env)
 
     def build_native(self):
         return subprocess.run(
             [self.cmake, "--build", str(self.build), "--config", "Release", "--target", "app"],
-            capture_output=True, text=True, timeout=90, creationflags=subprocess.CREATE_NO_WINDOW)
+            capture_output=True, text=True, timeout=90, creationflags=subprocess.CREATE_NO_WINDOW,
+            env=self.child_env)
 
     def native_value(self):
         result = subprocess.run([str(self.build / "Release/app.exe")], capture_output=True,
                                 text=True, timeout=10, check=True,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
+                                creationflags=subprocess.CREATE_NO_WINDOW, env=self.child_env)
         value, stamp = result.stdout.split()
         return int(value), stamp
 

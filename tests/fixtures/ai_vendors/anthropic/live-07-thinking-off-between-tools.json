@@ -1,0 +1,147 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "anthropic",
+ "request": {
+  "body": {
+   "max_tokens": 64,
+   "messages": [
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "text": "Reply with the single word SAKLIVE.",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-5-5",
+   "stream": true,
+   "system": [
+    {
+     "cache_control": {
+      "type": "ephemeral"
+     },
+     "text": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+     "type": "text"
+    }
+   ],
+   "thinking": {
+    "type": "between_tools"
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Content-Type": "application/json",
+   "anthropic-version": "2023-06-01",
+   "x-api-key": "<redacted>"
+  },
+  "method": "POST",
+  "url": "https://api.anthropic.com/v1/messages"
+ },
+ "response": {
+  "events": [
+   {
+    "data": {
+     "message": {
+      "container": null,
+      "content": [],
+      "diagnostics": null,
+      "id": "msg_011ChCjydYzFeR7naVria1FA",
+      "model": "claude-sonnet-5-5",
+      "role": "assistant",
+      "stop_details": null,
+      "stop_reason": null,
+      "stop_sequence": null,
+      "type": "message",
+      "usage": {
+       "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+       },
+       "cache_creation_input_tokens": 0,
+       "cache_read_input_tokens": 0,
+       "inference_geo": "global",
+       "input_tokens": 51,
+       "output_tokens": 8,
+       "service_tier": "standard",
+       "speed": "standard"
+      }
+     },
+     "type": "message_start"
+    },
+    "event": "message_start"
+   },
+   {
+    "data": {
+     "content_block": {
+      "text": "",
+      "type": "text"
+     },
+     "index": 0,
+     "type": "content_block_start"
+    },
+    "event": "content_block_start"
+   },
+   {
+    "data": {
+     "type": "ping"
+    },
+    "event": "ping"
+   },
+   {
+    "data": {
+     "delta": {
+      "text": "SAKLIVE",
+      "type": "text_delta"
+     },
+     "index": 0,
+     "type": "content_block_delta"
+    },
+    "event": "content_block_delta"
+   },
+   {
+    "data": {
+     "index": 0,
+     "type": "content_block_stop"
+    },
+    "event": "content_block_stop"
+   },
+   {
+    "data": {
+     "delta": {
+      "container": null,
+      "stop_details": null,
+      "stop_reason": "end_turn",
+      "stop_sequence": null
+     },
+     "type": "message_delta",
+     "usage": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 51,
+      "output_tokens": 9,
+      "output_tokens_details": {
+       "thinking_tokens": 0
+      }
+     }
+    },
+    "event": "message_delta"
+   },
+   {
+    "data": {
+     "type": "message_stop"
+    },
+    "event": "message_stop"
+   }
+  ],
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-181426 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-07-thinking-off-between-tools",
+ "run": "20261119-181426"
+}

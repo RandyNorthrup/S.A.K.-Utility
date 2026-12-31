@@ -5,7 +5,7 @@
 /// @brief The DOS device names Windows reserves, in ONE place.
 ///
 /// WHY THIS FILE EXISTS
-/// This catalogue was written out five separate times (file_management_file_system,
+/// This catalog was written out five separate times (file_management_file_system,
 /// file_recovery_engine, input_validator, mbox_writer, offline_deployment_worker), each with its
 /// own spelling of the same rule. That is the duplicated-knowledge shape this campaign keeps
 /// finding: one fact, several copies, and nothing that makes them move together -- so a fix to
@@ -49,7 +49,11 @@ namespace sak {
     }
     stem = stem.trimmed().toUpper();
     static const QStringList kSingletonNames = {
-        QStringLiteral("CON"), QStringLiteral("PRN"), QStringLiteral("AUX"), QStringLiteral("NUL")};
+        QStringLiteral("CON"),
+        QStringLiteral("PRN"),
+        QStringLiteral("AUX"),
+        QStringLiteral("NUL"),
+    };
     if (kSingletonNames.contains(stem)) {
         return true;
     }

@@ -11,6 +11,7 @@
 #include "sak/logger.h"
 #include "sak/no_follow_fs.h"
 #include "sak/process_runner.h"
+#include "sak/target_disk_guard.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -138,7 +139,7 @@ bool WindowsUSBCreator::cancellationRequested() {
     // the inline checks did -- setError + failed() -- and return true so the caller
     // bails and fails closed.
     if (m_cancelled) {
-        setError("Operation cancelled");
+        setError("Operation canceled");
         Q_EMIT failed(lastError());
         return true;
     }
@@ -197,7 +198,7 @@ bool WindowsUSBCreator::waitForNewPartitionVolume(const QString& diskNumber) {
         return true;
     }
     setError(outcome == VolumeWaitOutcome::Cancelled
-                 ? QStringLiteral("Operation cancelled")
+                 ? QStringLiteral("Operation canceled")
                  : volumeNeverAppearedText(diskNumber, kVolumeAppearTimeoutMs));
     sak::logError(lastError().toStdString());
     return false;
@@ -237,7 +238,7 @@ QString WindowsUSBCreator::waitForFormattedDriveLetter(const QString& diskNumber
         return driveLetter;
     }
     setError(outcome == VolumeWaitOutcome::Cancelled
-                 ? QStringLiteral("Operation cancelled")
+                 ? QStringLiteral("Operation canceled")
                  : QString("STEP 1 VERIFICATION FAILED: No drive letter appeared for disk %1 "
                            "within %2 seconds after format (last error: %3)")
                        .arg(diskNumber)
@@ -330,170 +331,33 @@ bool WindowsUSBCreator::validateUSBInputs(const QString& isoPath, const QString&
     return true;
 }
 
-namespace {
-struct DiskSafetyRow {
-    bool isBoot = false;
-    bool isSystem = false;
-    bool isReadOnly = false;
-    qint64 sizeBytes = -1;
-    QString uniqueId;
-};
-
-// Parse a single "True"/"False" token (case-insensitive). Returns false if it is
-// neither -- an unrecognized value must fail closed, never default to "safe".
-bool parseTriBool(const QString& field, bool* value) {
-    const QString t = field.trimmed();
-    if (t.compare(QStringLiteral("True"), Qt::CaseInsensitive) == 0) {
-        *value = true;
-        return true;
-    }
-    if (t.compare(QStringLiteral("False"), Qt::CaseInsensitive) == 0) {
-        *value = false;
-        return true;
-    }
-    return false;
-}
-
-// Parse the "IsBoot|IsSystem|IsReadOnly|Size|UniqueId" probe row. Fails closed
-// (returns false) on a wrong field count, an unparseable flag, a non-positive
-// size, or an empty UniqueId, so a short/malformed row can never be read as "not
-// boot/system, safe to erase".
-bool parseDiskSafetyRow(const QString& out, DiskSafetyRow& row) {
-    constexpr int kDiskSafetyFieldCount = 5;
-    constexpr int kFieldIsBoot = 0;
-    constexpr int kFieldIsSystem = 1;
-    constexpr int kFieldIsReadOnly = 2;
-    constexpr int kFieldSizeBytes = 3;
-    constexpr int kFieldUniqueId = 4;
-    const QStringList parts = out.split(QLatin1Char('|'));
-    if (parts.size() != kDiskSafetyFieldCount) {
-        return false;
-    }
-    if (!parseTriBool(parts.at(kFieldIsBoot), &row.isBoot) ||
-        !parseTriBool(parts.at(kFieldIsSystem), &row.isSystem) ||
-        !parseTriBool(parts.at(kFieldIsReadOnly), &row.isReadOnly)) {
-        return false;
-    }
-    bool sizeOk = false;
-    row.sizeBytes = parts.at(kFieldSizeBytes).trimmed().toLongLong(&sizeOk);
-    row.uniqueId = parts.at(kFieldUniqueId).trimmed();
-    return sizeOk && row.sizeBytes > 0 && !row.uniqueId.isEmpty();
-}
-
-// Run the Get-Disk safety probe for @p diskNumber. Returns true and fills @p row
-// ONLY on a clean exit with parseable output for a disk that is NOT boot/system/
-// read-only. On any failure writes a human message to *err and returns false.
-// Why the check could not answer, and what the technician can do. Every one of these is before
-// the clean, so the drive is as it was. It used to be one sentence for all of them, which
-// named no cause and no next step.
-QString diskSafetyProbeFailure(const QString& diskNumber,
-                               const sak::ProcessResult& result,
-                               const QString& out) {
-    const QString lead =
-        QString("Could not verify target disk %1 is safe to erase: ").arg(diskNumber);
-    const QString untouched = QStringLiteral(" Nothing was written to it.");
-    if (result.cancelled) {
-        return QStringLiteral("Operation cancelled");
-    }
-    if (result.timed_out) {
-        return lead +
-               QString("Windows did not describe the disk within %1 s.")
-                   .arg(WindowsUSBCreator::kDiskSafetyProbeTimeoutMs /
-                        sak::kMillisecondsPerSecond) +
-               untouched +
-               QStringLiteral(
-                   " Try again when the PC is less busy; if it repeats, unplug the "
-                   "drive, plug it back in and refresh the drive list.");
-    }
-    static const QString kErrorPrefix = QStringLiteral("ERROR|");
-    if (out.startsWith(kErrorPrefix)) {
-        const QString reason = out.mid(kErrorPrefix.size()).trimmed();
-        return lead +
-               QString("Windows reports \"%1\".")
-                   .arg(reason.isEmpty() ? QStringLiteral("no such disk") : reason) +
-               untouched +
-               QStringLiteral(
-                   " The drive may have been unplugged or renumbered: refresh the "
-                   "drive list and choose it again.");
-    }
-    return lead +
-           QString("PowerShell ended with exit code %1 and no answer.").arg(result.exit_code) +
-           untouched + QStringLiteral(" Try again; if it repeats, see the log for its output.");
-}
-
-bool probeDiskSafety(const QString& diskNumber,
-                     const sak::CancelCheck& cancel,
-                     DiskSafetyRow& row,
-                     QString* err) {
-    const QString query = QString(
-                              "try { $d = Get-Disk -Number %1 -ErrorAction Stop; "
-                              "Write-Output ('{0}|{1}|{2}|{3}|{4}' -f "
-                              "$d.IsBoot, $d.IsSystem, $d.IsReadOnly, $d.Size, $d.UniqueId) } "
-                              "catch { Write-Output ('ERROR|' + $_.Exception.Message) }")
-                              .arg(diskNumber);
-    const auto result = sak::runPowerShell(
-        query, WindowsUSBCreator::kDiskSafetyProbeTimeoutMs, true, false, cancel);
-    const QString out = result.std_out.trimmed();
-    if (!result.completedSuccessfully() || out.isEmpty() ||
-        out.startsWith(QStringLiteral("ERROR"))) {
-        *err = diskSafetyProbeFailure(diskNumber, result, out);
-        if (!result.std_err.trimmed().isEmpty()) {
-            sak::logWarning(QString("Disk-safety check for disk %1 wrote: %2")
-                                .arg(diskNumber, result.std_err.trimmed())
-                                .toStdString());
-        }
-        return false;
-    }
-    if (!parseDiskSafetyRow(out, row)) {
-        *err = QString("Malformed/unverifiable disk-safety output for disk %1: '%2'")
-                   .arg(diskNumber, out);
-        return false;
-    }
-    if (row.isBoot || row.isSystem || row.isReadOnly) {
-        *err = QString(
-                   "Refusing to erase disk %1: it is the current OS boot/system disk or is "
-                   "read-only")
-                   .arg(diskNumber);
-        return false;
-    }
-    return true;
-}
-}  // namespace
-
 bool WindowsUSBCreator::guardTargetDiskSafe(const QString& diskNumber) {
     // diskNumber is already validated as a pure integer by the caller.
     m_targetDiskSizeBytes = -1;
     m_targetDiskUniqueId.clear();
-    DiskSafetyRow row;
-    QString err;
-    if (!probeDiskSafety(diskNumber, [this]() { return m_cancelled.load(); }, row, &err)) {
-        setError(err);
+    const auto row = sak::target_disk::probe(diskNumber, [this] { return m_cancelled.load(); });
+    if (!row) {
+        setError(row.error());
         sak::logError(lastError().toStdString());
         Q_EMIT failed(lastError());
         return false;
     }
-    m_targetDiskSizeBytes = row.sizeBytes;
-    m_targetDiskUniqueId = row.uniqueId;
+    m_targetDiskSizeBytes = row->size_bytes;
+    m_targetDiskUniqueId = row->unique_id;
     return true;
 }
 
 bool WindowsUSBCreator::reverifyTargetDiskIdentity(const QString& diskNumber) {
-    // TOCTOU guard: a physical hot-plug/removal between guardTargetDiskSafe() and
-    // this destructive clean can reassign Windows disk numbers. Re-probe now and
-    // confirm the number still resolves to the SAME safe disk (identical UniqueId
-    // and size) that was vetted -- otherwise fail closed rather than risk erasing
-    // a different (possibly system) disk.
-    DiskSafetyRow row;
-    QString err;
-    if (!probeDiskSafety(diskNumber, [this]() { return m_cancelled.load(); }, row, &err)) {
-        setError(err);
-        sak::logError(lastError().toStdString());
-        return false;
-    }
-    if (row.uniqueId != m_targetDiskUniqueId || row.sizeBytes != m_targetDiskSizeBytes) {
-        setError(QString("Target disk %1 identity changed since the safety check (hot-plug?) -- "
-                         "refusing to erase")
-                     .arg(diskNumber));
+    // TOCTOU guard: a hot-plug between guardTargetDiskSafe() and this destructive clean can
+    // reassign Windows disk numbers (sak::target_disk::stillTheSameDisk).
+    sak::target_disk::SafetyRow vetted;
+    vetted.size_bytes = m_targetDiskSizeBytes;
+    vetted.unique_id = m_targetDiskUniqueId;
+    const auto same = sak::target_disk::stillTheSameDisk(diskNumber, vetted, [this] {
+        return m_cancelled.load();
+    });
+    if (!same) {
+        setError(same.error());
         sak::logError(lastError().toStdString());
         return false;
     }
@@ -537,7 +401,7 @@ bool WindowsUSBCreator::diskpartOutputIsError(const QString& output) {
 
 bool WindowsUSBCreator::checkDiskpartResult(const sak::ProcessResult& result) {
     if (result.timed_out || result.cancelled) {
-        setError("Diskpart timed out or was cancelled");
+        setError("Diskpart timed out or was canceled");
         sak::logError(lastError().toStdString());
         return false;
     }
@@ -557,7 +421,7 @@ bool WindowsUSBCreator::checkDiskpartResult(const sak::ProcessResult& result) {
         return false;
     }
     // A zero exit code with no output at all is not proof of success: diskpart always echoes
-    // its banner and a per-command acknowledgement when it actually runs a script, so silence
+    // its banner and a per-command acknowledgment when it actually runs a script, so silence
     // means the script never executed. Fail closed rather than treat it as a completed format.
     if (result.std_out.trimmed().isEmpty()) {
         setError("Diskpart produced no output; the script did not run");
@@ -785,7 +649,7 @@ bool WindowsUSBCreator::extractAndVerifyFiles(const QString& isoPath, const QStr
 
 void WindowsUSBCreator::cancel() {
     m_cancelled = true;
-    sak::logInfo("Windows USB creation cancelled");
+    sak::logInfo("Windows USB creation canceled");
 }
 
 QString WindowsUSBCreator::lastError() const {
@@ -800,7 +664,7 @@ bool WindowsUSBCreator::cleanAndPartitionDisk(const QString& diskNumber) {
     // Honor a cancellation that arrived before this destructive step launches, so the
     // clean is not started after the user asked to stop.
     if (m_cancelled) {
-        setError("Operation cancelled");
+        setError("Operation canceled");
         return false;
     }
     // Re-pin the target's identity immediately before the destructive clean so a
@@ -831,7 +695,7 @@ bool WindowsUSBCreator::formatPartitionFat32(const QString& diskNumber) {
     Q_ASSERT(!diskNumber.isEmpty());
     // Honor a cancellation that arrived before this second destructive step launches.
     if (m_cancelled) {
-        setError("Operation cancelled");
+        setError("Operation canceled");
         return false;
     }
     // TOCTOU guard: cleanAndPartitionDisk re-pinned identity before the clean, but the format

@@ -1,0 +1,16 @@
+Vendored chat protocol schema (JSON Schema draft 2020-12), copied byte for byte.
+
+Source: the reference harness repo, commit 07c94bd118b4cf030763dd6820b32fed0dc76142 (2026-11-20),
+folder of the sak-host-protocol-v1 schemas. The files are not edited; they are test data for
+tests/unit/test_ai_protocol_schema.cpp and are never shipped. To update: copy the new files from a
+newer reference commit, replace the commit and every hash below in the same change.
+
+host-to-webview.schema.json is the chat UI bundle 0.18.2-sak.4's own copy (its web/schemas/, byte
+for byte as resources/web/chat/schemas/ holds it): the same schema with the host hide words
+"rewindCode" (sak.3, 2026-12-01), "archiveSession" and "saveHistory" (sak.4, 2026-12-02) added to
+hostProfile's hidden surfaces.
+
+sha256 a11ed235384906fb70f3a660c5c07ec5127945f79638f19181d113453268c9c8 agent-event.schema.json
+sha256 616540ae3c65ab74b92560806a56ab335d5faac5d582f8378b3304ef68590897 item-snapshot.schema.json
+sha256 6a965258b93f07c9aa41a175569107b1ba47f8005f7b6b7135c070f52b2e3bf0 host-to-webview.schema.json
+sha256 dd809062f9303acc54613a1fcbc0e8fea450917c662926b2667ab4444a38fc2a webview-to-host.schema.json

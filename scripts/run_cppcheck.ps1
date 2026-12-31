@@ -197,6 +197,9 @@ $CppcheckArgs += @(
     "-DQ_EMIT="
     "-DQ_ENUM(x)="
     "-DQTEST_SET_MAIN_SOURCE_PATH="
+    # QT_VERSION_CHECK is a function-like macro from qtversionchecks.h, which cppcheck does not read, so
+    # `#if QT_VERSION < QT_VERSION_CHECK(6, 12, 0)` stopped the translation unit with a syntaxError.
+    "-DQT_VERSION_CHECK(major,minor,patch)=(((major)<<16)|((minor)<<8)|(patch))"
     # Q_DECLARE_METATYPE is the SAME failure as the lower-case keywords below, reached through a
     # different door: cppcheck reports it as `unknownMacro`, which it treats as a CRITICAL error
     # and which abandons the WHOLE translation unit ("Active checkers: 4/186") while this script

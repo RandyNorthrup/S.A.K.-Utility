@@ -40,7 +40,7 @@ public:
         Ping,
         Traceroute,
         PortScan,
-        Mtr
+        Mtr,
     };
 
     explicit NetworkProbeWorker(ConnectivityTester::PingConfig config, QObject* parent = nullptr);
@@ -79,10 +79,10 @@ private:
     Kind m_kind;
     ConnectivityTester m_tester;
     PortScanner m_scanner;
-    ConnectivityTester::PingConfig m_pingConfig;
-    ConnectivityTester::TracerouteConfig m_traceConfig;
-    PortScanner::ScanConfig m_scanConfig;
-    ConnectivityTester::MtrConfig m_mtrConfig;
+    ConnectivityTester::PingConfig m_ping_config;
+    ConnectivityTester::TracerouteConfig m_trace_config;
+    PortScanner::ScanConfig m_scan_config;
+    ConnectivityTester::MtrConfig m_mtr_config;
 
     bool m_captured = false;
     QString m_error;

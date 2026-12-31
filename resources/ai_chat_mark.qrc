@@ -1,0 +1,8 @@
+<!DOCTYPE RCC>
+<!-- S.A.K.'s app icon (resources/icon.ico, the same file as the window icon) for the chat page's
+     brand mark: AiChatController draws it at the mark's size in device pixels (aiChatMarkSvg). -->
+<RCC version="1.0">
+    <qresource prefix="/ai_chat">
+        <file alias="sak_mark.ico">icon.ico</file>
+    </qresource>
+</RCC>

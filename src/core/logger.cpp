@@ -86,7 +86,7 @@ auto logger::initialize(std::unique_ptr<LogSink> sink) -> std::expected<void, er
     }
     std::string where;
     {
-        const std::lock_guard lock(m_mutex);
+        const std::scoped_lock lock(m_mutex);
         // The new sink is complete before the old one is let go, so a failed re-initialize
         // (which never gets here) leaves the log exactly where it was.
         m_sink = std::move(sink);
@@ -113,11 +113,11 @@ void logger::setConsoleOutput(bool enable) noexcept {
 
 void logger::flush() const noexcept {
     // Every entry goes straight to the sink (WriteFile for the file); no buffer of ours to empty.
-    const std::lock_guard lock(m_mutex);
+    const std::scoped_lock lock(m_mutex);
 }
 
 std::filesystem::path logger::getLogFile() const noexcept {
-    const std::lock_guard lock(m_mutex);
+    const std::scoped_lock lock(m_mutex);
     return m_sink ? m_sink->location() : std::filesystem::path();
 }
 
@@ -152,13 +152,13 @@ void logger::logInternal(log_level level,
         // record (CWE-117). The trailing '\n' below is the ONE intended break.
         auto safe_message = sanitizeLogText(message);
 
-        auto log_entry = std::format("[{}] [{}] [{}:{}:{}] {}\n",
-                                     timestamp,
-                                     level_str,
-                                     filename,
-                                     loc.line(),
-                                     loc.function_name(),
-                                     safe_message);
+        const auto log_entry = std::format("[{}] [{}] [{}:{}:{}] {}\n",
+                                           timestamp,
+                                           level_str,
+                                           filename,
+                                           loc.line(),
+                                           loc.function_name(),
+                                           safe_message);
 
         writeEntryToFile(log_entry);
         writeEntryToConsole(log_entry, level);
@@ -173,7 +173,7 @@ void logger::logInternal(log_level level,
 }
 
 void logger::writeEntryToFile(std::string_view log_entry) noexcept {
-    const std::lock_guard lock(m_mutex);
+    const std::scoped_lock lock(m_mutex);
 
     if (needsRotation()) {
         rotateLog();

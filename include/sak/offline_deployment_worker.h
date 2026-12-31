@@ -25,6 +25,8 @@
 #include <expected>
 #include <optional>
 
+class TestOfflineDeploymentWorker;  // unit-test friend (global namespace)
+
 namespace sak {
 
 /// @brief What kind of deployment payload to build / install from.
@@ -133,6 +135,8 @@ struct BuildBundleContext {
 class OfflineDeploymentWorker : public QObject {
     Q_OBJECT
 
+    friend class ::TestOfflineDeploymentWorker;  // calls writeManifest directly
+
 public:
     explicit OfflineDeploymentWorker(QObject* parent = nullptr);
     ~OfflineDeploymentWorker() override;
@@ -184,6 +188,14 @@ public:
 
     /// @brief Check if an operation is running
     [[nodiscard]] bool isRunning() const;
+
+    /// @brief The current operation's pool task, for an owner going away while it runs.
+    ///
+    /// The task reaches this worker through `this`, so an owner whose teardown finds it still
+    /// running hands the task, with the worker, to sak::ThreadCustody::retainFuture instead of
+    /// destroying the worker, whose destructor would wait for it on the owner's thread. Call on
+    /// the thread that starts operations.
+    [[nodiscard]] QFuture<void> operationFuture() const { return m_operation_future; }
 
     /// @brief Get current batch statistics
     [[nodiscard]] BatchStats getStats() const;
@@ -388,7 +400,7 @@ private:
     /// @brief Finalize the bundle: write manifest, clean up, emit completion
     void finalizeBundle(const DeploymentManifest& manifest, const BuildBundleContext& ctx);
 
-    /// @brief Abandon a cancelled build fail-closed: discard the work dir and emit
+    /// @brief Abandon a canceled build fail-closed: discard the work dir and emit
     ///        an error (never a completed-bundle signal). Without a manifest the
     ///        partial packages are un-installable, so nothing is presented as done.
     void finalizeCancelledBuild(const QString& work_dir);

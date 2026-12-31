@@ -15,16 +15,16 @@
     {
       "id": "xts-per-unit-tweak-not-advanced",
       "file": "src/core/apfs_crypto.cpp",
-      "find": "const QByteArray r = xtsTransformUnit(key1, key2, firstDataUnit + u, unitData, encrypt);",
-      "replace": "const QByteArray r = xtsTransformUnit(key1, key2, firstDataUnit, unitData, encrypt);",
+      "find": "const QByteArray r = xtsTransformUnit(key1, key2, first_data_unit + u, unit_data, encrypt);",
+      "replace": "const QByteArray r = xtsTransformUnit(key1, key2, first_data_unit, unit_data, encrypt);",
       "expect": "killed",
       "why": "each XTS data unit must use tweak base firstDataUnit + u; dropping +u makes every unit share unit 0's tweak, so identical plaintext units encrypt identically. verifyApfsCryptoXtsVectors asserts QVERIFY(ctx2.left(512) != ctx2.mid(512)) on twoUnits=ptx+ptx -- the two halves would now be equal."
     },
     {
       "id": "xts-block-to-unit-scale-dropped",
       "file": "src/core/apfs_crypto.cpp",
-      "find": "return xtsDecrypt(vek, blockAddr * kApfsCryptoUnitsPerBlock, ciphertextBlock);",
-      "replace": "return xtsDecrypt(vek, blockAddr, ciphertextBlock);",
+      "find": "return xtsDecrypt(vek, blockAddr * kApfsCryptoUnitsPerBlock, ciphertext_block);",
+      "replace": "return xtsDecrypt(vek, blockAddr, ciphertext_block);",
       "expect": "killed",
       "why": "an APFS block maps to blockAddr*kApfsCryptoUnitsPerBlock (8) 512-byte crypto units; dropping the *8 makes xtsDecryptBlock use a different tweak base than xtsEncryptBlock, breaking the inverse. verifyApfsCryptoXtsVectors asserts QCOMPARE(xtsDecryptBlock(vek, 198, encBlock), block) where encBlock came from xtsEncryptBlock(vek, 198, block)."
     },
@@ -39,8 +39,8 @@
     {
       "id": "keywrap-integrity-guard-inverted",
       "file": "src/core/apfs_crypto.cpp",
-      "find": "if (!integrityOk) {",
-      "replace": "if (integrityOk) {",
+      "find": "if (!integrity_ok) {",
+      "replace": "if (integrity_ok) {",
       "expect": "killed",
       "why": "the RFC 3394 integrity check must reject when the recovered A block is not all-0xA6 (fail closed on a wrong key); inverting the guard returns nullopt on a CORRECT unwrap and a garbage key on a wrong one -- a fail-open. verifyApfsCryptoHashHmacKeywrapVectors asserts QVERIFY(unwrapped.has_value()) on the correct-key vector, which now fails."
     },

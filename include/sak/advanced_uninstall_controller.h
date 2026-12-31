@@ -12,6 +12,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QThread>
 #include <QVector>
 
@@ -31,7 +32,7 @@ class CleanupWorker;
 /// @brief Orchestrates the uninstall pipeline and manages application state
 ///
 /// Activity state, not one linear pipeline: enumeration runs Idle -> Enumerating -> Idle and stays
-/// Enumerating while a cancelled worker completes its cooperative stop;
+/// Enumerating while a canceled worker completes its cooperative stop;
 /// uninstall runs Idle -> Uninstalling, may enter LeftoverScanning, and returns to Idle or enters
 /// optional Cleaning before Idle. Manual cleanup runs Idle -> Cleaning -> Idle. Batch uninstall
 /// alternates Uninstalling/LeftoverScanning per item and may finish through Cleaning.
@@ -85,8 +86,10 @@ public:
     /// @brief Remove only the registry entry (orphaned program)
     void removeRegistryEntry(const ProgramInfo& program);
 
-    /// @brief Clean selected leftover items
-    void cleanLeftovers(const QVector<LeftoverItem>& selected_items);
+    /// @brief Clean selected leftover items. Another account's items are deleted only when
+    ///        @p confirmed_accounts holds that account's SID (the technician confirmed it).
+    void cleanLeftovers(const QVector<LeftoverItem>& selected_items,
+                        const QStringList& confirmed_accounts = {});
 
     /// @brief True if @p item's type can go to the Recycle Bin (File/Folder or a file-shortcut
     ///        StartupEntry). Registry keys/values, services, tasks, firewall rules, shell
@@ -215,7 +218,7 @@ Q_SIGNALS:
     /// @brief Uninstall operation failed
     void uninstallFailed(int error_code, const QString& error);
 
-    /// @brief Uninstall operation cancelled
+    /// @brief Uninstall operation canceled
     void uninstallCancelled();
 
     /// @brief Cleanup started
@@ -235,8 +238,8 @@ Q_SIGNALS:
     /// @brief Cleanup completed, including successful automatic cleanup.
     void cleanupFinished(int succeeded, int failed, qint64 bytes_recovered);
 
-    /// @brief Cleanup was cancelled partway (distinct from cleanupFinished, which
-    ///        must NOT be emitted on cancel or a cancelled cleanup reads as success)
+    /// @brief Cleanup was canceled partway (distinct from cleanupFinished, which
+    ///        must NOT be emitted on cancel or a canceled cleanup reads as success)
     void cleanupCancelled();
 
     /// @brief Cleanup worker failed before it could produce cleanupFinished.
@@ -258,7 +261,7 @@ Q_SIGNALS:
                        int cleanup_failed,
                        qint64 cleanup_bytes_recovered);
 
-    /// @brief Batch could not start, was cancelled during uninstall, or its automatic-cleanup
+    /// @brief Batch could not start, was canceled during uninstall, or its automatic-cleanup
     ///        terminal failed/cancelled.
     void batchFailed(const QString& error);
 
@@ -270,7 +273,7 @@ Q_SIGNALS:
 
 private Q_SLOTS:
     // Enumerator slots. @p generation identifies the run: a completion whose generation does not
-    // match the current one is stale (a cancelled-then-restarted enumeration) and is dropped, so an
+    // match the current one is stale (a canceled-then-restarted enumeration) and is dropped, so an
     // old run's result never overwrites the new one.
     void onEnumerationFinished(int generation, QVector<sak::ProgramInfo> programs);
     void onEnumerationFailed(int generation, const QString& error);
@@ -333,7 +336,7 @@ private:
                                                       const LeftoverItem& rhs);
     void appendUniqueBatchAutoCleanItems(const QVector<LeftoverItem>& items);
 
-    /// @brief Refuse destructive-operation admission while cancelled enumeration is still active.
+    /// @brief Refuse destructive-operation admission while canceled enumeration is still active.
     [[nodiscard]] bool refuseWhileEnumerationStopping(const QString& operation);
 
     /// @brief Complete a deferred single-uninstall auto-clean: clear the in-progress flag, re-show
@@ -404,7 +407,7 @@ private:
     State m_state = State::Idle;
 
     // Monotonic enumeration generation. Bumped on every refreshPrograms() so a stale completion
-    // from a superseded (cancelled-then-restarted) run can be told apart from the current run's.
+    // from a superseded (canceled-then-restarted) run can be told apart from the current run's.
     int m_enumGeneration = 0;
     bool m_enumerationStopping = false;
     int m_uninstallGeneration = 0;
@@ -452,6 +455,8 @@ private:
     bool m_autoCleanSafePreference = true;
     bool m_showSystemComponents = false;
     bool m_useRecycleBin = false;
+    /// The accounts confirmed for the manual clean being started; cleared after it starts.
+    QStringList m_confirmed_accounts;
     bool m_selectAllByDefault = false;
 };
 

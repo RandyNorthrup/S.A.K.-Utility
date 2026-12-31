@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11 (testpc2's fourth live 26300 run): into install.wim and boot.wim each cumulative update goes in alone, from a folder of its own in the work folder, checkpoint first, then the target. Proved with the fake dism in test_windows_image_servicer. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/cumulative_updates_one_by_one.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_image_servicer",
+  "ctest_regex": "^test_windows_image_servicer$",
+  "mutants": [
+    {
+      "id": "target before checkpoint",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "checkpoints + QStringList{packages.target_lcu}",
+      "replace": "QStringList{packages.target_lcu} + checkpoints",
+      "expect": "killed",
+      "why": "The target would go in before its checkpoint: eachCumulativeUpdateGoesInAloneCheckpointFirst fails."
+    },
+    {
+      "id": "updates added from the UUP set",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "addPackage(*staged)",
+      "replace": "addPackage(update)",
+      "expect": "killed",
+      "why": "The target would be added with the checkpoint beside it: the paths are not the work folder's lcu-KB folders and the test fails."
+    }
+  ]
+}

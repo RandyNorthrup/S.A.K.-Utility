@@ -24,7 +24,7 @@ namespace sak {
 /// 2026-10-24). It reads sak::RunningOperations, so no panel has its own close prompt.
 ///
 /// When something is running the user chooses Cancel (nothing changes) or to go ahead after
-/// cancelling: every running operation is then asked to stop cooperatively, a progress dialog
+/// canceling: every running operation is then asked to stop cooperatively, a progress dialog
 /// names what is still stopping, and the deferred action runs once all of it has stopped.
 /// Threads are never terminated; the wait is the work's own cooperative stop.
 ///
@@ -45,10 +45,10 @@ public:
 
     /// Returns true when nothing is running, so the caller may carry out @p intent now.
     /// Otherwise asks the user and returns false; if the user chose to go ahead, the running work
-    /// is cancelled and @p proceed runs once it has all stopped.
+    /// is canceled and @p proceed runs once it has all stopped.
     [[nodiscard]] bool proceedNowOrAfterCancelling(Intent intent, std::function<void()> proceed);
 
-    /// True between the user's go-ahead and the moment the cancelled work has all stopped.
+    /// True between the user's go-ahead and the moment the canceled work has all stopped.
     [[nodiscard]] bool isWaitingForCancellation() const;
 
     /// The question asked for @p names, e.g. "Still running: USB write. Cancel and exit?".

@@ -74,7 +74,7 @@ public:
 
     /// @brief Whether a finished WMI query should count as a reportable failure.
     /// @param timedOut the query process timed out.
-    /// @param cancelled the query was cancelled by the user.
+    /// @param cancelled the query was canceled by the user.
     /// @param exitCode the process exit code (0 == success).
     /// @param jsonParseFailed the (non-empty) output failed to parse as JSON.
     /// @return true for a genuine failure; false for success or user cancel.
@@ -85,7 +85,7 @@ public:
     [[nodiscard]] static bool wmiQueryIsReportableFailure(bool timedOut,
                                                           bool cancelled,
                                                           int exitCode,
-                                                          bool jsonParseFailed);
+                                                          bool json_parse_failed);
 
     /// @brief Convert a parsed WMI JSON document into per-instance property maps.
     /// @param doc A JSON array (multiple instances) or object (single instance).
@@ -132,7 +132,7 @@ private:
     ///        (timeout, non-zero exit, or malformed JSON) -- distinct from a
     ///        legitimately empty result. Reset at the start of every scan entry;
     ///        only touched from the scan thread.
-    bool m_wmiQueryFailed{false};
+    bool m_wmi_query_failed{false};
 
     /// @brief Emit the terminal signals for a scan: an errorOccurred (only when a
     ///        WMI query failed) followed by scanComplete with whatever was read.

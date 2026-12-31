@@ -24,6 +24,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "path_reparse_guard.ps1")
+. (Join-Path $PSScriptRoot "web_engine_package_files.ps1")
 
 function Resolve-RequiredPath([string]$Path, [string]$Description) {
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -101,11 +102,89 @@ function Copy-DirectoryExcludingBuildScratch([string]$SourceDirectory, [string]$
 # item type (a directory where the ZIP or checksum file is expected, or the reverse) means
 # the layout is not what this script believes it is -- refuse rather than recursively
 # deleting whatever happens to be sitting there.
+# What the package never carries (deploy_qt_runtime.ps1 says why): Qt Quick's debugging plugins,
+# Qt Positioning's plugins and Chromium's developer tools.
+function Assert-PackageCarriesNothingNeverShipped([string]$PackageRoot) {
+    $neverShipped = @(Get-ChildItem -LiteralPath $PackageRoot -Recurse -Force -ErrorAction Stop | Where-Object {
+            ($_.PSIsContainer -and $_.Name -ieq 'qmltooling') -or
+            $_.Name -like 'qtposition_*.dll' -or $_.Name -like 'qtwebengine_devtools_resources*.pak'
+        })
+    if ($neverShipped.Count -gt 0) {
+        $names = @($neverShipped | ForEach-Object { $_.FullName.Substring($PackageRoot.Length + 1) })
+        throw "Staged package carries files it never ships: $($names -join ', ')"
+    }
+}
+
+# Chromium's notices (THIRD_PARTY_LICENSES.md, "Qt WebEngine (Chromium)"): Qt's binary packages carry
+# none, so third_party/qtwebengine/CHROMIUM_NOTICES.txt, generated from Qt's qtwebengine source
+# package for the same release (scripts/generate_chromium_notices.py), ships at the package root in
+# every package that carries Qt WebEngine, and in no other: a notice for something the package does
+# not ship would be a false claim.
+function Test-PackageCarriesQtWebEngine([string]$PackageRoot) {
+    $webEngine = @(Get-ChildItem -LiteralPath $PackageRoot -Recurse -File -Force -ErrorAction Stop | Where-Object {
+            $_.Name -like 'Qt6WebEngine*.dll' -or $_.Name -ieq 'QtWebEngineProcess.exe'
+        })
+    return $webEngine.Count -gt 0
+}
+
+function Assert-PackageChromiumNotices([string]$PackageRoot, [string]$NoticesSource) {
+    $noticesName = [IO.Path]::GetFileName($NoticesSource)
+    $staged = Join-Path $PackageRoot $noticesName
+    $present = Test-Path -LiteralPath $staged -PathType Leaf
+    if (-not (Test-PackageCarriesQtWebEngine $PackageRoot)) {
+        if ($present) { throw "Staged package carries $noticesName without Qt WebEngine" }
+        return
+    }
+    if (-not $present) {
+        throw "Staged package carries Qt WebEngine without its Chromium notices ($noticesName)"
+    }
+    $stagedHash = (Get-FileHash -LiteralPath $staged -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($stagedHash -ne (Get-FileHash -LiteralPath $NoticesSource -Algorithm SHA256 -ErrorAction Stop).Hash) {
+        throw "Staged $noticesName is not the repository's $NoticesSource"
+    }
+}
+
+# A package with the web host glue carries Qt WebEngine's whole runtime and Chromium's locale paks for exactly the
+# UI languages S.A.K. ships (web_engine_package_files.ps1); one without the glue carries nothing of Qt WebEngine.
+function Assert-PackageWebEngineRuntime([string]$PackageRoot) {
+    if (-not (Test-Path -LiteralPath (Join-Path $PackageRoot $SakWebHostGlue) -PathType Leaf)) {
+        if (Test-PackageCarriesQtWebEngine $PackageRoot) {
+            throw "Staged package carries Qt WebEngine without the web host glue ($SakWebHostGlue)"
+        }
+        return
+    }
+    $missing = @($WebEnginePackageFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $PackageRoot $_) -PathType Leaf) })
+    if ($missing.Count -gt 0) {
+        throw "Staged package carries the web host glue without Qt WebEngine's runtime: $($missing -join ', ')"
+    }
+    $locales = @(Get-ChildItem -LiteralPath (Join-Path $PackageRoot $ChromiumLocaleFolder) -Force -ErrorAction Stop |
+        ForEach-Object { $_.Name } | Sort-Object)
+    if (($locales -join ',') -cne ((@($ChromiumLocalePaks) | Sort-Object) -join ',')) {
+        throw "Staged package carries Chromium locales '$($locales -join ', ')', not S.A.K.'s UI languages '$($ChromiumLocalePaks -join ', ')'"
+    }
+}
+
 function Remove-PathIfExists([string]$Path, [string]$ExpectedType) {
     if (-not (Assert-StageSafeDeleteTarget $Path $ExpectedType)) {
         return
     }
     Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+}
+
+# Chocolatey reads only the NAME of a shim marker (<program>.exe.ignore), and every marker it ships
+# is 0 bytes. One with content (redirects\choco.exe.ignore once held a CRLF) made winget's archive
+# scan of the release ZIP report "Archive scan detected malware" (winget-pkgs PR #482924), so every
+# *.ignore in the staged package must be empty. Returns how many markers it checked.
+function Assert-ShimMarkersEmpty([string]$PackageRoot) {
+    $root = $PackageRoot.TrimEnd('\', '/')
+    $markers = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop |
+        Where-Object { $_.Extension -ieq '.ignore' })
+    $filled = @($markers | Where-Object { $_.Length -ne 0 } | ForEach-Object {
+        "$($_.FullName.Substring($root.Length + 1)) ($($_.Length) bytes)" })
+    if ($filled.Count -gt 0) {
+        throw "Shim marker files must be empty in the staged package: $($filled -join ', ')"
+    }
+    return $markers.Count
 }
 
 # $ErrorActionPreference does not fail this script on a nonzero exit code coming out of a
@@ -161,9 +240,24 @@ Copy-RequiredFile (Join-Path $buildRoot "sak_apfs_writer_cli.exe") $packageRoot
 Copy-RequiredFile (Join-Path $buildRoot "sak_hfs_writer_cli.exe") $packageRoot
 # The elevated scripts' native types (security brief 4a), loaded from this verified file.
 Copy-RequiredFile (Join-Path $buildRoot "sak_script_types.dll") $packageRoot
-Copy-RequiredFile (Join-Path $buildRoot "sak_browser_control.crx") $packageRoot
+# The web host's policy DLL (R5): sak_utility.exe imports it and prepares the web host from it at
+# start. Pinned by this build's SHA-256 (cmake/web_host_pin.cmake), signed with the rest.
+Copy-RequiredFile (Join-Path $buildRoot "sak_web_host_policy.dll") $packageRoot
+# The QtWebEngine glue (sak_web_host.dll), which a build with SAK_WEB_HOST makes and the programs delay-load. It is
+# staged before the Qt deployment below, so windeployqt's plan for the staged program reaches it and brings Qt
+# WebEngine's runtime (docs/WEB_HOST_PLAN.md, W3). A build without the web host stages a package without it; a
+# release refuses that package (create_release_archive.ps1 and verify_authenticode_signatures.ps1 require the glue).
+$webHostGlue = Join-Path $buildRoot $SakWebHostGlue
+$stagesWebHost = Test-Path -LiteralPath $webHostGlue -PathType Leaf
+if ($stagesWebHost) {
+    Copy-RequiredFile $webHostGlue $packageRoot
+}
 Copy-RequiredFile (Join-Path $buildRoot "sak_splash.png") $packageRoot
 Copy-OptionalFile (Join-Path $buildRoot "icon.ico") $packageRoot
+# The shared browser extension (chrome-control-mcp's, which serves S.A.K. too), unpacked: the folder
+# a technician loads by hand when Chrome cannot install the Chrome Web Store copy. The build staged
+# it from the vendored, hash-locked copy (cmake/verify_shared_extension.cmake).
+Copy-DirectoryExcludingBuildScratch (Join-Path $buildRoot "browser-extension") (Join-Path $packageRoot "browser-extension") "browser-extension/"
 
 # The Qt runtime comes from windeployqt's validated plan for the staged executable, copied from
 # the Qt installation (scripts/deploy_qt_runtime.ps1, the one Qt deployment route): exactly the Qt
@@ -185,6 +279,11 @@ if ([string]::IsNullOrWhiteSpace($WindeployqtPath)) {
 Invoke-RequiredScript (Join-Path $repoRootPath "scripts/deploy_qt_runtime.ps1") @{
     WindeployqtPath = $WindeployqtPath
     ApplicationPath = (Join-Path $packageRoot "sak_utility.exe")
+    WithWebEngine = $stagesWebHost
+}
+$chromiumNotices = Join-Path $repoRootPath "third_party\qtwebengine\CHROMIUM_NOTICES.txt"
+if (Test-PackageCarriesQtWebEngine $packageRoot) {
+    Copy-RequiredFile $chromiumNotices $packageRoot
 }
 
 # The MSVC runtime DLLs some packaged binary imports (dumpbin over every exe, DLL and Qt plugin in
@@ -260,7 +359,8 @@ $critical = @(
     "sak_utility.exe",
     "sak_elevated_helper.exe",
     "sak_script_types.dll",
-    "sak_browser_control.crx",
+    "sak_web_host_policy.dll",
+    "browser-extension/manifest.json",
     "sak_splash.png",
     "Qt6Core.dll",
     "Qt6Widgets.dll",
@@ -271,6 +371,9 @@ $missing = $critical | Where-Object { -not (Test-Path -LiteralPath (Join-Path $p
 if ($missing) {
     throw "Critical files missing from staged package: $($missing -join ', ')"
 }
+Assert-PackageCarriesNothingNeverShipped $packageRoot
+Assert-PackageChromiumNotices $packageRoot $chromiumNotices
+Assert-PackageWebEngineRuntime $packageRoot
 
 # Existence is not integrity: a zero-byte or truncated manifest passes a Test-Path check
 # and then fails at runtime on the technician's machine. Parse the critical configs here.
@@ -295,6 +398,15 @@ $localFiles = Get-ChildItem -LiteralPath $packageRoot -Recurse -Filter "*.local.
 if ($localFiles) {
     throw "Local provider/app config leaked into package: $($localFiles[0].FullName)"
 }
+
+# No private key ships: the browser extension carries only the store's PUBLIC key in its manifest.
+$keyFiles = @(Get-ChildItem -LiteralPath $packageRoot -Recurse -File -Force -ErrorAction Stop |
+    Where-Object { $_.Extension -in ".pem", ".p12", ".pfx" })
+if ($keyFiles) {
+    throw "A private-key file is in the package: $($keyFiles[0].FullName)"
+}
+
+[void](Assert-ShimMarkersEmpty $packageRoot)
 
 Invoke-RequiredScript (Join-Path $repoRootPath "scripts/verify_windows_runtime_dependencies.ps1") `
     @{ RootDir = $packageRoot; PrimaryExe = "sak_utility.exe"; RequireNoSystemDlls = $true; WholePackage = $true }

@@ -1,0 +1,57 @@
+{
+  "_comment": "v0.9.4 lane L11: the ISO must report the chosen build and editions, the host DISM must be new enough, and every package in the set must be explained. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/windows_image_servicer.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_image_servicer",
+  "ctest_regex": "^test_windows_image_servicer$",
+  "mutants": [
+    {
+      "id": "gate: revision not compared",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (image.version != version || image.sp_build != expected.revision) {",
+      "replace": "if (image.version != version) {",
+      "expect": "killed",
+      "why": "26100 SP 10066 vs 26300.10066 still fails on version, but a 26300.1 base would pass; aBaseOnlyIsoIsRefusedForTheChosenBuild's no-enablement case and the base case change."
+    },
+    {
+      "id": "gate: version not compared",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (image.version != version || image.sp_build != expected.revision) {",
+      "replace": "if (image.sp_build != expected.revision) {",
+      "expect": "killed",
+      "why": "The cumulative update without the enablement package (26100.10066) would pass as 26300.10066."
+    },
+    {
+      "id": "host DISM: older accepted",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (host_dism_build > 0 && host_dism_build >= image_build) {",
+      "replace": "if (host_dism_build > 0) {",
+      "expect": "killed",
+      "why": "A Windows 10 host's DISM would service a 24H2 image: anOlderHostDismIsRefusedWithTheReason fails."
+    },
+    {
+      "id": "removal order ascending",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "std::ranges::sort(remove, std::greater<>());",
+      "replace": "std::ranges::sort(remove);",
+      "expect": "killed",
+      "why": "Deleting index 3 first renumbers 4 to 3, so the wrong edition goes: theChosenEditionsMustBeInTheIso expects {4, 3}."
+    },
+    {
+      "id": "unexplained package accepted",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (!files.by_kb.isEmpty()) {",
+      "replace": "if (files.by_kb.isEmpty() && !files.by_kb.isEmpty()) {",
+      "expect": "killed",
+      "why": "An update the metadata does not explain would be ignored: aPackageTheMetadataDoesNotExplainIsRefused fails."
+    },
+    {
+      "id": "borrowed DISM without its providers",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "if (name == QStringLiteral(\"dism.exe\") || name == QStringLiteral(\"Dism\")) {",
+      "replace": "if (name == QStringLiteral(\"dism.exe\") && name == QStringLiteral(\"Dism\")) {",
+      "expect": "killed",
+      "why": "A Setup image with no Dism folder would yield a dism.exe that cannot load its providers: theBuildsOwnDismIsCopiedWithItsProviders fails."
+    }
+  ]
+}

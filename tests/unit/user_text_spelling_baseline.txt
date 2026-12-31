@@ -1,0 +1,5 @@
+# British spellings in text S.A.K. shows that the US English sweep has not reached yet.
+# Read by tests/unit/test_user_text_spelling.py. One hit per line: path, word and the
+# literal, value or line it sits in, separated by tabs, whitespace collapsed.
+# This list may shrink and may not grow. The commit that fixes a spelling deletes its line;
+# a line nothing matches fails the test. Never add a line: write US English instead.

@@ -53,7 +53,7 @@ struct FakeSystem {
     QStringList in_process_runs;    ///< "<action>|<output folder>" per in-process run
     QStringList elevated_tasks;     ///< helper task ids, in order
     QList<QJsonObject> elevated_payloads;
-    std::atomic<bool> hold{false};  ///< while set, every run waits (until cancelled)
+    std::atomic<bool> hold{false};  ///< while set, every run waits (until canceled)
     std::atomic<int> brokers_created{0};
     std::atomic<int> brokers_destroyed{0};
     std::atomic<int> helper_cancels{0};

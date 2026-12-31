@@ -512,7 +512,7 @@ void PartitionManagerControllerTests::aRunThatFailsEndsWithTheBarReset() {
     QCOMPARE(ends->last(), QStringLiteral("reset"));
 }
 
-// Fix batch 5 (F): Apply's check, cancelled, ended the bar at its maximum and it read 100%.
+// Fix batch 5 (F): Apply's check, canceled, ended the bar at its maximum and it read 100%.
 void PartitionManagerControllerTests::aCancelledApplyCheckEndsWithTheBarReset() {
     sak::PartitionManagerController controller;
     controller.setTestInventory(healthyInventory());
@@ -1128,7 +1128,7 @@ void PartitionManagerControllerTests::inventoryRefreshCanBeCancelled() {
             QThread::msleep(1);
         }
         sak::PartitionInventory cancelled;
-        cancelled.warnings.append(QStringLiteral("Inventory scan cancelled"));
+        cancelled.warnings.append(QStringLiteral("Inventory scan canceled"));
         return inventoryResult(std::move(cancelled), true);
     });
     controller.refreshInventory();
@@ -1331,7 +1331,7 @@ void PartitionManagerControllerTests::storageInventoryPassesCancellationToProces
                                                                           []() { return true; });
     QCOMPARE(launches.load(), 1);
     QVERIFY(inventory.isEmpty());
-    QCOMPARE(inventory.warnings, QStringList{QStringLiteral("Inventory scan cancelled")});
+    QCOMPARE(inventory.warnings, QStringList{QStringLiteral("Inventory scan canceled")});
 }
 
 // A full format Windows has taken over goes on when its script is killed. While it runs, Cancel
@@ -1381,7 +1381,7 @@ void PartitionManagerControllerTests::windowsPhaseTakesCancelAwayUntilItEnds() {
     QTest::qWait(kAsyncTimeoutMs / 50);
     QVERIFY2(!cancel_seen.load(), "a refused cancel must not stop the script");
     QCOMPARE(status.last().first().toString(),
-             QStringLiteral("Not cancelled: %1").arg(sak::windowsContinuedPhaseNotice(phase)));
+             QStringLiteral("Not canceled: %1").arg(sak::windowsContinuedPhaseNotice(phase)));
 
     controller.reportWindowsPhaseForTesting(std::nullopt);
     QCOMPARE(phase_changes.count(), 2);

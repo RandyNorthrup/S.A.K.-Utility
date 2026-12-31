@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QFuture>
 #include <QString>
 #include <QStringList>
 
@@ -62,6 +63,20 @@ public:
     /// into freed members, and Qt aborts on destroying a running QThread anyway. That stops the
     /// process with the real reason; it is never answered with terminate().
     static void joinOrFailInDestructor(QThread& thread, int stop_wait_ms) noexcept;
+
+    /// The thread-pool counterpart of retain(), for an owner going away while a task it started
+    /// with QtConcurrent::run is still running: takes ownership of @p state -- whatever the task
+    /// still uses -- and logs @p reason as an error. A pool task cannot be joined within a bound
+    /// or terminated, and the owner has already asked it to stop (or it ends on its own timeout),
+    /// so custody keeps the state alive instead of the owner waiting on the GUI thread. @p state is
+    /// destroyed on the application thread once @p future reports finished. By then the task's
+    /// callable has returned, but the callable object itself is destroyed afterwards on the pool
+    /// thread, so it must hold only non-owning references to @p state (raw pointers, never a
+    /// copy of the shared_ptr): otherwise the last reference could drop on the pool thread.
+    /// Call it on the application thread.
+    static void retainFuture(const QFuture<void>& future,
+                             std::shared_ptr<void> state,
+                             const QString& reason);
 
     /// Number of threads currently in custody.
     [[nodiscard]] static int retainedCount();

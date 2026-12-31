@@ -123,7 +123,9 @@ bool isMailFolder(const QString& display_name, const QString& container_class) {
     });
 }
 
-static const PstFolder* findNamedIpmSubtree(const QVector<PstFolder>& folders);
+namespace {
+const PstFolder* findNamedIpmSubtree(const QVector<PstFolder>& folders);
+}  // namespace
 
 bool isTaskNoteOrJournalFolder(const QString& display_name, const QString& container_class) {
     const bool holds_them = container_class.startsWith(QLatin1String("IPF.Task")) ||
@@ -160,7 +162,8 @@ const PstFolder* findIpmSubtree(const QVector<PstFolder>& folders) {
     return findNamedIpmSubtree(folders);
 }
 
-static const PstFolder* findNamedIpmSubtree(const QVector<PstFolder>& folders) {
+namespace {
+const PstFolder* findNamedIpmSubtree(const QVector<PstFolder>& folders) {
     const PstFolder* best = nullptr;
 
     for (const auto& folder : folders) {
@@ -183,6 +186,7 @@ static const PstFolder* findNamedIpmSubtree(const QVector<PstFolder>& folders) {
     }
     return best;
 }
+}  // namespace
 
 QVector<uint64_t> mailFolderNodeIds(const QVector<PstFolder>& tree) {
     QVector<uint64_t> ids;

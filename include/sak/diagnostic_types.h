@@ -183,7 +183,7 @@ enum class SmartHealthStatus {
     Healthy,
     Warning,
     Critical,
-    Unknown
+    Unknown,
 };
 
 /// @brief Per-drive SMART report
@@ -389,17 +389,24 @@ struct StressTestResult {
 // Where Disk Tests Write
 // ============================================================================
 
-/// @brief The folder a disk benchmark or disk stress test writes its file to on @p drive_path.
-///        Creating a file in the root of the system drive needs administrator rights, so on the
-///        drive that holds the temp folder the test uses that folder: the same disk, and it works
-///        for a normal user. Any other drive uses its root.
-[[nodiscard]] inline QString diskTestFolder(const QString& drive_path) {
+/// @brief The folder a disk benchmark or disk stress test writes its file to on @p drive_path,
+///        given @p temp_folder, the folder TEMP names: S.A.K.'s run folder, on the drive S.A.K.
+///        runs from (app_paths::establishSessionTempDirectory). On that drive the test uses that
+///        folder: the same disk, and S.A.K. may always write there. Any other drive uses its root.
+///        Creating a file in the root of the Windows drive needs administrator rights, so S.A.K.
+///        run from another drive without them refuses a test there before it starts
+///        (DiagnosticController::refuseDiskTestUpFront).
+[[nodiscard]] inline QString diskTestFolder(const QString& drive_path, const QString& temp_folder) {
     constexpr qsizetype kDriveLetterLength = 2;  // "C:"
-    const QString temp = QDir::tempPath();
     return drive_path.left(kDriveLetterLength)
-                       .compare(temp.left(kDriveLetterLength), Qt::CaseInsensitive) == 0
-               ? temp
+                       .compare(temp_folder.left(kDriveLetterLength), Qt::CaseInsensitive) == 0
+               ? temp_folder
                : drive_path;
+}
+
+/// @brief diskTestFolder() with this process's temporary folder (QDir::tempPath()).
+[[nodiscard]] inline QString diskTestFolder(const QString& drive_path) {
+    return diskTestFolder(drive_path, QDir::tempPath());
 }
 
 // ============================================================================
@@ -427,7 +434,7 @@ struct ThermalReading {
 enum class DiagnosticStatus {
     AllPassed,
     Warnings,
-    CriticalIssues
+    CriticalIssues,
 };
 
 /// @brief Aggregated data for report generation

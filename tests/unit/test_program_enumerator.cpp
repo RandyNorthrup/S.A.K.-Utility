@@ -117,8 +117,8 @@ void TestProgramEnumerator::measureFolderBytes_realDirectory() {
     const qint64 size = ProgramEnumerator::measureFolderBytes(temp_dir.path());
     QCOMPARE(size, static_cast<qint64>((kFileCount + kNestedFiles) * kBytesPerFile));
 
-    // The caller's cancel check is honoured (Program Properties cancels when its dialog closes):
-    // a cancelled walk sizes nothing, and an uncancelled one sizes the whole tree again.
+    // The caller's cancel check is honored (Program Properties cancels when its dialog closes):
+    // a canceled walk sizes nothing, and an uncanceled one sizes the whole tree again.
     QCOMPARE(ProgramEnumerator::measureFolderBytes(temp_dir.path(), [] { return true; }),
              static_cast<qint64>(0));
     QCOMPARE(ProgramEnumerator::measureFolderBytes(temp_dir.path(), [] { return false; }),
@@ -515,8 +515,8 @@ void TestProgramEnumerator::enumerateAll_cancelledBeforeStart() {
     QCOMPARE(started_spy.count(), 0);
     const auto args = failed_spy.takeFirst();
     QCOMPARE(args.at(0).toInt(), 42);  // generation echoed
-    QCOMPARE(args.at(1).toString(), QStringLiteral("Enumeration cancelled."));
-    // No results were cached either: a refused run must not leave a partial catalogue behind.
+    QCOMPARE(args.at(1).toString(), QStringLiteral("Enumeration canceled."));
+    // No results were cached either: a refused run must not leave a partial catalog behind.
     QVERIFY(enumerator.programs().isEmpty());
 }
 
@@ -562,7 +562,7 @@ void TestProgramEnumerator::storePackagesAreNamedByTheirManifest() {
     QCOMPARE(ProgramEnumerator::packageDisplayName(QStringLiteral("App"),
                                                    QStringLiteral("ms-resource:AppName")),
              QStringLiteral("App"));
-    // A subject with an organisation keeps it.
+    // A subject with an organization keeps it.
     QCOMPARE(ProgramEnumerator::packagePublisher(
                  QStringLiteral("CN=Microsoft Corporation, O=Microsoft Corporation, C=US"),
                  QStringLiteral("Microsoft Corporation")),

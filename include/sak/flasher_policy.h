@@ -7,7 +7,7 @@
 /// These functions turn a stored setting into the answer the flasher acts on:
 /// whether a target drive must trigger the large-drive warning, and how many
 /// queued drives may start writing right now. They are free of Qt widgets,
-/// Win32 and I/O so the behaviour behind each setting is unit-testable without
+/// Win32 and I/O so the behavior behind each setting is unit-testable without
 /// a drive, and so the panel and the coordinator cannot drift apart in how
 /// they read the same value.
 
@@ -29,14 +29,14 @@ namespace sak {
 /// @note There is no overflow guard because the widest possible input cannot
 ///       overflow the result: INT_MAX GB is about 2.3e18 bytes, a quarter of
 ///       int64's range. A guard here would be a branch no input can reach.
-[[nodiscard]] constexpr int64_t largeDriveThresholdBytes(int thresholdGb) {
+[[nodiscard]] constexpr int64_t largeDriveThresholdBytes(int threshold_gb) {
     static_assert(static_cast<int64_t>(std::numeric_limits<int>::max()) <=
                       std::numeric_limits<int64_t>::max() / kBytesPerGB,
                   "an int GB threshold must not be able to overflow the byte conversion");
-    if (thresholdGb <= 0) {
+    if (threshold_gb <= 0) {
         return -1;
     }
-    return static_cast<int64_t>(thresholdGb) * kBytesPerGB;
+    return static_cast<int64_t>(threshold_gb) * kBytesPerGB;
 }
 
 /// @brief Does a target drive have to trigger the large-drive warning?
@@ -49,12 +49,12 @@ namespace sak {
 ///       USB sticks" -- so an unreadable capacity warns rather than passing
 ///       silently, and an unusable threshold warns about every drive rather than
 ///       skipping a safety prompt the user asked for.
-[[nodiscard]] constexpr bool driveExceedsLargeThreshold(int64_t driveBytes,
-                                                        int64_t thresholdBytes) {
-    if (driveBytes < 0 || thresholdBytes < 0) {
+[[nodiscard]] constexpr bool driveExceedsLargeThreshold(int64_t drive_bytes,
+                                                        int64_t threshold_bytes) {
+    if (drive_bytes < 0 || threshold_bytes < 0) {
         return true;
     }
-    return driveBytes > thresholdBytes;
+    return drive_bytes > threshold_bytes;
 }
 
 /// @brief How many queued drives may begin writing right now.

@@ -55,8 +55,8 @@
     {
       "id": "b64-fail-open-return-true",
       "file": "include/sak/mbox_transfer_decoder.h",
-      "find": "return {{}, false};",
-      "replace": "return {{}, true};",
+      "find": "return {.bytes = {}, .ok = false};",
+      "replace": "return {.bytes = {}, .ok = true};",
       "expect": "killed",
       "why": "SECURITY: a strict-base64 decode failure must report ok==false; returning ok==true lets the caller treat a failed decode as a valid empty body"
     },

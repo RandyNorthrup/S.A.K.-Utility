@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /// @file test_running_work_exit_guard.cpp
-/// @brief Asking before exit/relaunch while work runs, then cancelling it cooperatively.
+/// @brief Asking before exit/relaunch while work runs, then canceling it cooperatively.
 
 #include "sak/main_window.h"
 #include "sak/running_operations.h"
@@ -148,7 +148,7 @@ void RunningWorkExitGuardTests::declinedExitLeavesWorkRunning() {
     QCOMPARE(answer.informative,
              QStringLiteral("Each operation is asked to stop at its next safe point, and S.A.K. "
                             "Utility waits for it before it closes."));
-    QVERIFY(answer.buttons.contains(QStringLiteral("Exit after cancelling")));
+    QVERIFY(answer.buttons.contains(QStringLiteral("Exit after canceling")));
     QCOMPARE(write.cancel_requests, 0);
     QVERIFY(!guard.isWaitingForCancellation());
     QTest::qWait(kDialogPollMs * 5);
@@ -232,7 +232,7 @@ void RunningWorkExitGuardTests::workWindowsFinishesIsNotPromisedAStop() {
                  QStringLiteral("\n\nEverything else S.A.K. Utility can stop is asked to stop "
                                 "at its next safe point, and S.A.K. Utility waits for that before "
                                 "it closes."));
-    QVERIFY2(!answer.buttons.contains(QStringLiteral("Exit after cancelling")),
+    QVERIFY2(!answer.buttons.contains(QStringLiteral("Exit after canceling")),
              qPrintable(answer.buttons.join(QStringLiteral(", "))));
     QVERIFY(answer.buttons.contains(QStringLiteral("Exit anyway")));
     QCOMPARE(apply.cancel_requests, 1);
@@ -361,7 +361,7 @@ void RunningWorkExitGuardTests::promptFollowsTheWorkItAsksAbout() {
     QCOMPARE(question_after_phase,
              QStringLiteral("Still running: Partition changes. Cancel and exit?"));
     QCOMPARE(informative_after_phase, RunningWorkExitGuard::informativeText({}));
-    QVERIFY2(buttons_after_phase.contains(QStringLiteral("Exit after cancelling")) &&
+    QVERIFY2(buttons_after_phase.contains(QStringLiteral("Exit after canceling")) &&
                  !buttons_after_phase.contains(QStringLiteral("Exit anyway")),
              qPrintable(buttons_after_phase.join(QStringLiteral(", "))));
     QVERIFY2(closed_when_finished, "the prompt goes before the finished work's result appears");

@@ -8,14 +8,14 @@
 /// Redaction is pure text work, but it used to live inside CredentialStore, which does DPAPI and
 /// file I/O. Anything that merely wanted to scrub a string -- the chat-title generator, the
 /// conversation store's persistence boundary -- had to link an encrypted credential store to get
-/// at it. The predictable result was a SECOND, weaker secret catalogue written locally instead
-/// (ai_chat_title recognised only sk-* keys and let bearer tokens, JWTs and password=... through
+/// at it. The predictable result was a SECOND, weaker secret catalog written locally instead
+/// (ai_chat_title recognized only sk-* keys and let bearer tokens, JWTs and password=... through
 /// into PERSISTED chat titles). Splitting the rules out removes the reason to copy them.
 ///
 /// WHY IT IS ITS OWN LIBRARY (sak_secret_redaction)
 /// Two processes need it: the AI layer, before anything is persisted or logged, and the win32 MCP
 /// server, before a tool result reaches the model. sak_win32mcp links no other first-party
-/// library, so while this lived in sak_ai_core the server kept a THIRD catalogue of its own, and
+/// library, so while this lived in sak_ai_core the server kept a THIRD catalog of its own, and
 /// it had the gap this one had already closed: `access_token=`, `refresh_token=` and
 /// `AWS_SECRET_ACCESS_KEY=` reached the model through tool output (NEW-10). Qt Core only.
 ///
@@ -33,8 +33,8 @@ namespace sak::ai {
 /// @brief Does @p key -- a JSON key, an environment variable, a header or a `name=` label --
 /// name a secret?
 ///
-/// THE ONE CATALOGUE. The JSON key test, the `name=value` text rule, the trace store and the
-/// win32 MCP server all ask this, because separate catalogues had already disagreed: the trace
+/// THE ONE CATALOG. The JSON key test, the `name=value` text rule, the trace store and the
+/// win32 MCP server all ask this, because separate catalogs had already disagreed: the trace
 /// store matched `authorization`, `cookie` and `credential` by substring while the conversation
 /// store's redactor knew five whole keys, so `access_token`, `client_secret`, `Authorization` and
 /// `Cookie` reached the persisted conversation in clear text.
@@ -59,7 +59,10 @@ namespace sak::ai {
 
 /// @brief Replace anything that looks like a credential in @p text.
 ///
-/// Covers vendor-prefixed keys (OpenAI, Context7, GitHub, Slack, AWS, Google, Stripe), bearer
+/// Covers every secret registered with registerSecretValue(), vendor-prefixed keys (OpenAI and
+/// the other `sk-` vendors, xAI, Groq, Fireworks, Z.ai, Meta, Context7, GitHub, Slack, AWS,
+/// Google (AIza... and the newer AQ....), Stripe),
+/// JSON Web Tokens wherever they appear, bearer
 /// tokens across the whole base64/base64url/opaque alphabet, a `Cookie:` header line, the Wi-Fi
 /// passphrase `netsh wlan show profile ... key=clear` prints as `Key Content : ...`, and any
 /// `name=value` / `name: value` assignment whose name keyNamesASecret() accepts -- environment
@@ -87,5 +90,18 @@ namespace sak::ai {
 
 /// @brief redactSecretsInJson for a document whose root is an array.
 [[nodiscard]] QJsonArray redactSecretsInJson(const QJsonArray& array);
+
+/// @brief Remember @p value as a secret this process holds (an API key or sign-in token it
+/// loaded or was given), so redactSecrets() replaces it wherever it appears, whatever its shape.
+///
+/// WHY: a key with no vendor prefix -- Mistral's and Azure's are plain random strings -- matches
+/// no pattern, so it was redacted only when the field holding it was named like a secret (F-L4-2).
+/// The credential store registers every key it loads or saves; whoever holds a secret in memory
+/// for a request registers it the same way. A value shorter than kMinRegisteredSecretChars is not
+/// registered: it would match ordinary text. Thread-safe.
+inline constexpr qsizetype kMinRegisteredSecretChars = 12;
+void registerSecretValue(const QString& value);
+/// @brief Stop redacting @p value as a known secret (it was cleared or signed out).
+void forgetSecretValue(const QString& value);
 
 }  // namespace sak::ai

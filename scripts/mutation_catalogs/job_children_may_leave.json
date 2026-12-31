@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11 (coordinator decision 2026-11-17, option A): a Job holds the whole family by default; JobChildren::MayLeave, for DISM /Mount-Image alone, keeps the program in its kill-on-close Job and lets what it starts leave. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/job_children_may_leave.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_process_job",
+  "ctest_regex": "^test_windows_process_job$",
+  "mutants": [
+    {
+      "id": "children never leave",
+      "file": "src/core/windows_process_job.cpp",
+      "find": "        flags |= JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;",
+      "replace": "        flags |= 0;",
+      "expect": "killed",
+      "why": "wimserv.exe would die with dism.exe's Job: aJobWhoseChildrenMayLeaveHoldsOnlyTheProgram fails."
+    },
+    {
+      "id": "the default lets children leave",
+      "file": "src/core/windows_process_job.cpp",
+      "find": "    if (children == JobChildren::MayLeave) {",
+      "replace": "    if (children != JobChildren::MayLeave) {",
+      "expect": "killed",
+      "why": "Every caller's children would escape the Job: theDefaultJobHoldsTheWholeFamily fails."
+    }
+  ]
+}

@@ -133,7 +133,7 @@ void placeWithRoomOnRight(QMainWindow& main, const QRect& available, int room_on
 }
 }  // namespace
 
-// Seen on a VM: a centred window on a 1680 display, with the log covering its right side.
+// Seen on a VM: a centered window on a 1680 display, with the log covering its right side.
 void DetachableLogWindowTests::openingMovesAMainWindowThatLeavesNoRoom() {
     QScreen* screen = QGuiApplication::primaryScreen();
     QVERIFY(screen != nullptr);

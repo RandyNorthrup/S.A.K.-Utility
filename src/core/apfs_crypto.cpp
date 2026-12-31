@@ -24,23 +24,23 @@ namespace {
 /// @brief RAII wrapper for a BCrypt algorithm provider handle.
 class AlgProvider {
 public:
-    explicit AlgProvider(LPCWSTR algId, ULONG flags = 0) {
-        if (BCryptOpenAlgorithmProvider(&handle_, algId, nullptr, flags) != 0) {
-            handle_ = nullptr;
+    explicit AlgProvider(LPCWSTR alg_id, ULONG flags = 0) {
+        if (BCryptOpenAlgorithmProvider(&m_handle, alg_id, nullptr, flags) != 0) {
+            m_handle = nullptr;
         }
     }
     ~AlgProvider() {
-        if (handle_ != nullptr) {
-            BCryptCloseAlgorithmProvider(handle_, 0);
+        if (m_handle != nullptr) {
+            BCryptCloseAlgorithmProvider(m_handle, 0);
         }
     }
     AlgProvider(const AlgProvider&) = delete;
     AlgProvider& operator=(const AlgProvider&) = delete;
-    [[nodiscard]] bool valid() const { return handle_ != nullptr; }
-    [[nodiscard]] BCRYPT_ALG_HANDLE get() const { return handle_; }
+    [[nodiscard]] bool valid() const { return m_handle != nullptr; }
+    [[nodiscard]] BCRYPT_ALG_HANDLE get() const { return m_handle; }
 
 private:
-    BCRYPT_ALG_HANDLE handle_{nullptr};
+    BCRYPT_ALG_HANDLE m_handle{nullptr};
 };
 
 /// @brief RAII wrapper for a BCrypt symmetric key handle.
@@ -48,27 +48,27 @@ class SymKey {
 public:
     SymKey(BCRYPT_ALG_HANDLE alg, const QByteArray& key) {
         if (BCryptGenerateSymmetricKey(alg,
-                                       &handle_,
+                                       &m_handle,
                                        nullptr,
                                        0,
                                        reinterpret_cast<PUCHAR>(const_cast<char*>(key.data())),
                                        static_cast<ULONG>(key.size()),
                                        0) != 0) {
-            handle_ = nullptr;
+            m_handle = nullptr;
         }
     }
     ~SymKey() {
-        if (handle_ != nullptr) {
-            BCryptDestroyKey(handle_);
+        if (m_handle != nullptr) {
+            BCryptDestroyKey(m_handle);
         }
     }
     SymKey(const SymKey&) = delete;
     SymKey& operator=(const SymKey&) = delete;
-    [[nodiscard]] bool valid() const { return handle_ != nullptr; }
-    [[nodiscard]] BCRYPT_KEY_HANDLE get() const { return handle_; }
+    [[nodiscard]] bool valid() const { return m_handle != nullptr; }
+    [[nodiscard]] BCRYPT_KEY_HANDLE get() const { return m_handle; }
 
 private:
-    BCRYPT_KEY_HANDLE handle_{nullptr};
+    BCRYPT_KEY_HANDLE m_handle{nullptr};
 };
 
 /// @brief Set the AES chaining mode (ECB) on an algorithm provider.
@@ -98,8 +98,8 @@ QByteArray aesEcbTransform(const QByteArray& key, const QByteArray& data, bool e
     if (!alg.valid() || !setEcbMode(alg.get())) {
         return {};
     }
-    const SymKey symKey(alg.get(), key);
-    if (!symKey.valid()) {
+    const SymKey sym_key(alg.get(), key);
+    if (!sym_key.valid()) {
         return {};
     }
     QByteArray out(data.size(), 0);
@@ -108,8 +108,9 @@ QByteArray aesEcbTransform(const QByteArray& key, const QByteArray& data, bool e
     auto* dst = reinterpret_cast<PUCHAR>(out.data());
     const auto len = static_cast<ULONG>(data.size());
     const NTSTATUS status =
-        encrypt ? BCryptEncrypt(symKey.get(), in, len, nullptr, nullptr, 0, dst, len, &produced, 0)
-                : BCryptDecrypt(symKey.get(), in, len, nullptr, nullptr, 0, dst, len, &produced, 0);
+        encrypt
+            ? BCryptEncrypt(sym_key.get(), in, len, nullptr, nullptr, 0, dst, len, &produced, 0)
+            : BCryptDecrypt(sym_key.get(), in, len, nullptr, nullptr, 0, dst, len, &produced, 0);
     if (status != 0 || produced != len) {
         return {};
     }
@@ -152,10 +153,10 @@ QByteArray gf128MulAlpha(const QByteArray& t) {
 /// @brief XTS transform of one data unit (size a multiple of 16) under key1/key2.
 QByteArray xtsTransformUnit(const QByteArray& key1,
                             const QByteArray& key2,
-                            uint64_t dataUnit,
+                            uint64_t data_unit,
                             const QByteArray& unitData,
                             bool encrypt) {
-    QByteArray tj = aesEcbBlock(key2, le128(dataUnit), true);
+    QByteArray tj = aesEcbBlock(key2, le128(data_unit), true);
     if (tj.size() != 16) {
         return {};
     }
@@ -182,26 +183,28 @@ QByteArray xtsTransformUnit(const QByteArray& key1,
 
 /// @brief AES-XTS-128 transform of @p data as consecutive @p unitBytes data units,
 /// tweak of unit u = firstDataUnit + u. Built from AES-ECB (see aesEcbTransform).
-QByteArray xtsTransform(const QByteArray& xtsKey,
-                        uint64_t firstDataUnit,
+QByteArray xtsTransform(const QByteArray& xts_key,
+                        uint64_t first_data_unit,
                         const QByteArray& data,
-                        int unitBytes,
+                        int unit_bytes,
                         bool encrypt) {
-    if (xtsKey.size() != kApfsUnwrappedKeyBytes || unitBytes <= 0 || (unitBytes % 16) != 0 ||
-        data.isEmpty() || (data.size() % unitBytes) != 0) {
+    if (xts_key.size() != kApfsUnwrappedKeyBytes || unit_bytes <= 0 || (unit_bytes % 16) != 0 ||
+        data.isEmpty() || (data.size() % unit_bytes) != 0) {
         return {};
     }
-    const QByteArray key1 = xtsKey.left(16);
-    const QByteArray key2 = xtsKey.mid(16, 16);
-    const int units = static_cast<int>(data.size() / unitBytes);
+    const QByteArray key1 = xts_key.left(16);
+    const QByteArray key2 = xts_key.mid(16, 16);
+    const int units = static_cast<int>(data.size() / unit_bytes);
     QByteArray out(data.size(), 0);
     for (int u = 0; u < units; ++u) {
-        const QByteArray unitData = data.mid(static_cast<qsizetype>(u) * unitBytes, unitBytes);
-        const QByteArray r = xtsTransformUnit(key1, key2, firstDataUnit + u, unitData, encrypt);
-        if (r.size() != unitBytes) {
+        const QByteArray unit_data = data.mid(static_cast<qsizetype>(u) * unit_bytes, unit_bytes);
+        const QByteArray r = xtsTransformUnit(key1, key2, first_data_unit + u, unit_data, encrypt);
+        if (r.size() != unit_bytes) {
             return {};
         }
-        std::memcpy(out.data() + (static_cast<qsizetype>(u) * unitBytes), r.constData(), unitBytes);
+        std::memcpy(out.data() + (static_cast<qsizetype>(u) * unit_bytes),
+                    r.constData(),
+                    unit_bytes);
     }
     return out;
 }
@@ -240,20 +243,20 @@ QByteArray hmacSha256(const QByteArray& key, const QByteArray& message) {
 QByteArray pbkdf2Sha256(const QByteArray& password,
                         const QByteArray& salt,
                         uint64_t iterations,
-                        int keyLength) {
+                        int key_length) {
     // A hostile keybag can claim an arbitrary iteration count; PBKDF2 would then spin for that
     // many HMAC rounds -- an unlock-time denial of service. Real APFS FileVault keybags use a
     // low-hundreds-of-thousands count, so refuse anything past a generous ceiling and fail the
     // unlock closed rather than derive against an attacker-chosen work factor.
     constexpr uint64_t kMaxPbkdf2Iterations = 100'000'000ULL;
-    if (keyLength <= 0 || iterations == 0 || iterations > kMaxPbkdf2Iterations) {
+    if (key_length <= 0 || iterations == 0 || iterations > kMaxPbkdf2Iterations) {
         return {};
     }
     const AlgProvider alg(BCRYPT_SHA256_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG);
     if (!alg.valid()) {
         return {};
     }
-    QByteArray out(keyLength, 0);
+    QByteArray out(key_length, 0);
     const NTSTATUS status =
         BCryptDeriveKeyPBKDF2(alg.get(),
                               reinterpret_cast<PUCHAR>(const_cast<char*>(password.data())),
@@ -262,7 +265,7 @@ QByteArray pbkdf2Sha256(const QByteArray& password,
                               static_cast<ULONG>(salt.size()),
                               iterations,
                               reinterpret_cast<PUCHAR>(out.data()),
-                              static_cast<ULONG>(keyLength),
+                              static_cast<ULONG>(key_length),
                               0);
     if (status != 0) {
         return {};
@@ -274,13 +277,13 @@ QByteArray aesEcbEncryptBlock(const QByteArray& key, const QByteArray& block16) 
     return aesEcbBlock(key, block16, true);
 }
 
-QByteArray aesKeyWrap(const QByteArray& kek, const QByteArray& plaintextKey) {
-    if (kek.size() != kApfsKekBytes || plaintextKey.isEmpty() || (plaintextKey.size() % 8) != 0) {
+QByteArray aesKeyWrap(const QByteArray& kek, const QByteArray& plaintext_key) {
+    if (kek.size() != kApfsKekBytes || plaintext_key.isEmpty() || (plaintext_key.size() % 8) != 0) {
         return {};
     }
-    const int n = static_cast<int>(plaintextKey.size() / 8);
+    const int n = static_cast<int>(plaintext_key.size() / 8);
     QByteArray a(8, '\xA6');
-    QByteArray r = plaintextKey;
+    QByteArray r = plaintext_key;
     QByteArray buf(16, 0);
     for (int j = 0; j < 6; ++j) {
         for (int i = 1; i <= n; ++i) {
@@ -302,13 +305,13 @@ QByteArray aesKeyWrap(const QByteArray& kek, const QByteArray& plaintextKey) {
     return out;
 }
 
-std::optional<QByteArray> aesKeyUnwrap(const QByteArray& kek, const QByteArray& wrappedKey) {
-    if (kek.size() != kApfsKekBytes || wrappedKey.size() < 16 || (wrappedKey.size() % 8) != 0) {
+std::optional<QByteArray> aesKeyUnwrap(const QByteArray& kek, const QByteArray& wrapped_key) {
+    if (kek.size() != kApfsKekBytes || wrapped_key.size() < 16 || (wrapped_key.size() % 8) != 0) {
         return std::nullopt;
     }
-    const int n = static_cast<int>(wrappedKey.size() / 8) - 1;
-    QByteArray a = wrappedKey.left(8);
-    QByteArray r = wrappedKey.mid(8);
+    const int n = static_cast<int>(wrapped_key.size() / 8) - 1;
+    QByteArray a = wrapped_key.left(8);
+    QByteArray r = wrapped_key.mid(8);
     QByteArray buf(16, 0);
     for (int j = 5; j >= 0; --j) {
         for (int i = n; i >= 1; --i) {
@@ -324,39 +327,39 @@ std::optional<QByteArray> aesKeyUnwrap(const QByteArray& kek, const QByteArray& 
             std::memcpy(r.data() + ((i - 1) * 8), b.constData() + 8, 8);
         }
     }
-    const bool integrityOk = std::ranges::all_of(a, [](const char byte) {
+    const bool integrity_ok = std::ranges::all_of(a, [](const char byte) {
         return static_cast<unsigned char>(byte) == 0xA6;
     });
-    if (!integrityOk) {
+    if (!integrity_ok) {
         return std::nullopt;  // integrity check failed (wrong key)
     }
     return r;
 }
 
-QByteArray xtsEncrypt(const QByteArray& xtsKey,
-                      uint64_t firstDataUnit,
+QByteArray xtsEncrypt(const QByteArray& xts_key,
+                      uint64_t first_data_unit,
                       const QByteArray& data,
-                      int unitBytes) {
-    return xtsTransform(xtsKey, firstDataUnit, data, unitBytes, true);
+                      int unit_bytes) {
+    return xtsTransform(xts_key, first_data_unit, data, unit_bytes, true);
 }
 
-QByteArray xtsDecrypt(const QByteArray& xtsKey,
-                      uint64_t firstDataUnit,
+QByteArray xtsDecrypt(const QByteArray& xts_key,
+                      uint64_t first_data_unit,
                       const QByteArray& data,
-                      int unitBytes) {
-    return xtsTransform(xtsKey, firstDataUnit, data, unitBytes, false);
+                      int unit_bytes) {
+    return xtsTransform(xts_key, first_data_unit, data, unit_bytes, false);
 }
 
 QByteArray xtsEncryptBlock(const QByteArray& vek,
                            uint64_t blockAddr,
-                           const QByteArray& plaintextBlock) {
-    return xtsEncrypt(vek, blockAddr * kApfsCryptoUnitsPerBlock, plaintextBlock);
+                           const QByteArray& plaintext_block) {
+    return xtsEncrypt(vek, blockAddr * kApfsCryptoUnitsPerBlock, plaintext_block);
 }
 
 QByteArray xtsDecryptBlock(const QByteArray& vek,
                            uint64_t blockAddr,
-                           const QByteArray& ciphertextBlock) {
-    return xtsDecrypt(vek, blockAddr * kApfsCryptoUnitsPerBlock, ciphertextBlock);
+                           const QByteArray& ciphertext_block) {
+    return xtsDecrypt(vek, blockAddr * kApfsCryptoUnitsPerBlock, ciphertext_block);
 }
 
 }  // namespace sak::apfs_crypto

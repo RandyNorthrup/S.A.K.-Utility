@@ -636,5 +636,65 @@ if ($LASTEXITCODE -eq 0) {
 }
 Assert-Blocked -Report (Read-Report $blockedReportPath) -Label "blocked repair-raw" -ExpectSubstring $rawGuardSubstring
 
+# --- F-L4-3 (RELEASE_READINESS item 14): the JSON report and an imported container are staged in their
+# --- folder held without following a link and published by name. A folder planted as a junction to
+# --- another folder receives nothing: QSaveFile and the old remove-then-copy wrote through it.
+$linkCanary = Join-Path $runRoot "link-canary"
+New-Item -ItemType Directory -Path $linkCanary | Out-Null
+$linkCanaryFile = Join-Path $linkCanary "canary.txt"
+[System.IO.File]::WriteAllText($linkCanaryFile, "the canary must survive")
+$linkedOutput = Join-Path $runRoot "linked-output"
+New-Item -ItemType Junction -Path $linkedOutput -Target $linkCanary -ErrorAction Stop | Out-Null
+# A failed check keeps the run folder for diagnosis, but never the junction: a junction left in
+# test_results makes a later icacls /T (the test PCs' runner) refuse the whole tree.
+try {
+    function Assert-LinkCanaryUntouched([string]$Label) {
+        $entries = @(Get-ChildItem -LiteralPath $linkCanary -Force)
+        if ($entries.Count -ne 1 -or $entries[0].Name -ne "canary.txt") {
+            Fail "$Label wrote through the junction: $(@($entries | ForEach-Object Name) -join ', ')"
+        }
+        if ([System.IO.File]::ReadAllText($linkCanaryFile) -ne "the canary must survive") {
+            Fail "$Label changed the canary behind the junction"
+        }
+    }
+
+    $importedImagePath = Join-Path $runRoot "imported.apfs"
+    $importReportPath = Join-Path $runRoot "import-image.json"
+    & $CliPath import-image --target $imagePath --size-bytes $sizeBytes --output-image $importedImagePath `
+        --output-json $importReportPath
+    if ($LASTEXITCODE -ne 0) {
+        Fail "import-image exited $LASTEXITCODE"
+    }
+    if (-not (Read-Report $importReportPath).ok) {
+        Fail "import-image report not ok"
+    }
+    if (-not (Test-Path -LiteralPath $importedImagePath -PathType Leaf)) {
+        Fail "import-image did not publish its container"
+    }
+
+    # Exit 3 is the CLI's "report could not be written" (kExitReportFailed): the command itself ran.
+    & $CliPath list-image --target $imagePath --size-bytes $sizeBytes --output-json (Join-Path $linkedOutput "list-image.json")
+    if ($LASTEXITCODE -ne 3) {
+        Fail "a report through a junctioned folder did not fail as a report write (exit $LASTEXITCODE, expected 3)"
+    }
+    Assert-LinkCanaryUntouched -Label "list-image --output-json"
+
+    # The refusal must be the publish's own: an argument error exits 2 as well, and proved nothing here once.
+    $linkedImport = (& $CliPath import-image --target $imagePath --size-bytes $sizeBytes `
+            --output-image (Join-Path $linkedOutput "imported.apfs") `
+            --output-json (Join-Path $runRoot "linked-import-image.json") 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0) {
+        Fail "an imported container through a junctioned folder was accepted (exit 0)"
+    }
+    if (-not $linkedImport.Contains("Unable to write imported container")) {
+        Fail "import-image through a junctioned folder failed for another reason: $linkedImport"
+    }
+    Assert-LinkCanaryUntouched -Label "import-image --output-image"
+} finally {
+    if (Test-Path -LiteralPath $linkedOutput) {
+        [System.IO.Directory]::Delete($linkedOutput)
+    }
+}
+
 Remove-TestRunFolder -RunFolder $runRoot -OutputRoot $OutputRoot -NamePattern $runFolderPattern
 Write-Host "sak_apfs_writer_cli self-test passed; removed its run folder $runRoot"

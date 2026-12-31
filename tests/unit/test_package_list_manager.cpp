@@ -6,6 +6,9 @@
 
 #include "sak/package_list_manager.h"
 
+#include "../support/junction_fixture.h"
+
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -45,6 +48,7 @@ private Q_SLOTS:
     void saveToFile_overwriteExisting_atomicReplace();
     void loadFromFile_nonexistent_returnsEmpty();
     void saveToFile_invalidPath_returnsFalse();
+    void saveToFile_isNeverWrittenThroughAJunction();
 
     // Conversion
     void toPackagePairs_returnsCorrectPairs();
@@ -344,8 +348,9 @@ void TestPackageListManager::saveLoad_roundTrip() {
     }
 }
 
-// P07-41: saving over an existing list uses QSaveFile (temp + atomic rename); a successful save
-// fully and cleanly replaces the prior content (and, on failure, would leave it intact).
+// P07-41: saving over an existing list is staged and published by name (atomic rename); a
+// successful save fully and cleanly replaces the prior content (and, on failure, would leave it
+// intact).
 void TestPackageListManager::saveToFile_overwriteExisting_atomicReplace() {
     QTemporaryDir temp_dir;
     QVERIFY(temp_dir.isValid());
@@ -377,6 +382,30 @@ void TestPackageListManager::saveToFile_invalidPath_returnsFalse() {
     auto list = sak::PackageListManager::createList("Test", "");
     bool saved = sak::PackageListManager::saveToFile(list, "Z:\\nonexistent\\dir\\file.json");
     QVERIFY(!saved);
+}
+
+// Owner ruling 2026-11-11: a list is saved in its folder held without following a link. With the
+// picked folder a junction to another folder, the save is refused and nothing lands where the
+// junction points (QSaveFile wrote through it).
+void TestPackageListManager::saveToFile_isNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString picked = root.filePath(QStringLiteral("picked"));
+    QVERIFY(sak::test::createJunction(picked, canary));
+
+    auto list = sak::PackageListManager::createList("Linked", "");
+    sak::PackageListManager::addPackage(list, "firefox", "130.0", "");
+    QVERIFY(!sak::PackageListManager::saveToFile(list, picked + QStringLiteral("/list.json")));
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the list was written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
 }
 
 // ============================================================================

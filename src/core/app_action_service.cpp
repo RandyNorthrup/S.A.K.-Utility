@@ -31,7 +31,7 @@ struct AppActionService::OutputFolders {
     QHash<Qt::HANDLE, QString> by_thread;
 
     [[nodiscard]] QString forCurrentThread() const {
-        const std::lock_guard<std::mutex> lock(mutex);
+        const std::scoped_lock lock(mutex);
         return by_thread.value(QThread::currentThreadId());
     }
 };
@@ -47,9 +47,11 @@ std::shared_ptr<QuickActionController> createAppQuickActionController() {
     controller->registerAction(std::make_unique<GenerateSystemReportAction>(QString()));
     controller->registerAction(std::make_unique<ScreenshotSettingsAction>(QString()));
     controller->registerAction(std::make_unique<BackupBitlockerKeysAction>(QString()));
-    for (const DefenderOperation operation : {DefenderOperation::QuickScan,
-                                              DefenderOperation::FullScan,
-                                              DefenderOperation::SignatureUpdate}) {
+    for (const DefenderOperation operation : {
+             DefenderOperation::QuickScan,
+             DefenderOperation::FullScan,
+             DefenderOperation::SignatureUpdate,
+         }) {
         controller->registerAction(std::make_unique<MicrosoftDefenderAction>(operation));
     }
     return controller;
@@ -66,12 +68,12 @@ AppActionService::~AppActionService() = default;
 AppActionService::OutputDirectoryScope::OutputDirectoryScope(const AppActionService& service,
                                                              const QString& output_directory)
     : m_folders(service.m_output_folders) {
-    const std::lock_guard<std::mutex> lock(m_folders->mutex);
+    const std::scoped_lock lock(m_folders->mutex);
     m_folders->by_thread.insert(QThread::currentThreadId(), output_directory.trimmed());
 }
 
 AppActionService::OutputDirectoryScope::~OutputDirectoryScope() {
-    const std::lock_guard<std::mutex> lock(m_folders->mutex);
+    const std::scoped_lock lock(m_folders->mutex);
     m_folders->by_thread.remove(QThread::currentThreadId());
 }
 
@@ -85,7 +87,7 @@ int AppActionService::registerInto(AppActionRegistry& registry) {
     }
     // Read when a run is requested, on the thread of the call that asked for it, so each run
     // carries that call's staging folder.
-    return registerQuickActionsInto(*m_quick_actions, registry, [folders = m_output_folders]() {
+    return registerQuickActionsInto(*m_quick_actions, registry, [folders = m_output_folders] {
         return folders->forCurrentThread();
     });
 }

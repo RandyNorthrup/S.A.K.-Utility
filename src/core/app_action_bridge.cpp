@@ -85,7 +85,7 @@ void requestRunCancel(QuickActionController* controller, const QString& owner) {
 }
 
 // Poll the caller's cancel route during runQuickActionSync. The first Stop cancels this call's
-// run; the wait then continues for the run's own result (it reports itself cancelled once it
+// run; the wait then continues for the run's own result (it reports itself canceled once it
 // unwinds) and settles with appActionCancelledResult() only if that has not arrived within
 // kAppActionStopGraceMs. The poll timer is a child of @p context, so it dies with the wait.
 void watchForStop(QObject* context,
@@ -154,8 +154,8 @@ void AsyncActionInvocation::onCancelPoll() {
         return;
     }
     // Ask the operation to stop, then wait briefly for its OWN terminal signal: a cooperative op
-    // reports itself cancelled (or its real result, if it finished first), which is the truth;
-    // only an op that does not answer within the grace gets the generic cancelled result.
+    // reports itself canceled (or its real result, if it finished first), which is the truth;
+    // only an op that does not answer within the grace gets the generic canceled result.
     m_request_stop();
     QTimer::singleShot(m_stop_grace_ms, &m_ctx, [this]() { finish(appActionCancelledResult()); });
 }

@@ -34,7 +34,7 @@ enum class DefenderOutcome {
 };
 
 /// Time bounds, one per operation. A scan or update that runs past it is stopped (and a scan is
-/// also cancelled inside the Defender service), then reported as timed out.
+/// also canceled inside the Defender service), then reported as timed out.
 inline constexpr int kDefenderQuickScanTimeoutMs = 2 * 60 * 60 * 1000;
 inline constexpr int kDefenderFullScanTimeoutMs = 4 * 60 * 60 * 1000;
 inline constexpr int kDefenderSignatureUpdateTimeoutMs = 30 * 60 * 1000;
@@ -63,7 +63,7 @@ public:
 
     QString name() const override;
     QString description() const override;
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::Maintenance; }
     bool requiresAdmin() const override { return true; }
     int executionTimeoutMs() const override { return timeoutMs(m_operation); }

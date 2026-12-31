@@ -86,18 +86,18 @@ bool WindowsUSBCreator::copyISO_prepareExtraction(const QString& sourcePath,
 
     // Held while the label is read, and started from the real path the hold names (lane SEC2);
     // copyISOContents holds it again for the runs after this one.
-    const auto labelHold = sak::no_follow::holdFileWithinRoot(sevenZipPath, appDir);
-    if (!labelHold) {
-        setError(QString("Refusing to read the ISO label with 7z.exe: %1").arg(labelHold.error()));
+    const auto label_hold = sak::no_follow::holdFileWithinRoot(sevenZipPath, appDir);
+    if (!label_hold) {
+        setError(QString("Refusing to read the ISO label with 7z.exe: %1").arg(label_hold.error()));
         sak::logError(m_lastError.toStdString());
         return false;
     }
-    copyISO_extractVolumeLabel(labelHold->path, sourcePath);
+    copyISO_extractVolumeLabel(label_hold->path, sourcePath);
 
     // A cancel observed during the (quick) label probe must abort BEFORE any extraction writes,
     // rather than being swallowed into a default label and proceeding to a multi-minute extract.
     if (m_cancelled.load()) {
-        setError("ISO extraction cancelled by user");
+        setError("ISO extraction canceled by user");
         sak::logInfo(m_lastError.toStdString());
         return false;
     }
@@ -118,14 +118,15 @@ bool WindowsUSBCreator::copyISOContents(const QString& sourcePath, const QString
     }
     // Hold 7z.exe for every run below: nobody can replace or rename it, or a folder above it, and
     // each run starts from the real path the hold names (lane SEC2).
-    const auto sevenZipHold =
+    const auto seven_zip_hold =
         sak::no_follow::holdFileWithinRoot(sevenZipPath, QCoreApplication::applicationDirPath());
-    if (!sevenZipHold) {
-        setError(QString("Refusing to extract the ISO with 7z.exe: %1").arg(sevenZipHold.error()));
+    if (!seven_zip_hold) {
+        setError(
+            QString("Refusing to extract the ISO with 7z.exe: %1").arg(seven_zip_hold.error()));
         sak::logError(m_lastError.toStdString());
         return false;
     }
-    sevenZipPath = sevenZipHold->path;
+    sevenZipPath = seven_zip_hold->path;
 
     QString cleanDest;
     if (!copyISO_normalizeDestination(destPath, cleanDest)) {
@@ -515,7 +516,7 @@ bool WindowsUSBCreator::copyISO_runExtraction(const QString& sevenZipPath,
         return false;
     }
     if (result.cancelled) {
-        setError("Extraction cancelled by user");
+        setError("Extraction canceled by user");
         sak::logInfo(m_lastError.toStdString());
         return false;
     }
@@ -978,11 +979,11 @@ bool WindowsUSBCreator::isCriticalWindowsFile(const QString& path) {
     // The backslash arms of this test used to read "sources\\\\boot.wim". That is four
     // backslash characters in the source, so the compiler produced a runtime string
     // containing TWO backslashes, and a real Windows path has one. 7z reports ISO members
-    // with backslashes, so boot.wim, install.wim and install.esd were never recognised and
+    // with backslashes, so boot.wim, install.wim and install.esd were never recognized and
     // silently dropped out of the integrity check while it still reported success over the
     // files it did match.
     //
-    // Normalising the separator once removes the whole class: there is now a single
+    // Normalizing the separator once removes the whole class: there is now a single
     // forward-slash form of each name to keep correct.
     const QString normalized = QDir::fromNativeSeparators(path).toLower();
     return normalized.contains(QStringLiteral("setup.exe")) ||
@@ -1341,7 +1342,7 @@ bool WindowsUSBCreator::finalVerification(const QString& driveLetter) {
     // Honor a cancel that arrived during the final enumeration: completed() is the sole success
     // signal, so it must not fire once cancellation has been requested.
     if (m_cancelled.load()) {
-        setError("FINAL VERIFICATION FAILED: cancelled before completion");
+        setError("FINAL VERIFICATION FAILED: canceled before completion");
         sak::logError(m_lastError.toStdString());
         return false;
     }

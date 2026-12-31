@@ -21,6 +21,7 @@
 #include <iomanip>
 #include <sstream>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace sak {
@@ -47,7 +48,7 @@ file_hasher::file_hasher(hash_algorithm algorithm, std::size_t chunk_size) noexc
     //
     // There is deliberately no assert alongside the coercion. The coercion is the
     // contract in every configuration; an assert would abort a Debug build on the
-    // exact input Release accepts, which is the behaviour the test pins down.
+    // exact input Release accepts, which is the behavior the test pins down.
     //
     // An over-large chunk_size is clamped to MAX_CHUNK_SIZE so file.read() can never be
     // handed a value that narrows when converted to qint64 or allocates an outsized buffer.
@@ -113,7 +114,7 @@ auto file_hasher::verifyHash(const std::filesystem::path& file_path,
     // An empty file_path is reported as file_not_found by calculateHash, and an
     // empty expected_hash simply does not match. No asserts: both are handled
     // identically in Release, and asserting would abort a Debug build instead.
-    auto calculated = calculateHash(file_path, nullptr, stop_token);
+    auto calculated = calculateHash(file_path, nullptr, std::move(stop_token));
     if (!calculated) {
         return std::unexpected(calculated.error());
     }

@@ -54,6 +54,9 @@ function Get-StepArguments {
     if ($CredFile) { $arguments += @('-CredFile', $CredFile) }
     if ($StageDir) { $arguments += @('-StageDir', $StageDir) }
     if (@($Step.rows).Count -gt 0 -and $Step.rows) { $arguments += @('-Rows', (@($Step.rows) -join ',')) }
+    # A step on the Hyper-V Windows 10 rig (v0.9.4) names its rig file and its rows' prefix.
+    if ($Step.rig_file) { $arguments += @('-RigFile', "$($Step.rig_file)") }
+    if ($Step.row_prefix) { $arguments += @('-RowPrefix', "$($Step.row_prefix)") }
     if ($Step.device) {
         $arguments += @('-PinFile', $PinFile)
         if ($PcFile) { $arguments += @('-PcFile', $PcFile) }

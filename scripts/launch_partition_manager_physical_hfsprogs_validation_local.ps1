@@ -25,6 +25,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "partition_manager_storage.ps1")
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $runner = Join-Path $ProjectRoot "scripts\run_partition_manager_physical_hfsprogs_validation.ps1"
 if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) {
@@ -102,7 +103,7 @@ $evidenceFullPath = Resolve-ContainedEvidenceRoot -Root $ProjectRoot -Relative $
 # Resolve the target before the UAC prompt so the operator confirms a real device,
 # not just a disk number. The elevated runner re-checks these pins itself.
 $disk = Get-Disk -Number $DiskNumber -ErrorAction Stop
-Write-Host "Target disk $DiskNumber : $($disk.FriendlyName) serial '$($disk.SerialNumber)' bus $($disk.BusType) size $($disk.Size) bytes style $($disk.PartitionStyle)."
+Write-Host "Target disk $DiskNumber : $($disk.FriendlyName) serial SHA-256 $(ConvertTo-HardwareIdHash $disk.SerialNumber) bus $($disk.BusType) size $($disk.Size) bytes style $($disk.PartitionStyle)."
 if ($PartitionNumber -lt 0) {
     Write-Host "PartitionNumber was not pinned; the elevated runner selects the expendable partition itself."
 }

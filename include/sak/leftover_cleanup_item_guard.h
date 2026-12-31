@@ -29,11 +29,14 @@ namespace sak {
 [[nodiscard]] inline QString cleanupItemRefusal(const LeftoverItem& item) {
     using Type = LeftoverItem::Type;
     const Type type = item.type;
+    // Another account's key is judged as that account's HKCU key (accountKeyAsCurrentUser);
+    // whether its account was confirmed is CleanupWorker's to check.
     if (type == Type::RegistryKey || type == Type::ShellExtension) {
-        return registryKeyDeletionRefusal(item.path);
+        return registryKeyDeletionRefusal(accountKeyAsCurrentUser(item.path));
     }
     if (type == Type::RegistryValue) {
-        return registryValueDeletionRefusal(item.path, item.registryValueName);
+        return registryValueDeletionRefusal(accountKeyAsCurrentUser(item.path),
+                                            item.registryValueName);
     }
     if (type == Type::Service) {
         return serviceDeletionRefusal(item.path);
@@ -46,7 +49,8 @@ namespace sak {
     }
     // A registry-backed StartupEntry deletes a value; a file-backed one deletes a file.
     if (type == Type::StartupEntry && !item.registryValueName.isEmpty()) {
-        return registryValueDeletionRefusal(item.path, item.registryValueName);
+        return registryValueDeletionRefusal(accountKeyAsCurrentUser(item.path),
+                                            item.registryValueName);
     }
     // File, Folder, and a file-backed StartupEntry all delete a filesystem path.
     return filePathDeletionRefusal(item.path);

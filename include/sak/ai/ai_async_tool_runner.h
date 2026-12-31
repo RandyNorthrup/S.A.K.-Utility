@@ -69,7 +69,7 @@ Q_SIGNALS:
 
     /// The pool task left the pool, whether it was attached or detached. This is
     /// the only notification a detached job produces, so it is what lets a caller
-    /// that gated on isRunning() (a cancelled-but-still-running mutation) learn
+    /// that gated on isRunning() (a canceled-but-still-running mutation) learn
     /// that the runner finally went idle. Emitted after finished() when attached.
     void drained();
 

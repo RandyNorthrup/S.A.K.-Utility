@@ -1,0 +1,49 @@
+{
+ "billed": false,
+ "capturedAt": "2026-11-19",
+ "provider": "gemini",
+ "request": {
+  "body": {
+   "contents": [
+    {
+     "parts": [
+      {
+       "text": "Reply with OK."
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "generationConfig": {
+    "maxOutputTokens": 1024
+   },
+   "systemInstruction": {
+    "parts": [
+     {
+      "text": "You are checking an API connection. Follow the request exactly and keep the answer to a few words."
+     }
+    ]
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Content-Type": "application/json",
+   "x-goog-api-key": "<redacted>"
+  },
+  "method": "POST",
+  "url": "https://generativelanguage.googleapis.com/v1beta/models/sak-live-no-such-model:streamGenerateContent?alt=sse"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "code": 404,
+    "message": "models/sak-live-no-such-model is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.",
+    "status": "NOT_FOUND"
+   }
+  },
+  "status": 404
+ },
+ "source": "S.A.K. live run 20261119-181426 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-02-invalid-model",
+ "run": "20261119-181426"
+}

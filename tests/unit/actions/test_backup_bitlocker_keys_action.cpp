@@ -10,6 +10,8 @@
 #include "sak/actions/backup_bitlocker_keys_action.h"
 #include "sak/process_runner.h"
 
+#include "../../support/junction_fixture.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QRegularExpression>
@@ -82,7 +84,7 @@ private Q_SLOTS:
     // B6-03: backup dir names are unique and well-formed.
     void uniqueBackupDirName_distinctPerCounter();
     void backupTimestamp_hasMillisecondResolution();
-    // B6-04: a malformed protector response is signalled, not treated as empty.
+    // B6-04: a malformed protector response is signaled, not treated as empty.
     void parseKeyProtectorResponse_signalsParseFailure();
     void parseKeyProtectorResponse_parsesValidPayload();
     // WaveD-03: a well-formed JSON array with a non-object element (or a bare
@@ -112,7 +114,72 @@ private Q_SLOTS:
     void recoveryPasswordHelpers_countAndDetect();
     // Enum formatters the recovery document depends on.
     void formatters_mapKnownCodes();
+    // Owner ruling 2026-11-11: a junction where the backup folder is never redirects a key write.
+    void jsonBackupIsNeverWrittenThroughAJunction();
+    void recoveryDocumentIsNeverWrittenThroughAJunction();
+    void volumeKeyFileIsNeverWrittenThroughAJunction();
+
+private:
+    /// A canary folder in @p root and a junction to it named "keys", where a backup folder would
+    /// be. Returns the junction's path, or empty when it could not be made.
+    static QString junctionedBackupFolder(const QTemporaryDir& root);
+    /// True when the canary behind the junction still holds only its own file, unchanged.
+    static bool canaryUntouched(const QTemporaryDir& root);
 };
+
+namespace {
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+}  // namespace
+
+QString BackupBitlockerKeysActionTests::junctionedBackupFolder(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString link = root.filePath(QStringLiteral("keys"));
+    if (!sak::test::createCanary(canary, kCanaryName, kCanaryBytes) ||
+        !sak::test::createJunction(link, canary)) {
+        return {};
+    }
+    return link;
+}
+
+bool BackupBitlockerKeysActionTests::canaryUntouched(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    return sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes) &&
+           QDir(canary).entryList(QDir::Files | QDir::Hidden).size() == 1;
+}
+
+void BackupBitlockerKeysActionTests::jsonBackupIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedBackupFolder(root);
+    QVERIFY(!link.isEmpty());
+    BackupBitlockerKeysAction action(root.path());
+    addVolumeWithKey(action);
+    QVERIFY(!action.writeJsonBackup(link));
+    QVERIFY(canaryUntouched(root));
+}
+
+void BackupBitlockerKeysActionTests::recoveryDocumentIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedBackupFolder(root);
+    QVERIFY(!link.isEmpty());
+    BackupBitlockerKeysAction action(root.path());
+    addVolumeWithKey(action);
+    QVERIFY(!action.writeRecoveryDocument(link));
+    QVERIFY(canaryUntouched(root));
+}
+
+void BackupBitlockerKeysActionTests::volumeKeyFileIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedBackupFolder(root);
+    QVERIFY(!link.isEmpty());
+    BackupBitlockerKeysAction action(root.path());
+    addVolumeWithKey(action);
+    QVERIFY(!action.writeOneVolumeKeyFile(link, action.m_volumes.constFirst()));
+    QVERIFY(canaryUntouched(root));
+}
 
 // ============================================================================
 // B6-05 -- recovery-key gate
@@ -475,7 +542,7 @@ void BackupBitlockerKeysActionTests::screenBackupLocation_refusesUnsafeDestinati
     };
 
     // Absent / blank destination: refused as "no location supplied", never coerced to a built-in
-    // default and never mislabelled as merely relative (a blank path is ALSO
+    // default and never mislabeled as merely relative (a blank path is ALSO
     // QFileInfo::isRelative(), so this pins the dedicated blank guard).
     QCOMPARE(refusalFor(QString()), QStringLiteral("No backup location was supplied."));
     QCOMPARE(refusalFor(QStringLiteral("   ")), QStringLiteral("No backup location was supplied."));
@@ -586,7 +653,7 @@ void BackupBitlockerKeysActionTests::formatters_mapKnownCodes() {
     // Both tables in FULL. kProtectorTypes holds 11 entries and kEncryptionMethods 8, and the
     // suite pinned two protector codes and one encryption code between them. lookupCodeDescription
     // matches on the explicit m_code field, so a whole-table shift would have been caught -- but a
-    // SINGLE mislabelled entry away from the sampled codes was invisible, and every one of these
+    // SINGLE mislabeled entry away from the sampled codes was invisible, and every one of these
     // strings is printed verbatim to the technician as "Type:" and "Encryption Method:" in the
     // document used to recover an encrypted disk. formatVolumeType below was already pinned
     // exhaustively, so the file disagreed with itself about how much of a table to prove.
@@ -627,7 +694,7 @@ void BackupBitlockerKeysActionTests::formatters_mapKnownCodes() {
     QCOMPARE(Action::formatVolumeType(0), QStringLiteral("Operating System"));
     QCOMPARE(Action::formatVolumeType(1), QStringLiteral("Fixed Data"));
     QCOMPARE(Action::formatVolumeType(2), QStringLiteral("Removable Data"));
-    // Out-of-range codes fall through to a labelled Unknown that ECHOES the code: the unmapped
+    // Out-of-range codes fall through to a labeled Unknown that ECHOES the code: the unmapped
     // WMI enum value is the whole diagnostic value in the recovery document, so pin the exact
     // rendering, not merely the "Unknown" prefix.
     QCOMPARE(Action::formatProtectorType(-1), QStringLiteral("Unknown (-1)"));

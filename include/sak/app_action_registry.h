@@ -52,7 +52,7 @@ struct AppActionDescriptor {
 };
 
 /// Invoke thunk: validated arguments in, structured result out. The thunk runs the
-/// headless service. Any GUI-thread marshalling a particular service needs is the
+/// headless service. Any GUI-thread marshaling a particular service needs is the
 /// thunk's own responsibility -- the registry never touches the GUI and never holds
 /// its lock while a thunk runs.
 using AppActionInvoke = std::function<AppActionResult(const QJsonObject& arguments)>;
@@ -64,7 +64,7 @@ using AppActionCancelCheck = std::function<bool()>;
 
 /// Invoke thunk for an action that can be stopped part-way. It polls @p should_cancel, asks the
 /// work it drives to stop once that reads true, and returns promptly -- the work's own
-/// cancelled result when it confirms the stop, appActionCancelledResult() otherwise.
+/// canceled result when it confirms the stop, appActionCancelledResult() otherwise.
 using AppActionCancellableInvoke = std::function<AppActionResult(
     const QJsonObject& arguments, const AppActionCancelCheck& should_cancel)>;
 
@@ -111,7 +111,7 @@ public:
 
     /// Invoke an action by id. Unknown id sets @p error and returns a failed result.
     /// The thunk is copied out under the lock and called with the lock released, so a
-    /// long-running or GUI-marshalling action never blocks other readers. @p should_cancel
+    /// long-running or GUI-marshaling action never blocks other readers. @p should_cancel
     /// reaches a cancellable action's thunk; any other action ignores it.
     [[nodiscard]] AppActionResult invoke(const QString& id,
                                          const QJsonObject& arguments,

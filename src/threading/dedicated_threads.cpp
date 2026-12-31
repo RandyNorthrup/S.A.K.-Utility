@@ -8,6 +8,8 @@
 
 #include <utility>
 
+#include <windows.h>
+
 namespace sak {
 
 DedicatedThreads::~DedicatedThreads() {
@@ -15,11 +17,11 @@ DedicatedThreads::~DedicatedThreads() {
 }
 
 void DedicatedThreads::launch(std::function<void()> job) {
-    m_threads.emplace_back([this, job = std::move(job)]() {
+    m_threads.emplace_back([this, job = std::move(job)] {
         try {
             job();
         } catch (...) {
-            const std::lock_guard lock(m_error_mutex);
+            const std::scoped_lock lock(m_error_mutex);
             if (!m_first_error) {
                 m_first_error = std::current_exception();
             }
@@ -27,11 +29,28 @@ void DedicatedThreads::launch(std::function<void()> job) {
     });
 }
 
+bool DedicatedThreads::setPriority(int priority) noexcept {
+    bool every = true;
+    for (std::thread& thread : m_threads) {
+        if (!thread.joinable()) {
+            continue;
+        }
+        HANDLE handle = thread.native_handle();
+        if (WaitForSingleObject(handle, 0) == WAIT_OBJECT_0) {
+            continue;  // already returned: nothing left to run
+        }
+        if (SetThreadPriority(handle, priority) == FALSE) {
+            every = false;
+        }
+    }
+    return every;
+}
+
 void DedicatedThreads::joinAll() {
     joinEvery();
     std::exception_ptr error;
     {
-        const std::lock_guard lock(m_error_mutex);
+        const std::scoped_lock lock(m_error_mutex);
         error = std::exchange(m_first_error, nullptr);
     }
     if (error) {

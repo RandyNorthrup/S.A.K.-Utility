@@ -51,7 +51,7 @@ void AiCancellationTokenTests::cancelReachesGrandchildAfterIntermediateTokenDrop
     // finished child does not pin memory), and the child-to-parent link used to be weak too. That
     // combination meant an intermediate token holding the only strong reference to its own state
     // destroyed that state the moment it went out of scope: the root's weak link to it expired,
-    // cancel() walked past the expired entry, and a LIVE grandchild was never cancelled. The user
+    // cancel() walked past the expired entry, and a LIVE grandchild was never canceled. The user
     // pressed cancel, the sub-operation kept running, and nothing reported it.
     //
     // Every existing test in this file keeps all three tokens alive in one scope, which is
@@ -168,7 +168,7 @@ void AiCancellationTokenTests::childCancelDoesNotCancelParentOrSibling() {
     root.cancel(QStringLiteral("root_cancelled"));
     QVERIFY(phase_b.isCancellationRequested());
     QCOMPARE(phase_b.cancelReason(), QStringLiteral("root_cancelled"));
-    // ...while the already-cancelled sibling keeps its own reason (cancelState() stops early).
+    // ...while the already-canceled sibling keeps its own reason (cancelState() stops early).
     QCOMPARE(phase_a.cancelReason(), QStringLiteral("phase_failed"));
 }
 
@@ -180,9 +180,9 @@ void AiCancellationTokenTests::childCreatedAfterCancelStartsCancelled() {
 
     QVERIFY(late_child.isCancellationRequested());
     QCOMPARE(late_child.id(), QStringLiteral("late_child"));
-    // createChild() copies the parent's cancel stamp VERBATIM onto a child born cancelled. The
+    // createChild() copies the parent's cancel stamp VERBATIM onto a child born canceled. The
     // equality below is the whole claim, and QDateTime compares at millisecond resolution -- so
-    // with the parent cancelled microseconds earlier in the same test, a child that stamped a
+    // with the parent canceled microseconds earlier in the same test, a child that stamped a
     // FRESH "now" instead of copying would compare equal anyway. Backdating the parent's stamp
     // forces the two candidate sources apart: a copied stamp is old, a fresh one is not.
     QVERIFY(late_child.cancelledAtUtc().isValid());
@@ -208,7 +208,7 @@ void AiCancellationTokenTests::childCreatedAfterCancelStartsCancelled() {
 void AiCancellationTokenTests::concurrentCancelAndChildCreationIsConsistent() {
     // Exercise the synchronized paths: many worker threads create children and poll the
     // token while the "UI" thread cancels. This must not crash or corrupt state, and once
-    // cancelled every subsequently created child must observe cancellation.
+    // canceled every subsequently created child must observe cancellation.
     for (int iteration = 0; iteration < 50; ++iteration) {
         auto root = sak::ai::CancellationToken::createRoot(QStringLiteral("stress"));
 
@@ -234,7 +234,7 @@ void AiCancellationTokenTests::concurrentCancelAndChildCreationIsConsistent() {
                     if (!generatedChildIdIsWellFormed(child, previous_ordinal)) {
                         consistent = false;
                     }
-                    // Once cancellation is globally visible, a fresh child must be cancelled.
+                    // Once cancellation is globally visible, a fresh child must be canceled.
                     if (cancelled_flag.load() &&
                         !root.createChild(QString()).isCancellationRequested()) {
                         consistent = false;

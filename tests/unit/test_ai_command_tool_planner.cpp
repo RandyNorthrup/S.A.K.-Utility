@@ -292,7 +292,7 @@ void AiCommandToolPlannerTests::shellPreviewIsSanitizedBeforeItIsShownToAHuman()
     // override reverses the visual order of everything after it.
     //
     // The process branch was always safe because buildProcessPreview quotes each argument through
-    // the sanitiser. The two SHELL branches -- the ones a model actually uses -- passed the raw
+    // the sanitizer. The two SHELL branches -- the ones a model actually uses -- passed the raw
     // string straight to the dialog.
     struct Case {
         QString label;
@@ -331,7 +331,7 @@ void AiCommandToolPlannerTests::shellPreviewIsSanitizedBeforeItIsShownToAHuman()
         }
     }
 
-    // Ordinary Windows commands must survive UNCHANGED. A sanitiser that doubled backslashes to
+    // Ordinary Windows commands must survive UNCHANGED. A sanitizer that doubled backslashes to
     // disambiguate its own escapes would mangle every path in the product, which is why the
     // escape form is bracketed instead.
     QJsonObject plain;
@@ -380,7 +380,7 @@ void AiCommandToolPlannerTests::previewEncodingDistinguishesControlsFromLiteralT
 
 void AiCommandToolPlannerTests::validationFailureIsAlwaysRisky() {
     // buildPlan's contract says any call whose arguments fail the broker's typed validation comes
-    // back with risky_change SET, and the unsupported-tool branch honours it. The shell branches
+    // back with risky_change SET, and the unsupported-tool branch honors it. The shell branches
     // did not: a malformed request whose text did not look destructive returned
     // risky_change == false, so a caller following the documented contract would skip the
     // risky-command presentation and the restore-point offer for a request nothing could parse.

@@ -40,7 +40,7 @@ struct DriveInfo {
     bool mountPointsComplete{true};
     QString volumeLabel;  // Volume label if any
 
-    bool isValid() const { return !devicePath.isEmpty() && size > 0; }
+    [[nodiscard]] bool isValid() const { return !devicePath.isEmpty() && size > 0; }
 };
 
 /**
@@ -64,7 +64,7 @@ struct DriveScanResult {
 enum class DiskProbe {
     No,
     Yes,
-    Undetermined
+    Undetermined,
 };
 
 /**
@@ -77,7 +77,7 @@ enum class DiskProbe {
 enum class VolumePathQuery {
     Complete,
     Retry,
-    Failed
+    Failed,
 };
 
 }  // namespace sak
@@ -180,7 +180,7 @@ public:
     void refresh();
 
     /// @brief True while an enumeration is running on the worker thread.
-    [[nodiscard]] bool isScanning() const noexcept { return m_isScanning.load(); }
+    [[nodiscard]] bool isScanning() const noexcept { return m_is_scanning.load(); }
 
     /**
      * @brief Enumerate all physical drives once, synchronously, with no monitor.
@@ -335,14 +335,14 @@ private:
     static LRESULT CALLBACK deviceChangeWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     QList<sak::DriveInfo> m_drives;
-    QTimer* m_rescanDebounce;
+    QTimer* m_rescan_debounce;
     HWND m_notificationWindow;
     HDEVNOTIFY m_diskNotify;
     HDEVNOTIFY m_volumeNotify;
-    std::atomic<bool> m_isScanning;
+    std::atomic<bool> m_is_scanning;
     /// A device change arrived while a scan was running; scan again when it lands so the
     /// change is never lost behind the in-flight enumeration.
-    bool m_rescanPending{false};
+    bool m_rescan_pending{false};
     bool m_monitoring{false};
     QFutureWatcher<sak::DriveScanResult> m_scanWatcher;
 

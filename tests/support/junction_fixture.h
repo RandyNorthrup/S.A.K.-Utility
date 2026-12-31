@@ -96,4 +96,16 @@ inline bool canaryIntact(const QString& folder, const QString& name, const QByte
     return file.open(QIODevice::ReadOnly) && file.readAll() == bytes;
 }
 
+/// Make @p link a file symbolic link to the file @p target. Unlike a junction this needs
+/// SeCreateSymbolicLinkPrivilege (an elevated process) or Developer Mode, which allows
+/// SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE; false when it cannot be made, so the caller can
+/// skip.
+inline bool createFileSymlink(const QString& link, const QString& target) {
+    const std::wstring link_path = QDir::toNativeSeparators(link).toStdWString();
+    const std::wstring target_path = QDir::toNativeSeparators(target).toStdWString();
+    return CreateSymbolicLinkW(link_path.c_str(),
+                               target_path.c_str(),
+                               SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+}
+
 }  // namespace sak::test

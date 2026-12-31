@@ -74,7 +74,7 @@ void Win32McpTextMatchTests::exactWholeWordMatches() {
     QCOMPARE(m.size(), 1);
     QCOMPARE(m.first().text, QStringLiteral("Scan"));
     // The box is the MATCHED word's own, never the vector head's -- the OCR click path uses its
-    // centre, so a box seeded from the wrong hit clicks "Quick".
+    // center, so a box seeded from the wrong hit clicks "Quick".
     QCOMPARE(m.first().x, 20);
     QCOMPARE(m.first().y, 0);
     QCOMPARE(m.first().w, 18);
@@ -132,7 +132,7 @@ void Win32McpTextMatchTests::multiWordMatchesConsecutiveSameLineRun() {
     // loses to any single-word label.
     QCOMPARE(m.first().score, 200'000);
 
-    // The VERTICAL half of the union is real behaviour, not an artifact of the fixture: `add`
+    // The VERTICAL half of the union is real behavior, not an artifact of the fixture: `add`
     // gives every word the same y and h, so the y/h above are also hits[0]'s own box. Build the
     // two words with DIFFERENT vertical extents -- "Scan" short and low [8,16), "Results" tall
     // and starting higher [0,24) -- so the run box is only right if BOTH the min on y and the

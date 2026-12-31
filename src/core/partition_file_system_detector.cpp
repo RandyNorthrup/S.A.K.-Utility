@@ -464,20 +464,21 @@ QString hfsFamilyNameAt(const QByteArray& bytes, qsizetype offset) {
     return {};
 }
 
-std::optional<uint64_t> hfsWrapperEmbeddedOffset(uint16_t allocationStartSector,
+std::optional<uint64_t> hfsWrapperEmbeddedOffset(uint16_t allocation_start_sector,
                                                  uint16_t extentStartBlock,
                                                  uint32_t allocationBlockSize) {
     if (allocationBlockSize < kMinimumFileSystemBlockSize || !isPowerOfTwo(allocationBlockSize)) {
         return std::nullopt;
     }
 
-    const uint64_t allocationStartBytes = static_cast<uint64_t>(allocationStartSector) *
-                                          kHfsWrapperSectorBytes;
-    const uint64_t extentStartBytes = static_cast<uint64_t>(extentStartBlock) * allocationBlockSize;
-    if (allocationStartBytes > std::numeric_limits<uint64_t>::max() - extentStartBytes) {
+    const uint64_t allocation_start_bytes = static_cast<uint64_t>(allocation_start_sector) *
+                                            kHfsWrapperSectorBytes;
+    const uint64_t extent_start_bytes = static_cast<uint64_t>(extentStartBlock) *
+                                        allocationBlockSize;
+    if (allocation_start_bytes > std::numeric_limits<uint64_t>::max() - extent_start_bytes) {
         return std::nullopt;
     }
-    return allocationStartBytes + extentStartBytes;
+    return allocation_start_bytes + extent_start_bytes;
 }
 
 std::optional<HfsWrapperInfo> hfsWrapperInfo(const QByteArray& bytes) {
@@ -499,13 +500,13 @@ std::optional<HfsWrapperInfo> hfsWrapperInfo(const QByteArray& bytes) {
         return std::nullopt;
     }
 
-    const auto embeddedOffset =
+    const auto embedded_offset =
         hfsWrapperEmbeddedOffset(allocationStartSector, extentStartBlock, allocationBlockSize);
-    if (!embeddedOffset.has_value() ||
-        *embeddedOffset > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
+    if (!embedded_offset.has_value() ||
+        *embedded_offset > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
         return std::nullopt;
     }
-    return HfsWrapperInfo{.embedded_offset_bytes = *embeddedOffset,
+    return HfsWrapperInfo{.embedded_offset_bytes = *embedded_offset,
                           .extent_start_block = extentStartBlock,
                           .extent_block_count = extentBlockCount,
                           .allocation_block_size = allocationBlockSize,
@@ -521,11 +522,11 @@ bool hasExtMagic(const QByteArray& bytes) {
 }
 
 QString extFamilyName(uint32_t compat, uint32_t incompat, uint32_t roCompat) {
-    const bool ext4Feature =
+    const bool ext4_feature =
         (incompat & (kExtIncompatExtents | kExtIncompat64Bit)) != 0 ||
         (roCompat & (kExtRoCompatHugeFile | kExtRoCompatGdtCsum | kExtRoCompatDirNlink |
                      kExtRoCompatExtraIsize | kExtRoCompatMetadataCsum)) != 0;
-    if (ext4Feature) {
+    if (ext4_feature) {
         return QStringLiteral("ext4");
     }
     if ((compat & kExtCompatHasJournal) != 0) {
@@ -568,21 +569,21 @@ void appendExtSuperblockDetails(PartitionFileSystemDetection* detection,
                                 uint32_t roCompat) {
     const qsizetype superblock = kExtSuperblockOffset;
     const uint32_t inodes = littleEndian32(bytes, superblock + kExtInodesCountOffset);
-    const uint32_t freeInodes = littleEndian32(bytes, superblock + kExtFreeInodesCountOffset);
+    const uint32_t free_inodes = littleEndian32(bytes, superblock + kExtFreeInodesCountOffset);
     const uint32_t logBlockSize = littleEndian32(bytes, superblock + kExtLogBlockSizeOffset);
     const uint32_t blockSize = logBlockSize < 32 ? 1024U << logBlockSize : 0;
-    const uint64_t totalBlocks =
+    const uint64_t total_blocks =
         ext64BitCount(littleEndian32(bytes, superblock + kExtBlocksCountLoOffset),
                       littleEndian32(bytes, superblock + kExtBlocksCountHiOffset),
                       incompat);
-    const uint64_t freeBlocks =
+    const uint64_t free_blocks =
         ext64BitCount(littleEndian32(bytes, superblock + kExtFreeBlocksCountLoOffset),
                       littleEndian32(bytes, superblock + kExtFreeBlocksCountHiOffset),
                       incompat);
 
-    appendExtBlockDetails(detection, blockSize, totalBlocks, freeBlocks);
+    appendExtBlockDetails(detection, blockSize, total_blocks, free_blocks);
     detection->details.append(QStringLiteral("Inodes: %1").arg(inodes));
-    detection->details.append(QStringLiteral("Free inodes: %1").arg(freeInodes));
+    detection->details.append(QStringLiteral("Free inodes: %1").arg(free_inodes));
     detection->details.append(
         QStringLiteral("Blocks per group: %1")
             .arg(littleEndian32(bytes, superblock + kExtBlocksPerGroupOffset)));
@@ -644,22 +645,22 @@ QString detectWindowsBootSectorFamily(const QByteArray& bytes) {
 
 std::optional<PartitionFileSystemDetection> detectHfsHeaderAt(
     const QByteArray& bytes, qsizetype headerOffset, const std::optional<HfsWrapperInfo>& wrapper) {
-    const QString familyName = hfsFamilyNameAt(bytes, headerOffset);
-    if (familyName.isEmpty()) {
+    const QString family_name = hfsFamilyNameAt(bytes, headerOffset);
+    if (family_name.isEmpty()) {
         return std::nullopt;
     }
 
-    PartitionFileSystemDetection detection{.file_system = familyName,
+    PartitionFileSystemDetection detection{.file_system = family_name,
                                            .source =
                                                PartitionFileSystemDetector::rawSignatureSource(),
                                            .details = {}};
     const uint16_t version = bigEndian16(bytes, headerOffset + kHfsVersionOffset);
     const uint32_t attributes = bigEndian32(bytes, headerOffset + kHfsAttributesOffset);
     const uint32_t fileCount = bigEndian32(bytes, headerOffset + kHfsFileCountOffset);
-    const uint32_t folderCount = bigEndian32(bytes, headerOffset + kHfsFolderCountOffset);
+    const uint32_t folder_count = bigEndian32(bytes, headerOffset + kHfsFolderCountOffset);
     const uint32_t blockSize = bigEndian32(bytes, headerOffset + kHfsBlockSizeOffset);
-    const uint32_t totalBlocks = bigEndian32(bytes, headerOffset + kHfsTotalBlocksOffset);
-    const uint32_t freeBlocks = bigEndian32(bytes, headerOffset + kHfsFreeBlocksOffset);
+    const uint32_t total_blocks = bigEndian32(bytes, headerOffset + kHfsTotalBlocksOffset);
+    const uint32_t free_blocks = bigEndian32(bytes, headerOffset + kHfsFreeBlocksOffset);
 
     if (wrapper.has_value()) {
         detection.details.append(QStringLiteral("HFS wrapper: Yes"));
@@ -675,37 +676,37 @@ std::optional<PartitionFileSystemDetection> detectHfsHeaderAt(
     }
     detection.details.append(QStringLiteral("Version: %1").arg(version));
     detection.details.append(QStringLiteral("Files: %1").arg(fileCount));
-    detection.details.append(QStringLiteral("Folders: %1").arg(folderCount));
+    detection.details.append(QStringLiteral("Folders: %1").arg(folder_count));
     detection.details.append(QStringLiteral("Journaled: %1")
                                  .arg((attributes & kHfsVolumeJournaledMask) != 0
                                           ? QStringLiteral("Yes")
                                           : QStringLiteral("No")));
-    if (blockSize >= kMinimumFileSystemBlockSize && isPowerOfTwo(blockSize) && totalBlocks > 0 &&
-        freeBlocks <= totalBlocks) {
-        detection.total_bytes = static_cast<uint64_t>(blockSize) * totalBlocks;
-        detection.free_bytes = static_cast<uint64_t>(blockSize) * freeBlocks;
+    if (blockSize >= kMinimumFileSystemBlockSize && isPowerOfTwo(blockSize) && total_blocks > 0 &&
+        free_blocks <= total_blocks) {
+        detection.total_bytes = static_cast<uint64_t>(blockSize) * total_blocks;
+        detection.free_bytes = static_cast<uint64_t>(blockSize) * free_blocks;
         detection.details.append(QStringLiteral("Block size: %1").arg(blockSize));
-        detection.details.append(QStringLiteral("Total blocks: %1").arg(totalBlocks));
-        detection.details.append(QStringLiteral("Free blocks: %1").arg(freeBlocks));
+        detection.details.append(QStringLiteral("Total blocks: %1").arg(total_blocks));
+        detection.details.append(QStringLiteral("Free blocks: %1").arg(free_blocks));
     }
     return detection;
 }
 
 std::optional<PartitionFileSystemDetection> detectHfsPlusFamily(const QByteArray& bytes) {
-    if (const auto directHeader = detectHfsHeaderAt(bytes, kHfsVolumeHeaderOffset, std::nullopt);
-        directHeader.has_value()) {
-        return directHeader;
+    if (const auto direct_header = detectHfsHeaderAt(bytes, kHfsVolumeHeaderOffset, std::nullopt);
+        direct_header.has_value()) {
+        return direct_header;
     }
 
     const auto wrapper = hfsWrapperInfo(bytes);
     if (!wrapper.has_value()) {
         return std::nullopt;
     }
-    const uint64_t wrappedHeaderOffset = wrapper->embedded_offset_bytes + kHfsVolumeHeaderOffset;
-    if (wrappedHeaderOffset > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
+    const uint64_t wrapped_header_offset = wrapper->embedded_offset_bytes + kHfsVolumeHeaderOffset;
+    if (wrapped_header_offset > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
         return std::nullopt;
     }
-    return detectHfsHeaderAt(bytes, static_cast<qsizetype>(wrappedHeaderOffset), wrapper);
+    return detectHfsHeaderAt(bytes, static_cast<qsizetype>(wrapped_header_offset), wrapper);
 }
 
 std::optional<SwapSignatureInfo> swapSignatureInfo(const QByteArray& bytes,
@@ -756,10 +757,10 @@ void appendSummaryPartIfNonZero(QStringList* parts, const QString& label, uint64
 }
 
 void appendMetadataSanity(PartitionFileSystemDetection* detection,
-                          const QString& okMessage,
+                          const QString& ok_message,
                           const QStringList& warnings) {
     if (warnings.isEmpty()) {
-        detection->details.append(QStringLiteral("Metadata sanity: %1").arg(okMessage));
+        detection->details.append(QStringLiteral("Metadata sanity: %1").arg(ok_message));
         return;
     }
     for (const auto& warning : warnings) {
@@ -788,9 +789,9 @@ void appendXfsBlockDetails(PartitionFileSystemDetection* detection,
 
 QStringList xfsMetadataWarnings(uint32_t blockSize,
                                 uint64_t dataBlocks,
-                                uint64_t freeDataBlocks,
+                                uint64_t free_data_blocks,
                                 uint16_t sectorSize,
-                                uint16_t inodeSize) {
+                                uint16_t inode_size) {
     QStringList warnings;
     if (blockSize < kMinimumFileSystemBlockSize || blockSize > kMaximumXfsBlockSize ||
         !isPowerOfTwo(blockSize)) {
@@ -799,13 +800,13 @@ QStringList xfsMetadataWarnings(uint32_t blockSize,
     if (dataBlocks == 0) {
         warnings.append(QStringLiteral("XFS data block count is zero"));
     }
-    if (freeDataBlocks > dataBlocks) {
+    if (free_data_blocks > dataBlocks) {
         warnings.append(QStringLiteral("XFS free data blocks exceed total data blocks"));
     }
     if (sectorSize < kMinimumFileSystemBlockSize || !isPowerOfTwo(sectorSize)) {
         warnings.append(QStringLiteral("XFS sector size is outside supported sane bounds"));
     }
-    if (inodeSize < kMinimumXfsInodeSize || !isPowerOfTwo(inodeSize)) {
+    if (inode_size < kMinimumXfsInodeSize || !isPowerOfTwo(inode_size)) {
         warnings.append(QStringLiteral("XFS inode size is outside supported sane bounds"));
     }
     return warnings;
@@ -831,9 +832,9 @@ void appendXfsGeometryDetails(PartitionFileSystemDetection* detection, const QBy
     appendDetailIfNonZero(detection,
                           QStringLiteral("Inode size"),
                           bigEndian16(bytes, kXfsInodeSizeOffset));
-    const uint64_t inodeCount = bigEndian64(bytes, kXfsInodeCountOffset);
-    appendDetailIfNonZero(detection, QStringLiteral("Inodes"), inodeCount);
-    if (inodeCount > 0) {
+    const uint64_t inode_count = bigEndian64(bytes, kXfsInodeCountOffset);
+    appendDetailIfNonZero(detection, QStringLiteral("Inodes"), inode_count);
+    if (inode_count > 0) {
         detection->details.append(
             QStringLiteral("Free inodes: %1").arg(bigEndian64(bytes, kXfsFreeInodeCountOffset)));
     }
@@ -850,10 +851,10 @@ std::optional<PartitionFileSystemDetection> detectXfsFamily(const QByteArray& by
                                            .details = {}};
     const uint32_t blockSize = bigEndian32(bytes, kXfsBlockSizeOffset);
     const uint64_t dataBlocks = bigEndian64(bytes, kXfsDataBlocksOffset);
-    const uint64_t freeDataBlocks = bigEndian64(bytes, kXfsFreeDataBlocksOffset);
+    const uint64_t free_data_blocks = bigEndian64(bytes, kXfsFreeDataBlocksOffset);
     const uint16_t sectorSize = bigEndian16(bytes, kXfsSectorSizeOffset);
-    const uint16_t inodeSize = bigEndian16(bytes, kXfsInodeSizeOffset);
-    appendXfsBlockDetails(&detection, blockSize, dataBlocks, freeDataBlocks);
+    const uint16_t inode_size = bigEndian16(bytes, kXfsInodeSizeOffset);
+    appendXfsBlockDetails(&detection, blockSize, dataBlocks, free_data_blocks);
     appendXfsIdentityDetails(&detection, bytes);
     appendXfsGeometryDetails(&detection, bytes);
     detection.details.append(
@@ -863,7 +864,7 @@ std::optional<PartitionFileSystemDetection> detectXfsFamily(const QByteArray& by
     appendMetadataSanity(
         &detection,
         QStringLiteral("XFS superblock geometry is internally consistent"),
-        xfsMetadataWarnings(blockSize, dataBlocks, freeDataBlocks, sectorSize, inodeSize));
+        xfsMetadataWarnings(blockSize, dataBlocks, free_data_blocks, sectorSize, inode_size));
     return detection;
 }
 
@@ -984,21 +985,21 @@ ApfsCheckpointValues apfsCheckpointValues(const QByteArray& bytes) {
         .data_length = littleEndian32(bytes, kApfsCheckpointDataLengthOffset)};
 }
 
-bool apfsCheckpointRangeExceedsContainer(uint64_t baseBlock,
-                                         uint32_t lengthBlocks,
+bool apfsCheckpointRangeExceedsContainer(uint64_t base_block,
+                                         uint32_t length_blocks,
                                          uint64_t blockCount) {
-    if (baseBlock == 0 || lengthBlocks == 0 || blockCount == 0) {
+    if (base_block == 0 || length_blocks == 0 || blockCount == 0) {
         return false;
     }
-    return baseBlock >= blockCount || lengthBlocks > blockCount - baseBlock;
+    return base_block >= blockCount || length_blocks > blockCount - base_block;
 }
 
-bool apfsCheckpointLengthExceedsArea(uint32_t areaBlocks, uint32_t lengthBlocks) {
-    return areaBlocks > 0 && lengthBlocks > areaBlocks;
+bool apfsCheckpointLengthExceedsArea(uint32_t area_blocks, uint32_t length_blocks) {
+    return area_blocks > 0 && length_blocks > area_blocks;
 }
 
-bool apfsCheckpointIndexOutsideArea(uint32_t areaBlocks, uint32_t index) {
-    return areaBlocks > 0 && index >= areaBlocks;
+bool apfsCheckpointIndexOutsideArea(uint32_t area_blocks, uint32_t index) {
+    return area_blocks > 0 && index >= area_blocks;
 }
 
 void appendWarningIf(QStringList* warnings, bool condition, const QString& warning) {
@@ -1057,10 +1058,10 @@ QStringList apfsMetadataWarnings(uint32_t blockSize,
     return warnings;
 }
 
-QStringList apfsVolumeOids(const QByteArray& bytes, uint32_t maxFileSystems) {
+QStringList apfsVolumeOids(const QByteArray& bytes, uint32_t max_file_systems) {
     QStringList oids;
-    const uint32_t boundedCount = std::min<uint32_t>(maxFileSystems, kApfsFileSystemOidCount);
-    for (uint32_t index = 0; index < boundedCount; ++index) {
+    const uint32_t bounded_count = std::min<uint32_t>(max_file_systems, kApfsFileSystemOidCount);
+    for (uint32_t index = 0; index < bounded_count; ++index) {
         const qsizetype offset = kApfsFileSystemOidArrayOffset +
                                  (static_cast<qsizetype>(index) * kUint64Size);
         const uint64_t oid = littleEndian64(bytes, offset);
@@ -1081,7 +1082,7 @@ void appendApfsObjectReference(std::vector<ApfsObjectReference>* references,
 
 void appendApfsContainerObjectReferences(std::vector<ApfsObjectReference>* references,
                                          const QByteArray& bytes,
-                                         uint32_t maxFileSystems) {
+                                         uint32_t max_file_systems) {
     appendApfsObjectReference(references,
                               QStringLiteral("container space manager OID"),
                               littleEndian64(bytes, kApfsSpacemanOidOffset));
@@ -1092,8 +1093,8 @@ void appendApfsContainerObjectReferences(std::vector<ApfsObjectReference>* refer
                               QStringLiteral("container reaper OID"),
                               littleEndian64(bytes, kApfsReaperOidOffset));
 
-    const uint32_t boundedCount = std::min<uint32_t>(maxFileSystems, kApfsFileSystemOidCount);
-    for (uint32_t index = 0; index < boundedCount; ++index) {
+    const uint32_t bounded_count = std::min<uint32_t>(max_file_systems, kApfsFileSystemOidCount);
+    for (uint32_t index = 0; index < bounded_count; ++index) {
         const qsizetype offset = kApfsFileSystemOidArrayOffset +
                                  (static_cast<qsizetype>(index) * kUint64Size);
         appendApfsObjectReference(references,
@@ -1104,41 +1105,41 @@ void appendApfsContainerObjectReferences(std::vector<ApfsObjectReference>* refer
 
 void appendApfsVolumeCandidateObjectReferences(std::vector<ApfsObjectReference>* references,
                                                const QByteArray& bytes,
-                                               qsizetype blockOffset,
+                                               qsizetype block_offset,
                                                uint32_t blockSize) {
-    const QString block = QString::number(static_cast<qulonglong>(blockOffset / blockSize));
+    const QString block = QString::number(static_cast<qulonglong>(block_offset / blockSize));
     appendApfsObjectReference(references,
                               QStringLiteral("volume candidate block %1 object map OID").arg(block),
-                              littleEndian64(bytes, blockOffset + kApfsVolumeObjectMapOidOffset));
+                              littleEndian64(bytes, block_offset + kApfsVolumeObjectMapOidOffset));
     appendApfsObjectReference(references,
                               QStringLiteral("volume candidate block %1 root tree OID").arg(block),
-                              littleEndian64(bytes, blockOffset + kApfsVolumeRootTreeOidOffset));
+                              littleEndian64(bytes, block_offset + kApfsVolumeRootTreeOidOffset));
     appendApfsObjectReference(
         references,
         QStringLiteral("volume candidate block %1 extentref tree OID").arg(block),
-        littleEndian64(bytes, blockOffset + kApfsVolumeExtentrefTreeOidOffset));
+        littleEndian64(bytes, block_offset + kApfsVolumeExtentrefTreeOidOffset));
     appendApfsObjectReference(
         references,
         QStringLiteral("volume candidate block %1 snapshot metadata tree OID").arg(block),
-        littleEndian64(bytes, blockOffset + kApfsVolumeSnapshotMetadataTreeOidOffset));
+        littleEndian64(bytes, block_offset + kApfsVolumeSnapshotMetadataTreeOidOffset));
 }
 
 std::vector<ApfsObjectReference> apfsObjectReferences(const QByteArray& bytes,
                                                       uint32_t blockSize,
-                                                      uint32_t maxFileSystems) {
+                                                      uint32_t max_file_systems) {
     std::vector<ApfsObjectReference> references;
-    appendApfsContainerObjectReferences(&references, bytes, maxFileSystems);
+    appendApfsContainerObjectReferences(&references, bytes, max_file_systems);
     if (blockSize < kMinimumApfsBlockSize || blockSize > kMaximumApfsBlockSize ||
         !isPowerOfTwo(blockSize) || blockSize > static_cast<uint32_t>(bytes.size())) {
         return references;
     }
 
     const qsizetype step = static_cast<qsizetype>(blockSize);
-    for (qsizetype blockOffset = step; blockOffset + kApfsVolumeMinimumBytes <= bytes.size();
-         blockOffset += step) {
+    for (qsizetype block_offset = step; block_offset + kApfsVolumeMinimumBytes <= bytes.size();
+         block_offset += step) {
         if (matchesBytes(
-                bytes, blockOffset + kApfsVolumeMagicOffset, "APSB", kApfsVolumeMagicSize)) {
-            appendApfsVolumeCandidateObjectReferences(&references, bytes, blockOffset, blockSize);
+                bytes, block_offset + kApfsVolumeMagicOffset, "APSB", kApfsVolumeMagicSize)) {
+            appendApfsVolumeCandidateObjectReferences(&references, bytes, block_offset, blockSize);
         }
     }
     return references;
@@ -1156,21 +1157,21 @@ QStringList apfsLabelsForObjectOid(const std::vector<ApfsObjectReference>& refer
 }
 
 QString apfsReferencedObjectHeaderSummary(const QByteArray& bytes,
-                                          qsizetype blockOffset,
+                                          qsizetype block_offset,
                                           uint32_t blockSize,
                                           const QStringList& labels,
                                           uint64_t oid) {
     QStringList parts;
     parts.append(QStringLiteral("APFS referenced object header block %1")
-                     .arg(static_cast<qulonglong>(blockOffset / blockSize)));
+                     .arg(static_cast<qulonglong>(block_offset / blockSize)));
     parts.append(QStringLiteral("labels %1").arg(labels.join(QStringLiteral(" / "))));
     parts.append(QStringLiteral("OID %1").arg(oid));
     parts.append(
-        QStringLiteral("XID %1").arg(littleEndian64(bytes, blockOffset + kApfsObjectXidOffset)));
+        QStringLiteral("XID %1").arg(littleEndian64(bytes, block_offset + kApfsObjectXidOffset)));
     parts.append(QStringLiteral("object type %1")
-                     .arg(hex32(littleEndian32(bytes, blockOffset + kApfsObjectTypeOffset))));
+                     .arg(hex32(littleEndian32(bytes, block_offset + kApfsObjectTypeOffset))));
     parts.append(QStringLiteral("object subtype %1")
-                     .arg(hex32(littleEndian32(bytes, blockOffset + kApfsObjectSubtypeOffset))));
+                     .arg(hex32(littleEndian32(bytes, block_offset + kApfsObjectSubtypeOffset))));
     return parts.join(QStringLiteral(", "));
 }
 
@@ -1186,65 +1187,66 @@ bool apfsProbeBlockScanSupported(const QByteArray& bytes, uint32_t blockSize) {
 }
 
 QString apfsObjectMapDetailSummary(const QByteArray& bytes,
-                                   qsizetype blockOffset,
+                                   qsizetype block_offset,
                                    uint32_t blockSize,
                                    const QStringList& labels) {
-    if (!hasBytes(bytes, blockOffset, kApfsOmapMinimumBytes)) {
+    if (!hasBytes(bytes, block_offset, kApfsOmapMinimumBytes)) {
         return {};
     }
 
     QStringList parts;
     parts.append(QStringLiteral("APFS object map detail block %1")
-                     .arg(static_cast<qulonglong>(blockOffset / blockSize)));
+                     .arg(static_cast<qulonglong>(block_offset / blockSize)));
     parts.append(QStringLiteral("labels %1").arg(labels.join(QStringLiteral(" / "))));
     parts.append(QStringLiteral("flags %1")
-                     .arg(hex32(littleEndian32(bytes, blockOffset + kApfsOmapFlagsOffset))));
+                     .arg(hex32(littleEndian32(bytes, block_offset + kApfsOmapFlagsOffset))));
     parts.append(QStringLiteral("snapshots %1")
-                     .arg(littleEndian32(bytes, blockOffset + kApfsOmapSnapshotCountOffset)));
+                     .arg(littleEndian32(bytes, block_offset + kApfsOmapSnapshotCountOffset)));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("tree OID"),
-                               littleEndian64(bytes, blockOffset + kApfsOmapTreeOidOffset));
+                               littleEndian64(bytes, block_offset + kApfsOmapTreeOidOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("snapshot tree OID"),
-                               littleEndian64(bytes, blockOffset + kApfsOmapSnapshotTreeOidOffset));
+                               littleEndian64(bytes,
+                                              block_offset + kApfsOmapSnapshotTreeOidOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("most recent snapshot XID"),
                                littleEndian64(bytes,
-                                              blockOffset + kApfsOmapMostRecentSnapshotOffset));
+                                              block_offset + kApfsOmapMostRecentSnapshotOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("pending revert min XID"),
                                littleEndian64(bytes,
-                                              blockOffset + kApfsOmapPendingRevertMinOffset));
+                                              block_offset + kApfsOmapPendingRevertMinOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("pending revert max XID"),
                                littleEndian64(bytes,
-                                              blockOffset + kApfsOmapPendingRevertMaxOffset));
+                                              block_offset + kApfsOmapPendingRevertMaxOffset));
     return parts.join(QStringLiteral(", "));
 }
 
-bool apfsBlockHasObjectType(const QByteArray& bytes, qsizetype blockOffset, uint32_t objectType) {
-    if (!hasBytes(bytes, blockOffset, kApfsObjectSubtypeOffset + kUint32Size)) {
+bool apfsBlockHasObjectType(const QByteArray& bytes, qsizetype block_offset, uint32_t object_type) {
+    if (!hasBytes(bytes, block_offset, kApfsObjectSubtypeOffset + kUint32Size)) {
         return false;
     }
-    return (littleEndian32(bytes, blockOffset + kApfsObjectTypeOffset) & kApfsObjectTypeMask) ==
-           objectType;
+    return (littleEndian32(bytes, block_offset + kApfsObjectTypeOffset) & kApfsObjectTypeMask) ==
+           object_type;
 }
 
 struct ApfsSpaceManagerCandidate {
-    qsizetype blockOffset{0};
+    qsizetype block_offset{0};
     uint64_t oid{0};
     uint32_t blockSize{0};
     uint32_t blocksPerChunk{0};
-    uint32_t chunksPerCib{0};
-    uint64_t mainBlockCount{0};
+    uint32_t chunks_per_cib{0};
+    uint64_t main_block_count{0};
     uint64_t chunkCount{0};
-    uint32_t cibCount{0};
-    uint64_t freeBlocks{0};
+    uint32_t cib_count{0};
+    uint64_t free_blocks{0};
     std::optional<uint64_t> freeBytes;
 };
 
 struct ApfsSpaceManagerContext {
-    uint32_t containerBlockSize{0};
+    uint32_t container_block_size{0};
     uint64_t containerBlockCount{0};
 };
 
@@ -1252,13 +1254,13 @@ QStringList apfsSpaceManagerWarnings(const ApfsSpaceManagerContext& context,
                                      const ApfsSpaceManagerCandidate& candidate) {
     QStringList warnings;
     appendWarningIf(&warnings,
-                    candidate.blockSize != 0 && candidate.blockSize != context.containerBlockSize,
+                    candidate.blockSize != 0 && candidate.blockSize != context.container_block_size,
                     QStringLiteral("APFS space manager block size differs from container"));
     appendWarningIf(&warnings,
-                    candidate.mainBlockCount == 0,
+                    candidate.main_block_count == 0,
                     QStringLiteral("APFS space manager main block count is zero"));
     appendWarningIf(&warnings,
-                    candidate.mainBlockCount > context.containerBlockCount,
+                    candidate.main_block_count > context.containerBlockCount,
                     QStringLiteral("APFS space manager main block count exceeds container"));
     appendWarningIf(&warnings,
                     candidate.blocksPerChunk == 0,
@@ -1269,18 +1271,18 @@ QStringList apfsSpaceManagerWarnings(const ApfsSpaceManagerContext& context,
     if (candidate.blocksPerChunk != 0 && candidate.chunkCount != 0) {
         const auto coveredBlocks = checkedProduct(candidate.blocksPerChunk, candidate.chunkCount);
         appendWarningIf(&warnings,
-                        !coveredBlocks.has_value() || candidate.mainBlockCount > *coveredBlocks,
+                        !coveredBlocks.has_value() || candidate.main_block_count > *coveredBlocks,
                         QStringLiteral(
                             "APFS space manager chunk count does not cover main blocks"));
     }
-    if (candidate.chunksPerCib != 0 && candidate.cibCount != 0) {
-        const auto coveredChunks = checkedProduct(candidate.chunksPerCib, candidate.cibCount);
+    if (candidate.chunks_per_cib != 0 && candidate.cib_count != 0) {
+        const auto covered_chunks = checkedProduct(candidate.chunks_per_cib, candidate.cib_count);
         appendWarningIf(&warnings,
-                        !coveredChunks.has_value() || candidate.chunkCount > *coveredChunks,
+                        !covered_chunks.has_value() || candidate.chunkCount > *covered_chunks,
                         QStringLiteral("APFS space manager CIB count does not cover chunks"));
     }
     appendWarningIf(&warnings,
-                    candidate.freeBlocks > candidate.mainBlockCount,
+                    candidate.free_blocks > candidate.main_block_count,
                     QStringLiteral("APFS space manager free blocks exceed main blocks"));
     appendWarningIf(&warnings,
                     !candidate.freeBytes.has_value(),
@@ -1294,61 +1296,62 @@ void appendApfsSpaceManagerSuccess(PartitionFileSystemDetection* detection,
     detection->free_bytes = *candidate.freeBytes;
     detection->details.append(
         QStringLiteral("APFS space manager block: %1")
-            .arg(static_cast<qulonglong>(candidate.blockOffset / context.containerBlockSize)));
+            .arg(static_cast<qulonglong>(candidate.block_offset / context.container_block_size)));
     detection->details.append(QStringLiteral("APFS space manager OID: %1").arg(candidate.oid));
     detection->details.append(
         QStringLiteral("APFS space manager block size: %1")
-            .arg(candidate.blockSize == 0 ? context.containerBlockSize : candidate.blockSize));
+            .arg(candidate.blockSize == 0 ? context.container_block_size : candidate.blockSize));
     detection->details.append(
-        QStringLiteral("APFS space manager main blocks: %1").arg(candidate.mainBlockCount));
+        QStringLiteral("APFS space manager main blocks: %1").arg(candidate.main_block_count));
     detection->details.append(
         QStringLiteral("APFS space manager chunks: %1").arg(candidate.chunkCount));
     detection->details.append(
-        QStringLiteral("APFS space manager CIBs: %1").arg(candidate.cibCount));
+        QStringLiteral("APFS space manager CIBs: %1").arg(candidate.cib_count));
     detection->details.append(
-        QStringLiteral("APFS space manager free blocks: %1").arg(candidate.freeBlocks));
+        QStringLiteral("APFS space manager free blocks: %1").arg(candidate.free_blocks));
     detection->details.append(QStringLiteral("APFS free bytes: %1").arg(*candidate.freeBytes));
 }
 
 std::optional<ApfsSpaceManagerCandidate> apfsSpaceManagerCandidateAt(const QByteArray& bytes,
-                                                                     qsizetype blockOffset,
-                                                                     uint64_t expectedOid,
+                                                                     qsizetype block_offset,
+                                                                     uint64_t expected_oid,
                                                                      uint32_t blockSize) {
-    if (!apfsBlockHasObjectType(bytes, blockOffset, kApfsObjectTypeSpaceman)) {
+    if (!apfsBlockHasObjectType(bytes, block_offset, kApfsObjectTypeSpaceman)) {
         return std::nullopt;
     }
 
     ApfsSpaceManagerCandidate candidate;
-    candidate.blockOffset = blockOffset;
-    candidate.oid = littleEndian64(bytes, blockOffset + kApfsObjectOidOffset);
-    if (expectedOid != 0 && candidate.oid != expectedOid) {
+    candidate.block_offset = block_offset;
+    candidate.oid = littleEndian64(bytes, block_offset + kApfsObjectOidOffset);
+    if (expected_oid != 0 && candidate.oid != expected_oid) {
         return std::nullopt;
     }
 
-    candidate.blockSize = littleEndian32(bytes, blockOffset + kApfsSpacemanBlockSizeOffset);
+    candidate.blockSize = littleEndian32(bytes, block_offset + kApfsSpacemanBlockSizeOffset);
     candidate.blocksPerChunk = littleEndian32(bytes,
-                                              blockOffset + kApfsSpacemanBlocksPerChunkOffset);
-    candidate.chunksPerCib = littleEndian32(bytes, blockOffset + kApfsSpacemanChunksPerCibOffset);
-    candidate.mainBlockCount = littleEndian64(
-        bytes, blockOffset + kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceBlockCountOffset);
+                                              block_offset + kApfsSpacemanBlocksPerChunkOffset);
+    candidate.chunks_per_cib = littleEndian32(bytes,
+                                              block_offset + kApfsSpacemanChunksPerCibOffset);
+    candidate.main_block_count = littleEndian64(
+        bytes, block_offset + kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceBlockCountOffset);
     candidate.chunkCount = littleEndian64(
-        bytes, blockOffset + kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceChunkCountOffset);
-    candidate.cibCount = littleEndian32(
-        bytes, blockOffset + kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceCibCountOffset);
-    candidate.freeBlocks = littleEndian64(
-        bytes, blockOffset + kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceFreeCountOffset);
-    candidate.freeBytes = checkedProduct(blockSize, candidate.freeBlocks);
+        bytes, block_offset + kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceChunkCountOffset);
+    candidate.cib_count = littleEndian32(
+        bytes, block_offset + kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceCibCountOffset);
+    candidate.free_blocks = littleEndian64(
+        bytes, block_offset + kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceFreeCountOffset);
+    candidate.freeBytes = checkedProduct(blockSize, candidate.free_blocks);
     return candidate;
 }
 
 std::optional<ApfsSpaceManagerCandidate> findApfsSpaceManagerCandidate(const QByteArray& bytes,
                                                                        uint32_t blockSize) {
-    const uint64_t expectedOid = littleEndian64(bytes, kApfsSpacemanOidOffset);
+    const uint64_t expected_oid = littleEndian64(bytes, kApfsSpacemanOidOffset);
     const qsizetype step = static_cast<qsizetype>(blockSize);
-    for (qsizetype blockOffset = 0; blockOffset + kApfsSpacemanMinimumBytes <= bytes.size();
-         blockOffset += step) {
+    for (qsizetype block_offset = 0; block_offset + kApfsSpacemanMinimumBytes <= bytes.size();
+         block_offset += step) {
         const auto candidate =
-            apfsSpaceManagerCandidateAt(bytes, blockOffset, expectedOid, blockSize);
+            apfsSpaceManagerCandidateAt(bytes, block_offset, expected_oid, blockSize);
         if (candidate.has_value()) {
             return candidate;
         }
@@ -1370,13 +1373,13 @@ bool appendApfsSpaceManagerDetails(PartitionFileSystemDetection* detection,
         return false;
     }
 
-    const ApfsSpaceManagerContext context{.containerBlockSize = blockSize,
+    const ApfsSpaceManagerContext context{.container_block_size = blockSize,
                                           .containerBlockCount = blockCount};
     const QStringList warnings = apfsSpaceManagerWarnings(context, *candidate);
     if (!warnings.isEmpty()) {
-        detection->details.append(
-            QStringLiteral("APFS space manager block %1 ignored")
-                .arg(static_cast<qulonglong>(candidate->blockOffset / context.containerBlockSize)));
+        detection->details.append(QStringLiteral("APFS space manager block %1 ignored")
+                                      .arg(static_cast<qulonglong>(candidate->block_offset /
+                                                                   context.container_block_size)));
         appendMetadataSanity(detection,
                              QStringLiteral("APFS space manager counters are usable"),
                              warnings);
@@ -1401,16 +1404,16 @@ std::optional<uint64_t> checkedSum(uint64_t left, uint64_t right) {
 }
 
 std::optional<uint64_t> apfsBlockByteOffset(uint64_t partitionOffsetBytes,
-                                            uint64_t blockNumber,
+                                            uint64_t block_number,
                                             uint32_t blockSize) {
-    const auto relativeOffset = checkedProduct(blockNumber, blockSize);
-    if (!relativeOffset.has_value()) {
+    const auto relative_offset = checkedProduct(block_number, blockSize);
+    if (!relative_offset.has_value()) {
         return std::nullopt;
     }
-    return checkedSum(partitionOffsetBytes, *relativeOffset);
+    return checkedSum(partitionOffsetBytes, *relative_offset);
 }
 
-bool apfsBlockInsidePartition(uint64_t blockNumber,
+bool apfsBlockInsidePartition(uint64_t block_number,
                               uint32_t blockSize,
                               uint64_t partitionSizeBytes) {
     if (partitionSizeBytes == 0) {
@@ -1419,37 +1422,37 @@ bool apfsBlockInsidePartition(uint64_t blockNumber,
     if (partitionSizeBytes < blockSize) {
         return false;
     }
-    const auto blockOffset = checkedProduct(blockNumber, blockSize);
-    if (!blockOffset.has_value()) {
+    const auto block_offset = checkedProduct(block_number, blockSize);
+    if (!block_offset.has_value()) {
         return false;
     }
-    return *blockOffset <= partitionSizeBytes - blockSize;
+    return *block_offset <= partitionSizeBytes - blockSize;
 }
 
 std::optional<QByteArray> readExactDeviceBytes(QIODevice* device,
-                                               uint64_t absoluteOffset,
-                                               qsizetype byteCount,
+                                               uint64_t absolute_offset,
+                                               qsizetype byte_count,
                                                QString* errorMessage) {
     if ((device == nullptr) || !device->isOpen()) {
         setProbeError(errorMessage, QStringLiteral("Raw probe device is not open"));
         return std::nullopt;
     }
-    if (byteCount < 0) {
+    if (byte_count < 0) {
         setProbeError(errorMessage, QStringLiteral("Raw probe byte count is invalid"));
         return std::nullopt;
     }
-    if (absoluteOffset > static_cast<uint64_t>(std::numeric_limits<qint64>::max())) {
+    if (absolute_offset > static_cast<uint64_t>(std::numeric_limits<qint64>::max())) {
         setProbeError(errorMessage, QStringLiteral("Raw probe seek offset is too large"));
         return std::nullopt;
     }
-    if (!device->seek(static_cast<qint64>(absoluteOffset))) {
+    if (!device->seek(static_cast<qint64>(absolute_offset))) {
         setProbeError(errorMessage,
                       QStringLiteral("Raw probe seek failed: %1").arg(device->errorString()));
         return std::nullopt;
     }
 
-    QByteArray bytes = device->read(byteCount);
-    if (bytes.size() == byteCount) {
+    QByteArray bytes = device->read(byte_count);
+    if (bytes.size() == byte_count) {
         return bytes;
     }
     if (bytes.isEmpty() && device->errorString().isEmpty()) {
@@ -1458,7 +1461,7 @@ std::optional<QByteArray> readExactDeviceBytes(QIODevice* device,
         setProbeError(errorMessage,
                       QStringLiteral("Raw probe read returned %1 of %2 bytes: %3")
                           .arg(bytes.size())
-                          .arg(byteCount)
+                          .arg(byte_count)
                           .arg(device->errorString()));
     }
     return std::nullopt;
@@ -1470,12 +1473,12 @@ struct ApfsSupplementalReadContext {
     uint64_t partitionSizeBytes{0};
     uint32_t blockSize{0};
     uint64_t blockCount{0};
-    uint64_t expectedOid{0};
+    uint64_t expected_oid{0};
     ApfsCheckpointValues checkpoint;
 };
 
 struct ApfsSupplementalInput {
-    const QByteArray* probeBytes{nullptr};
+    const QByteArray* probe_bytes{nullptr};
     QIODevice* device{nullptr};
     uint64_t partitionOffsetBytes{0};
     uint64_t partitionSizeBytes{0};
@@ -1483,31 +1486,31 @@ struct ApfsSupplementalInput {
 
 std::optional<ApfsSpaceManagerCandidate> apfsSpaceManagerCandidateAtDeviceBlock(
     const ApfsSupplementalReadContext& context, uint64_t blockNumber, QString* errorMessage) {
-    const auto absoluteOffset =
+    const auto absolute_offset =
         apfsBlockByteOffset(context.partitionOffsetBytes, blockNumber, context.blockSize);
-    if (!absoluteOffset.has_value()) {
+    if (!absolute_offset.has_value()) {
         setProbeError(errorMessage, QStringLiteral("APFS checkpoint block offset overflow"));
         return std::nullopt;
     }
 
-    const auto blockBytes = readExactDeviceBytes(
-        context.device, *absoluteOffset, static_cast<qsizetype>(context.blockSize), errorMessage);
-    if (!blockBytes.has_value()) {
+    const auto block_bytes = readExactDeviceBytes(
+        context.device, *absolute_offset, static_cast<qsizetype>(context.blockSize), errorMessage);
+    if (!block_bytes.has_value()) {
         return std::nullopt;
     }
 
     auto candidate =
-        apfsSpaceManagerCandidateAt(*blockBytes, 0, context.expectedOid, context.blockSize);
+        apfsSpaceManagerCandidateAt(*block_bytes, 0, context.expected_oid, context.blockSize);
     if (!candidate.has_value()) {
         return std::nullopt;
     }
-    const auto relativeOffset = checkedProduct(blockNumber, context.blockSize);
-    if (!relativeOffset.has_value() ||
-        *relativeOffset > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
+    const auto relative_offset = checkedProduct(blockNumber, context.blockSize);
+    if (!relative_offset.has_value() ||
+        *relative_offset > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
         setProbeError(errorMessage, QStringLiteral("APFS checkpoint block offset is too large"));
         return std::nullopt;
     }
-    candidate->blockOffset = static_cast<qsizetype>(*relativeOffset);
+    candidate->block_offset = static_cast<qsizetype>(*relative_offset);
     return candidate;
 }
 
@@ -1524,8 +1527,8 @@ std::optional<ApfsSupplementalReadContext> apfsSupplementalReadContext(
     }
 
     const ApfsCheckpointValues checkpoint = apfsCheckpointValues(probeBytes);
-    const uint64_t expectedOid = littleEndian64(probeBytes, kApfsSpacemanOidOffset);
-    if (checkpoint.data_base == 0 || checkpoint.data_blocks == 0 || expectedOid == 0) {
+    const uint64_t expected_oid = littleEndian64(probeBytes, kApfsSpacemanOidOffset);
+    if (checkpoint.data_base == 0 || checkpoint.data_blocks == 0 || expected_oid == 0) {
         return std::nullopt;
     }
 
@@ -1534,7 +1537,7 @@ std::optional<ApfsSupplementalReadContext> apfsSupplementalReadContext(
                                        .partitionSizeBytes = partitionSizeBytes,
                                        .blockSize = blockSize,
                                        .blockCount = blockCount,
-                                       .expectedOid = expectedOid,
+                                       .expected_oid = expected_oid,
                                        .checkpoint = checkpoint};
 }
 
@@ -1547,13 +1550,13 @@ void setFirstSupplementalError(QString* target, const QString& error) {
 bool appendApfsSupplementalCandidate(PartitionFileSystemDetection* detection,
                                      const ApfsSupplementalReadContext& context,
                                      const ApfsSpaceManagerCandidate& candidate) {
-    const ApfsSpaceManagerContext spaceContext{.containerBlockSize = context.blockSize,
-                                               .containerBlockCount = context.blockCount};
-    const QStringList warnings = apfsSpaceManagerWarnings(spaceContext, candidate);
+    const ApfsSpaceManagerContext space_context{.container_block_size = context.blockSize,
+                                                .containerBlockCount = context.blockCount};
+    const QStringList warnings = apfsSpaceManagerWarnings(space_context, candidate);
     if (!warnings.isEmpty()) {
         detection->details.append(
             QStringLiteral("APFS supplemental space manager block %1 ignored")
-                .arg(static_cast<qulonglong>(candidate.blockOffset / context.blockSize)));
+                .arg(static_cast<qulonglong>(candidate.block_offset / context.blockSize)));
         appendMetadataSanity(detection,
                              QStringLiteral("APFS supplemental space manager counters are usable"),
                              warnings);
@@ -1562,26 +1565,27 @@ bool appendApfsSupplementalCandidate(PartitionFileSystemDetection* detection,
 
     detection->details.append(
         QStringLiteral("APFS space manager source: checkpoint data random read"));
-    appendApfsSpaceManagerSuccess(detection, spaceContext, candidate);
+    appendApfsSpaceManagerSuccess(detection, space_context, candidate);
     return true;
 }
 
 bool scanApfsSupplementalSpaceManager(PartitionFileSystemDetection* detection,
                                       const ApfsSupplementalReadContext& context,
                                       QString* errorMessage) {
-    const uint32_t scanBlocks = std::min<uint32_t>(context.checkpoint.data_blocks,
-                                                   kApfsSupplementalCheckpointScanBlocks);
-    for (uint32_t delta = 0; delta < scanBlocks; ++delta) {
-        const auto blockNumber = checkedSum(context.checkpoint.data_base, delta);
-        if (!blockNumber.has_value() || !apfsBlockInsidePartition(*blockNumber,
-                                                                  context.blockSize,
-                                                                  context.partitionSizeBytes)) {
+    const uint32_t scan_blocks = std::min<uint32_t>(context.checkpoint.data_blocks,
+                                                    kApfsSupplementalCheckpointScanBlocks);
+    for (uint32_t delta = 0; delta < scan_blocks; ++delta) {
+        const auto block_number = checkedSum(context.checkpoint.data_base, delta);
+        if (!block_number.has_value() || !apfsBlockInsidePartition(*block_number,
+                                                                   context.blockSize,
+                                                                   context.partitionSizeBytes)) {
             continue;
         }
-        QString readError;
-        auto candidate = apfsSpaceManagerCandidateAtDeviceBlock(context, *blockNumber, &readError);
+        QString read_error;
+        auto candidate =
+            apfsSpaceManagerCandidateAtDeviceBlock(context, *block_number, &read_error);
         if (!candidate.has_value()) {
-            setFirstSupplementalError(errorMessage, readError);
+            setFirstSupplementalError(errorMessage, read_error);
             continue;
         }
         return appendApfsSupplementalCandidate(detection, context, *candidate);
@@ -1593,41 +1597,41 @@ bool scanApfsSupplementalSpaceManager(PartitionFileSystemDetection* detection,
 bool appendApfsSupplementalSpaceManagerDetails(PartitionFileSystemDetection* detection,
                                                const ApfsSupplementalInput& input,
                                                QString* errorMessage) {
-    if ((detection == nullptr) || (input.probeBytes == nullptr) ||
+    if ((detection == nullptr) || (input.probe_bytes == nullptr) ||
         detection->file_system != QStringLiteral("APFS") ||
         hasApfsSpaceManagerDetails(*detection)) {
         return false;
     }
 
     const auto context = apfsSupplementalReadContext(
-        *input.probeBytes, input.device, input.partitionOffsetBytes, input.partitionSizeBytes);
+        *input.probe_bytes, input.device, input.partitionOffsetBytes, input.partitionSizeBytes);
     return context.has_value() ? scanApfsSupplementalSpaceManager(detection, *context, errorMessage)
                                : false;
 }
 
-bool apfsBlockIsBtreeObject(const QByteArray& bytes, qsizetype blockOffset) {
-    if (!hasBytes(bytes, blockOffset, kApfsObjectSubtypeOffset + kUint32Size)) {
+bool apfsBlockIsBtreeObject(const QByteArray& bytes, qsizetype block_offset) {
+    if (!hasBytes(bytes, block_offset, kApfsObjectSubtypeOffset + kUint32Size)) {
         return false;
     }
-    const uint32_t type = littleEndian32(bytes, blockOffset + kApfsObjectTypeOffset) &
+    const uint32_t type = littleEndian32(bytes, block_offset + kApfsObjectTypeOffset) &
                           kApfsObjectTypeMask;
     return type == kApfsObjectTypeBtreeRoot || type == kApfsObjectTypeBtreeNode;
 }
 
-QString apfsBlockReferenceLabel(qsizetype blockOffset,
+QString apfsBlockReferenceLabel(qsizetype block_offset,
                                 uint32_t blockSize,
-                                const QString& fieldLabel) {
+                                const QString& field_label) {
     return QStringLiteral("object map block %1 %2")
-        .arg(static_cast<qulonglong>(blockOffset / blockSize))
-        .arg(fieldLabel);
+        .arg(static_cast<qulonglong>(block_offset / blockSize))
+        .arg(field_label);
 }
 
 void appendApfsReferenceFromBlockField(std::vector<ApfsObjectReference>* references,
                                        const QByteArray& bytes,
-                                       qsizetype blockOffset,
+                                       qsizetype block_offset,
                                        qsizetype fieldOffset,
                                        const QString& label) {
-    appendApfsObjectReference(references, label, littleEndian64(bytes, blockOffset + fieldOffset));
+    appendApfsObjectReference(references, label, littleEndian64(bytes, block_offset + fieldOffset));
 }
 
 void appendApfsVisibleObjectMapTreeReferences(std::vector<ApfsObjectReference>* references,
@@ -1638,40 +1642,40 @@ void appendApfsVisibleObjectMapTreeReferences(std::vector<ApfsObjectReference>* 
     }
 
     const qsizetype step = static_cast<qsizetype>(blockSize);
-    for (qsizetype blockOffset = 0; blockOffset + kApfsOmapMinimumBytes <= bytes.size();
-         blockOffset += step) {
-        const uint64_t oid = littleEndian64(bytes, blockOffset + kApfsObjectOidOffset);
+    for (qsizetype block_offset = 0; block_offset + kApfsOmapMinimumBytes <= bytes.size();
+         block_offset += step) {
+        const uint64_t oid = littleEndian64(bytes, block_offset + kApfsObjectOidOffset);
         const QStringList labels = apfsLabelsForObjectOid(*references, oid);
         if (!apfsObjectMapLabels(labels) ||
-            !apfsBlockHasObjectType(bytes, blockOffset, kApfsObjectTypeObjectMap)) {
+            !apfsBlockHasObjectType(bytes, block_offset, kApfsObjectTypeObjectMap)) {
             continue;
         }
         appendApfsReferenceFromBlockField(
             references,
             bytes,
-            blockOffset,
+            block_offset,
             kApfsOmapTreeOidOffset,
-            apfsBlockReferenceLabel(blockOffset, blockSize, QStringLiteral("tree OID")));
+            apfsBlockReferenceLabel(block_offset, blockSize, QStringLiteral("tree OID")));
         appendApfsReferenceFromBlockField(
             references,
             bytes,
-            blockOffset,
+            block_offset,
             kApfsOmapSnapshotTreeOidOffset,
-            apfsBlockReferenceLabel(blockOffset, blockSize, QStringLiteral("snapshot tree OID")));
+            apfsBlockReferenceLabel(block_offset, blockSize, QStringLiteral("snapshot tree OID")));
     }
 }
 
-void appendApfsObjectMapDetailIfVisible(QStringList* objectMapSummaries,
+void appendApfsObjectMapDetailIfVisible(QStringList* object_map_summaries,
                                         const QByteArray& bytes,
-                                        qsizetype blockOffset,
+                                        qsizetype block_offset,
                                         uint32_t blockSize,
                                         const QStringList& labels) {
-    if (!apfsObjectMapLabels(labels) || objectMapSummaries->size() >= kMaxApfsObjectMapDetails) {
+    if (!apfsObjectMapLabels(labels) || object_map_summaries->size() >= kMaxApfsObjectMapDetails) {
         return;
     }
-    const QString summary = apfsObjectMapDetailSummary(bytes, blockOffset, blockSize, labels);
+    const QString summary = apfsObjectMapDetailSummary(bytes, block_offset, blockSize, labels);
     if (!summary.isEmpty()) {
-        objectMapSummaries->append(summary);
+        object_map_summaries->append(summary);
     }
 }
 
@@ -1700,77 +1704,77 @@ QStringList apfsBtreeNodeFlagNames(uint16_t flags) {
 
 void appendApfsBtreeInfoIfRoot(QStringList* parts,
                                const QByteArray& bytes,
-                               qsizetype blockOffset,
+                               qsizetype block_offset,
                                uint32_t blockSize,
-                               uint16_t nodeFlags) {
-    if ((nodeFlags & kApfsBtreeNodeRootFlag) == 0 || blockSize < kApfsBtreeInfoSize) {
+                               uint16_t node_flags) {
+    if ((node_flags & kApfsBtreeNodeRootFlag) == 0 || blockSize < kApfsBtreeInfoSize) {
         return;
     }
-    const qsizetype infoOffset = blockOffset + static_cast<qsizetype>(blockSize) -
-                                 kApfsBtreeInfoSize;
-    if (!hasBytes(bytes, infoOffset, kApfsBtreeInfoSize)) {
+    const qsizetype info_offset = block_offset + static_cast<qsizetype>(blockSize) -
+                                  kApfsBtreeInfoSize;
+    if (!hasBytes(bytes, info_offset, kApfsBtreeInfoSize)) {
         return;
     }
 
     parts->append(QStringLiteral("tree flags %1")
-                      .arg(hex32(littleEndian32(bytes, infoOffset + kApfsBtreeInfoFlagsOffset))));
+                      .arg(hex32(littleEndian32(bytes, info_offset + kApfsBtreeInfoFlagsOffset))));
     parts->append(QStringLiteral("tree node size %1")
-                      .arg(littleEndian32(bytes, infoOffset + kApfsBtreeInfoNodeSizeOffset)));
+                      .arg(littleEndian32(bytes, info_offset + kApfsBtreeInfoNodeSizeOffset)));
     parts->append(QStringLiteral("tree key size %1")
-                      .arg(littleEndian32(bytes, infoOffset + kApfsBtreeInfoKeySizeOffset)));
+                      .arg(littleEndian32(bytes, info_offset + kApfsBtreeInfoKeySizeOffset)));
     parts->append(QStringLiteral("tree value size %1")
-                      .arg(littleEndian32(bytes, infoOffset + kApfsBtreeInfoValueSizeOffset)));
+                      .arg(littleEndian32(bytes, info_offset + kApfsBtreeInfoValueSizeOffset)));
     parts->append(QStringLiteral("tree longest key %1")
-                      .arg(littleEndian32(bytes, infoOffset + kApfsBtreeInfoLongestKeyOffset)));
+                      .arg(littleEndian32(bytes, info_offset + kApfsBtreeInfoLongestKeyOffset)));
     parts->append(QStringLiteral("tree longest value %1")
-                      .arg(littleEndian32(bytes, infoOffset + kApfsBtreeInfoLongestValueOffset)));
+                      .arg(littleEndian32(bytes, info_offset + kApfsBtreeInfoLongestValueOffset)));
     parts->append(QStringLiteral("tree key count %1")
-                      .arg(littleEndian64(bytes, infoOffset + kApfsBtreeInfoKeyCountOffset)));
+                      .arg(littleEndian64(bytes, info_offset + kApfsBtreeInfoKeyCountOffset)));
     parts->append(QStringLiteral("tree node count %1")
-                      .arg(littleEndian64(bytes, infoOffset + kApfsBtreeInfoNodeCountOffset)));
+                      .arg(littleEndian64(bytes, info_offset + kApfsBtreeInfoNodeCountOffset)));
 }
 
 QString apfsBtreeNodeDetailSummary(const QByteArray& bytes,
-                                   qsizetype blockOffset,
+                                   qsizetype block_offset,
                                    uint32_t blockSize,
                                    const QStringList& labels) {
-    if (!hasBytes(bytes, blockOffset, kApfsBtreeNodeMinimumBytes)) {
+    if (!hasBytes(bytes, block_offset, kApfsBtreeNodeMinimumBytes)) {
         return {};
     }
 
     QStringList parts;
-    const uint16_t nodeFlags = littleEndian16(bytes, blockOffset + kApfsBtreeNodeFlagsOffset);
-    const QStringList flagNames = apfsBtreeNodeFlagNames(nodeFlags);
+    const uint16_t node_flags = littleEndian16(bytes, block_offset + kApfsBtreeNodeFlagsOffset);
+    const QStringList flag_names = apfsBtreeNodeFlagNames(node_flags);
     parts.append(QStringLiteral("APFS B-tree node detail block %1")
-                     .arg(static_cast<qulonglong>(blockOffset / blockSize)));
+                     .arg(static_cast<qulonglong>(block_offset / blockSize)));
     parts.append(QStringLiteral("labels %1").arg(labels.join(QStringLiteral(" / "))));
     parts.append(
-        QStringLiteral("OID %1").arg(littleEndian64(bytes, blockOffset + kApfsObjectOidOffset)));
-    parts.append(QStringLiteral("flags %1").arg(hex16(nodeFlags)));
-    if (!flagNames.isEmpty()) {
-        parts.append(QStringLiteral("flag names %1").arg(flagNames.join(QStringLiteral("/"))));
+        QStringLiteral("OID %1").arg(littleEndian64(bytes, block_offset + kApfsObjectOidOffset)));
+    parts.append(QStringLiteral("flags %1").arg(hex16(node_flags)));
+    if (!flag_names.isEmpty()) {
+        parts.append(QStringLiteral("flag names %1").arg(flag_names.join(QStringLiteral("/"))));
     }
     parts.append(QStringLiteral("level %1")
-                     .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeLevelOffset)));
+                     .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeLevelOffset)));
     parts.append(QStringLiteral("keys %1").arg(
-        littleEndian32(bytes, blockOffset + kApfsBtreeNodeKeyCountOffset)));
+        littleEndian32(bytes, block_offset + kApfsBtreeNodeKeyCountOffset)));
     parts.append(
         QStringLiteral("table space %1:%2")
-            .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeTableSpaceOffsetOffset))
-            .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeTableSpaceLengthOffset)));
+            .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeTableSpaceOffsetOffset))
+            .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeTableSpaceLengthOffset)));
     parts.append(
         QStringLiteral("free space %1:%2")
-            .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeFreeSpaceOffsetOffset))
-            .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeFreeSpaceLengthOffset)));
+            .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeFreeSpaceOffsetOffset))
+            .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeFreeSpaceLengthOffset)));
     parts.append(
         QStringLiteral("key free list %1:%2")
-            .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeKeyFreeListOffsetOffset))
-            .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeKeyFreeListLengthOffset)));
+            .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeKeyFreeListOffsetOffset))
+            .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeKeyFreeListLengthOffset)));
     parts.append(
         QStringLiteral("value free list %1:%2")
-            .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeValueFreeListOffsetOffset))
-            .arg(littleEndian16(bytes, blockOffset + kApfsBtreeNodeValueFreeListLengthOffset)));
-    appendApfsBtreeInfoIfRoot(&parts, bytes, blockOffset, blockSize, nodeFlags);
+            .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeValueFreeListOffsetOffset))
+            .arg(littleEndian16(bytes, block_offset + kApfsBtreeNodeValueFreeListLengthOffset)));
+    appendApfsBtreeInfoIfRoot(&parts, bytes, block_offset, blockSize, node_flags);
     return parts.join(QStringLiteral(", "));
 }
 
@@ -1784,17 +1788,17 @@ void appendApfsBtreeNodeDetails(PartitionFileSystemDetection* detection,
 
     QStringList summaries;
     const qsizetype step = static_cast<qsizetype>(blockSize);
-    for (qsizetype blockOffset = 0; blockOffset + kApfsBtreeNodeMinimumBytes <= bytes.size();
-         blockOffset += step) {
-        const uint64_t oid = littleEndian64(bytes, blockOffset + kApfsObjectOidOffset);
+    for (qsizetype block_offset = 0; block_offset + kApfsBtreeNodeMinimumBytes <= bytes.size();
+         block_offset += step) {
+        const uint64_t oid = littleEndian64(bytes, block_offset + kApfsObjectOidOffset);
         const QStringList labels = apfsLabelsForObjectOid(references, oid);
-        if (labels.isEmpty() || !apfsBlockIsBtreeObject(bytes, blockOffset)) {
+        if (labels.isEmpty() || !apfsBlockIsBtreeObject(bytes, block_offset)) {
             continue;
         }
         if (summaries.size() >= kMaxApfsBtreeNodeDetails) {
             break;
         }
-        summaries.append(apfsBtreeNodeDetailSummary(bytes, blockOffset, blockSize, labels));
+        summaries.append(apfsBtreeNodeDetailSummary(bytes, block_offset, blockSize, labels));
     }
     if (!summaries.isEmpty()) {
         detection->details.append(
@@ -1804,22 +1808,22 @@ void appendApfsBtreeNodeDetails(PartitionFileSystemDetection* detection,
 }
 
 void collectApfsReferencedObjectHeaderDetails(QStringList* summaries,
-                                              QStringList* objectMapSummaries,
+                                              QStringList* object_map_summaries,
                                               const QByteArray& bytes,
                                               uint32_t blockSize,
                                               const std::vector<ApfsObjectReference>& references) {
     const qsizetype step = static_cast<qsizetype>(blockSize);
-    for (qsizetype blockOffset = 0;
-         blockOffset + kApfsObjectSubtypeOffset + kUint32Size <= bytes.size();
-         blockOffset += step) {
-        const uint64_t oid = littleEndian64(bytes, blockOffset + kApfsObjectOidOffset);
+    for (qsizetype block_offset = 0;
+         block_offset + kApfsObjectSubtypeOffset + kUint32Size <= bytes.size();
+         block_offset += step) {
+        const uint64_t oid = littleEndian64(bytes, block_offset + kApfsObjectOidOffset);
         const QStringList labels = apfsLabelsForObjectOid(references, oid);
         if (!labels.isEmpty() && summaries->size() < kMaxApfsReferencedObjectHeaders) {
             summaries->append(
-                apfsReferencedObjectHeaderSummary(bytes, blockOffset, blockSize, labels, oid));
+                apfsReferencedObjectHeaderSummary(bytes, block_offset, blockSize, labels, oid));
         }
         appendApfsObjectMapDetailIfVisible(
-            objectMapSummaries, bytes, blockOffset, blockSize, labels);
+            object_map_summaries, bytes, block_offset, blockSize, labels);
     }
 }
 
@@ -1832,9 +1836,9 @@ void appendApfsReferencedObjectHeaderDetails(PartitionFileSystemDetection* detec
     }
 
     QStringList summaries;
-    QStringList objectMapSummaries;
+    QStringList object_map_summaries;
     collectApfsReferencedObjectHeaderDetails(
-        &summaries, &objectMapSummaries, bytes, blockSize, references);
+        &summaries, &object_map_summaries, bytes, blockSize, references);
     if (summaries.isEmpty()) {
         return;
     }
@@ -1842,10 +1846,10 @@ void appendApfsReferencedObjectHeaderDetails(PartitionFileSystemDetection* detec
     detection->details.append(
         QStringLiteral("APFS referenced object headers in probe window: %1").arg(summaries.size()));
     detection->details.append(summaries);
-    if (!objectMapSummaries.isEmpty()) {
+    if (!object_map_summaries.isEmpty()) {
         detection->details.append(QStringLiteral("APFS object map details in probe window: %1")
-                                      .arg(objectMapSummaries.size()));
-        detection->details.append(objectMapSummaries);
+                                      .arg(object_map_summaries.size()));
+        detection->details.append(object_map_summaries);
     }
 }
 
@@ -1875,7 +1879,7 @@ void appendApfsCheckpointDetails(PartitionFileSystemDetection* detection,
 
 void appendApfsObjectDetails(PartitionFileSystemDetection* detection,
                              const QByteArray& bytes,
-                             uint32_t maxFileSystems) {
+                             uint32_t max_file_systems) {
     appendDetailIfNonZero(detection,
                           QStringLiteral("Space manager OID"),
                           littleEndian64(bytes, kApfsSpacemanOidOffset));
@@ -1886,69 +1890,69 @@ void appendApfsObjectDetails(PartitionFileSystemDetection* detection,
                           QStringLiteral("Reaper OID"),
                           littleEndian64(bytes, kApfsReaperOidOffset));
 
-    const QStringList volumeOids = apfsVolumeOids(bytes, maxFileSystems);
-    detection->details.append(QStringLiteral("Volume OID slots used: %1").arg(volumeOids.size()));
-    if (!volumeOids.isEmpty()) {
+    const QStringList volume_oids = apfsVolumeOids(bytes, max_file_systems);
+    detection->details.append(QStringLiteral("Volume OID slots used: %1").arg(volume_oids.size()));
+    if (!volume_oids.isEmpty()) {
         detection->details.append(
-            QStringLiteral("Volume OIDs: %1").arg(volumeOids.join(QStringLiteral(", "))));
+            QStringLiteral("Volume OIDs: %1").arg(volume_oids.join(QStringLiteral(", "))));
     }
 }
 
 QString apfsVolumeCandidateSummary(const QByteArray& bytes,
-                                   qsizetype blockOffset,
+                                   qsizetype block_offset,
                                    uint32_t blockSize) {
     QStringList parts;
     parts.append(QStringLiteral("APFS volume candidate block %1")
-                     .arg(static_cast<qulonglong>(blockOffset / blockSize)));
+                     .arg(static_cast<qulonglong>(block_offset / blockSize)));
     parts.append(QStringLiteral("index %1")
-                     .arg(littleEndian32(bytes, blockOffset + kApfsVolumeIndexOffset)));
+                     .arg(littleEndian32(bytes, block_offset + kApfsVolumeIndexOffset)));
 
     appendSummaryPartIfText(
         &parts,
         QStringLiteral("name"),
-        fixedUtf8Field(bytes, blockOffset + kApfsVolumeNameOffset, kApfsVolumeNameSize));
+        fixedUtf8Field(bytes, block_offset + kApfsVolumeNameOffset, kApfsVolumeNameSize));
     appendSummaryPartIfText(&parts,
                             QStringLiteral("uuid"),
-                            uuidField(bytes, blockOffset + kApfsVolumeUuidOffset));
+                            uuidField(bytes, block_offset + kApfsVolumeUuidOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("role"),
-                               littleEndian16(bytes, blockOffset + kApfsVolumeRoleOffset));
+                               littleEndian16(bytes, block_offset + kApfsVolumeRoleOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("reserve blocks"),
                                littleEndian64(bytes,
-                                              blockOffset + kApfsVolumeReserveBlockCountOffset));
+                                              block_offset + kApfsVolumeReserveBlockCountOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("quota blocks"),
                                littleEndian64(bytes,
-                                              blockOffset + kApfsVolumeQuotaBlockCountOffset));
+                                              block_offset + kApfsVolumeQuotaBlockCountOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("allocated blocks"),
                                littleEndian64(bytes,
-                                              blockOffset + kApfsVolumeAllocatedBlockCountOffset));
+                                              block_offset + kApfsVolumeAllocatedBlockCountOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("volume object map OID"),
-                               littleEndian64(bytes, blockOffset + kApfsVolumeObjectMapOidOffset));
+                               littleEndian64(bytes, block_offset + kApfsVolumeObjectMapOidOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("root tree OID"),
-                               littleEndian64(bytes, blockOffset + kApfsVolumeRootTreeOidOffset));
+                               littleEndian64(bytes, block_offset + kApfsVolumeRootTreeOidOffset));
     appendSummaryPartIfNonZero(&parts,
                                QStringLiteral("extentref tree OID"),
                                littleEndian64(bytes,
-                                              blockOffset + kApfsVolumeExtentrefTreeOidOffset));
+                                              block_offset + kApfsVolumeExtentrefTreeOidOffset));
     appendSummaryPartIfNonZero(
         &parts,
         QStringLiteral("snapshot metadata tree OID"),
-        littleEndian64(bytes, blockOffset + kApfsVolumeSnapshotMetadataTreeOidOffset));
+        littleEndian64(bytes, block_offset + kApfsVolumeSnapshotMetadataTreeOidOffset));
     return parts.join(QStringLiteral(", "));
 }
 
 /// The program that made the volume at @p blockOffset (apfs_formatted_by), added to
 /// @p formatters once.
 void appendApfsVolumeFormatter(const QByteArray& bytes,
-                               qsizetype blockOffset,
+                               qsizetype block_offset,
                                QStringList* formatters) {
     const QString formatter = fixedUtf8Field(bytes,
-                                             blockOffset + kApfsVolumeFormattedByOffset,
+                                             block_offset + kApfsVolumeFormattedByOffset,
                                              kApfsVolumeFormattedBySize);
     if (!formatter.isEmpty() && !formatters->contains(formatter)) {
         formatters->append(formatter);
@@ -1972,34 +1976,34 @@ void appendApfsVolumeCandidateDetails(PartitionFileSystemDetection* detection,
     }
 
     const qsizetype step = static_cast<qsizetype>(blockSize);
-    int candidateCount = 0;
-    QStringList candidateSummaries;
+    int candidate_count = 0;
+    QStringList candidate_summaries;
     QStringList formatters;
-    for (qsizetype blockOffset = step; blockOffset + kApfsVolumeMinimumBytes <= bytes.size();
-         blockOffset += step) {
+    for (qsizetype block_offset = step; block_offset + kApfsVolumeMinimumBytes <= bytes.size();
+         block_offset += step) {
         if (!matchesBytes(
-                bytes, blockOffset + kApfsVolumeMagicOffset, "APSB", kApfsVolumeMagicSize)) {
+                bytes, block_offset + kApfsVolumeMagicOffset, "APSB", kApfsVolumeMagicSize)) {
             continue;
         }
-        ++candidateCount;
-        if (candidateSummaries.size() < kMaxApfsVolumeCandidates) {
-            candidateSummaries.append(apfsVolumeCandidateSummary(bytes, blockOffset, blockSize));
+        ++candidate_count;
+        if (candidate_summaries.size() < kMaxApfsVolumeCandidates) {
+            candidate_summaries.append(apfsVolumeCandidateSummary(bytes, block_offset, blockSize));
         }
-        appendApfsVolumeFormatter(bytes, blockOffset, &formatters);
+        appendApfsVolumeFormatter(bytes, block_offset, &formatters);
     }
-    if (candidateCount == 0) {
+    if (candidate_count == 0) {
         return;
     }
 
     detection->details.append(
         QStringLiteral("APFS volume superblock candidates in probe window: %1")
-            .arg(candidateCount));
-    detection->details.append(candidateSummaries);
+            .arg(candidate_count));
+    detection->details.append(candidate_summaries);
     appendApfsFormatterDetails(detection, formatters);
-    if (candidateCount > candidateSummaries.size()) {
+    if (candidate_count > candidate_summaries.size()) {
         detection->details.append(
             QStringLiteral("APFS volume candidate output truncated after %1 entries")
-                .arg(candidateSummaries.size()));
+                .arg(candidate_summaries.size()));
     }
 }
 
@@ -2016,7 +2020,7 @@ std::optional<PartitionFileSystemDetection> detectApfsFamily(const QByteArray& b
     const uint32_t blockSize = littleEndian32(bytes, kApfsBlockSizeOffset);
     const uint64_t blockCount = littleEndian64(bytes, kApfsBlockCountOffset);
     const ApfsCheckpointValues checkpoint = apfsCheckpointValues(bytes);
-    const uint32_t maxFileSystems = littleEndian32(bytes, kApfsMaxFileSystemsOffset);
+    const uint32_t max_file_systems = littleEndian32(bytes, kApfsMaxFileSystemsOffset);
     appendApfsSizeDetails(&detection, blockSize, blockCount, partition_size_bytes);
     appendDetailIfText(&detection,
                        QStringLiteral("Container UUID"),
@@ -2042,14 +2046,14 @@ std::optional<PartitionFileSystemDetection> detectApfsFamily(const QByteArray& b
                           QStringLiteral("Checkpoint data blocks"),
                           checkpoint.data_blocks);
     appendApfsCheckpointDetails(&detection, checkpoint);
-    appendApfsObjectDetails(&detection, bytes, maxFileSystems);
+    appendApfsObjectDetails(&detection, bytes, max_file_systems);
     appendApfsSpaceManagerDetails(&detection, bytes, blockSize, blockCount);
     appendApfsVolumeCandidateDetails(&detection, bytes, blockSize);
-    auto objectReferences = apfsObjectReferences(bytes, blockSize, maxFileSystems);
-    appendApfsVisibleObjectMapTreeReferences(&objectReferences, bytes, blockSize);
-    appendApfsReferencedObjectHeaderDetails(&detection, bytes, blockSize, objectReferences);
-    appendApfsBtreeNodeDetails(&detection, bytes, blockSize, objectReferences);
-    appendDetailIfNonZero(&detection, QStringLiteral("Max file systems"), maxFileSystems);
+    auto object_references = apfsObjectReferences(bytes, blockSize, max_file_systems);
+    appendApfsVisibleObjectMapTreeReferences(&object_references, bytes, blockSize);
+    appendApfsReferencedObjectHeaderDetails(&detection, bytes, blockSize, object_references);
+    appendApfsBtreeNodeDetails(&detection, bytes, blockSize, object_references);
+    appendDetailIfNonZero(&detection, QStringLiteral("Max file systems"), max_file_systems);
     appendMetadataSanity(&detection,
                          QStringLiteral("APFS container block geometry is internally consistent"),
                          apfsMetadataWarnings(blockSize, blockCount, checkpoint));
@@ -2088,10 +2092,10 @@ std::optional<PartitionFileSystemDetection> detectSwapFamily(const QByteArray& b
 
     const uint32_t version = littleEndian32(bytes, kSwapVersionOffset);
     const uint32_t lastPage = littleEndian32(bytes, kSwapLastPageOffset);
-    const uint32_t badPages = littleEndian32(bytes, kSwapBadPagesOffset);
+    const uint32_t bad_pages = littleEndian32(bytes, kSwapBadPagesOffset);
     detection->details.append(QStringLiteral("Header version: %1").arg(version));
     detection->details.append(QStringLiteral("Last page: %1").arg(lastPage));
-    detection->details.append(QStringLiteral("Bad pages: %1").arg(badPages));
+    detection->details.append(QStringLiteral("Bad pages: %1").arg(bad_pages));
     appendDetailIfText(&*detection, QStringLiteral("UUID"), uuidField(bytes, kSwapUuidOffset));
     appendDetailIfText(&*detection,
                        QStringLiteral("Volume label"),
@@ -2137,9 +2141,9 @@ bool seekProbeDevice(QIODevice* device, uint64_t offsetBytes, QString* errorMess
 }
 
 std::optional<QByteArray> readProbeBytes(QIODevice* device,
-                                         qsizetype readLimit,
+                                         qsizetype read_limit,
                                          QString* errorMessage) {
-    const QByteArray bytes = device->read(readLimit);
+    const QByteArray bytes = device->read(read_limit);
     if (!bytes.isEmpty()) {
         return bytes;
     }
@@ -2185,29 +2189,29 @@ std::optional<PartitionFileSystemDetection> PartitionFileSystemDetector::detectB
         return std::nullopt;
     }
 
-    if (const auto swapDetection = detectSwapFamily(bytes, partition_size_bytes);
-        swapDetection.has_value()) {
-        return swapDetection;
+    if (const auto swap_detection = detectSwapFamily(bytes, partition_size_bytes);
+        swap_detection.has_value()) {
+        return swap_detection;
     }
-    if (const QString windowsFileSystem = detectWindowsBootSectorFamily(bytes);
-        !windowsFileSystem.isEmpty()) {
-        return rawDetection(windowsFileSystem);
+    if (const QString windows_file_system = detectWindowsBootSectorFamily(bytes);
+        !windows_file_system.isEmpty()) {
+        return rawDetection(windows_file_system);
     }
-    if (const auto xfsDetection = detectXfsFamily(bytes); xfsDetection.has_value()) {
-        return xfsDetection;
+    if (const auto xfs_detection = detectXfsFamily(bytes); xfs_detection.has_value()) {
+        return xfs_detection;
     }
-    if (const auto btrfsDetection = detectBtrfsFamily(bytes); btrfsDetection.has_value()) {
-        return btrfsDetection;
+    if (const auto btrfs_detection = detectBtrfsFamily(bytes); btrfs_detection.has_value()) {
+        return btrfs_detection;
     }
-    if (const auto apfsDetection = detectApfsFamily(bytes, partition_size_bytes);
-        apfsDetection.has_value()) {
-        return apfsDetection;
+    if (const auto apfs_detection = detectApfsFamily(bytes, partition_size_bytes);
+        apfs_detection.has_value()) {
+        return apfs_detection;
     }
-    if (const auto hfsDetection = detectHfsPlusFamily(bytes); hfsDetection.has_value()) {
-        return hfsDetection;
+    if (const auto hfs_detection = detectHfsPlusFamily(bytes); hfs_detection.has_value()) {
+        return hfs_detection;
     }
-    if (const auto extDetection = detectExtFamily(bytes); extDetection.has_value()) {
-        return extDetection;
+    if (const auto ext_detection = detectExtFamily(bytes); ext_detection.has_value()) {
+        return ext_detection;
     }
     return std::nullopt;
 }
@@ -2233,10 +2237,10 @@ std::optional<QByteArray> PartitionFileSystemDetector::readProbeBytesFromDeviceP
     if (!validateProbeReadRequest(device_path, partition_offset_bytes, error_message)) {
         return std::nullopt;
     }
-    QString openError;
-    auto device = openFileOrRawDeviceReadOnly(device_path, &openError);
+    QString open_error;
+    const auto device = openFileOrRawDeviceReadOnly(device_path, &open_error);
     if (!device) {
-        setProbeError(error_message, QStringLiteral("Raw probe open failed: %1").arg(openError));
+        setProbeError(error_message, QStringLiteral("Raw probe open failed: %1").arg(open_error));
         return std::nullopt;
     }
     if (!seekProbeDevice(device.get(), partition_offset_bytes, error_message)) {
@@ -2276,11 +2280,11 @@ std::optional<PartitionFileSystemDetection> PartitionFileSystemDetector::detectF
         setProbeError(error_message, QStringLiteral("No filesystem signature detected"));
         return std::nullopt;
     }
-    const ApfsSupplementalInput supplementalInput{.probeBytes = &*bytes,
-                                                  .device = device,
-                                                  .partitionOffsetBytes = partition_offset_bytes,
-                                                  .partitionSizeBytes = partition_size_bytes};
-    appendApfsSupplementalSpaceManagerDetails(&*detection, supplementalInput, error_message);
+    const ApfsSupplementalInput supplemental_input{.probe_bytes = &*bytes,
+                                                   .device = device,
+                                                   .partitionOffsetBytes = partition_offset_bytes,
+                                                   .partitionSizeBytes = partition_size_bytes};
+    appendApfsSupplementalSpaceManagerDetails(&*detection, supplemental_input, error_message);
     if (error_message != nullptr) {
         error_message->clear();
     }
@@ -2298,10 +2302,10 @@ std::optional<PartitionFileSystemDetection> PartitionFileSystemDetector::detectF
     if (!validateProbeReadRequest(device_path, partition_offset_bytes, error_message)) {
         return std::nullopt;
     }
-    QString openError;
-    auto device = openFileOrRawDeviceReadOnly(device_path, &openError);
+    QString open_error;
+    const auto device = openFileOrRawDeviceReadOnly(device_path, &open_error);
     if (!device) {
-        setProbeError(error_message, QStringLiteral("Raw probe open failed: %1").arg(openError));
+        setProbeError(error_message, QStringLiteral("Raw probe open failed: %1").arg(open_error));
         return std::nullopt;
     }
     return detectFromDevice(

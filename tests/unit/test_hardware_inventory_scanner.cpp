@@ -155,7 +155,7 @@ void TestHardwareInventoryScanner::batteryInfo_defaults() {
     // defaults when Win32_Battery returns no row (922-933). health_percent is serialized
     // unconditionally (app_readonly_actions.cpp:2324) and drives the degraded-battery
     // warning (diagnostic_controller.cpp:792-796), and the health computation (928-932)
-    // is gated on the capacities being 0 -- so a lost or wrong member initialiser here
+    // is gated on the capacities being 0 -- so a lost or wrong member initializer here
     // surfaces as a fabricated battery health.
     QCOMPARE(info.design_capacity, 0u);
     QCOMPARE(info.full_charge_capacity, 0u);

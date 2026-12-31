@@ -6,8 +6,11 @@
 ///        (Codex B6-19): compressToZip must not clobber an existing output, and
 ///        a normal compress -> extract round trip must still work.
 
+#include "sak/app_paths.h"
 #include "sak/file_explorer_archive_service.h"
 
+#include <QBuffer>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -17,6 +20,8 @@
 
 #include <windows.h>
 
+#include <private/qzipreader_p.h>
+#include <private/qzipwriter_p.h>
 #include <winioctl.h>
 
 using sak::FileExplorerArchiveService;
@@ -32,6 +37,9 @@ class FileExplorerArchiveServiceTests : public QObject {
     }
 
 private Q_SLOTS:
+    void initTestCase();
+    void cleanupTestCase();
+    void fixturesLiveInThisRunsFolderUnderTheAppFolder();
     void compressToZip_refusesExistingOutputWithoutClobber();
     void compressThenExtract_roundTrips();
     void compressToZip_missingSourceFailsClosed();
@@ -39,10 +47,47 @@ private Q_SLOTS:
     void compressToZip_refusesAnArchiveInsideASourceFolder();
     void extractZip_refusesAnEntryWhoseDeclaredSizeIsALie();
     void extractZip_refusesAnEntryThatOverProducesItsDeclaredSize();
+    void aZipWithoutZip64CountsAtMost65535Entries();
     void compressToZip_refusesMoreEntriesThanAZipCanCount();
     void compressToZip_refusesAFileLargerThanAZipEntryCanHold();
     void compressToZip_doesNotFollowADirectoryJunction();
 };
+
+// The fixtures are QTemporaryDirs, removed when each test returns, passing or failing. They used
+// to sit in the account's %TEMP%, where a run ended from outside (a time limit, a stopped job) left
+// them for good: testpc2's Technician TEMP held four of 50,000-65,000 entries each, the 65,535
+// folders of compressToZip_refusesMoreEntriesThanAZipCanCount (2026-11-23). As the app does, the
+// suite points TEMP at its own run folder in the program's data\temp, removes it at the end, and
+// first removes the run folders of earlier runs whose process is gone.
+void FileExplorerArchiveServiceTests::initTestCase() {
+    sak::app_paths::removeStaleSessionTempDirectories();
+    const auto run = sak::app_paths::establishSessionTempDirectory();
+    QVERIFY2(run.has_value(), qPrintable(run ? QString() : run.error()));
+}
+
+void FileExplorerArchiveServiceTests::cleanupTestCase() {
+    sak::app_paths::removeSessionTempDirectory();
+}
+
+void FileExplorerArchiveServiceTests::fixturesLiveInThisRunsFolderUnderTheAppFolder() {
+    const QString run = QDir::cleanPath(sak::app_paths::sessionTempDirectory());
+    const QString data_temp = QDir::cleanPath(sak::app_paths::tempDirectory());
+    QVERIFY2(!run.isEmpty() && run.startsWith(data_temp + QLatin1Char('/')), qPrintable(run));
+    QVERIFY2(QFileInfo(run).fileName().startsWith(
+                 QStringLiteral("run-%1-").arg(QCoreApplication::applicationPid())),
+             qPrintable(run));
+    QString kept;
+    {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        kept = QDir::cleanPath(dir.path());
+        QVERIFY2(
+            kept.startsWith(run + QLatin1Char('/')),
+            qPrintable(
+                QStringLiteral("a fixture at %1, outside this run's folder %2").arg(kept, run)));
+    }
+    QVERIFY2(!QFileInfo::exists(kept), qPrintable(kept));
+}
 
 void FileExplorerArchiveServiceTests::compressToZip_doesNotFollowADirectoryJunction() {
     // Qt reports a directory junction as a directory, not a symlink, so the symlink checks let it
@@ -89,49 +134,80 @@ void FileExplorerArchiveServiceTests::compressToZip_doesNotFollowADirectoryJunct
     QCOMPARE(paths, (QStringList{QStringLiteral("bundle"), QStringLiteral("bundle/kept.txt")}));
 }
 
-void FileExplorerArchiveServiceTests::compressToZip_refusesMoreEntriesThanAZipCanCount() {
-    // QZipWriter writes no ZIP64 records, so the End-Of-Central-Directory entry count is 16-bit.
-    // The compress cap used to be the 100,000-entry READ cap: an archive of 65,536 entries was
-    // written, reported ok, and read back with its count wrapped to 0 -- the explorer's own
-    // Extract then "succeeded" with nothing. Two guards hold the 65,535 limit: the directory walk
-    // stops at it, and the final count catches sources that add up past it after a walk that
-    // completed. Each fixture reaches exactly one of them.
+void FileExplorerArchiveServiceTests::aZipWithoutZip64CountsAtMost65535Entries() {
+    // Why the limit is 65,535: QZipWriter writes no ZIP64 records, so the End-Of-Central-Directory
+    // entry count is 16-bit. An archive of 65,535 entries reads back whole; one of 65,536 is
+    // written with no error and reads back with its count wrapped to 0, so the explorer's own
+    // Extract "succeeded" with nothing. Built in memory: 65,536 folders on disk made the suite slow
+    // enough for a time limit to end it (testpc2, 2026-11-16/17).
     constexpr int kZipMaxEntries = 0xFFFF;
+    const auto entries_read_back = [](int written) {
+        QBuffer archive;
+        archive.open(QIODevice::ReadWrite);
+        {
+            QZipWriter writer(&archive);
+            for (int index = 0; index < written; ++index) {
+                writer.addDirectory(QString::number(index));
+            }
+            writer.close();
+        }
+        archive.seek(0);
+        const QZipReader reader(&archive);
+        return static_cast<int>(reader.fileInfoList().size());
+    };
+    QCOMPARE(entries_read_back(kZipMaxEntries), kZipMaxEntries);
+    QVERIFY(entries_read_back(kZipMaxEntries + 1) != kZipMaxEntries + 1);
+    QCOMPARE(FileExplorerArchiveService::zipEntryLimitForTesting(), kZipMaxEntries);
+}
+
+void FileExplorerArchiveServiceTests::compressToZip_refusesMoreEntriesThanAZipCanCount() {
+    // The compress cap used to be the 100,000-entry READ cap, past the 65,535 a zip without ZIP64
+    // can count (aZipWithoutZip64CountsAtMost65535Entries). Two guards hold the limit: the
+    // directory walk stops at it, and the final count catches sources that add up past it after a
+    // walk that completed. Each fixture reaches exactly one of them. The test hook holds the
+    // limit to a few entries, so the same guards are reached with a handful of folders rather
+    // than 65,535.
+    constexpr int kLimit = 8;
+    FileExplorerArchiveService::setZipEntryLimitForTesting(kLimit);
+    const auto real_limit =
+        qScopeGuard([] { FileExplorerArchiveService::setZipEntryLimitForTesting(0); });
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QDir root(dir.path());
-    // The bundle's own entry plus kZipMaxEntries - 1 subdirectories is exactly the limit.
+    // The bundle's own entry plus kLimit - 1 subdirectories is exactly the limit.
     QVERIFY(root.mkdir(QStringLiteral("bundle")));
     const QDir bundle(root.filePath(QStringLiteral("bundle")));
-    for (int index = 0; index < kZipMaxEntries - 1; ++index) {
+    for (int index = 0; index < kLimit - 1; ++index) {
         QVERIFY(bundle.mkdir(QString::number(index)));
     }
     const QString extra = root.filePath(QStringLiteral("extra.txt"));
     writeFile(extra, QByteArrayLiteral("x"));
     const QString refusal =
         QStringLiteral("Archive exceeds the %1-entry limit; refusing to write a partial archive.")
-            .arg(kZipMaxEntries);
+            .arg(kLimit);
 
-    // The walk reaches the limit with one subdirectory left: the walk guard refuses.
+    // The walk reaches the limit with one subdirectory left: the walk guard refuses there.
     const QString walk_out = root.filePath(QStringLiteral("walk.zip"));
     const auto walk = FileExplorerArchiveService::compressToZip(walk_out, {extra, bundle.path()});
-    QVERIFY2(!walk.ok, "an archive past the 16-bit entry count must be refused");
+    QVERIFY2(!walk.ok, "an archive past the entry limit must be refused");
     QCOMPARE(walk.blockers, QStringList{refusal});
+    QCOMPARE(walk.entries, kLimit);
     QVERIFY(!QFile::exists(walk_out));
 
     // The walk completes at the limit and the next source passes it: the final count refuses.
     const QString sum_out = root.filePath(QStringLiteral("sum.zip"));
     const auto sum = FileExplorerArchiveService::compressToZip(sum_out, {bundle.path(), extra});
-    QVERIFY2(!sum.ok, "sources that add up past the entry count must be refused");
+    QVERIFY2(!sum.ok, "sources that add up past the entry limit must be refused");
     QCOMPARE(sum.blockers, QStringList{refusal});
+    QCOMPARE(sum.entries, kLimit + 1);
     QVERIFY(!QFile::exists(sum_out));
 
     // At the limit itself the archive is written, and it reads back whole.
     const QString full_out = root.filePath(QStringLiteral("full.zip"));
     const auto full = FileExplorerArchiveService::compressToZip(full_out, {bundle.path()});
     QVERIFY2(full.ok, qPrintable(full.blockers.join(QStringLiteral("; "))));
-    QCOMPARE(full.entries, kZipMaxEntries);
-    QCOMPARE(FileExplorerArchiveService::listEntries(full_out).total_entries, kZipMaxEntries);
+    QCOMPARE(full.entries, kLimit);
+    QCOMPARE(FileExplorerArchiveService::listEntries(full_out).total_entries, kLimit);
 }
 
 void FileExplorerArchiveServiceTests::compressToZip_refusesAFileLargerThanAZipEntryCanHold() {

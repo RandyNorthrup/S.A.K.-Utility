@@ -56,7 +56,7 @@ void TestConnectivityTester::pingConfig_defaults() {
 
     // Pin the shipped VALUES, not each constant against itself: comparing
     // config.count to netdiag::kDefaultPingCount merely restates the member
-    // initialiser (connectivity_tester.h:28-32), so both sides move together.
+    // initializer (connectivity_tester.h:28-32), so both sides move together.
     // traceroute/MTR pass kDefaultPingPacketSize to sendIcmpEcho unsanitized
     // (connectivity_tester.cpp:507, :572), so the literal values matter.
     QCOMPARE(config.count, 10);
@@ -143,7 +143,7 @@ void TestConnectivityTester::cancel_stopsPingLoopEarly() {
     const auto cancelled = complete_spy.takeFirst().at(0).value<PingResult>();
     QCOMPARE(cancelled.sent, 1);
 
-    // ping() re-arms the flag at :429: the next run is not still cancelled.
+    // ping() re-arms the flag at :429: the next run is not still canceled.
     QObject::disconnect(cancelOnFirstReply);
     config.count = 3;
     tester.ping(config);
@@ -261,7 +261,7 @@ void TestConnectivityTester::ping_clampsOutOfRangeCountBeforeLooping() {
     const auto result = complete_spy.takeFirst().at(0).value<PingResult>();
     QCOMPARE(result.resolvedIP, QStringLiteral("127.0.0.1"));
     // Proves ping() actually runs its config through sanitizeConfig(): `sent` counts real
-    // attempts, so a clamped count yields kMinPingCount attempts, while an unsanitised
+    // attempts, so a clamped count yields kMinPingCount attempts, while an unsanitized
     // count of 0 never enters the loop body and would leave sent == 0.
     QCOMPARE(result.sent, netdiag::kMinPingCount);
     QCOMPARE(result.replies.size(), static_cast<qsizetype>(netdiag::kMinPingCount));

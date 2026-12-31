@@ -473,7 +473,7 @@ private Q_SLOTS:
         DuplicateFinderWorker::Config config;
         config.scanDirectories << "C:\\nonexistent";
         DuplicateFinderWorker worker(config);
-        // Negative control first: a fresh, never-started worker is NOT cancelled and NOT
+        // Negative control first: a fresh, never-started worker is NOT canceled and NOT
         // executing. Without it the assertion below is one-sided -- a stopRequested() that
         // simply returns true satisfies it, and requestStop() is never proven to be what
         // flipped the flag.

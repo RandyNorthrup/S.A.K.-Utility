@@ -20,8 +20,8 @@ public:
     explicit GzipDecompressor(QObject* parent = nullptr);
     ~GzipDecompressor() override;
 
-    qint64 uncompressedSize() const override { return -1; }
-    QString formatName() const override { return "gzip"; }
+    [[nodiscard]] qint64 uncompressedSize() const override { return -1; }
+    [[nodiscard]] QString formatName() const override { return "gzip"; }
 
 protected:
     bool initStream() override;

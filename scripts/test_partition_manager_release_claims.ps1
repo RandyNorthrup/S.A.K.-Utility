@@ -26,6 +26,7 @@ $Script:Words = 'Words the site may use. Back up before changing a disk.'
 $matrix = Get-Content -LiteralPath (Join-Path $Script:ProjectRoot 'certification\PARTITION_MANAGER_CERTIFICATION_MATRIX.json') -Raw | ConvertFrom-Json
 $Script:VhdIds = @($matrix.vhd_scenarios | ForEach-Object { "$($_.id)" })
 $Script:ExternalIds = @($matrix.external_gates | ForEach-Object { "$($_.id)" })
+$Script:SupplementaryIds = @($matrix.supplementary_gates | ForEach-Object { "$($_.id)" })
 $Script:FirstVhd = @($matrix.vhd_scenarios)[0]
 $Script:FirstExternal = @($matrix.external_gates)[0]
 
@@ -35,6 +36,8 @@ function New-Status {
         tool = 'partition-manager-certification-status'; schema_version = 2; claim_level = $Level
         vhd_data_disk = [pscustomobject]@{ passed = $Script:VhdIds.Count - $VhdGaps.Count; required = $Script:VhdIds.Count; incomplete_ids = @($VhdGaps) }
         external_gates = [pscustomobject]@{ passed = $Script:ExternalIds.Count - $ExternalGaps.Count; required = $Script:ExternalIds.Count; incomplete_ids = @($ExternalGaps) }
+        # Supplementary rows (v0.9.4) are no part of the level: none accepted here, and no level changes.
+        supplementary_gates = [pscustomobject]@{ passed = 0; required = $Script:SupplementaryIds.Count; incomplete_ids = @($Script:SupplementaryIds) }
         virtual_where_a_device_matters = @($Virtual)
         site_wording = $Script:Words
         rows = @($Rows)
@@ -52,11 +55,16 @@ function New-Skeleton {
             '### Historical checkpoints', 'Historical claim level: `CodeCompleteOnly` in that historical record.') -join "`n") + "`n"
 }
 
+# How long one checker run may take. It returns as soon as the child exits (a few seconds alone), so the
+# bound costs a passing run nothing; 60 s failed on a loaded test PC (T2 r4: a child pwsh outlived it and
+# the tree cleanup overran too).
+$Script:CheckerTimeoutSeconds = 240
+
 function Invoke-Checker {
     param([string]$Fixture, [string]$StatusPath, [switch]$Update)
     $arguments = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $Fixture 'scripts\check_partition_manager_release_claims.ps1'), '-StatusPath', $StatusPath)
     if ($Update) { $arguments += '-Update' }
-    return (Invoke-CapturedProcess -FilePath (Get-Process -Id $PID).Path -Arguments $arguments -TimeoutSeconds 60)
+    return (Invoke-CapturedProcess -FilePath (Get-Process -Id $PID).Path -Arguments $arguments -TimeoutSeconds $Script:CheckerTimeoutSeconds)
 }
 
 function Get-Block {

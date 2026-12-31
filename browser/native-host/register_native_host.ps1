@@ -9,18 +9,20 @@
 #   ./register_native_host.ps1 [-ExtensionId <id>] [-ExePath <path-to-sak_utility.exe>]
 #   ./register_native_host.ps1 -Unregister
 #
-# ExtensionId defaults to the pinned production id; pass it only for an unpacked
-# build with a different key, in which case the id is shown on chrome://extensions
-# after you load the unpacked extension from browser/extension. ExePath defaults to
-# the built Debug binary beside this repo; pass it explicitly for a Release/installed
-# build.
+# ExtensionId defaults to the shared extension's id: chrome-control-mcp's Chrome Web Store
+# item, which the vendored unpacked build (browser/shared-extension, the release's
+# browser-extension folder) also gets, because its manifest carries the store's public key.
+# Pass another id only for an unpacked build with a different key; chrome://extensions shows
+# it. ExePath defaults to the built Debug binary beside this repo; pass it explicitly for a
+# Release/installed build. The app's own installer does all of this for a technician; this
+# script is for development.
 
 [CmdletBinding(DefaultParameterSetName = "Register")]
 param(
-    # Defaults to the pinned production extension id (browser/extension/manifest.json "key").
+    # Defaults to the shared extension's store id (browser/shared-extension/manifest.json "key").
     # Pass a different id only when testing an unpacked build with a different key.
     [Parameter(ParameterSetName = "Register")]
-    [string]$ExtensionId = "ofodhfbipljnhenjjjpbdaglkjdphoec",
+    [string]$ExtensionId = "mbkacllnbffbadcajpkkpelifdkfgcbd",
 
     # Validation runs only at binding time, so an omitted -ExePath still takes the
     # documented Debug default below while an explicitly-passed empty value fails

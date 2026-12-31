@@ -80,9 +80,9 @@ constexpr int kMillisecondsPerMinute = sak::kMillisecondsPerSecond * sak::kSecon
         return std::unexpected(QStringLiteral(
             "Microsoft Defender has no registered install location "
             "(HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\InstallLocation is missing). Defender "
-            "may be removed or turned off in favour of another antivirus."));
+            "may be removed or turned off in favor of another antivirus."));
     }
-    std::wstring buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    std::wstring buffer((bytes / sizeof(wchar_t)) + 1, L'\0');
     if (rc == ERROR_SUCCESS) {
         rc = RegGetValueW(HKEY_LOCAL_MACHINE,
                           kDefenderRegistryKey,
@@ -216,48 +216,60 @@ MicrosoftDefenderAction::Verdict MicrosoftDefenderAction::verdictFor(DefenderOpe
                                                                      const ProcessResult& result) {
     const QString what = operationName(operation);
     if (result.cancelled) {
-        return {DefenderOutcome::Cancelled, false, QStringLiteral("%1 was cancelled.").arg(what)};
+        return {
+            .outcome = DefenderOutcome::Cancelled,
+            .success = false,
+            .message = QStringLiteral("%1 was canceled.").arg(what),
+        };
     }
     if (result.timed_out) {
-        return {DefenderOutcome::TimedOut,
-                false,
-                QStringLiteral("%1 did not finish within %2 minutes and was stopped.")
-                    .arg(what)
-                    .arg(timeoutMs(operation) / kMillisecondsPerMinute)};
+        return {
+            .outcome = DefenderOutcome::TimedOut,
+            .success = false,
+            .message = QStringLiteral("%1 did not finish within %2 minutes and was stopped.")
+                           .arg(what)
+                           .arg(timeoutMs(operation) / kMillisecondsPerMinute),
+        };
     }
     if (result.exit_status != 0) {
         return {
-            DefenderOutcome::Failed,
-            false,
-            withDetail(QStringLiteral("%1 failed: MpCmdRun.exe terminated abnormally.").arg(what),
-                       result)};
+            .outcome = DefenderOutcome::Failed,
+            .success = false,
+            .message = withDetail(
+                QStringLiteral("%1 failed: MpCmdRun.exe terminated abnormally.").arg(what), result),
+        };
     }
     if (result.exit_code == 0) {
         return isScan(operation)
-                   ? Verdict{DefenderOutcome::Clean,
-                             true,
-                             QStringLiteral("%1 finished: no threats found, or every threat found "
+                   ? Verdict{.outcome=DefenderOutcome::Clean,
+                             .success=true,
+                             .message=QStringLiteral("%1 finished: no threats found, or every threat found "
                                             "was remediated.")
-                                 .arg(what)}
-                   : Verdict{DefenderOutcome::SignaturesUpdated,
-                             true,
-                             QStringLiteral("%1 finished: security intelligence is up to date.")
-                                 .arg(what)};
+                                 .arg(what),}
+                   : Verdict{.outcome=DefenderOutcome::SignaturesUpdated,
+                             .success=true,
+                             .message=QStringLiteral("%1 finished: security intelligence is up to date.")
+                                 .arg(what),};
     }
     if (isScan(operation) && result.exit_code == kMpCmdRunScanAttentionExitCode) {
-        return {DefenderOutcome::ThreatsNeedAttention,
-                false,
-                QStringLiteral("%1 finished with exit code 2: Microsoft Defender found malware "
-                               "that was not remediated or needs user action, or the scan hit "
-                               "errors. Review Windows Security > Virus & threat protection > "
-                               "Protection history.")
-                    .arg(what)};
+        return {
+            .outcome = DefenderOutcome::ThreatsNeedAttention,
+            .success = false,
+            .message = QStringLiteral(
+                           "%1 finished with exit code 2: Microsoft Defender found malware "
+                           "that was not remediated or needs user action, or the scan hit "
+                           "errors. Review Windows Security > Virus & threat protection > "
+                           "Protection history.")
+                           .arg(what),
+        };
     }
-    return {DefenderOutcome::Failed,
-            false,
-            withDetail(QStringLiteral("%1 failed: MpCmdRun.exe exited with code %2.")
-                           .arg(what, exitCodeText(result.exit_code)),
-                       result)};
+    return {
+        .outcome = DefenderOutcome::Failed,
+        .success = false,
+        .message = withDetail(QStringLiteral("%1 failed: MpCmdRun.exe exited with code %2.")
+                                  .arg(what, exitCodeText(result.exit_code)),
+                              result),
+    };
 }
 
 std::expected<QString, QString> MicrosoftDefenderAction::mpCmdRunPathFromInstallLocation(
@@ -298,7 +310,7 @@ std::expected<QString, QString> MicrosoftDefenderAction::mpCmdRunPathFromInstall
 void MicrosoftDefenderAction::execute() {
     const QDateTime started = QDateTime::currentDateTime();
     if (isCancelled()) {
-        emitCancelledResult(QStringLiteral("%1 was cancelled.").arg(name()), started);
+        emitCancelledResult(QStringLiteral("%1 was canceled.").arg(name()), started);
         return;
     }
     setStatus(ActionStatus::Running);
@@ -322,14 +334,16 @@ QuickAction::ExecutionResult MicrosoftDefenderAction::runMpCmdRun(const QString&
                                                                   const QDateTime& started) {
     Q_EMIT executionProgress(QStringLiteral("%1 running...").arg(name()), progress::kStep10);
     const ProcessResult proc =
-        runProcess(mpcmdrun, mpCmdRunArguments(m_operation), timeoutMs(m_operation), [this]() {
+        runProcess(mpcmdrun, mpCmdRunArguments(m_operation), timeoutMs(m_operation), [this] {
             return isCancelled();
         });
-    QStringList log_lines{QStringLiteral("MpCmdRun: %1 %2")
-                              .arg(mpcmdrun, mpCmdRunArguments(m_operation).join(QLatin1Char(' '))),
-                          QStringLiteral("Exit code: %1").arg(exitCodeText(proc.exit_code))};
+    QStringList log_lines{
+        QStringLiteral("MpCmdRun: %1 %2")
+            .arg(mpcmdrun, mpCmdRunArguments(m_operation).join(QLatin1Char(' '))),
+        QStringLiteral("Exit code: %1").arg(exitCodeText(proc.exit_code)),
+    };
     // Stopping MpCmdRun.exe does not stop a scan the Defender service is running for it. A scan
-    // that was cancelled or ran out of time is cancelled in the service too, so "stopped" means
+    // that was canceled or ran out of time is canceled in the service too, so "stopped" means
     // the scan really stopped.
     if (isScan(m_operation) && (proc.cancelled || proc.timed_out)) {
         cancelServiceScan(mpcmdrun, &log_lines);
@@ -357,7 +371,7 @@ void MicrosoftDefenderAction::cancelServiceScan(const QString& mpcmdrun,
                                             {QStringLiteral("-Scan"), QStringLiteral("-Cancel")},
                                             kDefenderScanCancelTimeoutMs);
     log_lines->append(cancel.completedSuccessfully()
-                          ? QStringLiteral("Defender service scan cancelled (MpCmdRun -Scan "
+                          ? QStringLiteral("Defender service scan canceled (MpCmdRun -Scan "
                                            "-Cancel)")
                           : withDetail(QStringLiteral("MpCmdRun -Scan -Cancel did not confirm the "
                                                       "service scan stopped (exit code %1).")

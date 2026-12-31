@@ -1,0 +1,85 @@
+{
+ "provider": "zai",
+ "step": "0-first-call-with-tools",
+ "capturedAt": "2026-10-13",
+ "billed": true,
+ "source": "prior research's Z.ai tool-round capture 0-first-call-with-tools (MIT, same owner, f3941b85), converted to this schema; no headers were recorded",
+ "request": {
+  "method": "POST",
+  "url": "https://api.z.ai/api/paas/v4/chat/completions",
+  "body": {
+   "model": "glm-5.3-flash",
+   "max_tokens": 300,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "description": "Read a file.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ]
+      }
+     }
+    }
+   ],
+   "tool_choice": "required",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Read the file a.txt with the tool, then tell me what it says."
+    }
+   ]
+  }
+ },
+ "response": {
+  "status": 200,
+  "body": {
+   "choices": [
+    {
+     "finish_reason": "tool_calls",
+     "index": 0,
+     "message": {
+      "content": "",
+      "reasoning_content": "The user wants me to read the file a.txt. I'll call the read_file tool with path \"a.txt\".",
+      "role": "assistant",
+      "tool_calls": [
+       {
+        "function": {
+         "arguments": "{\"path\":\"a.txt\"}",
+         "name": "read_file"
+        },
+        "id": "call_-7184280993900000492",
+        "index": 0,
+        "type": "function"
+       }
+      ]
+     }
+    }
+   ],
+   "created": 1791834945,
+   "id": "20261013035541693f3579eb994327",
+   "model": "glm-5.3-flash",
+   "object": "chat.completion",
+   "request_id": "20261013035541693f3579eb994327",
+   "usage": {
+    "completion_tokens": 37,
+    "completion_tokens_details": {
+     "reasoning_tokens": 24
+    },
+    "prompt_tokens": 168,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "total_tokens": 205
+   }
+  }
+ }
+}

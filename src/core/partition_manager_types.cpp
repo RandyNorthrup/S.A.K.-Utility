@@ -121,6 +121,7 @@ QStringList buildPartitionOperationNames() {
     names += advancedPartitionOperationNames();
     names += apfsOperationNames();
     names += hfsOperationNames();
+    names += QStringLiteral("Sanitize Disk");
     return names;
 }
 
@@ -131,6 +132,19 @@ QString toDisplayString(PartitionOperationType type) {
     const int index = static_cast<int>(type);
     return index >= 0 && index < kNames.size() ? kNames.at(index)
                                                : QStringLiteral("Unknown Operation");
+}
+
+QString nvmeSanitizeMethodText(const QString& method) {
+    if (method == QStringLiteral("block-erase")) {
+        return QStringLiteral("Block Erase");
+    }
+    if (method == QStringLiteral("crypto-erase")) {
+        return QStringLiteral("Crypto Erase");
+    }
+    if (method == QStringLiteral("overwrite")) {
+        return QStringLiteral("Overwrite");
+    }
+    return method;
 }
 
 QString toDisplayString(OperationRisk risk) {
@@ -159,7 +173,7 @@ QString toDisplayString(PartitionManagerState state) {
         QStringLiteral("Applying operations"),
         QStringLiteral("Verifying"),
         QStringLiteral("Failed"),
-        QStringLiteral("Cancelled"),
+        QStringLiteral("Canceled"),
     };
     const int index = static_cast<int>(state);
     return index >= 0 && index < kNames.size() ? kNames.at(index) : QStringLiteral("Unknown");

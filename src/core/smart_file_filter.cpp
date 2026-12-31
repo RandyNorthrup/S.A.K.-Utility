@@ -26,7 +26,7 @@ SmartFileFilter::SmartFileFilter(const SmartFilter& rules) : m_rules(rules) {
 
     // Convert lists to sets for faster lookup
     for (const QString& file : m_rules.dangerous_files) {
-        m_dangerousFilesSet.insert(file.toLower());
+        m_dangerous_files_set.insert(file.toLower());
     }
 
     // Defense in depth: the registry-hive protections are non-negotiable. A caller can
@@ -34,11 +34,11 @@ SmartFileFilter::SmartFileFilter(const SmartFilter& rules) : m_rules(rules) {
     // them, so re-union the mandatory set -- NTUSER.DAT and friends can never be
     // filtered back in as copyable and corrupt a live profile on restore.
     for (const QString& file : SmartFilter::mandatoryDangerousFiles()) {
-        m_dangerousFilesSet.insert(file.toLower());
+        m_dangerous_files_set.insert(file.toLower());
     }
 
     for (const QString& folder : m_rules.exclude_folders) {
-        m_excludeFoldersSet.insert(folder.toLower());
+        m_exclude_folders_set.insert(folder.toLower());
     }
 }
 
@@ -46,23 +46,23 @@ void SmartFileFilter::setRules(const SmartFilter& rules) {
     m_rules = rules;
     compileRegexPatterns();
 
-    m_dangerousFilesSet.clear();
+    m_dangerous_files_set.clear();
     for (const QString& file : m_rules.dangerous_files) {
-        m_dangerousFilesSet.insert(file.toLower());
+        m_dangerous_files_set.insert(file.toLower());
     }
     // Mandatory registry-hive protections survive any supplied rules (see ctor).
     for (const QString& file : SmartFilter::mandatoryDangerousFiles()) {
-        m_dangerousFilesSet.insert(file.toLower());
+        m_dangerous_files_set.insert(file.toLower());
     }
 
-    m_excludeFoldersSet.clear();
+    m_exclude_folders_set.clear();
     for (const QString& folder : m_rules.exclude_folders) {
-        m_excludeFoldersSet.insert(folder.toLower());
+        m_exclude_folders_set.insert(folder.toLower());
     }
 }
 
 void SmartFileFilter::compileRegexPatterns() {
-    m_compiledPatterns.clear();
+    m_compiled_patterns.clear();
     m_invalidPatterns.clear();
 
     for (const QString& pattern : m_rules.exclude_patterns) {
@@ -77,7 +77,7 @@ void SmartFileFilter::compileRegexPatterns() {
         } else {
             const QRegularExpression regex(pattern, QRegularExpression::CaseInsensitiveOption);
             if (regex.isValid()) {
-                m_compiledPatterns.append(regex);
+                m_compiled_patterns.append(regex);
                 continue;
             }
             error = regex.errorString();
@@ -124,11 +124,11 @@ bool SmartFileFilter::shouldExcludeFile(const QFileInfo& fileInfo,
 
 bool SmartFileFilter::shouldExcludeFolder(const QFileInfo& folderInfo,
                                           const QString& profilePath) const {
-    const QString folderName = folderInfo.fileName();
+    const QString folder_name = folderInfo.fileName();
     const QString absolutePath = folderInfo.absoluteFilePath();
 
     // Check if folder name is in exclusion list
-    if (m_excludeFoldersSet.contains(folderName.toLower())) {
+    if (m_exclude_folders_set.contains(folder_name.toLower())) {
         return true;
     }
 
@@ -155,11 +155,11 @@ bool SmartFileFilter::exceedsSizeLimit(qint64 size) const {
 }
 
 bool SmartFileFilter::isDangerousFile(const QString& fileName) const {
-    return m_dangerousFilesSet.contains(fileName.toLower());
+    return m_dangerous_files_set.contains(fileName.toLower());
 }
 
 bool SmartFileFilter::matchesPattern(const QString& fileName) const {
-    return std::ranges::any_of(m_compiledPatterns,
+    return std::ranges::any_of(m_compiled_patterns,
 
                                [&fileName](const QRegularExpression& regex) {
                                    return regex.match(fileName).hasMatch();
@@ -175,35 +175,35 @@ bool SmartFileFilter::isInExcludedFolder(const QString& relativePath) const {
     components.append(relativePath.split('\\', Qt::SkipEmptyParts));
 
     return std::ranges::any_of(components, [this](const QString& component) {
-        return m_excludeFoldersSet.contains(component.toLower());
+        return m_exclude_folders_set.contains(component.toLower());
     });
 }
 
 bool SmartFileFilter::isInCacheDirectory(const QString& path) {
     // Public entry point: path comes from the caller and an empty one contains no
     // cache pattern, which the search below already reports correctly.
-    QString lowerPath = path.toLower();
+    QString lower_path = path.toLower();
 
     // Common cache directory patterns
-    QStringList cachePatterns = {"\\cache\\",
-                                 "\\gpucache\\",
-                                 "\\code cache\\",
-                                 "\\shadercache\\",
-                                 "\\webcache\\",
-                                 "\\service worker\\",
-                                 "\\session storage\\",
-                                 "/cache/",
-                                 "/gpucache/",
-                                 "/code cache/",
-                                 "/shadercache/",
-                                 "/webcache/",
-                                 "/service worker/",
-                                 "/session storage/"};
+    QStringList cache_patterns = {"\\cache\\",
+                                  "\\gpucache\\",
+                                  "\\code cache\\",
+                                  "\\shadercache\\",
+                                  "\\webcache\\",
+                                  "\\service worker\\",
+                                  "\\session storage\\",
+                                  "/cache/",
+                                  "/gpucache/",
+                                  "/code cache/",
+                                  "/shadercache/",
+                                  "/webcache/",
+                                  "/service worker/",
+                                  "/session storage/"};
 
-    return std::ranges::any_of(cachePatterns,
+    return std::ranges::any_of(cache_patterns,
 
-                               [&lowerPath](const QString& pattern) {
-                                   return lowerPath.contains(pattern);
+                               [&lower_path](const QString& pattern) {
+                                   return lower_path.contains(pattern);
                                });
 }
 

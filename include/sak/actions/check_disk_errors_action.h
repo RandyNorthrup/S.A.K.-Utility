@@ -39,7 +39,7 @@ public:
     }
     int executionTimeoutMs() const override { return kCheckDiskErrorsTimeoutMs; }
     QString description() const override { return "Run read-only online scans on all drives"; }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::Maintenance; }
     bool requiresAdmin() const override { return true; }
 
@@ -92,7 +92,7 @@ public:
     /// corruption is found it reports RepairRecommended, nothing more.
     static QString buildScanVolumeScript(QChar drive);
 
-    /// @brief The message for a cancelled run. @p scan_left_to_windows names the drive whose scan
+    /// @brief The message for a canceled run. @p scan_left_to_windows names the drive whose scan
     ///        Windows had started when the script was stopped ("C:"), or is empty: Windows
     ///        finishes a scan it has started, so that run is "stopped", not "cancelled". Pure.
     [[nodiscard]] static QString cancelledMessage(const QString& scan_left_to_windows);

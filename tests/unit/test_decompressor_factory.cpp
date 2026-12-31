@@ -194,7 +194,7 @@ void DecompressorFactoryTests::detectFormat_gzipMagic() {
 
     QString fmt = sak::DecompressorFactory::detectFormat(filePath("magic_gz.bin"));
     // EXACT case: create() dispatches on format == "gzip". A .toLower() compare lets the magic
-    // table row be relabelled "GZIP" -- detection still reports success while create() falls
+    // table row be relabeled "GZIP" -- detection still reports success while create() falls
     // through and returns nullptr, the guard-true-then-create-null split this file forbids.
     QCOMPARE(fmt, QString("gzip"));
 }
@@ -242,7 +242,7 @@ void DecompressorFactoryTests::detectFormat_noMagicNoExtension() {
 // magic compare -- or a relaxed "enough bytes were read" guard -- still spoof-
 // matches against the zero tail and goes undetected. These tests write buffers
 // GENUINELY SHORTER than the signature under test (no zero padding up to the
-// signature length) and pin the honest behaviour both ways: the short buffer is
+// signature length) and pin the honest behavior both ways: the short buffer is
 // NOT detected as that format, while the full-length signature still is.
 // ============================================================================
 
@@ -336,7 +336,7 @@ void DecompressorFactoryTests::detectFormat_shortBufferNotSpoofedByZeroFill() {
     full.append(QByteArray(13, '\0'));
     writeFile("full_lzma_magic.bin", full);
     // EXACT case: the legacy-lzma row carries its OWN format literal, and create() dispatches
-    // on format == "xz". Relabelling that row alone is invisible to a folded compare.
+    // on format == "xz". Relabeling that row alone is invisible to a folded compare.
     QCOMPARE(sak::DecompressorFactory::detectFormat(filePath("full_lzma_magic.bin")),
              QString("xz"));
 }

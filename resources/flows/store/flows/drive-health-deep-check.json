@@ -1,0 +1,220 @@
+{
+ "schema": 1,
+ "name": "Drive Health Deep Check",
+ "group": "Diagnostics",
+ "icon": "drive",
+ "summary": "Inspect drive and volume health using SMART, Windows storage, filesystem, and event evidence before recommending repair.",
+ "order": 16,
+ "inputs": [
+  {
+   "id": "drive_hint",
+   "label": "Drive letter or disk number",
+   "type": "text",
+   "required": false
+  }
+ ],
+ "requires": [
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  },
+  {
+   "id": "smartctl",
+   "kind": "bundled_tool",
+   "required": false,
+   "install": "already_bundled"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:windows_repair_safety",
+  "instruction:reporting_standard",
+  "skill:drive-health-diagnostics",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"drive_health_deep_check\". Changes: role and agents dropped; identify_drives: risk raised from read_only to system_change to match S.A.K.'s policy class; collect_health: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_health: the read_only risk of a step that runs nothing was dropped; repair_plan: the system_change risk of a step that runs nothing was dropped; approval_gate: the system_change risk of a step that runs nothing was dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Check my drive health deeply. Use read-only checks first and explain any repair risk.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "identify-drives",
+   "kind": "step",
+   "title": "Identify drives",
+   "body": "Collect read-only physical disk, drive, volume, and partition inventory.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output '== Physical disks =='; Get-PhysicalDisk | Select-Object FriendlyName,SerialNumber,MediaType,HealthStatus,OperationalStatus,Size | Format-List; Write-Output '== Disk drives =='; Get-CimInstance Win32_DiskDrive | Select-Object Model,SerialNumber,MediaType,Status,Size,InterfaceType | Format-List; Write-Output '== Volumes =='; Get-Volume | Select-Object DriveLetter,FileSystemLabel,FileSystem,HealthStatus,OperationalStatus,SizeRemaining,Size | Format-List; Write-Output '== Partitions =='; Get-Partition | Select-Object DiskNumber,PartitionNumber,DriveLetter,Type,Size | Format-List",
+     "max_output_bytes": 524288,
+     "requires_admin": false,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Target drive inventory is captured or ambiguity is visible.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-health",
+   "kind": "step",
+   "title": "Collect health",
+   "body": "Collect read-only SMART/storage reliability counters when accessible, fallback disk health/status, disk/Ntfs/storage events, free space, and file-system scan indicators. Treat any '[warning]' lines as missing evidence that must be disclosed.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; function Section($n){ Write-Output ('== {0} ==' -f [string]$n) }; function TrySection($n,[scriptblock]$b){ Section $n; try { & $b } catch { Write-Output ('[warning] {0} unavailable: {1}' -f [string]$n, [string]$_.Exception.Message) } }; TrySection 'Storage reliability counters' { try { $counters=Get-PhysicalDisk -ErrorAction Stop | Get-StorageReliabilityCounter -ErrorAction Stop; if($counters){ $counters | Select-Object DeviceId,Temperature,ReadErrorsTotal,WriteErrorsTotal,ReadErrorsUncorrected,WriteErrorsUncorrected,Wear,PowerOnHours,PowerCycleCount | Format-List } else { Write-Output '[warning] No storage reliability counters returned.' } } catch { Write-Output ('[warning] Storage reliability counters unavailable without administrator/storage CIM access: {0}' -f [string]$_.Exception.Message); Write-Output 'Fallback checks below are still valid but less complete than storage reliability counters.' } }; TrySection 'SMART predictive status fallback' { Get-CimInstance -Namespace root\\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction Stop | Select-Object InstanceName,PredictFailure,Reason | Format-List }; TrySection 'Disk fallback status' { Get-PhysicalDisk | Select-Object FriendlyName,SerialNumber,MediaType,HealthStatus,OperationalStatus,Size | Format-List; Get-CimInstance Win32_DiskDrive | Select-Object Model,SerialNumber,Status,Size,InterfaceType | Format-List; Get-Disk -ErrorAction SilentlyContinue | Select-Object Number,FriendlyName,HealthStatus,OperationalStatus,PartitionStyle,Size,IsBoot,IsSystem | Format-List }; TrySection 'Recent disk/storage event summary' { $providers='disk','Ntfs','storahci','stornvme','storport','volmgr','volsnap','iaStorA','iaStorAC','nvme'; $events=@(); try { $events=@(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName=$providers; StartTime=(Get-Date).AddDays(-30)} -MaxEvents 1000 -ErrorAction Stop) } catch { if($_.Exception.Message -match 'No events were found'){ Write-Output 'No disk/storage events found in the last 30 days.' } else { Write-Output ('[warning] Disk/storage event query failed: {0}' -f [string]$_.Exception.Message) } }; if($events.Count -gt 0){ $events | Group-Object ProviderName,Id,LevelDisplayName | Sort-Object Count -Descending | Select-Object Count,Name | Format-Table -AutoSize; Write-Output '== Recent disk/storage event details =='; $events | Select-Object -First 80 TimeCreated,ProviderName,Id,LevelDisplayName,Message | Format-List } }; TrySection 'File system scan state' { $drives=Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object -ExpandProperty DeviceID; foreach($drive in $drives){ Write-Output ('fsutil dirty query {0}' -f [string]$drive); fsutil dirty query $drive 2>&1 }; Write-Output '== Volume free space =='; Get-Volume | Select-Object DriveLetter,FileSystemLabel,HealthStatus,SizeRemaining,Size | Format-List }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Hardware and file-system evidence is captured and missing admin-only evidence is explicit.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "analyze-health",
+   "kind": "step",
+   "title": "Analyze health",
+   "body": "Analyze collected drive inventory and health evidence. Separate hardware risk from file-system risk, call out missing storage reliability counters when permission-limited, and do not treat fallback-only evidence as a complete SMART pass.",
+   "evidence": "Evidence covers hardware and file-system signals. Output: drive_evidence.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "risk-assessment",
+   "kind": "check",
+   "title": "Risk assessment",
+   "body": "Classify drive risk and decide whether repairs, backups, vendor diagnostics, or elevated re-run are appropriate.",
+   "evidence": "Risk and recommendation are clear.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "repair-plan",
+   "kind": "step",
+   "title": "Repair plan",
+   "body": "If repair is needed, propose least-risk commands and rollback notes. Do not execute without overseer lease.",
+   "evidence": "Plan separates read-only verification from repair. Output: repair_plan.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "approval-gate",
+   "kind": "check",
+   "title": "Approval gate",
+   "body": "If any repair command is recommended, ask human or apply access-mode policy and offer restore point before execution.",
+   "evidence": "Risk gate is resolved or repair remains recommendation-only.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "verify-evidence",
+   "kind": "check",
+   "title": "Verify evidence",
+   "body": "Check whether drive identity, hardware health, file-system evidence, and repair risk have enough support for the recommendation. Verify missing admin-only storage counters are disclosed if present.",
+   "evidence": "Evidence gaps or confidence are clear.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "report",
+   "kind": "check",
+   "title": "Report",
+   "body": "Create a technician-readable drive report with drive identity, evidence, actions/tools used, verification status, artifacts/logs, cleanup status, residual risk, and safe next actions. Include missing-evidence warnings when any command section reported '[warning]'.",
+   "evidence": "User can decide next step.",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve diagnostic logs and reports; remove only temporary scratch files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "No write repair command runs before approval.",
+    "Hardware health and file-system health are separated.",
+    "Warnings cite event IDs or command evidence when available.",
+    "Permission-denied or missing storage reliability counters are explicitly disclosed.",
+    "Backup advice is included when failure risk is non-trivial."
+   ],
+   "x": 0,
+   "y": 1000
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "identify-drives",
+   "type": "flow"
+  },
+  {
+   "from": "identify-drives",
+   "to": "collect-health",
+   "type": "flow"
+  },
+  {
+   "from": "collect-health",
+   "to": "analyze-health",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-health",
+   "to": "risk-assessment",
+   "type": "flow"
+  },
+  {
+   "from": "risk-assessment",
+   "to": "repair-plan",
+   "type": "flow"
+  },
+  {
+   "from": "repair-plan",
+   "to": "approval-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approval-gate",
+   "to": "verify-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "verify-evidence",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

@@ -104,7 +104,7 @@ public:
     /// @brief Record that the feed fetch for @p id failed; resolution continues.
     void provideFeedFailure(const QString& id);
 
-    /// @brief Abort: drop all pending work (a cancelled operation).
+    /// @brief Abort: drop all pending work (a canceled operation).
     void cancel();
 
     /// @brief The resolved closure (root first, then in discovery order).

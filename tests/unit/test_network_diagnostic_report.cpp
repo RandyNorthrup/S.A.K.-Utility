@@ -10,6 +10,8 @@
 #include "sak/network_diagnostic_report_generator.h"
 #include "sak/network_diagnostic_types.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -72,7 +74,36 @@ private Q_SLOTS:
     // -- File output: atomic write + flush (B9-12) --
     void generateHtml_writesCompleteFileAndEmitsSignal();
     void generateJson_writesValidJsonAndEmitsSignal();
+    // Owner ruling 2026-11-11: a junction where the report folder is never redirects a write.
+    void htmlReportIsNeverWrittenThroughAJunction();
+    void jsonReportIsNeverWrittenThroughAJunction();
 };
+
+namespace {
+
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+
+// A canary folder in @p root and a junction to it named "reports", where the report folder would
+// be. Returns the junction's path, or empty when it could not be made.
+QString junctionedReportFolder(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString link = root.filePath(QStringLiteral("reports"));
+    if (!sak::test::createCanary(canary, kCanaryName, kCanaryBytes) ||
+        !sak::test::createJunction(link, canary)) {
+        return {};
+    }
+    return link;
+}
+
+// True when the canary behind the junction still holds only its own file, unchanged.
+bool canaryUntouched(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    return sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes) &&
+           QDir(canary).entryList(QDir::Files | QDir::Hidden).size() == 1;
+}
+
+}  // namespace
 
 // ============================================================================
 // Construction
@@ -662,6 +693,34 @@ void NetworkDiagnosticReportTests::generateJson_writesValidJsonAndEmitsSignal() 
     actual.remove(QStringLiteral("generated"));
     expected.remove(QStringLiteral("generated"));
     QCOMPARE(QJsonDocument(actual).toJson(), QJsonDocument(expected).toJson());
+}
+
+void NetworkDiagnosticReportTests::htmlReportIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedReportFolder(root);
+    QVERIFY(!link.isEmpty());
+    NetworkDiagnosticReportGenerator gen;
+    QSignalSpy done(&gen, &NetworkDiagnosticReportGenerator::reportGenerated);
+    QSignalSpy failed(&gen, &NetworkDiagnosticReportGenerator::errorOccurred);
+    gen.generateHtml(QDir(link).filePath(QStringLiteral("report.html")));
+    QCOMPARE(done.count(), 0);
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(canaryUntouched(root));
+}
+
+void NetworkDiagnosticReportTests::jsonReportIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedReportFolder(root);
+    QVERIFY(!link.isEmpty());
+    NetworkDiagnosticReportGenerator gen;
+    QSignalSpy done(&gen, &NetworkDiagnosticReportGenerator::reportGenerated);
+    QSignalSpy failed(&gen, &NetworkDiagnosticReportGenerator::errorOccurred);
+    gen.generateJson(QDir(link).filePath(QStringLiteral("report.json")));
+    QCOMPARE(done.count(), 0);
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(canaryUntouched(root));
 }
 
 QTEST_GUILESS_MAIN(NetworkDiagnosticReportTests)

@@ -33,19 +33,17 @@ $RequiredTools = @(
     @{ Name = "cmake"; Purpose = "build and test gates"; VersionArgs = @("--version") },
     @{ Name = "git"; Purpose = "repository gates"; VersionArgs = @("--version") },
     @{ Name = "lizard"; Purpose = "C++ and JavaScript complexity gate"; VersionArgs = @("--version") },
-    @{ Name = "pre-commit"; Purpose = "local hooks and CI repository hygiene"; VersionArgs = @("--version") },
-    # The browser-control service worker is ~3300 lines of privileged JavaScript that no
-    # C/C++ gate can see. node runs its ctest unit suite (tests/unit/test_browser_extension_pure.mjs,
-    # R5-G21-9); without node that whole surface silently returns to being ungated. (The lizard
-    # JavaScript complexity pass uses lizard's own JS tokenizer -- guarded by the required python
-    # entry -- not node, so node's sole gate role is the extension unit tests.)
-    @{ Name = "node"; Purpose = "browser extension .mjs unit tests (ctest)"; VersionArgs = @("--version") }
+    @{ Name = "pre-commit"; Purpose = "local hooks and CI repository hygiene"; VersionArgs = @("--version") }
 )
 
 # Optional: used by deeper analysis that is not yet part of every run.
 $OptionalTools = @(
     @{ Name = "clang-tidy"; Purpose = "clang-tidy analysis gate"; VersionArgs = @("--version") },
-    @{ Name = "ninja"; Purpose = "compile_commands.json generation for clang-tidy"; VersionArgs = @("--version") }
+    @{ Name = "ninja"; Purpose = "compile_commands.json generation for clang-tidy"; VersionArgs = @("--version") },
+    # No CTest suite needs node any more: the browser extension and its node suites moved to
+    # chrome-control-mcp, whose extension serves S.A.K. too (owner ruling 2026-11-17). The live
+    # browser harness (tests/e2e, run on a test PC only) still runs on node.
+    @{ Name = "node"; Purpose = "live browser e2e harness on a test PC (tests/e2e)"; VersionArgs = @("--version") }
 )
 
 function Resolve-Tool {

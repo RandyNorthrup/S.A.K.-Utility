@@ -1,0 +1,16 @@
+{
+  "kind": "output",
+  "title": "Write the customer report",
+  "sub": "Draft it from the run, edit it, pass QC, export it",
+  "body": "Draft the report from this run: what the customer asked for, what was found, what was done, what was skipped or failed and why, and what is left for them to decide. Use plain words and the evidence each step recorded. Edit the draft until it is true and readable for the customer, then run the QC checks. Fix every block QC raises; never work around one. Export the report and hand it over with any files it points to.",
+  "checks": [
+    "Every change the report claims is in the run's change log",
+    "Every skipped or failed step is disclosed with its reason",
+    "No password, recovery key, full product key or email address appears",
+    "No promise the technician cannot keep, such as a scan proving a PC clean",
+    "Next steps for the customer are clear",
+    "The report passed QC and is exported"
+  ],
+  "evidence": "The exported report's path and its QC result.",
+  "origin": "Built-in workflow written for S.A.K. 0.10.0."
+}

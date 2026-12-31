@@ -54,6 +54,10 @@ public:
     /// The edition the list starts on: Pro, else Home, else none (-1), so a list whose first entry
     /// is not an edition ("Microsoft Store Inbox Apps") is not chosen for the person.
     [[nodiscard]] static int defaultEditionIndex(const QStringList& edition_codes);
+    /// The edition codes the ISO is built with: the chosen edition, then every further one ticked.
+    [[nodiscard]] QStringList selectedEditions() const;
+    /// Fill the further-editions list with every edition but the chosen one, keeping the ticks.
+    void refreshExtraEditions();
 
 Q_SIGNALS:
     void downloadCompleted(const QString& filePath);
@@ -116,6 +120,9 @@ private:
     // ---- Step 3: Language & Edition ----
     QComboBox* m_languageCombo;
     QComboBox* m_editionCombo;
+    /// Further editions for the same ISO, checkable; the combo's edition is not listed here.
+    QListWidget* m_extra_editions_list{nullptr};
+    QStringList m_edition_codes;
 
     // ---- Step 4: Save location ----
     QLineEdit* m_saveLocationEdit;

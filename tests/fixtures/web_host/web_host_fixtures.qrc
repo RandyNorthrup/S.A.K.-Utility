@@ -1,0 +1,21 @@
+<RCC>
+    <qresource prefix="/web">
+        <file>test/index.html</file>
+        <file>test/manifest.json</file>
+        <file>test/app.js</file>
+        <file>test/styles/site.css</file>
+        <file>test/.hidden.js</file>
+        <file>test/no-markers.html</file>
+        <file>test/inline-script.html</file>
+        <file>other/index.html</file>
+        <file>other/main.js</file>
+        <file>other/manifest.json</file>
+        <file>other/secret.js</file>
+        <file>tampered/index.html</file>
+        <file>tampered/app.js</file>
+        <file>tampered/manifest.json</file>
+        <file>drifted/index.html</file>
+        <file>drifted/app.js</file>
+        <file>drifted/manifest.json</file>
+    </qresource>
+</RCC>

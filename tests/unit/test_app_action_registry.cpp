@@ -62,7 +62,7 @@ void AppActionRegistryTests::cancellableThunkReceivesTheCallersCancelRoute() {
     const AppActionResult stopped =
         registry.invoke(QStringLiteral("diag.long_scan"), {}, nullptr, check);
     QVERIFY(!stopped.success);
-    QCOMPARE(stopped.message, QStringLiteral("Action cancelled"));
+    QCOMPARE(stopped.message, QStringLiteral("Action canceled"));
     QVERIFY(stopped.data.value(QStringLiteral("cancelled")).toBool());
     // No route at all is "never cancelled", not "cancelled".
     QVERIFY(registry.invoke(QStringLiteral("diag.long_scan"), {}).success);

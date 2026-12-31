@@ -28,9 +28,9 @@ struct Win32McpServerPolicy {
     // tools/call refuses any non-read-only tool, so a read-only session cannot invoke a mutating
     // or input tool even if the client's own policy gate were bypassed.
     bool read_only_profile{false};
-    // WIN32_MCP_REDACT_SENSITIVE_OUTPUT == "true": redact the secrets the shared catalogue
-    // recognises (redactWin32McpSensitiveText) in the TEXT blocks of a tool result before it
-    // leaves the process. Image blocks (screenshots) and secrets in a shape the catalogue does not
+    // WIN32_MCP_REDACT_SENSITIVE_OUTPUT == "true": redact the secrets the shared catalog
+    // recognizes (redactWin32McpSensitiveText) in the TEXT blocks of a tool result before it
+    // leaves the process. Image blocks (screenshots) and secrets in a shape the catalog does not
     // model pass through, so this reduces exposure rather than guaranteeing no credential reaches
     // the model.
     bool redact_sensitive_output{false};
@@ -46,12 +46,12 @@ struct Win32McpServerPolicy {
 /// so it never trusts the client. KEEP THE TWO LISTS IN SYNC when adding a read-only tool.
 [[nodiscard]] bool win32McpToolIsReadOnly(const QString& tool_name);
 
-/// Redact @p text, one tool-result text block, with the product's one secret catalogue
+/// Redact @p text, one tool-result text block, with the product's one secret catalog
 /// (sak/ai/ai_secret_redaction.h, the same rules the AI layer applies before it persists
 /// anything). A JSON document -- what every native tool returns -- is redacted value by value
 /// (sak::ai::redactSecretsInJson) and keeps its exact bytes when nothing in it was a secret; any
 /// other text goes through sak::ai::redactSecrets. Best-effort by design: a credential in a shape
-/// the catalogue does not model passes through unchanged, so callers must treat it as exposure
+/// the catalog does not model passes through unchanged, so callers must treat it as exposure
 /// reduction, not a guarantee. Exposed for unit testing.
 [[nodiscard]] QString redactWin32McpSensitiveText(const QString& text);
 
@@ -64,9 +64,10 @@ struct Win32McpServerPolicy {
 
 /// Shape a ToolResult into the MCP `tools/call` result object. A screenshot (image
 /// present) becomes an `image` content block plus an optional text summary; a text
-/// result stays a single `text` block. Exposed so the content shaping -- including the
+/// result stays a single `text` block. A non-empty @p notice (a browser connection's version
+/// note) follows as a text block of its own. Exposed so the content shaping -- including the
 /// image branch -- is unit-testable without a live browser.
-[[nodiscard]] QJsonObject toolCallResult(const ToolResult& result);
+[[nodiscard]] QJsonObject toolCallResult(const ToolResult& result, const QString& notice = {});
 
 /// Handle one parsed JSON-RPC request. Returns the response object to write back,
 /// or std::nullopt for notifications (no `id`, e.g. notifications/initialized)

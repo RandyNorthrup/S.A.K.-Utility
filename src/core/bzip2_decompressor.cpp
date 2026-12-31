@@ -19,7 +19,7 @@ bool Bzip2Decompressor::initStream() {
     // verbosity = 0 (quiet), small = 0 (use normal memory)
     const int ret = BZ2_bzDecompressInit(&m_bzstream, 0, 0);
     if (ret != BZ_OK) {
-        m_lastError = QString("Failed to initialize bzip2: error code %1").arg(ret);
+        m_last_error = QString("Failed to initialize bzip2: error code %1").arg(ret);
         return false;
     }
     m_bzstream.avail_in = 0;
@@ -55,7 +55,7 @@ Bzip2Decompressor::StepResult Bzip2Decompressor::decompressStep() {
         return StepResult::stream_end;
     }
     if (ret != BZ_OK) {
-        m_lastError = QString("Decompression error: bzip2 error code %1").arg(ret);
+        m_last_error = QString("Decompression error: bzip2 error code %1").arg(ret);
         return StepResult::error;
     }
     return StepResult::ok;
@@ -68,7 +68,7 @@ bool Bzip2Decompressor::resetStreamForNextMember() {
     BZ2_bzDecompressEnd(&m_bzstream);
     const int ret = BZ2_bzDecompressInit(&m_bzstream, 0, 0);
     if (ret != BZ_OK) {
-        m_lastError = QString("Failed to reset bzip2 for the next member: error code %1").arg(ret);
+        m_last_error = QString("Failed to reset bzip2 for the next member: error code %1").arg(ret);
         return false;
     }
     return true;

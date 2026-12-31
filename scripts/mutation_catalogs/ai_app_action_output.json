@@ -1,8 +1,11 @@
 {
   "build_dir": "build",
   "config": "Release",
-  "target": "test_ai_assistant_panel_tool_dispatch",
-  "ctest_regex": "^test_ai_assistant_panel_tool_dispatch$",
+  "target": [
+    "test_ai_assistant_panel_tool_dispatch",
+    "test_ai_app_action_family_ported_5"
+  ],
+  "ctest_regex": "^(test_ai_assistant_panel_tool_dispatch|test_ai_app_action_family_ported_5)$",
   "mutants": [
     {
       "id": "app-action-output-restores-appdata-fallback",
@@ -14,15 +17,15 @@
     },
     {
       "id": "call-is-not-given-its-private-staging",
-      "file": "src/gui/ai_assistant_panel.cpp",
-      "find": "            output_directory.emplace(*m_appActionService, staging->path());",
-      "replace": "            output_directory.emplace(*m_appActionService, QString());",
+      "file": "src/ai/tools/ai_app_action_tool_handler.cpp",
+      "find": "            output_directory.emplace(*m_services.service, staging->path());",
+      "replace": "            output_directory.emplace(*m_services.service, QString());",
       "expect": "killed",
       "why": "appActionStagingBelongsToTheCallNotTheSession requires each call's action to see its own fresh private staging directory, one per call and never the session's artifact root."
     },
     {
       "id": "staged-artifact-reparse-refusal-disabled",
-      "file": "src/gui/ai_assistant_panel.cpp",
+      "file": "src/ai/tools/ai_tool_artifacts.cpp",
       "find": "        if (info.isSymLink() || sak::pathReparseUnsafe(path)) {",
       "replace": "        if ((info.isSymLink() || sak::pathReparseUnsafe(path)) && path.isEmpty()) {",
       "expect": "killed",
@@ -30,7 +33,7 @@
     },
     {
       "id": "staging-cleanup-follows-reparse-target",
-      "file": "src/gui/ai_assistant_panel.cpp",
+      "file": "src/ai/tools/ai_tool_artifacts.cpp",
       "find": "    if (redirected) {",
       "replace": "    if (redirected && path.isEmpty()) {",
       "expect": "killed",

@@ -58,6 +58,7 @@ struct AbsBox {
 
 // Map a recognized word's bounding rect back to absolute virtual-screen coordinates -- divide out
 // the capture scale (inv = inverseScale(scale)) then add the capture origin. Rounds to nearest.
+// NOLINTNEXTLINE(google-runtime-int) ; RECT LONG origin; the header is windows.h-free
 AbsBox mapWordBox(const WordRectF& rect, long origin_x, long origin_y, double inv);
 
 }  // namespace sak::win32mcp

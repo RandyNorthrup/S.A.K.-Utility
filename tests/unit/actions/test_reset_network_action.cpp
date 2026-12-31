@@ -39,7 +39,7 @@ sak::ProcessResult answer(int exit_code, const QString& out = {}) {
 
 /// A machine whose processes are all faked. The adapters' state moves as the commands that change
 /// it run: `netsh int ip reset` takes the settings typed in by hand away, and `set address
-/// source=static` puts them back. Anything not modelled answers exit 99, so no real process starts.
+/// source=static` puts them back. Anything not modeled answers exit 99, so no real process starts.
 struct FakeMachine {
     QString before;
     QString after_reset;
@@ -49,6 +49,7 @@ struct FakeMachine {
     bool capture_fails_after_reset{false};
     bool reset_done{false};
     int put_back_exit{0};
+    int firewall_export_exit{0};
     QStringList commands;
 
     [[nodiscard]] sak::ProcessResult capture() const {
@@ -69,7 +70,10 @@ struct FakeMachine {
                                   : QStringLiteral("netsh_int_ipv6_reset_win11_26200.txt")));
     }
 
-    static sak::ProcessResult firewallExport(const QString& path) {
+    [[nodiscard]] sak::ProcessResult firewallExport(const QString& path) const {
+        if (firewall_export_exit != 0) {
+            return answer(firewall_export_exit, QStringLiteral("An error occurred."));
+        }
         QFile rules(path);
         if (rules.open(QIODevice::WriteOnly)) {
             rules.write("rules");
@@ -153,6 +157,22 @@ sak::ResetNetworkOptions quickOptions(const QString& folder) {
     return options;
 }
 
+/// The value after @p label on its line of the result's log, or empty.
+QString logValue(const QString& log, const QString& label) {
+    for (const QString& line : log.split(QLatin1Char('\n'))) {
+        if (line.startsWith(label)) {
+            return line.mid(label.size());
+        }
+    }
+    return {};
+}
+
+/// Everything in this process's temporary folder (TEMP), hidden and system entries included.
+QStringList tempEntries() {
+    return QDir::temp().entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden |
+                                  QDir::System);
+}
+
 }  // namespace
 
 class ResetNetworkActionTests : public QObject {
@@ -172,6 +192,8 @@ private Q_SLOTS:
     void dhcpAdapterNeedsNothingPutBack();
     void adaptersStillRestartingIsARestartPendingNotAFailure();
     void aStaticAdapterLeftWithoutItsAddressIsAFailure();
+    void theBackupsAreKeptBesideTheSettingsRecord();
+    void aFailedFirewallExportLeavesNoFolder();
 };
 
 void ResetNetworkActionTests::buildAdapterResetScript_failsClosed() {
@@ -355,6 +377,62 @@ void ResetNetworkActionTests::aStaticAdapterLeftWithoutItsAddressIsAFailure() {
     QVERIFY(
         result.log.contains(QStringLiteral("Could not put back IPv4 10.0.2.15/24 on Ethernet")));
     QVERIFY(result.log.contains(result.output_path));
+}
+
+void ResetNetworkActionTests::theBackupsAreKeptBesideTheSettingsRecord() {
+    // The Winsock and firewall backups are the reset's rollback references, named in its log. They
+    // go to the settings record's folder, which outlives the run; nothing goes to the temporary
+    // folder, which S.A.K. removes when it closes.
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QStringList temp_before = tempEntries();
+    FakeMachine machine = staticMachine();
+    const sak::ScopedProcessFaultInjector injector(machine.injector());
+    ResetNetworkAction action(quickOptions(folder.path()));
+    action.execute();
+    const auto& result = action.lastExecutionResult();
+    QVERIFY2(result.success, qPrintable(result.message + QLatin1Char('\n') + result.log));
+    const QString record_folder = QDir(folder.path()).absolutePath();
+
+    const QFileInfo winsock(logValue(result.log, QStringLiteral("Winsock backup: ")));
+    QVERIFY2(winsock.isFile(), qPrintable(result.log));
+    QCOMPARE(winsock.absolutePath(), record_folder);
+    QVERIFY2(winsock.fileName().startsWith(QStringLiteral("winsock-catalog-before-reset-")),
+             qPrintable(winsock.fileName()));
+    QFile catalog(winsock.absoluteFilePath());
+    QVERIFY(catalog.open(QIODevice::ReadOnly));
+    QCOMPARE(catalog.readAll(), QByteArray("Winsock Catalog Provider Entry\n"));
+
+    const QFileInfo rules(logValue(result.log, QStringLiteral("Firewall rules backup: ")));
+    QVERIFY2(rules.isFile(), qPrintable(result.log));
+    QCOMPARE(rules.fileName(), QStringLiteral("firewall_rules.wfw"));
+    QVERIFY2(rules.dir().dirName().startsWith(QStringLiteral("firewall-rules-before-reset-")),
+             qPrintable(rules.absoluteFilePath()));
+    QCOMPARE(QFileInfo(rules.absolutePath()).absolutePath(), record_folder);
+
+    QCOMPARE(tempEntries(), temp_before);
+}
+
+void ResetNetworkActionTests::aFailedFirewallExportLeavesNoFolder() {
+    // A refused export leaves the rules alone and takes its folder, and anything netsh wrote
+    // into it, away: only a real backup is kept.
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    FakeMachine machine = staticMachine();
+    machine.firewall_export_exit = 1;
+    const sak::ScopedProcessFaultInjector injector(machine.injector());
+    ResetNetworkAction action(quickOptions(folder.path()));
+    action.execute();
+    const auto& result = action.lastExecutionResult();
+    QVERIFY(!result.success);
+    QVERIFY2(result.log.contains(QStringLiteral("Firewall rules export failed (exit 1)")),
+             qPrintable(result.log));
+    QVERIFY(result.log.contains(QStringLiteral("Firewall rules backup: unavailable")));
+    QCOMPARE(machine.indexOf(QStringLiteral("netsh.exe advfirewall reset")), -1);
+    const QStringList left = QDir(folder.path())
+                                 .entryList({QStringLiteral("firewall-rules-before-reset-*")},
+                                            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden);
+    QVERIFY2(left.isEmpty(), qPrintable(left.join(QStringLiteral(", "))));
 }
 
 QTEST_GUILESS_MAIN(ResetNetworkActionTests)

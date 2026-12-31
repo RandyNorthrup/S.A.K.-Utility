@@ -3,11 +3,11 @@
 
 #pragma once
 
-#include "sak/linux_distro_catalog.h"
 #include "sak/linux_iso_downloader.h"
 
 #include <QComboBox>
 #include <QDialog>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -19,18 +19,16 @@ class QVBoxLayout;
 class LinuxISODownloader;
 
 /**
- * @brief Dialog for downloading Linux ISO images
+ * @brief Dialog for downloading boot images from the download library
  *
- * Single-step wizard UI:
- *   1. Select category filter (optional)
- *   2. Select distribution from the list
- *   3. View distro details (description, size, version)
- *   4. Choose save location and start download
+ *   1. Filter by category (optional) and pick an image. Each row shows the release the vendor
+ *      publishes now, and its date, looked up when the dialog opens; a row whose vendor listing
+ *      could not be read says so and names the pinned release it would offer instead.
+ *   2. The details show what the image is for, its release, how its integrity is proved, and how
+ *      it boots (BIOS, UEFI, Secure Boot).
+ *   3. Choose where to save it (the program's own data\downloads folder by default) and start.
  *
- * Displays download progress with speed and checksum verification status.
- *
- * Unlike the Windows ISO dialog which has a multi-step build/fetch wizard,
- * this dialog is simpler since Linux ISOs are direct downloads.
+ * Progress, speed, verification and every mirror's failure are reported as the download runs.
  */
 class LinuxISODownloadDialog : public QDialog {
     Q_OBJECT
@@ -51,10 +49,15 @@ public:
 Q_SIGNALS:
     void downloadCompleted(const QString& filePath);
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private Q_SLOTS:
     // UI action handlers
     void onCategoryChanged(int index);
     void onDistroSelected();
+    void onReleaseResolved(const QString& entry_id);
+    void onReleaseResolutionFailed(const QString& entry_id, const QString& error);
     void onBrowseSaveLocation();
     void onStartDownload();
     void onCancelDownload();
@@ -70,46 +73,61 @@ private Q_SLOTS:
 private:
     void setupUi();
     void setupUi_selectionGroup(QVBoxLayout* main_layout);
+    /// The image's description, release, boot, integrity, notes and homepage.
+    QWidget* setupUiDetailsPanel(QWidget* parent);
     void setupUi_progressAndButtons(QVBoxLayout* main_layout);
     void connectSignals();
     void populateDistroList();
     void updateDistroDetails();
+    /// The list row's text for @p entry_id: its name, and its release once looked up.
+    [[nodiscard]] QString rowText(const QString& entry_id) const;
+    void refreshRow(const QString& entry_id);
+    void updateDefaultSavePath();
+    void updateReleaseDetails();
+    [[nodiscard]] static QString bootText(const sak::image_catalog::Entry& entry);
     void updateStartButton();
     void setInputsEnabled(bool enabled);
     /// The progress bar, its text and the detail and speed beside it, as before a download.
     void resetProgressDisplay();
-    QString getDefaultSavePath(const QString& file_name) const;
     static QString formatSize(qint64 bytes);
 
     LinuxISODownloader* m_downloader;
 
     // ---- Category & Distro Selection ----
-    QComboBox* m_categoryCombo;
-    QListWidget* m_distroListWidget;
-    QLabel* m_distroDescriptionLabel;
-    QLabel* m_distroVersionLabel;
-    QLabel* m_distroSizeLabel;
-    QLabel* m_distroHomepageLabel;
+    QComboBox* m_category_combo{nullptr};
+    QListWidget* m_distro_list_widget{nullptr};
+    QLabel* m_distro_description_label{nullptr};
+    QLabel* m_distro_version_label{nullptr};
+    QLabel* m_distro_size_label{nullptr};
+    QLabel* m_distro_homepage_label{nullptr};
+    QLabel* m_distro_notes_label{nullptr};
+    QLabel* m_distro_integrity_label{nullptr};
+    QLabel* m_distro_boot_label{nullptr};
 
     // ---- Save Location ----
-    QLineEdit* m_saveLocationEdit;
-    QPushButton* m_browseSaveButton;
+    QLineEdit* m_save_location_edit{nullptr};
+    QPushButton* m_browse_save_button{nullptr};
 
     // ---- Progress ----
-    QLabel* m_statusLabel;
-    QLabel* m_phaseLabel;
-    QProgressBar* m_progressBar;
-    QLabel* m_speedLabel;
-    QLabel* m_detailLabel;
+    QLabel* m_status_label{nullptr};
+    QLabel* m_phase_label{nullptr};
+    QProgressBar* m_progress_bar{nullptr};
+    QLabel* m_speed_label{nullptr};
+    QLabel* m_detail_label{nullptr};
 
     // ---- Action Buttons ----
-    QPushButton* m_startButton;
-    QPushButton* m_cancelButton;
-    QPushButton* m_closeButton;
+    QPushButton* m_start_button{nullptr};
+    QPushButton* m_cancel_button{nullptr};
+    QPushButton* m_close_button{nullptr};
 
     // ---- State ----
-    QList<LinuxDistroCatalog::DistroInfo> m_currentDistros;
+    QStringList m_current_ids;
+    QHash<QString, QString> m_resolution_errors;
     QString m_selectedDistroId;
+    /// The default path last put in the save box; a path the user typed is left alone.
+    QString m_default_path_shown;
+    /// The vendors have been asked for their current releases (the first time the dialog showed).
+    bool m_looked_up = false;
     QString m_downloadedFilePath;
     bool m_isDownloading = false;
 };

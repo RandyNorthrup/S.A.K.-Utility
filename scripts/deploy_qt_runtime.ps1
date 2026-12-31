@@ -13,6 +13,8 @@
 param(
     [Parameter(Mandatory = $true)] [string]$WindeployqtPath,
     [Parameter(Mandatory = $true)] [string]$ApplicationPath,
+    # The application folder carries the web host's glue, so the plan reaches Qt WebEngine (W3).
+    [switch]$WithWebEngine,
     [switch]$PlanOnly
 )
 $ErrorActionPreference = "Stop"
@@ -32,8 +34,24 @@ $QtPlannerTimeoutSeconds = 60
 #   does not use that; HTTPS through QNetworkAccessManager does not.
 # - qcertonlybackend, the certificate-only TLS backend: Schannel (qschannelbackend) serves every
 #   TLS connection and certificate the app uses.
+# - qmltooling, Qt Quick's debugging and profiling plugins (QML debugger, profiler, preview): they
+#   open a debugging channel when asked, and the web view's Qt Quick composition needs none
+#   (docs/WEB_HOST_PLAN.md, W3).
+# - position, Qt Positioning's plugins (qtposition_nmea, a serial NMEA device; qtposition_positionpoll;
+#   qtposition_winrt, the Windows location stack): Qt Positioning comes only with Qt WebEngine, which
+#   imports the module but loads a plugin only when a page asks for a location, and the web host grants no
+#   page a location (W3; coordinator, 2026-11-24: nothing ships only because windeployqt planned it).
 $QtPlanOmissions = @("--no-opengl-sw", "--no-system-d3d-compiler", "--no-system-dxc-compiler",
-    "--skip-plugin-types", "generic,networkinformation", "--exclude-plugins", "qcertonlybackend")
+    "--skip-plugin-types", "generic,networkinformation,qmltooling,position",
+    "--exclude-plugins", "qcertonlybackend")
+
+# Files of a plan left out by name, which no windeployqt option leaves out (W3):
+# - qtwebengine_devtools_resources*.pak, Chromium's developer tools: the web host never opens them
+#   (DevTools off, docs/WEB_HOST_PLAN.md W-D5).
+function Test-QtPlanLeftOut {
+    param([string]$Name)
+    return $Name -like 'qtwebengine_devtools_resources*.pak'
+}
 
 function Assert-QtDeployment {
     param([bool]$Condition, [string]$Message)
@@ -108,7 +126,8 @@ function Get-ValidatedQtDeploymentPlan {
     Assert-QtDeployment ($Plan.files.Count -gt 0 -and $Plan.files.Count -le $MaximumQtPlanEntries) "Qt plan entry count is invalid"
     $copies = [Collections.Generic.List[object]]::new()
     $system = [Collections.Generic.List[string]]::new()
-    $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Each destination file and the one source it is copied from.
+    $targets = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $Plan.files) {
         Assert-QtDeployment ($entry -is [pscustomobject] -and @($entry.PSObject.Properties).Count -eq 2) "Qt plan record must contain source and target only"
         $source = Get-QtDeploymentFullPath $entry.source
@@ -121,15 +140,24 @@ function Get-ValidatedQtDeploymentPlan {
             Assert-QtDeployment (Test-Path -LiteralPath $targetDirectory -PathType Container) "Qt plan target directory is a file"
         }
         $name = [IO.Path]::GetFileName($source)
+        if (Test-QtPlanLeftOut $name) { continue }
         if (Test-IsSystemDll $name) {
             Assert-QtDeployment ((Split-Path -Parent $source).Equals($Context.system_directory, [StringComparison]::OrdinalIgnoreCase)) "OS-named Qt dependency did not resolve from the Windows system directory"
-            $system.Add($name)
+            if (-not $system.Contains($name)) { $system.Add($name) }
             continue
         }
         Assert-QtDeployment (Test-QtDeploymentChildPath $source $Context.qt_root) "Qt plan source escaped selected Qt installation"
         $target = Join-Path $targetDirectory $name
         Assert-QtDeploymentDirectPath $target
-        Assert-QtDeployment ($targets.Add($target)) "Qt plan has duplicate destination files"
+        # windeployqt 6.11.3 lists a dependency tree that reaches Qt WebEngine twice in one plan: once for the
+        # program, and again for QtWebEngineProcess.exe, which it adds (each entry repeated with the same source
+        # and target; tests/fixtures/qt_plans). A repeat of one copy is that copy, once; a destination named
+        # with a second, different source is refused.
+        if ($targets.ContainsKey($target)) {
+            Assert-QtDeployment ($targets[$target].Equals($source, [StringComparison]::OrdinalIgnoreCase)) "Qt plan has duplicate destination files"
+            continue
+        }
+        $targets.Add($target, $source)
         Assert-QtDeployment (-not (Test-Path -LiteralPath $target -PathType Container)) "Qt target file is an existing directory"
         $copies.Add([pscustomobject]@{ source = $source; target_directory = $targetDirectory; target = $target })
     }
@@ -154,6 +182,31 @@ function Get-QtRuntimePlan {
     Assert-QtDeployment ([Text.Encoding]::UTF8.GetByteCount($captured.stdout) -le $MaximumQtPlanBytes) "Qt plan exceeds its byte limit"
     $plan = $captured.stdout | ConvertFrom-Json -ErrorAction Stop
     return Get-ValidatedQtDeploymentPlan $plan $Context
+}
+
+# windeployqt 6.11.3 plans the dependencies of Qt WebEngine's helper by reading QtWebEngineProcess.exe where it will
+# be deployed, even in --dry-run, and fails while it is not there yet ("Unable to find dependent libraries of
+# <application folder>\QtWebEngineProcess.exe"). The helper is placed there first, from this Qt installation and
+# checked byte for byte, and the plan must then name exactly that copy. Returns the helper's source and target.
+function Install-QtWebEngineHelperForPlanning {
+    param([hashtable]$Context)
+    $source = Join-Path $Context.qt_root "bin\QtWebEngineProcess.exe"
+    Assert-QtDeployment (Test-Path -LiteralPath $source -PathType Leaf) "Qt WebEngine's helper is missing from the Qt installation"
+    Assert-QtDeploymentDirectPath $source
+    $target = Join-Path $Context.destination "QtWebEngineProcess.exe"
+    Assert-QtDeploymentDirectPath $target
+    Copy-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop
+    $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+    Assert-QtDeployment ($sourceHash -ceq (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) "Placed Qt WebEngine helper hash mismatch"
+    return [pscustomobject]@{ source = $source; target = $target }
+}
+
+function Assert-QtPlanDeploysHelper {
+    param([object]$Plan, [object]$Helper)
+    $named = @($Plan.files | Where-Object {
+            $_.source.Equals($Helper.source, [StringComparison]::OrdinalIgnoreCase) -and
+            $_.target.Equals($Helper.target, [StringComparison]::OrdinalIgnoreCase) })
+    Assert-QtDeployment ($named.Count -eq 1) "Qt plan does not deploy the placed Qt WebEngine helper"
 }
 
 function Copy-QtRuntimePlan {
@@ -184,7 +237,10 @@ function Copy-QtRuntimePlan {
 }
 
 $context = Get-QtDeploymentContext $WindeployqtPath $ApplicationPath
+Assert-QtDeployment (-not ($PlanOnly -and $WithWebEngine)) "A plan for Qt WebEngine places its helper, which -PlanOnly never does"
+$helper = if ($WithWebEngine) { Install-QtWebEngineHelperForPlanning $context } else { $null }
 $plan = Get-QtRuntimePlan $context
+if ($WithWebEngine) { Assert-QtPlanDeploysHelper $plan $helper }
 if ($PlanOnly) {
     $plan | ConvertTo-Json -Depth 6
     exit 0

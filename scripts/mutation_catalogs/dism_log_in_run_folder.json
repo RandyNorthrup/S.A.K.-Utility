@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11 (owner rule, coordinator 2026-11-17): every DISM call servicing makes writes its log to servicing.log in the servicing folder in data\\temp, never C:\\Windows\\Logs\\DISM. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/dism_log_in_run_folder.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_windows_image_servicer",
+  "ctest_regex": "^test_windows_image_servicer$",
+  "mutants": [
+    {
+      "id": "no /LogPath on a DISM call",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "           QStringList{QStringLiteral(\"/LogPath:%1\").arg(dismLogFile(work_folder))};",
+      "replace": "           QStringList{};",
+      "expect": "killed",
+      "why": "DISM would log to C:\\Windows\\Logs\\DISM: everyDismCallLogsInsideTheServicingFolder and the allowed rows of servicingRunsDismOnImageFilesOnly fail."
+    },
+    {
+      "id": "the stale-mount check before the servicing folder exists",
+      "file": "src/core/windows_image_servicer.cpp",
+      "find": "        [&] { return makeFolders(); },\n        [&] { return recoverStaleMounts(&report.recovered_mounts); },",
+      "replace": "        [&] { return recoverStaleMounts(&report.recovered_mounts); },\n        [&] { return makeFolders(); },",
+      "expect": "killed",
+      "why": "DISM /Get-MountedWimInfo would be asked to log into a folder that does not exist yet and fail (testpc2, 2026-11-17: Error 3, the sixth 26300 proof): aStaleSakMountIsDiscardedBeforeServicingAndReported and every servicing run fail."
+    }
+  ]
+}

@@ -3,6 +3,8 @@
 
 #include "sak/ai/ai_human_gate_store.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,6 +16,7 @@ class AiHumanGateStoreTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void appendNeverGoesThroughAJunctionedSessionFolder();
     void appendAndLoadRoundTrips();
     void appendGateReturnsGeneratedFieldsToCaller();
     void persistenceErrorSinkIsMandatory();
@@ -477,6 +480,53 @@ void AiHumanGateStoreTests::forgedStatusNearMissesDoNotResolveAGate() {
                                            "pending gate")
                                 .arg(status)));
     }
+}
+
+
+namespace {
+
+/// A session folder that is a junction to a canary folder holding one file.
+struct JunctionedSession {
+    QTemporaryDir temp;
+    QString session;
+    QString canary;
+};
+
+bool makeJunctionedSession(JunctionedSession& fixture) {
+    if (!fixture.temp.isValid()) {
+        return false;
+    }
+    fixture.canary = fixture.temp.filePath(QStringLiteral("canary"));
+    fixture.session = fixture.temp.filePath(QStringLiteral("session"));
+    return sak::test::createCanary(fixture.canary,
+                                   QStringLiteral("keep.txt"),
+                                   QByteArrayLiteral("survive")) &&
+           sak::test::createJunction(fixture.session, fixture.canary);
+}
+
+bool canaryUntouched(const JunctionedSession& fixture) {
+    return sak::test::canaryIntact(fixture.canary,
+                                   QStringLiteral("keep.txt"),
+                                   QByteArrayLiteral("survive")) &&
+           QDir(fixture.canary)
+                   .entryList(QDir::Files | QDir::Hidden | QDir::Dirs | QDir::NoDotAndDotDot) ==
+               QStringList{QStringLiteral("keep.txt")};
+}
+
+}  // namespace
+
+// F-L4-1 (owner ruling 2026-11-11). The session folder lives in the data folder, which on a flash
+// drive other accounts may write to. When it is a junction, the store's write is refused and
+// nothing lands where the junction points.
+void AiHumanGateStoreTests::appendNeverGoesThroughAJunctionedSessionFolder() {
+    JunctionedSession fixture;
+    QVERIFY(makeJunctionedSession(fixture));
+    const sak::ai::AiHumanGateStore store(fixture.session);
+    sak::ai::AiHumanGate gate = makeGate(QStringLiteral("gate_j"), QStringLiteral("run_j"));
+    QString error;
+    QVERIFY(!store.appendGate(gate, error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(canaryUntouched(fixture));
 }
 
 QTEST_GUILESS_MAIN(AiHumanGateStoreTests)

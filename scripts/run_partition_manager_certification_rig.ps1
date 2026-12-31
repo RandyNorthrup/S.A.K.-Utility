@@ -24,6 +24,10 @@
                    registers the elevated task, and lists its disks. Run once per PC.
       WritePins    Writes -PinFile from -PinSpec, reading the disks on the VM or PC. Refuses a disk that
                    runs that Windows, and prints no serial number.
+      PinIdentities Every drive's Get-Disk UniqueId and serial on the VM, the PC, or the Hyper-V host
+                   (-RigFile), read live, and the pinned drives' from -PinFile, as one base64 line for the
+                   final run to hold in memory and deny in evidence. Never for a person to run: its output
+                   is those identifiers.
       RootWrapper / RootTidy  VirtualBox on macOS needs root to capture a USB device. With a sudoers
                    rule for VBoxManage and VBoxHeadless, RootWrapper writes a small script that runs
                    VBoxManage as root with this user's VirtualBox folder, and setting
@@ -43,7 +47,7 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('Stage', 'Deploy', 'On', 'Off', 'Snapshot', 'Restore', 'NewDisk', 'AttachDisk', 'DetachDisk', 'DeleteDisk',
         'Rows', 'BootProof', 'VmCreate', 'VmFirmware', 'VmRemove', 'VmFacts', 'UsbList', 'UsbOn', 'UsbOff', 'GuestJob',
-        'RootWrapper', 'RootTidy', 'PcPrepare', 'WritePins', 'CloneSystemDisk', 'Fetch')]
+        'RootWrapper', 'RootTidy', 'PcPrepare', 'WritePins', 'PinIdentities', 'CloneSystemDisk', 'Fetch')]
     [string]$Action,
     [string]$CredFile = 'temp\vm-auth\sak-capture-technician.json',
     [string]$Vm = 'Windows 11',
@@ -75,13 +79,16 @@ param(
     [string]$GuestPath = '',
     [int]$JobMinutes = 240,
     [string]$PcFile = '',
-    [string]$PinSpec = ''
+    [string]$PinSpec = '',
+    # A Hyper-V rig (v0.9.4: the Windows 10 rig on testpc1), named by its rig file. Without it, VirtualBox on the macOS rig.
+    [string]$RigFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
 # Under pwsh -File a list arrives as one comma-joined string: it binds to the first element only.
 $Rows = @($Rows | ForEach-Object { "$_" -split ',' } | Where-Object { $_ })
 . (Join-Path $PSScriptRoot 'partition_manager_rig_sign_in.ps1')
+. (Join-Path $PSScriptRoot 'partition_manager_rig_hyperv.ps1')
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $Script:GuestRoot = 'C:\SAKCert'
 $Script:GuestEvidence = 'C:\SAKCert\evidence'
@@ -116,10 +123,21 @@ function Read-RigPc {
 }
 
 $Script:Pc = if ($PcFile) { Read-RigPc } else { $null }
-$Script:PcActions = @('Stage', 'Deploy', 'On', 'Rows', 'GuestJob', 'PcPrepare', 'WritePins')
+$Script:PcActions = @('Stage', 'Deploy', 'On', 'Rows', 'GuestJob', 'PcPrepare', 'WritePins', 'PinIdentities')
 if ($null -ne $Script:Pc -and $Script:PcActions -cnotcontains $Action) { throw "$Action needs a VM, and -PcFile names a physical PC" }
 if ($Action -ceq 'PcPrepare' -and $null -eq $Script:Pc) { throw 'PcPrepare needs -PcFile' }
-$Script:Cred = if ($Action -ne 'Stage' -and $null -eq $Script:Pc) { [IO.File]::ReadAllText((Resolve-RigPath $CredFile)) | ConvertFrom-Json } else { $null }
+$Script:Hv = if ($RigFile) { Read-HvRig -Path (Resolve-RigPath $RigFile) } else { $null }
+if ($null -ne $Script:Hv) {
+    if ($null -ne $Script:Pc) { throw '-RigFile names a Hyper-V rig VM, and -PcFile a physical PC: one or the other' }
+    # The rig file names its VM. A step on a throwaway VM names it with -Vm (or -ProofName), and on
+    # Hyper-V that is only ever a sakcert-* VM.
+    if ($PSBoundParameters.ContainsKey('Vm') -and $Vm -cne "$($Script:Hv.vm)") { Assert-HvThrowawayName -Name $Vm } else { $Vm = "$($Script:Hv.vm)" }
+    $hyperVActions = @('Stage', 'Deploy', 'On', 'Off', 'Snapshot', 'Restore', 'NewDisk', 'AttachDisk', 'DetachDisk', 'DeleteDisk', 'Rows', 'GuestJob', 'Fetch', 'PinIdentities',
+        'CloneSystemDisk', 'BootProof', 'VmCreate', 'VmFirmware', 'VmRemove', 'VmFacts')
+    if ($hyperVActions -cnotcontains $Action) { throw "$Action is not on the Hyper-V rig yet" }
+}
+# The Hyper-V rig's guest account lives on its host, and the VirtualBox rig's here.
+$Script:Cred = if ($Action -ne 'Stage' -and $null -eq $Script:Pc -and $null -eq $Script:Hv) { [IO.File]::ReadAllText((Resolve-RigPath $CredFile)) | ConvertFrom-Json } else { $null }
 
 function Get-PcSshOptions {
     # What ssh and scp share. -P on scp and -p on ssh are the only difference, so the port is apart.
@@ -130,6 +148,8 @@ function Get-PcSshOptions {
     return $options
 }
 
+$Script:SshNoticePattern = 'post-quantum|store now, decrypt later|server may need to be upgraded|openssh\.com/pq\.html'
+
 function Invoke-PcPS {
     # Key sign-in gives an administrator its elevated token, in a session of its own.
     param([string]$Code)
@@ -138,7 +158,9 @@ function Invoke-PcPS {
     $port = if ("$($Script:Pc.port)") { @('-p', "$($Script:Pc.port)") } else { @() }
     $output = & ssh -n @(Get-PcSshOptions) @port "$($Script:Pc.host)" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded" 2>&1
     $exitCode = $LASTEXITCODE
-    $text = @($output | ForEach-Object { "$_" })
+    # OpenSSH's notice about the key exchange (2026-11-17, a newer client) is not the script's output:
+    # left in, it is the first line a caller parses as JSON or compares as a name.
+    $text = @($output | ForEach-Object { "$_" } | Where-Object { $_ -notmatch $Script:SshNoticePattern })
     if ($exitCode -ne 0) { throw "The command on $($Script:Pc.host) failed with exit code ${exitCode}: $($text -join ' | ')" }
     return $text
 }
@@ -154,6 +176,18 @@ function Get-PcScpPort {
     return @()
 }
 
+function Assert-RigPcNameDenied {
+    # Windows writes a PC's own name into what its storage cmdlets return (a CIM object's ServerName,
+    # the host part of its ObjectId), and a run's evidence once carried it 50 times. The PC file's
+    # deny_names must hold that name, so selecting a run's evidence refuses any that carries it.
+    $name = "$(@(Invoke-PcPS -Code '$env:COMPUTERNAME') | Select-Object -Last 1)".Trim()
+    if (-not $name) { throw "$($Script:Pc.host) did not say its computer name" }
+    $denied = @($Script:Pc.deny_names | Where-Object { "$_".Trim() -ieq $name })
+    if ($denied.Count -eq 0) {
+        throw "$PcFile's deny_names does not list $name, the PC's own computer name: its evidence could carry it. Add it to deny_names"
+    }
+}
+
 function Wait-RigPc {
     # The elevated task runs in a signed-in session, and quietly does not run without one.
     $deadline = (Get-Date).AddMinutes($WaitMinutes)
@@ -161,8 +195,14 @@ function Wait-RigPc {
     do {
         try {
             $seen = (Invoke-PcPS -Code "(quser 2>&1 | Out-String)") -join ' '
-            if ($seen -match '(?i)\bconsole\b') { return "signed in: $($Script:Pc.host)" }
-        } catch { $seen = $_.Exception.Message }
+            if ($seen -match '(?i)\bconsole\b') {
+                Assert-RigPcNameDenied
+                return "signed in: $($Script:Pc.host)"
+            }
+        } catch {
+            if ("$($_.Exception.Message)" -match 'deny_names') { throw }
+            $seen = $_.Exception.Message
+        }
         if ((Get-Date) -lt $deadline) { Start-Sleep -Seconds 15 }
     } while ((Get-Date) -lt $deadline)
     throw "$($Script:Pc.host) has no one signed in at its console: $seen"
@@ -225,6 +265,7 @@ function ConvertTo-BashWord {
 function Invoke-GuestPS {
     param([string]$Code, [int]$TimeoutMs = 600000, [string]$VmName = $Vm)
     if ($null -ne $Script:Pc) { return (Invoke-PcPS -Code $Code) }
+    if ($null -ne $Script:Hv) { return (Invoke-HvGuestPS -Rig $Script:Hv -Code $Code -VmName $VmName -TimeoutMs $TimeoutMs) }
     $prefix = "`$ProgressPreference='SilentlyContinue';`$ErrorActionPreference='Stop';"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($prefix + $Code + "`n;exit 0"))
     $body = "run --exe $(ConvertTo-BashWord $Script:GuestPowerShell) --timeout $TimeoutMs --wait-stdout --wait-stderr -- -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
@@ -239,6 +280,7 @@ function Send-ToMac {
 
 function Send-ToGuest {
     param([string[]]$LocalPaths, [string]$GuestFolder, [string]$VmName = $Vm)
+    if ($null -ne $Script:Hv) { Send-HvToGuest -Rig $Script:Hv -LocalPaths $LocalPaths -GuestFolder $GuestFolder -VmName $VmName; return }
     if ($null -ne $Script:Pc) {
         & scp -q @(Get-PcSshOptions) @(Get-PcScpPort) @LocalPaths (Get-PcScpTarget -Path ($GuestFolder.TrimEnd('\') + '\'))
         if ($LASTEXITCODE -ne 0) { throw "scp to $($Script:Pc.host) failed with exit code $LASTEXITCODE" }
@@ -257,6 +299,7 @@ function Send-ToGuest {
 
 function Get-FromGuest {
     param([string]$GuestPath, [string]$LocalFolder, [string]$VmName = $Vm)
+    if ($null -ne $Script:Hv) { Get-HvFromGuest -Rig $Script:Hv -GuestPath $GuestPath -LocalFolder $LocalFolder -VmName $VmName; return }
     if ($null -ne $Script:Pc) {
         & scp -q @(Get-PcSshOptions) @(Get-PcScpPort) (Get-PcScpTarget -Path $GuestPath) $LocalFolder
         if ($LASTEXITCODE -ne 0) { throw "scp from $($Script:Pc.host) failed with exit code $LASTEXITCODE" }
@@ -271,6 +314,7 @@ function Get-FromGuest {
 
 function Get-VmState {
     param([string]$VmName = $Vm)
+    if ($null -ne $Script:Hv) { return (Get-HvVmState -Rig $Script:Hv -VmName $VmName) }
     return (Invoke-MacVBox "`"`$V`" showvminfo '$VmName' --machinereadable | grep '^VMState=' | cut -d'`"' -f2") -join ''
 }
 
@@ -293,6 +337,11 @@ function Invoke-GuestLogin {
 function Invoke-RigVmSignIn {
     # Types the sign-in, and takes it as done only when Windows names who is signed in.
     param([string]$VmName = $Vm)
+    if ($null -ne $Script:Hv) {
+        # The Hyper-V rig's installs sign themselves in: this only waits for it.
+        if (-not (Wait-HvGuestSignIn -Rig $Script:Hv -VmName $VmName -Minutes 10)) { throw "$VmName did not sign in" }
+        return 'signed in'
+    }
     $type = { Invoke-GuestLogin -VmName $VmName }
     $read = {
         $list = (Invoke-MacVBox "`"`$V`" guestproperty get '$VmName' /VirtualBox/GuestInfo/OS/LoggedInUsersList 2>&1 || true") -join ' '
@@ -303,6 +352,7 @@ function Invoke-RigVmSignIn {
 
 function Start-RigVm {
     param([string]$VmName = $Vm)
+    if ($null -ne $Script:Hv) { return (Start-HvVm -Rig $Script:Hv -VmName $VmName) }
     Invoke-MacVBox "`"`$V`" startvm '$VmName' --type headless 2>&1 | tail -1"
     $deadline = (Get-Date).AddMinutes(10)
     $ready = ''
@@ -319,6 +369,7 @@ function Start-RigVm {
 
 function Stop-RigVm {
     param([string]$VmName = $Vm)
+    if ($null -ne $Script:Hv) { return (Stop-HvVm -Rig $Script:Hv -VmName $VmName) }
     try { Invoke-GuestPS -Code "shutdown.exe /s /t 2 /f; 'asked'" -TimeoutMs 60000 -VmName $VmName | Out-Null } catch { "shutdown request: $($_.Exception.Message)" }
     $deadline = (Get-Date).AddMinutes(5)
     while ((Get-Date) -lt $deadline -and (Get-VmState -VmName $VmName) -ne 'poweroff') { Start-Sleep -Seconds 8 }
@@ -493,6 +544,7 @@ function Invoke-RigRows {
 
 function Get-RigShot {
     param([string]$VmName, [string]$Name, [string]$Folder)
+    if ($null -ne $Script:Hv) { return (Get-HvShot -Rig $Script:Hv -VmName $VmName -Name $Name -Folder $Folder) }
     New-Item -ItemType Directory -Force -Path $Folder | Out-Null
     Invoke-MacVBox "`"`$V`" controlvm '$VmName' screenshotpng `"`$W/shots/$Name.png`"" | Out-Null
     & scp -q -i $Script:Cred.macKey -o ConnectTimeout=15 -o BatchMode=yes "$($Script:Cred.macHost):$MacWork/shots/$Name.png" (Join-Path $Folder "$Name.png")
@@ -520,6 +572,7 @@ function Stop-RigThrowawayVm {
 
 function Remove-RigThrowawayVm {
     param([string]$VmName)
+    if ($null -ne $Script:Hv) { return (Remove-HvThrowawayVm -Rig $Script:Hv -Name $VmName) }
     "shutdown: $(Stop-RigThrowawayVm -VmName $VmName)"
     # unregistervm --delete also deletes a disk still attached, so it runs only once the disk is off.
     Invoke-MacVBox @"
@@ -592,11 +645,21 @@ function Invoke-RigBootProof {
     .SYNOPSIS
         Starts a disk alone in a VM of its own, and says what Windows reports from inside it.
     #>
-    New-RigThrowawayVm
     $shots = Join-Path (Split-Path -Parent (Resolve-RigPath $ProofOutput)) 'shots'
     $result = [ordered]@{ reached_sign_in = $false; firmware = ''; system_drive = ''; repair_scan = ''; only_disk_attached = $true; source_marker_present = $false; shot = '' }
+    if ($null -ne $Script:Hv) {
+        # Hyper-V: the installs sign in on their own, so "reached sign-in" is its account signed in.
+        New-HvThrowawayVm -Rig $Script:Hv -Name $ProofName -Disk $Disk -Firmware $Firmware
+        Invoke-HvHost -Rig $Script:Hv -Script "Start-VM -Name $(ConvertTo-HvQuoted $ProofName); 'started'"
+    } else {
+        New-RigThrowawayVm
+    }
     $deadline = (Get-Date).AddMinutes($WaitMinutes)
     $attempts = 0
+    if ($null -ne $Script:Hv) {
+        $result.reached_sign_in = Wait-HvGuestSignIn -Rig $Script:Hv -VmName $ProofName -Minutes $WaitMinutes -NoBootAfterMinutes $(if ($ExpectNoBoot) { 3 } else { 0 })
+        $deadline = Get-Date
+    }
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 30
         $attempts++
@@ -605,8 +668,14 @@ function Invoke-RigBootProof {
         if ($ExpectNoBoot -and $attempts -ge 6) { break }
     }
     Start-Sleep -Seconds 20
-    $result.shot = Split-Path -Leaf (Get-RigShot -VmName $ProofName -Name $ProofName -Folder $shots)
     try {
+        # Inside the try, so a shot that fails still leaves no throwaway VM behind. On Hyper-V the shot is
+        # the host's picture of the screen, supporting evidence: one it cannot take is recorded, not fatal.
+        if ($null -ne $Script:Hv) {
+            try { $result.shot = Split-Path -Leaf (Get-RigShot -VmName $ProofName -Name $ProofName -Folder $shots) } catch { $result.shot = ''; $result.shot_error = "$($_.Exception.Message)" }
+        } else {
+            $result.shot = Split-Path -Leaf (Get-RigShot -VmName $ProofName -Name $ProofName -Folder $shots)
+        }
         if ($result.reached_sign_in) {
             Invoke-RigVmSignIn -VmName $ProofName | Out-Null
             $facts = Get-RigBootFacts -VmName $ProofName
@@ -668,7 +737,7 @@ function Get-RigPinFile {
         no serial number.
     #>
     if ([string]::IsNullOrWhiteSpace($PinSpec) -or [string]::IsNullOrWhiteSpace($PinFile)) { throw 'WritePins needs -PinSpec and -PinFile' }
-    $raw = (Invoke-GuestPS -Code "@(Get-Disk | ForEach-Object { [pscustomobject]@{ number = [int]`$_.Number; model = `"`$(`$_.FriendlyName)`"; size_bytes = `"`$([uint64]`$_.Size)`"; serial_number = `"`$(`$_.SerialNumber)`".Trim(); bus_type = `"`$(`$_.BusType)`"; unique_id = `"`$(`$_.UniqueId)`".Trim(); boot = [bool]`$_.IsBoot; system = [bool]`$_.IsSystem } }) | ConvertTo-Json -Depth 3 -Compress") -join ''
+    $raw = (Invoke-GuestPS -Code "@(Get-Disk | ForEach-Object { [pscustomobject]@{ number = [int]`$_.Number; model = `"`$(`$_.FriendlyName)`"; size_bytes = `"`$([uint64]`$_.Size)`"; serial_number = `"`$(`$_.SerialNumber)`".Trim(); bus_type = `"`$(`$_.BusType)`"; unique_id = `"`$(`$_.UniqueId)`".Trim(); boot = [bool]`$_.IsBoot; system = [bool]`$_.IsSystem } }) | ConvertTo-Json -Depth 3 -Compress") -join ''  # raw-identifier-ok: written only to the pin file, outside the repository, or held in memory
     $disks = @($raw | ConvertFrom-Json)
     $pins = [ordered]@{}
     foreach ($entry in ($PinSpec -split ';' | Where-Object { $_ })) {
@@ -687,6 +756,28 @@ function Get-RigPinFile {
     [IO.File]::WriteAllText((Resolve-RigPath $PinFile), ($pins | ConvertTo-Json -Depth 4))
 }
 
+function Get-RigPinIdentities {
+    <#
+    .SYNOPSIS
+        The identifiers evidence must never carry: every drive's UniqueId and serial on the target, read
+        live (the PC, the VM, or, with -RigFile, the Hyper-V host and the drives attached to it), and
+        each pinned drive's from -PinFile when one is given (a pin file written earlier could miss what
+        the drive says now). One line, PIN-IDENTITIES <base64 of a JSON array>, so no identifier lands in
+        a log as text.
+    #>
+    $listing = "@(Get-Disk | ForEach-Object { [pscustomobject]@{ serial_number = `"`$(`$_.SerialNumber)`".Trim(); unique_id = `"`$(`$_.UniqueId)`".Trim() } }) | ConvertTo-Json -Depth 3 -Compress"  # raw-identifier-ok: held in memory, never written
+    $raw = if ($null -ne $Script:Hv) { (Invoke-HvHost -Rig $Script:Hv -Script $listing) -join '' } else { (Invoke-GuestPS -Code $listing) -join '' }
+    $identifiers = @()
+    foreach ($disk in @($raw | ConvertFrom-Json)) { $identifiers += @("$($disk.unique_id)", "$($disk.serial_number)") }
+    if (-not [string]::IsNullOrWhiteSpace($PinFile)) {
+        $pins = [IO.File]::ReadAllText((Resolve-RigPath $PinFile)) | ConvertFrom-Json
+        foreach ($role in @($pins.PSObject.Properties)) { $identifiers += @("$($role.Value.unique_id)", "$($role.Value.serial_number)") }
+    }
+    $identifiers = @($identifiers | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique)
+    if ($identifiers.Count -eq 0) { throw 'The target listed no drive identifier' }
+    'PIN-IDENTITIES ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $identifiers -Compress)))
+}
+
 function Get-UsbDevices {
     # The two devices the owner named, by what they report, and nothing else on this Mac.
     return @(
@@ -701,14 +792,17 @@ switch ($Action) {
     'On' { if ($null -ne $Script:Pc) { Wait-RigPc } else { Start-RigVm } }
     'PcPrepare' { Invoke-RigPcPrepare }
     'WritePins' { Get-RigPinFile }
+    'PinIdentities' { Get-RigPinIdentities }
     'Off' { Stop-RigVm }
-    'Snapshot' { Invoke-MacVBox "`"`$V`" snapshot '$Vm' take '$SnapshotName' 2>&1 | tail -1; `"`$V`" snapshot '$Vm' list --machinereadable | grep -E '^CurrentSnapshotName'" }
-    'Restore' { Invoke-MacVBox "`"`$V`" snapshot '$Vm' restore '$SnapshotName' 2>&1 | tail -1; `"`$V`" showvminfo '$Vm' --machinereadable | grep '^VMState='" }
+    'Snapshot' { if ($null -ne $Script:Hv) { Invoke-HvCheckpoint -Rig $Script:Hv -Action Snapshot -Name $SnapshotName; break }; Invoke-MacVBox "`"`$V`" snapshot '$Vm' take '$SnapshotName' 2>&1 | tail -1; `"`$V`" snapshot '$Vm' list --machinereadable | grep -E '^CurrentSnapshotName'" }
+    'Restore' { if ($null -ne $Script:Hv) { Invoke-HvCheckpoint -Rig $Script:Hv -Action Restore -Name $SnapshotName; break }; Invoke-MacVBox "`"`$V`" snapshot '$Vm' restore '$SnapshotName' 2>&1 | tail -1; `"`$V`" showvminfo '$Vm' --machinereadable | grep '^VMState='" }
     'NewDisk' {
+        if ($null -ne $Script:Hv) { Invoke-HvDiskAction -Rig $Script:Hv -Action NewDisk -Disk $Disk -SizeMiB $SizeMiB -Port $Port -DiskBus $DiskBus -VmName $Vm; break }
         if ($Disk -notmatch '^[a-z0-9-]+$') { throw 'A disk name is lowercase letters, digits and dashes' }
         Invoke-MacVBox "`"`$V`" createmedium disk --filename `"`$W/disks/$Disk.vdi`" --size $SizeMiB --format VDI 2>&1 | tail -1"
     }
     'AttachDisk' {
+        if ($null -ne $Script:Hv) { Invoke-HvDiskAction -Rig $Script:Hv -Action AttachDisk -Disk $Disk -SizeMiB $SizeMiB -Port $Port -DiskBus $DiskBus -VmName $Vm; break }
         if ($Disk -notmatch '^[a-z0-9-]+$') { throw 'A disk name is lowercase letters, digits and dashes' }
         if ((Get-VmState) -notin 'poweroff', 'aborted') { throw 'Attach a disk only with the VM off: hot-plug leaves stale links' }
         if ($DiskBus -ceq 'Usb') {
@@ -720,6 +814,7 @@ switch ($Action) {
         }
     }
     'DetachDisk' {
+        if ($null -ne $Script:Hv) { Invoke-HvDiskAction -Rig $Script:Hv -Action DetachDisk -Disk $Disk -SizeMiB $SizeMiB -Port $Port -DiskBus $DiskBus -VmName $Vm; break }
         if ($DiskBus -ceq 'Usb') {
             Invoke-MacVBox "`"`$V`" storagectl '$Vm' --name CertUsb --remove 2>&1 | tail -1; `"`$V`" showvminfo '$Vm' --machinereadable | grep -cE '^`"CertUsb-0-0`"=' || true"
         } else {
@@ -728,6 +823,7 @@ switch ($Action) {
     }
     'CloneSystemDisk' {
         # A full copy of the VM's system disk as it is now, for a fixture to read offline.
+        if ($null -ne $Script:Hv) { Copy-HvSystemDisk -Rig $Script:Hv -Disk $Disk; break }
         if ($Disk -notmatch '^[a-z0-9-]+$') { throw 'A disk name is lowercase letters, digits and dashes' }
         if ((Get-VmState) -notin 'poweroff', 'aborted') { throw 'Clone the system disk only with the VM off: a running Windows changes it while it is copied' }
         Invoke-MacVBox @"
@@ -738,12 +834,21 @@ S=`$("`$V" showvminfo '$Vm' --machinereadable | grep '^"SATA-ImageUUID-0-0"=' | 
 "@
     }
     'DeleteDisk' {
+        if ($null -ne $Script:Hv) { Invoke-HvDiskAction -Rig $Script:Hv -Action DeleteDisk -Disk $Disk -SizeMiB $SizeMiB -Port $Port -DiskBus $DiskBus -VmName $Vm; break }
         if ($Disk -notmatch '^[a-z0-9-]+$') { throw 'A disk name is lowercase letters, digits and dashes' }
         Invoke-MacVBox "`"`$V`" closemedium disk `"`$W/disks/$Disk.vdi`" --delete 2>&1 | tail -1; df -h `"`$HOME`" | tail -1"
     }
-    'Rows' { Invoke-RigRows }
+    # On the Hyper-V rig a job or rows may write into the rig's dynamic disks (a BIOS capture, a
+    # migration): the host's room is checked before they start, and the run stops under the floor.
+    'Rows' { if ($null -ne $Script:Hv) { Assert-HvHostRoom -Rig $Script:Hv -Step 'the rows' }; Invoke-RigRows }
     'BootProof' { Invoke-RigBootProof }
     'VmCreate' {
+        if ($null -ne $Script:Hv) {
+            New-HvThrowawayVm -Rig $Script:Hv -Name $ProofName -Disk $Disk -Firmware $Firmware
+            Invoke-HvHost -Rig $Script:Hv -Script "Start-VM -Name $(ConvertTo-HvQuoted $ProofName); 'started'"
+            if (-not (Wait-HvGuestSignIn -Rig $Script:Hv -VmName $ProofName -Minutes $WaitMinutes)) { throw "$ProofName did not reach sign-in within $WaitMinutes minutes" }
+            break
+        }
         New-RigThrowawayVm
         $deadline = (Get-Date).AddMinutes($WaitMinutes)
         $state = ''
@@ -757,14 +862,21 @@ S=`$("`$V" showvminfo '$Vm' --machinereadable | grep '^"SATA-ImageUUID-0-0"=' | 
         Invoke-RigVmSignIn -VmName $ProofName | Out-Null
     }
     'VmFirmware' {
+        if ($null -ne $Script:Hv) { Set-HvThrowawayFirmware -Rig $Script:Hv -Name $ProofName -Firmware $Firmware; break }
         if ((Get-VmState -VmName $ProofName) -notin 'poweroff', 'aborted') { throw 'Firmware changes only with the VM off' }
         Invoke-MacVBox "`"`$V`" modifyvm '$ProofName' --firmware $Firmware 2>&1 | tail -1"
     }
     'VmRemove' { Remove-RigThrowawayVm -VmName $ProofName }
     'VmFacts' {
         $result = [ordered]@{ reached_sign_in = $false; firmware = ''; system_drive = ''; repair_scan = '' }
-        Invoke-MacVBox "`"`$V`" startvm '$ProofName' --type headless | tail -1"
-        $deadline = (Get-Date).AddMinutes($WaitMinutes)
+        if ($null -ne $Script:Hv) {
+            Invoke-HvHost -Rig $Script:Hv -Script "Start-VM -Name $(ConvertTo-HvQuoted $ProofName); 'started'"
+            $result.reached_sign_in = Wait-HvGuestSignIn -Rig $Script:Hv -VmName $ProofName -Minutes $WaitMinutes
+            $deadline = Get-Date
+        } else {
+            Invoke-MacVBox "`"`$V`" startvm '$ProofName' --type headless | tail -1"
+            $deadline = (Get-Date).AddMinutes($WaitMinutes)
+        }
         while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 30
             $state = (Invoke-MacVBox "`"`$V`" guestproperty get '$ProofName' /VirtualBox/GuestInfo/OS/NoLoggedInUsers 2>&1 || true") -join ' '
@@ -781,7 +893,7 @@ S=`$("`$V" showvminfo '$Vm' --machinereadable | grep '^"SATA-ImageUUID-0-0"=' | 
         [IO.File]::WriteAllText((Resolve-RigPath $ProofOutput), ($result | ConvertTo-Json))
         $result | ConvertTo-Json
     }
-    'GuestJob' { Invoke-GuestElevated -LocalScript (Resolve-RigPath $JobFile) -Minutes $JobMinutes }
+    'GuestJob' { if ($null -ne $Script:Hv) { Assert-HvHostRoom -Rig $Script:Hv -Step 'the guest job' }; Invoke-GuestElevated -LocalScript (Resolve-RigPath $JobFile) -Minutes $JobMinutes }
     'Fetch' {
         if (-not $GuestPath) { throw 'Fetch needs -GuestPath' }
         $into = Resolve-RigPath $StageDir

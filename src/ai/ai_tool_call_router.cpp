@@ -35,7 +35,10 @@ AiToolCallKind AiToolCallRouter::kindForName(const QString& name) {
         {QStringLiteral("sak_skill"), AiToolCallKind::Skill},
         {QStringLiteral("delegate_subagent"), AiToolCallKind::DelegateSubagent},
         {QStringLiteral("run_workflow"), AiToolCallKind::RunWorkflow},
+        // flow_step drives the same runs: it is a workflow tool (never a sub-agent's).
+        {QStringLiteral("flow_step"), AiToolCallKind::RunWorkflow},
         {QStringLiteral("sak_app_action"), AiToolCallKind::AppAction},
+        {QStringLiteral("web_fetch"), AiToolCallKind::WebFetch},
     };
     return kByName.value(normalizedToolName(name), AiToolCallKind::Unknown);
 }
@@ -111,7 +114,7 @@ OpenAIFunctionOutput AiToolCallRouter::errorOutput(const OpenAIFunctionCall& cal
 
 OpenAIFunctionOutput AiToolCallRouter::cancelledOutput(const OpenAIFunctionCall& call) {
     return errorOutput(call,
-                       QStringLiteral("Cancelled before dispatch"),
+                       QStringLiteral("Canceled before dispatch"),
                        QJsonObject{{QStringLiteral("cancelled"), true}});
 }
 

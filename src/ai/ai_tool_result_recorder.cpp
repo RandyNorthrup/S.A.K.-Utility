@@ -50,7 +50,7 @@ QString exitCodeSummary(const QJsonValue& exit_code) {
 
 QString executionStateSuffix(const QJsonObject& result) {
     if (result.value(QStringLiteral("cancelled")).toBool(false)) {
-        return QStringLiteral(" (cancelled)");
+        return QStringLiteral(" (canceled)");
     }
     if (result.value(QStringLiteral("timed_out")).toBool(false)) {
         return QStringLiteral(" (timed out)");
@@ -172,15 +172,19 @@ QString toolResultChatSummary(const QJsonObject& result, const ToolResultTextRed
     }
     appendToolTextSummary(&lines,
                           result,
-                          {.m_field = QStringLiteral("stdout"),
-                           .m_label = QStringLiteral("Output"),
-                           .m_max_chars = kToolStdoutSummaryMaxChars},
+                          {
+                              .m_field = QStringLiteral("stdout"),
+                              .m_label = QStringLiteral("Output"),
+                              .m_max_chars = kToolStdoutSummaryMaxChars,
+                          },
                           redactor);
     appendToolTextSummary(&lines,
                           result,
-                          {.m_field = QStringLiteral("stderr"),
-                           .m_label = QStringLiteral("Errors"),
-                           .m_max_chars = kToolStderrSummaryMaxChars},
+                          {
+                              .m_field = QStringLiteral("stderr"),
+                              .m_label = QStringLiteral("Errors"),
+                              .m_max_chars = kToolStderrSummaryMaxChars,
+                          },
                           redactor);
     return lines.join(QStringLiteral("\n"));
 }

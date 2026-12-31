@@ -28,7 +28,7 @@ struct RtfBodyText {
 /// ("MELA") values are returned as stored, after the same checks.
 [[nodiscard]] std::optional<QByteArray> decompressRtf(const QByteArray& compressed);
 
-/// Pull the text out of an RTF document. Formatting, font and colour tables, pictures and other
+/// Pull the text out of an RTF document. Formatting, font and color tables, pictures and other
 /// hidden destinations are dropped.
 [[nodiscard]] RtfBodyText rtfToText(const QByteArray& rtf);
 

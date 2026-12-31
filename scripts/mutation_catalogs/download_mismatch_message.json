@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11 (testpc1 live suite, 2026-11-17: Dr.Web's CDN served its daily ISO before its .md5 caught up, and every copy was refused): when every copy downloaded and none matched the publisher's checksum, the person is told so plainly first, that nothing was saved, and to try again later. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/download_mismatch_message.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_image_download_pipeline",
+  "ctest_regex": "^test_image_download_pipeline$",
+  "mutants": [
+    {
+      "id": "the plain sentence never given",
+      "file": "src/core/image_download_pipeline.cpp",
+      "find": "        mismatches == attempts",
+      "replace": "        mismatches == attempts + 1",
+      "expect": "killed",
+      "why": "A download that no copy of matches would end in mirror details alone: aChecksumThatMatchesNoCopyIsSaidPlainly fails."
+    },
+    {
+      "id": "the plain sentence given for any failure",
+      "file": "src/core/image_download_pipeline.cpp",
+      "find": "        mismatches == attempts",
+      "replace": "        mismatches >= 0",
+      "expect": "killed",
+      "why": "A mirror that could not be reached would be blamed on the publisher's checksum: aChecksumThatMatchesNoCopyIsSaidPlainly fails."
+    }
+  ]
+}

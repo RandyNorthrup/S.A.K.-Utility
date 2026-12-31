@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "name": "Repair Windows system files",
+  "group": "Repair",
+  "icon": "wrench",
+  "summary": "Make a restore point, verify and repair Windows system files, check the disks for file-system errors, and review what was found before reporting.",
+  "order": 140,
+  "guidance": [
+    "instruction:windows_repair_safety",
+    "instruction:evidence_policy",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin the system file repair",
+      "sub": "Restore point first",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "restore-point",
+      "part": "part-restore-point",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "verify-system-files",
+      "kind": "step",
+      "title": "Verify and repair system files",
+      "body": "Run S.A.K.'s system file verification: SFC checks the protected Windows files and DISM checks the component store they are repaired from. It can take 15 minutes or more; do not restart the PC while it runs.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "action.verify_system_files",
+          "args": {}
+        }
+      },
+      "risk": "system_change",
+      "evidence": "SFC's and DISM's verdicts from the step result: clean, repaired, or corruption that could not be repaired.",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "check-disk-errors",
+      "kind": "step",
+      "title": "Check the disks for file-system errors",
+      "body": "Run S.A.K.'s disk error check. It scans each volume without fixing anything, so it is safe on a working PC.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "action.check_disk_errors",
+          "args": {}
+        }
+      },
+      "risk": "system_change",
+      "evidence": "Each volume's scan verdict from the step result, with any errors found.",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "review-results",
+      "kind": "check",
+      "title": "Review the repair and disk results",
+      "body": "Read both results together. Corruption SFC could not repair, or DISM reporting a damaged component store, needs a further repair or an in-place upgrade: a separate decision with the customer. File-system errors on a volume need a repair pass at the next restart: also a separate decision, and never on a drive SMART calls failing.",
+      "checks": [
+        "SFC's verdict is recorded",
+        "DISM's verdict is recorded",
+        "Each volume's disk check verdict is recorded",
+        "Any follow-up repair is listed as a recommendation, not done"
+      ],
+      "evidence": "The combined verdict and the follow-up repairs recommended, if any.",
+      "x": 0,
+      "y": 400
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 500
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "restore-point",
+      "type": "flow"
+    },
+    {
+      "from": "restore-point",
+      "to": "verify-system-files",
+      "type": "flow"
+    },
+    {
+      "from": "verify-system-files",
+      "to": "check-disk-errors",
+      "type": "flow"
+    },
+    {
+      "from": "check-disk-errors",
+      "to": "review-results",
+      "type": "flow"
+    },
+    {
+      "from": "review-results",
+      "to": "report",
+      "type": "flow"
+    }
+  ]
+}

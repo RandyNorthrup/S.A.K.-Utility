@@ -6,9 +6,12 @@
 
 #pragma once
 
+#include "sak/no_follow_fs.h"
+
 #include <QString>
 
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 
@@ -70,6 +73,15 @@ void markFileSparse(int fileDescriptor);
 ///        both a QFileDevice (QFile::flush) and the Windows raw-device helper
 ///        (FlushFileBuffers). A null device is treated as a failure.
 [[nodiscard]] bool flushDeviceBuffers(QIODevice* device, QString* errorMessage = nullptr);
+
+/// @brief Hold the ordinary file @p path, which the caller has just created inside a folder it
+///        holds (no_follow::HeldDirectory), so that nobody can rename, delete or replace it while
+///        the caller keeps working on it by name: the handle has no FILE_SHARE_DELETE. Opening
+///        the file by name to read or write still works (the handle shares reading and writing
+///        and holds no data access itself). Opened without following a link at the name, and
+///        refused unless it is an ordinary file. Release the handle before renaming or removing
+///        the file.
+[[nodiscard]] std::expected<no_follow::UniqueHandle, QString> pinCreatedFile(const QString& path);
 
 [[nodiscard]] std::unique_ptr<QIODevice> openFileOrRawDeviceReadOnly(
     const QString& path, QString* errorMessage = nullptr);

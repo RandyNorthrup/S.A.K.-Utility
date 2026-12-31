@@ -6,6 +6,8 @@
 
 #include "sak/ethernet_config_manager.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -49,6 +51,7 @@ private Q_SLOTS:
 
     // -- File I/O (atomic write) -----------------------------------
     void saveToFile_atomicRoundTrip();
+    void saveToFile_isNeverWrittenThroughAJunction();
 
     // -- MAC lookup (B9-19) ----------------------------------------
     void lookupAdapterMac_unknownAdapterEmpty();
@@ -104,7 +107,7 @@ void TestEthernetConfigManager::snapshotFromNetIpConfig_isLocaleIndependent() {
     //
     // The backup wizard's copy of this same scrape was fixed earlier; THIS call site was missed,
     // which is why both now share kNetIpConfigPowerShell. The scan's field names
-    // (Name/Dhcp/IPv4/Prefix/Gateway/Dns) and the Enabled/Disabled enum do not localise, so the
+    // (Name/Dhcp/IPv4/Prefix/Gateway/Dns) and the Enabled/Disabled enum do not localize, so the
     // fixture below is what the cmdlet emits on ANY locale -- only the adapter NAME differs, and
     // a non-ASCII one is used here on purpose.
     const QString json = QStringLiteral(
@@ -141,7 +144,7 @@ void TestEthernetConfigManager::snapshotFromNetIpConfig_isLocaleIndependent() {
              QStringLiteral("192.168.1.50"));
 
     // An adapter that is not in the scan yields a snapshot with NO borrowed fields: reporting a
-    // neighbouring adapter's address here would restore the wrong settings onto it.
+    // neighboring adapter's address here would restore the wrong settings onto it.
     const auto missing =
         EthernetConfigManager::snapshotFromNetIpConfig(json, QStringLiteral("NoSuchAdapter"));
     QCOMPARE(missing.adapterName, QStringLiteral("NoSuchAdapter"));
@@ -443,7 +446,7 @@ void TestEthernetConfigManager::snapshot_toJson_multipleDns() {
 }
 
 void TestEthernetConfigManager::saveToFile_atomicRoundTrip() {
-    // B9-12: saveToFile writes atomically (QSaveFile) and round-trips through
+    // B9-12: saveToFile writes atomically (staged, then published) and round-trips through
     // loadFromFile; overwriting an existing backup must fully replace it rather
     // than truncate-then-write.
     QTemporaryDir dir;
@@ -508,6 +511,38 @@ void TestEthernetConfigManager::saveToFile_atomicRoundTrip() {
     QVERIFY(restored.ipv4SubnetMask.isEmpty());
     QVERIFY(restored.ipv4Gateway.isEmpty());
     QCOMPARE(restored.ipv4DnsServers, (QStringList{}));
+}
+
+// Owner ruling 2026-11-11: a backup is saved in its folder held without following a link. With
+// the picked folder a junction to another folder, the save is refused and nothing lands where the
+// junction points (QSaveFile wrote through it).
+void TestEthernetConfigManager::saveToFile_isNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString picked = root.filePath(QStringLiteral("picked"));
+    QVERIFY(sak::test::createJunction(picked, canary));
+
+    EthernetConfigSnapshot snapshot;
+    snapshot.adapterName = "Ethernet";
+    snapshot.dhcpEnabled = true;
+    snapshot.backupTimestamp = "2026-03-09T13:00:00";
+    snapshot.computerName = "WS-02";
+    QVERIFY(snapshot.isValid());
+
+    EthernetConfigManager mgr;
+    QSignalSpy errors(&mgr, &EthernetConfigManager::errorOccurred);
+    QVERIFY(!mgr.saveToFile(snapshot, picked + QStringLiteral("/eth.json")));
+    QCOMPARE(errors.size(), 1);
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the backup was written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
 }
 
 void TestEthernetConfigManager::lookupAdapterMac_unknownAdapterEmpty() {

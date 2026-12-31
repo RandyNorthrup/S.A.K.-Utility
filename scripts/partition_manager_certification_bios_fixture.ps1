@@ -20,14 +20,23 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'partition_manager_readback.ps1')
-if (-not (Test-RbInVirtualBox -Facts (Get-RbMachineFacts))) { throw 'This builds a BIOS install for the VM rig, and runs only in a VM.' }
+if (-not (Test-RbInRigVm -Facts (Get-RbMachineFacts))) { throw 'This builds a BIOS install for the VM rig, and runs only in a certification rig VM (VirtualBox or Hyper-V).' }
+
+function Test-RigDisk {
+    # A disk the rig's host attached: a VirtualBox VDI on SATA, or a Hyper-V VHDX on its virtual SCSI
+    # (never a virtual disk file this Windows mounted itself).
+    param([object]$Disk)
+    $name = "$($Disk.FriendlyName)"
+    $bus = "$($Disk.BusType)"
+    return ($name -match 'VBOX HARDDISK' -and $bus -eq 'SATA') -or ($name -match 'Msft Virtual Disk' -and $bus -ne 'File Backed Virtual')
+}
 
 function Get-Throwaway {
     param([uint64]$Bytes)
     $found = @(Get-Disk | Where-Object { [uint64]$_.Size -eq $Bytes })
     if ($found.Count -ne 1) { throw "Disk of $Bytes bytes: found $($found.Count)" }
     $disk = $found[0]
-    if ($disk.IsBoot -or $disk.IsSystem -or "$($disk.BusType)" -ne 'SATA' -or "$($disk.FriendlyName)" -notmatch 'VBOX HARDDISK') { throw "Disk $($disk.Number) is not a throwaway VDI" }
+    if ($disk.IsBoot -or $disk.IsSystem -or -not (Test-RigDisk -Disk $disk)) { throw "Disk $($disk.Number) is not a throwaway rig disk" }
     if ($disk.IsOffline) { Set-Disk -Number $disk.Number -IsOffline $false }
     if ("$($disk.PartitionStyle)" -ne 'RAW') { Clear-Disk -Number $disk.Number -RemoveData -RemoveOEM -Confirm:$false }
     return $disk
@@ -38,8 +47,7 @@ function Get-SourceClone {
     $boot = @(Get-Disk | Where-Object { $_.IsBoot })
     if ($boot.Count -ne 1) { throw "Expected one boot disk: found $($boot.Count)" }
     $found = @(Get-Disk | Where-Object {
-            -not $_.IsBoot -and -not $_.IsSystem -and [uint64]$_.Size -eq [uint64]$boot[0].Size -and
-            "$($_.FriendlyName)" -match 'VBOX HARDDISK' })
+            -not $_.IsBoot -and -not $_.IsSystem -and [uint64]$_.Size -eq [uint64]$boot[0].Size -and (Test-RigDisk -Disk $_) })
     if ($found.Count -ne 1) { throw "The clone of this Windows' disk: found $($found.Count)" }
     return $found[0]
 }

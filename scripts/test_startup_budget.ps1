@@ -343,6 +343,33 @@ function Test-StartupFatalBoundaryContract {
     Write-Host "Fatal boundary source fixtures passed: 2 positive controls and $($cases.Count) independent refusals."
 }
 
+# The probe build's temporary folder (the test's own under CTest) is left as it was found, as the
+# CMake probes leave theirs (tests/cmake_probes/probe_temp.cmake): MSBuild's MSBuildTemp goes if it
+# is new and empty, and anything else new fails the test with SAK_PROBE_TEMP_LEFT.
+function Get-StartupTempEntryNames {
+    return @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Force -Name -ErrorAction Stop)
+}
+
+function Remove-StartupNewEmptyMSBuildTemp {
+    param([string[]]$Before)
+    if ($Before -contains 'MSBuildTemp') { return }
+    $folder = Join-Path ([IO.Path]::GetTempPath()) 'MSBuildTemp'
+    $item = Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
+    if ($null -eq $item -or -not $item.PSIsContainer -or
+        (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { return }
+    if (@(Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop).Count -eq 0) {
+        Remove-Item -LiteralPath $folder -Force -ErrorAction Stop
+    }
+}
+
+function Assert-StartupNoTempLeft {
+    param([string[]]$Before)
+    $left = @(Get-StartupTempEntryNames | Where-Object { $Before -notcontains $_ })
+    if ($left.Count -gt 0) {
+        throw ("SAK_PROBE_TEMP_LEFT: " + ($left -join ', ') + " in " + [IO.Path]::GetTempPath())
+    }
+}
+
 function Test-StartupFatalRuntime {
     param([string]$Source, [string]$ExpectedAssertion)
     . (Join-Path $ProjectRoot 'scripts/process_capture.ps1')
@@ -510,14 +537,23 @@ target_link_libraries(fatal_boundary_probe PRIVATE user32)
     [IO.File]::WriteAllText((Join-Path $root 'CMakeLists.txt'), $cmakeText, $utf8)
     $cmake = (Get-Command cmake.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
     $build = Join-Path $root 'build'
-    $configure = Invoke-CapturedProcess -FilePath $cmake -WorkingDirectory $root -TimeoutSeconds 90 -Arguments @('-S',$root,'-B',$build,'-G','Visual Studio 17 2022','-A','x64')
-    [IO.File]::WriteAllText((Join-Path $root 'configure.log'), $configure.stdout + $configure.stderr, $utf8)
-    if ($configure.timed_out -or $configure.exit_code -ne 0) { throw "Fatal probe configure failed: $root" }
-    $compile = Invoke-CapturedProcess -FilePath $cmake -WorkingDirectory $root -TimeoutSeconds 90 -Arguments @('--build',$build,'--config','Release','--target','fatal_boundary_probe')
-    [IO.File]::WriteAllText((Join-Path $root 'build.log'), $compile.stdout + $compile.stderr, $utf8)
-    if ($compile.timed_out -or $compile.exit_code -ne 0) { throw "Fatal probe build failed: $root" }
-    $run = Invoke-CapturedProcess -FilePath (Join-Path $build 'Release/fatal_boundary_probe.exe') -WorkingDirectory $root -TimeoutSeconds 15
-    [IO.File]::WriteAllText((Join-Path $root 'run.log'), $run.stdout + $run.stderr, $utf8)
+    # MSBuild makes an MSBuildTemp folder in TEMP and leaves it; no MSBuild node outlives the build.
+    $tempBefore = Get-StartupTempEntryNames
+    $noNodeReuse = @{ MSBUILDDISABLENODEREUSE = '1' }
+    try {
+        $configure = Invoke-CapturedProcess -FilePath $cmake -WorkingDirectory $root -TimeoutSeconds 90 -EnvironmentOverrides $noNodeReuse -Arguments @('-S',$root,'-B',$build,'-G','Visual Studio 17 2022','-A','x64')
+        [IO.File]::WriteAllText((Join-Path $root 'configure.log'), $configure.stdout + $configure.stderr, $utf8)
+        if ($configure.timed_out -or $configure.exit_code -ne 0) { throw "Fatal probe configure failed: $root" }
+        $compile = Invoke-CapturedProcess -FilePath $cmake -WorkingDirectory $root -TimeoutSeconds 90 -EnvironmentOverrides $noNodeReuse -Arguments @('--build',$build,'--config','Release','--target','fatal_boundary_probe')
+        [IO.File]::WriteAllText((Join-Path $root 'build.log'), $compile.stdout + $compile.stderr, $utf8)
+        if ($compile.timed_out -or $compile.exit_code -ne 0) { throw "Fatal probe build failed: $root" }
+        $run = Invoke-CapturedProcess -FilePath (Join-Path $build 'Release/fatal_boundary_probe.exe') -WorkingDirectory $root -TimeoutSeconds 15
+        [IO.File]::WriteAllText((Join-Path $root 'run.log'), $run.stdout + $run.stderr, $utf8)
+    }
+    finally {
+        Remove-StartupNewEmptyMSBuildTemp -Before $tempBefore
+    }
+    Assert-StartupNoTempLeft -Before $tempBefore
     if ($ExpectedAssertion) {
         if ($run.timed_out -or $run.exit_code -ne 2 -or
             -not $run.stderr.Contains('Fatal boundary probe assertion failed: ' + $ExpectedAssertion)) {

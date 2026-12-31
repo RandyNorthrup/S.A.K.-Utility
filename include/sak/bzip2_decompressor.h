@@ -20,8 +20,8 @@ public:
     explicit Bzip2Decompressor(QObject* parent = nullptr);
     ~Bzip2Decompressor() override;
 
-    qint64 uncompressedSize() const override { return -1; }
-    QString formatName() const override { return "bzip2"; }
+    [[nodiscard]] qint64 uncompressedSize() const override { return -1; }
+    [[nodiscard]] QString formatName() const override { return "bzip2"; }
 
 protected:
     bool initStream() override;

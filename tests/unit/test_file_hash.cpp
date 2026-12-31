@@ -396,7 +396,7 @@ void FileHashTests::cancellation_stopsHashing() {
 
     sak::file_hasher hasher(sak::hash_algorithm::sha256, 4096);
 
-    // Arm 1: cancelled BEFORE the call -- the chunk loop must not read at all.
+    // Arm 1: canceled BEFORE the call -- the chunk loop must not read at all.
     std::stop_source preStop;
     preStop.request_stop();
     int preCallbacks = 0;
@@ -408,7 +408,7 @@ void FileHashTests::cancellation_stopsHashing() {
     QCOMPARE(result.error(), sak::error_code::operation_cancelled);
     QCOMPARE(preCallbacks, 0);
 
-    // Arm 2: cancelled from inside the FIRST progress callback -- the arm this test is NAMED
+    // Arm 2: canceled from inside the FIRST progress callback -- the arm this test is NAMED
     // for. The loop re-tests the token at the top of every iteration, so exactly one 4096-byte
     // chunk of the 10 MB file is consumed. Without that in-loop check the whole file would be
     // hashed and the post-loop check would STILL report operation_cancelled, i.e. arm 1 alone

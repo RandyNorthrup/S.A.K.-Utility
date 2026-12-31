@@ -73,7 +73,8 @@ CheckDiskErrorsAction::MountedVolume volume(const char* root,
     return {.root = QString::fromLatin1(root),
             .valid = true,
             .read_only = read_only,
-            .drive_type = type};
+            .drive_type = type,
+            .file_system = QString()};
 }
 
 /// Runs the action's real flow over a volume list and scan output of the test's choosing. Nothing
@@ -284,11 +285,11 @@ void CheckDiskErrorsActionTests::executeStopsItsScanWhenCancelled() {
     QCOMPARE(action.scripts_run.size(), 1);  // F: never starts
     QCOMPARE(action.status(), sak::QuickAction::ActionStatus::Cancelled);
     QVERIFY(!action.lastExecutionResult().success);
-    QCOMPARE(action.lastExecutionResult().message, QStringLiteral("Disk error check cancelled"));
+    QCOMPARE(action.lastExecutionResult().message, QStringLiteral("Disk error check canceled"));
 }
 
 // Repair-Volume -Scan is a storage job Windows finishes after its script is killed, so a stop once
-// the scan has started is not reported as cancelled.
+// the scan has started is not reported as canceled.
 void CheckDiskErrorsActionTests::aStopDuringTheScanSaysWindowsMayFinishIt() {
     ScriptedCheckDisk action;
     action.volumes = {volume("C:/", kFixed), volume("F:/", kFixed)};
@@ -305,7 +306,7 @@ void CheckDiskErrorsActionTests::aStopDuringTheScanSaysWindowsMayFinishIt() {
              QStringLiteral("Disk error check stopped. Windows may still finish the read-only scan "
                             "of C: it had started; that scan changes nothing on the drive."));
     QCOMPARE(Action::cancelledMessage(QStringLiteral("C:")), action.lastExecutionResult().message);
-    QCOMPARE(Action::cancelledMessage({}), QStringLiteral("Disk error check cancelled"));
+    QCOMPARE(Action::cancelledMessage({}), QStringLiteral("Disk error check canceled"));
 }
 
 // Every name is from the Volume.RepairStatus enumeration in Windows' own Storage module.
@@ -482,7 +483,7 @@ void CheckDiskErrorsActionTests::buildScanVolumeScript_isReadOnly() {
 
     // The drive argument must route BOTH substitution sites -- the $drive variable (the "Drive:"
     // line the report is keyed on) and the volume actually scanned -- so a non-C volume is never
-    // scanned or labelled as C.
+    // scanned or labeled as C.
     const QString script_d = Action::buildScanVolumeScript(QChar('D'));
     QVERIFY(script_d.contains(QStringLiteral("$drive = \"D:\"")));
     QVERIFY(script_d.contains(QStringLiteral("Write-Output \"Drive: $drive\"")));
@@ -579,7 +580,11 @@ QString runAgainstStandIns(const StandIn& in) {
 // Windows' advice to run a scan that fixes. Windows PowerShell 5.1 runs the whole script.
 void CheckDiskErrorsActionTests::aRemovableNtfsDriveGetsCheckFileSystemsReadOnlyCheck() {
     const QString settle = QStringLiteral("Letting Windows finish with the volume");
-    const QString clean = runAgainstStandIns({.drive_type = QStringLiteral("Removable")});
+    const QString clean = runAgainstStandIns({.drive_type = QStringLiteral("Removable"),
+                                              .lock_error = QString(),
+                                              .chkdsk_says = QString(),
+                                              .repair_error = QString(),
+                                              .repair_error_id = QString()});
     QVERIFY2(clean.indexOf(QStringLiteral("LOCKED D")) >= 0, qPrintable(clean));
     QVERIFY2(clean.indexOf(QStringLiteral("LOCKED D")) <
                  clean.indexOf(QStringLiteral("CHKDSK RAN")),
@@ -596,11 +601,13 @@ void CheckDiskErrorsActionTests::aRemovableNtfsDriveGetsCheckFileSystemsReadOnly
              qPrintable(report + clean));
 
     // What chkdsk said, reading only, on testpc1's stick with one file record damaged.
-    const QString damaged =
-        runAgainstStandIns({.drive_type = QStringLiteral("Removable"),
-                            .chkdsk_exit = 3,
-                            .chkdsk_says = QStringLiteral(
-                                "Errors found.  CHKDSK cannot continue in read-only mode.")});
+    const QString damaged = runAgainstStandIns(
+        {.drive_type = QStringLiteral("Removable"),
+         .lock_error = QString(),
+         .chkdsk_exit = 3,
+         .chkdsk_says = QStringLiteral("Errors found.  CHKDSK cannot continue in read-only mode."),
+         .repair_error = QString(),
+         .repair_error_id = QString()});
     totals = {};
     report = reportOf(damaged, &totals);
     QCOMPARE(totals.scanned, 1);
@@ -618,8 +625,11 @@ void CheckDiskErrorsActionTests::aRemovableNtfsDriveNotCheckedSaysWhy() {
     const QString in_use = QStringLiteral(
         "D: is in use, so it was not checked. Close the files and programs using it, then check "
         "it again. Nothing was changed.");
-    const QString held =
-        runAgainstStandIns({.drive_type = QStringLiteral("Removable"), .lock_error = in_use});
+    const QString held = runAgainstStandIns({.drive_type = QStringLiteral("Removable"),
+                                             .lock_error = in_use,
+                                             .chkdsk_says = QString(),
+                                             .repair_error = QString(),
+                                             .repair_error_id = QString()});
     ScanTotals totals;
     QString report = reportOf(held, &totals);
     QCOMPARE(totals.scanned, 0);
@@ -630,8 +640,12 @@ void CheckDiskErrorsActionTests::aRemovableNtfsDriveNotCheckedSaysWhy() {
     QVERIFY2(held.contains(QStringLiteral("Letting Windows finish with the volume")),
              qPrintable(held));
 
-    const QString unread =
-        runAgainstStandIns({.drive_type = QStringLiteral("Removable"), .chkdsk_exit = 3});
+    const QString unread = runAgainstStandIns({.drive_type = QStringLiteral("Removable"),
+                                               .lock_error = QString(),
+                                               .chkdsk_exit = 3,
+                                               .chkdsk_says = QString(),
+                                               .repair_error = QString(),
+                                               .repair_error_id = QString()});
     totals = {};
     report = reportOf(unread, &totals);
     QCOMPARE(totals.scanned, 0);
@@ -645,7 +659,11 @@ void CheckDiskErrorsActionTests::aRemovableNtfsDriveNotCheckedSaysWhy() {
 // words, without Windows' advice to run a scan that fixes; both settle after the scan.
 void CheckDiskErrorsActionTests::aFixedDriveKeepsTheOnlineScan() {
     const QString settle = QStringLiteral("Letting Windows finish with the volume");
-    const QString fixed = runAgainstStandIns({.drive_type = QStringLiteral("Fixed")});
+    const QString fixed = runAgainstStandIns({.drive_type = QStringLiteral("Fixed"),
+                                              .lock_error = QString(),
+                                              .chkdsk_says = QString(),
+                                              .repair_error = QString(),
+                                              .repair_error_id = QString()});
     ScanTotals totals;
     QString report = reportOf(fixed, &totals);
     QCOMPARE(totals.scanned, 1);
@@ -659,6 +677,8 @@ void CheckDiskErrorsActionTests::aFixedDriveKeepsTheOnlineScan() {
 
     const QString snapshot = runAgainstStandIns(
         {.drive_type = QStringLiteral("Fixed"),
+         .lock_error = QString(),
+         .chkdsk_says = QString(),
          .repair_error = QStringLiteral(
              "A snapshot error occurred while scanning this drive. Run an offline scan and fix."),
          .repair_error_id = QStringLiteral("StorageWMI 43012,Repair-Volume")});

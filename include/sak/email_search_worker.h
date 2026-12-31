@@ -147,7 +147,7 @@ private:
                             SearchState& state);
 
     /// Search one page of folder items. Returns false when the search should stop
-    /// (cancelled or the result cap was reached).
+    /// (canceled or the result cap was reached).
     [[nodiscard]] bool searchItemPage(PstParser* parser,
                                       const sak::EmailSearchCriteria& criteria,
                                       const QString& folder_path,
@@ -155,7 +155,7 @@ private:
                                       SearchState& state);
 
     /// Search one page of MBOX messages. Returns false when the search should stop
-    /// (cancelled or the result cap was reached), mirroring searchItemPage.
+    /// (canceled or the result cap was reached), mirroring searchItemPage.
     [[nodiscard]] bool searchMessagePage(MboxParser* parser,
                                          const sak::EmailSearchCriteria& criteria,
                                          const QVector<sak::MboxMessage>& page,

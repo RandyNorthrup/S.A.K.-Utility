@@ -289,7 +289,7 @@ function Test-CaptureIoDeadline([string]$Mode, [string]$ShellPath) {
             }
         }
         if ($Mode -eq 'hold-stdin') {
-            Assert-True ($result.dispose_failures.Count -eq 0) ('Cancelled native writer disposal failed: ' + ($result.dispose_failures -join '; '))
+            Assert-True ($result.dispose_failures.Count -eq 0) ('Canceled native writer disposal failed: ' + ($result.dispose_failures -join '; '))
         }
         Assert-True ($result.io.Count -ge 2) 'Deadline worker exposed no I/O lifetime evidence'
         foreach ($io in $result.io) { Assert-True ($io.completed -is [bool] -and $io.completed -and $io.disposed -is [bool] -and $io.disposed) 'Capture I/O worker was not stopped and disposed' }
@@ -355,15 +355,15 @@ public sealed class CaptureFixtureWriteBarrier : MemoryStream {
     $type = Get-CaptureIoType
     $io = $type::Write($writer, ('w' * 8192))
     try {
-        Assert-True ($stream.Entered.Wait(5000)) 'Cancelled-writer fixture never entered its real write'
+        Assert-True ($stream.Entered.Wait(5000)) 'Canceled-writer fixture never entered its real write'
         $io.RequestCancellation()
         $stream.ReleaseWrite.Set()
-        Assert-True ($io.Wait(5000)) 'Cooperatively cancelled writer did not stop'
+        Assert-True ($io.Wait(5000)) 'Cooperatively canceled writer did not stop'
         # This managed barrier deliberately avoids broken-pipe auto-close, which
         # otherwise masks a missing writer disposal in the native timeout case.
         Assert-True $stream.CanWrite 'Writer fixture closed before ownership was checked'
         $io.Dispose()
-        Assert-True ($io.IsDisposed -and -not $stream.CanWrite) 'Cancelled input worker did not close its stream'
+        Assert-True ($io.IsDisposed -and -not $stream.CanWrite) 'Canceled input worker did not close its stream'
     } finally {
         if (-not $io.IsCompleted) {
             $stream.ReleaseWrite.Set()
@@ -372,7 +372,7 @@ public sealed class CaptureFixtureWriteBarrier : MemoryStream {
         }
         try { $io.Dispose() } finally { $stream.Dispose() }
     }
-    Write-Host 'Cancelled writer ownership verified.'
+    Write-Host 'Canceled writer ownership verified.'
 }
 
 function Test-CaptureOutputCase($Case) {

@@ -13,7 +13,7 @@ namespace sak {
 
 /// Write every byte of @p data to @p device, looping over partial writes.
 ///
-/// QIODevice::write() may accept fewer bytes than requested without signalling
+/// QIODevice::write() may accept fewer bytes than requested without signaling
 /// an error, so a single call whose return value is only checked for `< 0` can
 /// silently truncate a report, message, or attachment. This loops until all
 /// bytes are written or a write makes no progress. Returns true iff the entire

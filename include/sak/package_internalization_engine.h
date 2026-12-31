@@ -272,8 +272,9 @@ public:
     ///
     /// Memory stays bounded at any size up to offline::kMaxBinarySizeBytes: the body streams to a
     /// file in the process's temp folder (QDir::tempPath, the per-run folder the app points TEMP
-    /// at), and is then copied into place through a QSaveFile while being hashed, so the bytes
-    /// that land are exactly the bytes that were checked and nothing is committed on a mismatch.
+    /// at), and is then copied while being hashed into a file staged in the held output folder
+    /// (no_follow::StagedFile, published by name; a link is never written through), so the bytes
+    /// that land are exactly the bytes that were checked and nothing is published on a mismatch.
     /// When the server declares the size, the drive the file is staged on must have
     /// downloadWorkBytes free before the body is taken, or the download stops with
     /// workSpaceRefusal's message. Callers decide which URLs are acceptable

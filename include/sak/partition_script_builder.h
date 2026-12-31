@@ -39,6 +39,10 @@ struct PartitionScript {
 /// both run it, so they cannot disagree about which disk is which.
 [[nodiscard]] QString dynamicDiskFunctionsScript();
 
+/// The PowerShell functions of Sanitize Disk (src/core/partition_scripts/nvme_sanitize.ps1), after
+/// the loader of the script types they call.
+[[nodiscard]] QString nvmeSanitizeFunctionsScript();
+
 /// How long one question to a drive or a volume may take before it is that drive's or that
 /// volume's error, in a scan and in a script that asks the same question.
 inline constexpr int kDriveQuerySeconds = 20;
@@ -188,6 +192,8 @@ private:
     [[nodiscard]] PartitionScript buildChangeVolumeSerialNumberScript(
         const PartitionOperation& operation) const;
     [[nodiscard]] PartitionScript buildConvertDynamicDiskToBasicScript(
+        const PartitionOperation& operation) const;
+    [[nodiscard]] PartitionScript buildSanitizeDiskScript(
         const PartitionOperation& operation) const;
     [[nodiscard]] PartitionScript buildApfsRootFileMutationScript(
         const PartitionOperation& operation) const;

@@ -8,6 +8,8 @@
 
 #include "sak/actions/screenshot_settings_action.h"
 
+#include "../../support/junction_fixture.h"
+
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -46,9 +48,13 @@ private Q_SLOTS:
     void buildExecutionResult_namesPagesThisPcDoesNotHave();
     void reportPathLine_onlyAdvertisesWrittenReport();
     void createCaptureFolder_reportsAFolderItCannotCreate();
+    void captureFolderIsNeverMadeThroughAJunction();
     void buildScreenshotReportText_containsPagesAndSections();
     void buildScreenshotReportText_omitsFailedSectionOnCleanRun();
     void generateReport_writesAndDetectsFailure();
+    // Owner ruling 2026-11-11: a junction where the capture folder is never redirects a write.
+    void reportIsNeverWrittenThroughAJunction();
+    void pageIsNeverSavedThroughAJunction();
     // WaveD-09: success requires a full capture AND a written report; a partial
     // capture or an unwritten report must fail closed, not report success.
     void buildExecutionResult_succeedsOnFullCaptureAndWrittenReport();
@@ -59,7 +65,7 @@ private Q_SLOTS:
     void renderOnGui_failsClosedWhenMarshalledFromWorkerThread();
 
 private:
-    // The 3-page context both fail-closed slots drive, parameterised only by the one field that
+    // The 3-page context both fail-closed slots drive, parameterized only by the one field that
     // distinguishes them. A member, not a file-scope helper: CaptureContext is private to the
     // action and reachable only through this class's friendship.
     static CaptureContext contextWith(bool report_written);
@@ -111,6 +117,28 @@ qint64 picturePixels() {
     return static_cast<qint64>(kPictureWidth) * kPictureHeight;
 }
 
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+
+// A canary folder in @p root and a junction to it named "shots", where the capture folder would
+// be. Returns the junction's path, or empty when it could not be made.
+QString junctionedCaptureFolder(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString link = root.filePath(QStringLiteral("shots"));
+    if (!sak::test::createCanary(canary, kCanaryName, kCanaryBytes) ||
+        !sak::test::createJunction(link, canary)) {
+        return {};
+    }
+    return link;
+}
+
+// True when the canary behind the junction still holds only its own file, unchanged.
+bool canaryUntouched(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    return sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes) &&
+           QDir(canary).entryList(QDir::Files | QDir::Hidden).size() == 1;
+}
+
 }  // namespace
 
 ScreenshotSettingsAction::CaptureContext ScreenshotSettingsActionTests::contextWith(
@@ -138,9 +166,26 @@ void ScreenshotSettingsActionTests::createCaptureFolder_reportsAFolderItCannotCr
     QVERIFY(blocker.open(QIODevice::WriteOnly));
     blocker.close();
     const QDir blocked(root.filePath(QStringLiteral("not-a-folder/SettingsScreenshots/ts")));
-    QCOMPARE(Action::createCaptureFolder(blocked),
-             QStringLiteral("Could not create the screenshot folder: %1")
-                 .arg(QDir::toNativeSeparators(blocked.absolutePath())));
+    const QString said = Action::createCaptureFolder(blocked);
+    const QString lead = QStringLiteral("Could not create the screenshot folder: %1: ")
+                             .arg(QDir::toNativeSeparators(blocked.absolutePath()));
+    // The folder, then why: the reason is never left in the app log alone.
+    QVERIFY2(said.startsWith(lead) && said.size() > lead.size(), qPrintable(said));
+}
+
+// A junction on the way to the capture folder is refused, never followed: QDir::mkpath made the
+// missing folders inside the junction's target (F-L4-5).
+void ScreenshotSettingsActionTests::captureFolderIsNeverMadeThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedCaptureFolder(root);
+    QVERIFY(!link.isEmpty());
+    const QDir through(link + QStringLiteral("/SettingsScreenshots/ts"));
+    QVERIFY(!Action::createCaptureFolder(through).isEmpty());
+    QVERIFY(canaryUntouched(root));
+    QVERIFY(QDir(root.filePath(QStringLiteral("canary")))
+                .entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden)
+                .isEmpty());
 }
 
 void ScreenshotSettingsActionTests::reportPathLine_onlyAdvertisesWrittenReport() {
@@ -258,6 +303,40 @@ void ScreenshotSettingsActionTests::generateReport_writesAndDetectsFailure() {
     // Non-existent parent directory -> open fails -> reported as a write failure.
     const QString missing = dir.filePath(QStringLiteral("no_such_subdir"));
     QVERIFY(!action.generateReport(missing, QStringLiteral("ts2"), 1, capture));
+}
+
+void ScreenshotSettingsActionTests::reportIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedCaptureFolder(root);
+    QVERIFY(!link.isEmpty());
+    ScreenshotSettingsAction action(root.path());
+    CaptureResult capture;
+    capture.captured_pages << QStringLiteral("Display_Settings");
+    capture.screenshots_taken = 1;
+    QVERIFY(!action.generateReport(link, QStringLiteral("ts"), 1, capture));
+    QVERIFY(canaryUntouched(root));
+}
+
+void ScreenshotSettingsActionTests::pageIsNeverSavedThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedCaptureFolder(root);
+    QVERIFY(!link.isEmpty());
+    const QString name = QStringLiteral("Display");
+    const QString stamp = QStringLiteral("ts");
+    QCOMPARE(Action::savePage(displayPicture(), QDir(link), name, stamp),
+             Action::PageOutcome::Failed);
+    QVERIFY(canaryUntouched(root));
+
+    // The picture still lands, as a PNG, in an ordinary folder.
+    const QDir folder(root.path());
+    QCOMPARE(Action::savePage(displayPicture(), folder, name, stamp),
+             Action::PageOutcome::Captured);
+    const QImage saved(folder.filePath(QStringLiteral("Display_ts.png")));
+    QCOMPARE(saved.size(), displayPicture().size());
+    QCOMPARE(saved.pixel(kContentLeft, kContentTop),
+             displayPicture().pixel(kContentLeft, kContentTop));
 }
 
 void ScreenshotSettingsActionTests::buildExecutionResult_succeedsOnFullCaptureAndWrittenReport() {
@@ -428,7 +507,7 @@ void ScreenshotSettingsActionTests::renderOnGui_failsClosedWithoutAWindow() {
 }
 
 void ScreenshotSettingsActionTests::renderOnGui_failsClosedWhenMarshalledFromWorkerThread() {
-    // Force the M-B3-9 marshalled arm: calling from a worker thread makes
+    // Force the M-B3-9 marshaled arm: calling from a worker thread makes
     // QThread::currentThread() != app->thread(), so the same-thread early return is skipped --
     // the arm the case above can never reach. The local event loop below runs on the GUI thread
     // and services the BlockingQueuedConnection, so the returned picture must be the GUI-side
@@ -769,7 +848,7 @@ void ScreenshotSettingsActionTests::buildExecutionResult_namesPagesThisPcDoesNot
     QVERIFY(text.contains(QStringLiteral("| [-] Wi-Fi_Settings: this PC has no Wi-Fi adapter")));
 }
 
-// Eight pages saved as eight 1024x768 pictures of one colour: copying the pixels of a window the
+// Eight pages saved as eight 1024x768 pictures of one color: copying the pixels of a window the
 // compositor draws gives that. A blank is now a failed try, and the capture asks the frame window
 // a person sees to render itself.
 void ScreenshotSettingsActionTests::aBlankPictureIsAFailedCapture() {

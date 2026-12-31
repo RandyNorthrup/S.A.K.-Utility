@@ -65,7 +65,7 @@ struct FileRecoveryScanResult {
 /// How a scan ended, for whoever has to tell a person about it.
 enum class FileRecoveryScanOutcome {
     CouldNotRead,   ///< Nothing could be read: the source would not open, or gave no bytes.
-    Stopped,        ///< Cancelled before anything was found.
+    Stopped,        ///< Canceled before anything was found.
     NothingFound,   ///< All of it was read, and no file signature was in it.
     NothingInPart,  ///< No file signature in what was read, and not all of it was.
     Found,          ///< Files were found. FileRecoveryScanResult::warnings says if it was partial.

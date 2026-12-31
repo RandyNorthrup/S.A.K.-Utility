@@ -1,0 +1,235 @@
+{
+ "schema": 1,
+ "name": "Time Sync Repair",
+ "group": "Repair",
+ "icon": "clock",
+ "summary": "Diagnose Windows time drift and synchronization errors, resync only after approval, and verify final time service state.",
+ "order": 0,
+ "requires": [
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:windows_repair_safety",
+  "instruction:reporting_standard",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"time_sync_repair\". Changes: role and agents dropped; collect_time_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_time: the read_only risk of a step that runs nothing was dropped; verify_time: risk raised from read_only to system_change to match S.A.K.'s policy class.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Troubleshoot wrong system time or time sync failures with approval before repair.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "plan",
+   "kind": "check",
+   "title": "Plan",
+   "body": "Scope time drift/sync symptom and collect evidence before service or resync actions.",
+   "evidence": "Time sync scope is clear.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-time-evidence",
+   "kind": "step",
+   "title": "Collect time evidence",
+   "body": "Collect read-only time service, peer, status, and event evidence.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; $systemRoot=$env:SystemRoot; if([string]::IsNullOrWhiteSpace($systemRoot)){ throw 'SystemRoot is not set, so w32tm.exe cannot be resolved' }; $w32tm=Join-Path $systemRoot 'System32\\w32tm.exe'; if(-not (Test-Path -LiteralPath $w32tm -PathType Leaf)){ throw ('Required Windows tool not found: ' + $w32tm) }; function Section($n){ Write-Output ('== ' + $n + ' ==') }; Section 'Local time'; Get-Date; Section 'Time service'; try { Get-Service W32Time -ErrorAction Stop | Select-Object Name,Status,StartType | Format-List } catch { Write-Output ('[warning] W32Time service query failed: ' + $_.Exception.Message) }; Section 'W32TM status'; & $w32tm /query /status 2>&1 | Out-String | Write-Output; Write-Output ('w32tm /query /status exit code: ' + $LASTEXITCODE); Section 'W32TM peers'; & $w32tm /query /peers 2>&1 | Out-String | Write-Output; Write-Output ('w32tm /query /peers exit code: ' + $LASTEXITCODE); Section 'Time events'; try { Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Time-Service'; StartTime=(Get-Date).AddDays(-14)} -MaxEvents 100 -ErrorAction Stop | Select-Object TimeCreated,Id,LevelDisplayName,Message | Format-List } catch { Write-Output ('[warning] Time-Service events unavailable: ' + $_.Exception.Message) }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Time sync evidence is captured.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "analyze-time",
+   "kind": "step",
+   "title": "Analyze time",
+   "body": "Analyze time sync evidence. Identify service stopped, no peers, domain policy, drift, network, or permission causes.",
+   "evidence": "Time sync findings are prioritized. Output: time_findings.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "approval-gate",
+   "kind": "check",
+   "title": "Approval gate",
+   "body": "Ask for explicit approval before resyncing time or starting the time service. Offer restore point handling for service changes when appropriate.",
+   "evidence": "Approval and restore point decision are recorded.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "approved-time-resync-gate",
+   "kind": "decision",
+   "title": "Did approval gate succeed?",
+   "decide": "result:approval-gate",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "approved-time-resync",
+   "kind": "step",
+   "title": "Approved time resync",
+   "body": "Run only after the approval gate succeeded and the restore point offer. Start/resync Windows Time and capture output. Fail the phase when the service cannot be started or any w32tm command reports a non-zero exit code.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "repair",
+    "args": {
+     "command": "$ErrorActionPreference='Stop'; $systemRoot=$env:SystemRoot; if([string]::IsNullOrWhiteSpace($systemRoot)){ throw 'SystemRoot is not set, so w32tm.exe cannot be resolved' }; $w32tm=Join-Path $systemRoot 'System32\\w32tm.exe'; if(-not (Test-Path -LiteralPath $w32tm -PathType Leaf)){ throw ('Required Windows repair tool not found: ' + $w32tm) }; $failures=@(); Write-Output 'Resyncing Windows time after approval.'; try { $service=Get-Service W32Time -ErrorAction Stop; if($service.Status -ne 'Running'){ Start-Service -Name W32Time -ErrorAction Stop }; Write-Output ('W32Time status: ' + (Get-Service W32Time).Status) } catch { $failures+=('Start-Service W32Time failed: ' + $_.Exception.Message) }; Write-Output '== w32tm /resync /force =='; & $w32tm /resync /force; $resyncExit=$LASTEXITCODE; Write-Output ('w32tm /resync /force exit code: ' + $resyncExit); if($resyncExit -ne 0){ $failures+=('w32tm /resync /force exit ' + $resyncExit) }; Write-Output '== w32tm /query /status =='; & $w32tm /query /status; $statusExit=$LASTEXITCODE; Write-Output ('w32tm /query /status exit code: ' + $statusExit); if($statusExit -ne 0){ $failures+=('w32tm /query /status exit ' + $statusExit) }; if($failures.Count -gt 0){ throw ('Approved time resync failed: ' + ($failures -join '; ')) }; Write-Output 'Approved time resync completed.'",
+     "max_output_bytes": 524288,
+     "requires_admin": true,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Service start and resync both reported success, or the phase failed with the exact failing step and exit code.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "verify-time",
+   "kind": "step",
+   "title": "Verify time",
+   "body": "Verify local time, service state, and sync status after approved action.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; $systemRoot=$env:SystemRoot; if([string]::IsNullOrWhiteSpace($systemRoot)){ throw 'SystemRoot is not set, so w32tm.exe cannot be resolved' }; $w32tm=Join-Path $systemRoot 'System32\\w32tm.exe'; if(-not (Test-Path -LiteralPath $w32tm -PathType Leaf)){ throw ('Required Windows tool not found: ' + $w32tm) }; Write-Output '== Local time =='; Get-Date; Write-Output '== Time service =='; try { Get-Service W32Time -ErrorAction Stop | Select-Object Name,Status,StartType | Format-List } catch { Write-Output ('[warning] W32Time service query failed: ' + $_.Exception.Message) }; Write-Output '== W32TM status =='; & $w32tm /query /status 2>&1 | Out-String | Write-Output; $statusExit=$LASTEXITCODE; Write-Output ('w32tm /query /status exit code: ' + $statusExit); if($statusExit -ne 0){ throw ('w32tm /query /status failed with exit code ' + $statusExit + ', so time sync state is not verified') }",
+     "max_output_bytes": 262144,
+     "requires_admin": false,
+     "timeout_seconds": 60
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Time verification evidence is captured.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "critic",
+   "kind": "step",
+   "title": "Critic",
+   "body": "Check that domain-managed time policy or network failures are disclosed and not over-repaired.",
+   "evidence": "Quality review is complete. Output: quality_review.",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician and customer-ready handoff report with evidence, findings, actions/tools used, verification status, artifacts/logs, cleanup status, residual risk, and prioritized follow-up next actions.",
+   "evidence": "Report outline is ready. Output: report_outline.",
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Keep logs and reports. Remove only workflow-created scratch files.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 1000
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Time service and sync evidence are collected before repair.",
+    "Resync/start action runs only after approval.",
+    "Verification captures final time and sync status.",
+    "Final report includes evidence, actions, cleanup status, risks, and follow-up items."
+   ],
+   "x": 0,
+   "y": 1100
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "plan",
+   "type": "flow"
+  },
+  {
+   "from": "plan",
+   "to": "collect-time-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-time-evidence",
+   "to": "analyze-time",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-time",
+   "to": "approval-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approval-gate",
+   "to": "approved-time-resync-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approved-time-resync-gate",
+   "to": "approved-time-resync",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "approved-time-resync",
+   "to": "verify-time",
+   "type": "flow"
+  },
+  {
+   "from": "approved-time-resync-gate",
+   "to": "verify-time",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "verify-time",
+   "to": "critic",
+   "type": "flow"
+  },
+  {
+   "from": "critic",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

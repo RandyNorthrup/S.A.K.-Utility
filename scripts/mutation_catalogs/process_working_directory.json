@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11: a child's working directory is the one asked for, and a relative or missing one refuses the run. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/process_working_directory.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_process_runner",
+  "ctest_regex": "^test_process_runner$",
+  "mutants": [
+    {
+      "id": "working directory ignored",
+      "file": "src/core/process_runner.cpp",
+      "find": "if (requested.isEmpty()) {",
+      "replace": "if (!requested.isNull()) {",
+      "expect": "killed",
+      "why": "The child would start in the default folder: runProcessStreaming_workingDirectoryIsTheOneAskedFor fails."
+    },
+    {
+      "id": "relative directory accepted",
+      "file": "src/core/process_runner.cpp",
+      "find": "if (!directory.isAbsolute() || !directory.isDir()) {",
+      "replace": "if (!directory.isAbsolute() && !directory.isDir()) {",
+      "expect": "killed",
+      "why": "A missing absolute directory would be passed on: the refusal case fails."
+    }
+  ]
+}

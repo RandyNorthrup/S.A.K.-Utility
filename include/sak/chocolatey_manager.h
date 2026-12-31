@@ -84,7 +84,10 @@ public:
     Result installPackage(const InstallConfig& config);
     Result uninstallPackage(const QString& package_name, bool auto_confirm = true);
     Result upgradePackage(const QString& package_name, bool auto_confirm = true);
-    Result searchPackage(const QString& query, int max_results = kDefaultChocoSearchResults);
+    /// @p should_cancel, polled while choco runs, stops it and fails the search.
+    Result searchPackage(const QString& query,
+                         int max_results = kDefaultChocoSearchResults,
+                         const sak::CancelCheck& should_cancel = {});
 
     // Package information
     std::vector<PackageInfo> parseSearchResults(const QString& output);
@@ -165,9 +168,12 @@ private:
     // Execution helpers
     Result executeChoco(const QStringList& args,
                         int timeout_ms = 0,
-                        const sak::ProcessRunOptions& options = {});
+                        const sak::ProcessRunOptions& options = sak::ProcessRunOptions(),
+                        const sak::CancelCheck& should_cancel = {});
     QStringList buildInstallArgs(const InstallConfig& config) const;
     bool parseExitCode(int exit_code) const;
+    /// The Result for a finished run: @p exit_code read as Chocolatey means it, with its error.
+    [[nodiscard]] Result resultOf(int exit_code, const QString& output) const;
 
     /// @brief The fail-closed error for an inconsistent version/lock pairing in
     ///        @p config (locked-but-empty, version-without-lock, or an unparsable

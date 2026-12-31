@@ -4,6 +4,6 @@
   "path": "REPLACE_WITH_ABSOLUTE_PATH_TO_sak_utility.exe",
   "type": "stdio",
   "allowed_origins": [
-    "chrome-extension://ofodhfbipljnhenjjjpbdaglkjdphoec/"
+    "chrome-extension://mbkacllnbffbadcajpkkpelifdkfgcbd/"
   ]
 }

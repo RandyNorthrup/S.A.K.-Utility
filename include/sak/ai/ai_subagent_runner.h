@@ -41,9 +41,10 @@ struct AiSubagentTask {
     int timeout_seconds{kDefaultSubagentTimeoutSeconds};
     int token_budget{kDefaultSubagentTokenBudget};
     QString expected_output_schema;
+    /// The route the subagent's model calls take (vendor id + model); never a credential.
+    QString vendor_id;
     QString model;
     QString reasoning_effort;
-    QString api_key;
 
     [[nodiscard]] QJsonObject toJson() const;
     [[nodiscard]] static AiSubagentTask fromJson(const QJsonObject& object);
@@ -124,9 +125,10 @@ public:
         /// Must be transported as user-role messages, never appended to system instructions.
         QStringList untrusted_user_messages;
         QString expected_output_schema;
+        /// The route (vendor id + model); the client fetches the credential when it sends.
+        QString vendor_id;
         QString model;
         QString reasoning_effort;
-        QString api_key;
         QString safety_identifier;
         int token_budget{0};
         bool enable_local_tools{false};  ///< Acting subagents opt in; default off.

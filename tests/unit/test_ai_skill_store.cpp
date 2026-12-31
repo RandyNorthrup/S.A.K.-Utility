@@ -155,7 +155,7 @@ private Q_SLOTS:
 
         // Re-load the same directory with an edited alpha -> the WHOLE record is
         // replaced, not duplicated and not merged field-by-field. The body is what
-        // sak_skill "load" serves to the model (ai_assistant_panel.cpp runSkillTool),
+        // sak_skill "load" serves to the model (AiSkillToolHandler::run),
         // so a merge that refreshed only the advertised description would leave the
         // model reading stale guidance forever; the dropped trigger pins that the
         // stale fields are cleared rather than retained.

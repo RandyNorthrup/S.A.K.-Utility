@@ -22,10 +22,17 @@
 ///
 /// Usage (elevated):
 ///   flash_live_certifier --drive 4 --yes-destroy [--size-mb 64]
+///   flash_live_certifier --drive 4 --yes-destroy --image <path>
+///
+/// With --image, a real image (an ISO-hybrid, a raw .img, a compressed .img.xz or .img.bz2: what
+/// the download library delivers) is written as the Image Flasher writes it -- the product's
+/// FileImageSource or CompressedImageSource feeding FlashWorker with full verification -- and the
+/// drive is then read back on its own, unbuffered, and hashed against the image's own bytes.
 ///
 /// Exit code 0 = all cases certified; non-zero = a guard tripped or a case
 /// failed.
 
+#include "sak/drive_unmounter.h"
 #include "sak/flash_worker.h"
 #include "sak/image_source.h"
 
@@ -35,6 +42,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QScopeGuard>
 #include <QString>
 #include <QTemporaryFile>
 
@@ -250,15 +258,13 @@ struct CaseResult {
 };
 
 // Run one flash+verify case against the (already guarded) target.
-CaseResult runCase(const QString& name,
-                   const QString& targetDevice,
-                   const QString& imagePath,
-                   sak::ValidationMode mode) {
+CaseResult runSourceCase(const QString& name,
+                         const QString& targetDevice,
+                         std::unique_ptr<ImageSource> source,
+                         qint64 imageBytes,
+                         sak::ValidationMode mode) {
     CaseResult cr;
     cr.name = name;
-
-    auto source = std::make_unique<RawFileImageSource>(imagePath);
-    const qint64 imageBytes = QFile(imagePath).size();
 
     FlashWorker worker(std::move(source), targetDevice);
     worker.setVerificationEnabled(true);
@@ -312,6 +318,151 @@ CaseResult runCase(const QString& name,
     cr.passed = true;
     cr.detail = QString("wrote %1 bytes, verify OK").arg(bytesWritten);
     return cr;
+}
+
+CaseResult runCase(const QString& name,
+                   const QString& targetDevice,
+                   const QString& imagePath,
+                   sak::ValidationMode mode) {
+    return runSourceCase(name,
+                         targetDevice,
+                         std::make_unique<RawFileImageSource>(imagePath),
+                         QFile(imagePath).size(),
+                         mode);
+}
+
+/// The product's source for @p path, as FlashCoordinator::prepareImageSource builds it: a
+/// compressed image whose header does not give its size (xz, gzip, bzip2) is decoded once to
+/// measure it, as FlashCoordinator::startImageMeasurement does.
+std::unique_ptr<ImageSource> productSource(const QString& path) {
+    if (!CompressedImageSource::isCompressed(path)) {
+        return std::make_unique<FileImageSource>(path);
+    }
+    auto compressed = std::make_unique<CompressedImageSource>(path);
+    const sak::CompressedImageMeasurement measured =
+        CompressedImageSource::measure(path, [] { return false; });
+    if (measured.uncompressedBytes > 0) {
+        compressed->setUncompressedSize(measured.uncompressedBytes);
+    } else {
+        std::fprintf(
+            stderr, "Could not measure %s: %s\n", qPrintable(path), qPrintable(measured.error));
+    }
+    return compressed;
+}
+
+/// The SHA-256 and length of the bytes the image writes (decompressed when compressed).
+bool imageDigest(const QString& path, QByteArray* sha256, qint64* bytes) {
+    auto source = productSource(path);
+    if (!source->open()) {
+        return false;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QByteArray buffer(4 * 1024 * 1024, Qt::Uninitialized);
+    *bytes = 0;
+    for (;;) {
+        const qint64 got = source->read(buffer.data(), buffer.size());
+        if (got < 0) {
+            return false;
+        }
+        if (got == 0) {
+            break;
+        }
+        hash.addData(QByteArrayView(buffer.constData(), got));
+        *bytes += got;
+    }
+    source->close();
+    *sha256 = hash.result();
+    return true;
+}
+
+/// Read the first @p bytes of @p device back without the cache and hash them.
+bool deviceDigest(const QString& device, qint64 bytes, QByteArray* sha256) {
+    constexpr DWORD kChunk = 4 * 1024 * 1024;  // a multiple of every sector size
+    HANDLE h = CreateFileW(reinterpret_cast<LPCWSTR>(device.utf16()),
+                           GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr,
+                           OPEN_EXISTING,
+                           FILE_FLAG_NO_BUFFERING,
+                           nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    void* buffer = VirtualAlloc(nullptr, kChunk, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qint64 done = 0;
+    bool ok = buffer != nullptr;
+    while (ok && done < bytes) {
+        DWORD got = 0;
+        ok = ReadFile(h, buffer, kChunk, &got, nullptr) && got > 0;
+        const qint64 use = qMin<qint64>(got, bytes - done);
+        hash.addData(QByteArrayView(static_cast<const char*>(buffer), use));
+        done += use;
+    }
+    if (buffer != nullptr) {
+        VirtualFree(buffer, 0, MEM_RELEASE);
+    }
+    CloseHandle(h);
+    *sha256 = hash.result();
+    return ok && done == bytes;
+}
+
+/// The drive's volumes dismounted and the disk taken offline, as FlashCoordinator::unmountVolumes
+/// does before it writes: Windows refuses a write into a mounted volume's sectors (error 5).
+bool unmountAsTheFlasherDoes(int drive_number) {
+    DriveUnmounter unmounter;
+    if (unmounter.unmountDrive(drive_number)) {
+        return true;
+    }
+    std::fprintf(stderr,
+                 "FATAL: could not unmount disk %d: %s\n",
+                 drive_number,
+                 qPrintable(unmounter.lastError()));
+    return false;
+}
+
+/// Write a real image as the Image Flasher does, then read the drive back on its own.
+int runImageCase(const QString& target, const QString& imagePath) {
+    QByteArray expected;
+    qint64 imageBytes = 0;
+    if (!imageDigest(imagePath, &expected, &imageBytes)) {
+        std::fprintf(stderr, "FATAL: cannot read the image %s\n", qPrintable(imagePath));
+        return 4;
+    }
+    std::fprintf(stderr,
+                 "Image: %s, %lld bytes written, SHA-256 %s\n",
+                 qPrintable(imagePath),
+                 static_cast<long long>(imageBytes),
+                 expected.toHex().constData());
+    const QString kDrivePrefix = QStringLiteral("PhysicalDrive");
+    const int drive_number =
+        target.mid(target.lastIndexOf(kDrivePrefix) + kDrivePrefix.size()).toInt();
+    if (!unmountAsTheFlasherDoes(drive_number)) {
+        return 4;
+    }
+    // Online again at the end, as FlashCoordinator does for every target it took offline.
+    const auto online = qScopeGuard([drive_number] {
+        DriveUnmounter unmounter;
+        (void)unmounter.allowAutoMount(drive_number);
+    });
+    const CaseResult flashed = runSourceCase("image (product source, full verify)",
+                                             target,
+                                             productSource(imagePath),
+                                             imageBytes,
+                                             sak::ValidationMode::Full);
+    QByteArray readBack;
+    const bool readOk = flashed.passed && deviceDigest(target, imageBytes, &readBack);
+    const bool same = readOk && readBack == expected;
+    std::fprintf(stderr,
+                 "  [%s] %s -- %s\n",
+                 flashed.passed ? " PASS " : " FAIL ",
+                 flashed.name.toStdString().c_str(),
+                 flashed.detail.toStdString().c_str());
+    std::fprintf(stderr,
+                 "  [%s] independent read-back -- %s\n",
+                 same ? " PASS " : " FAIL ",
+                 readOk ? readBack.toHex().constData() : "could not read the drive back");
+    return flashed.passed && same ? 0 : 1;
 }
 
 int argInt(const QStringList& args, const QString& flag, int fallback) {
@@ -432,12 +583,18 @@ int main(int argc, char** argv) {
     const int driveNumber = argInt(args, "--drive", -1);
     const int sizeMb = argInt(args, "--size-mb", 64);
     const bool confirmed = args.contains("--yes-destroy");
+    const int imageAt = static_cast<int>(args.indexOf("--image"));
+    const QString image = imageAt >= 0 && imageAt + 1 < args.size() ? args.at(imageAt + 1)
+                                                                    : QString();
 
     std::fprintf(stderr, "== SAK flash live certifier (DESTRUCTIVE) ==\n");
 
     const int guard = checkArgsAndGuards(driveNumber, confirmed);
     if (guard != 0) {
         return guard;
+    }
+    if (!image.isEmpty()) {
+        return runImageCase(physicalDrivePath(driveNumber), image);
     }
     return runAllCases(physicalDrivePath(driveNumber), sizeMb);
 }

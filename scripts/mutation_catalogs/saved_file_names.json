@@ -1,0 +1,25 @@
+{
+  "_comment": "v0.9.4 lane L11: every download is saved under a name that says which release it is. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/saved_file_names.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_image_release_resolver",
+  "ctest_regex": "^test_image_release_resolver$",
+  "mutants": [
+    {
+      "id": "save_as ignored",
+      "file": "src/core/image_download_pipeline.cpp",
+      "find": "const QString vendor_name = release.save_as.isEmpty() ? release.file_name : release.save_as;",
+      "replace": "const QString vendor_name = release.file_name;",
+      "expect": "killed",
+      "why": "Hiren's would be saved as HBCD_PE_x64.iso: hirensIsCheckedAgainstTheHashOnItsOwnSite and namesItsRelease fail."
+    },
+    {
+      "id": "rolling file undated",
+      "file": "src/core/image_download_pipeline.cpp",
+      "find": "if (release.source != ReleaseSource::RollingFile) {",
+      "replace": "if (release.source != ReleaseSource::RollingFile || release.date.isValid()) {",
+      "expect": "killed",
+      "why": "Dr.Web would be saved as drweb-livedisk-900-cd.iso: aRollingFileIsSavedUnderItsBuildDate fails."
+    }
+  ]
+}

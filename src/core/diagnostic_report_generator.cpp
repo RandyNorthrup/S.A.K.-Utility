@@ -5,6 +5,8 @@
 /// @brief Diagnostic report generation implementation (HTML, JSON, CSV)
 
 #include "sak/diagnostic_report_generator.h"
+
+#include "sak/app_paths.h"
 // sak::csvEscape -- the one CSV cell writer, with the CWE-1236 formula guard.
 #include "sak/csv_escape.h"
 #include "sak/format_utils.h"
@@ -12,17 +14,16 @@
 #include "sak/logger.h"
 #include "sak/report_style_constants.h"
 
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QTextStream>
 #include <QtGlobal>
 
 #include <algorithm>
+#include <expected>
 
 namespace sak {
 
@@ -49,25 +50,38 @@ QJsonObject serializeStressTestJson(const StressTestResult& stress_test) {
     return stress;
 }
 
-bool writeJsonDocument(const QString& output_path, const QJsonObject& root, QString* error) {
-    const QString json_dir = QFileInfo(output_path).absolutePath();
-    if (!QDir().mkpath(json_dir)) {
-        logWarning("Failed to create directory: {}", json_dir.toStdString());
+/// @brief Stage @p output_path in its folder, which is created when missing. The folder is held
+///        and the file written without following a link (owner ruling 2026-11-11), in text
+///        mode, so line ends are CRLF as they were.
+std::expected<no_follow::StagedFile, QString> stageReportFile(const QString& output_path) {
+    const QFileInfo info(output_path);
+    const auto folder = app_paths::holdFolder(info.absolutePath(), true);
+    if (!folder) {
+        logWarning("Failed to create directory: {}", info.absolutePath().toStdString());
+        return std::unexpected(folder.error());
     }
+    auto file = no_follow::StagedFile::create(*folder, info.fileName());
+    if (file) {
+        file->device().setTextModeEnabled(true);
+    }
+    return file;
+}
 
-    // QSaveFile writes to a temp sibling and atomically renames on commit(). A
+bool writeJsonDocument(const QString& output_path, const QJsonObject& root, QString* error) {
+    // Written under a random name in the held folder and renamed into place whole. A
     // short write / disk-full / crash therefore never leaves a truncated report
     // at output_path -- any previous good report there is preserved.
-    QSaveFile file(output_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    auto file = stageReportFile(output_path);
+    if (!file) {
         if (error != nullptr) {
-            *error = QString("Failed to open %1: %2").arg(output_path, file.errorString());
+            *error = QString("Failed to open %1: %2").arg(output_path, file.error());
         }
         return false;
     }
 
     const QByteArray data = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    if (file.write(data) != data.size() || !file.commit()) {
+    if (file->device().write(data) != data.size() ||
+        !file->publish(no_follow::Publish::ReplaceName)) {
         if (error != nullptr) {
             *error = QString("Incomplete write to %1").arg(output_path);
         }
@@ -76,18 +90,18 @@ bool writeJsonDocument(const QString& output_path, const QJsonObject& root, QStr
     return true;
 }
 
-/// @brief Flush a QTextStream and atomically commit its QSaveFile.
+/// @brief Flush a QTextStream and publish its staged file under its real name.
 /// @return true only if the full write reached disk and the atomic rename
 ///         succeeded. Catches encoding/short-write failures (stream status) and
-///         disk-full/rename failures (commit()); on failure the temp is discarded
-///         and any prior file at the target is left intact.
-bool flushAndCommit(QTextStream& stream, QSaveFile& file) {
+///         disk-full/rename failures (publish()); on failure the staged file is
+///         discarded and any prior file at the target is left intact.
+bool flushAndPublish(QTextStream& stream, no_follow::StagedFile& file) {
     stream.flush();
     if (stream.status() != QTextStream::Ok) {
-        file.cancelWriting();
+        file.discard();
         return false;
     }
-    return file.commit();
+    return file.publish(no_follow::Publish::ReplaceName).has_value();
 }
 
 }  // anonymous namespace
@@ -109,25 +123,20 @@ bool DiagnosticReportGenerator::generateHtml(const QString& output_path) {
         return false;
     }
 
-    // Ensure output directory exists
-    const QString html_dir = QFileInfo(output_path).absolutePath();
-    if (!QDir().mkpath(html_dir)) {
-        logWarning("Failed to create directory: {}", html_dir.toStdString());
-    }
-
-    QSaveFile file(output_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // The output directory is created when missing.
+    auto file = stageReportFile(output_path);
+    if (!file) {
         const QString err =
-            QString("Failed to open %1 for writing: %2").arg(output_path, file.errorString());
+            QString("Failed to open %1 for writing: %2").arg(output_path, file.error());
         Q_EMIT errorOccurred(err);
         logError("{}", err.toStdString());
         return false;
     }
 
-    QTextStream stream(&file);
+    QTextStream stream(&file->device());
     stream.setEncoding(QStringConverter::Utf8);
     stream << html;
-    if (!flushAndCommit(stream, file)) {
+    if (!flushAndPublish(stream, *file)) {
         const QString err = QString("Incomplete write to %1").arg(output_path);
         Q_EMIT errorOccurred(err);
         logError("{}", err.toStdString());
@@ -331,24 +340,20 @@ QJsonObject DiagnosticReportGenerator::serializeBenchmarkSection() const {
 }
 
 bool DiagnosticReportGenerator::generateCsv(const QString& output_path) {
-    const QString csv_dir = QFileInfo(output_path).absolutePath();
-    if (!QDir().mkpath(csv_dir)) {
-        logWarning("Failed to create directory: {}", csv_dir.toStdString());
-    }
-    QSaveFile file(output_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        Q_EMIT errorOccurred(QString("Failed to open %1: %2").arg(output_path, file.errorString()));
+    auto file = stageReportFile(output_path);
+    if (!file) {
+        Q_EMIT errorOccurred(QString("Failed to open %1: %2").arg(output_path, file.error()));
         return false;
     }
 
-    QTextStream out(&file);
+    QTextStream out(&file->device());
     out.setEncoding(QStringConverter::Utf8);
 
     writeCsvHardwareSummary(out);
     writeCsvSmartHealth(out);
     writeCsvBenchmarks(out);
 
-    if (!flushAndCommit(out, file)) {
+    if (!flushAndPublish(out, *file)) {
         Q_EMIT errorOccurred(QString("Incomplete write to %1").arg(output_path));
         return false;
     }

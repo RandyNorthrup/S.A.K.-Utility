@@ -1,0 +1,90 @@
+{
+  "schema": "sak-mutation-sweep-baseline 1",
+  "subsystems": {
+    "cleanup-guard": {
+      "fingerprint": "58c00633407714058edfbb609959c1787cdd7f0ec49226703380f46d954769f0",
+      "score": 91.66666666666667,
+      "generated": 69,
+      "ran": 40,
+      "killed": 33,
+      "survived": 3,
+      "stillborn": 4,
+      "survivors": [
+        "lcr-62562a9e1f61",
+        "ror-6c2ceb93de23",
+        "ror-a1bde379bf91"
+      ]
+    },
+    "redaction": {
+      "fingerprint": "c40e34a648e0ee3c1a70411636b294e6509b6f34a3497ecc4b1f12365fd38e26",
+      "score": 82.3529411764706,
+      "generated": 98,
+      "ran": 40,
+      "killed": 28,
+      "survived": 6,
+      "stillborn": 6,
+      "survivors": [
+        "ror-3234a7e14306",
+        "ror-5ff42572c6dd",
+        "sdl-00b5d81f8e30",
+        "sdl-09273678edaf",
+        "sdl-3b32f4e83dbc",
+        "sdl-414cf325ddc9"
+      ]
+    },
+    "command-guard": {
+      "fingerprint": "c3e772212aae9d06151bcae2ffa5ecda1f9ea801de89cf7a579ccfc86cb5a06d",
+      "score": 79.66101694915254,
+      "generated": 65,
+      "ran": 65,
+      "killed": 47,
+      "survived": 12,
+      "stillborn": 6,
+      "survivors": [
+        "aor-531e8fe4b5f7",
+        "aor-bd5bbfbd0fdd",
+        "bool-93c749f55bf9",
+        "bool-cc4cafb424d0",
+        "cond-72a1904ecf47",
+        "lcr-85819d9b7161",
+        "lcr-eedc11ab39c8",
+        "lcr-f15d5e0a2dfb",
+        "ror-ac225786160c",
+        "ror-cd41e76b1e76",
+        "ror-f3e21fd2fe1e",
+        "sdl-56757f45973f"
+      ]
+    },
+    "credential-store": {
+      "fingerprint": "1d9576c45928d0622096609de84ea22ce6177306bf2d5b0fc4836d7b87809780",
+      "score": 72.41379310344827,
+      "generated": 119,
+      "ran": 30,
+      "killed": 21,
+      "survived": 8,
+      "stillborn": 1,
+      "survivors": [
+        "cond-312b52a05dea",
+        "lcr-55c00061e8c1",
+        "ror-1e35db6a9ca5",
+        "ror-202a91d472df",
+        "ror-2d181597057a",
+        "ror-4236c81a980b",
+        "sdl-380c231afd3b",
+        "sdl-578e24d237a6"
+      ]
+    },
+    "partition-safety": {
+      "fingerprint": "36e706e8b7d6bad6b59016ffb4724439d3c713487f964b1a9118f6021ac8f41e",
+      "score": 96.29629629629629,
+      "generated": 750,
+      "ran": 30,
+      "killed": 26,
+      "survived": 1,
+      "stillborn": 3,
+      "survivors": [
+        "ror-056b3a45a43f"
+      ]
+    }
+  }
+}

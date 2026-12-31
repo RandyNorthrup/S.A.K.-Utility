@@ -64,78 +64,244 @@ constexpr std::array kPstFiles{"*.pst"};
 // open, so the parent folder is the source: a restored Profiles folder without it would sit unused
 // while the program opened a new, empty profile.
 const std::array kCommonSources = std::to_array<CommonSource>({
-    {"Chrome Profiles", "Browsers", "AppData/Local/Google/Chrome/User Data", kChrome},
-    {"Firefox Profiles", "Browsers", "AppData/Roaming/Mozilla/Firefox", kFirefox},
-    {"Edge Profiles", "Browsers", "AppData/Local/Microsoft/Edge/User Data", kEdge},
-    {"Brave Profiles", "Browsers", "AppData/Local/BraveSoftware/Brave-Browser/User Data", kBrave},
-    {"Opera Profiles", "Browsers", "AppData/Roaming/Opera Software/Opera Stable", kOpera},
-    {"Vivaldi Profiles", "Browsers", "AppData/Local/Vivaldi/User Data", kVivaldi},
+    {
+        .name = "Chrome Profiles",
+        .category = "Browsers",
+        .relative_path = "AppData/Local/Google/Chrome/User Data",
+        .processes = kChrome,
+    },
+    {
+        .name = "Firefox Profiles",
+        .category = "Browsers",
+        .relative_path = "AppData/Roaming/Mozilla/Firefox",
+        .processes = kFirefox,
+    },
+    {
+        .name = "Edge Profiles",
+        .category = "Browsers",
+        .relative_path = "AppData/Local/Microsoft/Edge/User Data",
+        .processes = kEdge,
+    },
+    {
+        .name = "Brave Profiles",
+        .category = "Browsers",
+        .relative_path = "AppData/Local/BraveSoftware/Brave-Browser/User Data",
+        .processes = kBrave,
+    },
+    {
+        .name = "Opera Profiles",
+        .category = "Browsers",
+        .relative_path = "AppData/Roaming/Opera Software/Opera Stable",
+        .processes = kOpera,
+    },
+    {
+        .name = "Vivaldi Profiles",
+        .category = "Browsers",
+        .relative_path = "AppData/Local/Vivaldi/User Data",
+        .processes = kVivaldi,
+    },
 
-    {"Thunderbird Profiles", "Email", "AppData/Roaming/Thunderbird", kThunderbird},
+    {
+        .name = "Thunderbird Profiles",
+        .category = "Email",
+        .relative_path = "AppData/Roaming/Thunderbird",
+        .processes = kThunderbird,
+    },
     // One folder, two very different things. Older Outlook keeps PST archives here, and one may be
     // the only copy of a customer's mail. An OST or NST is a copy of what the server still has,
     // tied to this Outlook profile, and can run to tens of gigabytes: worth having only if someone
     // asks.
-    {"Outlook Archives (PST)",
-     "Email",
-     "AppData/Local/Microsoft/Outlook",
-     kOutlook,
-     true,
-     kPstFiles,
-     {}},
-    {"Outlook Cache (OST)",
-     "Email",
-     "AppData/Local/Microsoft/Outlook",
-     kOutlook,
-     false,
-     {},
-     kPstFiles},
-    {"Outlook Signatures", "Email", "AppData/Roaming/Microsoft/Signatures", kOutlook},
+    {
+        .name = "Outlook Archives (PST)",
+        .category = "Email",
+        .relative_path = "AppData/Local/Microsoft/Outlook",
+        .processes = kOutlook,
+        .selected = true,
+        .include_files = kPstFiles,
+        .exclude_files = {},
+    },
+    {
+        .name = "Outlook Cache (OST)",
+        .category = "Email",
+        .relative_path = "AppData/Local/Microsoft/Outlook",
+        .processes = kOutlook,
+        .selected = false,
+        .include_files = {},
+        .exclude_files = kPstFiles,
+    },
+    {
+        .name = "Outlook Signatures",
+        .category = "Email",
+        .relative_path = "AppData/Roaming/Microsoft/Signatures",
+        .processes = kOutlook,
+    },
 
-    {"VS Code Settings", "Development", "AppData/Roaming/Code/User", kVsCode},
-    {"VS Code Extensions", "Development", ".vscode/extensions", kVsCode},
-    {"JetBrains Settings", "Development", "AppData/Roaming/JetBrains", {}},
-    {"Sublime Text Settings", "Development", "AppData/Roaming/Sublime Text 3", kSublime},
-    {"Notepad++ Settings", "Development", "AppData/Roaming/Notepad++", kNotepadPlus},
+    {
+        .name = "VS Code Settings",
+        .category = "Development",
+        .relative_path = "AppData/Roaming/Code/User",
+        .processes = kVsCode,
+    },
+    {
+        .name = "VS Code Extensions",
+        .category = "Development",
+        .relative_path = ".vscode/extensions",
+        .processes = kVsCode,
+    },
+    {
+        .name = "JetBrains Settings",
+        .category = "Development",
+        .relative_path = "AppData/Roaming/JetBrains",
+        .processes = {},
+    },
+    {
+        .name = "Sublime Text Settings",
+        .category = "Development",
+        .relative_path = "AppData/Roaming/Sublime Text 3",
+        .processes = kSublime,
+    },
+    {
+        .name = "Notepad++ Settings",
+        .category = "Development",
+        .relative_path = "AppData/Roaming/Notepad++",
+        .processes = kNotepadPlus,
+    },
 
-    {"Discord Data", "Communication", "AppData/Roaming/discord", kDiscord},
-    {"Telegram Data", "Communication", "AppData/Roaming/Telegram Desktop", kTelegram},
-    {"Signal Data", "Communication", "AppData/Roaming/Signal", kSignal},
-    {"Slack Data", "Communication", "AppData/Roaming/Slack", kSlack},
+    {
+        .name = "Discord Data",
+        .category = "Communication",
+        .relative_path = "AppData/Roaming/discord",
+        .processes = kDiscord,
+    },
+    {
+        .name = "Telegram Data",
+        .category = "Communication",
+        .relative_path = "AppData/Roaming/Telegram Desktop",
+        .processes = kTelegram,
+    },
+    {
+        .name = "Signal Data",
+        .category = "Communication",
+        .relative_path = "AppData/Roaming/Signal",
+        .processes = kSignal,
+    },
+    {
+        .name = "Slack Data",
+        .category = "Communication",
+        .relative_path = "AppData/Roaming/Slack",
+        .processes = kSlack,
+    },
 
-    {"Steam Config", "Gaming", "AppData/Local/Steam", kSteam},
-    {"Epic Games Settings", "Gaming", "AppData/Local/EpicGamesLauncher", kEpic},
-    {"Minecraft Data", "Gaming", "AppData/Roaming/.minecraft", {}},
+    {
+        .name = "Steam Config",
+        .category = "Gaming",
+        .relative_path = "AppData/Local/Steam",
+        .processes = kSteam,
+    },
+    {
+        .name = "Epic Games Settings",
+        .category = "Gaming",
+        .relative_path = "AppData/Local/EpicGamesLauncher",
+        .processes = kEpic,
+    },
+    {
+        .name = "Minecraft Data",
+        .category = "Gaming",
+        .relative_path = "AppData/Roaming/.minecraft",
+        .processes = {},
+    },
 
-    {"OneNote Cache", "Productivity", "AppData/Local/Microsoft/OneNote", kOneNote},
-    {"Sticky Notes",
-     "Productivity",
-     "AppData/Local/Packages/Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe/LocalState",
-     kStickyNotes},
+    {
+        .name = "OneNote Cache",
+        .category = "Productivity",
+        .relative_path = "AppData/Local/Microsoft/OneNote",
+        .processes = kOneNote,
+    },
+    {
+        .name = "Sticky Notes",
+        .category = "Productivity",
+        .relative_path =
+            "AppData/Local/Packages/Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe/LocalState",
+        .processes = kStickyNotes,
+    },
 
-    {"Spotify Data", "Media", "AppData/Roaming/Spotify", kSpotify},
-    {"VLC Settings", "Media", "AppData/Roaming/vlc", kVlc},
-    {"OBS Studio", "Media", "AppData/Roaming/obs-studio", kObs},
+    {
+        .name = "Spotify Data",
+        .category = "Media",
+        .relative_path = "AppData/Roaming/Spotify",
+        .processes = kSpotify,
+    },
+    {
+        .name = "VLC Settings",
+        .category = "Media",
+        .relative_path = "AppData/Roaming/vlc",
+        .processes = kVlc,
+    },
+    {
+        .name = "OBS Studio",
+        .category = "Media",
+        .relative_path = "AppData/Roaming/obs-studio",
+        .processes = kObs,
+    },
 
-    {"PuTTY Sessions", "Utilities", "AppData/Roaming/PuTTY", {}},
-    {"WinSCP Settings", "Utilities", "AppData/Roaming/WinSCP", kWinScp},
-    {"FileZilla Settings", "Utilities", "AppData/Roaming/FileZilla", kFileZilla},
-    {"PowerShell Profile", "Utilities", "Documents/PowerShell", {}},
-    {"Windows Terminal Settings",
-     "Utilities",
-     "AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState",
-     kTerminal},
+    {
+        .name = "PuTTY Sessions",
+        .category = "Utilities",
+        .relative_path = "AppData/Roaming/PuTTY",
+        .processes = {},
+    },
+    {
+        .name = "WinSCP Settings",
+        .category = "Utilities",
+        .relative_path = "AppData/Roaming/WinSCP",
+        .processes = kWinScp,
+    },
+    {
+        .name = "FileZilla Settings",
+        .category = "Utilities",
+        .relative_path = "AppData/Roaming/FileZilla",
+        .processes = kFileZilla,
+    },
+    {
+        .name = "PowerShell Profile",
+        .category = "Utilities",
+        .relative_path = "Documents/PowerShell",
+        .processes = {},
+    },
+    {
+        .name = "Windows Terminal Settings",
+        .category = "Utilities",
+        .relative_path =
+            "AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState",
+        .processes = kTerminal,
+    },
 
-    {"SSH Keys", "System", ".ssh", {}, false},
-    {"Git Config", "System", ".gitconfig", {}},
-    {"npm Config", "System", "AppData/Roaming/npm", {}},
-    {"pip Config", "System", "AppData/Roaming/pip", {}},
+    {
+        .name = "SSH Keys",
+        .category = "System",
+        .relative_path = ".ssh",
+        .processes = {},
+        .selected = false,
+    },
+    {.name = "Git Config", .category = "System", .relative_path = ".gitconfig", .processes = {}},
+    {
+        .name = "npm Config",
+        .category = "System",
+        .relative_path = "AppData/Roaming/npm",
+        .processes = {},
+    },
+    {
+        .name = "pip Config",
+        .category = "System",
+        .relative_path = "AppData/Roaming/pip",
+        .processes = {},
+    },
 });
 
 }  // namespace
 
 QVector<AppDataSourceInfo> commonAppDataSources() {
-    const auto toList = [](std::span<const char* const> names) {
+    const auto to_list = [](std::span<const char* const> names) {
         QStringList list;
         for (const char* name : names) {
             list.append(QString::fromLatin1(name));
@@ -150,8 +316,8 @@ QVector<AppDataSourceInfo> commonAppDataSources() {
         info.category = QString::fromLatin1(common.category);
         info.relative_path = QString::fromLatin1(common.relative_path);
         info.selected = common.selected;
-        info.include_patterns = toList(common.include_files);
-        info.exclude_patterns = toList(common.exclude_files);
+        info.include_patterns = to_list(common.include_files);
+        info.exclude_patterns = to_list(common.exclude_files);
         sources.append(info);
     }
     return sources;
@@ -191,7 +357,7 @@ QStringList runningProcessNames() {
     for (const QString& name : snapshot) {
         names.insert(name.toLower());
     }
-    return QStringList(names.cbegin(), names.cend());
+    return {names.cbegin(), names.cend()};
 }
 
 namespace {
@@ -202,32 +368,32 @@ struct ProgramName {
 
 // The program a person closes, for each executable a source names.
 constexpr auto kProgramNames = std::to_array<ProgramName>({
-    {"chrome.exe", "Google Chrome"},
-    {"firefox.exe", "Mozilla Firefox"},
-    {"msedge.exe", "Microsoft Edge"},
-    {"brave.exe", "Brave"},
-    {"opera.exe", "Opera"},
-    {"vivaldi.exe", "Vivaldi"},
-    {"thunderbird.exe", "Thunderbird"},
-    {"outlook.exe", "Microsoft Outlook"},
-    {"olk.exe", "the new Outlook"},
-    {"code.exe", "Visual Studio Code"},
-    {"sublime_text.exe", "Sublime Text"},
-    {"notepad++.exe", "Notepad++"},
-    {"discord.exe", "Discord"},
-    {"telegram.exe", "Telegram"},
-    {"signal.exe", "Signal"},
-    {"slack.exe", "Slack"},
-    {"steam.exe", "Steam"},
-    {"epicgameslauncher.exe", "Epic Games Launcher"},
-    {"onenote.exe", "OneNote"},
-    {"microsoft.notes.exe", "Sticky Notes"},
-    {"spotify.exe", "Spotify"},
-    {"vlc.exe", "VLC"},
-    {"obs64.exe", "OBS Studio"},
-    {"winscp.exe", "WinSCP"},
-    {"filezilla.exe", "FileZilla"},
-    {"windowsterminal.exe", "Windows Terminal"},
+    {.exe = "chrome.exe", .name = "Google Chrome"},
+    {.exe = "firefox.exe", .name = "Mozilla Firefox"},
+    {.exe = "msedge.exe", .name = "Microsoft Edge"},
+    {.exe = "brave.exe", .name = "Brave"},
+    {.exe = "opera.exe", .name = "Opera"},
+    {.exe = "vivaldi.exe", .name = "Vivaldi"},
+    {.exe = "thunderbird.exe", .name = "Thunderbird"},
+    {.exe = "outlook.exe", .name = "Microsoft Outlook"},
+    {.exe = "olk.exe", .name = "the new Outlook"},
+    {.exe = "code.exe", .name = "Visual Studio Code"},
+    {.exe = "sublime_text.exe", .name = "Sublime Text"},
+    {.exe = "notepad++.exe", .name = "Notepad++"},
+    {.exe = "discord.exe", .name = "Discord"},
+    {.exe = "telegram.exe", .name = "Telegram"},
+    {.exe = "signal.exe", .name = "Signal"},
+    {.exe = "slack.exe", .name = "Slack"},
+    {.exe = "steam.exe", .name = "Steam"},
+    {.exe = "epicgameslauncher.exe", .name = "Epic Games Launcher"},
+    {.exe = "onenote.exe", .name = "OneNote"},
+    {.exe = "microsoft.notes.exe", .name = "Sticky Notes"},
+    {.exe = "spotify.exe", .name = "Spotify"},
+    {.exe = "vlc.exe", .name = "VLC"},
+    {.exe = "obs64.exe", .name = "OBS Studio"},
+    {.exe = "winscp.exe", .name = "WinSCP"},
+    {.exe = "filezilla.exe", .name = "FileZilla"},
+    {.exe = "windowsterminal.exe", .name = "Windows Terminal"},
 });
 
 QString programNameFor(const QString& exe) {
@@ -265,7 +431,7 @@ BOOL CALLBACK collectWindowedProcess(HWND window, LPARAM names) {
 QStringList windowedProcessNames() {
     QSet<QString> names;
     EnumWindows(&collectWindowedProcess, reinterpret_cast<LPARAM>(&names));
-    return QStringList(names.cbegin(), names.cend());
+    return {names.cbegin(), names.cend()};
 }
 
 QStringList appDataSourcesHeldOpen(const QVector<AppDataSourceInfo>& sources,

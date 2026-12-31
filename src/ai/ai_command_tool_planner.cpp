@@ -37,17 +37,19 @@ bool isDisplayHazardChar(QChar ch) {
     // Categories, not a hand-maintained code-point list. That covers every C0/C1 control,
     // every line/paragraph separator, every bidi/zero-width format character (including
     // U+061C ARABIC LETTER MARK, which the old list missed), and unpaired UTF-16 surrogates.
-    constexpr std::array kHazardCategories{QChar::Mark_NonSpacing,
-                                           QChar::Mark_SpacingCombining,
-                                           QChar::Mark_Enclosing,
-                                           QChar::Separator_Space,
-                                           QChar::Separator_Line,
-                                           QChar::Separator_Paragraph,
-                                           QChar::Other_Control,
-                                           QChar::Other_Format,
-                                           QChar::Other_PrivateUse,
-                                           QChar::Other_NotAssigned,
-                                           QChar::Other_Surrogate};
+    constexpr std::array kHazardCategories{
+        QChar::Mark_NonSpacing,
+        QChar::Mark_SpacingCombining,
+        QChar::Mark_Enclosing,
+        QChar::Separator_Space,
+        QChar::Separator_Line,
+        QChar::Separator_Paragraph,
+        QChar::Other_Control,
+        QChar::Other_Format,
+        QChar::Other_PrivateUse,
+        QChar::Other_NotAssigned,
+        QChar::Other_Surrogate,
+    };
     return ch != QLatin1Char(' ') &&
            std::ranges::find(kHazardCategories, ch.category()) != kHazardCategories.end();
 }
@@ -109,9 +111,8 @@ QString sanitizeForPreview(const QString& value) {
     out.reserve(value.size());
     for (qsizetype i = 0; i < value.size(); ++i) {
         const QChar ch = value.at(i);
-        if (isDisplayHazardChar(ch)) {
-            out += escapeDisplayHazardChar(ch);
-        } else if (ch == QLatin1Char('<') && generatedEscapeTokenAt(value, i)) {
+        if (isDisplayHazardChar(ch) ||
+            (ch == QLatin1Char('<') && generatedEscapeTokenAt(value, i))) {
             out += escapeDisplayHazardChar(ch);
         } else {
             out += ch;
@@ -306,7 +307,7 @@ AiCommandToolPlan AiCommandToolPlanner::buildPlan(const QString& tool_name,
                                                   Options options) {
     AiCommandToolPlan plan;
     // Defaults to the strictest target so a refusal path that never reaches the dispatch below
-    // cannot leave an uninitialised one behind; it matches the "Process" shell_label the
+    // cannot leave an uninitialized one behind; it matches the "Process" shell_label the
     // unsupported-tool branch already records.
     AiCommandTarget target = AiCommandTarget::Process;
     if (!populateRequestForTool(tool_name, args, plan, target)) {
@@ -314,7 +315,7 @@ AiCommandToolPlan AiCommandToolPlanner::buildPlan(const QString& tool_name,
     }
     const bool direct_process = target == AiCommandTarget::Process;
     // Shell previews are raw and need one display-safety pass. Process previews were already
-    // built argv-element by argv-element through quoteArgForPreview; sanitising that serialized
+    // built argv-element by argv-element through quoteArgForPreview; sanitizing that serialized
     // form again would turn its quote delimiters into backslashes and its generated <TAB>/<LF>
     // markers into text that claims they were literal input.
     plan.display_preview = direct_process ? plan.preview : sanitizeForPreview(plan.preview);
@@ -336,7 +337,7 @@ AiCommandToolPlan AiCommandToolPlanner::buildPlan(const QString& tool_name,
         // The header promises that ANY call failing the broker's typed validation comes back with
         // risky_change SET, and the sibling unsupported-tool branch above does exactly that. This
         // path did not: a shell command whose arguments were malformed but whose text did not
-        // look destructive returned risky_change == false, so a caller honouring the documented
+        // look destructive returned risky_change == false, so a caller honoring the documented
         // contract would skip the risky-command presentation and the restore-point offer for a
         // request it could not even parse. Arguments that failed validation are arguments nothing
         // understood -- fail closed.

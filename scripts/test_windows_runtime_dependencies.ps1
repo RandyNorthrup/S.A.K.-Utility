@@ -42,13 +42,18 @@ function Test-RuntimePackageContracts {
     }
     foreach ($name in @("icuuc.dll", "ICUIN.DLL", "icu.dll", "VirtDisk.dll", "Authz.dll", "Mpr.dll", "Ntdll.dll",
             "d3d9.dll", "d3d11.dll", "d3d12.dll", "dwrite.dll", "ncrypt.dll", "uiautomationcore.dll", "wtsapi32.dll",
-            "imagehlp.dll", "msvcrt.dll", "rpcrt4.dll", "mscms.dll")) {
+            "imagehlp.dll", "msvcrt.dll", "rpcrt4.dll", "mscms.dll", "WINSPOOL.DRV",
+            # Qt6WebEngineCore.dll's own System32 imports (W3), one row each.
+            "bthprops.cpl", "CFGMGR32.dll", "COMCTL32.dll", "dcomp.dll", "dhcpcsvc.DLL", "FONTSUB.dll", "HID.DLL",
+            "MF.dll", "MFPlat.DLL", "MFReadWrite.dll", "MMDevAPI.DLL", "pdh.dll", "PROPSYS.dll", "urlmon.dll",
+            "WINUSB.DLL")) {
         Assert-RuntimeContract (Test-IsSystemDll $name) "Windows-provided DLL classified as private: $name"
     }
     foreach ($name in @("icuuc78.dll", "icuin78.dll", "icudt78.dll", "icuuc-custom.dll", "Qt6Core.dll",
             "d3d9-custom.dll", "d3d11-custom.dll", "d3d12core.dll", "dwrite-private.dll", "ncrypt-custom.dll",
             "uiautomationcore-custom.dll", "wtsapi32-helper.dll", "D3Dcompiler_47.dll", "imagehlp-custom.dll",
-            "msvcrt-extra.dll", "msvcr100.dll", "rpcrt4-private.dll")) {
+            "msvcrt-extra.dll", "msvcr100.dll", "rpcrt4-private.dll", "winspool-custom.drv",
+            "bthprops-custom.cpl", "mfplat-private.dll", "hid-helper.dll")) {
         Assert-RuntimeContract (-not (Test-IsSystemDll $name)) "Private runtime incorrectly classified as Windows: $name"
     }
     $directory = Join-Path $FixtureRoot ([guid]::NewGuid().ToString("D"))
@@ -156,6 +161,7 @@ $mutations = @(
     @{ name = "msvcrt-system-classification"; from = '        "msvcrt.dll",'; to = ''; expected = "classified as private: msvcrt.dll" },
     @{ name = "rpcrt4-system-classification"; from = '        "rpcrt4.dll",'; to = ''; expected = "classified as private: rpcrt4.dll" },
     @{ name = "mscms-system-classification"; from = '        "mscms.dll",'; to = ''; expected = "classified as private: mscms.dll" },
+    @{ name = "winspool-system-classification"; from = '        "winspool.drv",'; to = ''; expected = "classified as private: WINSPOOL.DRV" },
     @{ name = "private-icu-required"; from = 'return $systemDlls -contains $lower'; to = 'return ($systemDlls -contains $lower) -or $lower.StartsWith("icu")'; expected = "Private runtime incorrectly" },
     @{ name = "package-os-shim-refusal"; from = 'if ($leaked.Count -gt 0)'; to = 'if ($leaked.Count -lt 0)'; expected = "Package accepted OS shim" },
     @{ name = "hidden-os-shim-refusal"; from = '-Filter "*.dll" -File -Force -ErrorAction Stop'; to = '-Filter "*.dll" -File -ErrorAction Stop'; expected = "hidden OS shim" },

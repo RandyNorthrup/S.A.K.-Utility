@@ -1,0 +1,57 @@
+{
+ "billed": false,
+ "capturedAt": "2026-11-19",
+ "provider": "anthropic",
+ "request": {
+  "body": {
+   "max_tokens": 1024,
+   "messages": [
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "text": "Reply with OK.",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "model": "sak-live-no-such-model",
+   "stream": true,
+   "system": [
+    {
+     "cache_control": {
+      "type": "ephemeral"
+     },
+     "text": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+     "type": "text"
+    }
+   ]
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Content-Type": "application/json",
+   "anthropic-version": "2023-06-01",
+   "x-api-key": "<redacted>"
+  },
+  "method": "POST",
+  "url": "https://api.anthropic.com/v1/messages"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "message": "model: sak-live-no-such-model",
+    "type": "not_found_error"
+   },
+   "request_id": "req_011ChCYnZLQtKPkSwK6Krdgu",
+   "type": "error"
+  },
+  "status": 404
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-02-invalid-model",
+ "run": "20261119-154734"
+}

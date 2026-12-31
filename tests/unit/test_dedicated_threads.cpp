@@ -27,6 +27,8 @@ private Q_SLOTS:
     void spinningJobsLeaveTheSharedThreadPoolFree();
     void joinAllWaitsForEveryJob();
     void aJobsExceptionComesBackFromJoinAll();
+    // A stress thread lowers itself to idle priority; told to stop, it must be raised to see it.
+    void setPriorityRaisesARunningJob();
 };
 
 void TestDedicatedThreads::spinningJobsLeaveTheSharedThreadPoolFree() {
@@ -100,6 +102,28 @@ void TestDedicatedThreads::aJobsExceptionComesBackFromJoinAll() {
     QCOMPARE(finished.load(), 1);
     // Reported once: a second join has nothing left to report.
     threads.joinAll();
+}
+
+void TestDedicatedThreads::setPriorityRaisesARunningJob() {
+    std::atomic<bool> lowered{false};
+    std::atomic<bool> stop{false};
+    std::atomic<int> priority_at_stop{THREAD_PRIORITY_ERROR_RETURN};
+    DedicatedThreads threads;
+    const auto stop_on_exit = qScopeGuard([&stop]() { stop.store(true); });
+    threads.launch([&lowered, &stop, &priority_at_stop]() {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
+        lowered.store(true);
+        while (!stop.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        priority_at_stop.store(GetThreadPriority(GetCurrentThread()));
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(lowered.load(), 5000);
+
+    QVERIFY(threads.setPriority(THREAD_PRIORITY_NORMAL));
+    stop.store(true);
+    threads.joinAll();
+    QCOMPARE(priority_at_stop.load(), THREAD_PRIORITY_NORMAL);
 }
 
 QTEST_GUILESS_MAIN(TestDedicatedThreads)

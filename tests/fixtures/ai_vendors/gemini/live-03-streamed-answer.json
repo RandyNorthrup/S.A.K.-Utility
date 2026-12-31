@@ -1,0 +1,49 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "gemini",
+ "request": {
+  "body": {
+   "contents": [
+    {
+     "parts": [
+      {
+       "text": "Reply with the single word SAKLIVE and nothing else."
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "generationConfig": {
+    "maxOutputTokens": 1024
+   },
+   "systemInstruction": {
+    "parts": [
+     {
+      "text": "You are checking an API connection. Follow the request exactly and keep the answer to a few words."
+     }
+    ]
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Content-Type": "application/json",
+   "x-goog-api-key": "<redacted>"
+  },
+  "method": "POST",
+  "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:streamGenerateContent?alt=sse"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "code": 404,
+    "message": "This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements. We recommend you to use the Interactions API (https://aistudio.google.com/docs/get-started).",
+    "status": "NOT_FOUND"
+   }
+  },
+  "status": 404
+ },
+ "source": "S.A.K. live run 20261119-181426 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-03-streamed-answer",
+ "run": "20261119-181426"
+}

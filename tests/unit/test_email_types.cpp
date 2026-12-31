@@ -96,7 +96,7 @@ void TestEmailTypes::pstItemDetailDefaults() {
     QCOMPARE(detail.is_all_day, false);
     QCOMPARE(detail.task_percent_complete, 0.0);
     // The two NON-ZERO defaults in this struct; nothing else in tests/ pins either, and both are
-    // live behaviour: importance 0 makes mbox_writer.cpp:713 -> appendImportanceHeader stamp
+    // live behavior: importance 0 makes mbox_writer.cpp:713 -> appendImportanceHeader stamp
     // "Importance: Low" (kImportanceLow == 0) and email_export_worker.cpp:412 write "Low" into the
     // CSV column, while note_color is assigned NOWHERE in src/ -- this default alone picks the
     // swatch email_inspector_panel.cpp:2234-2239 renders (index 3 == Yellow, 0 == Blue).

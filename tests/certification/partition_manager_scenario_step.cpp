@@ -29,6 +29,7 @@
 #include "sak/partition_script_builder.h"
 #include "sak/restore_point_manager.h"
 #include "sak/storage_inventory_worker.h"
+#include "sak/windows_continued_work.h"
 
 #include "partition_manager_code_digest.h"
 
@@ -45,7 +46,9 @@
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QTextStream>
 #include <QTimer>
+#include <QTimeZone>
 
 #include <algorithm>
 #include <cstdio>
@@ -119,6 +122,94 @@ QString sha256OfFile(const QString& path) {
 QString sha256OfText(const QString& text) {
     return QString::fromLatin1(
         QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+/// A hardware or machine identifier as published evidence may carry it: its SHA-256, which proves
+/// the same thing across steps and reveals nothing. Nothing is hashed to nothing.
+QString identityHash(const QString& value) {
+    const QString trimmed = value.trimmed();
+    return trimmed.isEmpty() ? QString() : sha256OfText(trimmed);
+}
+
+/// A payload key that holds an identifier: a disk's unique id or serial, or a volume GUID.
+bool isIdentifierKey(const QString& key) {
+    return key.contains(QStringLiteral("unique_id")) ||
+           key.contains(QStringLiteral("serial_number")) ||
+           key.endsWith(QStringLiteral("volume_guid")) ||
+           key.endsWith(QStringLiteral("device_path"));
+}
+
+/// The payload with every identifier key replaced by <key>_sha256, at any depth.
+QJsonValue withoutIdentifiers(const QJsonValue& value) {
+    if (value.isArray()) {
+        QJsonArray array;
+        for (const auto& item : value.toArray()) {
+            array.append(withoutIdentifiers(item));
+        }
+        return array;
+    }
+    if (!value.isObject()) {
+        return value;
+    }
+    QJsonObject object;
+    const QJsonObject source = value.toObject();
+    for (auto it = source.begin(); it != source.end(); ++it) {
+        if (isIdentifierKey(it.key()) && it.value().isString()) {
+            object.insert(it.key() + QStringLiteral("_sha256"),
+                          identityHash(it.value().toString()));
+        } else {
+            object.insert(it.key(), withoutIdentifiers(it.value()));
+        }
+    }
+    return object;
+}
+
+/// Identifiers this step saw (every disk's unique id, serial, device path, and every volume and
+/// partition GUID), so the report can be scrubbed of any copy of them in free text before it is
+/// written: a script's output may print one where no key says so.
+QStringList& seenIdentifiers() {
+    static QStringList identifiers;
+    return identifiers;
+}
+
+constexpr qsizetype kShortestScrubbedIdentifier = 6;
+
+void rememberIdentifier(const QString& value) {
+    const QString trimmed = value.trimmed();
+    if (trimmed.size() >= kShortestScrubbedIdentifier && !seenIdentifiers().contains(trimmed)) {
+        seenIdentifiers().append(trimmed);
+    }
+}
+
+void rememberInventoryIdentifiers(const sak::PartitionInventory& inventory) {
+    for (const auto& disk : inventory.disks) {
+        rememberIdentifier(disk.unique_id);
+        rememberIdentifier(disk.serial_number);
+        rememberIdentifier(disk.device_path);
+        for (const auto& partition : disk.partitions) {
+            rememberIdentifier(partition.partition_guid);
+            if (partition.volume) {
+                rememberIdentifier(partition.volume->volume_guid);
+            }
+        }
+    }
+}
+
+/// The report's text with every remembered identifier, as written and as JSON escapes it, replaced
+/// by "sha256:<hash>". Longest first, so an identifier inside a longer one goes with the longer.
+QByteArray scrubbedReport(const QJsonObject& report, QStringList identifiers) {
+    QString text = QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Indented));
+    std::ranges::sort(identifiers,
+                      [](const QString& a, const QString& b) { return a.size() > b.size(); });
+    for (const QString& identifier : identifiers) {
+        const QString marker = QStringLiteral("sha256:") + sha256OfText(identifier);
+        QString escaped =
+            QString::fromUtf8(QJsonDocument(QJsonArray{identifier}).toJson(QJsonDocument::Compact));
+        escaped = escaped.mid(2, escaped.size() - 4);
+        text.replace(identifier, marker, Qt::CaseInsensitive);
+        text.replace(escaped, marker, Qt::CaseInsensitive);
+    }
+    return text.toUtf8();
 }
 
 struct DiskPin {
@@ -232,6 +323,8 @@ Result<StepJob> parseJob(const QJsonObject& root) {
                 .confirmation = jsonString(root, "confirmation"),
                 .expect = jsonString(root, "expect"),
                 .refusal_contains = jsonString(root, "refusal_contains"),
+                .pin = DiskPin(),
+                .second_pin = std::nullopt,
                 .select = root.value(QLatin1String("select")).toObject(),
                 .choices = root.value(QLatin1String("choices")).toObject(),
                 .allow_elevated_client =
@@ -613,6 +706,18 @@ Result<Requests> buildWipeDisk(const BuildContext& context) {
                       ssd ? sak::ssdSecureErasePayload() : QJsonObject{});
 }
 
+Result<Requests> buildSanitizeDisk(const BuildContext& context) {
+    // What the panel's Sanitize Disk queues once its words are typed: the drive's method and the
+    // confirmation (v0.9.4, L1). The method is the job's; the drive must offer it.
+    const QString method = context.job.choices.value(QLatin1String("sanitize_method")).toString();
+    if (method.isEmpty()) {
+        return refused(QStringLiteral("Sanitize needs a sanitize_method"));
+    }
+    return oneRequest(sak::PartitionOperationType::SanitizeDisk,
+                      sak::diskOperationTarget(context.disk),
+                      QJsonObject{{"sanitize_method", method}, {"sanitize_confirmed", true}});
+}
+
 QString mountPoint(const sak::PartitionInfoEx& partition) {
     return partition.volume
                ? QStringLiteral("%1:").arg(partition.volume->drive_letter.left(1).toUpper())
@@ -709,6 +814,7 @@ std::map<QString, RequestBuilder> requestBuilders() {
         {QStringLiteral("RestoreRecoveredPartition"), buildRestoreRecovered},
         {QStringLiteral("RepairBoot"), buildRepairBoot},
         {QStringLiteral("WipeDisk"), buildWipeDisk},
+        {QStringLiteral("SanitizeDisk"), buildSanitizeDisk},
         {QStringLiteral("OptimizeSsd"), byLetter(Type::OptimizeSsd)},
         {QStringLiteral("DefragVolume"), byLetter(Type::DefragVolume)},
         {QStringLiteral("BitLockerSuspend"), byLetter(Type::BitLockerSuspend)},
@@ -728,7 +834,7 @@ QJsonObject targetJson(const sak::PartitionTarget& target) {
             {"offset_bytes", QString::number(target.offset_bytes)},
             {"size_bytes", QString::number(target.size_bytes)},
             {"drive_letter", target.drive_letter},
-            {"disk_unique_id", target.disk_unique_id}};
+            {"disk_unique_id_sha256", identityHash(target.disk_unique_id)}};
 }
 
 /// The serial goes in as a hash: it proves the same device across steps without publishing it.
@@ -801,6 +907,15 @@ QJsonObject reportBase(const StepJob& job) {
             {"client", clientJson(job)}};
 }
 
+/// One line for the step's stdout each time the "Windows continues" notice changes: the UTC time,
+/// then the notice as the panel shows it (the share done and the time left as they update), or that
+/// the phase ended. The time is what a live run measures the estimate against.
+QString windowsPhaseLine(const QDateTime& at_utc,
+                         const std::optional<sak::WindowsContinuedPhase>& phase) {
+    return at_utc.toString(Qt::ISODateWithMs) + QStringLiteral(" windows-continues: ") +
+           (phase ? sak::windowsContinuedPhaseNotice(*phase) : QStringLiteral("ended"));
+}
+
 /// Runs the controller to rest: a scan, or a queue's Apply through its verification scan.
 class ControllerWait {
 public:
@@ -825,6 +940,12 @@ public:
                 if (!m_controller.interactionBlocked()) {
                     loop.quit();
                 }
+            });
+        QObject::connect(
+            &m_controller, &sak::PartitionManagerController::windowsPhaseChanged, &loop, [this]() {
+                QTextStream(stdout) << windowsPhaseLine(QDateTime::currentDateTimeUtc(),
+                                                        m_controller.windowsPhase())
+                                    << Qt::endl;
             });
         QObject::connect(&deadline, &QTimer::timeout, &loop, [&]() {
             timed_out = true;
@@ -878,8 +999,13 @@ QString emptyScanRefusal(const sak::PartitionInventory& inventory) {
 /// read a raw partition: in the panel that file system is known from the elevated scan of the
 /// Apply that wrote it, or from Scan Disks with administrator rights.
 bool wantsAdministratorScan(const StepJob& job) {
-    return job.operation_proof &&
-           job.choices.value(QLatin1String("administrator_scan")).toBool(false);
+    // A certification step scans as a person's panel first does, without administrator rights,
+    // except Sanitize: the app asks the drive which methods it offers only with them, and refuses
+    // without.
+    if (!job.operation_proof) {
+        return job.operation == QStringLiteral("SanitizeDisk");
+    }
+    return job.choices.value(QLatin1String("administrator_scan")).toBool(false);
 }
 
 Result<void> refreshInventory(sak::PartitionManagerController& controller,
@@ -933,7 +1059,7 @@ void recordQueued(const sak::PartitionManagerController& controller, QJsonObject
             {"type", sak::toDisplayString(operation.type)},
             {"summary", operation.summary},
             {"target", targetJson(operation.target)},
-            {"payload", withoutSecrets(operation.payload)},
+            {"payload", withoutIdentifiers(withoutSecrets(operation.payload))},
             {"warnings", warnings},
             {"script_sha256", script.valid() ? sha256OfText(script.script) : QString()},
         });
@@ -944,6 +1070,11 @@ void recordQueued(const sak::PartitionManagerController& controller, QJsonObject
                    QJsonObject{{"revision", QString::number(token.revision)},
                                {"fingerprint", token.fingerprint},
                                {"layout_hash", token.layout_hash}});
+}
+
+/// A step that may only be refused at the queue: it never reaches Apply.
+bool isDryRun(const StepJob& job) {
+    return job.choices.value(QLatin1String("dry_run")).toBool(false);
 }
 
 bool expectedRefusal(const StepJob& job, const QStringList& reasons) {
@@ -1114,6 +1245,14 @@ Result<void> queueAndApply(sak::PartitionManagerController& controller,
             job, QStringLiteral("queue"), queued.reasons.join(QStringLiteral("; "))));
     }
     recordQueued(controller, report);
+    if (isDryRun(job)) {
+        // A dry run proves a refusal on a drive that must not change (the sanitize refusal row, on
+        // a disk holding a live volume): what queued is never applied.
+        controller.discardQueue();
+        return refused(
+            QStringLiteral("A dry run queued the operation, so it was not applied: the "
+                           "refusal it expected did not come"));
+    }
     return applyQueued(controller, job, report);
 }
 
@@ -1498,13 +1637,13 @@ Result<void> runAssistantRoute(const StepJob& job, const Requests& requests, QJs
     const auto validation = sak::PartitionSafetyValidator::validate(inventory, operation);
     const sak::PartitionScriptBuilder builder;
     const auto script = builder.buildScript(operation);
-    report->insert("queued_operations",
-                   QJsonArray{
-                       QJsonObject{{"type", sak::toDisplayString(operation.type)},
-                                   {"target", targetJson(operation.target)},
-                                   {"payload", withoutSecrets(operation.payload)},
-                                   {"script_sha256",
-                                    script.valid() ? sha256OfText(script.script) : QString()}}});
+    report->insert(
+        "queued_operations",
+        QJsonArray{QJsonObject{{"type", sak::toDisplayString(operation.type)},
+                               {"target", targetJson(operation.target)},
+                               {"payload", withoutIdentifiers(withoutSecrets(operation.payload))},
+                               {"script_sha256",
+                                script.valid() ? sha256OfText(script.script) : QString()}}});
     report->insert("assistant_blockers", QJsonArray::fromStringList(validation.blockers));
     if (!validation.allowed()) {
         if (expectedRefusal(job, validation.blockers)) {
@@ -1580,6 +1719,7 @@ Result<void> runElevatedInventory(sak::PartitionManagerController& controller,
         return refused(scanned.error());
     }
     const sak::PartitionInventory& inventory = controller.inventory();
+    rememberInventoryIdentifiers(inventory);
     QJsonArray disks;
     std::ranges::for_each(inventory.disks,
                           [&disks](const auto& disk) { disks.append(diskJson(disk)); });
@@ -1683,6 +1823,7 @@ Result<void> runStep(sak::PartitionManagerController& controller,
         return scan;
     }
     const sak::PartitionInventory inventory = controller.inventory();
+    rememberInventoryIdentifiers(inventory);
     report->insert("inventory_warnings", QJsonArray::fromStringList(inventory.warnings));
     report->insert("helper_connected_after_scan",
                    sak::ElevationBroker::sessionBroker()->isConnected());
@@ -1706,6 +1847,13 @@ Result<void> runStep(sak::PartitionManagerController& controller,
     return queueAndApply(controller, job, *requests, report);
 }
 
+/// The only way a report reaches its file: scrubbed of every identifier the step saw.
+bool writeReport(const QString& path, const QJsonObject& report, const QStringList& identifiers) {
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) &&
+           file.write(scrubbedReport(report, identifiers)) >= 0 && file.commit();
+}
+
 int finish(const StepJob& job, const Result<void>& outcome, QJsonObject* report) {
     if (outcome) {
         report->insert("status", "Passed");
@@ -1713,9 +1861,7 @@ int finish(const StepJob& job, const Result<void>& outcome, QJsonObject* report)
         report->insert("error", outcome.error());
     }
     report->insert("completed_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
-    QSaveFile file(job.report_path);
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(QJsonDocument(*report).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
+    if (!writeReport(job.report_path, *report, seenIdentifiers())) {
         return kExitFailed;
     }
     return outcome ? kExitPassed : kExitFailed;
@@ -1730,8 +1876,13 @@ int runScenarioStep(const QString& job_path) {
         return kExitFailed;
     }
     QJsonObject report = reportBase(*job);
+    // Windows' storage cmdlets print the machine's own name (ServerName) in what a script returns:
+    // it goes the way a drive's identifiers go.
+    rememberIdentifier(QString::fromLocal8Bit(qgetenv("COMPUTERNAME")));
     sak::PartitionManagerController controller;
     const auto outcome = runStep(controller, *job, &report);
+    // The scan after an Apply names what the step made (new volumes' GUIDs): scrubbed as well.
+    rememberInventoryIdentifiers(controller.inventory());
     return finish(*job, outcome, &report);
 }
 
@@ -1806,12 +1957,29 @@ void selfTestJobs(const AddCheck& add) {
     add(QStringLiteral("step-proof-job-may-stop"), parseJob(stopped).has_value());
 }
 
+// A job for the self-tests below, which read only what it expects and the refusal it names.
+StepJob expectationJob(const QString& expect, const QString& refusal_contains = QString()) {
+    return StepJob{.scenario_id = QString(),
+                   .step = QString(),
+                   .run_id = QString(),
+                   .operation = QString(),
+                   .report_path = QString(),
+                   .confirmation = QString(),
+                   .expect = expect,
+                   .refusal_contains = refusal_contains,
+                   .pin = DiskPin(),
+                   .second_pin = std::nullopt,
+                   .select = QJsonObject(),
+                   .choices = QJsonObject(),
+                   .route = QString()};
+}
+
 // A step that expected Apply to fail and was refused at the queue says that, not "Not added to
 // the queue" alone; a step that expected success keeps the plain wording.
 void selfTestRefusedBeforeApply(const AddCheck& add) {
-    const StepJob failure_job{.expect = QStringLiteral("failed"),
-                              .refusal_contains = QStringLiteral("thin-provisioned")};
-    const StepJob success_job{.expect = QStringLiteral("success")};
+    const StepJob failure_job = expectationJob(QStringLiteral("failed"),
+                                               QStringLiteral("thin-provisioned"));
+    const StepJob success_job = expectationJob(QStringLiteral("success"));
     const QString thin = QStringLiteral(
         "Wipe Disk needs a full format, and Windows does not allow one on a thin-provisioned disk");
     add(QStringLiteral("step-a-failure-refused-at-queue-says-so"),
@@ -1832,8 +2000,8 @@ void selfTestOutcomes(const AddCheck& add) {
                 QStringLiteral("<withheld>") &&
             redacted.value(QStringLiteral("a")).toString() == QStringLiteral("b"));
 
-    const StepJob refused_job{.expect = QStringLiteral("refused"),
-                              .refusal_contains = QStringLiteral("BitLocker")};
+    const StepJob refused_job = expectationJob(QStringLiteral("refused"),
+                                               QStringLiteral("BitLocker"));
     add(QStringLiteral("step-refusal-must-name-the-reason"),
         expectedRefusal(refused_job, {QStringLiteral("the volume is locked by BitLocker")}) &&
             !expectedRefusal(refused_job, {QStringLiteral("some other reason")}));
@@ -1858,13 +2026,27 @@ void selfTestOutcomes(const AddCheck& add) {
     result.steps.append(step);
     add(QStringLiteral("step-execution-passes-with-every-step"), executionPassed(result, 1));
     // An Apply that ran to the end is what a success step expects, and never a refusal.
-    const StepJob success_job{.expect = QStringLiteral("success")};
+    const StepJob success_job = expectationJob(QStringLiteral("success"));
     add(QStringLiteral("step-an-apply-that-ran-is-no-refusal"),
         executionMetExpectation(success_job, result, 1) &&
             !executionMetExpectation(refused_job, result, 1));
     result.steps.first().skipped = true;
     add(QStringLiteral("step-execution-refuses-a-skipped-step"), !executionPassed(result, 1));
-    add(QStringLiteral("step-has-a-builder-for-each-operation"), requestBuilders().size() == 27);
+    add(QStringLiteral("step-has-a-builder-for-each-operation"), requestBuilders().size() == 28);
+    const QDateTime at(QDate(2026, 11, 17), QTime(7, 30, 5, 250), QTimeZone::UTC);
+    sak::WindowsContinuedPhase phase{
+        .step_summary = QStringLiteral("Format D:"),
+        .marker = {.begin = true, .work = sak::WindowsContinuedWork::FullFormat, .size_bytes = 0},
+        .started_at = at};
+    sak::noteWindowsContinuedProgress(phase, 12, at);
+    add(QStringLiteral("step-says-each-windows-continues-notice"),
+        windowsPhaseLine(at, phase) ==
+                QStringLiteral("2026-11-17T07:30:05.250Z windows-continues: ") +
+                    sak::windowsContinuedPhaseNotice(phase) &&
+            windowsPhaseLine(at, phase).endsWith(
+                QStringLiteral("12% done; the time left is being worked out.")) &&
+            windowsPhaseLine(at, std::nullopt) ==
+                QStringLiteral("2026-11-17T07:30:05.250Z windows-continues: ended"));
     selfTestRefusedBeforeApply(add);
 }
 
@@ -1897,6 +2079,78 @@ void selfTestOperationProof(const AddCheck& add) {
             !isPanelNonNativeFormat(QStringLiteral("NTFS")));
 }
 
+void selfTestScrubbing(const AddCheck& add);
+
+/// Sanitize (v0.9.4): the one certification step that scans with administrator rights, and the dry
+/// run its refusal row uses, which never applies what it queued.
+void selfTestSanitize(const AddCheck& add) {
+    StepJob sanitize_job;
+    sanitize_job.operation = QStringLiteral("SanitizeDisk");
+    StepJob wipe_job;
+    wipe_job.operation = QStringLiteral("WipeDisk");
+    StepJob dry_job;
+    dry_job.choices = QJsonObject{{"dry_run", true}};
+    add(QStringLiteral("step-a-dry-run-is-never-applied"),
+        isDryRun(dry_job) && !isDryRun(wipe_job));
+    add(QStringLiteral("step-administrator-scan-for-sanitize-only"),
+        wantsAdministratorScan(sanitize_job) && !wantsAdministratorScan(wipe_job));
+}
+
+/// Hardware and machine identifiers reach a report only as hashes (2026-11-17: a pinned drive's
+/// Get-Disk UniqueId was published raw in three evidence rows).
+void selfTestIdentifiers(const AddCheck& add) {
+    sak::PartitionTarget target;
+    target.disk_unique_id = QStringLiteral("eui.0011223344556677");
+    const QJsonObject target_json = targetJson(target);
+    add(QStringLiteral("step-target-carries-the-disk-id-only-as-a-hash"),
+        !target_json.contains(QStringLiteral("disk_unique_id")) &&
+            target_json.value(QStringLiteral("disk_unique_id_sha256")).toString() ==
+                sha256OfText(QStringLiteral("eui.0011223344556677")));
+    const QJsonObject payload{{"target_disk_unique_id", "UID-AAAA1111"},
+                              {"target_disk_serial_number", "SER-BBBB2222"},
+                              {"backup_volume_guid", "\\\\?\\Volume{0000-1111}\\"},
+                              {"migration_plan",
+                               QJsonObject{{"source_disk_unique_id", "UID-CCCC3333"}}},
+                              {"label", "SAKTEST"}};
+    const QString cleaned = QString::fromUtf8(
+        QJsonDocument(withoutIdentifiers(payload).toObject()).toJson(QJsonDocument::Compact));
+    add(QStringLiteral("step-payload-carries-identifiers-only-as-hashes"),
+        !cleaned.contains(QStringLiteral("UID-AAAA1111")) &&
+            !cleaned.contains(QStringLiteral("SER-BBBB2222")) &&
+            !cleaned.contains(QStringLiteral("Volume{0000-1111}")) &&
+            !cleaned.contains(QStringLiteral("UID-CCCC3333")) &&
+            cleaned.contains(QStringLiteral("target_disk_unique_id_sha256")) &&
+            cleaned.contains(QStringLiteral("SAKTEST")));
+    selfTestScrubbing(add);
+}
+
+/// What a report's file holds: free text scrubbed of every identifier the step saw.
+void selfTestScrubbing(const AddCheck& add) {
+    const QJsonObject report{{"stdout",
+                              "Disk UID-AAAA1111 at \\\\?\\scsi#disk&ven_x#4&2&0&000000#{guid}"},
+                             {"steps", QJsonArray{QJsonObject{{"stderr", "serial SER-BBBB2222"}}}}};
+    const QString scrubbed = QString::fromUtf8(
+        scrubbedReport(report,
+                       {QStringLiteral("UID-AAAA1111"),
+                        QStringLiteral("SER-BBBB2222"),
+                        QStringLiteral("\\\\?\\scsi#disk&ven_x#4&2&0&000000#{guid}")}));
+    const QString written_path =
+        QDir::temp().filePath(QStringLiteral("sak-step-identifier-check.json"));
+    bool written_clean = writeReport(written_path, report, {QStringLiteral("UID-AAAA1111")});
+    QFile written(written_path);
+    written_clean = written_clean && written.open(QIODevice::ReadOnly) &&
+                    !written.readAll().contains(QByteArrayLiteral("UID-AAAA1111"));
+    written.close();
+    QFile::remove(written_path);
+    add(QStringLiteral("step-report-file-holds-no-identifier"), written_clean);
+    add(QStringLiteral("step-report-scrubs-identifiers-from-free-text"),
+        !scrubbed.contains(QStringLiteral("UID-AAAA1111")) &&
+            !scrubbed.contains(QStringLiteral("SER-BBBB2222")) &&
+            !scrubbed.contains(QStringLiteral("ven_x#4&2")) &&
+            scrubbed.contains(QStringLiteral("sha256:") +
+                              sha256OfText(QStringLiteral("UID-AAAA1111"))));
+}
+
 }  // namespace
 
 void selfTestScenarioStep(QJsonArray* checks) {
@@ -1907,6 +2161,8 @@ void selfTestScenarioStep(QJsonArray* checks) {
     selfTestJobs(add);
     selfTestOutcomes(add);
     selfTestOperationProof(add);
+    selfTestIdentifiers(add);
+    selfTestSanitize(add);
 }
 
 }  // namespace certification

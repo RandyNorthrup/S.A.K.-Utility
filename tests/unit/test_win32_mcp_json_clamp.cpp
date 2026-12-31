@@ -36,7 +36,7 @@ void Win32McpJsonClampTests::missingKeyReturnsDefault() {
 void Win32McpJsonClampTests::nonNumericReturnsDefault() {
     // The "not a number" fallback is QJsonValue::toDouble(def)
     // (src/win32mcp/win32_mcp_json_clamp.cpp:15), which defaults for ALL non-Double types -- not
-    // just strings. A guard that only recognises strings turns a hostile `"timeout_ms": true`
+    // just strings. A guard that only recognizes strings turns a hostile `"timeout_ms": true`
     // into 0, clamped to the FLOOR: a 200 ms wait instead of the caller's 10 s default
     // (src/win32mcp/win32_mcp_watch.cpp:260).
     const QString key = QStringLiteral("timeout_ms");

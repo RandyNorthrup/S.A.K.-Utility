@@ -6,6 +6,7 @@
 #include "sak/layout_constants.h"
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QList>
 #include <QPair>
 #include <QString>
@@ -71,6 +72,8 @@ struct NetworkTransferResult {
     qint64 elapsed_ms{0};
     qint64 bytes_received{0};
     qint64 bytes_total{0};
+    /// The response's Last-Modified header, when it sent one (a download's release date).
+    QDateTime last_modified;
 };
 
 using NetworkCancelCheck = std::function<bool()>;

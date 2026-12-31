@@ -31,8 +31,8 @@ inline constexpr int kDefaultOstConversionThreads = 2;
 
 /// @brief How far a conversion looks for deleted mail
 enum class RecoveryMode {
-    Normal,       ///< Only what recover_deleted_items asks for
-    DeepRecovery  ///< Also scan all NBT nodes for orphaned messages; implies recover_deleted_items
+    Normal,        ///< Only what recover_deleted_items asks for
+    DeepRecovery,  ///< Also scan all NBT nodes for orphaned messages; implies recover_deleted_items
 };
 
 // ============================================================================
@@ -53,7 +53,7 @@ struct OstConversionJob {
         Converting,
         Complete,
         Failed,
-        Cancelled
+        Cancelled,
     };
     Status status = Status::Queued;
 
@@ -137,7 +137,7 @@ struct OstConversionResult {
     QDateTime started;
     QDateTime finished;
     QString source_sha256;  ///< SHA-256 of source file
-    /// True when convert() returned early because the user cancelled the run, so the counts
+    /// True when convert() returned early because the user canceled the run, so the counts
     /// above are partial and the output is incomplete. classifyOutcome maps this to Cancelled
     /// (never Complete) even when no item failed and no error was recorded.
     bool cancelled = false;
@@ -168,7 +168,7 @@ struct OstConversionBatchResult {
     int files_total = 0;
     int files_succeeded = 0;
     int files_failed = 0;
-    /// Files the batch never attempted or abandoned because the user cancelled.
+    /// Files the batch never attempted or abandoned because the user canceled.
     /// Without this, succeeded + failed silently fell short of total after a cancel and the
     /// "X/N files succeeded" line left the shortfall unexplained.
     int files_cancelled = 0;

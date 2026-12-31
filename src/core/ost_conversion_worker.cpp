@@ -103,7 +103,7 @@ void OstConversionWorker::convert(const QString& source_path, const OstConversio
         return;
     }
 
-    auto parser = openSourceParser(source_path, result);
+    const auto parser = openSourceParser(source_path, result);
     if (!parser) {
         return;
     }
@@ -126,7 +126,7 @@ void OstConversionWorker::convert(const QString& source_path, const OstConversio
 
     // Record whether a user cancel cut the run short (processFolderTree/processRecoveredItems
     // return early on cancel), so the controller classifies it Cancelled rather than Complete:
-    // a cancelled run's counts are partial even when nothing failed and no error was recorded.
+    // a canceled run's counts are partial even when nothing failed and no error was recorded.
     result.cancelled = m_cancelled.load();
 
     result.finished = QDateTime::currentDateTime();
@@ -189,12 +189,12 @@ bool OstConversionWorker::computeSourceChecksumIfRequested(const QString& source
         hasher.addData(chunk);
     }
 
-    // Fail closed: never store a checksum computed over a partial read. A cancelled
+    // Fail closed: never store a checksum computed over a partial read. A canceled
     // run leaves it empty (cancellation is surfaced by the caller); a mid-stream
     // read error is reported so the digest is not silently a prefix-only hash.
     if (m_cancelled.load()) {
         // Cancellation is surfaced by the caller's own m_cancelled check; leave the
-        // digest empty and let the normal cancelled path run.
+        // digest empty and let the normal canceled path run.
         return true;
     }
     if (read_failed || source_file.error() != QFileDevice::NoError) {
@@ -642,7 +642,7 @@ bool OstConversionWorker::writeItemMbox(const PstItemDetail& item,
         return false;
     }
 
-    auto write_result = m_mbox_writer->writeMessage(item, attachment_data, folder_path);
+    const auto write_result = m_mbox_writer->writeMessage(item, attachment_data, folder_path);
     if (!write_result.has_value()) {
         ++result.items_failed;
         result.errors.append("Failed to write MBOX for: " + item.subject);

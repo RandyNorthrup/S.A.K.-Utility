@@ -78,7 +78,7 @@ public:
     ///         launch zero threads (that would skip the component while still reporting PASSED),
     ///         and a bogus/hostile positive count is clamped so it cannot spawn unbounded threads.
     /// @note Pure + static for unit testing.
-    [[nodiscard]] static int resolveCpuThreadCount(int configThreads, unsigned int hwConcurrency);
+    [[nodiscard]] static int resolveCpuThreadCount(int config_threads, unsigned int hw_concurrency);
 
     /// @brief What one write-then-verify memory pass did before it ended or was stopped.
     struct MemoryPassOutcome {
@@ -148,6 +148,10 @@ private:
     std::expected<void, sak::error_code> runStressThreadsToCompletion(
         std::chrono::milliseconds run_length, const CpuTemperatureReader& read_temperature);
 
+    /// @brief Tell every child to stop, and raise the idle-priority stress threads so they can
+    ///        see it at once however busy the PC is
+    void stopChildren(DedicatedThreads& threads);
+
     /// @brief Launch the configured stress threads and the temperature reader
     void launchStressThreads(DedicatedThreads& threads,
                              const CpuTemperatureReader& read_temperature);
@@ -185,7 +189,7 @@ private:
     /// @brief Create UAV buffer for compute shader output
     bool createGpuUavBuffer(GpuStressContext& ctx);
 
-    /// @brief Run the GPU dispatch loop until cancelled or device removed
+    /// @brief Run the GPU dispatch loop until canceled or device removed
     void runGpuDispatchLoop(GpuStressContext& ctx);
 
     /// @brief Write a single stress-test file, returning error count
@@ -220,7 +224,7 @@ private:
     StressTestResult m_result;
 
     /// @brief Signals child stress threads to stop without marking the
-    ///        WorkerBase itself as cancelled (which would emit cancelled()
+    ///        WorkerBase itself as canceled (which would emit cancelled()
     ///        instead of finished()).
     std::atomic<bool> m_stop_children{false};
 

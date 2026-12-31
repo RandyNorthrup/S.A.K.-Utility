@@ -435,7 +435,7 @@ void IsoAnalyzerTests::analyzeStopsAtTheDescriptorSetTerminator() {
     // file parks the PVD at LBA 16, so readPrimaryVolumeDescriptor returns on the first sector
     // it reads and the check is never taken. The swap above only exercises the El Torito-side
     // check. Here LBA 16 is a supplementary descriptor the scan skips, LBA 17 is the terminator,
-    // and a real labelled PVD sits at LBA 18: if that terminator check went away the reader would
+    // and a real labeled PVD sits at LBA 18: if that terminator check went away the reader would
     // walk past the end of the descriptor set and adopt a volume that is not part of it.
     QByteArray past_end = buildSyntheticIso({.volume_label = "AFTER_TERM"});
     const int pvd_lba16 = kPvdSector * kSectorSize;
@@ -483,7 +483,7 @@ void IsoAnalyzerTests::analyzeAcceptsImageExactlyAtMinimumSize() {
 // "CD001" standard identifier; a sector without it ends the descriptor set and the
 // scan must stop fail-closed. If that 'return' became a 'continue', the reader would
 // walk past the bad sector and mis-decode a PVD from unrelated later data -- so LBA
-// 16 is blanked (no identifier) while a real, labelled PVD sits at LBA 17, and
+// 16 is blanked (no identifier) while a real, labeled PVD sits at LBA 17, and
 // analyze() must surface nothing.
 void IsoAnalyzerTests::analyzeStopsScanAtFirstNonDescriptorSector() {
     QVERIFY(m_dir.isValid());

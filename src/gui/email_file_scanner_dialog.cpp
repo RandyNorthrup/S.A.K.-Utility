@@ -6,23 +6,26 @@
 
 #include "sak/email_file_scanner_dialog.h"
 
+#include "sak/busy_feedback.h"
 #include "sak/email_constants.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/mbox_parser.h"
+#include "sak/message_box_helpers.h"
+#include "sak/path_view_policy.h"
+#include "sak/process_runner.h"
 #include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
 
 #include <QApplication>
-#include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QStorageInfo>
@@ -45,7 +48,7 @@ enum FileScanColumn {
     FileScanColPath = 0,
     FileScanColType,
     FileScanColSize,
-    FileScanColCount
+    FileScanColCount,
 };
 
 constexpr qsizetype kExpectedEmailFileScanResults = 64;
@@ -68,12 +71,14 @@ QVector<ScannedFile> scanPathsWorker(const QStringList& paths) {
     QVector<ScannedFile> results;
     results.reserve(kExpectedEmailFileScanResults);
 
-    auto harvest = [&](const QDir& dir) {
+    const auto harvest = [&](const QDir& dir) {
         const auto entries = dir.entryInfoList(filters, QDir::Files | QDir::Readable);
         for (const auto& entry : entries) {
-            results.append(ScannedFile{.path = entry.absoluteFilePath(),
-                                       .size_bytes = entry.size(),
-                                       .type = classifySuffix(entry.suffix().toLower())});
+            results.append(ScannedFile{
+                .path = entry.absoluteFilePath(),
+                .size_bytes = entry.size(),
+                .type = classifySuffix(entry.suffix().toLower()),
+            });
         }
     };
 
@@ -86,9 +91,11 @@ QVector<ScannedFile> scanPathsWorker(const QStringList& paths) {
             dir.absolutePath().contains(QLatin1String("Thunderbird"))) {
             for (const QString& mailbox : EmailFileScannerDialog::thunderbirdMailboxes(path)) {
                 const QFileInfo info(mailbox);
-                results.append(ScannedFile{.path = info.absoluteFilePath(),
-                                           .size_bytes = info.size(),
-                                           .type = QStringLiteral("MBOX")});
+                results.append(ScannedFile{
+                    .path = info.absoluteFilePath(),
+                    .size_bytes = info.size(),
+                    .type = QStringLiteral("MBOX"),
+                });
             }
             continue;
         }
@@ -157,20 +164,31 @@ QString EmailFileScannerDialog::selectedFilePath() const {
 // UI Setup
 // ============================================================================
 
+// The results sit in a group titled with what a scan found, "Email files (12)", as Email Tools'
+// own lists sit in titled groups: the count stays in view in the dialog, where a status-bar message
+// behind it could go unseen (coordinator, 2026-11-24).
 void EmailFileScannerDialog::setupResultsTable(QVBoxLayout* layout) {
-    m_results_table = new QTableWidget(this);
+    m_results_group = new QGroupBox(tr("Email files"), this);
+    auto* group_layout = new QVBoxLayout(m_results_group);
+    group_layout->setContentsMargins(
+        ui::kMarginTight, ui::kMarginMedium, ui::kMarginTight, ui::kMarginTight);
+    group_layout->setSpacing(ui::kSpacingTight);
+    m_results_table = new QTableWidget(m_results_group);
     m_results_table->setAccessibleName(tr("Email files found"));
     m_results_table->setColumnCount(FileScanColCount);
     m_results_table->setHorizontalHeaderLabels({tr("File Path"), tr("Type"), tr("Size")});
     m_results_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_results_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_results_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_results_table->horizontalHeader()->setStretchLastSection(false);
-    m_results_table->horizontalHeader()->setSectionResizeMode(FileScanColPath,
-                                                              QHeaderView::Stretch);
-    m_results_table->setColumnWidth(FileScanColType, email::kFileScannerTypeColumnWidth);
-    m_results_table->setColumnWidth(FileScanColSize, email::kFileScannerSizeColumnWidth);
+    // Every column the user's to resize, the last filling the row, the path the room left
+    // (docs/UI_STANDARD.md section 8; the path was fixed to Stretch and the last did not fill: L14b
+    // gate).
+    fitColumnsToContents(m_results_table->horizontalHeader(), FileScanColPath);
     m_results_table->verticalHeader()->setVisible(false);
+    // Every path read "C:..." in a 400 px column: word wrap broke it after the drive and elided the
+    // rest (owner, 2026-11-19). One line, shortened in the middle, whole in the tooltip and on
+    // copy.
+    showWholePaths(m_results_table, {FileScanColPath});
     connect(m_results_table,
             &QTableWidget::cellDoubleClicked,
             this,
@@ -180,20 +198,17 @@ void EmailFileScannerDialog::setupResultsTable(QVBoxLayout* layout) {
         m_open_button->setEnabled(has_selection);
         m_open_folder_button->setEnabled(has_selection);
     });
-    layout->addWidget(m_results_table, 1);
+    group_layout->addWidget(m_results_table, 1);
+    layout->addWidget(m_results_group, 1);
 }
 
-void EmailFileScannerDialog::setupStatusRow(QVBoxLayout* layout) {
-    auto* status_row = new QHBoxLayout();
-    m_status_label = new QLabel(tr("Scanning for email files..."), this);
-    m_status_label->setStyleSheet(sak::ui::textColorStyle(sak::ui::kColorTextMuted));
-    status_row->addWidget(m_status_label, 1);
-
-    m_progress_bar = new QProgressBar(this);
-    m_progress_bar->setMaximumWidth(email::kFileScannerProgressMaxWidth);
-    m_progress_bar->setVisible(false);
-    status_row->addWidget(m_progress_bar);
-    layout->addLayout(status_row);
+// A scan shows in the app's one busy look while it runs and goes when it ends; its count goes to
+// the main window's status bar (statusMessage) and the results group's title, not to a label of
+// the dialog's own (UI standard section 17; the "Found N email files" label was the uniformity
+// gate's last pending row).
+void EmailFileScannerDialog::setupScanStrip(QVBoxLayout* layout) {
+    m_scan_strip = new BusyStrip(this);
+    layout->addWidget(m_scan_strip);
 }
 
 void EmailFileScannerDialog::setupButtonRow(QVBoxLayout* layout) {
@@ -242,7 +257,7 @@ void EmailFileScannerDialog::setupUi() {
         ui::kFontSizeSection, ui::kFontWeightSemibold, ui::kColorTextHeading));
     layout->addWidget(heading);
     setupResultsTable(layout);
-    setupStatusRow(layout);
+    setupScanStrip(layout);
     setupButtonRow(layout);
 }
 
@@ -253,20 +268,18 @@ void EmailFileScannerDialog::setupUi() {
 // Restore the dialog to its idle state after a scan aborts. Both fail-closed
 // catch paths funnel through here so the recovery stays identical.
 void EmailFileScannerDialog::showScanFailure(const QString& message) {
-    m_progress_bar->setVisible(false);
     m_scan_button->setEnabled(true);
-    m_status_label->setText(message);
+    m_scan_strip->fail(message);
 }
 
 void EmailFileScannerDialog::onScanClicked() {
     m_results_table->setRowCount(0);
     m_files_found = 0;
-    m_progress_bar->setVisible(true);
-    m_progress_bar->setRange(0, 0);  // indeterminate while scanning
+    m_results_group->setTitle(tr("Email files"));
     m_scan_button->setEnabled(false);
     m_open_button->setEnabled(false);
     m_open_folder_button->setEnabled(false);
-    m_status_label->setText(tr("Scanning..."));
+    m_scan_strip->start(tr("Scanning for email files..."));
 
     // Run the actual filesystem traversal off the GUI thread. The previous
     // implementation manually pumped UI events from this slot, which re-entered
@@ -295,13 +308,15 @@ void EmailFileScannerDialog::onScanClicked() {
         populateResultsTable(m_results_table, results);
         m_files_found = static_cast<int>(results.size());
 
-        m_progress_bar->setVisible(false);
         m_scan_button->setEnabled(true);
         const bool has_rows = (m_results_table->rowCount() > 0);
         m_open_button->setEnabled(has_rows);
         m_open_folder_button->setEnabled(has_rows);
-        m_status_label->setText(
-            tr("Found %1").arg(countOf(m_files_found, tr("email file"), tr("email files"))));
+        m_results_group->setTitle(tr("Email files (%1)").arg(m_files_found));
+        m_scan_strip->finish();
+        Q_EMIT statusMessage(
+            tr("Found %1").arg(countOf(m_files_found, tr("email file"), tr("email files"))),
+            kTimerStatusMessageMs);
     });
     watcher->setFuture(QtConcurrent::run(scanPathsWorker, commonScanPaths()));
 }
@@ -311,7 +326,7 @@ void EmailFileScannerDialog::onOpenClicked() {
     if (row < 0) {
         return;
     }
-    auto* item = m_results_table->item(row, 0);
+    const auto* item = m_results_table->item(row, 0);
     if (item == nullptr) {
         return;
     }
@@ -320,7 +335,7 @@ void EmailFileScannerDialog::onOpenClicked() {
 }
 
 void EmailFileScannerDialog::onFileDoubleClicked(int row, int /*column*/) {
-    auto* item = m_results_table->item(row, 0);
+    const auto* item = m_results_table->item(row, 0);
     if (item == nullptr) {
         return;
     }
@@ -333,12 +348,14 @@ void EmailFileScannerDialog::onOpenContainingFolderClicked() {
     if (row < 0) {
         return;
     }
-    auto* item = m_results_table->item(row, 0);
+    const auto* item = m_results_table->item(row, 0);
     if (item == nullptr) {
         return;
     }
     const QFileInfo file_info(item->text());
-    QDesktopServices::openUrl(QUrl::fromLocalFile(file_info.absolutePath()));
+    if (auto opened = sak::openLocalPathInShell(file_info.absolutePath()); !opened) {
+        sak::showOpenFailureLogged(this, opened.error());
+    }
 }
 
 // ============================================================================
@@ -351,10 +368,12 @@ QString EmailFileScannerDialog::sizeText(qint64 bytes) {
 }
 
 QStringList EmailFileScannerDialog::mailFilePatterns() {
-    return {QStringLiteral("*.pst"),
-            QStringLiteral("*.ost"),
-            QStringLiteral("*.nst"),
-            QStringLiteral("*.mbox")};
+    return {
+        QStringLiteral("*.pst"),
+        QStringLiteral("*.ost"),
+        QStringLiteral("*.nst"),
+        QStringLiteral("*.mbox"),
+    };
 }
 
 QStringList EmailFileScannerDialog::thunderbirdMailboxes(const QString& profiles_dir) {

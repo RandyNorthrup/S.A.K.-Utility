@@ -54,8 +54,8 @@ public:
     /// isHidden() (not isVisible()) is used so these report the intended state
     /// even when the host window is never shown, as in offscreen unit tests.
     /// @{
-    bool isOverlayVisible() const;
-    QString overlayText() const;
+    [[nodiscard]] bool isOverlayVisible() const;
+    [[nodiscard]] QString overlayText() const;
     /// @}
 
 protected:

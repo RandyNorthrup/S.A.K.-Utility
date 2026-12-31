@@ -11,8 +11,10 @@
 
     Each shard builds the BASE set (sak_utility, the helpers it depends on and the deployment
     targets that stage data next to it), so build/Release on every shard is populated the way
-    a full local build populates it. The remaining targets are distributed by compile-unit
-    count. A T2 test runs on the shard that builds every executable its command references.
+    a full local build populates it; ci.yml builds it once and hands the built tree to the
+    shards, which find it up to date (base_targets in the JSON names it). The remaining targets
+    are distributed by compile-unit count. A T2 test runs on the shard that builds every
+    executable its command references.
 
     The plan fails closed. Every target in ALL_BUILD must be built by some shard, every selected
     test must land on exactly one shard, and an empty selection or an unparseable project is an
@@ -306,6 +308,7 @@ if ($ShardIndex -ge 0) {
         shard_index = $ShardIndex
         shard_count = $ShardCount
         label_regex = $LabelRegex
+        base_targets = @($baseRoots)
         build_targets = $buildTargets
         tests = @($mine.Tests)
         tests_regex = "^(" + (@($mine.Tests) -join "|") + ")$"

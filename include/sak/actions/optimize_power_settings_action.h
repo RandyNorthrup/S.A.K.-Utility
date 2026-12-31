@@ -28,7 +28,7 @@ public:
 
     QString name() const override { return "Optimize Power Settings"; }
     QString description() const override { return "Switch to High performance power plan"; }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::SystemOptimization; }
     bool requiresAdmin() const override { return false; }
 
@@ -57,12 +57,12 @@ public:
     ///
     /// The previous parser required the literal English label "Power Scheme GUID:", so on a
     /// non-English Windows it matched nothing, the plan list came back EMPTY, and the whole
-    /// optimisation refused (fail-closed, but the feature was simply dead). The parts of that
-    /// output that do NOT localise are the scheme GUID itself and the trailing '*' that marks the
+    /// optimization refused (fail-closed, but the feature was simply dead). The parts of that
+    /// output that do NOT localize are the scheme GUID itself and the trailing '*' that marks the
     /// active plan, so those are what this anchors on -- the same "route around the localized
     /// text" rule already applied to the DNS cache and ethernet-config scrapes (R5-G23-4).
     ///
-    /// The plan NAME is still read from the parenthesised text, which IS localised -- that is
+    /// The plan NAME is still read from the parenthesized text, which IS localized -- that is
     /// correct: it is a display string, and every decision (which plan is High Performance,
     /// which is active) is made on the GUID and the marker instead.
     ///
@@ -79,7 +79,7 @@ public:
 
     /// @brief One power setting's effective idle timeout, in seconds, for each power source.
     ///
-    /// @c found false means the value was NOT READ. It is never a synthesised default, because
+    /// @c found false means the value was NOT READ. It is never a synthesized default, because
     /// the entire point of reading these back is that the report stops asserting settings
     /// nothing measured -- substituting a plausible zero here would recreate the defect.
     struct PowerTimeout {
@@ -163,7 +163,7 @@ public:
         Switched,
         DiscoveryFailed,
         ActivationFailed,
-        VerificationFailed
+        VerificationFailed,
     };
 
     /// @brief The result message and closing log lines for a FAILED outcome. @p target_guid is

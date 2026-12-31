@@ -5,17 +5,27 @@
 /// @brief Unit tests for DiagnosticController suite state machine, skip guard, and error handling
 
 #include "sak/diagnostic_controller.h"
+#include "sak/disk_benchmark_worker.h"
+#include "sak/hardware_inventory_scanner.h"
 #include "sak/process_runner.h"
+#include "sak/stress_test_worker.h"
 #include "sak/thermal_monitor.h"
+#include "sak/thread_custody.h"
+
+#include "../support/temp_dir_check.h"
 
 #include <QMutex>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QtConcurrent>
+#include <QTemporaryDir>
 #include <QThreadPool>
 #include <QtTest/QtTest>
 
+#include <atomic>
+#include <memory>
 #include <optional>
+#include <tuple>
 
 using namespace sak;
 
@@ -28,6 +38,13 @@ private Q_SLOTS:
     void aStoppedStressTestIsNotAFailure();
     void everyStepPassingIsAllPassed();
     void aStressRunWithNoSensorSaysSo();
+    // Owner decision 2026-12-06 ("Ask for admin"): with S.A.K. run from another drive and not as
+    // administrator, a disk test of the Windows drive failed with "Read error" (benchmark) or "1
+    // error detected" (stress): Windows refuses a new file in that drive's root. It is now refused
+    // before it starts, in plain words, with the restart as administrator offered.
+    void aTestFileWindowsRefusesIsRefusedUpFrontAndLeavesNothing();
+    void aRefusedDiskTestNeverStarts();
+    void aRefusedSuiteStepIsReportedAsThatRefusal();
     void initialState();
     void suiteStateEnum();
     void cancelCurrentResetsState();
@@ -42,6 +59,9 @@ private Q_SLOTS:
     // B5-16: report format require-output + collision-free names.
     void requestedReportFormats_requiresKnownFormat();
     void uniqueReportBaseName_neverCollides();
+
+    // Item 7: the scan futures are never joined on the GUI thread.
+    void cancelDoesNotWaitForAScanAndTeardownRetainsIt();
 };
 
 void DiagnosticControllerTests::initialState() {
@@ -83,7 +103,7 @@ void DiagnosticControllerTests::cancelCurrentResetsState() {
     // just that same untouched member. Only "one emit happened" was genuinely proved; the
     // assignment that takes a suite OUT of a mid-run state was unobserved. Drive it from a
     // non-Idle state: runFullSuite sets HardwareScan and emits before dispatching, and the
-    // dispatched scan hits its own cancelled checkpoint before its first query. Should the worker
+    // dispatched scan hits its own canceled checkpoint before its first query. Should the worker
     // get a query in first, the fake answers it: the real scan asks about every disk.
     const sak::ScopedProcessFaultInjector no_real_scan(
         [](const QString&, const QStringList&) -> std::optional<sak::ProcessResult> {
@@ -165,6 +185,10 @@ void DiagnosticControllerTests::aRescanAsksEveryDiskForItsTemperatureAgain() {
     const auto end_scans = qScopeGuard([&] {
         controller.stopThermalMonitoring();
         scans_may_end.release(2);
+        // The stand-ins end before the controller does, so its teardown never hands them to
+        // custody: custody is process-wide, and what a later test counts there must be its own.
+        controller.m_hw_scan_future.waitForFinished();
+        controller.m_smart_analysis_future.waitForFinished();
     });
     controller.m_hw_scan_future = QtConcurrent::run(&stand_in_pool,
                                                     [&scans_may_end] { scans_may_end.acquire(); });
@@ -244,7 +268,7 @@ void DiagnosticControllerTests::generateReportRefusesEachPreconditionByItsOwnMes
 }
 
 // B5-14: only the worker for the step currently in progress may advance the
-// suite. A stale completion (cancelled/skipped worker, or skip's own queued
+// suite. A stale completion (canceled/skipped worker, or skip's own queued
 // advance) that no longer matches the current step must be ignored, preventing
 // a double-advance that would silently skip the following step.
 void DiagnosticControllerTests::suiteAdvanceAllowed_onlyForCurrentStep() {
@@ -302,7 +326,7 @@ void DiagnosticControllerTests::requestedReportFormats_requiresKnownFormat() {
     const auto one = DiagnosticController::requestedReportFormats("json");
     QCOMPARE(one, QStringList({"json"}));
 
-    // The accept path's other two behaviours. No fixture had whitespace INSIDE a token or a
+    // The accept path's other two behaviors. No fixture had whitespace INSIDE a token or a
     // repeated token, so the per-token trim and the de-dup arm were unconstrained. The "   " case
     // below looks like it covers the trim, but it is scored by isEmpty() and stays empty either
     // way -- an untrimmed "   " is simply an unknown token, which also returns {}. Only an
@@ -336,7 +360,7 @@ void DiagnosticControllerTests::requestedReportFormats_requiresKnownFormat() {
     // ONE bad token voids the whole spec -- the difference between `return {}` and `continue`,
     // i.e. between refusing and silently writing a partial report. The unknown-token arm was only
     // ever reached with specs whose tokens were ALL unknown, so this fail-closed-as-a-whole
-    // behaviour was unclaimed.
+    // behavior was unclaimed.
     QVERIFY(DiagnosticController::requestedReportFormats("html,pdf").isEmpty());
     QVERIFY(DiagnosticController::requestedReportFormats("pdf,html").isEmpty());
     QVERIFY(DiagnosticController::requestedReportFormats("html,json,xhtml,csv").isEmpty());
@@ -391,7 +415,7 @@ void DiagnosticControllerTests::aStoppedStressTestIsNotAFailure() {
     controller.m_report_data = everyStepPassed();
     StressTestResult stopped;
     stopped.stopped = true;
-    stopped.abort_reason = QStringLiteral("Cancelled by user");
+    stopped.abort_reason = QStringLiteral("Canceled by user");
     stopped.duration_seconds = 13;
     stopped.max_cpu_temp = 70.0;
     controller.m_report_data.stress_test = stopped;
@@ -442,6 +466,241 @@ void DiagnosticControllerTests::aStressRunWithNoSensorSaysSo() {
     const QString warnings = controller.m_report_data.warnings.join(QLatin1Char('\n'));
     QVERIFY2(warnings.contains(QStringLiteral("thermal limit was not enforced")),
              qPrintable(warnings));
+}
+
+namespace {
+
+/// A folder in which this account may not create a file (a DENY of FILE_ADD_FILE on its own SID,
+/// everything else allowed): Windows refuses the create there as it refuses a standard user's in
+/// the root of the Windows drive.
+bool makeFolderRefusingNewFiles(const QString& path) {
+    const QString sid = sak::test::currentUserSidText();
+    if (sid.isEmpty()) {
+        return false;
+    }
+    const std::wstring sddl =
+        QStringLiteral("D:P(D;;0x2;;;%1)(A;OICI;FA;;;%1)").arg(sid).toStdWString();
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr) == 0) {
+        return false;
+    }
+    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(SECURITY_ATTRIBUTES),
+                                   .lpSecurityDescriptor = descriptor,
+                                   .bInheritHandle = FALSE};
+    const bool made = CreateDirectoryW(QDir::toNativeSeparators(path).toStdWString().c_str(),
+                                       &attributes) != 0;
+    LocalFree(descriptor);
+    return made;
+}
+
+/// Everything in @p folder, hidden and system entries included.
+QStringList entriesIn(const QString& folder) {
+    return QDir(folder).entryList(QDir::AllEntries | QDir::Hidden | QDir::System |
+                                  QDir::NoDotAndDotDot);
+}
+
+/// The root of a drive letter no volume has here ("Q:\\"): a disk test that did start there
+/// would fail at once instead of writing to a real disk. Empty when every letter is taken.
+QString unusedDriveRoot() {
+    const DWORD used = GetLogicalDrives();
+    for (char letter = 'Z'; letter >= 'D'; --letter) {
+        if ((used & (1UL << static_cast<unsigned>(letter - 'A'))) == 0) {
+            return QStringLiteral("%1:\\").arg(QLatin1Char(letter));
+        }
+    }
+    return {};
+}
+
+QString needsAdministratorText(const QString& drive_root) {
+    return QStringLiteral(
+               "Testing %1 needs administrator rights when S.A.K. runs from another "
+               "drive. Run S.A.K. as administrator, or run it from %1.")
+        .arg(drive_root.left(2));
+}
+
+/// A disk stress of @p drive_root alone, one minute long.
+StressTestConfig diskStressOf(const QString& drive_root) {
+    StressTestConfig config;
+    config.stress_cpu = false;
+    config.stress_memory = false;
+    config.stress_gpu = false;
+    config.stress_disk = true;
+    config.disk_test_drive = drive_root;
+    config.duration_minutes = 1;
+    return config;
+}
+
+}  // namespace
+
+void DiagnosticControllerTests::aTestFileWindowsRefusesIsRefusedUpFrontAndLeavesNothing() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString refused = temp.filePath(QStringLiteral("no_new_files"));
+    QVERIFY(makeFolderRefusingNewFiles(refused));
+    const auto restore =
+        qScopeGuard([&refused] { std::ignore = sak::test::grantCurrentUserFullControl(refused); });
+
+    // Not as administrator, in the drive's root: the plain words, with the drive's own letter.
+    const auto refusal = DiagnosticController::refuseDiskTestUpFront(
+        QStringLiteral("c:\\"), refused, /*in_drive_root=*/true, /*elevated=*/false);
+    QVERIFY(refusal.has_value());
+    QCOMPARE(refusal->message, needsAdministratorText(QStringLiteral("C:\\")));
+    QVERIFY(refusal->administrator_would_help);
+    QCOMPARE(entriesIn(refused), QStringList());
+
+    // As administrator, or in S.A.K.'s own run folder, rights are not what is missing: it says
+    // what Windows answered, and offers no restart.
+    for (const bool elevated : {true, false}) {
+        const auto other = DiagnosticController::refuseDiskTestUpFront(
+            QStringLiteral("C:\\"), refused, /*in_drive_root=*/elevated, elevated);
+        QVERIFY(other.has_value());
+        QVERIFY(!other->administrator_would_help);
+        QVERIFY2(other->message.startsWith(
+                     QStringLiteral("Testing C: cannot start: Windows did not "
+                                    "let S.A.K. create its test file in ")),
+                 qPrintable(other->message));
+        QVERIFY2(other->message.endsWith(QStringLiteral("(error 5).")), qPrintable(other->message));
+    }
+    QCOMPARE(entriesIn(refused), QStringList());
+
+    // A folder it may write in: nothing to refuse, and the check's own file is gone again.
+    const QString writable = temp.filePath(QStringLiteral("writable"));
+    QVERIFY(QDir().mkpath(writable));
+    QVERIFY(!DiagnosticController::refuseDiskTestUpFront(
+                 QStringLiteral("C:\\"), writable, /*in_drive_root=*/true, /*elevated=*/false)
+                 .has_value());
+    QCOMPARE(entriesIn(writable), QStringList());
+}
+
+void DiagnosticControllerTests::aRefusedDiskTestNeverStarts() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString refused = temp.filePath(QStringLiteral("no_new_files"));
+    QVERIFY(makeFolderRefusingNewFiles(refused));
+    const auto restore =
+        qScopeGuard([&refused] { std::ignore = sak::test::grantCurrentUserFullControl(refused); });
+    const QString drive = unusedDriveRoot();
+    QVERIFY2(!drive.isEmpty(), "every drive letter is taken");
+
+    DiagnosticController controller;
+    // The drive's root, as a standard user meets it.
+    controller.m_disk_test_check = [&refused](const QString& drive_path) {
+        return DiagnosticController::refuseDiskTestUpFront(
+            drive_path, refused, /*in_drive_root=*/true, /*elevated=*/false);
+    };
+    QSignalSpy refused_spy(&controller, &DiagnosticController::diskTestRefused);
+    QSignalSpy error_spy(&controller, &DiagnosticController::errorOccurred);
+
+    DiskBenchmarkConfig benchmark;
+    benchmark.drive_path = drive;
+    QVERIFY(!controller.runDiskBenchmark(benchmark));
+    QVERIFY(!controller.m_disk_benchmark->isRunning());
+    QVERIFY(!controller.runStressTest(diskStressOf(drive)));
+    QVERIFY(!controller.m_stress_test->isRunning());
+
+    QCOMPARE(refused_spy.count(), 2);
+    for (const QList<QVariant>& refusal : refused_spy) {
+        QCOMPARE(refusal.at(0).toString(), needsAdministratorText(drive));
+        QVERIFY(refusal.at(1).toBool());  // No suite runs: the restart is offered.
+    }
+    QCOMPARE(error_spy.count(), 0);       // Not "Disk benchmark failed: Read error".
+    QCOMPARE(entriesIn(refused), QStringList());
+}
+
+void DiagnosticControllerTests::aRefusedSuiteStepIsReportedAsThatRefusal() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString refused = temp.filePath(QStringLiteral("no_new_files"));
+    QVERIFY(makeFolderRefusingNewFiles(refused));
+    const auto restore =
+        qScopeGuard([&refused] { std::ignore = sak::test::grantCurrentUserFullControl(refused); });
+    const QString drive = unusedDriveRoot();
+    QVERIFY2(!drive.isEmpty(), "every drive letter is taken");
+
+    DiagnosticController controller;
+    controller.m_disk_test_check = [&refused](const QString& drive_path) {
+        return DiagnosticController::refuseDiskTestUpFront(
+            drive_path, refused, /*in_drive_root=*/true, /*elevated=*/false);
+    };
+    QSignalSpy refused_spy(&controller, &DiagnosticController::diskTestRefused);
+    QSignalSpy complete_spy(&controller, &DiagnosticController::suiteComplete);
+
+    // The suite has reached its stress step, which includes the disk.
+    controller.m_running_suite = true;
+    controller.m_suite_state = DiagnosticController::SuiteState::MemoryBenchmark;
+    controller.m_suite_stress_config = diskStressOf(drive);
+    controller.advanceSuiteStep(DiagnosticController::SuiteState::MemoryBenchmark);
+
+    QVERIFY(!controller.m_stress_test->isRunning());
+    QCOMPARE(complete_spy.count(), 1);
+    QCOMPARE(refused_spy.count(), 1);
+    QVERIFY(!refused_spy.first().at(1).toBool());  // No question in the middle of a suite.
+    const QString warnings = controller.m_report_data.warnings.join(QLatin1Char('\n'));
+    QVERIFY2(warnings.contains(QStringLiteral("Stress test was not run: ") +
+                               needsAdministratorText(drive)),
+             qPrintable(warnings));
+    QVERIFY2(!warnings.contains(QStringLiteral("Stress test did not complete successfully")),
+             qPrintable(warnings));
+    QVERIFY2(!warnings.contains(QStringLiteral("Stress test has no result")), qPrintable(warnings));
+    const QString critical = controller.m_report_data.critical_issues.join(QLatin1Char('\n'));
+    QVERIFY2(!critical.contains(QStringLiteral("Stress test")), qPrintable(critical));
+    QCOMPARE(controller.m_report_data.overall_status, DiagnosticStatus::Warnings);
+}
+
+// Cancel and teardown joined the scan futures on the GUI thread without bound: a scan stuck in a
+// slow WMI or SMART query froze the window on Cancel and at exit. Cancel now only asks, and
+// teardown hands a running scan, with the scanner it uses, to custody.
+void DiagnosticControllerTests::cancelDoesNotWaitForAScanAndTeardownRetainsIt() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kReapTimeoutMs = 60'000;
+    struct Facts {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> may_return{false};
+        std::atomic<bool> returned{false};
+    };
+    auto facts = std::make_shared<Facts>();
+    // Custody is process-wide and reaps on the event loop: state an earlier teardown left there
+    // may still be in it. Start from an empty custody, so the counts below are this test's alone
+    // whatever the scheduling (2026-11-29: a run that caught two earlier entries waited for a
+    // count they had already left).
+    QTRY_COMPARE_WITH_TIMEOUT(ThreadCustody::retainedCount(), 0, kReapTimeoutMs);
+    auto controller = std::make_unique<DiagnosticController>();
+    QPointer<HardwareInventoryScanner> scanner(controller->m_hardware_scanner.get());
+    // Stands for a scan stuck in a query that does not look at the cancel flag; it holds the
+    // scanner by raw pointer, as runHardwareScan's task does.
+    controller->m_hw_scan_future =
+        QtConcurrent::run([facts, raw = controller->m_hardware_scanner.get()]() {
+            facts->entered.store(true);
+            QElapsedTimer safety;
+            safety.start();
+            while (!facts->may_return.load() && safety.elapsed() < kSafetyMs) {
+                QThread::msleep(5);
+            }
+            facts->returned.store(true);
+            Q_UNUSED(raw);
+        });
+    // A failed check below returns early: the stand-in still ends, and before the process does.
+    // Left running into process exit, it ended there in a heap-corruption crash, and ctest then
+    // reported no result at all where the check had failed.
+    QFuture<void> scan = controller->m_hw_scan_future;
+    const auto end_scan = qScopeGuard([&facts, &scan] {
+        facts->may_return.store(true);
+        scan.waitForFinished();
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(facts->entered.load(), kReapTimeoutMs);
+    controller->cancelCurrent();
+    QVERIFY2(!facts->returned.load(), "Cancel waited for the scan on the GUI thread");
+
+    const int custody_before = ThreadCustody::retainedCount();
+    controller.reset();
+    QVERIFY2(!facts->returned.load(), "teardown waited for the scan on the GUI thread");
+    QCOMPARE(ThreadCustody::retainedCount(), custody_before + 1);
+    QVERIFY2(!scanner.isNull(), "the scanner was freed underneath its running scan");
+
+    facts->may_return.store(true);
+    QTRY_COMPARE_WITH_TIMEOUT(ThreadCustody::retainedCount(), custody_before, kReapTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(scanner.isNull(), kReapTimeoutMs);
 }
 
 QTEST_MAIN(DiagnosticControllerTests)

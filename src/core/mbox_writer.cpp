@@ -95,7 +95,7 @@ QByteArray rfc2047Encode(const QString& value) {
     const QString clean = sanitizeHeaderValue(value);
     QByteArray out;
     QByteArray chunk;
-    const auto flush_chunk = [&out, &chunk]() {
+    const auto flush_chunk = [&out, &chunk] {
         if (chunk.isEmpty()) {
             return;
         }
@@ -239,7 +239,7 @@ void appendFilenameParam(QByteArray& message, const QString& name) {
     }
 }
 
-// One text body part. The body is emitted raw, labelled 8bit (mbox bodies are 8-bit clean);
+// One text body part. The body is emitted raw, labeled 8bit (mbox bodies are 8-bit clean);
 // quoted-printable would make a reader decode "=XX" sequences and swallow trailing '='.
 void appendTextPart(QByteArray& message,
                     const QString& boundary,
@@ -663,7 +663,7 @@ QString MboxWriter::makeUniqueBoundary(const PstItemDetail& item) {
             return candidate;
         }
     }
-    return QString();
+    return {};
 }
 
 namespace {
@@ -774,15 +774,15 @@ std::expected<QByteArray, error_code> MboxWriter::buildMimeMessage(
     MimeBoundaries boundaries;
     // No collision-free boundary could be produced: fail closed rather than emit a multipart whose
     // delimiter might appear in the body and corrupt the structure.
-    const auto boundaryFor = [&item](bool needed, QString& boundary) {
+    const auto boundary_for = [&item](bool needed, QString& boundary) {
         if (needed) {
             boundary = makeUniqueBoundary(item);
         }
         return !needed || !boundary.isEmpty();
     };
-    if (!boundaryFor(layout.mixed, boundaries.mixed) ||
-        !boundaryFor(layout.related, boundaries.related) ||
-        !boundaryFor(layout.alternative, boundaries.alternative)) {
+    if (!boundary_for(layout.mixed, boundaries.mixed) ||
+        !boundary_for(layout.related, boundaries.related) ||
+        !boundary_for(layout.alternative, boundaries.alternative)) {
         return std::unexpected(error_code::internal_error);
     }
     appendMultipartBody(message, item, boundaries, attachments);
@@ -876,7 +876,7 @@ QString MboxWriter::sanitizeFolderName(const QString& name) {
     static const QRegularExpression kTrailing(QStringLiteral("[ .]+$"));
     safe.replace(kTrailing, QStringLiteral("_"));
     // DOS device names address a DEVICE, not a file, even with an extension: opening "NUL.mbox"
-    // succeeds and every message written to it is silently discarded. The catalogue is shared
+    // succeeds and every message written to it is silently discarded. The catalog is shared
     // (sak/windows_reserved_names.h) rather than restated here -- it was one of five private
     // copies of the same rule.
     if (sak::isWindowsReservedName(safe)) {

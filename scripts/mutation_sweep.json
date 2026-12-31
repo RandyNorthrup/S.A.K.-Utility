@@ -1,0 +1,74 @@
+{
+  "schema": "sak-mutation-sweep 1",
+  "comment": [
+    "Read by scripts/mutation_sweep.py. One entry per high-risk subsystem: the files mutated, the",
+    "test targets rebuilt for every mutant and the CTest regex that must notice it. sample, when",
+    "present, runs that many of the generated mutants, chosen by identity hash (see the script).",
+    "config is RelWithDebInfo, not Release: Release compiles with /GL and links with /LTCG, so",
+    "every mutant's relink redoes whole-program code generation of each test executable. On",
+    "testpc2 (2026-11-16) one redaction mutant's Release rebuild took 15 minutes; the tests run",
+    "the same NDEBUG code either way. RelWithDebInfo tests find Qt's DLLs on PATH (Qt's bin).",
+    "Samples keep each subsystem's run to a few hours on a test PC shared with other lanes (a",
+    "redaction mutant took 10 to 20 minutes there under load on 2026-11-16); a larger sample is a new",
+    "fingerprint and a new baseline entry, recorded after review.",
+    "Every file listed must be compiled into the target: a mutant the target never compiles leaves",
+    "its executable unchanged and would read as a survivor (the harness now stops on an executable",
+    "older than the mutant). leftover_cleanup_item_guard.h is not in cleanup-guard for that reason:",
+    "test_leftover_cleanup_guard includes only leftover_cleanup_guard.h, and no test drives",
+    "cleanupItemRefusal directly (2026-11-17). partition-safety runs in RelWithDebInfo since its",
+    "tests sit beside the program in that layout too (test_partition_manager_core needs the tools",
+    "bundle and sak_script_types.dll beside it); its first sweep ran on testpc2 on 2026-11-17."
+  ],
+  "build_dir": "build",
+  "config": "RelWithDebInfo",
+  "output_dir": "build/mutation-sweep",
+  "subsystems": [
+    {
+      "name": "partition-safety",
+      "files": [
+        "src/core/partition_safety_validator.cpp"
+      ],
+      "target": "test_partition_manager_core",
+      "ctest_regex": "^test_partition_manager_core$",
+      "sample": 30
+    },
+    {
+      "name": "cleanup-guard",
+      "files": [
+        "include/sak/leftover_cleanup_guard.h"
+      ],
+      "target": "test_leftover_cleanup_guard",
+      "ctest_regex": "^test_leftover_cleanup_guard$",
+      "sample": 40
+    },
+    {
+      "name": "redaction",
+      "files": [
+        "src/ai/ai_secret_redaction.cpp"
+      ],
+      "target": [
+        "test_ai_credential_store",
+        "test_ai_execution_broker"
+      ],
+      "ctest_regex": "^test_ai_(credential_store|execution_broker)$",
+      "sample": 40
+    },
+    {
+      "name": "command-guard",
+      "files": [
+        "src/ai/ai_command_guard.cpp"
+      ],
+      "target": "test_ai_command_guard",
+      "ctest_regex": "^test_ai_command_guard$"
+    },
+    {
+      "name": "credential-store",
+      "files": [
+        "src/ai/ai_credential_store.cpp"
+      ],
+      "target": "test_ai_credential_store",
+      "ctest_regex": "^test_ai_credential_store$",
+      "sample": 30
+    }
+  ]
+}

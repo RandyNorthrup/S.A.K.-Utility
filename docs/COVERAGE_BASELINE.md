@@ -1,4 +1,315 @@
-# Line-Coverage Baseline (R5-G14-16)
+# Coverage: the ledger (G14) and the first baselines (R5-G14-16)
+
+## The coverage ledger (G14, 2026-11-16)
+
+Line AND branch coverage of every native product suite, per subsystem, with a ratchet. It replaces
+the curated-set line measurement below as the nightly's coverage job.
+
+- **What is measured.** `scripts/build_coverage_tree.ps1` configures a clang-cl tree (Ninja,
+  RelWithDebInfo, `-DENABLE_COVERAGE=ON`) and builds every executable test CTest runs under the
+  `product` label. `scripts/run_branch_coverage.ps1 -SummaryJson ...` runs those tests (a standard
+  user, offscreen) and writes llvm-cov's per-file summary (`export -summary-only`) next to the
+  missed-branch report. MSVC emits no coverage mapping, which is why the tree is clang-cl.
+- **Subsystems.** `scripts/coverage_subsystems.json` maps each first-party file to one subsystem by
+  path; a header under `include/sak` counts with the `src/` source of the same name. Each
+  subsystem carries a floor for lines and for branches.
+- **The ratchet.** `scripts/coverage_ledger.py check` folds the summary into subsystems and compares
+  it with `scripts/coverage_baseline.json`: no subsystem's line or branch rate may fall below the
+  ledger by more than the recorded tolerance; a file the ledger does not list is new code and must
+  meet its subsystem's floors; a subsystem that measured nothing fails. `update` raises the ledger
+  from a run that passed and never lowers it; the check also compares the ledger with the one it
+  replaced (`scripts/ratchet_history.py`), so a hand edit that lowers it fails. The one way down
+  is `lower`, on an owner's ruling, for a subsystem an environment cannot reach: it takes the
+  named subsystem to a run's rates, records under `lowered` the pairs it replaced and the reason,
+  and the history check accepts that one step and no later one. The check cannot tell that record
+  from a hand-written one, so a `lowered` record needs an owner's ruling and is reviewed like any
+  baseline change.
+- **Tiers.** T4: the nightly's `coverage` job, and the `coverage-ledger` manual hook after a local
+  coverage build. The ledger's own logic is `tests/unit/test_coverage_ledger.py` (label
+  `coverage`).
+- **Targets the coverage tree cannot compile** are listed with their reason under
+  `excluded_targets` in `scripts/coverage_subsystems.json`: test-source defects clang reports and
+  MSVC accepts. The coverage tree keeps the project's `-Werror` diagnostics
+  (`check_build_system_lint.ps1` refuses a coverage warning silence), so each is fixed in its test
+  (phase B of `docs/QUALITY_BURNDOWN.md`) and then leaves the list, which only adds measurement.
+
+### First measurement (testpc2, 2026-11-17, main f2c45ff9)
+
+clang-cl 23.1.3 coverage tree, all 257 measured test executables linked between 07:13 and 07:37
+by builds that each exited 0 (the binaries are newer than the build start; earlier binaries
+whose build log had been overwritten were not used). 261 product tests, `ctest -j2` with test
+limits scaled x5 (testpc2 was shared with other lanes), all passing, about twelve minutes of
+tests. Total: **45.0% of lines (103,075 / 228,931), 35.9% of branches (26,215 / 72,973)**, 564
+files.
+
+| Subsystem | Lines | Line rate | Branches | Branch rate | Floor line / branch |
+|---|---:|---:|---:|---:|---:|
+| actions | 2,349 / 4,146 | 56.66% | 661 / 1,304 | 50.69% | 50 / 35 |
+| ai | 12,106 / 16,229 | 74.59% | 3,907 / 6,162 | 63.40% | 70 / 55 |
+| apple-filesystems | 5,851 / 31,879 | 18.35% | 1,458 / 10,872 | 13.41% | 70 / 55 |
+| browser-and-desktop-mcp | 4,428 / 6,474 | 68.40% | 1,048 / 1,981 | 52.90% | 60 / 45 |
+| cleanup-and-uninstall | 6,176 / 10,758 | 57.41% | 2,070 / 3,966 | 52.19% | 65 / 50 |
+| core-other | 19,443 / 36,213 | 53.69% | 5,618 / 11,900 | 47.21% | 60 / 45 |
+| downloads-and-media | 4,146 / 9,164 | 45.24% | 1,163 / 3,021 | 38.50% | 65 / 50 |
+| elevation-and-process-containment | 2,044 / 3,907 | 52.32% | 663 / 1,545 | 42.91% | 60 / 45 |
+| email | 8,054 / 12,031 | 66.94% | 2,775 / 4,796 | 57.86% | 70 / 55 |
+| gui | 28,776 / 69,421 | 41.45% | 4,199 / 18,072 | 23.23% | 40 / 25 |
+| network | 5,294 / 8,514 | 62.18% | 1,528 / 2,744 | 55.69% | 55 / 40 |
+| partition-safety | 3,100 / 18,056 | 17.17% | 775 / 5,996 | 12.93% | 70 / 55 |
+| threading | 1,308 / 2,139 | 61.15% | 350 / 614 | 57.00% | 55 / 40 |
+
+- **What the denominator is.** llvm-cov counts only code linked into an instrumented test
+  executable. `src/tools/` and `src/main.cpp` are linked into none, so they are not in the table
+  at all (each has a floor, met the day a test links it), and a source no test links is invisible
+  rather than 0%. The 20 targets under `excluded_targets` and the 11 tests under `excluded_tests`
+  (layout-, time- or session-bound under a coverage build on a loaded PC; each with its reason)
+  are outside the run. partition-safety and apple-filesystems are low because their heavy tests
+  are the certification and live-disk suites, which never run here.
+- **Floors** are the bar a new file (or a newly measured subsystem) must meet, not today's rate:
+  several subsystems sit under their own floor today, and the ledger holds them at their measured
+  rate until phase B raises them.
+- **Tolerance.** Two pairs of identical runs of one tree (266 profiles each run) differed by at
+  most 0.33 points in every subsystem except elevation-and-process-containment, which differed by
+  up to 1.23 points (process start, timeout and job-object paths that depend on timing under
+  load). The ledger's tolerance is 0.5 points, with 2.0 for that subsystem alone
+  (`--subsystem-tolerance`); the history check refuses either rising.
+- **Three runner defects found on the way**, all fixed in `scripts/run_branch_coverage.ps1`:
+  - each test process wrote `sak-%p.profraw`, and Windows reuses a process ID within one run, so
+    a later process silently replaced an earlier one's profile. Two identical runs differed by up
+    to 7.3 points in one subsystem (one file 1,129 lines apart) and left 256 and 259 profiles. Now
+    `sak-%p-%m.profraw` (the binary's signature as well): 266 profiles in every run since.
+  - `llvm-cov show` over every first-party file passed 16M characters, the capture limit of
+    `process_capture.ps1`, so the missed-branch step failed after a green test run. It now writes
+    one file per source (`-output-dir`) and the runner reads them.
+  - with the developer environment imported (as the nightly does), Visual Studio's CMake puts a
+    second `ctest.exe` on PATH and the runner stopped on an array of both; it now takes the first
+    in PATH order, as it does for the LLVM tools.
+- **Drill.** The same tree measured without `test_ai_orchestrator` (the one suite that covers
+  `ai_orchestrator.cpp`) fails the ledger: "ai: lines fell from 74.59% to 71.77%" and "ai:
+  branches fell from 63.40% to 60.01%", exit 1; the second identical run passes. Nothing in the
+  tree was changed for it.
+- **What the ratchet does not see.** It is per subsystem, so a test that leaves the run while
+  other suites still cover its code passes: without `test_ai_command_guard`, ai lost 21 lines
+  (0.13 points, inside 0.5).
+
+### Re-initialized for the workflows subsystem (testpc2, 2026-12-08, tree f026f496)
+
+The workflow engine (`src/flow/`, from f12abe16, 2026-11-20) matched no pattern in
+`scripts/coverage_subsystems.json`. It met the ledger's line at the merge b41c4479 (2026-11-23),
+after the ledger's last raise (fb130e91), and from then on the check could give no verdict: "files
+no subsystem pattern matches (extend coverage_subsystems.json)", exit 2, for its 46 files. The map
+now has a `workflows` subsystem, `^(src/flow|include/sak/flow)/` (the shape of `ai`'s pattern),
+with the floors of `ai` (70 lines / 55 branches). A new map is measured into a new ledger, so
+`scripts/coverage_baseline.json` was deleted and written again with `init` from the run below, in
+the commit that changes the map.
+
+Owner ruling, 2026-12-08: the ledger is re-recorded for 0.10.0 now; the under-floor files below are
+accepted at their measured rates and are raised after 0.10.0. They are 30 files with 41 rates under
+a floor: ai 21 files (30 rates), core-other 2 (3), gui 2 (3) and workflows 5 (5).
+
+- **The run.** Tree f026f496 (commit a8b6c19b); the re-init commit changes only the map, the
+  ledger and this file, none of which changes what the coverage tree builds or runs. clang-cl
+  23.1.3 coverage tree on testpc2 with Qt 6.11.3. `scripts/run_branch_coverage.ps1 -SummaryJson`
+  ran the instrumented tests unelevated in the console session: "100% tests passed out of 464"
+  (462 `product` tests and the two `tooling` temp-leak checks, 496.6 seconds of tests), "Merging
+  646 profile(s)", COVERAGE EXIT 0.
+  - `coverage-summary.json` sha256
+    `ef7c02672c3e15cc7bb45d0f012213e266953065975fa0360b089cda8832313b`
+  - `ctest-junit.xml` sha256
+    `f1d61d34a1bddf9ff447bb3dccb668cdb3631bd05198e53232ad8b117da12ed2`
+
+  This is local evidence from the test PC; the nightly's coverage job is the CI measurement.
+  Total: **72.50% of lines (219,109 / 302,239), 62.55% of branches (62,311 / 99,618)**, 904
+  files. At the last raise (fb130e91) it was 67.79% and 57.33%.
+- **The new subsystem.** workflows holds 48 files: 33 under `src/flow/` and 15 headers under
+  `include/sak/flow/`. It measures 9,196 / 10,515 lines (87.46%) and 3,186 / 4,122 branches
+  (77.29%), above both floors.
+  - 13 of the headers count with the `src/flow/` source of the same name.
+  - The other two have no source of their own name: `flow_chat_runs.h` and `flow_run_host.h`.
+    The pattern names `include/sak/flow/` so that they count here too. Under the old map they
+    counted in core-other (`^(src/core|include/sak)/`). They have 4 and 2 lines, all covered, and
+    no branches.
+  - Every one of the 904 first-party files was classified under the old map and the new. The 46
+    the old map left unclassified all land in workflows. The only other files that move are those
+    two headers, from core-other to workflows. No file under a floor comes from the move: neither
+    header was in the old ledger, and both meet both floors.
+- **Against the old ledger, under the new map** (before the re-init):
+  - No subsystem fell by more than its tolerance. The only rate below its ledger value is
+    cleanup-and-uninstall's branches: 57.63% against 57.69%. `init` records the measured value,
+    so this ledger value goes from 57.69% to 57.63% (-0.06 points). That lowering is accepted: it
+    happens once, at a reviewed map change, and it is inside both the 0.5-point tolerance and the
+    0.33 points measured between identical runs.
+  - The check found 43 problems: 41 under-floor rates in 30 files the old ledger did not list
+    (the table below), and 2 suites that did not run (under Suites).
+  - `init` lists every measured file. So these 30 files stop being new code, and from now on
+    only their subsystem's rate holds them, which waives the new-code gate for them. The owner's
+    ruling above accepts that for 0.10.0.
+
+| Subsystem | Lines | Line rate | Branches | Branch rate | Previous ledger (fb130e91) | Floor line / branch |
+|---|---:|---:|---:|---:|---:|---:|
+| actions | 2,762 / 4,201 | 65.75% | 788 / 1,302 | 60.52% | 65.20% / 59.82% | 50 / 35 |
+| ai | 38,661 / 44,947 | 86.01% | 12,774 / 16,956 | 75.34% | 80.91% / 69.26% | 70 / 55 |
+| apple-filesystems | 25,948 / 33,555 | 77.33% | 7,505 / 11,412 | 65.76% | 76.60% / 64.68% | 70 / 55 |
+| browser-and-desktop-mcp | 10,085 / 12,392 | 81.38% | 2,699 / 3,912 | 68.99% | 81.36% / 68.99% | 60 / 45 |
+| cleanup-and-uninstall | 8,288 / 12,971 | 63.90% | 2,773 / 4,812 | 57.63% | 63.84% / 57.69% | 65 / 50 |
+| core-other | 33,922 / 46,520 | 72.92% | 10,407 / 16,143 | 64.47% | 72.04% / 63.24% | 60 / 45 |
+| downloads-and-media | 4,215 / 8,546 | 49.32% | 1,286 / 2,821 | 45.59% | 49.21% / 45.35% | 65 / 50 |
+| elevation-and-process-containment | 3,323 / 5,504 | 60.37% | 1,127 / 2,187 | 51.53% | 60.03% / 50.09% | 60 / 45 |
+| email | 10,233 / 12,451 | 82.19% | 3,604 / 4,866 | 74.06% | 81.59% / 73.60% | 70 / 55 |
+| gui | 49,020 / 80,775 | 60.69% | 9,720 / 21,450 | 45.31% | 52.25% / 34.39% | 40 / 25 |
+| network | 6,501 / 8,999 | 72.24% | 1,779 / 2,853 | 62.36% | 72.01% / 61.97% | 55 / 40 |
+| partition-safety | 15,375 / 18,555 | 82.86% | 4,246 / 6,106 | 69.54% | 82.81% / 69.47% | 70 / 55 |
+| threading | 1,580 / 2,308 | 68.46% | 417 / 676 | 61.69% | 68.28% / 61.08% | 55 / 40 |
+| workflows | 9,196 / 10,515 | 87.46% | 3,186 / 4,122 | 77.29% | new | 70 / 55 |
+
+The rates above are what this run measured on testpc2. The ledger no longer records network's:
+since 2026-12-09 it records the hosted runner's 6,225 / 8,999 (69.17%) and 1,684 / 2,853
+(59.03%) (see "Network held at the hosted runner's measurement" below).
+
+- **Files.** The ledger lists 904 files (it listed 611).
+  - 298 are new to it: 268 meet both floors, and the 30 that do not are in the table below.
+  - 5 have left it, because they no longer exist. `include/sak/ai/ai_model_catalog.h` went in
+    9db90f91. `include/sak/ai/ai_openai_model_client.h`, `include/sak/ai/openai_responses_client.h`,
+    `src/ai/ai_openai_model_client.cpp` and `src/ai/openai_responses_client.cpp` went in 962b77d5.
+- **Suites.** The ledger lists 464 suites (it listed 301): every suite that passed in the run.
+  - 165 are new to it. `test_quick_action_panels` is among them: it left `excluded_tests` in
+    dca9701e.
+  - `temp_leak_reset` and `temp_leak_check` come in as CTest fixtures. They are the temp_leak
+    fixture's setup and cleanup (`cmake/SakTestTempFolders.cmake`), which CTest adds to any run of
+    a test that requires the fixture. `coverage_ledger.py tests --label product` names only the
+    test executables. The nightly's coverage job uses that same route, so CI runs them and
+    records them too.
+  - Two have left it, because their tests were deleted with the code they tested. Both were
+    deleted on 2026-11-18, on a line that met the ledger only at b41c4479.
+    - `test_ai_model_catalog`: deleted by 9db90f91 ("D1 model list: the vendor's live list,
+      filtered to models that call tools").
+    - `test_ai_openai_model_client`: deleted by 962b77d5 ("ModelClient and
+      MultiVendorModelClient swapped in; requests carry a route, never a key").
+
+    Neither is an `excluded_tests` entry, because that list is for suites that still exist but
+    leave the run for a stated reason.
+- **Tolerances are unchanged.** The ledger keeps 0.5 points, with the previous ledger's
+  `tolerance_reason`, byte for byte. It keeps 2.0 for elevation-and-process-containment
+  (`--subsystem-tolerance`). The history check compares a ledger only with one written from the
+  same map (`weakened()` returns nothing across a map change). So these values were carried over
+  and compared by hand.
+- **Checked.** From a scratch clone at a8b6c19b with the new map and the new ledger, run on the
+  same summary:
+  - `coverage_ledger.py check`: "COVERAGE LEDGER PASSED: 14 subsystems, 904 files, 464 suites",
+    exit 0. The result was the same with the ledger as an uncommitted edit and with
+    `--base-ref HEAD`.
+  - The new map with the old ledger is refused ("coverage_subsystems.json changed since the
+    ledger was written"), exit 2.
+  - The map's fingerprint (`subsystems_sha256`) is
+    `c4ba94e1deb5f8f2f1474249b76491fca28fd2244519176a0553755123be383f`.
+
+**The 30 under-floor files the re-init absorbs (41 rates under a floor).**
+
+| File | Subsystem | Floor line / branch | Lines | Line rate | Branches | Branch rate | Under |
+|---|---|---:|---:|---:|---:|---:|---|
+| `include/sak/ai/agent/ai_approval_gate_recorder.h` | ai | 70 / 55 | 0 / 1 | 0.00% | 0 / 0 | n/a | line |
+| `include/sak/ai/agent/ai_compaction.h` | ai | 70 / 55 | 1 / 2 | 50.00% | 0 / 0 | n/a | line |
+| `include/sak/ai/agent/ai_compaction_policy.h` | ai | 70 / 55 | 2 / 3 | 66.67% | 0 / 0 | n/a | line |
+| `include/sak/ai/agent/ai_tool_scheduler.h` | ai | 70 / 55 | 0 / 1 | 0.00% | 0 / 0 | n/a | line |
+| `include/sak/ai/agent/ai_turn_loop.h` | ai | 70 / 55 | 2 / 3 | 66.67% | 0 / 0 | n/a | line |
+| `include/sak/ai/ai_chatgpt_sign_in.h` | ai | 70 / 55 | 1 / 3 | 33.33% | 0 / 0 | n/a | line |
+| `include/sak/ai/ai_model_wire_chat.h` | ai | 70 / 55 | 0 / 1 | 0.00% | 0 / 0 | n/a | line |
+| `include/sak/ai/ai_model_wire_responses.h` | ai | 70 / 55 | 0 / 3 | 0.00% | 0 / 0 | n/a | line |
+| `include/sak/ai/tools/ai_product_tool_runner.h` | ai | 70 / 55 | 0 / 3 | 0.00% | 0 / 0 | n/a | line |
+| `include/sak/ai/tools/ai_subagent_child_calls.h` | ai | 70 / 55 | 1 / 2 | 50.00% | 0 / 0 | n/a | line |
+| `include/sak/ai/tools/ai_tool_json.h` | ai | 70 / 55 | 0 / 27 | 0.00% | 0 / 12 | 0.00% | line and branch |
+| `src/ai/agent/ai_chat_session_factory.cpp` | ai | 70 / 55 | 267 / 331 | 80.66% | 46 / 86 | 53.49% | branch |
+| `src/ai/agent/ai_model_requester.cpp` | ai | 70 / 55 | 30 / 55 | 54.55% | 5 / 14 | 35.71% | line and branch |
+| `src/ai/ai_aws_sso_sign_in.cpp` | ai | 70 / 55 | 320 / 477 | 67.09% | 96 / 196 | 48.98% | line and branch |
+| `src/ai/ai_azure_entra_sign_in.cpp` | ai | 70 / 55 | 174 / 239 | 72.80% | 43 / 88 | 48.86% | branch |
+| `src/ai/ai_conversation_context_records.cpp` | ai | 70 / 55 | 14 / 22 | 63.64% | 2 / 6 | 33.33% | line and branch |
+| `src/ai/ai_report_render.cpp` | ai | 70 / 55 | 612 / 888 | 68.92% | 167 / 342 | 48.83% | line and branch |
+| `src/ai/tools/ai_command_tool_handler.cpp` | ai | 70 / 55 | 192 / 321 | 59.81% | 39 / 82 | 47.56% | line and branch |
+| `src/ai/tools/ai_offline_tool_handler.cpp` | ai | 70 / 55 | 270 / 636 | 42.45% | 90 / 222 | 40.54% | line and branch |
+| `src/ai/tools/ai_package_tool_handler.cpp` | ai | 70 / 55 | 57 / 265 | 21.51% | 21 / 96 | 21.88% | line and branch |
+| `src/ai/tools/ai_tool_artifacts.cpp` | ai | 70 / 55 | 73 / 116 | 62.93% | 28 / 70 | 40.00% | line and branch |
+| `include/sak/public_address.h` | core-other | 60 / 45 | 0 / 1 | 0.00% | 0 / 0 | n/a | line |
+| `src/core/desktop_shell.cpp` | core-other | 60 / 45 | 0 / 122 | 0.00% | 0 / 40 | 0.00% | line and branch |
+| `include/sak/section_separator.h` | gui | 40 / 25 | 0 / 1 | 0.00% | 0 / 0 | n/a | line |
+| `src/gui/ai_screen_grab.cpp` | gui | 40 / 25 | 0 / 22 | 0.00% | 0 / 8 | 0.00% | line and branch |
+| `include/sak/flow/flow_qc.h` | workflows | 70 / 55 | 1 / 2 | 50.00% | 0 / 0 | n/a | line |
+| `src/flow/flow_file_io.cpp` | workflows | 70 / 55 | 206 / 308 | 66.88% | 71 / 123 | 57.72% | line |
+| `src/flow/flow_harness_disks.cpp` | workflows | 70 / 55 | 113 / 173 | 65.32% | 38 / 62 | 61.29% | line |
+| `src/flow/flow_placeholders.cpp` | workflows | 70 / 55 | 173 / 260 | 66.54% | 72 / 128 | 56.25% | line |
+| `src/flow/flow_run_store.cpp` | workflows | 70 / 55 | 48 / 66 | 72.73% | 12 / 22 | 54.55% | branch |
+
+### Network held at the hosted runner's measurement (nightly #2, 2026-12-09, tree c71e14d7)
+
+The ledger above was recorded on testpc2, and its 0.5-point tolerance was measured there. The
+first nightly to run it on a hosted runner (run 48224211947, tree c71e14d7) passed every
+subsystem but network, whose lines fell from 72.24% to 69.17% and branches from 62.36% to 59.03%,
+"LEDGER EXIT: 1". In the hosted runner's coverage run the WlanOpenHandle error branch
+(src/core/wifi_analyzer.cpp:580, src/core/wifi_profile_scanner.cpp:243) was taken at every
+evaluation, and in testpc2's at none (MISSED-BRANCH-REPORT.txt 3db3ca82 / e8f1e572), so the
+Wi-Fi code's live paths did not run there. The denominators are the same (8,999 lines, 2,853
+branches); the covered counts are not:
+
+| File | testpc2 lines | Runner lines | testpc2 branches | Runner branches |
+|---|---:|---:|---:|---:|
+| `src/core/wifi_analyzer.cpp` | 468 / 580 | 269 / 580 | 153 / 240 | 84 / 240 |
+| `src/core/wifi_profile_scanner.cpp` | 139 / 162 | 75 / 162 | 39 / 58 | 18 / 58 |
+| `src/core/network_adapter_inspector.cpp` | 285 / 309 | 274 / 309 | 95 / 122 | 90 / 122 |
+
+The third file's 11 lines and 5 branches were not traced. The rest of network differs by a few
+lines either way.
+
+Owner ruling, 2026-12-09: lower a ledger value only where an environment cannot reach it, and
+keep the tolerance at 0.5. So network alone was lowered, with `lower`, to the runner's
+measurement, and the reason is recorded in the ledger's `lowered` entry:
+
+    python scripts/coverage_ledger.py lower --summary <the runner's coverage-summary.json>
+        --root <checkout> --subsystem network --reason "<the reason in the ledger>"
+
+- **The runs.** testpc2: `coverage-summary.json` sha256
+  `ef7c02672c3e15cc7bb45d0f012213e266953065975fa0360b089cda8832313b` (the run above). The hosted
+  runner: the `coverage-ledger` artifact of run 48224211947, `coverage-summary.json` sha256
+  `5adddd481fd2e64060e25c3e42c496f420398f0939c0d5c50230fef0edc938d3`, "100% tests passed out of
+  464". Each summary names the files under its build machine's checkout, so the commands ran on
+  a copy with that prefix swapped for the local checkout and nothing else changed; that copy's
+  table matches the nightly's line for line.
+- **The branch evidence.** Each run's `MISSED-BRANCH-REPORT.txt` sits beside its summary. The
+  runner's (sha256 `3db3ca82f8e703a48ca7ad370dd0ff41e3515ad6faf3f3f820c271489bd960bd`) reads
+  `src\core\wifi_analyzer.cpp:580:9  never FALSE  if (result != ERROR_SUCCESS) {`, and
+  `src\core\wifi_profile_scanner.cpp:243:9` the same. testpc2's (sha256
+  `e8f1e57268efbefd07f4df237d269b0af67f65ecfb47471552bbad4479d46886`) reads "never TRUE" at both.
+  The call itself is `src/core/wifi_analyzer.cpp:578`.
+- **What changed.** network's covered counts only: lines 6,501 -> 6,225 of 8,999 (72.24% ->
+  69.17%), branches 1,779 -> 1,684 of 2,853 (62.36% -> 59.03%). The other 13 subsystems, the
+  tolerances, the files and the suites are as they were.
+- **Every other subsystem passes on both.** No other subsystem is lowered. The runner measured
+  five a little under the ledger, each inside the 0.5-point tolerance: core-other 72.74% /
+  64.26% against 72.92% / 64.47% (the closest, 0.32 and 0.29 points left), gui's branches 45.28%
+  against 45.31%, browser-and-desktop-mcp's lines 81.35% against 81.38%, and cleanup-and-uninstall
+  63.89% / 57.61% against 63.90% / 57.63%. downloads-and-media measured higher on the runner
+  (53.14% / 48.17% against 49.32% / 45.59%), so testpc2's rate stays the ledger's.
+- **Checked** at the commit's tree, against both summaries:
+  - `coverage_ledger.py check`, testpc2's summary: "COVERAGE LEDGER PASSED: 14 subsystems, 904
+    files, 464 suites", exit 0.
+  - `coverage_ledger.py check`, the runner's summary: "COVERAGE LEDGER PASSED: 14 subsystems, 905
+    files, 464 suites", exit 0. The runner uploads no CTest report, so this local check read
+    testpc2's for the suites; the nightly's own check read the runner's and found no suite
+    problem.
+  - Both with the ledger as an uncommitted edit and with `--base-ref 061b8405`, the history the
+    next nightly sees. Without the `lowered` entry, or with it naming another pair, the check
+    fails: "network: lines lowered from 72.24% to 69.17%".
+- **It goes back up** when the Wi-Fi tests no longer depend on real Wi-Fi (a fake WLAN API under
+  `src/core/wifi_analyzer.cpp` and `src/core/wifi_profile_scanner.cpp`): then the runner can
+  reach testpc2's rate, and `update` from a runner's passing run raises network again. Until
+  then, an `update` from a testpc2 run raises network to a rate the runner cannot reach, so the
+  ledger is raised only from a hosted runner's run, or from a testpc2 run whose result is also
+  checked against a runner's summary.
+
+## The R5 line-coverage baseline (R5-G14-16, historical)
+
+Kept for its reasoning and its exclusion inventory, which still applies. The nightly job it
+describes was replaced by the ledger above on 2026-11-16, and `scripts/run_coverage.ps1`
+(OpenCppCoverage, MSVC, line only) and its `coverage-measurement` manual hook were retired on
+2026-11-17 (approved); the commands below name that retired script.
 
 CODEX_REVIEW_5 MEASURED GAP 3 was that the suite had no coverage measurement of any
 kind, so "N tests pass" carried an unknown denominator. This is the first real

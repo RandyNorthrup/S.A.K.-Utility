@@ -92,7 +92,7 @@ public Q_SLOTS:
                     bool dry_run = false,
                     bool use_elevation = true);
     /// Cancel the running work. Refused, with a status message, while a step is in a phase
-    /// Windows finishes on its own: cancelling then would stop nothing that is under way.
+    /// Windows finishes on its own: canceling then would stop nothing that is under way.
     void cancel();
     /// Stop everything that can be stopped because the application is closing: the running
     /// step's script and everything after it. A phase Windows finishes on its own goes on, and the
@@ -141,7 +141,7 @@ Q_SIGNALS:
     /// Apply read the disks again and refused to start, for these reasons. Nothing was written.
     void applyRefused(const QStringList& reasons);
     void progressUpdate(int current, int maximum);
-    /// The operation ended without running to its end (refused, failed or cancelled): the
+    /// The operation ended without running to its end (refused, failed or canceled): the
     /// status bar hides its progress bar at once, as when idle (MainWindow::resetProgress).
     void progressReset();
     /// A scan reached this disk, of this many.

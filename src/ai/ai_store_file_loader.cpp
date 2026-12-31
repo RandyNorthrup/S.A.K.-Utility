@@ -3,19 +3,20 @@
 
 #include "sak/ai/ai_store_file_loader.h"
 
+#include "sak/app_paths.h"
+#include "sak/io_write_utils.h"
+#include "sak/no_follow_fs.h"
 #include "sak/windows_path_policy.h"
+#include "sak/windows_reserved_names.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QScopeGuard>
-#include <QUuid>
+#include <QMutexLocker>
 
 #include <algorithm>
-#include <cstring>
 #include <limits>
 #include <optional>
-#include <string>
 #include <utility>
 
 #include <windows.h>
@@ -24,9 +25,12 @@ namespace sak::ai::detail {
 
 namespace {
 
-constexpr DWORD kFinalPathInitialChars = 1024;
-constexpr qsizetype kExtendedUncPrefixChars = 8;
-constexpr qsizetype kExtendedPathPrefixChars = 4;
+using ScopedHandle = sak::no_follow::UniqueHandle;
+
+// The directories and files a load opens share delete: it never holds off a rename or removal of
+// what it reads. The writers, and a child store's root while it is loaded, are held through
+// sak::no_follow::HeldDirectory instead, which does not share delete.
+constexpr DWORD kLoadShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
 void appendError(QStringList* errors, const QString& message) {
     if (errors != nullptr) {
@@ -59,34 +63,6 @@ bool validPolicy(const StoreFileLoadPolicy& policy, QStringList* errors) {
     return false;
 }
 
-class ScopedHandle {
-public:
-    explicit ScopedHandle(HANDLE handle = INVALID_HANDLE_VALUE) : m_handle(handle) {}
-    ~ScopedHandle() {
-        if (valid()) {
-            CloseHandle(m_handle);
-        }
-    }
-    ScopedHandle(const ScopedHandle&) = delete;
-    ScopedHandle& operator=(const ScopedHandle&) = delete;
-    ScopedHandle(ScopedHandle&& other) noexcept
-        : m_handle(std::exchange(other.m_handle, INVALID_HANDLE_VALUE)) {}
-    ScopedHandle& operator=(ScopedHandle&& other) noexcept {
-        if (this != &other) {
-            if (valid()) {
-                CloseHandle(m_handle);
-            }
-            m_handle = std::exchange(other.m_handle, INVALID_HANDLE_VALUE);
-        }
-        return *this;
-    }
-    [[nodiscard]] HANDLE get() const { return m_handle; }
-    [[nodiscard]] bool valid() const { return m_handle != INVALID_HANDLE_VALUE; }
-
-private:
-    HANDLE m_handle;
-};
-
 class ScopedFindHandle {
 public:
     explicit ScopedFindHandle(HANDLE handle) : m_handle(handle) {}
@@ -102,29 +78,15 @@ private:
     HANDLE m_handle;
 };
 
+/// A native path in the form this loader reports and compares: '/' separated and cleaned.
+QString displayPath(const QString& native_path) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(native_path));
+}
+
+/// What @p handle really names (no_follow::finalPathOfHandle), '/' separated; empty when Windows
+/// cannot say.
 QString normalizedFinalPath(HANDLE handle) {
-    std::wstring buffer(static_cast<size_t>(kFinalPathInitialChars), L'\0');
-    const DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
-    DWORD length =
-        GetFinalPathNameByHandleW(handle, buffer.data(), static_cast<DWORD>(buffer.size()), flags);
-    if (length == 0) {
-        return {};
-    }
-    if (length >= buffer.size()) {
-        buffer.resize(static_cast<size_t>(length) + 1U);
-        length = GetFinalPathNameByHandleW(
-            handle, buffer.data(), static_cast<DWORD>(buffer.size()), flags);
-        if (length == 0 || length >= buffer.size()) {
-            return {};
-        }
-    }
-    QString path = QString::fromWCharArray(buffer.data(), static_cast<qsizetype>(length));
-    if (path.startsWith(QStringLiteral("\\\\?\\UNC\\"), Qt::CaseInsensitive)) {
-        path = QStringLiteral("\\\\") + path.mid(kExtendedUncPrefixChars);
-    } else if (path.startsWith(QStringLiteral("\\\\?\\"), Qt::CaseInsensitive)) {
-        path = path.mid(kExtendedPathPrefixChars);
-    }
-    return QDir::cleanPath(QDir::fromNativeSeparators(path));
+    return displayPath(sak::no_follow::finalPathOfHandle(handle));
 }
 
 bool sameObject(HANDLE left, HANDLE right) {
@@ -139,10 +101,14 @@ bool sameObject(HANDLE left, HANDLE right) {
            left_info.nFileIndexLow == right_info.nFileIndexLow;
 }
 
-bool handleIsReparsePoint(HANDLE handle) {
-    FILE_ATTRIBUTE_TAG_INFO info{};
-    return GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info)) == 0 ||
-           (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+/// True when @p handle is a link (a junction or symbolic link) or cannot be read: refuse it.
+/// no_follow's rule, so a FAT32 or exFAT volume (which answers no reparse tag at all) loads, and
+/// a reparse point that redirects nothing (a OneDrive placeholder, a compressed file) is an
+/// ordinary entry, as it is to every other no-follow write; the parent-identity checks below
+/// still refuse any open that landed elsewhere.
+bool handleIsLink(HANDLE handle) {
+    const auto kind = sak::no_follow::entryKindOfHandle(handle);
+    return !kind || *kind == sak::no_follow::EntryKind::Link;
 }
 
 QString win32Error(const QString& action, const QString& path, DWORD error) {
@@ -362,7 +328,7 @@ bool fileParentMatchesDirectory(HANDLE file_handle, HANDLE directory_handle) {
                                           OPEN_EXISTING,
                                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
                                           nullptr));
-    return parent.valid() && !handleIsReparsePoint(parent.get()) &&
+    return parent.valid() && !handleIsLink(parent.get()) &&
            sameObject(parent.get(), directory_handle);
 }
 
@@ -407,8 +373,7 @@ bool loadNativeFile(HANDLE directory_handle,
                        GetLastError()));
         return false;
     }
-    if (handleIsReparsePoint(file.get()) ||
-        !fileParentMatchesDirectory(file.get(), directory_handle)) {
+    if (handleIsLink(file.get()) || !fileParentMatchesDirectory(file.get(), directory_handle)) {
         appendError(context.errors,
                     QStringLiteral("Refusing redirected %1 file outside opened directory: %2")
                         .arg(lowerStoreName(context.policy), display_path));
@@ -447,7 +412,7 @@ bool loadNativeDirectory(const QString& directory,
                        GetLastError()));
         return false;
     }
-    if (handleIsReparsePoint(directory_handle.get())) {
+    if (handleIsLink(directory_handle.get())) {
         appendError(errors,
                     QStringLiteral("Refusing %1 directory reparse point: %2")
                         .arg(lowerStoreName(policy), directory));
@@ -496,42 +461,27 @@ bool validDirectChildName(const QString& name) {
            !name.contains(QLatin1Char('\\'));
 }
 
-std::optional<ScopedHandle> openPinnedRootDirectory(const QString& directory,
-                                                    const QString& store_name,
-                                                    bool prevent_rename,
-                                                    QStringList* errors) {
+/// The child-store root, held by the rule its writes use (app_paths::holdFolder: in the data
+/// folder the program's own folder is the anchor and "data" and below are checked; elsewhere
+/// HeldDirectory::open refuses a link anywhere on the way), so a store reached through a junction
+/// above the program's folder lists what it writes. Held without FILE_SHARE_DELETE for the load.
+std::optional<sak::no_follow::HeldDirectory> openPinnedRootDirectory(const QString& directory,
+                                                                     const QString& store_name,
+                                                                     QStringList* errors) {
     if (!QDir::isAbsolutePath(directory)) {
         appendError(errors,
                     QStringLiteral("%1 root must be an absolute local path: %2")
                         .arg(store_name, directory));
         return std::nullopt;
     }
-    const QString clean_directory = QDir::cleanPath(QFileInfo(directory).absoluteFilePath());
-    const QString native_directory = QDir::toNativeSeparators(clean_directory);
-    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE |
-                        (prevent_rename ? 0U : FILE_SHARE_DELETE);
-    ScopedHandle handle(CreateFileW(reinterpret_cast<LPCWSTR>(native_directory.utf16()),
-                                    FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-                                    share,
-                                    nullptr,
-                                    OPEN_EXISTING,
-                                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-                                    nullptr));
-    if (!handle.valid()) {
+    auto held = sak::app_paths::holdFolder(directory, false);
+    if (!held) {
         appendError(errors,
-                    win32Error(QStringLiteral("Cannot open %1 root").arg(store_name),
-                               directory,
-                               GetLastError()));
+                    QStringLiteral("Refusing redirected %1 root: %2 (%3)")
+                        .arg(store_name, directory, held.error()));
         return std::nullopt;
     }
-    const QString opened_path = normalizedFinalPath(handle.get());
-    if (handleIsReparsePoint(handle.get()) || opened_path.isEmpty() ||
-        opened_path.compare(clean_directory, Qt::CaseInsensitive) != 0) {
-        appendError(errors,
-                    QStringLiteral("Refusing redirected %1 root: %2").arg(store_name, directory));
-        return std::nullopt;
-    }
-    return handle;
+    return std::move(*held);
 }
 
 struct OpenedChildDirectory {
@@ -544,7 +494,6 @@ struct ChildDirectoryOpenRequest {
     HANDLE parent_handle;
     QString child_name;
     QString store_name;
-    bool prevent_rename{};
     const StoreFileLoadHooks& hooks;
     QStringList* errors{};
 };
@@ -580,12 +529,10 @@ OpenedChildDirectory openPinnedChildDirectory(const ChildDirectoryOpenRequest& r
     if (request.hooks.before_child_open) {
         request.hooks.before_child_open(path);
     }
-    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE |
-                        (request.prevent_rename ? 0U : FILE_SHARE_DELETE);
     ScopedHandle child(
         CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()),
                     FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-                    share,
+                    kLoadShare,
                     nullptr,
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
@@ -593,7 +540,7 @@ OpenedChildDirectory openPinnedChildDirectory(const ChildDirectoryOpenRequest& r
     if (!child.valid()) {
         return childDirectoryOpenFailure(request, path, GetLastError());
     }
-    if (handleIsReparsePoint(child.get()) ||
+    if (handleIsLink(child.get()) ||
         !fileParentMatchesDirectory(child.get(), request.parent_handle)) {
         appendError(request.errors,
                     QStringLiteral("Refusing redirected %1 child directory: %2")
@@ -790,7 +737,7 @@ bool validChildOptions(const StoreChildFileLoadOptions& options, QStringList* er
 
 struct OpenedChildStoreRoot {
     StoreChildFileLoadResult result{StoreChildFileLoadResult::Refused};
-    std::optional<ScopedHandle> handle;
+    std::optional<sak::no_follow::HeldDirectory> handle;
 };
 
 OpenedChildStoreRoot openChildStoreRoot(const QString& root_directory,
@@ -804,7 +751,7 @@ OpenedChildStoreRoot openChildStoreRoot(const QString& root_directory,
             return {StoreChildFileLoadResult::Missing, std::nullopt};
         }
     }
-    auto root = openPinnedRootDirectory(root_directory, options.policy.store_name, false, errors);
+    auto root = openPinnedRootDirectory(root_directory, options.policy.store_name, errors);
     if (!root) {
         return {};
     }
@@ -824,7 +771,6 @@ StoreChildFileLoadResult loadNamedChildFile(const ChildFileLoadContext& context,
     auto child = openPinnedChildDirectory({.parent_handle = context.root_handle,
                                            .child_name = child_name,
                                            .store_name = policy.store_name,
-                                           .prevent_rename = false,
                                            .hooks = context.options.hooks,
                                            .errors = context.errors});
     if (child.result != StoreChildFileLoadResult::Loaded || !child.handle) {
@@ -833,12 +779,16 @@ StoreChildFileLoadResult loadNamedChildFile(const ChildFileLoadContext& context,
     const QString display_child =
         QDir::cleanPath(QDir(context.root_directory).filePath(child_name));
     const int prior_error_count = context.errors == nullptr ? 0 : context.errors->size();
-    const StoreChildFileLoadResult loaded =
-        loadPinnedChildFile({.child_handle = child.handle->get(),
-                             .display_child_path = display_child,
-                             .child_name = child_name,
-                             .options = context.options,
-                             .errors = context.errors});
+    StoreChildFileLoadResult loaded = StoreChildFileLoadResult::Refused;
+    {
+        // This one file only (nothing when no lock is given): released before the next child.
+        const QMutexLocker file_lock(context.options.file_lock);
+        loaded = loadPinnedChildFile({.child_handle = child.handle->get(),
+                                      .display_child_path = display_child,
+                                      .child_name = child_name,
+                                      .options = context.options,
+                                      .errors = context.errors});
+    }
     if (loaded == StoreChildFileLoadResult::Refused && context.errors != nullptr &&
         context.errors->size() == prior_error_count) {
         appendError(
@@ -859,223 +809,86 @@ void appendChildDirectoryCapError(const QString& root_directory,
                     .arg(root_directory));
 }
 
-struct NativeDirectoryPinState {
-    std::vector<ScopedHandle> handles;
-};
+// ---------------------------------------------------------------------------------------------
+// The write half: one implementation of the no-follow rule, sak::no_follow (F-L4-4).
+// ---------------------------------------------------------------------------------------------
+
+/// A name the writers may create: Win32 reads it back as the same entry. The writers name entries
+/// through NT (a "\\?\" path, a rename relative to a held folder), which keeps a trailing '.' or
+/// space and creates a DOS device name literally; Win32 strips the one and opens the device for
+/// the other, so either would later be read as a different entry than the one written.
+bool win32ReadsBackAsItself(const QString& name) {
+    return !name.endsWith(QLatin1Char('.')) && !name.endsWith(QLatin1Char(' ')) &&
+           !sak::isWindowsReservedName(name);
+}
 
 bool validPinRequest(const QStringList& components, int required_component_count) {
     return !components.isEmpty() && required_component_count >= 0 &&
            required_component_count <= components.size() &&
            std::ranges::none_of(components, [](const QString& component) {
-               return !validDirectChildName(component);
+               return !validDirectChildName(component) || !win32ReadsBackAsItself(component);
            });
 }
 
-bool createOptionalPinnedChild(const QString& path, bool required, QStringList* errors) {
-    if (required) {
-        return true;
+/// The component @p component below @p parent, held strictly (HeldDirectory::child: not a link,
+/// right under @p parent), created first when @p create is set and it is missing.
+std::expected<sak::no_follow::HeldDirectory, QString> holdPinComponent(
+    const sak::no_follow::HeldDirectory& parent,
+    const QString& component,
+    bool create,
+    const StoreFileLoadHooks& hooks) {
+    const QString path = displayPath(parent.filePath(component));
+    if (hooks.before_child_open) {
+        hooks.before_child_open(path);
     }
-    if (CreateDirectoryW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()),
-                         nullptr) != 0) {
-        return true;
+    auto child = parent.child(component, create);
+    if (!child) {
+        return std::unexpected(
+            (create ? QStringLiteral("Could not hold AI store directory %1: %2")
+                    : QStringLiteral("Could not hold required AI store directory %1 (it is never "
+                                     "created here): %2"))
+                .arg(path, child.error()));
     }
-    const DWORD error = GetLastError();
-    if (error == ERROR_ALREADY_EXISTS) {
-        return true;
-    }
-    appendError(
-        errors,
-        win32Error(QStringLiteral("Could not create pinned AI store directory"), path, error));
-    return false;
+    return child;
 }
 
-struct PinWalkContext {
-    // cppcheck-suppress uninitMemberVarNoCtor ; reference member, always bound
-    const QStringList& components;
-    int required_component_count{};
-    const StoreFileLoadHooks& hooks;
-    QStringList* errors{};
-    NativeDirectoryPinState* state{};
-    QString* final_path{};
-};
-
-bool pinDirectoryComponent(PinWalkContext& context, int index) {
-    const QString child_path =
-        QDir::cleanPath(QDir(*context.final_path).filePath(context.components.at(index)));
-    if (!createOptionalPinnedChild(
-            child_path, index < context.required_component_count, context.errors)) {
-        return false;
-    }
-    auto child = openPinnedChildDirectory({.parent_handle = context.state->handles.back().get(),
-                                           .child_name = context.components.at(index),
-                                           .store_name = QStringLiteral("AI store directory"),
-                                           .prevent_rename = true,
-                                           .hooks = context.hooks,
-                                           .errors = context.errors});
-    if (child.result == StoreChildFileLoadResult::Missing) {
-        appendError(context.errors,
-                    QStringLiteral("Required AI store directory is missing: %1").arg(child_path));
-        return false;
-    }
-    if (child.result != StoreChildFileLoadResult::Loaded || !child.handle) {
-        return false;
-    }
-    *context.final_path = child.path;
-    context.state->handles.emplace_back(std::move(*child.handle));
-    return true;
+/// A leaf name the pinned writers accept: a single safe child name (sak::isSafeChildName, which
+/// also refuses a whitespace-laundered "." or ".." and an all-whitespace name) that Win32 reads
+/// back as itself.
+bool safeLeafName(const QString& filename) {
+    return sak::isSafeChildName(filename) && QFileInfo(filename).fileName() == filename &&
+           win32ReadsBackAsItself(filename);
 }
 
-struct AtomicStoreTempFile {
-    ScopedHandle handle;
-    QString path;
-};
-
-std::optional<AtomicStoreTempFile> createAtomicStoreTempFile(HANDLE directory_handle,
-                                                             const QString& target_path,
-                                                             const StoreFileLoadHooks& hooks,
-                                                             QString* error_message) {
-    const QString temp_leaf =
-        QStringLiteral(".sak-%1.tmp").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    const QString directory_path = normalizedFinalPath(directory_handle);
-    const QString temp_path = QDir::toNativeSeparators(QDir(directory_path).filePath(temp_leaf));
+/// Stage @p bytes as @p filename in @p directory and publish without replacing anything.
+std::expected<void, QString> stageAndPublishLeaf(const sak::no_follow::HeldDirectory& directory,
+                                                 const QString& filename,
+                                                 const QByteArray& bytes,
+                                                 const StoreFileLoadHooks& hooks) {
+    const QString target_path = displayPath(directory.filePath(filename));
+    auto staged = sak::no_follow::StagedFile::create(directory, filename);
+    if (!staged) {
+        return std::unexpected(QStringLiteral("Could not create artifact temporary file for %1: %2")
+                                   .arg(target_path, staged.error()));
+    }
     if (hooks.before_leaf_temp_open) {
-        hooks.before_leaf_temp_open(temp_path);
+        hooks.before_leaf_temp_open(staged->stagingPath());
     }
-    ScopedHandle temp_file(CreateFileW(reinterpret_cast<LPCWSTR>(temp_path.utf16()),
-                                       GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES,
-                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                       nullptr,
-                                       CREATE_NEW,
-                                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_WRITE_THROUGH |
-                                           FILE_FLAG_OPEN_REPARSE_POINT,
-                                       nullptr));
-    if (!temp_file.valid()) {
-        setError(error_message,
-                 win32Error(QStringLiteral("Could not create artifact temporary file"),
-                            target_path,
-                            GetLastError()));
-        return std::nullopt;
+    if (!sak::writeFully(staged->device(), bytes)) {
+        return std::unexpected(QStringLiteral("Could not write complete artifact %1: %2")
+                                   .arg(target_path, staged->device().errorString()));
     }
-    if (handleIsReparsePoint(temp_file.get()) ||
-        !fileParentMatchesDirectory(temp_file.get(), directory_handle)) {
-        setError(
-            error_message,
-            QStringLiteral("Refusing redirected artifact temporary file: %1").arg(target_path));
-        return std::nullopt;
+    if (hooks.before_leaf_publish) {
+        hooks.before_leaf_publish(target_path);
     }
-    return AtomicStoreTempFile{std::move(temp_file), temp_path};
-}
-
-bool writeAndFlushAtomicStoreFile(HANDLE file_handle,
-                                  const QByteArray& bytes,
-                                  const QString& target_path,
-                                  QString* error_message) {
-    constexpr qsizetype kMaxWriteBytes = static_cast<qsizetype>(std::numeric_limits<DWORD>::max());
-    if (bytes.size() > kMaxWriteBytes) {
-        setError(error_message,
-                 QStringLiteral("Artifact payload exceeds the native write ceiling: %1")
-                     .arg(target_path));
-        return false;
+    // NoReplace: a name taken meanwhile -- a file, a folder, a junction, a dangling link -- is
+    // refused and left as it is. A failed write or publish removes the staging file by its handle
+    // (StagedFile's destructor).
+    if (auto published = staged->publish(sak::no_follow::Publish::NoReplace); !published) {
+        return std::unexpected(QStringLiteral("Could not atomically publish artifact %1: %2")
+                                   .arg(target_path, published.error()));
     }
-    DWORD written = 0;
-    const BOOL write_ok = WriteFile(
-        file_handle, bytes.constData(), static_cast<DWORD>(bytes.size()), &written, nullptr);
-    if (write_ok == 0 || written != static_cast<DWORD>(bytes.size()) ||
-        FlushFileBuffers(file_handle) == 0) {
-        setError(error_message,
-                 win32Error(QStringLiteral("Could not write complete artifact"),
-                            target_path,
-                            GetLastError()));
-        return false;
-    }
-    return true;
-}
-
-bool copyAndFlushAtomicStoreFile(HANDLE file_handle,
-                                 const QString& source_path,
-                                 const QString& target_path,
-                                 QString* error_message) {
-    constexpr qint64 kCopyChunkBytes = 1024 * 1024;
-    QFile source(source_path);
-    if (!source.open(QIODevice::ReadOnly)) {
-        setError(error_message,
-                 QStringLiteral("Could not read artifact source: %1").arg(source_path));
-        return false;
-    }
-    while (!source.atEnd()) {
-        const QByteArray chunk = source.read(kCopyChunkBytes);
-        if (chunk.isEmpty() && source.error() != QFileDevice::NoError) {
-            setError(
-                error_message,
-                QStringLiteral("Could not read complete artifact source: %1").arg(source_path));
-            return false;
-        }
-        DWORD written = 0;
-        if (WriteFile(file_handle,
-                      chunk.constData(),
-                      static_cast<DWORD>(chunk.size()),
-                      &written,
-                      nullptr) == 0 ||
-            written != static_cast<DWORD>(chunk.size())) {
-            setError(error_message,
-                     win32Error(QStringLiteral("Could not copy complete artifact"),
-                                target_path,
-                                GetLastError()));
-            return false;
-        }
-    }
-    if (FlushFileBuffers(file_handle) == 0) {
-        setError(error_message,
-                 win32Error(QStringLiteral("Could not flush copied artifact"),
-                            target_path,
-                            GetLastError()));
-        return false;
-    }
-    return true;
-}
-
-struct AtomicPublishRequest {
-    HANDLE file_handle;
-    HANDLE directory_handle;
-    QString filename;
-    QString target_path;
-    const StoreFileLoadHooks& hooks;
-    QString* error_message{};
-};
-
-bool publishAtomicStoreFile(const AtomicPublishRequest& request) {
-    if (request.hooks.before_leaf_publish) {
-        request.hooks.before_leaf_publish(request.target_path);
-    }
-    const std::wstring target_name =
-        QDir::toNativeSeparators(
-            QDir(normalizedFinalPath(request.directory_handle)).filePath(request.filename))
-            .toStdWString();
-    const DWORD target_bytes =
-        static_cast<DWORD>(target_name.size() * sizeof(std::wstring::value_type));
-    QByteArray storage(static_cast<qsizetype>(sizeof(FILE_RENAME_INFO) + target_bytes), 0);
-    auto* rename_info = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
-    rename_info->ReplaceIfExists = FALSE;
-    rename_info->RootDirectory = nullptr;
-    rename_info->FileNameLength = target_bytes;
-    std::memcpy(rename_info->FileName, target_name.data(), target_bytes);
-    if (SetFileInformationByHandle(
-            request.file_handle, FileRenameInfo, rename_info, static_cast<DWORD>(storage.size())) ==
-        0) {
-        setError(request.error_message,
-                 win32Error(QStringLiteral("Could not atomically publish artifact"),
-                            request.target_path,
-                            GetLastError()));
-        return false;
-    }
-    if (handleIsReparsePoint(request.file_handle) ||
-        !fileParentMatchesDirectory(request.file_handle, request.directory_handle)) {
-        setError(request.error_message,
-                 QStringLiteral("Published artifact identity changed unexpectedly: %1")
-                     .arg(request.target_path));
-        return false;
-    }
-    return true;
+    return {};
 }
 
 }  // namespace
@@ -1110,7 +923,7 @@ bool loadStoreChildDirectoryFiles(const QString& root_directory,
     if (root.result != StoreChildFileLoadResult::Loaded || !root.handle) {
         return false;
     }
-    auto children = enumerateNativeChildDirectories(root.handle->get(), options.policy, errors);
+    auto children = enumerateNativeChildDirectories(root.handle->handle(), options.policy, errors);
     if (!children) {
         return false;
     }
@@ -1121,7 +934,12 @@ bool loadStoreChildDirectoryFiles(const QString& root_directory,
     keepMostRecentlyWritten(&*children, options.policy.max_child_directories);
     QStringList names = children->names;
     std::sort(names.begin(), names.end());
-    const ChildFileLoadContext context{root.handle->get(), root_directory, options, errors};
+    const ChildFileLoadContext context{
+        .root_handle = root.handle->handle(),
+        .root_directory = root_directory,
+        .options = options,
+        .errors = errors,
+    };
     for (const QString& child_name : names) {
         const StoreChildFileLoadResult loaded = loadNamedChildFile(context, child_name);
         if (loaded == StoreChildFileLoadResult::Missing) {
@@ -1151,45 +969,51 @@ StoreChildFileLoadResult loadStoreChildDirectoryFile(const QString& root_directo
     if (root.result != StoreChildFileLoadResult::Loaded || !root.handle) {
         return root.result;
     }
-    const ChildFileLoadContext context{root.handle->get(), root_directory, options, errors};
+    const ChildFileLoadContext context{
+        .root_handle = root.handle->handle(),
+        .root_directory = root_directory,
+        .options = options,
+        .errors = errors,
+    };
     return loadNamedChildFile(context, child_name);
 }
 
-StoreDirectoryPin::StoreDirectoryPin(QString path, std::shared_ptr<void> state)
-    : m_path(std::move(path)), m_state(std::move(state)) {}
+StoreDirectoryPin::StoreDirectoryPin(std::shared_ptr<const sak::no_follow::HeldDirectory> directory)
+    : m_path(displayPath(directory->path())), m_directory(std::move(directory)) {}
 
 StoreDirectoryPin pinOrCreateStoreDirectory(const QString& root_directory,
                                             const QStringList& components,
                                             int required_component_count,
                                             const StoreFileLoadHooks& hooks,
                                             QString* error_message) {
-    QStringList errors;
     if (!validPinRequest(components, required_component_count)) {
         setError(error_message, QStringLiteral("Invalid pinned store directory component list"));
         return {};
     }
-    auto root = openPinnedRootDirectory(
-        root_directory, QStringLiteral("AI store directory"), true, &errors);
-    if (!root) {
-        setError(error_message, errors.join(QStringLiteral("; ")));
+    // The root is the session root under the data folder: held the way every other AI store write
+    // holds it (app_paths::holdFolder: "data" and everything below it checked, the program's own
+    // folder the anchor). The root itself is not created from here when it is missing; holdFolder
+    // does make "data" and the folder directly under it (openDataSubdirectory), as it does for
+    // every caller.
+    auto held = sak::app_paths::holdFolder(root_directory, false);
+    if (!held) {
+        setError(error_message,
+                 QStringLiteral("Could not hold AI store root %1: %2")
+                     .arg(root_directory, held.error()));
         return {};
     }
-    auto state = std::make_shared<NativeDirectoryPinState>();
-    state->handles.emplace_back(std::move(*root));
-    QString final_path = normalizedFinalPath(state->handles.back().get());
-    PinWalkContext context{
-        components, required_component_count, hooks, &errors, state.get(), &final_path};
-    for (int index = 0; index < components.size(); ++index) {
-        if (!pinDirectoryComponent(context, index)) {
-            break;
+    for (qsizetype index = 0; index < components.size(); ++index) {
+        const bool create = index >= required_component_count;
+        auto child = holdPinComponent(*held, components.at(index), create, hooks);
+        if (!child) {
+            setError(error_message, child.error());
+            return {};
         }
-    }
-    if (!errors.isEmpty() || state->handles.size() != static_cast<size_t>(components.size() + 1)) {
-        setError(error_message, errors.join(QStringLiteral("; ")));
-        return {};
+        held = std::move(child);
     }
     setError(error_message, {});
-    return StoreDirectoryPin(final_path, std::move(state));
+    return StoreDirectoryPin(
+        std::make_shared<const sak::no_follow::HeldDirectory>(std::move(*held)));
 }
 
 QString writePinnedStoreFile(const StoreDirectoryPin& directory,
@@ -1197,73 +1021,54 @@ QString writePinnedStoreFile(const StoreDirectoryPin& directory,
                              const QByteArray& bytes,
                              const StoreFileLoadHooks& hooks,
                              QString* error_message) {
-    if (!directory.valid() || !sak::isSafeChildName(filename) ||
-        QFileInfo(filename).fileName() != filename) {
+    if (!directory.valid()) {
+        setError(error_message, QStringLiteral("Artifact write directory pin is unavailable"));
+        return {};
+    }
+    if (!safeLeafName(filename)) {
         setError(error_message,
                  QStringLiteral("Artifact write filename is unsafe: %1").arg(filename));
         return {};
     }
-    const auto state = std::static_pointer_cast<NativeDirectoryPinState>(directory.m_state);
-    if (!state || state->handles.empty()) {
-        setError(error_message, QStringLiteral("Artifact write directory pin is unavailable"));
+    if (auto written = stageAndPublishLeaf(*directory.m_directory, filename, bytes, hooks);
+        !written) {
+        setError(error_message, written.error());
         return {};
     }
-    HANDLE directory_handle = state->handles.back().get();
-    const QString target_path =
-        QDir::cleanPath(QDir(normalizedFinalPath(directory_handle)).filePath(filename));
-    auto temp = createAtomicStoreTempFile(directory_handle, target_path, hooks, error_message);
-    if (!temp) {
-        return {};
-    }
-    auto cleanup = qScopeGuard([&] { DeleteFileW(reinterpret_cast<LPCWSTR>(temp->path.utf16())); });
-    if (!writeAndFlushAtomicStoreFile(temp->handle.get(), bytes, target_path, error_message) ||
-        !publishAtomicStoreFile({.file_handle = temp->handle.get(),
-                                 .directory_handle = directory_handle,
-                                 .filename = filename,
-                                 .target_path = target_path,
-                                 .hooks = hooks,
-                                 .error_message = error_message})) {
-        return {};
-    }
-    cleanup.dismiss();
     setError(error_message, {});
-    return target_path;
+    return displayPath(directory.m_directory->filePath(filename));
 }
 
 QString copyPinnedStoreFile(const StoreDirectoryPin& directory,
                             const QString& filename,
                             const QString& source_path,
-                            const StoreFileLoadHooks& hooks,
                             QString* error_message) {
-    if (!directory.valid() || !sak::isSafeChildName(filename) ||
-        QFileInfo(filename).fileName() != filename) {
+    if (!directory.valid()) {
+        setError(error_message, QStringLiteral("Artifact copy directory pin is unavailable"));
+        return {};
+    }
+    if (!safeLeafName(filename)) {
         setError(error_message,
                  QStringLiteral("Artifact copy filename is unsafe: %1").arg(filename));
         return {};
     }
-    const auto state = std::static_pointer_cast<NativeDirectoryPinState>(directory.m_state);
-    if (!state || state->handles.empty()) {
-        setError(error_message, QStringLiteral("Artifact copy directory pin is unavailable"));
+    // copyFileInto reads through a link at the source (CopyFileExW); this copy does not: the
+    // source must be an ordinary file by its own name, or nothing is read.
+    const auto source_kind = sak::no_follow::entryKind(source_path);
+    if (source_kind != sak::no_follow::EntryKind::File) {
+        setError(error_message,
+                 QStringLiteral("Refusing artifact source that is not an ordinary file: %1")
+                     .arg(source_path));
         return {};
     }
-    HANDLE directory_handle = state->handles.back().get();
-    const QString target_path =
-        QDir::cleanPath(QDir(normalizedFinalPath(directory_handle)).filePath(filename));
-    auto temp = createAtomicStoreTempFile(directory_handle, target_path, hooks, error_message);
-    if (!temp) {
+    const QString target_path = displayPath(directory.m_directory->filePath(filename));
+    if (auto copied = sak::no_follow::copyFileInto(
+            source_path, *directory.m_directory, filename, sak::no_follow::Publish::NoReplace);
+        !copied) {
+        setError(error_message,
+                 QStringLiteral("Could not copy artifact %1: %2").arg(target_path, copied.error()));
         return {};
     }
-    auto cleanup = qScopeGuard([&] { DeleteFileW(reinterpret_cast<LPCWSTR>(temp->path.utf16())); });
-    if (!copyAndFlushAtomicStoreFile(temp->handle.get(), source_path, target_path, error_message) ||
-        !publishAtomicStoreFile({.file_handle = temp->handle.get(),
-                                 .directory_handle = directory_handle,
-                                 .filename = filename,
-                                 .target_path = target_path,
-                                 .hooks = hooks,
-                                 .error_message = error_message})) {
-        return {};
-    }
-    cleanup.dismiss();
     setError(error_message, {});
     return target_path;
 }

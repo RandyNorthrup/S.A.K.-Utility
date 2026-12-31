@@ -190,7 +190,7 @@ sak::TaskHandlerResult quickActionTaskResult(const sak::QuickAction& action, boo
     // nothing to report or log.
     if (!result.success) {
         if (cancelled) {
-            result.error_message = QStringLiteral("Task cancelled");
+            result.error_message = QStringLiteral("Task canceled");
         } else if (exec_result.message.isEmpty()) {
             result.error_message = QStringLiteral("Quick action failed with status %1")
                                        .arg(static_cast<int>(action.status()));
@@ -213,9 +213,11 @@ sak::TaskHandlerResult runQuickAction(const QJsonObject& payload,
     // execute() has begun, so a cancel that was already requested must stop the privileged work
     // from starting at all.
     if (is_cancelled()) {
-        return {.success = false,
-                .data = {},
-                .error_message = QStringLiteral("Task cancelled before it started")};
+        return {
+            .success = false,
+            .data = {},
+            .error_message = QStringLiteral("Task canceled before it started"),
+        };
     }
 
     auto action = std::make_unique<ActionT>(std::forward<CtorArgs>(ctor_args)...);
@@ -279,23 +281,27 @@ sak::TaskHandlerResult runPermissionTask(const QJsonObject& payload,
                                          const PermissionTaskSpec& spec) {
     const QJsonValue path_value = payload.value(QStringLiteral("path"));
     if (!path_value.isString() || path_value.toString().trimmed().isEmpty()) {
-        return {.success = false,
-                .data = {},
-                .error_message = "Missing or invalid path in payload"};
+        return {
+            .success = false,
+            .data = {},
+            .error_message = "Missing or invalid path in payload",
+        };
     }
     const QString path = path_value.toString();
     QString user_sid;
     if (spec.m_needs_user_sid) {
         const QJsonValue sid_value = payload.value(QStringLiteral("user_sid"));
         if (!sid_value.isString() || sid_value.toString().trimmed().isEmpty()) {
-            return {.success = false,
-                    .data = {},
-                    .error_message = "Missing or invalid user_sid in payload"};
+            return {
+                .success = false,
+                .data = {},
+                .error_message = "Missing or invalid user_sid in payload",
+            };
         }
         user_sid = sid_value.toString();
     }
     if (is_cancelled()) {
-        return {.success = false, .data = {}, .error_message = "Task cancelled before it started"};
+        return {.success = false, .data = {}, .error_message = "Task canceled before it started"};
     }
     progress(0, spec.m_action_label + path);
     sak::PermissionManager pm;
@@ -433,7 +439,7 @@ QString elevatedPowerShellResultError(const sak::ProcessResult& result) {
         return QStringLiteral("Command timed out");
     }
     if (result.cancelled) {
-        return QStringLiteral("Command cancelled");
+        return QStringLiteral("Command canceled");
     }
     // A crash-exit paired with exit code 0 is not a clean run: report the abnormal termination
     // rather than let the zero exit code speak for it.
@@ -659,7 +665,7 @@ std::optional<uint64_t> payloadUInt64(const QJsonObject& payload, const QString&
     if (value.isDouble()) {
         // Fail closed on a fractional value, on a value too large to be represented exactly, and
         // on anything outside the range: casting such a double to uint64_t is undefined
-        // behaviour, and these values pick raw-disk offsets and lengths.
+        // behavior, and these values pick raw-disk offsets and lengths.
         const double raw = value.toDouble();
         if (std::isfinite(raw) && raw >= 0.0 && raw <= kMaxExactJsonInteger &&
             std::floor(raw) == raw) {
@@ -707,7 +713,7 @@ std::optional<uint64_t> partitionProbeRequestedBytes(const QJsonObject& payload,
 // Refuse an absent or wrong-typed device_path at the field boundary rather than coercing it to an
 // empty string: this required field selects the raw disk that gets read, so a missing or non-string
 // value is rejected, never defaulted. isAllowedPhysicalDrivePath then constrains the string's shape
-// as defence in depth.
+// as defense in depth.
 std::optional<QString> partitionProbeDevicePath(const QJsonObject& payload,
                                                 QString* error_message) {
     const QJsonValue device_value = payload.value(QStringLiteral("device_path"));
@@ -755,9 +761,11 @@ std::optional<PartitionProbeRequest> partitionProbeRequest(const QJsonObject& pa
         *error_message = QStringLiteral("Raw probe byte limit is invalid");
         return std::nullopt;
     }
-    return PartitionProbeRequest{.m_device_path = *device_path,
-                                 .m_offset_bytes = *offset,
-                                 .m_read_limit = read_limit};
+    return PartitionProbeRequest{
+        .m_device_path = *device_path,
+        .m_offset_bytes = *offset,
+        .m_read_limit = read_limit,
+    };
 }
 
 std::optional<QByteArray> readPartitionProbeBytes(const PartitionProbeRequest& request,
@@ -804,7 +812,7 @@ sak::TaskHandlerResult runPartitionProbeReadTask(const QJsonObject& payload,
         return partitionProbeFailure(error_message);
     }
     if (is_cancelled()) {
-        return partitionProbeFailure(QStringLiteral("Raw probe cancelled"));
+        return partitionProbeFailure(QStringLiteral("Raw probe canceled"));
     }
 
     progress(0, QStringLiteral("Reading partition signature probe"));
@@ -813,7 +821,7 @@ sak::TaskHandlerResult runPartitionProbeReadTask(const QJsonObject& payload,
         return partitionProbeFailure(error_message);
     }
     if (is_cancelled()) {
-        return partitionProbeFailure(QStringLiteral("Raw probe cancelled"));
+        return partitionProbeFailure(QStringLiteral("Raw probe canceled"));
     }
 
     progress(sak::kPercentMax, QStringLiteral("Partition signature probe read"));
@@ -861,9 +869,11 @@ void registerQuickActionTasks(sak::ElevatedTaskDispatcher& dispatcher) {
             // creates anything.
             const QJsonValue raw = payload.value(QStringLiteral("backup_location"));
             if (!raw.isString() || raw.toString().trimmed().isEmpty()) {
-                return {.success = false,
-                        .data = {},
-                        .error_message = "Missing or invalid backup_location in payload"};
+                return {
+                    .success = false,
+                    .data = {},
+                    .error_message = "Missing or invalid backup_location in payload",
+                };
             }
             return runQuickAction<sak::BackupBitlockerKeysAction>(
                 payload, std::move(progress), std::move(is_cancelled), raw.toString());
@@ -909,7 +919,8 @@ void registerPermissionTasks(sak::ElevatedTaskDispatcher& dispatcher) {
                             return pm.tryTakeOwnership(path, sid);
                         },
                     .m_action_label = QStringLiteral("Taking ownership of: "),
-                    .m_needs_user_sid = true});
+                    .m_needs_user_sid = true,
+                });
         });
 
     dispatcher.registerHandler(
@@ -921,14 +932,14 @@ void registerPermissionTasks(sak::ElevatedTaskDispatcher& dispatcher) {
                 payload,
                 std::move(progress),
                 is_cancelled,
-                PermissionTaskSpec{.m_operation =
-                                       [](sak::PermissionManager& pm,
-                                          const QString& path,
-                                          const QString& /*sid*/) {
-                                           return pm.tryStripPermissions(path);
-                                       },
-                                   .m_action_label = QStringLiteral("Stripping permissions: "),
-                                   .m_needs_user_sid = false});
+                PermissionTaskSpec{
+                    .m_operation =
+                        [](sak::PermissionManager& pm,
+                           const QString& path,
+                           const QString& /*sid*/) { return pm.tryStripPermissions(path); },
+                    .m_action_label = QStringLiteral("Stripping permissions: "),
+                    .m_needs_user_sid = false,
+                });
         });
 
     dispatcher.registerHandler(
@@ -946,7 +957,8 @@ void registerPermissionTasks(sak::ElevatedTaskDispatcher& dispatcher) {
                             return pm.trySetStandardUserPermissions(path, sid);
                         },
                     .m_action_label = QStringLiteral("Setting permissions: "),
-                    .m_needs_user_sid = true});
+                    .m_needs_user_sid = true,
+                });
         });
 }
 
@@ -976,7 +988,7 @@ sak::TaskHandlerResult runThermalDataTask(const QJsonObject& /*payload*/,
                                           sak::ProgressCallback progress,
                                           sak::CancelCheck is_cancelled) {
     if (is_cancelled()) {
-        return {.success = false, .data = {}, .error_message = "Task cancelled before it started"};
+        return {.success = false, .data = {}, .error_message = "Task canceled before it started"};
     }
     progress(0, QStringLiteral("Querying thermal sensors..."));
 
@@ -986,42 +998,49 @@ sak::TaskHandlerResult runThermalDataTask(const QJsonObject& /*payload*/,
     // run arbitrary code elevated. Fail closed if it cannot be resolved.
     const QString powershell_path = resolveSystemPowerShellPath();
     if (powershell_path.isEmpty()) {
-        return {.success = false,
-                .data = {},
-                .error_message = "Could not resolve system PowerShell path"};
+        return {
+            .success = false,
+            .data = {},
+            .error_message = "Could not resolve system PowerShell path",
+        };
     }
 
     const auto result = sak::runProcess(powershell_path,
-                                        {QStringLiteral("-NoProfile"),
-                                         QStringLiteral("-NoLogo"),
-                                         QStringLiteral("-Command"),
-                                         thermalQueryScript()},
+                                        {
+                                            QStringLiteral("-NoProfile"),
+                                            QStringLiteral("-NoLogo"),
+                                            QStringLiteral("-Command"),
+                                            thermalQueryScript(),
+                                        },
                                         kThermalQueryTimeoutMs,
                                         is_cancelled);
     // Report what actually went wrong: a start failure, a crash and a non-zero exit are not
     // timeouts, and the child's stderr is the only description of the real fault.
     if (result.cancelled) {
-        return {.success = false, .data = {}, .error_message = "Thermal query cancelled"};
+        return {.success = false, .data = {}, .error_message = "Thermal query canceled"};
     }
     if (result.timed_out) {
         return {.success = false, .data = {}, .error_message = "Thermal query timed out"};
     }
     if (!result.succeeded()) {
-        return {.success = false,
-                .data = {},
-                .error_message = withThermalDetail(
-                    QStringLiteral("Thermal query failed with exit code %1").arg(result.exit_code),
-                    result)};
+        return {
+            .success = false,
+            .data = {},
+            .error_message = withThermalDetail(
+                QStringLiteral("Thermal query failed with exit code %1").arg(result.exit_code),
+                result),
+        };
     }
 
     const QString output = result.std_out.trimmed();
     bool ok = false;
     const double temp = output.toDouble(&ok);
     if (!ok || temp <= 0) {
-        return {.success = false,
-                .data = {},
-                .error_message = withThermalDetail(QStringLiteral("No thermal data available"),
-                                                   result)};
+        return {
+            .success = false,
+            .data = {},
+            .error_message = withThermalDetail(QStringLiteral("No thermal data available"), result),
+        };
     }
 
     QJsonObject data;
@@ -1042,18 +1061,22 @@ void registerFileTasks(sak::ElevatedTaskDispatcher& dispatcher) {
             const QJsonValue destination_value = payload.value(QStringLiteral("destination"));
             if (!source_value.isString() || source_value.toString().isEmpty() ||
                 !destination_value.isString() || destination_value.toString().isEmpty()) {
-                return {.success = false,
-                        .data = {},
-                        .error_message = "Missing or invalid source or destination in payload"};
+                return {
+                    .success = false,
+                    .data = {},
+                    .error_message = "Missing or invalid source or destination in payload",
+                };
             }
             const QString source = source_value.toString();
             const QString destination = destination_value.toString();
             // QFile::copy is a single uninterruptible call, so a cancel can only be honored
             // before it starts.
             if (is_cancelled()) {
-                return {.success = false,
-                        .data = {},
-                        .error_message = "Task cancelled before it started"};
+                return {
+                    .success = false,
+                    .data = {},
+                    .error_message = "Task canceled before it started",
+                };
             }
             progress(0, QStringLiteral("Copying: ") + source);
             // As administrator, never through a link at or above the destination (security brief
@@ -1062,10 +1085,12 @@ void registerFileTasks(sak::ElevatedTaskDispatcher& dispatcher) {
             if (const auto copied = sak::no_follow::copyFileTo(
                     source, destination, sak::no_follow::Publish::NoReplace);
                 !copied) {
-                return {.success = false,
-                        .data = {},
-                        .error_message = QStringLiteral("Failed to copy: ") + source +
-                                         QStringLiteral(" (") + copied.error() + QLatin1Char(')')};
+                return {
+                    .success = false,
+                    .data = {},
+                    .error_message = QStringLiteral("Failed to copy: ") + source +
+                                     QStringLiteral(" (") + copied.error() + QLatin1Char(')'),
+                };
             }
             progress(sak::kPercentMax, QStringLiteral("File copied"));
             return {.success = true, .data = {}, .error_message = {}};
@@ -1078,6 +1103,13 @@ void registerFileTasks(sak::ElevatedTaskDispatcher& dispatcher) {
 
 void registerAiTasks(sak::ElevatedTaskDispatcher& dispatcher) {
     dispatcher.registerHandler(QStringLiteral("RunPowerShell"), runElevatedPowerShellTask);
+    // ElevationBroker::refreshConnectedHelper's no-op: receiving it restarts this helper's idle
+    // clock, which is all an unattended AI session needs to hold the helper (owner bug U1).
+    dispatcher.registerHandler(
+        QString::fromLatin1(sak::kHelperKeepAliveTaskId),
+        [](const QJsonObject&, const sak::ProgressCallback&, const sak::CancelCheck&) {
+            return sak::TaskHandlerResult{.success = true, .data = {}, .error_message = {}};
+        });
 }
 
 void registerAllTasks(sak::ElevatedTaskDispatcher& dispatcher) {
@@ -1114,7 +1146,7 @@ void sendTaskDispatchResult(sak::ElevatedPipeServer& server,
 enum class ActiveTaskOutcome {
     Completed,
     ShutdownRequested,
-    ClientLost
+    ClientLost,
 };
 
 /// @brief Handle one client message that arrived while a task is running.
@@ -1174,7 +1206,7 @@ ActiveTaskOutcome finishActiveTaskWithCancelPolling(
     since_heartbeat.start();
     while (future->wait_for(std::chrono::milliseconds(kActiveTaskCancelPollMs)) !=
            std::future_status::ready) {
-        const std::lock_guard<std::mutex> lock(server_mutex);
+        const std::scoped_lock lock(server_mutex);
         // A step can run silently for minutes; keep the client from reading that as a lost
         // helper (see kTaskHeartbeatIntervalMs).
         if (sak::taskHeartbeatDue(since_heartbeat.elapsed())) {
@@ -1189,7 +1221,7 @@ ActiveTaskOutcome finishActiveTaskWithCancelPolling(
             // spin forever treating a dead pipe as "no message" -- a dead client can no longer
             // send an explicit cancel.
             cancel_requested->store(true, std::memory_order_relaxed);
-            sak::logWarning("ElevatedHelper: client pipe broken during active task; cancelling");
+            sak::logWarning("ElevatedHelper: client pipe broken during active task; canceling");
             return ActiveTaskOutcome::ClientLost;
         case sak::ElevatedPipeServer::PipePoll::MessageReady:
             break;
@@ -1198,7 +1230,7 @@ ActiveTaskOutcome finishActiveTaskWithCancelPolling(
         auto msg = server.readMessage();
         if (!msg) {
             cancel_requested->store(true, std::memory_order_relaxed);
-            sak::logWarning("ElevatedHelper: read failed during active task ({}); cancelling",
+            sak::logWarning("ElevatedHelper: read failed during active task ({}); canceling",
                             std::string(sak::to_string(msg.error())));
             return ActiveTaskOutcome::ClientLost;
         }
@@ -1209,7 +1241,7 @@ ActiveTaskOutcome finishActiveTaskWithCancelPolling(
     }
 
     {
-        const std::lock_guard<std::mutex> lock(server_mutex);
+        const std::scoped_lock lock(server_mutex);
         sendTaskDispatchResult(server, future->get());
     }
     return shutdown_after_task ? ActiveTaskOutcome::ShutdownRequested
@@ -1230,7 +1262,7 @@ ActiveTaskOutcome runTaskRequest(const sak::PipeMessage& msg,
     if (!task_value.isString() || task_value.toString().trimmed().isEmpty() ||
         !payload_value.isObject()) {
         sak::logError("ElevatedHelper: malformed TaskRequest refused");
-        const std::lock_guard<std::mutex> lock(server_mutex);
+        const std::scoped_lock lock(server_mutex);
         server.sendError(static_cast<int>(sak::error_code::invalid_argument),
                          QStringLiteral("Malformed task request: 'task' must be a non-empty "
                                         "string and 'payload' must be an object"));
@@ -1239,15 +1271,15 @@ ActiveTaskOutcome runTaskRequest(const sak::PipeMessage& msg,
 
     const QString task_id = task_value.toString();
     const QJsonObject payload = payload_value.toObject();
-    auto cancel_requested = std::make_shared<std::atomic_bool>(false);
+    const auto cancel_requested = std::make_shared<std::atomic_bool>(false);
 
     sak::logInfo("ElevatedHelper: executing task '{}'", task_id.toStdString());
 
     auto progress_cb = [&server, &server_mutex](int pct, const QString& status) {
-        const std::lock_guard<std::mutex> lock(server_mutex);
+        const std::scoped_lock lock(server_mutex);
         server.sendProgress(pct, status);
     };
-    auto cancel_cb = [cancel_requested]() {
+    auto cancel_cb = [cancel_requested] {
         return cancel_requested->load(std::memory_order_relaxed);
     };
 
@@ -1257,7 +1289,7 @@ ActiveTaskOutcome runTaskRequest(const sak::PipeMessage& msg,
                     task_id,
                     payload,
                     progress_cb = std::move(progress_cb),
-                    cancel_cb = std::move(cancel_cb)]() mutable {
+                    cancel_cb = std::move(cancel_cb)] mutable {
                        return dispatcher.dispatch(task_id, payload, progress_cb, cancel_cb);
                    });
     return finishActiveTaskWithCancelPolling(

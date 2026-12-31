@@ -58,7 +58,7 @@ inline constexpr int kAppActionStopGraceMs = 15'000;
 /// takes only its own result from the shared controller and a Stop or timeout cancels only it.
 /// Returns a failed result on unknown action or timeout.
 /// Safe to call from a non-GUI worker thread; does not block the controller's thread.
-/// When @p should_cancel reads true the run is cancelled on the controller (which reaches
+/// When @p should_cancel reads true the run is canceled on the controller (which reaches
 /// the elevated helper for an administrator action) and its own result is returned once it
 /// unwinds, or appActionCancelledResult() after kAppActionStopGraceMs.
 [[nodiscard]] AppActionResult runQuickActionSync(QuickActionController* controller,
@@ -199,7 +199,11 @@ private:
     QEventLoop m_loop;
     QObject m_ctx;
     QTimer m_cancel_poll;
-    AppActionResult m_result{false, QStringLiteral("Action did not complete"), {}};
+    AppActionResult m_result{
+        .success = false,
+        .message = QStringLiteral("Action did not complete"),
+        .data = {},
+    };
     bool m_done{false};
     bool m_stop_requested{false};
     int m_timeout_ms;

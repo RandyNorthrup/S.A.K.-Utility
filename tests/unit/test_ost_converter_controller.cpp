@@ -83,7 +83,7 @@ private Q_SLOTS:
         ctrl.addFile(path);
         ctrl.addFile(path);
 
-        // A queue still holding one entry does not say the second add was recognised as a
+        // A queue still holding one entry does not say the second add was recognized as a
         // DUPLICATE and reported as one -- addFile's other refuse path (a path that does not
         // exist / is not a file) leaves the size at 1 too, and so does a dup branch that silently
         // returns or reuses the "Added: %1" text. The status line is the only feedback a re-added
@@ -136,7 +136,7 @@ private Q_SLOTS:
         // Only the high arm was exercised before, so an implementation that dropped the
         // `index < 0` half stayed green while removeFile(-1) reached QVector::removeAt(-1).
         // A refused remove must also stay silent: telling the view a row went away while the
-        // queue is untouched desynchronises the table.
+        // queue is untouched desynchronizes the table.
         QCOMPARE(ctrl.queue().size(), 1);  // Unchanged
         QCOMPARE(ctrl.queue().at(0).source_path, path);
         QCOMPARE(removed_spy.count(), 0);
@@ -305,7 +305,7 @@ private Q_SLOTS:
     }
 
     // ====================================================================
-    // B7-03: cancelling a running batch must stop workers safely -- graceful
+    // B7-03: canceling a running batch must stop workers safely -- graceful
     // quit()+wait() (the worker honors the cancel flag), NEVER terminate() --
     // finalize the batch, and leave the controller destructible without abort.
     // ====================================================================
@@ -527,7 +527,7 @@ private Q_SLOTS:
         QVERIFY(!ctrl.isRunning());
 
         // Every file is accounted for exactly once, whichever way it went. This is the
-        // invariant that a cancelled run used to break: cancelled jobs were flipped to
+        // invariant that a canceled run used to break: canceled jobs were flipped to
         // Cancelled and counted nowhere, so the sum came out short of the total.
         QCOMPARE(second.files_succeeded + second.files_failed + second.files_cancelled,
                  second.files_total);

@@ -46,6 +46,7 @@ class AdvancedUninstallPanel;
 class NetworkDiagnosticPanel;
 class EmailInspectorPanel;
 class OstConverterWidget;
+class PanelStatusStrip;
 class VulnerabilityPanel;
 class RunningWorkExitGuard;
 class QuickActionController;
@@ -101,7 +102,7 @@ public Q_SLOTS:
     void updateProgress(int current, int maximum);
 
     /// @brief Hide the progress bar at once, with no value: the work it showed was refused,
-    ///        failed before it ran, or was cancelled. The bar is as it is when idle, never at
+    ///        failed before it ran, or was canceled. The bar is as it is when idle, never at
     ///        100% (updateProgress's end) or busy.
     void resetProgress();
 
@@ -218,11 +219,13 @@ private:
     void wireAiPanel();
 #endif
 
-    /// @brief True when the Vulnerability Scanner sub-tab is selected.
-    [[nodiscard]] bool isVulnerabilityPanelActive() const;
+    /// @brief Show the status of the panel or sub-tab on screen (sak::PanelChrome) in the status
+    ///        bar, in place of "Ready".
+    void updatePanelStatus();
 
-    /// @brief Show vulnerability scan summary only while its panel is active.
-    void updateVulnerabilityStatusBarVisibility();
+    /// @brief Show or hide one of the status bar's own (non-permanent) items without showing it
+    ///        over a timed message: the bar shows it again when the message goes.
+    void setStatusItemVisible(QWidget* item, bool visible);
 
 #if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
     /// @brief True when the AI Assistant main tab is selected.
@@ -304,7 +307,6 @@ private:
 
     // Central widget - tab container
     QTabWidget* m_tab_widget{nullptr};
-    QTabWidget* m_application_tabs{nullptr};
 
     // Set at the very start of ~MainWindow. The unique_ptr tool panels are freed
     // in the member-destruction phase, but the tab widgets are raw QObject
@@ -347,8 +349,8 @@ private:
 #endif
 
     // Status bar components
-    QLabel* m_status_label{nullptr};
-    QLabel* m_vulnerability_summary_label{nullptr};
+    ElidingLabel* m_status_label{nullptr};
+    PanelStatusStrip* m_panel_status_strip{nullptr};
 #if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
     ElidingLabel* m_ai_status_label{nullptr};
 #endif

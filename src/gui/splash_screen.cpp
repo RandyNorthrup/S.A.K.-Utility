@@ -51,7 +51,7 @@ QPixmap scaledSplashPixmap(const QPixmap& source) {
         return source;
     }
 
-    const QPixmap scaled =
+    QPixmap scaled =
         source.scaled(target_size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
     if (scaled.size() == target_size) {
         return scaled;
@@ -102,7 +102,7 @@ void SplashScreen::finish() {
     close();
 }
 
-void SplashScreen::paintEvent(QPaintEvent*) {
+void SplashScreen::paintEvent(QPaintEvent* /*event*/) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
 

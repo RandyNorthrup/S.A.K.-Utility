@@ -24,7 +24,7 @@ namespace sak::ai {
 /// AiToolDispatcher::dispatch (policy + lease + health), the same worker-thread
 /// path that workflow tool_action phases already use. Fail closed: a
 /// disallowed/empty tool name, unparseable arguments, a missing dispatcher, or a
-/// cancelled token all return a structured error output WITHOUT dispatching.
+/// canceled token all return a structured error output WITHOUT dispatching.
 class AiSubagentToolExecutor : public IAiSubagentToolExecutor {
 public:
     /// Runs one gated tool call and returns the raw result object. Wired by the

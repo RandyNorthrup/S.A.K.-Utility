@@ -84,7 +84,7 @@ private Q_SLOTS:
 
 void AiProviderRegistryTests::providersJsonBesideTheExecutableIsNeverRead() {
     // The catalog compiled into the executable is the only one read. A providers.json dropped
-    // beside the exe by anyone who can write the app folder -- once honoured under an operator
+    // beside the exe by anyone who can write the app folder -- once honored under an operator
     // environment variable -- must change nothing: otherwise it could redirect docs endpoints,
     // inject MCP child environment, or widen the tool allowlist for an elevated agent.
     QTemporaryDir temp;

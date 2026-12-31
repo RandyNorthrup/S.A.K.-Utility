@@ -52,7 +52,8 @@ inline constexpr char16_t kFirstNonControlCodePoint = 0x20;
         QStringLiteral("COM7"), QStringLiteral("COM8"),   QStringLiteral("COM9"),
         QStringLiteral("LPT1"), QStringLiteral("LPT2"),   QStringLiteral("LPT3"),
         QStringLiteral("LPT4"), QStringLiteral("LPT5"),   QStringLiteral("LPT6"),
-        QStringLiteral("LPT7"), QStringLiteral("LPT8"),   QStringLiteral("LPT9")};
+        QStringLiteral("LPT7"), QStringLiteral("LPT8"),   QStringLiteral("LPT9"),
+    };
     return kReserved.contains(name.section(QLatin1Char('.'), 0, 0), Qt::CaseInsensitive);
 }
 
@@ -141,7 +142,7 @@ inline constexpr char16_t kFirstNonControlCodePoint = 0x20;
             return it.key().isEmpty() ? QStringLiteral("(empty)") : it.key();
         }
     }
-    return QString();
+    return {};
 }
 
 }  // namespace sak

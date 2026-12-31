@@ -420,7 +420,7 @@ void AdvancedSearchTypesTests::staticAsserts_copyConstructible() {
     QVERIFY(std::is_copy_assignable_v<sak::SearchPreferences>);
     QVERIFY(std::is_copy_assignable_v<sak::RegexPatternInfo>);
 
-    // Behavioural half: the exact assignment advanced_search_controller.cpp:311 performs,
+    // Behavioral half: the exact assignment advanced_search_controller.cpp:311 performs,
     // pinned field-by-field so a hand-written lossy operator= (which keeps the traits true)
     // is caught too.
     sak::SearchPreferences source;

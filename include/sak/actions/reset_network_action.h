@@ -11,6 +11,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <expected>
+
 namespace sak {
 
 /// One read of every adapter's settings: PowerShell's start plus the queries. A slow guest takes
@@ -24,7 +26,8 @@ inline constexpr int kResetNetworkSettlePollMs = 3000;
 
 /// @brief Where Reset Network keeps what it records, and how long it waits for the adapters.
 struct ResetNetworkOptions {
-    /// The folder for the settings recorded before the reset. Empty: networkBackupDirectory().
+    /// The folder for what is recorded before the reset: the adapters' settings, the Winsock
+    /// catalog and the firewall rules. Empty: networkBackupDirectory().
     QString backup_directory;
     int capture_timeout_ms{kResetNetworkCaptureTimeoutMs};
     int settle_budget_ms{kResetNetworkSettleBudgetMs};
@@ -52,7 +55,7 @@ public:
         return "Reset TCP/IP, DNS, Winsock and Windows Firewall rules, and restart network "
                "adapters";
     }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::Maintenance; }
     bool requiresAdmin() const override { return true; }
 
@@ -88,34 +91,43 @@ private:
     /// abort with a failed result: without it, settings typed in by hand would be lost silently.
     bool executeRecordSettings(const QDateTime& start_time);
 
+    /// @brief The folder every backup of the reset goes to: the options' backup_directory, else
+    /// networkBackupDirectory(), in the data folder. Never the run's temporary folder, which is
+    /// removed when S.A.K. closes and would take the rollback references with it.
+    [[nodiscard]] QString backupFolder() const;
+
     /// @brief Back up the Winsock catalog BEFORE any destructive reset. If the
     /// backup cannot be captured, abort (emit a failed result) so the reset does
     /// not proceed without a rollback reference. @return false to abort execute.
     bool executeBackupWinsock(QStringList& errors, const QDateTime& start_time);
 
-    /// @brief Execute the DNS flush phase. @return false if cancelled
+    /// @brief Read the Winsock catalog and write it to a new file in backupFolder().
+    /// @return the file's path, or why there is no backup.
+    std::expected<QString, QString> saveWinsockBackup();
+
+    /// @brief Execute the DNS flush phase. @return false if canceled
     bool executeFlushDns(QStringList& errors);
 
-    /// @brief Execute Winsock and TCP/IP reset phase. @return false if cancelled
+    /// @brief Execute Winsock and TCP/IP reset phase. @return false if canceled
     bool executeResetWinsock(QStringList& errors);
 
     /// @brief Run one `netsh int <family> reset` and read its answer (readNetshReset).
     void executeNetshReset(const QString& family, const QString& label, QStringList& errors);
 
     /// @brief Execute IP renewal, firewall and adapter reset phase.
-    /// @return false if cancelled
+    /// @return false if canceled
     bool executeResetIpStack(QStringList& errors);
 
     /// @brief Export firewall rules first, then reset ONLY if the export
     /// succeeded, so a reset never wipes custom rules with no backup.
     void executeResetFirewall(QStringList& errors);
 
-    /// @brief Export current firewall rules to a temp .wfw file.
+    /// @brief Export current firewall rules to a .wfw file in a new folder in backupFolder().
     /// @return the backup path, or empty on failure.
     QString exportFirewallRules(QStringList& errors);
 
     /// @brief Execute adapter restart and NetBIOS cache clearing.
-    /// @return false if cancelled
+    /// @return false if canceled
     bool executeResetAdaptersAndCache(QStringList& errors);
 
     /// @brief Put the settings typed in by hand back (planSettingsReapply).

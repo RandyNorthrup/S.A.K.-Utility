@@ -78,6 +78,7 @@ function Get-HeadCommitTimeUtc([string]$Repository) {
 }
 
 $repo = (Resolve-Path -LiteralPath $Root).Path
+$auditDir = $null
 Push-Location $repo
 try {
     # The forbidden auto-fill/fallback tokens are checked across the whole GUI surface,
@@ -234,5 +235,13 @@ try {
     Write-Host "Accessibility pattern check passed (${count} explicit accessors, no fallback)."
 }
 finally {
+    # The audit's folder goes with the run, passed or failed, once its output has been read
+    # above: nothing of this check stays in TEMP.
+    if ($null -ne $auditDir -and (Test-Path -LiteralPath $auditDir)) {
+        Remove-Item -LiteralPath $auditDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $auditDir) {
+            Write-Warning "Could not remove the audit's folder: ${auditDir}"
+        }
+    }
     Pop-Location
 }

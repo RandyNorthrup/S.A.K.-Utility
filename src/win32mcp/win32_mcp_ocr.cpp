@@ -56,46 +56,60 @@ constexpr int kCenterHalfDivisor = 2;
 // -- result + schema helpers (module-local, mirroring win32_mcp_tools) -------
 
 ToolResult jsonResult(const QJsonObject& object) {
-    return {.text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
-            .is_error = false,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
+        .is_error = false,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 ToolResult errorResult(const QString& message) {
-    return {.text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
-                        .toJson(QJsonDocument::Compact),
-            .is_error = true,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
+                    .toJson(QJsonDocument::Compact),
+        .is_error = true,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 QJsonObject stringProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject intProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("integer")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject boolProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("boolean")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject toolSchema(const QJsonObject& properties, const QJsonArray& required) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"), required},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {QStringLiteral("required"), required},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject toolEntry(const QString& name, const QString& description, const QJsonObject& schema) {
-    return QJsonObject{{QStringLiteral("name"), name},
-                       {QStringLiteral("description"), description},
-                       {QStringLiteral("inputSchema"), schema}};
+    return QJsonObject{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("description"), description},
+        {QStringLiteral("inputSchema"), schema},
+    };
 }
 
 // COM apartment scoped to one tool call (MTA, tolerating an already-STA thread). WinRT
@@ -140,8 +154,10 @@ QString recognize(const OcrEngine& engine, const CaptureBits& bits, OcrResult& o
 }
 
 QJsonObject buildPlain(const OcrResult& result) {
-    return QJsonObject{{QStringLiteral("text"), hstringToQString(result.Text())},
-                       {QStringLiteral("line_count"), static_cast<int>(result.Lines().Size())}};
+    return QJsonObject{
+        {QStringLiteral("text"), hstringToQString(result.Text())},
+        {QStringLiteral("line_count"), static_cast<int>(result.Lines().Size())},
+    };
 }
 
 // The OCR engine's bounding rect as the geometry seam's plain float rect.
@@ -152,17 +168,19 @@ WordRectF toWordRect(const winrt::Windows::Foundation::Rect& rect) {
 // Map a recognized word's bounding rect (in downscaled capture pixels) back to absolute
 // virtual-screen coordinates via the geometry seam (divide out scale, add origin).
 QJsonObject wordBox(const winrt::Windows::Foundation::Rect& rect,
-                    long origin_x,
-                    long origin_y,
+                    LONG origin_x,
+                    LONG origin_y,
                     double inv_scale) {
     const AbsBox box = mapWordBox(toWordRect(rect), origin_x, origin_y, inv_scale);
-    return QJsonObject{{QStringLiteral("x"), box.x},
-                       {QStringLiteral("y"), box.y},
-                       {QStringLiteral("width"), box.w},
-                       {QStringLiteral("height"), box.h}};
+    return QJsonObject{
+        {QStringLiteral("x"), box.x},
+        {QStringLiteral("y"), box.y},
+        {QStringLiteral("width"), box.w},
+        {QStringLiteral("height"), box.h},
+    };
 }
 
-QJsonObject buildStructured(const OcrResult& result, long origin_x, long origin_y, double scale) {
+QJsonObject buildStructured(const OcrResult& result, LONG origin_x, LONG origin_y, double scale) {
     const double inv = inverseScale(scale);
     QJsonArray lines;
     int word_count = 0;
@@ -174,12 +192,16 @@ QJsonObject buildStructured(const OcrResult& result, long origin_x, long origin_
             words.append(entry);
             ++word_count;
         }
-        lines.append(QJsonObject{{QStringLiteral("text"), hstringToQString(line.Text())},
-                                 {QStringLiteral("words"), words}});
+        lines.append(QJsonObject{
+            {QStringLiteral("text"), hstringToQString(line.Text())},
+            {QStringLiteral("words"), words},
+        });
     }
-    return QJsonObject{{QStringLiteral("word_count"), word_count},
-                       {QStringLiteral("line_count"), static_cast<int>(result.Lines().Size())},
-                       {QStringLiteral("lines"), lines}};
+    return QJsonObject{
+        {QStringLiteral("word_count"), word_count},
+        {QStringLiteral("line_count"), static_cast<int>(result.Lines().Size())},
+        {QStringLiteral("lines"), lines},
+    };
 }
 
 OcrEngine makeEngine() {
@@ -242,12 +264,14 @@ bool resolveRegion(const QJsonObject& args, CaptureRequest& req, QString& err) {
         err = QStringLiteral("capture region coordinates are out of range");
         return false;
     }
-    req = CaptureRequest{.hwnd = nullptr,
-                         .left = x,
-                         .top = y,
-                         .right = static_cast<int>(right),
-                         .bottom = static_cast<int>(bottom),
-                         .max_edge = 0};
+    req = CaptureRequest{
+        .hwnd = nullptr,
+        .left = x,
+        .top = y,
+        .right = static_cast<int>(right),
+        .bottom = static_cast<int>(bottom),
+        .max_edge = 0,
+    };
     return true;
 }
 
@@ -257,7 +281,13 @@ CaptureRequest screenRequest() {
     const int w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
     const int h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     return CaptureRequest{
-        .hwnd = nullptr, .left = x, .top = y, .right = x + w, .bottom = y + h, .max_edge = 0};
+        .hwnd = nullptr,
+        .left = x,
+        .top = y,
+        .right = x + w,
+        .bottom = y + h,
+        .max_edge = 0,
+    };
 }
 
 ToolResult toolOcrWindow(const QJsonObject& args) {
@@ -273,13 +303,16 @@ ToolResult toolOcrWindow(const QJsonObject& args) {
     if (!ok) {
         return errorResult(err);
     }
-    return runOcrCapture(CaptureRequest{.hwnd = wr.hwnd,
-                                        .left = wr.left,
-                                        .top = wr.top,
-                                        .right = wr.right,
-                                        .bottom = wr.bottom,
-                                        .max_edge = 0},
-                         false);
+    return runOcrCapture(
+        CaptureRequest{
+            .hwnd = wr.hwnd,
+            .left = wr.left,
+            .top = wr.top,
+            .right = wr.right,
+            .bottom = wr.bottom,
+            .max_edge = 0,
+        },
+        false);
 }
 
 ToolResult toolOcrRegion(const QJsonObject& args) {
@@ -300,27 +333,29 @@ ToolResult toolOcrRegionStructured(const QJsonObject& args) {
     return runOcrCapture(req, true);
 }
 
-ToolResult toolOcrScreen(const QJsonObject&) {
+ToolResult toolOcrScreen(const QJsonObject& /*unused*/) {
     return runOcrCapture(screenRequest(), false);
 }
 
-ToolResult toolOcrScreenStructured(const QJsonObject&) {
+ToolResult toolOcrScreenStructured(const QJsonObject& /*unused*/) {
     return runOcrCapture(screenRequest(), true);
 }
 
 // -- text search / wait (OCR-backed) -----------------------------------------
 
-void appendWords(const OcrResult& result, long ox, long oy, double inv, QVector<WordHit>& out) {
+void appendWords(const OcrResult& result, LONG ox, LONG oy, double inv, QVector<WordHit>& out) {
     int line_idx = 0;
     for (const auto& line : result.Lines()) {
         for (const auto& word : line.Words()) {
             const AbsBox box = mapWordBox(toWordRect(word.BoundingRect()), ox, oy, inv);
-            out.append(WordHit{.text = hstringToQString(word.Text()),
-                               .x = box.x,
-                               .y = box.y,
-                               .w = box.w,
-                               .h = box.h,
-                               .line = line_idx});
+            out.append(WordHit{
+                .text = hstringToQString(word.Text()),
+                .x = box.x,
+                .y = box.y,
+                .w = box.w,
+                .h = box.h,
+                .line = line_idx,
+            });
         }
         ++line_idx;
     }
@@ -357,12 +392,14 @@ bool resolveTextTarget(const QJsonObject& args, CaptureRequest& req, QString& er
         if (!foregroundWindowRect(wr, err)) {
             return false;
         }
-        req = CaptureRequest{.hwnd = wr.hwnd,
-                             .left = wr.left,
-                             .top = wr.top,
-                             .right = wr.right,
-                             .bottom = wr.bottom,
-                             .max_edge = 0};
+        req = CaptureRequest{
+            .hwnd = wr.hwnd,
+            .left = wr.left,
+            .top = wr.top,
+            .right = wr.right,
+            .bottom = wr.bottom,
+            .max_edge = 0,
+        };
         return true;
     }
     const QString title = args.value(QStringLiteral("window_title")).toString().trimmed();
@@ -373,23 +410,27 @@ bool resolveTextTarget(const QJsonObject& args, CaptureRequest& req, QString& er
     if (!windowRectByTitle(title.toLower(), wr, err)) {
         return false;
     }
-    req = CaptureRequest{.hwnd = wr.hwnd,
-                         .left = wr.left,
-                         .top = wr.top,
-                         .right = wr.right,
-                         .bottom = wr.bottom,
-                         .max_edge = 0};
+    req = CaptureRequest{
+        .hwnd = wr.hwnd,
+        .left = wr.left,
+        .top = wr.top,
+        .right = wr.right,
+        .bottom = wr.bottom,
+        .max_edge = 0,
+    };
     return true;
 }
 
 QJsonArray matchesToJson(const QVector<WordHit>& hits, const QString& query, bool allow_sub) {
     QJsonArray matches;
     for (const auto& m : locateText(hits, query, allow_sub)) {
-        matches.append(QJsonObject{{QStringLiteral("text"), m.text},
-                                   {QStringLiteral("x"), m.x},
-                                   {QStringLiteral("y"), m.y},
-                                   {QStringLiteral("width"), m.w},
-                                   {QStringLiteral("height"), m.h}});
+        matches.append(QJsonObject{
+            {QStringLiteral("text"), m.text},
+            {QStringLiteral("x"), m.x},
+            {QStringLiteral("y"), m.y},
+            {QStringLiteral("width"), m.w},
+            {QStringLiteral("height"), m.h},
+        });
     }
     return matches;
 }
@@ -413,8 +454,10 @@ ToolResult textQuery(const QJsonObject& args, bool assert_mode) {
     }
     const bool allow_sub = args.value(QStringLiteral("contains")).toBool();
     const QJsonArray matches = matchesToJson(hits, query, allow_sub);
-    QJsonObject out{{QStringLiteral("count"), matches.size()},
-                    {QStringLiteral("matches"), matches}};
+    QJsonObject out{
+        {QStringLiteral("count"), matches.size()},
+        {QStringLiteral("matches"), matches},
+    };
     if (!assert_mode) {
         out.insert(QStringLiteral("query"), query);
         return jsonResult(out);
@@ -427,10 +470,12 @@ ToolResult textQuery(const QJsonObject& args, bool assert_mode) {
         // screen that never reached the asserted state.
         out.insert(QStringLiteral("error"),
                    QStringLiteral("Asserted text is not visible on screen: %1").arg(query));
-        return {.text = QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)),
-                .is_error = true,
-                .image_base64 = {},
-                .image_mime = {}};
+        return {
+            .text = QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)),
+            .is_error = true,
+            .image_base64 = {},
+            .image_mime = {},
+        };
     }
     return jsonResult(out);
 }
@@ -480,37 +525,50 @@ ToolResult toolWaitForText(const QJsonObject& args) {
         } else if (textTargetErrorIsPermanent(err)) {
             return errorResult(err);  // ambiguous title never resolves -- do not burn the timeout
         }
-        const qint64 waited = static_cast<qint64>(GetTickCount64() - start);
+        const auto waited = static_cast<qint64>(GetTickCount64() - start);
         if (!matches.isEmpty()) {
-            return jsonResult(QJsonObject{{QStringLiteral("found"), true},
-                                          {QStringLiteral("waited_ms"), waited},
-                                          {QStringLiteral("count"), matches.size()},
-                                          {QStringLiteral("matches"), matches}});
+            return jsonResult(QJsonObject{
+                {QStringLiteral("found"), true},
+                {QStringLiteral("waited_ms"), waited},
+                {QStringLiteral("count"), matches.size()},
+                {QStringLiteral("matches"), matches},
+            });
         }
         if (waited >= timeout_ms) {
-            return jsonResult(QJsonObject{{QStringLiteral("found"), false},
-                                          {QStringLiteral("waited_ms"), waited},
-                                          {QStringLiteral("count"), 0}});
+            return jsonResult(QJsonObject{
+                {QStringLiteral("found"), false},
+                {QStringLiteral("waited_ms"), waited},
+                {QStringLiteral("count"), 0},
+            });
         }
         Sleep(static_cast<DWORD>(poll_ms));
     }
 }
 
 void appendTextTools(QJsonArray& tools) {
-    const QJsonObject text_target =
-        QJsonObject{{QStringLiteral("text"),
-                     stringProperty(QStringLiteral("Text to find. Matched as whole words "
-                                                   "(case/punctuation-insensitive); a multi-word "
-                                                   "value must appear on one line."))},
-                    {QStringLiteral("window_title"),
-                     stringProperty(QStringLiteral("Optional window to scope to; omit for the "
-                                                   "full screen."))},
-                    {QStringLiteral("foreground"),
-                     boolProperty(QStringLiteral("Scope to the active window (title-less pop-ups); "
-                                                 "overrides window_title."))},
-                    {QStringLiteral("contains"),
-                     boolProperty(QStringLiteral("When true, also accept substring matches (e.g. "
-                                                 "'updat' in 'updates'). Default false."))}};
+    const QJsonObject text_target = QJsonObject{
+        {
+            QStringLiteral("text"),
+            stringProperty(QStringLiteral("Text to find. Matched as whole words "
+                                          "(case/punctuation-insensitive); a multi-word "
+                                          "value must appear on one line.")),
+        },
+        {
+            QStringLiteral("window_title"),
+            stringProperty(QStringLiteral("Optional window to scope to; omit for the "
+                                          "full screen.")),
+        },
+        {
+            QStringLiteral("foreground"),
+            boolProperty(QStringLiteral("Scope to the active window (title-less pop-ups); "
+                                        "overrides window_title.")),
+        },
+        {
+            QStringLiteral("contains"),
+            boolProperty(QStringLiteral("When true, also accept substring matches (e.g. "
+                                        "'updat' in 'updates'). Default false.")),
+        },
+    };
     tools.append(toolEntry(
         QStringLiteral("find_text_on_screen"),
         QStringLiteral("OCR the screen (or a window) and return every occurrence of the query as a "
@@ -539,14 +597,18 @@ void appendTextTools(QJsonArray& tools) {
 
 void appendRegionTools(QJsonArray& tools) {
     const QJsonObject region_schema = toolSchema(
-        QJsonObject{{QStringLiteral("x"), intProperty(QStringLiteral("Left edge (screen)."))},
-                    {QStringLiteral("y"), intProperty(QStringLiteral("Top edge (screen)."))},
-                    {QStringLiteral("width"), intProperty(QStringLiteral("Region width."))},
-                    {QStringLiteral("height"), intProperty(QStringLiteral("Region height."))}},
-        QJsonArray{QStringLiteral("x"),
-                   QStringLiteral("y"),
-                   QStringLiteral("width"),
-                   QStringLiteral("height")});
+        QJsonObject{
+            {QStringLiteral("x"), intProperty(QStringLiteral("Left edge (screen)."))},
+            {QStringLiteral("y"), intProperty(QStringLiteral("Top edge (screen)."))},
+            {QStringLiteral("width"), intProperty(QStringLiteral("Region width."))},
+            {QStringLiteral("height"), intProperty(QStringLiteral("Region height."))},
+        },
+        QJsonArray{
+            QStringLiteral("x"),
+            QStringLiteral("y"),
+            QStringLiteral("width"),
+            QStringLiteral("height"),
+        });
     tools.append(toolEntry(
         QStringLiteral("ocr_region"),
         QStringLiteral("Read visible text in a screen rectangle via Windows OCR. Returns the text "
@@ -566,11 +628,18 @@ void appendOcrTools(QJsonArray& tools) {
                        "foreground=true for the active title-less pop-up) via Windows OCR -- text "
                        "the UI Automation tree cannot expose (canvas, images, custom-drawn UI). "
                        "Returns text and line count."),
-        toolSchema(QJsonObject{{QStringLiteral("window_title"),
-                                stringProperty(QStringLiteral("Title substring to match."))},
-                               {QStringLiteral("foreground"),
-                                boolProperty(QStringLiteral("Read the active window instead."))}},
-                   QJsonArray{})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring to match.")),
+                },
+                {
+                    QStringLiteral("foreground"),
+                    boolProperty(QStringLiteral("Read the active window instead.")),
+                },
+            },
+            QJsonArray{})));
     appendRegionTools(tools);
     tools.append(toolEntry(QStringLiteral("ocr_screen"),
                            QStringLiteral(

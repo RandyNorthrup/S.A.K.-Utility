@@ -48,7 +48,7 @@ QString stepStatus(const PartitionExecutionStep& step) {
     if (step.may_still_run_in_windows) {
         return QStringLiteral("May still be running in Windows");
     }
-    return step.cancelled ? QStringLiteral("Cancelled") : QStringLiteral("Failed");
+    return step.cancelled ? QStringLiteral("Canceled") : QStringLiteral("Failed");
 }
 
 QString stepRows(const PartitionExecutionResult& result) {

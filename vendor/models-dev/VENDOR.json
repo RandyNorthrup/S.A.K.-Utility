@@ -1,0 +1,34 @@
+{
+ "download_bytes": 6769496,
+ "download_sha256": "521966d0ab124ef2dc6ebe444415a0ac682cfab97b0d3746c4e547126202d97e",
+ "fetched": "2026-11-19",
+ "files": [
+  {
+   "path": "LICENSE",
+   "sha256": "dc2dc41c9fea2fd3c41c21c6f484844cab367800b88ff24781f980ad3a9d160a"
+  },
+  {
+   "path": "snapshot.json",
+   "sha256": "61fa1f905554139c07123c0aab0f63d79921f3133226e1cbf110c672f725ad59"
+  }
+ ],
+ "kept": "every model whose output is exactly text and whose input includes text; fields tool_call, reasoning_options, modalities, limit, cost (cost: input, output, cache_read, cache_write, reasoning, tiers)",
+ "license": "MIT",
+ "providers": [
+  "amazon-bedrock",
+  "anthropic",
+  "azure",
+  "deepseek",
+  "google",
+  "google-vertex",
+  "groq",
+  "meta",
+  "mistral",
+  "openai",
+  "openrouter",
+  "xai",
+  "zai"
+ ],
+ "source": "https://models.dev/api.json",
+ "upstream": "https://github.com/anomalyco/models.dev"
+}

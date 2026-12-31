@@ -22,8 +22,8 @@ namespace {
 
 // LOCALE-INDEPENDENT. The old pattern required the English label "Power Scheme GUID:", so on a
 // non-English Windows it matched nothing, the plan list came back EMPTY and the whole
-// optimisation refused -- fail-closed, but the feature was simply dead. A scheme GUID and the
-// trailing '*' active marker do not localise, so the match anchors on those; the parenthesised
+// optimization refused -- fail-closed, but the feature was simply dead. A scheme GUID and the
+// trailing '*' active marker do not localize, so the match anchors on those; the parenthesized
 // NAME is captured for display only. Same rule as the DNS-cache and ethernet-config fixes.
 constexpr auto kPowerPlanListPattern =
     "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\s*"
@@ -34,9 +34,9 @@ constexpr auto kPowerPlanListPattern =
 // re-activate on every run. Anchored on the GUID for the same reason as the list pattern -- the
 // English label is the only part that translates.
 constexpr auto kPowerPlanNamePattern =
-    "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\s*\\(([^\\)]+)\\)";
+    R"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\(([^\)]+)\))";
 constexpr auto kActivePowerPlanPattern =
-    "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\s*\\(([^\\)]+)\\)";
+    R"(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*\(([^\)]+)\))";
 constexpr int kPowerPlanGuidCaptureGroup = 1;
 constexpr int kPowerPlanNameCaptureGroup = 2;
 constexpr int kPowerPlanActiveMarkerCaptureGroup = 3;
@@ -393,13 +393,15 @@ void OptimizePowerSettingsAction::finalizeDiscoveryFailure(const QDateTime& star
     report +=
         reportRow(QStringLiteral("Error:        Could not enumerate power plans; not mutating"));
     report += reportRule();
-    finalizePowerOptimizationResult({.start_time = start_time,
-                                     .report = report,
-                                     .previous_plan_name = previous_plan_name,
-                                     .high_perf_guid = QString(),
-                                     .effective_timeouts = PowerTimeouts(),
-                                     .outcome = Outcome::DiscoveryFailed,
-                                     .failure_reason = reason});
+    finalizePowerOptimizationResult({
+        .start_time = start_time,
+        .report = report,
+        .previous_plan_name = previous_plan_name,
+        .high_perf_guid = QString(),
+        .effective_timeouts = PowerTimeouts(),
+        .outcome = Outcome::DiscoveryFailed,
+        .failure_reason = reason,
+    });
 }
 
 std::optional<OptimizePowerSettingsAction::PowerPlan>
@@ -411,7 +413,7 @@ OptimizePowerSettingsAction::resolveHighPerformancePlan(const QVector<PowerPlan>
         return std::nullopt;
     }
     // A listed BUILT-IN scheme, by GUID -- the same predicate the already-optimized check uses,
-    // so the plan activated here is the plan a later run recognises.
+    // so the plan activated here is the plan a later run recognizes.
     const auto by_guid = std::ranges::find_if(plans, [](const PowerPlan& plan) {
         return isHighPerformanceGuid(plan.guid);
     });
@@ -623,7 +625,7 @@ OptimizePowerSettingsAction::Outcome OptimizePowerSettingsAction::activateHighPe
 
 void OptimizePowerSettingsAction::execute() {
     if (isCancelled()) {
-        emitCancelledResult("Power settings optimization cancelled");
+        emitCancelledResult("Power settings optimization canceled");
         return;
     }
 
@@ -666,7 +668,7 @@ void OptimizePowerSettingsAction::execute() {
         // Discovery ran several powercfg processes; honor a cancellation that arrived
         // during it before mutating the active plan with -SETACTIVE (fail closed).
         if (isCancelled()) {
-            emitCancelledResult("Power settings optimization cancelled");
+            emitCancelledResult("Power settings optimization canceled");
             return;
         }
         outcome =
@@ -681,13 +683,15 @@ void OptimizePowerSettingsAction::execute() {
     const PowerTimeouts effective_timeouts = applied ? readEffectiveTimeouts(high_perf_plan->guid)
                                                      : PowerTimeouts{};
 
-    finalizePowerOptimizationResult({.start_time = start_time,
-                                     .report = report,
-                                     .previous_plan_name = current_name,
-                                     .high_perf_guid = high_perf_plan->guid,
-                                     .effective_timeouts = effective_timeouts,
-                                     .outcome = outcome,
-                                     .failure_reason = failure_reason});
+    finalizePowerOptimizationResult({
+        .start_time = start_time,
+        .report = report,
+        .previous_plan_name = current_name,
+        .high_perf_guid = high_perf_plan->guid,
+        .effective_timeouts = effective_timeouts,
+        .outcome = outcome,
+        .failure_reason = failure_reason,
+    });
 }
 
 }  // namespace sak

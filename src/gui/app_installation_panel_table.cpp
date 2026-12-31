@@ -246,7 +246,12 @@ void AppInstallationPanel::enableControls(bool enabled) {
     m_searchButton->setEnabled(enabled);
     m_searchEdit->setEnabled(enabled);
     m_onlinePresetCombo->setEnabled(enabled);
-    m_addToQueueButton->setEnabled(false);  // Re-enabled on selection change
+    // The selection's buttons follow the selection, which an operation leaves in place: the live
+    // run of the Uninstall button (2026-11-17) found them off after it ended, jq still selected.
+    const bool has_selection = m_onlineResultsTable->selectionModel() != nullptr &&
+                               m_onlineResultsTable->selectionModel()->hasSelection();
+    m_addToQueueButton->setEnabled(enabled && has_selection);
+    m_uninstall_selected_button->setEnabled(enabled && has_selection);
     m_removeFromQueueButton->setEnabled(false);
     m_clearQueueButton->setEnabled(enabled && !m_installQueue.isEmpty());
     m_installButton->setEnabled(enabled && !m_installQueue.isEmpty());

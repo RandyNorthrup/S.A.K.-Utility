@@ -192,7 +192,7 @@ void TestDnsDiagnosticTool::isSupportedRecordType_acceptsKnownRejectsUnknown() {
     // The acceptance guard is the ONLY normalization boundary: mapRecordType
     // (dns_diagnostic_tool.cpp:130) upper-cases and nothing else, then falls through to
     // DNS_TYPE_A (:136). Anything this guard normalizes away that the mapper does not
-    // clears the gate at :294 and silently issues an A query labelled with the caller's
+    // clears the gate at :294 and silently issues an A query labeled with the caller's
     // raw string -- the R5-P10-31 coercion bug. Pin case folding as the only normalization.
     QVERIFY(!DnsDiagnosticTool::isSupportedRecordType(QStringLiteral(" MX ")));
     QVERIFY(!DnsDiagnosticTool::isSupportedRecordType(QStringLiteral("MX ")));

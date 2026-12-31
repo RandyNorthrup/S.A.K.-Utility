@@ -8,11 +8,15 @@
 
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
+#include "sak/network_adapter_inspector.h"
 #include "sak/process_runner.h"
 
+#include <QDeadlineTimer>
 #include <QHostAddress>
+#include <QThread>
 
 #include <algorithm>
+#include <chrono>
 
 namespace sak {
 
@@ -352,6 +356,53 @@ AdapterAdminOutcome setAdapterStaticIpv4(const QString& adapter_name,
     return add_gateway;
 }
 
+namespace {
+
+/// What the adapter reads back as, for the end of a static setup's message.
+QString readBackText(const NetworkAdapterInfo& adapter) {
+    const auto listed = [](const QVector<QString>& values) {
+        return values.isEmpty() ? QStringLiteral("none")
+                                : QStringList(values.cbegin(), values.cend()).join(", ");
+    };
+    return QStringLiteral("Address %1, gateway %2, DNS %3")
+        .arg(listed(adapter.ipv4Addresses),
+             adapter.ipv4Gateway.isEmpty() ? QStringLiteral("none") : adapter.ipv4Gateway,
+             listed(adapter.ipv4DnsServers));
+}
+
+}  // namespace
+
+AdapterAdminOutcome setAdapterStaticIpv4Setup(const QString& adapter_name,
+                                              const StaticIpv4Setup& setup,
+                                              AdapterIpv4Dialect dialect,
+                                              const AdapterReadback& read_back) {
+    AdapterAdminOutcome set =
+        setAdapterStaticIpv4(adapter_name, setup.address, setup.mask, setup.gateway, dialect);
+    if (!set.succeeded) {
+        return set;
+    }
+    if (!setup.dns_servers.isEmpty()) {
+        const DnsApplyOutcome dns =
+            setAdapterStaticDns(adapter_name, setup.dns_servers, dialect.dns_registration);
+        if (!dns.succeeded) {
+            return {
+                .succeeded = false,
+                .message = QStringLiteral(
+                               "Set the static address on '%1', but its DNS servers could not "
+                               "be kept. %2")
+                               .arg(adapter_name, dns.message),
+            };
+        }
+    }
+    const std::optional<NetworkAdapterInfo> now = read_back(adapter_name);
+    return {
+        .succeeded = true,
+        .message = now.has_value()
+                       ? QStringLiteral("%1. %2").arg(set.message, readBackText(*now))
+                       : set.message + QStringLiteral(" (could not read the adapter back)"),
+    };
+}
+
 DnsApplyOutcome setAdapterStaticDns(const QString& adapter_name,
                                     const QStringList& servers,
                                     DnsRegistration registration) {
@@ -390,19 +441,109 @@ DnsApplyOutcome setAdapterStaticDns(const QString& adapter_name,
     return {true, true, primary.message};
 }
 
+namespace {
+
+/// How often the read-back looks for the lease while it waits.
+constexpr int kDhcpReadbackPollMs = 500;
+
+/// The first IPv4 address that a DHCP server gave, not a 169.254 self-assigned one.
+QString leasedIpv4(const NetworkAdapterInfo& adapter) {
+    const auto found = std::ranges::find_if(adapter.ipv4Addresses, [](const auto& a) {
+        return !a.startsWith(QStringLiteral("169.254."));
+    });
+    return found == adapter.ipv4Addresses.cend() ? QString() : *found;
+}
+
+/// Waits up to @p wait_ms for @p adapter_name to read back a leased address and a gateway, and
+/// records what it read last in @p outcome.
+void readBackLease(const QString& adapter_name,
+                   const AdapterReadback& read_back,
+                   int wait_ms,
+                   DhcpApplyOutcome& outcome) {
+    const QDeadlineTimer deadline(std::max(wait_ms, 0));
+    while (true) {
+        if (const auto adapter = read_back(adapter_name); adapter.has_value()) {
+            outcome.ipv4_address = leasedIpv4(*adapter);
+            outcome.ipv4_gateway = adapter->ipv4Gateway;
+            outcome.ipv4_dns = QStringList(adapter->ipv4DnsServers.cbegin(),
+                                           adapter->ipv4DnsServers.cend());
+            outcome.lease_obtained = !outcome.ipv4_address.isEmpty() &&
+                                     !outcome.ipv4_gateway.isEmpty();
+        }
+        if (outcome.lease_obtained || deadline.hasExpired()) {
+            return;
+        }
+        QThread::sleep(std::chrono::milliseconds(
+            std::min<qint64>(kDhcpReadbackPollMs, std::max<qint64>(deadline.remainingTime(), 1))));
+    }
+}
+
+/// The switch succeeded (its own message says how); add what the lease brought, or that it has not
+/// come yet.
+QString leaseMessage(const DhcpApplyOutcome& outcome, const AdapterAdminOutcome& renew) {
+    const QString& switched = outcome.message;
+    if (outcome.lease_obtained) {
+        return QStringLiteral("%1. Address %2, gateway %3, DNS %4")
+            .arg(switched,
+                 outcome.ipv4_address,
+                 outcome.ipv4_gateway,
+                 outcome.ipv4_dns.isEmpty() ? QStringLiteral("none")
+                                            : outcome.ipv4_dns.join(QStringLiteral(", ")));
+    }
+    const QString why = renew.succeeded ? QString() : QStringLiteral(" (%1)").arg(renew.message);
+    if (!outcome.ipv4_address.isEmpty()) {
+        return QStringLiteral(
+                   "%1. DHCP enabled, waiting for a default gateway: address %2, no gateway yet%3")
+            .arg(switched, outcome.ipv4_address, why);
+    }
+    return QStringLiteral(
+               "%1. DHCP enabled, waiting for an address: no lease from a DHCP server yet%2")
+        .arg(switched, why);
+}
+
+}  // namespace
+
+void completeDhcpSwitch(const QString& adapter_name,
+                        DhcpApplyOutcome& outcome,
+                        const AdapterReadback& read_back,
+                        int lease_wait_ms) {
+    // Ask for the lease now rather than when Windows next gets round to it: from a static setup
+    // the adapter otherwise had no default gateway until then. A renew that fails (no DHCP server
+    // answering) is not a failed switch; the read-back below says what the adapter has.
+    const AdapterAdminOutcome renew = renewAdapterDhcpLease(adapter_name);
+    readBackLease(adapter_name, read_back, lease_wait_ms, outcome);
+    outcome.message = leaseMessage(outcome, renew);
+}
+
+DhcpApplyOutcome enableAdapterDhcp(const QString& adapter_name) {
+    return enableAdapterDhcp(adapter_name, NetworkAdapterInspector::findAdapter, kDhcpLeaseWaitMs);
+}
+
+DhcpApplyOutcome enableAdapterDhcp(const QString& adapter_name,
+                                   const AdapterReadback& read_back,
+                                   int lease_wait_ms) {
+    DhcpApplyOutcome outcome = setAdapterDhcpMode(adapter_name);
+    if (outcome.succeeded) {
+        completeDhcpSwitch(adapter_name, outcome, read_back, lease_wait_ms);
+    }
+    return outcome;
+}
+
 DhcpApplyOutcome setAdapterDhcpMode(const QString& adapter_name) {
     if (adapter_name.trimmed().isEmpty()) {
-        return {false, false, QStringLiteral("No adapter name was supplied")};
+        DhcpApplyOutcome refused;
+        refused.message = QStringLiteral("No adapter name was supplied");
+        return refused;
     }
 
     const AdapterAdminOutcome address =
         runAdapterNetsh(adapterDhcpAddressArgs(adapter_name),
                         QStringLiteral("Set '%1' to automatic (DHCP)").arg(adapter_name));
     if (!address.succeeded) {
-        return {
-            false,
-            false,
-            QStringLiteral("Failed to enable DHCP on '%1'. %2").arg(adapter_name, address.message)};
+        DhcpApplyOutcome failed;
+        failed.message =
+            QStringLiteral("Failed to enable DHCP on '%1'. %2").arg(adapter_name, address.message);
+        return failed;
     }
 
     // The DNS-to-automatic step gets its OWN failure rule rather than the shared one. netsh reports
@@ -413,11 +554,12 @@ DhcpApplyOutcome setAdapterDhcpMode(const QString& adapter_name) {
     // static servers, which is a real partial result.
     const QString netsh_exe = sak::system32Path(QStringLiteral("netsh.exe"));
     if (netsh_exe.isEmpty()) {
-        return {false,
-                false,
-                QStringLiteral("Set '%1' IPv4 to automatic (DHCP), but the System32 netsh.exe path "
-                               "could not be resolved for the DNS step")
-                    .arg(adapter_name)};
+        DhcpApplyOutcome failed;
+        failed.message = QStringLiteral(
+                             "Set '%1' IPv4 to automatic (DHCP), but the System32 netsh.exe path "
+                             "could not be resolved for the DNS step")
+                             .arg(adapter_name);
+        return failed;
     }
     const ProcessResult dns =
         sak::runProcess(netsh_exe, adapterDhcpDnsArgs(adapter_name), sak::kTimerNetshWaitMs);
@@ -426,16 +568,21 @@ DhcpApplyOutcome setAdapterDhcpMode(const QString& adapter_name) {
                             dns_detail.contains(QStringLiteral("error"), Qt::CaseInsensitive) ||
                             (!dns.succeeded() && dns_detail.isEmpty());
     if (dns_failed) {
-        return {false,
-                false,
-                QStringLiteral("Set '%1' IPv4 to automatic (DHCP), but DNS could NOT be set to "
-                               "automatic -- it is still pinned to the previous servers%2")
-                    .arg(adapter_name,
-                         dns_detail.isEmpty() ? QString() : QStringLiteral(": ") + dns_detail)};
+        DhcpApplyOutcome failed;
+        failed.message = QStringLiteral(
+                             "Set '%1' IPv4 to automatic (DHCP), but DNS could NOT be set to "
+                             "automatic -- it is still pinned to the previous servers%2")
+                             .arg(adapter_name,
+                                  dns_detail.isEmpty() ? QString()
+                                                       : QStringLiteral(": ") + dns_detail);
+        return failed;
     }
-    return {true,
-            true,
-            QStringLiteral("Set '%1' to automatic (DHCP), including DNS").arg(adapter_name)};
+    DhcpApplyOutcome switched;
+    switched.succeeded = true;
+    switched.dns_switched = true;
+    switched.message =
+        QStringLiteral("Set '%1' to automatic (DHCP), including DNS").arg(adapter_name);
+    return switched;
 }
 
 // ---------------------------------------------------------------------------

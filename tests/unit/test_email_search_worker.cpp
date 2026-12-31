@@ -386,7 +386,7 @@ void TestEmailSearchWorker::cancelBeforeSearchDoesNotPoisonNextSearch() {
 
     QCOMPARE(done_spy.count(), 1);
     QCOMPARE(hit_spy.count(), 1);
-    QCOMPARE(cancel_spy.count(), 0);  // a finished run is COMPLETE, never also cancelled
+    QCOMPARE(cancel_spy.count(), 0);              // a finished run is COMPLETE, never also canceled
     QCOMPARE(done_spy.first().at(0).toInt(), 1);  // the run was not cut short
     // The hit must carry the matching message verbatim: subject/sender/date/type/container are
     // filled by searchMessagePage (email_search_worker.cpp:290-298) and are read by nothing

@@ -89,7 +89,7 @@ bool nameWorkLeftToWindows(PartitionExecutionResult* result) {
 
 void markCancelled(PartitionExecutionResult* result) {
     result->cancelled = true;
-    result->message = QStringLiteral("Partition operation batch cancelled");
+    result->message = QStringLiteral("Partition operation batch canceled");
     if (nameWorkLeftToWindows(result)) {
         return;  // That step's message carries its cleanup too.
     }
@@ -229,7 +229,7 @@ QString PartitionExecutor::localFailureMessage(const QString& std_err,
                                                bool cancelled,
                                                bool timed_out) {
     if (cancelled) {
-        return QStringLiteral("Command cancelled");
+        return QStringLiteral("Command canceled");
     }
     if (timed_out) {
         return QStringLiteral("Command timed out");
@@ -421,15 +421,27 @@ void PartitionExecutor::relayOutputLine(StepOutputState* state, const QString& l
         }
         return;
     }
+    if (marker->percent) {
+        // A Progress line counts only for the phase it names, while that phase is open.
+        if (state->phase && state->phase->marker.work == marker->work) {
+            noteWindowsContinuedProgress(*state->phase,
+                                         *marker->percent,
+                                         QDateTime::currentDateTime());
+            Q_EMIT windowsPhaseProgressed(*state->phase);
+        }
+        return;
+    }
     if (marker->begin) {
         state->open_phase = *marker;
         const WindowsContinuedPhase phase{.step_summary = state->step_summary,
                                           .marker = *marker,
                                           .started_at = QDateTime::currentDateTime()};
+        state->phase = phase;
         Q_EMIT logMessage(windowsContinuedPhaseNotice(phase));
         Q_EMIT windowsPhaseStarted(phase);
         return;
     }
+    state->phase.reset();
     if (state->open_phase) {
         Q_EMIT logMessage(
             QStringLiteral("%1: Windows is no longer carrying out %2.")
@@ -453,7 +465,7 @@ void PartitionExecutor::noteWorkLeftToWindows(
         return;
     }
     // The End marker is written from a finally block, so an open phase means the script was
-    // killed -- cancelled, timed out, or its helper gone -- while Windows had the work.
+    // killed -- canceled, timed out, or its helper gone -- while Windows had the work.
     const auto phase = streamed_phase ? streamed_phase
                                       : openWindowsContinuedPhase(step->stdout_text);
     if (!phase) {
@@ -484,7 +496,7 @@ PartitionExecutionStep PartitionExecutor::stepFromElevatedTask(const PartitionOp
     if (data.value(QStringLiteral("cancelled")).toBool(false) || cancel_requested) {
         step.success = false;
         step.cancelled = true;
-        step.error_message = QStringLiteral("Command cancelled");
+        step.error_message = QStringLiteral("Command canceled");
     }
     return step;
 }
@@ -565,10 +577,10 @@ PartitionExecutionStep PartitionExecutor::executeElevatedScript(const PartitionO
     if (m_cancelled.load(std::memory_order_relaxed)) {
         // A cancel that raced in before the broker was registered would have found
         // m_active_broker null and been unable to stop this task. Now that the broker is
-        // registered, re-check so a cancelled batch never launches the elevated
+        // registered, re-check so a canceled batch never launches the elevated
         // (destructive) task through the gap.
         step.cancelled = true;  // and nothing was sent
-        step.error_message = QStringLiteral("Command cancelled");
+        step.error_message = QStringLiteral("Command canceled");
         return step;
     }
     QJsonObject payload;

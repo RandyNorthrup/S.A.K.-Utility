@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "name": "Rescue data from a failing drive",
+  "group": "Data",
+  "icon": "rescue",
+  "summary": "Confirm the drive is failing with SMART, image it once to a healthy disk, recover the customer's files from the image, and check the priority data first.",
+  "order": 160,
+  "guidance": [
+    "skill:drive-health-diagnostics",
+    "instruction:evidence_policy",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin the failing drive rescue",
+      "sub": "Read once, write never",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "smart-first",
+      "kind": "step",
+      "title": "Read SMART first",
+      "body": "Read the drive's SMART health before anything else touches it. Reallocated, pending or uncorrectable sectors, or a drive that drops off the bus, confirm it is failing. Note the model, size and serial number so the source is never confused with the target.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "diagnostics.smart_scan",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The failing drive's model, size, serial, SMART verdict and sector counts.",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "no-writes",
+      "kind": "gotcha",
+      "title": "No chkdsk /f and no writes to the failing drive",
+      "body": "Every write and every repair pass can finish off a failing drive and overwrite what could be recovered. Do not run chkdsk /f or /r, defragment, install recovery software onto it, or save anything to it. Boot Windows from it no more than you must. Image it first, then work on the image.",
+      "x": 300,
+      "y": 100
+    },
+    {
+      "id": "image-drive",
+      "kind": "step",
+      "title": "Image the drive to another disk",
+      "body": "Connect a healthy disk with more free space than the failing drive's size. In S.A.K.'s imaging tool, image the failing drive onto the healthy disk. Check the source and target by model, size and serial before you start; never choose the failing drive as the target. If the tool offers to skip unreadable areas, let it, and note them rather than retrying the same area over and over.",
+      "checks": [
+        "Source and target were confirmed by model, size and serial",
+        "The image finished, or the point where it stopped is recorded"
+      ],
+      "evidence": "Source and target model, size and serial; the image file path and size; any unreadable areas the tool reported.",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "recover-files",
+      "kind": "step",
+      "title": "Recover files from the image",
+      "body": "Open the image, not the failing drive, in S.A.K.'s Recovery tool and scan it for recoverable files. Restore the customer's priority folders first, then the rest, to a folder on another healthy drive, never onto the failing drive. Keep the folder structure where the tool can.",
+      "evidence": "The recovery output folder, the file count and size, and the files the tool could not recover.",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "priority-data",
+      "kind": "check",
+      "title": "Check the priority data first",
+      "body": "Open the files the customer named as most important, before anything else: documents, photos, accounts files. A file that opens is recovered; a file that is listed but will not open is not.",
+      "checks": [
+        "Each priority file or folder named at intake was opened",
+        "Files that would not open are listed by name",
+        "The failing drive was not written to at any point"
+      ],
+      "evidence": "The priority files opened, and those that would not open.",
+      "x": 0,
+      "y": 400
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 500
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "smart-first",
+      "type": "flow"
+    },
+    {
+      "from": "smart-first",
+      "to": "no-writes",
+      "type": "attach"
+    },
+    {
+      "from": "smart-first",
+      "to": "image-drive",
+      "type": "flow"
+    },
+    {
+      "from": "image-drive",
+      "to": "recover-files",
+      "type": "flow"
+    },
+    {
+      "from": "recover-files",
+      "to": "priority-data",
+      "type": "flow"
+    },
+    {
+      "from": "priority-data",
+      "to": "report",
+      "type": "flow"
+    }
+  ]
+}

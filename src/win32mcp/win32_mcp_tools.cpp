@@ -3,6 +3,7 @@
 
 #include "sak/win32mcp/win32_mcp_tools.h"
 
+#include "sak/win32mcp/browser_control_status.h"
 #include "sak/win32mcp/browser_extension_installer.h"
 #include "sak/win32mcp/win32_mcp_desktop.h"
 #include "sak/win32mcp/win32_mcp_input.h"
@@ -391,7 +392,11 @@ ToolResult toolClipboardWrite(const QJsonObject& arguments) {
 
 // Combine the installer's summary + detail into one error string.
 QString installerError(const ExtensionInstallResult& r) {
-    return r.detail.isEmpty() ? r.summary : (r.summary + QStringLiteral(": ") + r.detail);
+    QString text = r.detail.isEmpty() ? r.summary : (r.summary + QStringLiteral(": ") + r.detail);
+    if (!r.next_step.isEmpty()) {
+        text += QStringLiteral(" What to do: ") + r.next_step;
+    }
+    return text;
 }
 
 ToolResult toolBrowserExtensionInstall(const QJsonObject&) {
@@ -403,6 +408,7 @@ ToolResult toolBrowserExtensionInstall(const QJsonObject&) {
     return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
                                   {QStringLiteral("summary"), r.summary},
                                   {QStringLiteral("detail"), r.detail},
+                                  {QStringLiteral("next_step"), r.next_step},
                                   {QStringLiteral("state"), installer.stateString()}});
 }
 
@@ -415,15 +421,12 @@ ToolResult toolBrowserExtensionUninstall(const QJsonObject&) {
     return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
                                   {QStringLiteral("summary"), r.summary},
                                   {QStringLiteral("detail"), r.detail},
+                                  {QStringLiteral("next_step"), r.next_step},
                                   {QStringLiteral("state"), installer.stateString()}});
 }
 
 ToolResult toolBrowserExtensionStatus(const QJsonObject&) {
-    const BrowserExtensionInstaller installer;
-    return jsonResult(
-        QJsonObject{{QStringLiteral("state"), installer.stateString()},
-                    {QStringLiteral("crx_present"), installer.crxPresent()},
-                    {QStringLiteral("extension_id"), QString::fromLatin1(kBrowserExtensionId)}});
+    return browserExtensionStatus({});
 }
 
 QJsonObject stringProperty(const QString& description) {
@@ -446,6 +449,39 @@ QJsonObject toolEntry(const QString& name, const QString& description, const QJs
 
 // Desktop-control tools (capture + UIA read, and -- later -- input) and OCR tools live in their
 // own modules; merge their advertised schemas so they appear in the one catalog.
+// The three tools that set up, remove and report the browser-control extension.
+void appendBrowserExtensionCatalog(QJsonArray& tools) {
+    tools.append(toolEntry(
+        QStringLiteral("browser_extension_install"),
+        QStringLiteral("Set up browser control in Chrome so the assistant can drive the browser: "
+                       "registers S.A.K.'s native messaging host, sets the extension's own Chrome "
+                       "policy that lets it connect to S.A.K., and force-installs the shared "
+                       "Chrome Control MCP extension from the Chrome Web Store through user Chrome "
+                       "policy, unless a Chrome profile already has it. Chrome policy can be "
+                       "written only by an administrator: when S.A.K. is not running as one, it "
+                       "says so and changes nothing. Changes user (HKCU) Chrome settings, so it "
+                       "requires confirmation."),
+        toolSchema({}, {})));
+    tools.append(toolEntry(
+        QStringLiteral("browser_extension_uninstall"),
+        QStringLiteral("Remove the S.A.K. browser-control extension from Chrome: deletes our "
+                       "force-install policy entry and the extension's policy that lets it "
+                       "connect to S.A.K. (leaving any other policies intact) and the native "
+                       "messaging host. Needs S.A.K. running as administrator, like turning it "
+                       "on. Chrome removes the extension on its next launch."),
+        toolSchema({}, {})));
+    tools.append(toolEntry(
+        QStringLiteral("browser_extension_status"),
+        QStringLiteral(
+            "Report whether browser control is set up and connected: the force-install "
+            "policy and native host, the copies of the extension Chrome's profiles hold "
+            "(from the store, loaded by hand), whether an organization's machine policy "
+            "controls Chrome's extensions, whether the manual-install folder is there, the "
+            "version Chrome last ran, and a plain-language headline and next step to tell "
+            "the user."),
+        toolSchema({}, {})));
+}
+
 void appendModuleCatalogs(QJsonArray& tools) {
     for (const QJsonValue& entry : desktopToolCatalog()) {
         tools.append(entry);
@@ -510,28 +546,38 @@ QJsonArray toolCatalog() {
         toolSchema(QJsonObject{{QStringLiteral("text"),
                                 stringProperty(QStringLiteral("Text to place on the clipboard."))}},
                    QJsonArray{QStringLiteral("text")})));
-    tools.append(toolEntry(
-        QStringLiteral("browser_extension_install"),
-        QStringLiteral("Set up the S.A.K. browser-control extension in Chrome so the assistant can "
-                       "drive the browser: force-installs the signed extension via user Chrome "
-                       "policy and registers the native messaging host. Restart Chrome to finish. "
-                       "Changes user (HKCU) Chrome policy, so it requires confirmation."),
-        toolSchema({}, {})));
-    tools.append(toolEntry(
-        QStringLiteral("browser_extension_uninstall"),
-        QStringLiteral("Remove the S.A.K. browser-control extension from Chrome: deletes our "
-                       "force-install policy entry (leaving any other policies intact) and the "
-                       "native messaging host. Chrome removes the extension on its next launch."),
-        toolSchema({}, {})));
-    tools.append(toolEntry(
-        QStringLiteral("browser_extension_status"),
-        QStringLiteral(
-            "Report whether the S.A.K. browser-control extension is set up: force-install "
-            "policy and native host presence, whether the extension package is available, "
-            "and the extension id."),
-        toolSchema({}, {})));
+    appendBrowserExtensionCatalog(tools);
     appendModuleCatalogs(tools);
     return tools;
+}
+
+ToolResult browserExtensionStatus(const QJsonObject& running) {
+    const BrowserExtensionInstaller installer;
+    const BrowserControlFacts facts = gatherBrowserControlFacts(installer);
+    const BrowserControlStatus said = describeBrowserControl(facts);
+    QJsonObject status{
+        {QStringLiteral("state"), installer.stateString()},
+        {QStringLiteral("manual_folder_present"), facts.manual_folder},
+        {QStringLiteral("organization_controls_extensions"), facts.organization_controls},
+        {QStringLiteral("copy_from_store"), facts.copies.from_store},
+        {QStringLiteral("copy_loaded_by_hand"), facts.copies.by_hand},
+        {QStringLiteral("status"), browserControlKindString(said.kind)},
+        {QStringLiteral("headline"), said.headline},
+        {QStringLiteral("next_step"), said.next_step},
+        {QStringLiteral("extension_id"), QString::fromLatin1(kBrowserExtensionId)},
+        {QStringLiteral("extension_version"), QString::fromLatin1(kBrowserExtensionVersion)},
+    };
+    if (facts.sighting.has_value()) {
+        status.insert(QStringLiteral("extension_seen"),
+                      QJsonObject{
+                          {QStringLiteral("version"), facts.sighting->extension_version},
+                          {QStringLiteral("at_ms"), facts.sighting->seen_at_ms},
+                      });
+    }
+    if (!running.isEmpty()) {
+        status.insert(QStringLiteral("running"), running);
+    }
+    return jsonResult(status);
 }
 
 ToolResult invokeTool(const QString& name, const QJsonObject& arguments) {

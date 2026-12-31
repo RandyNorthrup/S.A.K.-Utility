@@ -18,6 +18,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QIODevice>
 #include <QSet>
 #include <QtEndian>
@@ -222,6 +223,7 @@ constexpr qsizetype kApfsNxUuidOffset = 0x48;
 constexpr qsizetype kApfsNxKeylockerPaddrOffset = 0x510;
 constexpr qsizetype kApfsVolumeUuidOffset = 0xF0;
 constexpr qsizetype kApfsVolumeFsFlagsOffset = 0x108;
+constexpr qsizetype kApfsVolumeNumSnapshotsOffset = 0xD8;  // apfs_num_snapshots
 constexpr uint64_t kApfsVolumeFsFlagUnencrypted = 0x1;
 constexpr uint64_t kApfsVolumeFsFlagOneKey = 0x8;
 constexpr qsizetype kApfsVolumeNameOffset = 0x2C0;
@@ -248,6 +250,7 @@ constexpr qsizetype kApfsDrecHashedKeyMinBytes = 12;
 constexpr qsizetype kApfsDrecNameLengthOffset = 8;
 constexpr uint32_t kApfsDrecNameLengthMask = 0x3FF;
 constexpr qsizetype kApfsDrecLegacyNameOffset = 10;
+constexpr qsizetype kApfsDrecDateAddedOffset = 8;
 constexpr qsizetype kApfsDrecTypeOffset = 16;
 constexpr uint16_t kApfsDrecTypeMask = 0x000F;
 constexpr qsizetype kApfsXfieldHeaderBytes = 4;
@@ -444,6 +447,7 @@ struct DirectoryRecord {
     uint64_t parent_id{0};
     uint64_t file_id{0};
     uint16_t directory_type{0};
+    uint64_t date_added{0};  // j_drec_val date_added (Finder's Date Added)
 };
 
 struct InodeRecord {
@@ -544,6 +548,7 @@ public:
             return result;
         }
 
+        result.listed_directory = listedDirectoryEntry(*directoryId, normalized);
         QVector<DirectoryRecord> entries = directoryRecordsFor(*directoryId);
         std::ranges::sort(entries, [](const auto& left, const auto& right) {
             return QString::localeAwareCompare(left.name, right.name) < 0;
@@ -558,6 +563,7 @@ public:
             }
             result.entries.append(entryFromRecord(record, normalized));
         }
+        fillVolumeFacts(&result);
         result.volume_name = volumeName_;
         result.ok = result.blockers.isEmpty();
         return result;
@@ -584,12 +590,107 @@ public:
                 result.xattrs.append(xattr);
             }
         }
+        result.stream_xattr_names = unsurfacedStreamXattrNames(target->inode.object_id);
+        fillVolumeFacts(&result);
         result.volume_name = volumeName_;
         result.ok = result.blockers.isEmpty();
         return result;
     }
 
+    // The embedded named attributes (values) and the data-stream attribute names of the inode
+    // at `path` -- a file, symlink or directory; "/" is the volume root -- plus its identity in
+    // entries[0]. A symlink's target is its com.apple.fs.symlink attribute.
+    [[nodiscard]] PartitionApfsFileReadResult readAttributes(const QString& path) {
+        PartitionApfsFileReadResult result;
+        result.file_system = QStringLiteral("APFS");
+        if (!mountAndScan(&result)) {
+            return result;
+        }
+        const QString normalized = cleanPath(path);
+        if (normalized == QStringLiteral("/")) {
+            result.entries.append(listedDirectoryEntry(kApfsRootDirectoryId, normalized));
+        } else {
+            const auto record = resolveFile(normalized, &result);
+            if (!record.has_value()) {
+                return result;
+            }
+            result.entries.append(entryFromRecord(*record, parentPathOf(normalized)));
+        }
+        const uint64_t inode_id = result.entries.constFirst().object_id;
+        for (const auto& xattr : xattrsByInode_.values(inode_id)) {
+            if (xattr.first != QLatin1StringView(kApfsXattrNameCompressed)) {
+                result.xattrs.append(xattr);
+            }
+        }
+        std::ranges::sort(result.xattrs, [](const auto& left, const auto& right) {
+            return left.first < right.first;
+        });
+        result.stream_xattr_names = unsurfacedStreamXattrNames(inode_id);
+        fillVolumeFacts(&result);
+        result.volume_name = volumeName_;
+        result.ok = result.blockers.isEmpty();
+        return result;
+    }
+
+    [[nodiscard]] static QString parentPathOf(const QString& normalized) {
+        const qsizetype slash = normalized.lastIndexOf(QLatin1Char('/'));
+        return slash <= 0 ? QStringLiteral("/") : normalized.left(slash);
+    }
+
+    // Every folder reachable from the top folder that holds more than maxItems directory
+    // entries, the fullest first, from ONE scan. A writer preflight: listing each folder in turn
+    // re-scans the whole volume per folder and stops at its cap, so it can name neither every
+    // folder nor its real count.
+    [[nodiscard]] PartitionApfsFileReadResult foldersOverLimit(
+        int max_items, QVector<PartitionApfsFolderItemCount>* out) {
+        PartitionApfsFileReadResult result;
+        result.file_system = QStringLiteral("APFS");
+        if (!mountAndScan(&result)) {
+            return result;
+        }
+        QHash<uint64_t, int> counts;
+        QHash<uint64_t, const DirectoryRecord*> folders;
+        for (const auto& record : directoryRecords_) {
+            counts.insert(record.parent_id, counts.value(record.parent_id) + 1);
+            if (record.directory_type == kApfsDirTypeDirectory) {
+                folders.insert(record.file_id, &record);
+            }
+        }
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+            if (it.value() <= max_items) {
+                continue;
+            }
+            if (const auto path = reachableFolderPath(it.key(), folders)) {
+                out->append({.path = *path, .items = it.value()});
+            }
+        }
+        std::ranges::sort(*out, [](const auto& left, const auto& right) {
+            return left.items != right.items ? left.items > right.items : left.path < right.path;
+        });
+        result.ok = result.blockers.isEmpty();
+        return result;
+    }
+
 private:
+    // The "/"-joined path of folder `id`, walking up its parents to the top folder; nullopt when
+    // the walk does not reach it (an orphan, the private folder, or a parent cycle in a hostile
+    // image), matching what a writer's walk down from the top folder can see.
+    [[nodiscard]] static std::optional<QString> reachableFolderPath(
+        uint64_t id, const QHash<uint64_t, const DirectoryRecord*>& folders) {
+        QStringList parts;
+        QSet<uint64_t> seen;
+        while (id != kApfsRootDirectoryId) {
+            const DirectoryRecord* record = folders.value(id, nullptr);
+            if (record == nullptr || seen.contains(id)) {
+                return std::nullopt;
+            }
+            seen.insert(id);
+            parts.prepend(record->name);
+            id = record->parent_id;
+        }
+        return QStringLiteral("/") + parts.join(QLatin1Char('/'));
+    }
+
     [[nodiscard]] bool mountAndScan(PartitionApfsFileReadResult* result) {
         return mount(result) && scanFileSystem(result);
     }
@@ -666,6 +767,7 @@ private:
 
     [[nodiscard]] std::optional<ObjectMapValue> resolveVolumeMapping(
         const QByteArray& nxBlock, PartitionApfsFileReadResult* result) {
+        m_volume_count = liveVolumeCount(nxBlock);
         const auto fsOid = firstVolumeOid(nxBlock);
         if (!fsOid.has_value()) {
             result->blockers.append(QStringLiteral("APFS container has no volume OID"));
@@ -712,6 +814,7 @@ private:
         const uint64_t volumeIncompatible = le64(volumeBlock,
                                                  kApfsVolumeIncompatibleFeaturesOffset);
         volumeCaseInsensitive_ = (volumeIncompatible & kApfsVolumeIncompatCaseInsensitive) != 0;
+        m_snapshot_count = le64(volumeBlock, kApfsVolumeNumSnapshotsOffset);
         if ((volumeIncompatible & kApfsVolumeIncompatIncompleteRestore) != 0) {
             result->blockers.append(QStringLiteral("APFS volume has incomplete-restore state"));
             return false;
@@ -1344,10 +1447,50 @@ private:
         return false;
     }
 
-    [[nodiscard]] std::optional<uint64_t> firstVolumeOid(const QByteArray& nxBlock) const {
+    [[nodiscard]] static uint32_t liveVolumeCount(const QByteArray& nx_block) {
         const uint32_t maxFileSystems =
-            std::min<uint32_t>(le32(nxBlock, kApfsNxMaxFileSystemsOffset), kApfsMaxFileSystems);
+            std::min<uint32_t>(le32(nx_block, kApfsNxMaxFileSystemsOffset), kApfsMaxFileSystems);
+        uint32_t count = 0;
         for (uint32_t index = 0; index < maxFileSystems; ++index) {
+            count += static_cast<uint32_t>(
+                le64(nx_block,
+                     kApfsNxFsOidArrayOffset +
+                         (static_cast<qsizetype>(index) * kApfsObjectIdBytes)) != 0);
+        }
+        return count;
+    }
+
+    void fillVolumeFacts(PartitionApfsFileReadResult* result) const {
+        result->volume_count = m_volume_count;
+        result->case_sensitive = !volumeCaseInsensitive_;
+        result->snapshot_count = m_snapshot_count;
+    }
+
+    // The data-stream attributes of `inodeId` that a read does not surface. A compressed
+    // file's com.apple.decmpfs and com.apple.ResourceFork are its compressed content, which
+    // the read already decoded into its data, so only they are left out for such a file.
+    [[nodiscard]] QStringList unsurfacedStreamXattrNames(uint64_t inode_id) const {
+        // Every compressed file has a com.apple.decmpfs header, embedded or streamed; a
+        // resource fork alone (an uncompressed file's real fork) is user data.
+        const bool compressed = decmpfsByInode_.contains(inode_id) ||
+                                decmpfsStreamByInode_.contains(inode_id);
+        QStringList names;
+        for (const QString& name : m_stream_xattr_names_by_inode.values(inode_id)) {
+            const bool compression_content =
+                name == QLatin1StringView(kApfsXattrNameCompressed) ||
+                (compressed && name == QLatin1StringView(kApfsXattrNameResourceFork));
+            if (!compression_content) {
+                names.append(name);
+            }
+        }
+        names.sort();
+        return names;
+    }
+
+    [[nodiscard]] std::optional<uint64_t> firstVolumeOid(const QByteArray& nxBlock) const {
+        const uint32_t max_file_systems =
+            std::min<uint32_t>(le32(nxBlock, kApfsNxMaxFileSystemsOffset), kApfsMaxFileSystems);
+        for (uint32_t index = 0; index < max_file_systems; ++index) {
             const uint64_t oid = le64(nxBlock,
                                       kApfsNxFsOidArrayOffset +
                                           (static_cast<qsizetype>(index) * kApfsObjectIdBytes));
@@ -1741,6 +1884,7 @@ private:
         const uint16_t flags = le16(node, entry.value_offset + kApfsXattrValueFlagsOffset);
         const uint16_t xdataLen = le16(node, entry.value_offset + kApfsXattrValueXdataLenOffset);
         if ((flags & kApfsXattrDataEmbedded) == 0) {
+            m_stream_xattr_names_by_inode.insert(objectId, name);
             captureStreamXattr(node, entry, objectId, name, flags);
             return true;
         }
@@ -1797,6 +1941,7 @@ private:
         record.parent_id = parentId;
         record.name = name;
         record.file_id = le64(node, entry.value_offset);
+        record.date_added = le64(node, entry.value_offset + kApfsDrecDateAddedOffset);
         record.directory_type = le16(node, entry.value_offset + kApfsDrecTypeOffset) &
                                 kApfsDrecTypeMask;
         directoryRecords_.append(record);
@@ -2023,7 +2168,48 @@ private:
             entry.has_inode_metadata = true;
         }
         entry.type = entryTypeName(record.directory_type, mode);
+        entry.xattr_names = namedAttributeNames(record.file_id);
+        entry.date_added = record.date_added;
         return entry;
+    }
+
+    // The listed directory's own inode (identity and attribute names), which no child record
+    // carries -- for the volume root in particular.
+    [[nodiscard]] PartitionApfsFileEntry listedDirectoryEntry(uint64_t directory_id,
+                                                              const QString& path) const {
+        PartitionApfsFileEntry entry;
+        entry.path = path;
+        entry.name = path == QStringLiteral("/") ? QString() : path.section(QLatin1Char('/'), -1);
+        entry.object_id = directory_id;
+        entry.directory = true;
+        const auto inode = inodeById_.constFind(directory_id);
+        if (inode != inodeById_.cend()) {
+            entry.mode = inode->mode;
+            entry.uid = inode->owner;
+            entry.gid = inode->group;
+            entry.bsd_flags = inode->bsd_flags;
+            entry.create_time = inode->create_time;
+            entry.mod_time = inode->mod_time;
+            entry.change_time = inode->change_time;
+            entry.access_time = inode->access_time;
+            entry.has_inode_metadata = true;
+        }
+        entry.xattr_names = namedAttributeNames(directory_id);
+        return entry;
+    }
+
+    // Every named attribute of `inodeId`, embedded or data-stream, sorted; the compressed-content
+    // attribute (com.apple.decmpfs) is internal and left out, as readFile leaves it out.
+    [[nodiscard]] QStringList namedAttributeNames(uint64_t inode_id) const {
+        QStringList names;
+        for (const auto& xattr : xattrsByInode_.values(inode_id)) {
+            names.append(xattr.first);
+        }
+        names.append(m_stream_xattr_names_by_inode.values(inode_id));
+        names.removeAll(QString::fromLatin1(kApfsXattrNameCompressed));
+        names.sort();
+        names.removeDuplicates();
+        return names;
     }
 
     // Resolve the per-file AES-XTS key for an extent: an empty QByteArray when the
@@ -2365,6 +2551,8 @@ private:
     // APFS_INCOMPAT_CASE_INSENSITIVE: default volumes are case-insensitive (the common case);
     // a case-SENSITIVE volume needs exact-case path lookups. Set from the volume superblock.
     bool volumeCaseInsensitive_{true};
+    uint64_t m_snapshot_count{0};  // apfs_num_snapshots of the read volume
+    uint32_t m_volume_count{0};    // nonzero nx_fs_oid slots in the container superblock
     QByteArray containerUuid_;
     uint64_t keylockerPaddr_{0};
     QByteArray vek_;  // 32-byte AES-XTS volume key (empty = locked / unencrypted)
@@ -2393,6 +2581,9 @@ private:
     // Every (object id, attribute name) seen in the scan, embedded or data-stream, so a second
     // record for one attribute is refused instead of shadowing or repeating the first.
     QSet<std::pair<uint64_t, QString>> xattrNames_;
+    // Every data-stream (non-embedded) named attribute, keyed by owning inode id, so a read
+    // can name the ones it does not surface instead of dropping them unseen.
+    QMultiHash<uint64_t, QString> m_stream_xattr_names_by_inode;
 };
 
 struct ApfsExportFrame {
@@ -2613,6 +2804,20 @@ PartitionApfsFileReadResult PartitionApfsFileSystemReader::listDirectoryFromImag
     });
 }
 
+PartitionApfsFolderItemCountResult PartitionApfsFileSystemReader::foldersOverLimitFromImage(
+    const QString& image_path, int max_items, const QString& credential) {
+    PartitionApfsFolderItemCountResult counted;
+    const auto scan = withOpenedApfsImage(image_path, [&](QIODevice* device) {
+        return ApfsReader(device, credential).foldersOverLimit(max_items, &counted.folders);
+    });
+    counted.ok = scan.ok;
+    counted.blockers = scan.blockers;
+    if (!counted.ok) {
+        counted.folders.clear();
+    }
+    return counted;
+}
+
 PartitionApfsFileReadResult PartitionApfsFileSystemReader::readFile(QIODevice* device,
                                                                     const QString& path,
                                                                     uint64_t max_bytes,
@@ -2624,6 +2829,13 @@ PartitionApfsFileReadResult PartitionApfsFileSystemReader::readFileFromImage(
     const QString& image_path, const QString& path, uint64_t max_bytes, const QString& credential) {
     return withOpenedApfsImage(image_path, [&](QIODevice* device) {
         return PartitionApfsFileSystemReader::readFile(device, path, max_bytes, credential);
+    });
+}
+
+PartitionApfsFileReadResult PartitionApfsFileSystemReader::readAttributesFromImage(
+    const QString& image_path, const QString& path, const QString& credential) {
+    return withOpenedApfsImage(image_path, [&](QIODevice* device) {
+        return ApfsReader(device, credential).readAttributes(path);
     });
 }
 

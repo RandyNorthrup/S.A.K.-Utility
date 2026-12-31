@@ -28,7 +28,7 @@ namespace sak {
 enum class ElevationGateResult : uint8_t {
     AlreadyElevated,   ///< Process is already admin -- proceed normally
     RestartRequested,  ///< User accepted restart as admin -- caller should return
-    Declined           ///< User declined elevation -- caller should abort or degrade
+    Declined,          ///< User declined elevation -- caller should abort or degrade
 };
 
 /// @brief Return the dialog-free gate result when elevation already satisfies the request.
@@ -72,7 +72,7 @@ inline bool relaunchElevated(QWidget* parent) {
 ///         Declined when it was declined, refused or failed.
 inline ElevationGateResult requestElevatedRestart(QWidget* parent) {
     RunningWorkExitGuard* guard = nullptr;
-    for (QWidget* widget = parent; widget != nullptr && guard == nullptr;
+    for (const QWidget* widget = parent; widget != nullptr && guard == nullptr;
          widget = widget->parentWidget()) {
         guard = widget->findChild<RunningWorkExitGuard*>(QString(), Qt::FindDirectChildrenOnly);
     }
@@ -88,7 +88,7 @@ inline ElevationGateResult requestElevatedRestart(QWidget* parent) {
     }
     const QPointer<QWidget> deferred_parent(parent);
     if (guard->proceedNowOrAfterCancelling(RunningWorkExitGuard::Intent::RestartElevated,
-                                           [deferred_parent]() {
+                                           [deferred_parent] {
                                                relaunchElevated(deferred_parent.data());
                                            })) {
         return relaunchElevated(parent) ? ElevationGateResult::RestartRequested
@@ -118,7 +118,7 @@ inline ElevationGateResult requestElevatedRestart(QWidget* parent) {
 
     sak::logInfo("Elevation gate triggered for: {}", feature.toStdString());
 
-    auto response = sak::showQuestionLogged(
+    const auto response = sak::showQuestionLogged(
         parent,
         QObject::tr("Administrator Required"),
         QObject::tr("%1 requires administrator privileges.\n\n"

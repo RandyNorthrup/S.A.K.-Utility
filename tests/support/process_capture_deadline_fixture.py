@@ -13,7 +13,7 @@ import time
 POLL_SECONDS = 0.005
 MAX_RECEIPT_DELAY_MS = 10000
 
-# Each wait for the outer test's acknowledgement must outlast the window the outer side
+# Each wait for the outer test's acknowledgment must outlast the window the outer side
 # (scripts/test_process_capture.ps1) gives itself to produce it. Otherwise a slow but valid outer
 # side loses the race and the fixture exits 1 for a reason that is not the case under test: on the
 # 317211fc nightly, stdout-exact under Windows PowerShell 5.1 failed with "expected '0', got '1'"
@@ -32,7 +32,7 @@ OUTPUT_ACK_SECONDS = OUTER_OUTPUT_WINDOW_SECONDS + ACK_MARGIN_SECONDS
 BIND_ACK_SECONDS = OUTER_DEADLINE_WINDOW_SECONDS + ACK_MARGIN_SECONDS
 # How long a fixture lives when nobody stops it. Every case kills the processes it holds, so this
 # bounds only a fixture the outer side lost track of. It must outlast the longest valid output
-# run (the largest receipt delay, two output acknowledgements and the writes) and the deadline
+# run (the largest receipt delay, two output acknowledgments and the writes) and the deadline
 # parent's release wait and holders, which must stay alive until the outer side has checked them
 # inside its 30 s watchdog: 10 + 2 * 15 + 5 = 45 s.
 SELF_EXPIRY_SECONDS = MAX_RECEIPT_DELAY_MS // 1000 + 2 * OUTPUT_ACK_SECONDS + ACK_MARGIN_SECONDS
