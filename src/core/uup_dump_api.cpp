@@ -10,7 +10,7 @@
  * and obtaining direct download links for UUP files.
  *
  * All download URLs point to Microsoft's official CDN servers.
- * File integrity is verified via SHA-1 checksums provided by the API.
+ * File integrity is verified via SHA-256 checksums provided by the API.
  */
 
 #include "sak/uup_dump_api.h"
@@ -582,7 +582,7 @@ bool UupDumpApi::collectValidFiles(const QJsonObject& filesObj, QList<FileInfo>&
         const QString errorMsg =
             QString(
                 "UUP file set incomplete: %1 of %2 entries rejected (unsafe, bad URL, or "
-                "missing/invalid SHA-1). Refusing to build from a partial set.")
+                "missing/invalid SHA-256). Refusing to build from a partial set.")
                 .arg(droppedCount)
                 .arg(filesObj.size());
         sak::logError(errorMsg.toStdString());
@@ -599,12 +599,12 @@ bool UupDumpApi::collectValidFiles(const QJsonObject& filesObj, QList<FileInfo>&
 
 // --- Private Helpers --------------------------------------------------------
 
-bool UupDumpApi::isValidSha1(const QString& sha1) {
-    constexpr int kSha1HexLength = 40;
-    if (sha1.size() != kSha1HexLength) {
+bool UupDumpApi::isValidSha256(const QString& sha256) {
+    constexpr qsizetype kSha256HexLength = 64;
+    if (sha256.size() != kSha256HexLength) {
         return false;
     }
-    return std::ranges::all_of(sha1, [](const QChar ch) {
+    return std::ranges::all_of(sha256, [](const QChar ch) {
         return (ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) ||
                (ch >= QLatin1Char('a') && ch <= QLatin1Char('f')) ||
                (ch >= QLatin1Char('A') && ch <= QLatin1Char('F'));
@@ -665,11 +665,11 @@ bool UupDumpApi::isSafeAria2FileEntry(const FileInfo& info) {
     // A control character (incl. NUL, CR, LF, TAB) in ANY serialized field could truncate the
     // aria2 input line or break out of the record to inject an out=/uri directive.
     return !hasAria2ControlChar(info.fileName) && !hasAria2ControlChar(info.url) &&
-           !hasAria2ControlChar(info.sha1);
+           !hasAria2ControlChar(info.sha256);
 }
 
 // The download URL must parse, be HTTPS (or plain HTTP only for Microsoft's UUP CDN, which serves
-// no HTTPS but is SHA-1 integrity-checked), and be non-empty. Logs the specific reason; a false
+// no HTTPS but is SHA-256 integrity-checked), and be non-empty. Logs the specific reason; a false
 // here trips the incomplete-set refusal rather than shipping an unfetchable entry.
 bool UupDumpApi::isAcceptableDownloadUrl(const FileInfo& info) {
     // Validate download URL scheme
@@ -683,7 +683,7 @@ bool UupDumpApi::isAcceptableDownloadUrl(const FileInfo& info) {
     const QString host = downloadUrl.host().toLower();
     if (scheme == "http" && host.endsWith(".microsoft.com")) {
         // Microsoft's UUP CDN does not support HTTPS -- allow HTTP since
-        // every file is integrity-verified via SHA-1 checksums.
+        // every file is integrity-verified via SHA-256 checksums.
         sak::logDebug("Allowing HTTP Microsoft CDN URL for: " + info.fileName.toStdString());
     } else if (scheme != "https") {
         sak::logWarning("Rejected non-HTTPS download URL for: " + info.fileName.toStdString());
@@ -701,7 +701,7 @@ std::optional<UupDumpApi::FileInfo> UupDumpApi::parseAndValidateFileEntry(
     const QString& key, const QJsonObject& fileObj) {
     FileInfo info;
     info.fileName = key;
-    info.sha1 = fileObj["sha1"].toString();
+    info.sha256 = fileObj.value(QLatin1String("sha256")).toString();
     bool sizeOk = false;
     info.size = fileObj["size"].toString().toLongLong(&sizeOk);
     info.url = fileObj["url"].toString();
@@ -727,12 +727,12 @@ std::optional<UupDumpApi::FileInfo> UupDumpApi::parseAndValidateFileEntry(
         return std::nullopt;
     }
 
-    // Require a well-formed SHA-1: the Microsoft CDN is served over plain HTTP
+    // Require a well-formed SHA-256: the Microsoft CDN is served over plain HTTP
     // (allowed above) purely because each file is integrity-verified. A missing
     // or malformed checksum means we cannot verify it -- reject rather than ship
     // an unverifiable file into the ISO build.
-    if (!isValidSha1(info.sha1)) {
-        sak::logWarning("Rejected file entry with missing/invalid SHA-1: " +
+    if (!isValidSha256(info.sha256)) {
+        sak::logWarning("Rejected file entry with missing/invalid SHA-256: " +
                         info.fileName.toStdString());
         return std::nullopt;
     }

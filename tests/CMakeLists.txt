@@ -4156,7 +4156,7 @@ message(STATUS "Added unit test: test_fuzz_backup_codec")
 
 # test_fuzz_uup_manifest_guard - deterministic mutation-fuzz of the UUP-dump aria2 manifest-entry
 # guard. The UUP dump JSON API is a third-party service; its fileName/url/sha1 fields are serialized
-# into an aria2 input manifest, so isSafeAria2FileEntry()/isValidSha1() are the injection boundary.
+# into an aria2 input manifest, so isSafeAria2FileEntry()/isValidSha256() are the injection boundary.
 # Asserts no crash/hang, determinism, that the guard agrees with an independent oracle, and above all
 # that an oracle-unsafe field is NEVER accepted. Mirrors test_uup_dump_api's link set.
 add_executable(test_fuzz_uup_manifest_guard
@@ -11910,6 +11910,13 @@ add_test(NAME test_web_host_test_labels
                  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_web_host_test_labels.py")
 set_tests_properties(test_web_host_test_labels PROPERTIES TIMEOUT 60)
 
+# scripts/license_headers.py: which files it refuses, and what --fix writes, over planted
+# repositories.
+add_test(NAME test_license_headers
+         COMMAND "${SAK_PYTHON_EXECUTABLE}"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_license_headers.py")
+set_tests_properties(test_license_headers PROPERTIES TIMEOUT 180)
+
 add_test(NAME test_plural_placeholders
          COMMAND "${SAK_PYTHON_EXECUTABLE}"
                  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plural_placeholders.py")
@@ -12752,7 +12759,7 @@ set(_sak_labels_tooling
     test_check_no_raw_hardware_identifiers test_check_no_raw_hardware_identifiers_windows_powershell
     test_check_child_working_directory test_check_child_working_directory_windows_powershell
     test_check_label_colons test_check_label_colons_windows_powershell test_remove_label_colons
-    test_repository_cleanup)
+    test_repository_cleanup test_license_headers)
 set(_sak_labels_cert test_apple_filesystem_capability_matrix
     test_partition_manager_code_digest test_partition_manager_row_evidence
     test_partition_manager_certification_status test_partition_manager_supplementary_wording

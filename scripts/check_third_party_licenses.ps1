@@ -38,6 +38,8 @@ try {
         "bzip2",
         "XZ Utils (liblzma)",
         "Chocolatey",
+        "7-Zip",
+        "Microsoft Visual C++ runtime",
         "smartmontools",
         "iPerf3",
         "Icons8",

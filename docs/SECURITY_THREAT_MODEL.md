@@ -3,8 +3,12 @@
 ## Scope
 
 This threat model covers the portable Windows application, elevated helper,
-AI assistant, MCP provider gateway, bundled tools, package manager flows, and
-release packaging.
+AI assistant, MCP provider gateway, web pages and email shown in the window,
+Workflows, bundled tools, package manager flows, and release packaging.
+
+[ASSURANCE_CASE.md](ASSURANCE_CASE.md) argues that the controls below are in place,
+[ARCHITECTURE.md](ARCHITECTURE.md) shows the parts, and [CRYPTOGRAPHY.md](CRYPTOGRAPHY.md)
+lists every algorithm.
 
 ## Assets
 
@@ -21,6 +25,8 @@ release packaging.
 - MCP provider boundary to local Win32 automation.
 - Package metadata/downloads to local installer execution.
 - Remote documentation providers to prompt context.
+- Web content in the window (the chat page, the Workflows page, an email) to the program.
+- A workflow file from another drive or person to the steps S.A.K. runs.
 - Build system to portable release artifact.
 - Elevated Advanced Uninstall to other accounts' registry hives and profiles.
 - An offline Windows drive (a dead PC) to this PC's registry and data folder.
@@ -66,6 +72,9 @@ release packaging.
 | Elevated helper | Privilege escalation | narrow task protocol, input validation, signature verification |
 | MCP Win32 automation | UI control outside intended app | provider allowlist, app manifests, availability preflight |
 | Remote docs MCP | Prompt injection from docs | read-only provider, no API key, citations/context separation |
+| Email preview | A message runs script, loads a tracker or reaches the program | JavaScript off, no network, no channel to the program, one fixed document, Chromium's sandbox; see "Web pages and email" below |
+| Chat and Workflows pages | Model text or a workflow's text runs as script and answers a question for the technician | bundled pages only, pinned scripts, no network, high-stakes questions only in a native dialog; see "Web pages and email" below |
+| Workflows | A workflow from somebody else runs something harmful, or hides how dangerous it is | review before an import is saved, every step judged as an assistant's tool call, the higher of two risk classes counts; see "Workflows" below |
 | Replay trace | Secret leakage | strict redaction and max-size caps |
 | Portable packaging | Dev path or local state leak | release smoke, secret scan, package mutable-data guard |
 | Other accounts' hives (Advanced Uninstall) | A hive left loaded (the person gets a temporary profile at sign-in), another account's data deleted unasked | lease-named load, always unloaded, crash sweep; per-account confirmation; account worked out from the path |
@@ -75,6 +84,62 @@ release packaging.
 | Model vendor credentials (API keys, sign-in tokens, the app folder's key vault) | Theft from the drive or the PC; a key sent to the wrong host | the vault `data/credentials/model_vault.sakvault` is the only store (owner ruling D15: plain by default and said so, an optional passphrase; never DPAPI, the Credential Manager, the registry or profile folders), origin-bound use, no-follow writes, exact-value redaction, `docs/AI_PROVIDERS_AND_SIGN_IN_PLAN.md` 4.3 |
 | Browser sign-in callback (`ai_oauth_loopback`) | Another local program or page completes or hijacks a sign-in | 127.0.0.1 only, a random port, alive only while the sign-in waits; one request taken (8 KiB cap), the exact path and the sign-in's state required, PKCE S256, a 10-minute deadline, a fixed page with no script; the browser never inherits an elevated token (`ai_browser_launch`: the desktop shell or nothing) |
 | Sign in with ChatGPT plan tokens | Plan exposed to other tools or users | readable only by the assistant's own turns (`ModelCredentialCaller`), never through the MCP server, the browser bridge or any callable API (a static test checks their sources); one-time revocable consent for unattended use; the ID token verified against the issuer's JWKS before anything is stored; sign-out revokes at OpenAI (plan 4.7) |
+
+## Web pages and email
+
+Three parts of the window are web pages in Qt WebEngine (Chromium): the AI chat, the Workflows page and the email
+preview. All go through one component, `WebHostView`, with two kinds of profile. The decisions and their tests are in
+[WEB_HOST_PLAN.md](WEB_HOST_PLAN.md); the rules are plain functions in `sak_web_host_policy.dll`.
+
+What an attacker can supply: the whole of an email, and the text a model or a workflow puts into the program's own
+pages.
+
+- **The program's own pages** (`TRUSTED`) are compiled into the program. A page may load files of its own bundle and
+  nothing else: no server, no file on the PC, no other bundle. Its content policy names the hash of each script, so text
+  that turns into a script does not run.
+- **An email** (`UNTRUSTED`) is one document built by S.A.K. JavaScript is off. It may load nothing but the pictures
+  S.A.K. put into it, and it has no channel to the program. Script, frames, forms and event attributes are taken out
+  first as well. A link that is not a web or mail address is refused and shown as refused.
+- **Pictures from the internet** in an email are off. When the technician turns them on, S.A.K. fetches them itself,
+  from public addresses only, with size limits, and puts them into the document.
+- **The channel** between a page of the program and the program carries JSON messages only. It lives in a script world
+  the page cannot reach, drops a flood of messages, and refuses to send a page any text that holds a stored key.
+- **No page gets a permission** (camera, location, notifications, clipboard and so on), a new window or a download.
+- **A page cannot approve something dangerous.** Steps that can erase data, that lead to an administrator prompt, or
+  that start Unattended are asked in a native dialog of the program.
+- **Chromium's sandbox is always on**, also when S.A.K. runs as administrator. S.A.K. refuses to show a page when
+  Chromium's remote debugging was turned on from outside.
+- **Nothing is kept.** Profiles are in memory: no cookies, no cache and no history on the disk.
+
+What is left: a flaw in Chromium itself. Email is the content an attacker controls fully, which is why it gets no
+script and no network. Qt's security updates for Chromium come with each new Qt version.
+
+## Workflows
+
+A workflow is a list of steps the technician, the program or the assistant can run. It is stored as JSON in
+`data\flows`, and can be moved between drives as one `.sakflow` file.
+
+What an attacker can supply: a workflow file somebody is talked into importing, or a change to the files of a drive
+that was out of the technician's hands.
+
+- **There is one way to run a step.** A workflow step becomes the same kind of tool call as the assistant's and goes
+  through the same permission engine, approval questions, command checks and log (`flow_harness_host`). Workflows cannot
+  start anything themselves.
+- **The author cannot play down a risk.** The class used is the higher of what the author wrote and what S.A.K. finds in
+  the real command with its values filled in. A workflow whose stated risk is too low cannot be saved or run
+  (`flow_lint`, rule `risk-too-low`).
+- **Values cannot break out of a command.** A placeholder that could reach a shell without being escaped stops the
+  workflow from being saved or run (rule `unsafe-template`).
+- **An import is shown before it is saved:** every command with its risk, every part it adds, and what clashes with
+  something already there. Nothing that exists is replaced (`flow_bundle`).
+- **Step by step** asks before every step, with no "always". **Run all** asks once, at the start, in a native dialog that
+  lists every package step; it then refuses steps that can erase data, and package steps that were not on that list.
+- **A step for one disk** is tied to that disk. It is refused when the disk is no longer the same one.
+- **The built-in workflows** are compiled into the signed program and cannot be changed on the drive.
+- **A change log** in the run's folder records each step that changed the PC.
+
+What is left: a person who reads the review and runs a harmful workflow anyway. Someone who can write to the drive can
+change a stored workflow; the questions above are asked again for the changed steps.
 
 ## Browser control
 

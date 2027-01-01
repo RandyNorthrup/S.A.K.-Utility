@@ -7,6 +7,7 @@
 #include "../support/junction_fixture.h"
 #include "../support/temp_dir_check.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -17,6 +18,7 @@
 #include <QTest>
 
 #include <limits>
+#include <optional>
 
 /**
  * @brief Unit tests for UupIsoBuilder.
@@ -44,6 +46,10 @@ private Q_SLOTS:
     // -- Download-set completeness (B10-21) ------------------
     void missingFiles_allPresentComplete_returnsEmpty();
     void missingFiles_absentOrTruncated_reported();
+
+    // -- The download list ------------------------------------
+    void downloadList_namesTheSha256OfEveryFile();
+    void downloadList_withoutASha256IsNotWritten();
 
     // -- Convert-then-replace (B10-21) -----------------------
     void replaceFinalIso_movesOverExisting();
@@ -321,6 +327,86 @@ void TestUupIsoBuilder::conversionWorkPath_isInTheRunFolderNotBesideTheOutput() 
     QVERIFY(!first.endsWith(".partial"));
 }
 
+
+namespace {
+
+const QByteArray kPayload = QByteArrayLiteral("what Microsoft published");
+
+QString sha256Of(const QByteArray& bytes) {
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
+UupDumpApi::FileInfo listed(const QString& name) {
+    UupDumpApi::FileInfo file;
+    file.fileName = name;
+    file.url = QStringLiteral("http://dl.delivery.mp.microsoft.com/") + name;
+    file.sha256 = sha256Of(kPayload);
+    file.size = kPayload.size();
+    return file;
+}
+
+/// The list aria2c is given for @p files, or nothing when none is written.
+std::optional<QString> downloadList(const QList<UupDumpApi::FileInfo>& files,
+                                    const QString& work_dir) {
+    const QString path = QDir(work_dir).filePath(QStringLiteral("list.txt"));
+    UupIsoBuilder builder;
+    if (!builder.writeDownloadListForTesting(files, work_dir, path)) {
+        return std::nullopt;
+    }
+    QFile list(path);
+    if (!list.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return std::nullopt;
+    }
+    return QString::fromUtf8(list.readAll());
+}
+
+}  // namespace
+
+// Microsoft's CDN answers over plain HTTP: aria2c is told the SHA-256 of each file, and a file
+// from an earlier run is kept only when it has it. A changed file of the right size is fetched
+// again.
+void TestUupIsoBuilder::downloadList_namesTheSha256OfEveryFile() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QDir uups(QDir(dir.path()).filePath(QStringLiteral("UUPs")));
+    QVERIFY(QDir().mkpath(uups.path()));
+    writeFile(uups.filePath(QStringLiteral("kept.esd")), kPayload);
+    QByteArray changed = kPayload;
+    changed[0] = 'W';
+    writeFile(uups.filePath(QStringLiteral("changed.esd")), changed);
+
+    const auto list = downloadList({listed(QStringLiteral("kept.esd")),
+                                    listed(QStringLiteral("changed.esd")),
+                                    listed(QStringLiteral("absent.esd"))},
+                                   dir.path());
+    QVERIFY(list.has_value());
+    QVERIFY2(!list->contains(QStringLiteral("kept.esd")), qPrintable(*list));
+    for (const QString& name : {QStringLiteral("changed.esd"), QStringLiteral("absent.esd")}) {
+        const QString entry = QStringLiteral(
+                                  "http://dl.delivery.mp.microsoft.com/%1\n  out=%1\n"
+                                  "  checksum=sha-256=%2\n")
+                                  .arg(name, sha256Of(kPayload));
+        QVERIFY2(list->contains(entry), qPrintable(*list));
+    }
+}
+
+// Without a SHA-256 nothing says a file is the one Microsoft published, so no list is written, and
+// the size of a file already there does not stand in for it.
+void TestUupIsoBuilder::downloadList_withoutASha256IsNotWritten() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QDir uups(QDir(dir.path()).filePath(QStringLiteral("UUPs")));
+    QVERIFY(QDir().mkpath(uups.path()));
+    writeFile(uups.filePath(QStringLiteral("there.esd")), kPayload);
+
+    for (const QString& name : {QStringLiteral("there.esd"), QStringLiteral("absent.esd")}) {
+        for (const QString& sha256 : {QString(), sha256Of(kPayload).left(40)}) {
+            UupDumpApi::FileInfo file = listed(name);
+            file.sha256 = sha256;
+            QVERIFY2(!downloadList({file}, dir.path()).has_value(), qPrintable(name));
+        }
+    }
+}
 
 // The finished ISO is checked against the build UUP dump says the set is. Without it there is
 // nothing to check against, so the build is refused before anything is downloaded.

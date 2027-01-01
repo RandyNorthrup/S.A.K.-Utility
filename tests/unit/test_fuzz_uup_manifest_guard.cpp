@@ -5,12 +5,12 @@
 /// @brief Mutation-fuzz of the UUP-dump aria2 manifest-entry guard (G14 parser sweep).
 ///
 /// The UUP dump JSON API (api.uupdump.net) is a third-party service; its file records --
-/// fileName, url, and sha1 -- are attacker-influenced strings that SAK serializes into an aria2
+/// fileName, url, and sha256 -- are attacker-influenced strings that SAK serializes into an aria2
 /// input manifest and hands to the downloader. UupDumpApi::isSafeAria2FileEntry() is the security
 /// boundary that stops a malicious record from injecting an out=/uri directive, escaping the
 /// download directory (../), aliasing a drive/ADS (C: / name:stream), opening a reserved DOS device
 /// (CON, NUL, COM1...), or normalizing to a different on-disk name than the one integrity-checked
-/// (trailing dot/space). UupDumpApi::isValidSha1() is the companion checksum gate.
+/// (trailing dot/space). UupDumpApi::isValidSha256() is the companion checksum gate.
 ///
 /// This harness drives both guards over thousands of mutated field strings and, for EVERY input,
 /// checks the verdict against an INDEPENDENT re-derivation of the safety rules (not a copy of the
@@ -22,7 +22,7 @@
 ///   3. The guard AGREES with the independent oracle. The security-critical direction is called out
 ///      separately: an ACCEPT of an oracle-unsafe field is an aria2-injection escape and fails the
 ///      run loudly ([[no-fallbacks-fail-closed]]).
-///   4. isValidSha1() accepts exactly the 40-hex-character digests and nothing else.
+///   4. isValidSha256() accepts exactly the 64-hex-character digests and nothing else.
 
 #include "sak/uup_dump_api.h"
 
@@ -42,7 +42,8 @@ namespace {
 // fuzzed -- so each variant isolates one field's contribution to the verdict.
 const QString kValidName = QStringLiteral("core_en-us.esd");
 const QString kValidUrl = QStringLiteral("https://example.com/a.esd");
-const QString kValidSha1 = QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd80709");
+const QString kValidSha256 =
+    QStringLiteral("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
 
 // C0 control characters (incl. NUL) and DEL -- any of these in a serialized field could truncate an
 // aria2 manifest line or break out of the record. Mirrors uup_dump_api.cpp's own bounds.
@@ -93,11 +94,11 @@ bool oracleUnsafeName(const QString& fileName) {
 // The full entry property: a safe entry has a safe name and no control character in any field.
 bool oracleSafeEntry(const UupDumpApi::FileInfo& info) {
     return !oracleUnsafeName(info.fileName) && !oracleHasControlChar(info.fileName) &&
-           !oracleHasControlChar(info.url) && !oracleHasControlChar(info.sha1);
+           !oracleHasControlChar(info.url) && !oracleHasControlChar(info.sha256);
 }
 
-bool oracleValidSha1(const QString& s) {
-    if (s.size() != 40) {
+bool oracleValidSha256(const QString& s) {
+    if (s.size() != 64) {
         return false;
     }
     for (const QChar ch : s) {
@@ -142,7 +143,7 @@ QString manifestGuardInvariant(const QByteArray& input) {
         UupDumpApi::FileInfo info;
         info.fileName = s;
         info.url = kValidUrl;
-        info.sha1 = kValidSha1;
+        info.sha256 = kValidSha256;
         const QString reason = checkEntrySlot(info, "fileName");
         if (!reason.isEmpty()) {
             return reason;
@@ -153,28 +154,28 @@ QString manifestGuardInvariant(const QByteArray& input) {
         UupDumpApi::FileInfo info;
         info.fileName = kValidName;
         info.url = s;
-        info.sha1 = kValidSha1;
+        info.sha256 = kValidSha256;
         const QString reason = checkEntrySlot(info, "url");
         if (!reason.isEmpty()) {
             return reason;
         }
     }
-    // sha1 slot: control chars here too (hex-shape is isValidSha1's job, checked below).
+    // sha256 slot: control chars here too (hex-shape is isValidSha256's job, checked below).
     {
         UupDumpApi::FileInfo info;
         info.fileName = kValidName;
         info.url = kValidUrl;
-        info.sha1 = s;
-        const QString reason = checkEntrySlot(info, "sha1");
+        info.sha256 = s;
+        const QString reason = checkEntrySlot(info, "sha256");
         if (!reason.isEmpty()) {
             return reason;
         }
     }
-    // isValidSha1: exactly-40-hex, independent oracle.
+    // isValidSha256: exactly-64-hex, independent oracle.
     {
-        const bool got = UupDumpApi::isValidSha1(s);
-        if (got != oracleValidSha1(s)) {
-            return QStringLiteral("isValidSha1 disagrees with the 40-hex oracle");
+        const bool got = UupDumpApi::isValidSha256(s);
+        if (got != oracleValidSha256(s)) {
+            return QStringLiteral("isValidSha256 disagrees with the 64-hex oracle");
         }
     }
     return {};
@@ -211,6 +212,7 @@ private Q_SLOTS:
             QByteArrayLiteral("line\nbreak.esd"),
             QByteArrayLiteral("tab\there.esd"),
             QByteArray("\0nul-lead.esd", 13),
+            QByteArrayLiteral("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
             QByteArrayLiteral("da39a3ee5e6b4b0d3255bfef95601890afd80709"),
             QByteArrayLiteral("https://dl.delivery.mp.microsoft.com/x.esd"),
             QByteArray(),
@@ -234,26 +236,26 @@ private Q_SLOTS:
     // Pin the accept/reject anchors the fuzz oracle is built around: a clean entry is accepted, and
     // each named attack class is rejected. If these drift, the oracle above is meaningless.
     void knownEntriesClassifyAsExpected() {
-        const auto entry = [](const QString& name, const QString& url, const QString& sha1) {
+        const auto entry = [](const QString& name, const QString& url, const QString& sha256) {
             UupDumpApi::FileInfo info;
             info.fileName = name;
             info.url = url;
-            info.sha1 = sha1;
+            info.sha256 = sha256;
             return info;
         };
-        QVERIFY(UupDumpApi::isSafeAria2FileEntry(entry(kValidName, kValidUrl, kValidSha1)));
+        QVERIFY(UupDumpApi::isSafeAria2FileEntry(entry(kValidName, kValidUrl, kValidSha256)));
         QVERIFY(!UupDumpApi::isSafeAria2FileEntry(
-            entry(QStringLiteral("../esc.esd"), kValidUrl, kValidSha1)));
-        QVERIFY(
-            !UupDumpApi::isSafeAria2FileEntry(entry(QStringLiteral("CON"), kValidUrl, kValidSha1)));
+            entry(QStringLiteral("../esc.esd"), kValidUrl, kValidSha256)));
         QVERIFY(!UupDumpApi::isSafeAria2FileEntry(
-            entry(QStringLiteral("a:b.esd"), kValidUrl, kValidSha1)));
+            entry(QStringLiteral("CON"), kValidUrl, kValidSha256)));
         QVERIFY(!UupDumpApi::isSafeAria2FileEntry(
-            entry(QStringLiteral("trail. "), kValidUrl, kValidSha1)));
+            entry(QStringLiteral("a:b.esd"), kValidUrl, kValidSha256)));
         QVERIFY(!UupDumpApi::isSafeAria2FileEntry(
-            entry(kValidName, QStringLiteral("http://x/\ninject"), kValidSha1)));
-        QVERIFY(UupDumpApi::isValidSha1(kValidSha1));
-        QVERIFY(!UupDumpApi::isValidSha1(QStringLiteral("nothex")));
+            entry(QStringLiteral("trail. "), kValidUrl, kValidSha256)));
+        QVERIFY(!UupDumpApi::isSafeAria2FileEntry(
+            entry(kValidName, QStringLiteral("http://x/\ninject"), kValidSha256)));
+        QVERIFY(UupDumpApi::isValidSha256(kValidSha256));
+        QVERIFY(!UupDumpApi::isValidSha256(QStringLiteral("nothex")));
     }
 };
 

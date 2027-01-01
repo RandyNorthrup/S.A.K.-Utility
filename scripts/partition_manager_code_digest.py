@@ -30,6 +30,7 @@ EXCLUDED_PREFIXES = (
 )
 EXCLUDED_NAMES = frozenset(
     {
+        ".bestpractices.json",
         ".gitattributes",
         ".gitignore",
         ".gitleaks.toml",

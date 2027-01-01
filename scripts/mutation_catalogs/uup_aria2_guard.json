@@ -90,15 +90,39 @@
       "find": "!hasAria2ControlChar(info.url)",
       "replace": "true",
       "expect": "killed",
-      "why": "CRLF in the URL could inject an out=/uri directive into the manifest; forcing this term true stops scanning the URL. isSafeAria2FileEntry_rejectsControlCharInUrl asserts !isSafeAria2FileEntry({url=\"...x\\r\\n out=/etc/passwd\"}) with fileName and sha1 safe"
+      "why": "CRLF in the URL could inject an out=/uri directive into the manifest; forcing this term true stops scanning the URL. isSafeAria2FileEntry_rejectsControlCharInUrl asserts !isSafeAria2FileEntry({url=\"...x\\r\\n out=/etc/passwd\"}) with fileName and sha256 safe"
     },
     {
-      "id": "sha1-control-scan-dropped",
+      "id": "sha256-control-scan-dropped",
       "file": "src/core/uup_dump_api.cpp",
-      "find": "!hasAria2ControlChar(info.sha1)",
+      "find": "!hasAria2ControlChar(info.sha256)",
       "replace": "true",
       "expect": "killed",
-      "why": "a control char in the checksum field is serialized into the manifest too; forcing this term true stops scanning sha1. isSafeAria2FileEntry_rejectsControlCharInSha1 asserts !isSafeAria2FileEntry({sha1=\"da39...afd8\\n0709\"}) with fileName and url safe"
+      "why": "a control char in the checksum field is serialized into the manifest too; forcing this term true stops scanning sha256. isSafeAria2FileEntry_rejectsControlCharInSha256 asserts !isSafeAria2FileEntry({sha256=\"e3b0...7852\\n855\"}) with fileName and url safe"
+    },
+    {
+      "id": "file-without-sha256-accepted",
+      "file": "src/core/uup_dump_api.cpp",
+      "find": "if (!isValidSha256(info.sha256)) {",
+      "replace": "if (info.sha256 == info.fileName) {",
+      "expect": "killed",
+      "why": "Microsoft's CDN answers over plain HTTP, so a file without a SHA-256 cannot be checked: aSetWithAFileWithoutASha256IsRefused sends a set with one file that has only a SHA-1 and expects the refusal."
+    },
+    {
+      "id": "sha1-length-accepted",
+      "file": "src/core/uup_dump_api.cpp",
+      "find": "constexpr qsizetype kSha256HexLength = 64;",
+      "replace": "constexpr qsizetype kSha256HexLength = 40;",
+      "expect": "killed",
+      "why": "A SHA-1 would pass for a SHA-256: isValidSha256_rejectsMalformed gives it one."
+    },
+    {
+      "id": "sha1-read-instead",
+      "file": "src/core/uup_dump_api.cpp",
+      "find": "fileObj.value(QLatin1String(\"sha256\"))",
+      "replace": "fileObj.value(QLatin1String(\"sha1\"))",
+      "expect": "killed",
+      "why": "The service sends both. Reading the SHA-1 refuses every set: aSetWithAFileWithoutASha256IsRefused expects the good set and its SHA-256."
     }
   ]
 }

@@ -355,6 +355,8 @@ tramp
 # The Workflows canvas page's entry (resources/web_flows.qrc); its manifest.json is below.
 !resources/web/flows/index.html
 *.json
+# The answers for bestpractices.dev, which reads them from this file.
+!.bestpractices.json
 # The Workflows canvas page's SHA-256 manifest (test_flows_canvas_bundle reads it).
 !resources/web/flows/manifest.json
 !resources/ai/workflows/*.json

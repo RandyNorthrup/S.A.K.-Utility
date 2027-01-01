@@ -81,7 +81,7 @@ static double convertHrSpeedToMBps(double value, const QString& unit) {
 }
 
 // aria2 control-file fields are attacker-influenced (uupdump API). A newline in
-// url/sha1/fileName injects arbitrary aria2 directives; an absolute, drive-qualified,
+// url/fileName injects arbitrary aria2 directives; an absolute, drive-qualified,
 // or ".."-bearing out= value escapes the UUPs download directory. Reject fail-closed.
 static bool isSafeAria2Field(const QString& value) {
     return !value.contains(QLatin1Char('\n')) && !value.contains(QLatin1Char('\r'));
@@ -486,32 +486,25 @@ bool UupIsoBuilder::isFileAlreadyDownloaded(const UupDumpApi::FileInfo& fileInfo
         return false;
     }
 
-    // SHA-1 verification (if hash available)
-    if (!fileInfo.sha1.isEmpty()) {
-        QFile f(filePath);
-        if (!f.open(QIODevice::ReadOnly)) {
-            return false;
-        }
-
-        QCryptographicHash hasher(QCryptographicHash::Sha1);
-        if (!hasher.addData(&f)) {
-            return false;
-        }
-        f.close();
-
-        const QString computedHash = hasher.result().toHex().toLower();
-        if (computedHash != fileInfo.sha1.toLower()) {
-            return false;
-        }
+    // The size alone never makes a file "verified". An entry with no checksum compares unequal
+    // here, and writeAria2Entry then refuses it.
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
     }
-
-    return true;
+    QCryptographicHash hasher(QCryptographicHash::Sha256);
+    if (!hasher.addData(&file)) {
+        return false;
+    }
+    return QString::fromLatin1(hasher.result().toHex()) == fileInfo.sha256.toLower();
 }
 
 bool UupIsoBuilder::writeAria2Entry(QTextStream& stream, const UupDumpApi::FileInfo& fileInfo) {
     // generateAria2InputFile skips any entry with an empty URL before calling here.
     Q_ASSERT(!fileInfo.url.isEmpty());
-    if (!isSafeAria2Field(fileInfo.url) || !isSafeAria2Field(fileInfo.sha1) ||
+    // Microsoft's CDN answers over plain HTTP, so the checksum is the one thing that says a file
+    // is the one Microsoft published: no entry is written without it.
+    if (!isSafeAria2Field(fileInfo.url) || !UupDumpApi::isValidSha256(fileInfo.sha256) ||
         !isSafeAria2OutName(fileInfo.fileName)) {
         sak::logError("Rejected UUP file entry with unsafe aria2 url/out/checksum field");
         return false;
@@ -519,9 +512,7 @@ bool UupIsoBuilder::writeAria2Entry(QTextStream& stream, const UupDumpApi::FileI
     stream << fileInfo.url << "\n";
     stream << "  out=" << fileInfo.fileName << "\n";
 
-    if (!fileInfo.sha1.isEmpty()) {
-        stream << "  checksum=sha-1=" << fileInfo.sha1 << "\n";
-    }
+    stream << "  checksum=sha-256=" << fileInfo.sha256 << "\n";
 
     // Smaller files don't benefit from many connections; save slots for large files
     if (fileInfo.size > 0 && fileInfo.size < kSmallAria2FileThresholdBytes) {
@@ -563,8 +554,8 @@ bool UupIsoBuilder::generateAria2InputFile(const QString& outputPath) {
         if (!writeAria2Entry(stream, fileInfo)) {
             file.close();
             sak::logError(
-                "UUP download-list generation aborted: a file entry failed aria2 safety "
-                "validation (injection/traversal)");
+                "UUP download-list generation aborted: a file entry has no valid SHA-256 or an "
+                "unsafe name or address");
             return false;
         }
         validFiles++;

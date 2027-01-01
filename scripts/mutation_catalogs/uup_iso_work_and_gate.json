@@ -9,7 +9,7 @@
       "id": "work file beside the user's file",
       "file": "src/core/uup_iso_builder.cpp",
       "find": "return QDir(sak::OfflineDeploymentWorker::newWorkDirPath(QStringLiteral(\"uup-iso\")))",
-      "replace": "return QDir(QFileInfo(finalIsoPath).absolutePath())",
+      "replace": "return QDir(QFileInfo(final_iso_path).absolutePath())",
       "expect": "killed",
       "why": "The 0.9.3 placement: conversionWorkPath_isInTheRunFolderNotBesideTheOutput fails."
     },
@@ -28,6 +28,30 @@
       "replace": "return to_download;",
       "expect": "killed",
       "why": "Only the download is checked, and the servicing runs out of room halfway: roomForABuild_isCheckedBeforeAnythingIsDownloaded fails."
+    },
+    {
+      "id": "download list without a checksum",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "!UupDumpApi::isValidSha256(fileInfo.sha256)",
+      "replace": "!isSafeAria2Field(fileInfo.sha256)",
+      "expect": "killed",
+      "why": "aria2c would be given a file it cannot check: downloadList_withoutASha256IsNotWritten fails."
+    },
+    {
+      "id": "checksum named as SHA-1",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "\"  checksum=sha-256=\"",
+      "replace": "\"  checksum=sha-1=\"",
+      "expect": "killed",
+      "why": "aria2c would refuse or misread the value: downloadList_namesTheSha256OfEveryFile fails."
+    },
+    {
+      "id": "a file of the right size taken as checked",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "return QString::fromLatin1(hasher.result().toHex()) == fileInfo.sha256.toLower();",
+      "replace": "return !hasher.result().isEmpty();",
+      "expect": "killed",
+      "why": "A changed file from an earlier run would go into the ISO: downloadList_namesTheSha256OfEveryFile expects it to be fetched again."
     }
   ]
 }
