@@ -14,6 +14,7 @@
 #include "sak/logger.h"
 #include "sak/main_window.h"
 #include "sak/message_box_helpers.h"
+#include "sak/offline_profile_source.h"
 #include "sak/process_runner.h"
 #include "sak/program_integrity.h"
 #include "sak/single_instance_guard.h"
@@ -722,6 +723,12 @@ int runApplication(int argc, char* argv[]) {
 
     if (!startLoggingAndCrashReporting(options)) {
         return 1;
+    }
+    // A hive a crashed run left loaded still holds its copy in that run's folder. The sweep runs
+    // once the log is up, so a key it cannot unload is reported, and only keys whose process is
+    // gone are touched; the folder they held is then removed.
+    if (sak::OfflineRegistryHive::unloadStaleKeys() > 0) {
+        sak::app_paths::removeStaleSessionTempDirectories();
     }
     // The saved theme (Light / Dark / System, from the portable config) once the data folder is
     // decided; System keeps following Windows. Surfaces are flat with 1px borders.

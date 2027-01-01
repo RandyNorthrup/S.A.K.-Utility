@@ -239,17 +239,6 @@ QString currentUserSidString() {
     return sid_text;
 }
 
-std::expected<QString, QString> runFolderSddl() {
-    if (ElevationManager::isElevated()) {
-        return kElevatedRunSddl;
-    }
-    const QString user = currentUserSidString();
-    if (user.isEmpty()) {
-        return std::unexpected(QStringLiteral("Cannot read this account's identity"));
-    }
-    return kElevatedRunSddl + QStringLiteral("(A;OICI;FA;;;%1)").arg(user);
-}
-
 /// Under runTempMutex(): hold data\temp once.
 std::expected<void, QString> holdTempRootLocked() {
     RunTempState& state = runTempState();
@@ -273,6 +262,17 @@ bool pointTempVariablesAt(const QString& folder) {
 }
 
 }  // namespace
+
+std::expected<QString, QString> runFolderSddl() {
+    if (ElevationManager::isElevated()) {
+        return kElevatedRunSddl;
+    }
+    const QString user = currentUserSidString();
+    if (user.isEmpty()) {
+        return std::unexpected(QStringLiteral("Cannot read this account's identity"));
+    }
+    return kElevatedRunSddl + QStringLiteral("(A;OICI;FA;;;%1)").arg(user);
+}
 
 std::expected<QString, QString> establishSessionTempDirectory() {
     const std::lock_guard lock(runTempMutex());

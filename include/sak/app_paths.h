@@ -61,6 +61,11 @@ namespace sak::app_paths {
 /// Returns the hold and the file's path; close the hold, then remove the file.
 [[nodiscard]] std::expected<std::pair<no_follow::UniqueHandle, QString>, QString>
 writeHeldSessionTempFile(const QString& name, const QByteArray& bytes);
+/// The protected DACL the app puts on files it creates in its own data folder: SYSTEM and
+/// Administrators only, plus the person running it when not elevated. The run folder uses it, and
+/// anything written into that folder that holds hash material (the offline hive copies) uses the
+/// same string, so one change to the protection is not two that can drift.
+[[nodiscard]] std::expected<QString, QString> runFolderSddl();
 /// Remove this run's temporary folder (at exit) without following any link in it.
 void removeSessionTempDirectory();
 /// Pure: the run folders in @p entries ("run-<pid>-<hex>", and 0.9.2's "session-<pid>") whose

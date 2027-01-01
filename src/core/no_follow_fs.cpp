@@ -390,8 +390,9 @@ void UniqueHandle::reset() noexcept {
 // Paths
 // ======================================================================
 
-QString finalPathOfHandle(void* handle) {
-    const DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+namespace {
+
+QString finalPathName(void* handle, DWORD flags) {
     const DWORD need = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
     if (need == 0) {
         return {};
@@ -402,7 +403,13 @@ QString finalPathOfHandle(void* handle) {
         return {};
     }
     buffer.resize(got);
-    const QString path = QString::fromStdWString(buffer);
+    return QString::fromStdWString(buffer);
+}
+
+}  // namespace
+
+QString finalPathOfHandle(void* handle) {
+    const QString path = finalPathName(handle, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     if (path.startsWith(kExtendedUncPrefix, Qt::CaseInsensitive)) {
         return kUncPrefix + path.mid(kExtendedUncPrefix.size());
     }
@@ -442,6 +449,38 @@ QString comparablePath(const QString& path) {
 bool samePath(const QString& a, const QString& b) {
     return withoutTrailingSeparator(nativeSeparators(a))
                .compare(withoutTrailingSeparator(nativeSeparators(b)), Qt::CaseInsensitive) == 0;
+}
+
+QString realizedPath(const QString& path) {
+    const QString full = comparablePath(path);
+    if (full.isEmpty()) {
+        return {};
+    }
+    const UniqueHandle handle(CreateFileW(win32Path(full).c_str(),
+                                          FILE_READ_ATTRIBUTES,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr,
+                                          OPEN_EXISTING,
+                                          FILE_FLAG_BACKUP_SEMANTICS,
+                                          nullptr));
+    if (!handle.valid()) {
+        return {};
+    }
+    return withoutTrailingSeparator(
+        finalPathName(handle.get(), FILE_NAME_NORMALIZED | VOLUME_NAME_NT));
+}
+
+bool realizedParentWithin(const QString& realized_root, const QString& path) {
+    const QString root = withoutTrailingSeparator(realized_root);
+    if (root.isEmpty() || path.trimmed().isEmpty()) {
+        return false;
+    }
+    const QString parent = realizedPath(QFileInfo(path).absolutePath());
+    if (parent.isEmpty()) {
+        return false;
+    }
+    return parent.compare(root, Qt::CaseInsensitive) == 0 ||
+           parent.startsWith(root + QLatin1Char('\\'), Qt::CaseInsensitive);
 }
 
 EntryKind entryKind(const QString& path) {

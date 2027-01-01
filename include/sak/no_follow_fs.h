@@ -75,6 +75,19 @@ private:
 /// True when @p a and @p b name the same path (Windows compares names without case).
 [[nodiscard]] bool samePath(const QString& a, const QString& b);
 
+/// Where @p path really is once every junction and symbolic link on the way, and at its end, is
+/// followed (GetFinalPathNameByHandleW, NT form: "\Device\HarddiskVolume3\dir", or
+/// "\Device\Mup\server\share\dir" on a share). QFileInfo::canonicalFilePath does not resolve a
+/// junction, so it cannot see one redirect a path; this can. The NT form also exists for a volume
+/// mounted in a folder with no drive letter. For comparing paths, not for opening them. Empty
+/// when the path cannot be opened.
+[[nodiscard]] QString realizedPath(const QString& path);
+
+/// True when the folder holding @p path, followed through every link, is @p realized_root or
+/// under it. @p realized_root is a realizedPath. False on an empty root or a folder that cannot
+/// be opened.
+[[nodiscard]] bool realizedParentWithin(const QString& realized_root, const QString& path);
+
 /// What one name is, read without following it.
 enum class EntryKind : uint8_t {
     Missing,    ///< nothing has that name

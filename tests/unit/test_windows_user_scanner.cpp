@@ -27,7 +27,9 @@ private Q_SLOTS:
     void estimateProfileSize_invalidPath();
     void getDefaultFolderSelections_fixtureProfile();
     void getDefaultFolderSelections_invalidPath();
+    void getDefaultFolderSelections_stopLeavesTheWalkEarly();
     void sumFolderFileSizes_sumsRealFiles();  // B10-31 per-folder sizing
+    void sumFolderFileSizes_stopLeavesTheWalkEarly();
     void scanUsers_findsThisAccount();
 };
 
@@ -50,6 +52,51 @@ void TestWindowsUserScanner::sumFolderFileSizes_sumsRealFiles() {
     // An absent folder sizes to 0.
     QCOMPARE(WindowsUserScanner::sumFolderFileSizes(QDir(dir.path()).filePath("nope"), 1000),
              static_cast<qint64>(0));
+}
+
+void TestWindowsUserScanner::sumFolderFileSizes_stopLeavesTheWalkEarly() {
+    // The offline scan sizes each default folder of a profile on a disk that may be dying, so the
+    // stop reaches this walk: a requested stop answers before reading a single entry, and the
+    // answer is a number the caller discards rather than a total.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile a(QDir(dir.path()).filePath("a.txt"));
+    QVERIFY(a.open(QIODevice::WriteOnly));
+    a.write("hello");
+    a.close();
+
+    QCOMPARE(WindowsUserScanner::sumFolderFileSizes(dir.path(), 1000, [] { return true; }),
+             static_cast<qint64>(0));
+    QCOMPARE(WindowsUserScanner::sumFolderFileSizes(dir.path(), 1000, [] { return false; }),
+             static_cast<qint64>(5));
+}
+
+void TestWindowsUserScanner::getDefaultFolderSelections_stopLeavesTheWalkEarly() {
+    // Nine folders measured twice each is the longest part of an offline profile after its size
+    // walk, so a stop must leave from inside it. A partial set would be read as folders with no
+    // files, so a stopped call returns no selections at all.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir(dir.path()).mkpath("Documents"));
+    for (int file_number = 0; file_number < 3; ++file_number) {
+        QFile file(QDir(dir.path()).filePath(QStringLiteral("Documents/f%1.txt").arg(file_number)));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("hello");
+    }
+
+    int full_asks = 0;
+    const QVector<FolderSelection> full =
+        WindowsUserScanner::getDefaultFolderSelections(dir.path(), [&full_asks] {
+            ++full_asks;
+            return false;
+        });
+    QVERIFY(!full.isEmpty());
+
+    int stopped_asks = 0;
+    const QVector<FolderSelection> stopped = WindowsUserScanner::getDefaultFolderSelections(
+        dir.path(), [&stopped_asks] { return ++stopped_asks > 2; });
+    QVERIFY(stopped.isEmpty());         // nothing partial is handed back
+    QVERIFY(stopped_asks < full_asks);  // and the walk left instead of finishing the profile
 }
 
 void TestWindowsUserScanner::construction_default() {

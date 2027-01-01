@@ -5184,6 +5184,17 @@ deletions (`git show --numstat`; whitespace-insensitive where a block was only u
   running; seven serial reruns of the same sequence passed and Defender real-time protection is
   off. If a user's machine can hold that file the same way, a settings save fails visibly
   rather than silently, but it fails.
+- Found 2026-12-09 on a Dutch Windows install (UI culture nl-BE) during a full `product` label
+  run: `test_file_explorer_item_model` fails in `typeNamesWhatKindOfFileItIs`
+  (`tests/unit/test_file_explorer_item_model.cpp:227`) expecting `"QQZ7 File"` where the shell
+  answered `"QQZ7-bestand"`; the same case hard-codes `"File folder"` and `"File"`. The test
+  derives the `.png` name from `shellTypeName()` and then pins the three English fallback names,
+  so it passes on an English Windows (T2) and fails on any localized one. The locale-brittle part
+  is the test: `FileExplorerItemModel::typeText` returns the type name Windows gives, which is
+  what the test's own comment says it wants, and Windows localizes it. Which of the two changes
+  -- deriving every expected name, or pinning what the model reports -- is the owner's call, and
+  it is not caused by, nor fixed in, the offline-rescue change that found it. Not a crash,
+  data-loss or security item.
   Investigated 2026-10-25 (still open, not reproduced): inside one process ConfigManager is the
   only object on `Utility.ini` (UI state now has its own `ui_state.ini`, and the Quick Actions
   settings moved into ConfigManager). A second writer exists only across processes: two app

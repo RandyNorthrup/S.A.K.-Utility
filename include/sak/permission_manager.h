@@ -10,6 +10,7 @@
 #include <QString>
 
 #include <expected>
+#include <mutex>
 #include <optional>
 
 #include <windows.h>
@@ -105,6 +106,13 @@ public:
      * @return Error description
      */
     QString getLastError() const { return m_lastError; }
+
+    /// The lock every change to this process token's privileges takes, so a scoped hold (the
+    /// offline hive reader) and PermissionManager never interleave their adjustments.
+    static std::mutex& tokenPrivilegeMutex();
+    /// True once PermissionManager enabled @p privilegeName for the whole process. A scoped hold
+    /// never switches such a privilege off. Call under tokenPrivilegeMutex().
+    static bool keepsPrivilegeEnabled(const wchar_t* privilegeName);
 
 private:
     static bool enablePrivilege(const wchar_t* privilegeName);
