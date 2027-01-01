@@ -1,129 +1,129 @@
 {
   "tool": "partition-manager-evidence-index",
   "schema_version": 1,
-  "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
-  "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-  "completed_utc": "11/20/2026 13:42:37",
+  "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
+  "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+  "completed_utc": "01/01/2027 09:44:17",
   "rows": [
     {
       "id": "vhd.create-format-resize-delete",
-      "report_sha256": "38a4b6906dfed20127e5fdb9b55116c5418a2bbb1010968825b5e1d59bec6cce"
+      "report_sha256": "9cde56e791ca7bc7b66dc85ff6667d644541b57f6ebd54782a40b8718556f271"
     },
     {
       "id": "vhd.fat32-to-ntfs",
-      "report_sha256": "138fb70d8a77295559535b1a865157cd98d52470b676b4f99756527bff5ed91f"
+      "report_sha256": "c624a801b86ac39462990fca09556e99fb042d227a436ce2ade193f17d666274"
     },
     {
       "id": "vhd.quick-partition",
-      "report_sha256": "942d5b5190ea1d504b9210a775719b0c313cb0653e8e52c9dd32f7edcf6c1698"
+      "report_sha256": "d77314341c35df4b1c0254f11b0bb4886f3cf3bf8deb72a7393890fc2685caf1"
     },
     {
       "id": "vhd.quick-partition-custom",
-      "report_sha256": "c374ec7adab3ca3921c54516d028b318672a5e129840113a947993da7bef2c1e"
+      "report_sha256": "0f9dd2803ac24e5026827fcf7eaedc7d70b1bd173bb9644fb1fa0a1a67ac1a53"
     },
     {
       "id": "vhd.quick-partition-mbr",
-      "report_sha256": "3f7a4b9ba717f6e5583e5be24709a156a99e18a25da08846b8de0654cc1a0db2"
+      "report_sha256": "7295447f588c63d3c8261872d661066a9cbda1c6f3821ee81bfa1d8172ef5fb6"
     },
     {
       "id": "vhd.adjacent-extend",
-      "report_sha256": "29b742a1f7ba05c5b5a842a5b40de2473c5ac1924a617e286023762af0712ea4"
+      "report_sha256": "036b9d876410891cdfe25a66b3141c49047c369314c1723e4ad74891adc1a119"
     },
     {
       "id": "vhd.recovered-partition-restore",
-      "report_sha256": "d70e3f6f2027198d68bfbba586d75cab7ccaea7fab61884450a5f9af1ea4bb00"
+      "report_sha256": "3becc8e3210f5c2061d6610a4050f63e2ae0d545cb39ca99074631a011ddab45"
     },
     {
       "id": "vhd.empty-style-conversion",
-      "report_sha256": "cbff14f0aa67bd39287092aa598d1fe854b90a5e1c81633f9d72aba70a2c8b30"
+      "report_sha256": "dbca9a290884d6440db4fe84e4a19072e490918e75a65babccf706f7e766a075"
     },
     {
       "id": "vhd.clear-disk-wipe",
-      "report_sha256": "302aa007c3362781fef83deb161d1032d21eeb6f26d73b32f512a58aebac9ea0"
+      "report_sha256": "36873d6b4d60d2d1fb8280ec000eacd73d4e6354d0d0ceae64fb3570c3a4955c"
     },
     {
       "id": "vhd.image-clone",
-      "report_sha256": "fe38a7a5978d662abeb471c4e8bea705b55bedce6995fcd91de5cf1dde27a502"
+      "report_sha256": "8143ae3dee9fd392c72fb48b81a01918be36812accbda28398cc717590573e98"
     },
     {
       "id": "vhd.image-restore",
-      "report_sha256": "1a2f19c1b090832c8310a66dd6158227f4a738abbf5d452910eacb2dd7cafb06"
+      "report_sha256": "79bfddc33c7dc5672f40a0dcd5913bdd3011c94ecc1a2afbff6ce015332ccde1"
     },
     {
       "id": "vhd.partition-clone-region",
-      "report_sha256": "5b0801531390d8fade6e703a0d44b535c298373583bb38e64febc5a1c9706544"
+      "report_sha256": "82c198d687c00be8a89b792c74f6551aaa222de2c56a6edb4f846fd73bdd3f18"
     },
     {
       "id": "external.system-mbr2gpt",
-      "report_sha256": "d84d264b7ee13bce955fd640c8b72e402504e4a2bf023b49ecb66f226e961b79"
+      "report_sha256": "7b80c93749f0a1eaf6716a15a884dcbcb298c9f9f90800977920e1fa2003cd50"
     },
     {
       "id": "external.os-migration-reboot",
-      "report_sha256": "a4dfe3bc46ebe5d461b5ad71f805a719eba63f9b78bf5254bffe61ccec1386f3"
+      "report_sha256": "f33771466c3f33de2cacb7c9b86d9f7a717cea760b716c5ed18783d0d9f998a0"
     },
     {
       "id": "external.boot-repair-uefi",
-      "report_sha256": "5c68ef6d892a11774caeb27f6ce929fb9485238db8dc41ff072f08d29f9e588b"
+      "report_sha256": "1cdcc40785683922cb898750fc3624b31c503ab14e88d6173d198dac13ca1fd5"
     },
     {
       "id": "external.boot-repair-bios",
-      "report_sha256": "884ca5ea15236d27ff184233268ef32340b6bf2a86ed7821f4abbaba47248967"
+      "report_sha256": "da1b75996fc79ece892f792fbbb2386e9f3ebe8d5a2563eb649f8c8598819b32"
     },
     {
       "id": "external.usb-removable",
-      "report_sha256": "47694f02d5ca6ad369efe7cd18fbe62bf666221256351628c2947d886d57c743"
+      "report_sha256": "78ce354d9555991a48da18e1650f3621801156a9b4699862d29b86dbb7ee55d4"
     },
     {
       "id": "external.file-level-data-recovery",
-      "report_sha256": "477d4b19f72449f1e2e69ca26567d0770c03db71d3b64207ae7d02e849ee4848"
+      "report_sha256": "b18d88fafd96e2b01a6ffc7f706afae9b2084a1bb7ec263654edcd0667175f32"
     },
     {
       "id": "external.ssd-retrim",
-      "report_sha256": "11819cfc84018aba5edfded177cbba8e0f6e966a6a74f183a070007dbec56cc4"
+      "report_sha256": "801e866372b5db15f86e28941d1eae4c55576ee6738b2fa64b500da5e6665311"
     },
     {
       "id": "external.hdd-defrag-execution",
-      "report_sha256": "4f6ff1c171bc3fd699d1faf595d0c7d55cae179ad38e26147d9d45cd9f4104fb"
+      "report_sha256": "a058fd3a3398f7b7eeabbfd045e7155b839c6d60970c1dc51145a6b819278f73"
     },
     {
       "id": "external.ssd-secure-erase",
-      "report_sha256": "597d4c6e1acdca7dab89bc01115fefe61dfa64f14c6093011528eebb8a5ceb9e"
+      "report_sha256": "59a6dc5202e5971a5c5da9601aa2a4853266e54f80adf6319037503168961938"
     },
     {
       "id": "external.bitlocker",
-      "report_sha256": "515c0c671b8559895b11f4a4f9901939b06aeb4412089ca30a2ddb0062fddc27"
+      "report_sha256": "02755dc7dd76be4409bf5e41c110497b85d745cefd531c9412df86059eb62939"
     },
     {
       "id": "external.bitlocker-mutation",
-      "report_sha256": "2284dcaa548ba25b3f4c90ed113b4eb390e400c19fc3a777cc9e79bfa9fc8978"
+      "report_sha256": "0c85a7637cc66c14c72b5a94054eb155a52b8120003dcef058caede06946dd39"
     },
     {
       "id": "external.allocate-free-space",
-      "report_sha256": "43591551a230a426632f1d236a4f138145e4b4c885f564bbd54b5f2443b9250d"
+      "report_sha256": "f4e4213c7bcdca90abd7bf183a314312ac33ddfd48170ce262a8916ee6d4ae4c"
     },
     {
       "id": "external.partition-move",
-      "report_sha256": "58bffd3b360ef06f4208365e0eaace9ae750a8c07a85fc2fac9dd4e3f3a7d356"
+      "report_sha256": "0cf8b39870d8583b3e9ddb2aa00a659b4ef49f0df0571e16f85183e1a3485b8d"
     },
     {
       "id": "external.cluster-size-change",
-      "report_sha256": "6475215dd620863d0aec41649c067e21ac6f3f1f53815c4b584b01131de446cd"
+      "report_sha256": "76d9ec9c670550794650bb8320f037b4908652c2d2d16306a7fbdb0f34b98c34"
     },
     {
       "id": "external.primary-logical-conversion",
-      "report_sha256": "d38dc1066f00a11b1b296f4cee5d5fbfe613f3d9009ff7e469b88c8ec36eff6c"
+      "report_sha256": "503a693b6b565ace7f0874cb50068f5f719169df2fad081d0c6a239b646c0538"
     },
     {
       "id": "external.volume-serial-number",
-      "report_sha256": "c347c7b0bb5afde48be75026ec6cbd1094c5e8c9564c15536739f4a73a4ea46e"
+      "report_sha256": "b2c2363e36ea95e604f80155a74bd83b2d036a5708ac83dd802ad6f65eb4ca6c"
     },
     {
       "id": "external.dynamic-to-basic",
-      "report_sha256": "37eab132215f8eb139a4ec8248e85d59e2c5723e718b39d0f229e93f3343e2e4"
+      "report_sha256": "943cdb9b0a0bf6e4aaa5efa0d1202bca979e68365f8208be62ed6c65fe560c12"
     },
     {
       "id": "external.hardware-wipe",
-      "report_sha256": "e8a280f8f7cb9504150c2995a059579d17fb0760c522db3f6ac54ff908ebf880"
+      "report_sha256": "2f83a49d066fdd56cbaed8c311481218ca0daa90ec3bcab85062337e1b2bd498"
     }
   ]
 }

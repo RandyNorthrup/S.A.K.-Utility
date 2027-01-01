@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T10:55:25.775Z",
+    "completed_utc": "2027-01-01T06:19:24.056Z",
     "disk_before": {
         "bus_type": "File Backed Virtual",
         "disk_number": 1,
@@ -32,7 +32,7 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "c8969c4a-f0de-4b85-9ff1-90ec4ef3fbc6",
+                "operation_id": "eeb94f8a-5f57-4417-a885-839dfc26b984",
                 "skipped": false,
                 "stderr": "",
                 "stdout": "SAK Partition Manager: Delete Disk 1 Partition 2\r\n",
@@ -59,14 +59,14 @@
     ],
     "queued_operations": [
         {
-            "id": "c8969c4a-f0de-4b85-9ff1-90ec4ef3fbc6",
+            "id": "eeb94f8a-5f57-4417-a885-839dfc26b984",
             "payload": {
             },
-            "script_sha256": "1696427ac4c13a4f829fcfb242b82ad269c943bb860564114c720d16cf8e6b8c",
+            "script_sha256": "e3157f3e2bbcfde1096f801768cf6193189187066256b00a038d634a829e0c1d",
             "summary": "Delete Partition - Disk 1 Partition 2",
             "target": {
                 "disk_number": 1,
-                "disk_unique_id": "60022480D2758E563181E28BC0118328",
+                "disk_unique_id_sha256": "31a3f9b8b44ecba24cf395ede70f50b05c71621e8cfac6e0ce8f10d2ab319ae8",
                 "drive_letter": "E",
                 "kind": "Partition",
                 "offset_bytes": "16777216",
@@ -79,15 +79,15 @@
         }
     ],
     "review": {
-        "fingerprint": "da5645c68ce0c8bee95d47df2a7175d647c6b80ff958f348d2fe3df9325b6508",
-        "layout_hash": "f3c6ce1e24562fcda3a8c37eb92795c0534d564d05d513e51a4ce315f0a76cfb",
+        "fingerprint": "16bed9b20ede35ec4000864d87b35d63563e8bf9da3dda6860da04a561b1c505",
+        "layout_hash": "628ff2f7623aa475ccf11f6aac09cc8a8023c896a56e6bb3c50a634415b643db",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "cf80b604-219d-4f40-91cc-136320fc171e",
+    "run_id": "fdadfebe-8ffa-4f67-872a-13636d871eb7",
     "scenario_id": "vhd.create-format-resize-delete",
     "schema_version": 1,
-    "started_utc": "2026-11-20T10:55:07.571Z",
+    "started_utc": "2027-01-01T06:18:45.730Z",
     "status": "Passed",
     "step": "delete",
     "tool": "partition-manager-scenario-step"

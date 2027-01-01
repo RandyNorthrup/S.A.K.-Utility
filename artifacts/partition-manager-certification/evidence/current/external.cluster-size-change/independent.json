@@ -7,7 +7,7 @@
                           "free_bytes":  379867136,
                           "cluster_bytes":  4096,
                           "health":  "Healthy",
-                          "serial_number":  "6EE3EBFB"
+                          "serial_number":  "3698FE67"
                       },
     "volume_after":  {
                          "drive_letter":  "T",
@@ -17,7 +17,7 @@
                          "free_bytes":  379699200,
                          "cluster_bytes":  16384,
                          "health":  "Healthy",
-                         "serial_number":  "BEEDF938"
+                         "serial_number":  "46A4601F"
                      },
     "files_before":  {
                          "root":  "T:\\fixture",

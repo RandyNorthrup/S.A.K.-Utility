@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T10:53:58.459Z",
+    "completed_utc": "2027-01-01T06:17:29.463Z",
     "disk_before": {
         "bus_type": "File Backed Virtual",
         "disk_number": 1,
@@ -32,7 +32,7 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "a563ab0e-586f-428c-83ec-c1a1990064bd",
+                "operation_id": "9769573f-8102-4a05-a430-9961d4fbf5dd",
                 "skipped": false,
                 "stderr": "",
                 "stdout": "SAK Partition Manager: Format Disk 1 Partition 2 as NTFS\r\nWindows formats NTFS with these choices on this partition\r\n\r\nDriveLetter FriendlyName FileSystemType DriveType HealthStatus OperationalStatus SizeRemaining      Size\r\n----------- ------------ -------------- --------- ------------ ----------------- -------------      ----\r\nE           SAKFMT       NTFS           Fixed     Healthy      OK                    241.32 MB 255.99 MB\r\n\r\n\r\n",
@@ -59,18 +59,18 @@
     ],
     "queued_operations": [
         {
-            "id": "a563ab0e-586f-428c-83ec-c1a1990064bd",
+            "id": "9769573f-8102-4a05-a430-9961d4fbf5dd",
             "payload": {
                 "allocation_unit_bytes": "8192",
                 "file_system": "NTFS",
                 "full_format": false,
                 "label": "SAKFMT"
             },
-            "script_sha256": "b3a97353175b17e5265ff5638e915b14aeb4843ec29b94180aec46a6a4c54882",
+            "script_sha256": "2153527d532b63b996d70a8dbec71d2c14956b7175d056462b4853850b70168a",
             "summary": "Format Partition - Disk 1 Partition 2",
             "target": {
                 "disk_number": 1,
-                "disk_unique_id": "60022480D2758E563181E28BC0118328",
+                "disk_unique_id_sha256": "31a3f9b8b44ecba24cf395ede70f50b05c71621e8cfac6e0ce8f10d2ab319ae8",
                 "drive_letter": "E",
                 "kind": "Partition",
                 "offset_bytes": "16777216",
@@ -83,15 +83,15 @@
         }
     ],
     "review": {
-        "fingerprint": "e2d47eb199f9a64b3610acef2b31e0230c1a89ad850f971aedef7d44287dabec",
-        "layout_hash": "b4b5ee3d226938309327ef570465e28dabaa129e9b107081eb55667267c2f14f",
+        "fingerprint": "858c492a6d4dc18728582e6f2f549db95762254f23e28e117e05c47131555c6e",
+        "layout_hash": "be47bc254347a3e57fe060479b8e752e3e8443f75a6ac37ec7014be2779f3727",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "cf80b604-219d-4f40-91cc-136320fc171e",
+    "run_id": "fdadfebe-8ffa-4f67-872a-13636d871eb7",
     "scenario_id": "vhd.create-format-resize-delete",
     "schema_version": 1,
-    "started_utc": "2026-11-20T10:53:32.181Z",
+    "started_utc": "2027-01-01T06:17:09.553Z",
     "status": "Passed",
     "step": "format",
     "tool": "partition-manager-scenario-step"

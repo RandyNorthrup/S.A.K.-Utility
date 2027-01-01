@@ -4,25 +4,25 @@
     "scenario_id":  "external.hardware-wipe",
     "status":  "Passed",
     "failure":  "",
-    "run_id":  "4d324e59-232e-416b-a508-bd6bbceaafef",
-    "started_utc":  "2026-11-20T11:03:27.2889256Z",
-    "completed_utc":  "2026-11-20T11:12:08.3219523Z",
+    "run_id":  "5f1b116c-a7ed-47f6-8d88-81c01a10f7b2",
+    "started_utc":  "2027-01-01T06:30:46.0581788Z",
+    "completed_utc":  "2027-01-01T06:45:02.8884642Z",
     "code":  {
-                 "digest":  "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
-                 "commit":  "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
+                 "digest":  "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
+                 "commit":  "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
                  "dirty":  false
              },
     "binaries":  {
-                     "client_sha256":  "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f",
-                     "helper_sha256":  "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-                     "app_sha256":  "60cbc9a27ed38103060ecd2b6740091805b06e3095a8ed021236b14f5584151e"
+                     "client_sha256":  "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614",
+                     "helper_sha256":  "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+                     "app_sha256":  "a0a17beba94570580e11441ab86a903e1f2b942965c73dd641014ee2d2ae7e0a"
                  },
     "rig":  {
                 "machine_manufacturer":  "HP",
                 "machine_model":  "HP EliteDesk 800 G6 Desktop Mini PC",
                 "firmware":  "UEFI",
                 "os_caption":  "Microsoft Windows 11 Pro",
-                "os_build":  "26200",
+                "os_build":  "26300",
                 "consent_prompt_answered_by_policy":  true
             },
     "media":  {
@@ -42,11 +42,11 @@
                       "expect":  "success",
                       "report":  "wipe.client.json",
                       "observed":  {
-                                       "client_pid":  5948,
+                                       "client_pid":  17108,
                                        "exit_code":  0,
                                        "client_token_elevated":  false,
-                                       "helper_pid":  10248,
-                                       "helper_sha256":  "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
+                                       "helper_pid":  20456,
+                                       "helper_sha256":  "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
                                        "helper_path":  "C:\\SAKCert\\stage\\sak_elevated_helper.exe",
                                        "helper_token_elevated":  true
                                    }
@@ -56,13 +56,13 @@
     "artifacts":  [
                       {
                           "path":  "independent.json",
-                          "sha256":  "482bbe77e8d4d28401cbb6c24d033590f1207db740a31154c2e01805370a8ac4",
+                          "sha256":  "09fa333e63bd35b018f1fa3ee4aa6415054d2c5cfec658c52fe3dd244188d83d",
                           "bytes":  3533
                       },
                       {
                           "path":  "wipe.client.json",
-                          "sha256":  "876e8b8c29c8c6199a60c818d8b416ab65d333fb876f5ab9965bbe76cba0de71",
-                          "bytes":  3671
+                          "sha256":  "c013ee9d4f7c413c94d2612b10974dbb4194556926038f0b683754bd2c19191d",
+                          "bytes":  3722
                       }
                   ]
 }

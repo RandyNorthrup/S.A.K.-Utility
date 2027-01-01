@@ -14,10 +14,8 @@ Thank you for your interest in contributing to S.A.K. Utility! This document pro
 
 ## Code of Conduct
 
-- Be respectful and inclusive
-- Focus on constructive feedback
-- Help others learn and grow
-- Maintain professional communication
+Everyone taking part in this project follows the [Code of Conduct](CODE_OF_CONDUCT.md). It also says how to report
+a problem.
 
 ## Getting Started
 

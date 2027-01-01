@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T11:18:14.143Z",
+    "completed_utc": "2027-01-01T06:51:34.781Z",
     "disk_before": {
         "bus_type": "USB",
         "disk_number": 2,
@@ -32,10 +32,10 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "4830a7d0-8f01-4861-99e7-d1dbf02a611a",
+                "operation_id": "dd2c48a6-4e06-45e3-9d01-dbadd9250f2d",
                 "skipped": false,
                 "stderr": "",
-                "stdout": "SAK Partition Manager: Move Disk 2 Partition 2\r\n\r\n-------------------------------------------------------------------------------\r\n   ROBOCOPY     ::     Robust File Copy for Windows                              \r\n-------------------------------------------------------------------------------\r\n\r\n  Started : Friday, November 20, 2026 3:17:45 AM\r\n   Source : Z:\\\r\n     Dest : C:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\\r\n\r\n    Files : *.*\r\n\t    \r\n Exc Dirs : Z:\\System Volume Information\r\n\t    Z:\\$RECYCLE.BIN\r\n\t    \r\n  Options : *.* /S /E /COPYALL /XJ /R:1 /W:1 \r\n\r\n------------------------------------------------------------------------------\r\n\r\n\t                   0\tZ:\\\r\n\t  New Dir          5\tZ:\\fixture\\\r\n\t    New File  \t\t   60416\tfixture-1.bin\r100%  \r\n\t    New File  \t\t  459776\tfixture-2.bin\r100%  \r\n\t    New File  \t\t   1.5 m\tfixture-4.bin\r 65%  \r100%  \r\n\t    New File  \t\t  752640\tfixture-7.bin\r100%  \r\n\t    New File  \t\t  936960\tfixture-caf‚-5.bin\r100%  \r\n\t  New Dir          0\tZ:\\fixture\\sub dir\\\r\n\t  New Dir          0\tZ:\\fixture\\sub dir\\one\\\r\n\t  New Dir          0\tZ:\\fixture\\sub dir\\one\\two\\\r\n\t  New Dir          3\tZ:\\fixture\\sub dir\\one\\two\\three\\\r\n\t    New File  \t\t  750592\tfixture-3.bin\r100%  \r\n\t    New File  \t\t  752640\tfixture-6.bin\r100%  \r\n\t    New File  \t\t  732160\tfixture-caf‚-0.bin\r100%  \r\n\r\n------------------------------------------------------------------------------\r\n\r\n               Total    Copied   Skipped  Mismatch    FAILED    Extras\r\n    Dirs :         7         5         2         0         0         0\r\n   Files :         8         8         0         0         0         0\r\n   Bytes :    5.77 m    5.77 m         0         0         0         0\r\n   Times :   0:00:00   0:00:00                       0:00:00   0:00:00\r\n\r\n\r\n   Speed :           140,788,093 Bytes/sec.\r\n   Speed :             8,055.959 MegaBytes/min.\r\n   Ended : Friday, November 20, 2026 3:17:45 AM\r\n\r\n\r\n-------------------------------------------------------------------------------\r\n   ROBOCOPY     ::     Robust File Copy for Windows                              \r\n-------------------------------------------------------------------------------\r\n\r\n  Started : Friday, November 20, 2026 3:17:50 AM\r\n   Source : C:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\\r\n     Dest : T:\\\r\n\r\n    Files : *.*\r\n\t    \r\n Exc Dirs : C:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\System Volume Information\r\n\t    C:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\$RECYCLE.BIN\r\n\t    \r\n  Options : *.* /S /E /COPYALL /XJ /R:1 /W:1 \r\n\r\n------------------------------------------------------------------------------\r\n\r\n\t                   0\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\\r\n\t*EXTRA Dir        -1\tT:\\System Volume Information\\\r\n\t  New Dir          5\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\fixture\\\r\n\t    New File  \t\t   60416\tfixture-1.bin\r100%  \r\n\t    New File  \t\t  459776\tfixture-2.bin\r100%  \r\n\t    New File  \t\t   1.5 m\tfixture-4.bin\r 65%  \r100%  \r\n\t    New File  \t\t  752640\tfixture-7.bin\r100%  \r\n\t    New File  \t\t  936960\tfixture-caf‚-5.bin\r100%  \r\n\t  New Dir          0\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\fixture\\sub dir\\\r\n\t  New Dir          0\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\fixture\\sub dir\\one\\\r\n\t  New Dir          0\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\fixture\\sub dir\\one\\two\\\r\n\t  New Dir          3\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-a95e2ab18bc2484ba095424a96e11d4e\\fixture\\sub dir\\one\\two\\three\\\r\n\t    New File  \t\t  750592\tfixture-3.bin\r100%  \r\n\t    New File  \t\t  752640\tfixture-6.bin\r100%  \r\n\t    New File  \t\t  732160\tfixture-caf‚-0.bin\r100%  \r\n\r\n------------------------------------------------------------------------------\r\n\r\n               Total    Copied   Skipped  Mismatch    FAILED    Extras\r\n    Dirs :         6         5         1         0         0         1\r\n   Files :         8         8         0         0         0         0\r\n   Bytes :    5.77 m    5.77 m         0         0         0         0\r\n   Times :   0:00:00   0:00:00                       0:00:00   0:00:00\r\n\r\n\r\n   Speed :           73,827,902 Bytes/sec.\r\n   Speed :            4,224.466 MegaBytes/min.\r\n   Ended : Friday, November 20, 2026 3:17:50 AM\r\n\r\nDriveLetter FriendlyName FileSystemType DriveType HealthStatus OperationalStatus SizeRemaining   Size\r\n----------- ------------ -------------- --------- ------------ ----------------- -------------   ----\r\nT           SAKMOVE      NTFS           Fixed     Healthy      OK                    177.91 MB 192 MB\r\nVolume check T: online scan: NoErrorsFound\r\nLetting Windows finish with the volume before reporting the result (a drive removed right after a scan can crash Windows).\r\n\r\n\r\n\r\nDiskNumber PartitionNumber DriveLetter   Offset      Size Type    \r\n---------- --------------- -----------   ------      ---- ----    \r\n         2               1           \u0000    17408  16759808 Reserved\r\n         2               2           T 83886080 201326592 Basic   \r\n\r\n\r\n",
+                "stdout": "SAK Partition Manager: Move Disk 2 Partition 2\r\n\r\n-------------------------------------------------------------------------------\r\n   ROBOCOPY     ::     Robust File Copy for Windows                              \r\n-------------------------------------------------------------------------------\r\n\r\n  Started : Thursday, December 31, 2026 10:51:05 PM\r\n   Source : Z:\\\r\n     Dest : C:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\\r\n\r\n    Files : *.*\r\n\t    \r\n Exc Dirs : Z:\\System Volume Information\r\n\t    Z:\\$RECYCLE.BIN\r\n\t    \r\n  Options : *.* /S /E /COPYALL /XJ /R:1 /W:1 \r\n\r\n------------------------------------------------------------------------------\r\n\r\n\t                   0\tZ:\\\r\n\t  New Dir          5\tZ:\\fixture\\\r\n\t    New File  \t\t   60416\tfixture-1.bin\r100%  \r\n\t    New File  \t\t  459776\tfixture-2.bin\r100%  \r\n\t    New File  \t\t   1.5 m\tfixture-4.bin\r 65%  \r100%  \r\n\t    New File  \t\t  752640\tfixture-7.bin\r100%  \r\n\t    New File  \t\t  936960\tfixture-caf‚-5.bin\r100%  \r\n\t  New Dir          0\tZ:\\fixture\\sub dir\\\r\n\t  New Dir          0\tZ:\\fixture\\sub dir\\one\\\r\n\t  New Dir          0\tZ:\\fixture\\sub dir\\one\\two\\\r\n\t  New Dir          3\tZ:\\fixture\\sub dir\\one\\two\\three\\\r\n\t    New File  \t\t  750592\tfixture-3.bin\r100%  \r\n\t    New File  \t\t  752640\tfixture-6.bin\r100%  \r\n\t    New File  \t\t  732160\tfixture-caf‚-0.bin\r100%  \r\n\r\n------------------------------------------------------------------------------\r\n\r\n               Total    Copied   Skipped  Mismatch    FAILED    Extras\r\n    Dirs :         7         5         2         0         0         0\r\n   Files :         8         8         0         0         0         0\r\n   Bytes :    5.77 m    5.77 m         0         0         0         0\r\n   Times :   0:00:00   0:00:00                       0:00:00   0:00:00\r\n\r\n\r\n   Speed :           201,796,266 Bytes/sec.\r\n   Speed :            11,546.875 MegaBytes/min.\r\n   Ended : Thursday, December 31, 2026 10:51:05 PM\r\n\r\n\r\n-------------------------------------------------------------------------------\r\n   ROBOCOPY     ::     Robust File Copy for Windows                              \r\n-------------------------------------------------------------------------------\r\n\r\n  Started : Thursday, December 31, 2026 10:51:09 PM\r\n   Source : C:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\\r\n     Dest : T:\\\r\n\r\n    Files : *.*\r\n\t    \r\n Exc Dirs : C:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\System Volume Information\r\n\t    C:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\$RECYCLE.BIN\r\n\t    \r\n  Options : *.* /S /E /COPYALL /XJ /R:1 /W:1 \r\n\r\n------------------------------------------------------------------------------\r\n\r\n\t                   0\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\\r\n\t*EXTRA Dir        -1\tT:\\System Volume Information\\\r\n\t  New Dir          5\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\fixture\\\r\n\t    New File  \t\t   60416\tfixture-1.bin\r100%  \r\n\t    New File  \t\t  459776\tfixture-2.bin\r100%  \r\n\t    New File  \t\t   1.5 m\tfixture-4.bin\r 65%  \r100%  \r\n\t    New File  \t\t  752640\tfixture-7.bin\r100%  \r\n\t    New File  \t\t  936960\tfixture-caf‚-5.bin\r100%  \r\n\t  New Dir          0\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\fixture\\sub dir\\\r\n\t  New Dir          0\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\fixture\\sub dir\\one\\\r\n\t  New Dir          0\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\fixture\\sub dir\\one\\two\\\r\n\t  New Dir          3\tC:\\SAKCert\\work\\backup-external.partition-move\\sak-move-backup-88ac3e463ca34a1e8d1a47d100c8e739\\fixture\\sub dir\\one\\two\\three\\\r\n\t    New File  \t\t  750592\tfixture-3.bin\r100%  \r\n\t    New File  \t\t  752640\tfixture-6.bin\r100%  \r\n\t    New File  \t\t  732160\tfixture-caf‚-0.bin\r100%  \r\n\r\n------------------------------------------------------------------------------\r\n\r\n               Total    Copied   Skipped  Mismatch    FAILED    Extras\r\n    Dirs :         6         5         1         0         0         1\r\n   Files :         8         8         0         0         0         0\r\n   Bytes :    5.77 m    5.77 m         0         0         0         0\r\n   Times :   0:00:00   0:00:00                       0:00:00   0:00:00\r\n\r\n\r\n   Speed :           126,122,666 Bytes/sec.\r\n   Speed :             7,216.797 MegaBytes/min.\r\n   Ended : Thursday, December 31, 2026 10:51:10 PM\r\n\r\nDriveLetter FriendlyName FileSystemType DriveType HealthStatus OperationalStatus SizeRemaining   Size\r\n----------- ------------ -------------- --------- ------------ ----------------- -------------   ----\r\nT           SAKMOVE      NTFS           Fixed     Healthy      OK                    177.91 MB 192 MB\r\nVolume check T: online scan: NoErrorsFound\r\nLetting Windows finish with the volume before reporting the result (a drive removed right after a scan can crash Windows).\r\n\r\n\r\n\r\nDiskNumber PartitionNumber DriveLetter   Offset      Size Type    \r\n---------- --------------- -----------   ------      ---- ----    \r\n         2               1           \u0000    17408  16759808 Reserved\r\n         2               2           T 83886080 201326592 Basic   \r\n\r\n\r\n",
                 "stop_cleanup_not_removed": [
                 ],
                 "stop_cleanup_removed": [
@@ -59,11 +59,11 @@
     ],
     "queued_operations": [
         {
-            "id": "4830a7d0-8f01-4861-99e7-d1dbf02a611a",
+            "id": "dd2c48a6-4e06-45e3-9d01-dbadd9250f2d",
             "payload": {
                 "adjacent_free_bytes": "8001076682240",
                 "backup_directory": "C:\\SAKCert\\work\\backup-external.partition-move",
-                "backup_volume_guid": "\\\\?\\VOLUME{A0941E0D-16DB-4D04-ADF3-270F0EC76BFC}\\",
+                "backup_volume_guid_sha256": "27fcd9e6cbd3ee6a81dc554d3d27a1fd41bbb22c1aaefc8a66560491ccc95f02",
                 "backup_volume_identity_error": "",
                 "drive_letter": "T",
                 "file_system": "NTFS",
@@ -72,11 +72,11 @@
                 "target_size_bytes": "201326592",
                 "target_wipe_confirmed": true
             },
-            "script_sha256": "6770cccde3249d0f1be416258677566c49dbdff81105f22628c426f3458bd30b",
+            "script_sha256": "53bea0ce043b006ac9d0f2756891bb0b1d7747af002077486601b620e5a2a003",
             "summary": "Move Partition - Disk 2 Partition 2",
             "target": {
                 "disk_number": 2,
-                "disk_unique_id": "3E4141413351564B",
+                "disk_unique_id_sha256": "8e57a677a4db43b8602d40716ec4ad1d915b7735d5eef708144419c5e4ed01d7",
                 "drive_letter": "T",
                 "kind": "Partition",
                 "offset_bytes": "285212672",
@@ -89,15 +89,15 @@
         }
     ],
     "review": {
-        "fingerprint": "b3096f32a0b484a2ffd312eb987f86e74960cae662c9ccc00a1826797b0bad30",
-        "layout_hash": "c78867d0e5faeba01a502c3818eecb5e824f753dc3a3f7cdef02d796ded18e33",
+        "fingerprint": "c602b115c9db97e2cde38878327301decc725f4ba0929eab6127b96dc39b6758",
+        "layout_hash": "869f010384b3fe7744d7254802da364300afb44dd0fb05ac1a01305a8e30f239",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "cf9b1af1-5da2-43fb-8009-d33e1ef1d4fe",
+    "run_id": "0ea53b06-4878-4cc3-8113-28cdc90143c8",
     "scenario_id": "external.partition-move",
     "schema_version": 1,
-    "started_utc": "2026-11-20T11:17:34.009Z",
+    "started_utc": "2027-01-01T06:50:52.073Z",
     "status": "Passed",
     "step": "move",
     "tool": "partition-manager-scenario-step"

@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T11:12:53.896Z",
+    "completed_utc": "2027-01-01T06:52:32.934Z",
     "disk_before": {
         "bus_type": "File Backed Virtual",
         "disk_number": 2,
@@ -32,10 +32,10 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "da5a722b-cc8e-4537-9540-01ce5cd141dd",
+                "operation_id": "5e4735c5-a2ff-41d4-b23a-7b151382788b",
                 "skipped": false,
                 "stderr": "",
-                "stdout": "SAK Partition Manager: Restore Image from C:\\SAKCert\\work\\restore-source.img to \\\\.\\PhysicalDrive2\r\nRestore Image content fingerprint verified\r\n",
+                "stdout": "SAK Partition Manager: Restore Image from C:\\SAKCert\\work\\restore-source.img to sha256:7a2af107e282b31cdacdebed821cdd4aba1d86ccb6d5a8f3caa86d429374ccca\r\nRestore Image content fingerprint verified\r\n",
                 "stop_cleanup_not_removed": [
                 ],
                 "stop_cleanup_removed": [
@@ -59,23 +59,23 @@
     ],
     "queued_operations": [
         {
-            "id": "da5a722b-cc8e-4537-9540-01ce5cd141dd",
+            "id": "5e4735c5-a2ff-41d4-b23a-7b151382788b",
             "payload": {
                 "source_path": "C:\\SAKCert\\work\\restore-source.img",
-                "source_sha256": "572ebe3d8345ff5f4d4c98063f5b917a4bbd693beaa063b2968324ff8dea3b94",
+                "source_sha256": "20af3738dcb7e33d7a05c85d969ad3c1b89f28be0651ba0353d3a3208b8b3caa",
                 "source_size_bytes": "536870912",
-                "target_disk_serial_number": "",
+                "target_disk_serial_number_sha256": "",
                 "target_disk_size_bytes": "805306368",
-                "target_disk_unique_id": "60022480B96047B9BB0C94938A3E93D3",
-                "target_path": "\\\\.\\PhysicalDrive2",
+                "target_disk_unique_id_sha256": "ba036ee584028d556399510c72d2f52734ba8a9c835d59fb5fa93a017f461b56",
+                "target_path": "sha256:7a2af107e282b31cdacdebed821cdd4aba1d86ccb6d5a8f3caa86d429374ccca",
                 "target_size_bytes": "805306368",
                 "target_wipe_confirmed": true
             },
-            "script_sha256": "95ed6a0b26ad628e45449d6d033b07fd780987ed8dea46f31809d86a4f941473",
+            "script_sha256": "e075680c48c7ef0656c80e8e7df3d0642ca82bf086d73dc5045de3a33ba4d180",
             "summary": "Restore Image - Disk 2",
             "target": {
                 "disk_number": 2,
-                "disk_unique_id": "60022480B96047B9BB0C94938A3E93D3",
+                "disk_unique_id_sha256": "ba036ee584028d556399510c72d2f52734ba8a9c835d59fb5fa93a017f461b56",
                 "drive_letter": "",
                 "kind": "Disk",
                 "offset_bytes": "0",
@@ -88,15 +88,15 @@
         }
     ],
     "review": {
-        "fingerprint": "8a030d39e53c413c6924dab67ed0cb78567e129520f3717e818073373ac16024",
-        "layout_hash": "c15c4989274e16fb7507f39ee2fb3941365358707a057b752b2cdb39dac9b0f4",
+        "fingerprint": "ee5dbd59e21b0578cd99b1888b9f2d09b86e47053bf6d2eb0027595536102b81",
+        "layout_hash": "948134025cdef0bb010908a90e9c68ccbef051db7a6758755b02fc265890a8b4",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "cf80b604-219d-4f40-91cc-136320fc171e",
+    "run_id": "fdadfebe-8ffa-4f67-872a-13636d871eb7",
     "scenario_id": "vhd.image-restore",
     "schema_version": 1,
-    "started_utc": "2026-11-20T11:12:15.438Z",
+    "started_utc": "2027-01-01T06:50:41.792Z",
     "status": "Passed",
     "step": "restore_image",
     "tool": "partition-manager-scenario-step"

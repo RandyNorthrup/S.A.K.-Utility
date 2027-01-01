@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T11:42:32.222Z",
+    "completed_utc": "2027-01-01T07:32:40.916Z",
     "disk_before": {
         "bus_type": "SATA",
         "disk_number": 1,
@@ -20,7 +20,7 @@
         "model": "VBOX HARDDISK",
         "partition_count": 0,
         "partition_style": "RAW",
-        "serial_sha256": "f7fd75c1fabd49ea783ddabf7b90eca0ee60f26a7fdece4829b737984b715a20",
+        "serial_sha256": "b85587d5203f602db7222ce8a8afab3093de7b21d0e1b5b2605e59405a4fd517",
         "size_bytes": "343597383680"
     },
     "execution": {
@@ -32,10 +32,10 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "6e4a3d9c-1a4e-4324-8c4b-20c9ed0be768",
+                "operation_id": "9df4f7a2-fc6a-422b-a5c5-5686b71521b2",
                 "skipped": false,
                 "stderr": "",
-                "stdout": "SAK Partition Manager: Migrate OS from Disk 0 to \\\\.\\PhysicalDrive1, block by block from a snapshot\r\nSnapshot of volume 3: \\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy1\r\nNew layout written: 4 partitions, new disk identity\r\nSystem partition: verified (Sample verification)\r\nReserved partition: verified (Sample verification)\r\nWindows partition: 0% of 31549693952 bytes\r\nWindows partition: 5% of 31549693952 bytes\r\nWindows partition: 10% of 31549693952 bytes\r\nWindows partition: 15% of 31549693952 bytes\r\nWindows partition: 20% of 31549693952 bytes\r\nWindows partition: 25% of 31549693952 bytes\r\nWindows partition: 30% of 31549693952 bytes\r\nWindows partition: 35% of 31549693952 bytes\r\nWindows partition: 40% of 31549693952 bytes\r\nWindows partition: 45% of 31549693952 bytes\r\nWindows partition: 50% of 31549693952 bytes\r\nWindows partition: 55% of 31549693952 bytes\r\nWindows partition: 60% of 31549693952 bytes\r\nWindows partition: 65% of 31549693952 bytes\r\nWindows partition: 70% of 31549693952 bytes\r\nWindows partition: 75% of 31549693952 bytes\r\nWindows partition: 80% of 31549693952 bytes\r\nWindows partition: 85% of 31549693952 bytes\r\nWindows partition: 90% of 31549693952 bytes\r\nWindows partition: 95% of 31549693952 bytes\r\nWindows partition: 100% of 31549693952 bytes\r\nWindows partition: verified (Sample verification)\r\nRecovery partition: verified (Sample verification)\r\nWindows partition now 342408298496 bytes\r\nOld boot store kept as EFI\\Microsoft\\Boot\\BCD.sak-old\r\nBoot files successfully created.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nDirectory set to: \\\\?\\GLOBALROOT\\device\\harddisk1\\partition4\\Recovery\\WindowsRE\r\nREAGENTC.EXE: Operation Successful.\r\nSnapshots released\r\nTarget partition 1: System, 209715200 bytes at 1048576, active=False\r\nTarget partition 2: Reserved, 16777216 bytes at 210763776, active=False\r\nTarget partition 3: Basic, 342408298496 bytes at 227540992, active=False\r\nTarget partition 4: Recovery, 960495616 bytes at 342635839488, active=False\r\nMigrate OS finished. The new disk has its own identity, so both disks can stay attached. Choose it in the BIOS or UEFI boot order.\r\nWindows Recovery on the new disk stays off until you run reagentc /enable once from the new disk.\r\n",
+                "stdout": "SAK Partition Manager: Migrate OS from Disk 0 to sha256:66358b7c99063ce35d831cdb49ea72550e1f9236950cbc4d930299daecc214ec, block by block from a snapshot\r\nSnapshot of volume 3: \\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy1\r\nNew layout written: 4 partitions, new disk identity\r\nSystem partition: verified (Sample verification)\r\nReserved partition: verified (Sample verification)\r\nWindows partition: 0% of 29994749952 bytes\r\nWindows partition: 5% of 29994749952 bytes\r\nWindows partition: 10% of 29994749952 bytes\r\nWindows partition: 15% of 29994749952 bytes\r\nWindows partition: 20% of 29994749952 bytes\r\nWindows partition: 25% of 29994749952 bytes\r\nWindows partition: 30% of 29994749952 bytes\r\nWindows partition: 35% of 29994749952 bytes\r\nWindows partition: 40% of 29994749952 bytes\r\nWindows partition: 45% of 29994749952 bytes\r\nWindows partition: 50% of 29994749952 bytes\r\nWindows partition: 55% of 29994749952 bytes\r\nWindows partition: 60% of 29994749952 bytes\r\nWindows partition: 65% of 29994749952 bytes\r\nWindows partition: 70% of 29994749952 bytes\r\nWindows partition: 75% of 29994749952 bytes\r\nWindows partition: 80% of 29994749952 bytes\r\nWindows partition: 85% of 29994749952 bytes\r\nWindows partition: 90% of 29994749952 bytes\r\nWindows partition: 95% of 29994749952 bytes\r\nWindows partition: 100% of 29994749952 bytes\r\nWindows partition: verified (Sample verification)\r\nRecovery partition: verified (Sample verification)\r\nWindows partition now 342408298496 bytes\r\nOld boot store kept as EFI\\Microsoft\\Boot\\BCD.sak-old\r\nBoot files successfully created.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nDirectory set to: \\\\?\\GLOBALROOT\\device\\harddisk1\\partition4\\Recovery\\WindowsRE\r\nREAGENTC.EXE: Operation Successful.\r\nSnapshots released\r\nTarget partition 1: System, 209715200 bytes at 1048576, active=False\r\nTarget partition 2: Reserved, 16777216 bytes at 210763776, active=False\r\nTarget partition 3: Basic, 342408298496 bytes at 227540992, active=False\r\nTarget partition 4: Recovery, 960495616 bytes at 342635839488, active=False\r\nMigrate OS finished. The new disk has its own identity, so both disks can stay attached. Choose it in the BIOS or UEFI boot order.\r\nWindows Recovery on the new disk stays off until you run reagentc /enable once from the new disk.\r\n",
                 "stop_cleanup_not_removed": [
                 ],
                 "stop_cleanup_removed": [
@@ -59,7 +59,7 @@
     ],
     "queued_operations": [
         {
-            "id": "6e4a3d9c-1a4e-4324-8c4b-20c9ed0be768",
+            "id": "9df4f7a2-fc6a-422b-a5c5-5686b71521b2",
             "payload": {
                 "allow_no_snapshot": false,
                 "migration_plan": {
@@ -102,7 +102,7 @@
                             "source_offset": "227540992",
                             "source_size": "273687773184",
                             "target_offset": "227540992",
-                            "volume": "\\\\?\\Volume{92e38f2a-9b38-4f3d-b65e-8472ca9bbc3b}\\"
+                            "volume": "sha256:7340ab65a832db9c7421f24efa898982593d5d0bb69aaf6030ee1b8d52e7d3c6"
                         },
                         {
                             "file_system": "NTFS",
@@ -115,7 +115,7 @@
                             "source_offset": "273915314176",
                             "source_size": "960495616",
                             "target_offset": "342635839488",
-                            "volume": "\\\\?\\Volume{2242b39e-3c85-4b9d-8335-a277fd6e1089}\\"
+                            "volume": "sha256:326aebdc85608aec412e64249e081abccec85075f46a23f4656db03a80f46f72"
                         }
                     ],
                     "route": "Blocks",
@@ -124,23 +124,23 @@
                     "scratch_size": "0",
                     "source_bytes": "274877906944",
                     "target_bytes": "343597383680",
-                    "used_bytes": "35687645184"
+                    "used_bytes": "32907493376"
                 },
-                "source_path": "\\\\.\\PhysicalDrive0",
+                "source_path": "sha256:a12a49d1381461d30103820c9cae231f5fa5c7de53785c6f2d81ff16d5f3fac1",
                 "source_size_bytes": "274877906944",
-                "target_disk_serial_number": "VB6f7a9ea9-09a39882",
+                "target_disk_serial_number_sha256": "b85587d5203f602db7222ce8a8afab3093de7b21d0e1b5b2605e59405a4fd517",
                 "target_disk_size_bytes": "343597383680",
-                "target_disk_unique_id": "ATAVBOX HARDDISK",
-                "target_path": "\\\\.\\PhysicalDrive1",
+                "target_disk_unique_id_sha256": "3e394b9e0f9d959408f04c59ebcff2d5f388c3d8c74b4e1f77d70b8abaa41c4d",
+                "target_path": "sha256:66358b7c99063ce35d831cdb49ea72550e1f9236950cbc4d930299daecc214ec",
                 "target_size_bytes": "343597383680",
                 "target_wipe_confirmed": true,
                 "verify_mode": "Sample verification"
             },
-            "script_sha256": "f627d379acaeec2671f2fed715e1a6f5798837c8b4683d98e6def110130b6dad",
+            "script_sha256": "edf08f00e5bff830198437690d6547d55703457de03067626a265f1c13b922a0",
             "summary": "Migrate OS - Disk 0",
             "target": {
                 "disk_number": 0,
-                "disk_unique_id": "ATAVBOX HARDDISK",
+                "disk_unique_id_sha256": "3e394b9e0f9d959408f04c59ebcff2d5f388c3d8c74b4e1f77d70b8abaa41c4d",
                 "drive_letter": "",
                 "kind": "Disk",
                 "offset_bytes": "0",
@@ -153,15 +153,15 @@
         }
     ],
     "review": {
-        "fingerprint": "afce1301c32c6ca96e328785d16082f320e63dd6f67742af5de4c92d1fab6723",
-        "layout_hash": "de69bbdddb23b357e9f69805e0770c854edb7866b79f1f68c185dd6b0d02fb2c",
+        "fingerprint": "fc1119be7de16802eed7e8d100461d64ef283ff78d038f5973d308b3b6f890c6",
+        "layout_hash": "0f79d4973be0014fb6c21ec96218fc5aacdff6326b9e6ffc2d57a91a0cc31648",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "eb953b3d-3731-4944-b689-c40db0844ed9",
+    "run_id": "89b4ee83-4e5c-4aab-80fe-66c924ebb1e5",
     "scenario_id": "external.os-migration-reboot",
     "schema_version": 1,
-    "started_utc": "2026-11-20T11:40:08.479Z",
+    "started_utc": "2027-01-01T07:30:08.543Z",
     "status": "Passed",
     "step": "migrate",
     "tool": "partition-manager-scenario-step"

@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T13:33:55.356Z",
+    "completed_utc": "2027-01-01T09:35:05.005Z",
     "disk_before": {
         "bus_type": "SATA",
         "disk_number": 1,
@@ -20,7 +20,7 @@
         "model": "VBOX HARDDISK",
         "partition_count": 2,
         "partition_style": "MBR",
-        "serial_sha256": "6a767b48ebe8f6a75be13847365636212f0adc8ddf9e57336f1d5dd5b11a0aa8",
+        "serial_sha256": "f4c349ed2439f590fde3781793117ff9f76e05f1932f1e1d80ee03e8b6ef07e2",
         "size_bytes": "107374182400"
     },
     "execution": {
@@ -32,10 +32,10 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "d6945fa3-8464-4cd3-bfcf-af8f5825cbbd",
+                "operation_id": "b1e45336-d8dc-4145-b4a4-5a2822f26ef1",
                 "skipped": false,
                 "stderr": "",
-                "stdout": "SAK Partition Manager: Repair BIOS boot files for the Windows on Disk 1\r\nFound Windows on Disk 1, partition 2\r\nBoot files successfully created.\r\nTarget volumes will be updated with BOOTMGR compatible bootcode.\r\nS: (\\\\?\\Volume{6017d538-0000-0000-0000-100000000000})\r\n    Successfully updated NTFS filesystem bootcode.\r\n\\??\\PhysicalDrive1\r\n    Successfully updated disk bootcode.\r\nBootcode was successfully updated on all targeted volumes.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nBoot files rebuilt for the Windows on Disk 1. Start from that disk to check.\r\n",
+                "stdout": "SAK Partition Manager: Repair BIOS boot files for the Windows on Disk 1\r\nFound Windows on Disk 1, partition 2\r\nBoot files successfully created.\r\nTarget volumes will be updated with BOOTMGR compatible bootcode.\r\nS: (\\\\?\\Volume{3e0cd65d-0000-0000-0000-100000000000})\r\n    Successfully updated NTFS filesystem bootcode.\r\n\\??\\PhysicalDrive1\r\n    Successfully updated disk bootcode.\r\nBootcode was successfully updated on all targeted volumes.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nThe operation completed successfully.\r\nBoot files rebuilt for the Windows on Disk 1. Start from that disk to check.\r\n",
                 "stop_cleanup_not_removed": [
                 ],
                 "stop_cleanup_removed": [
@@ -59,16 +59,16 @@
     ],
     "queued_operations": [
         {
-            "id": "d6945fa3-8464-4cd3-bfcf-af8f5825cbbd",
+            "id": "b1e45336-d8dc-4145-b4a4-5a2822f26ef1",
             "payload": {
                 "boot_mode": "BIOS",
                 "repair_scope": "attached"
             },
-            "script_sha256": "8b9a78a92a37d068bdf9b9e6524ff77fb0c82f89d63e3d09113dbb83f166f672",
+            "script_sha256": "ef0d01660e7a5b3c93bde60cca547bce7497c539d0175fd076faf3a652ce5dfb",
             "summary": "Repair Boot - Disk 1",
             "target": {
                 "disk_number": 1,
-                "disk_unique_id": "ATAVBOX HARDDISK",
+                "disk_unique_id_sha256": "3e394b9e0f9d959408f04c59ebcff2d5f388c3d8c74b4e1f77d70b8abaa41c4d",
                 "drive_letter": "",
                 "kind": "Disk",
                 "offset_bytes": "0",
@@ -81,15 +81,15 @@
         }
     ],
     "review": {
-        "fingerprint": "2e6bc499af6345facf650b7195eaff7a58028fc2e75478fc962500aa1df25f79",
-        "layout_hash": "80a266e31cbc8d9a36637b8d60394e7941e103e14b668f39d38edcef7aecc643",
+        "fingerprint": "b14190092dd4fa1e0457baeb868e069aefd2670fe74aea30116f3f733768c47a",
+        "layout_hash": "4461d3595b25b53a1476baa7de185949dd52aa24b5441209cfdb2a7b5da54852",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "6e13b2a7-f79a-4a44-9690-494edb3a9d27",
+    "run_id": "7292e00e-ff48-4feb-9786-a1fc9831ebd0",
     "scenario_id": "external.boot-repair-bios",
     "schema_version": 1,
-    "started_utc": "2026-11-20T13:33:28.451Z",
+    "started_utc": "2027-01-01T09:34:37.150Z",
     "status": "Passed",
     "step": "repair",
     "tool": "partition-manager-scenario-step"
