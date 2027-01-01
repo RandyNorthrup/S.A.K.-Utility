@@ -64,6 +64,12 @@ constexpr int kSizeWalkFileCap = 250'000;
 constexpr int kSizeWalkDepthCap = 32;
 constexpr size_t kUsersListingBufferChars = MAX_PATH + 8;
 constexpr int kFileSizeHighShift = 32;  // nFileSizeHigh holds the upper 32 bits of the size
+constexpr int kDriveRootChars = 2;      // "X:" -- a drive root is these two characters
+// Taking a letter mapping back can be denied while something still holds the volume open
+// (antivirus scanning a file just written, the shell enumerating a new volume), so removal
+// retries a bounded number of times before it gives up and leaves the letter behind.
+constexpr int kLetterRemoveAttempts = 3;
+constexpr int kLetterRemoveDelayMs = 200;
 
 // RegLoadKey and RegUnloadKey need SeRestorePrivilege (SE_RESTORE_NAME); there is no
 // separate "load registry" privilege in the LSA privilege list. permission_manager.cpp
@@ -1779,8 +1785,9 @@ QString volumeDevicePath(const QString& volume_name) {
 /// @brief What the drive letter of @p root points at now, or empty.
 QString driveLetterTarget(const QString& root) {
     std::vector<wchar_t> target(kVolumeNameBufferChars);
-    if (QueryDosDeviceW(
-            root.left(2).toStdWString().c_str(), target.data(), kVolumeNameBufferChars) == 0) {
+    if (QueryDosDeviceW(root.left(kDriveRootChars).toStdWString().c_str(),
+                        target.data(),
+                        kVolumeNameBufferChars) == 0) {
         return {};
     }
     return QString::fromWCharArray(target.data());
@@ -1793,7 +1800,7 @@ std::expected<void, QString> defineDriveLetter(const QString& root, const QStrin
             winErrorText(QStringLiteral("find the device of %1").arg(volume_name)));
     }
     if (!DefineDosDeviceW(DDD_RAW_TARGET_PATH,
-                          root.left(2).toStdWString().c_str(),
+                          root.left(kDriveRootChars).toStdWString().c_str(),
                           device.toStdWString().c_str())) {
         return std::unexpected(
             winErrorText(QStringLiteral("give %1 the drive letter %2").arg(volume_name, root)));
@@ -1807,13 +1814,29 @@ std::expected<void, QString> removeDriveLetter(const QString& root, const QStrin
         return std::unexpected(QStringLiteral("%1 no longer points at %2, so it was left alone.")
                                    .arg(root, volume_name));
     }
-    if (!DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE,
-                          root.left(2).toStdWString().c_str(),
-                          device.toStdWString().c_str())) {
-        return std::unexpected(
-            winErrorText(QStringLiteral("remove the drive letter %1").arg(root)));
+    // A denial here, with the letter still pointed at the volume and the mapping ours, is
+    // usually a handle briefly open on the volume (the scan of a file just written, the
+    // shell enumerating a new volume): wait briefly and try again, bounded. A denial that
+    // survives the retries is reported with its last error, and the letter is left for the
+    // technician rather than forced.
+    DWORD last_code = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < kLetterRemoveAttempts; ++attempt) {
+        if (attempt > 0) {
+            Sleep(kLetterRemoveDelayMs);
+        }
+        if (DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION |
+                                 DDD_EXACT_MATCH_ON_REMOVE,
+                             root.left(kDriveRootChars).toStdWString().c_str(),
+                             device.toStdWString().c_str())) {
+            return {};
+        }
+        last_code = GetLastError();
+        if (last_code != ERROR_ACCESS_DENIED) {
+            break;
+        }
     }
-    return {};
+    SetLastError(last_code);  // winErrorText reads the last error, so hand it the last failure
+    return std::unexpected(winErrorText(QStringLiteral("remove the drive letter %1").arg(root)));
 }
 
 }  // namespace
