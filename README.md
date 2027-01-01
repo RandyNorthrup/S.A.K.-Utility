@@ -159,12 +159,23 @@ The assistant is optional. It needs your own key or sign-in for the AI provider 
 | Access level | What it can do |
 |---|---|
 | Chat and Research | Runs nothing on the PC |
-| Assisted Full Access | Asks before each command |
-| Unattended Full Access | Asks you to confirm when you turn it on, then runs without asking each time, and offers a restore point for risky work. Catastrophic commands always ask |
+| Assisted | Asks before every command and every change |
+| Unattended | Asks you to confirm when you turn it on and offers a restore point, then works without asking. It refuses to erase disks, change partitions, edit boot settings, delete backups, run a command it cannot inspect, or control other apps and web pages: use Assisted for those |
 
 It can run PowerShell, cmd, and programs, take screenshots, download over HTTPS, search the web (with providers that offer it), use S.A.K.'s own tools, and control Chrome through a browser extension. Memory is kept per chat. Reports come out as HTML, Markdown, or plain text.
 
-**The 25 built-in workflows:** Full PC Health Check, Drive Health Deep Check, Windows Update Repair, Network Connectivity Repair, BSOD Investigation, Printer Troubleshooting, Startup Performance Triage, Security Advisory Check, Low Disk Space Cleanup Triage, Browser Issue Cleanup, Driver and Device Troubleshooting, Laptop Battery Health, User Profile and Login Repair, Windows Search Index Repair, Audio Device Troubleshooting, Time Sync Repair, Malware and Virus Removal, PC Cleanup, Bloatware, and Adware Review, Approved Bloatware or Adware Removal, Clean Uninstall, Install App Now, Download Offline Installer, Build Offline Deployment Bundle, Technician Tool Assisted Task, and Technician Service Report.
+**The 35 built-in workflows** are under **Workflows** in the AI Assistant tab. Duplicate one to change it, or make your own.
+
+- **Diagnostics:** BSOD Investigation; Drive Health Deep Check; Driver and Device Troubleshooting; Full PC Health Check; Laptop Battery Health; Technician Tool Assisted Task; Check Windows activation
+- **Repair:** Audio Device Troubleshooting; Browser Issue Cleanup; Repair Windows system files; Time Sync Repair; User Profile and Login Repair; Windows Search Index Repair; Windows Update Repair
+- **Performance:** Diagnose a slow PC; Startup Performance Triage
+- **Cleanup:** Approved Bloatware or Adware Removal; Low Disk Space Cleanup Triage; PC Cleanup, Bloatware, and Adware Review
+- **Software:** Build Offline Deployment Bundle; Clean Uninstall; Download Offline Installer; Install App Now; Set up and hand over a new PC
+- **Data:** Move data from an old PC to a new one; Move email data; Rescue data from a failing drive; PC decommission wipe; Back up data before a repair
+- **Devices:** Printer Troubleshooting
+- **Network:** Network Connectivity Repair
+- **Security:** Malware and Virus Removal; Security Advisory Check
+- **Reporting:** Customer intake; Technician Service Report
 
 Guides: [set up the AI Assistant](https://sakutility.com/wiki/set-up-ai-assistant), [choose an access level](https://sakutility.com/wiki/ai-access-modes)
 </details>
@@ -184,7 +195,7 @@ The full list is on the [feature guide](https://sakutility.com/features).
 ## Good to know
 
 - **Signed releases.** Official downloads are on [GitHub Releases](https://github.com/RandyNorthrup/S.A.K.-Utility/releases), with a `SHA256SUMS.txt` to check against. To verify, right-click `sak_utility.exe`, then **Properties > Digital Signatures**. The publisher should read Randy Northrup. Windows SmartScreen can still warn about a new release until it builds a reputation.
-- **Your data stays local.** Settings, chats, and reports stay in the `data` folder. There is no telemetry. The AI Assistant sends what you give it to the AI provider you choose. With a model running on your own PC, your chats stay on the PC; only what you let it use, such as a command, a download, or browser control, reaches the internet. Saved keys and sign-ins are kept in the app folder's key vault, so they travel with the drive. By default the vault has no passphrase, so anyone with the drive can read the saved keys. When you upgrade from v0.9.3, the OpenAI key it saved moves into the vault the first time S.A.K. starts on the PC and Windows account that saved it, or, if the vault already has a passphrase, when you unlock the vault in AI Accounts there (anywhere else it is left as it is, until you save a new OpenAI key, which replaces it); without a passphrase, anyone with the drive can then read it. You can set a passphrase in **AI Accounts**: the vault is then encrypted with AES-256-CBC and HMAC-SHA256 under a key derived from the passphrase with PBKDF2 (600,000 iterations), and S.A.K. asks for it once a run. A forgotten passphrase cannot be recovered; Reset Vault deletes the saved keys. A key kept for this session only is never saved.
+- **Your data stays local.** Settings, chats, and reports stay in the `data` folder. There is no telemetry. The AI Assistant sends what you give it to the AI provider you choose. With a model running on your own PC, your chats stay on the PC; only what you let it use, such as a command, a download, or browser control, reaches the internet. Saved keys and sign-ins are kept in the app folder's key vault, so they travel with the drive. By default the vault has no passphrase, so anyone with the drive can read the saved keys. When you upgrade from v0.9.3 or v0.9.4, the OpenAI key it saved moves into the vault the first time S.A.K. starts on the PC and Windows account that saved it, or, if the vault already has a passphrase, when you unlock the vault in AI Accounts there (anywhere else it is left as it is, until you save a new OpenAI key, which replaces it); without a passphrase, anyone with the drive can then read it. You can set a passphrase in **AI Accounts**: the vault is then encrypted with AES-256-CBC and HMAC-SHA256 under a key derived from the passphrase with PBKDF2 (600,000 iterations), and S.A.K. asks for it once a run. A forgotten passphrase cannot be recovered; Reset Vault deletes the saved keys. A key kept for this session only is never saved.
 - **Encryption.** Backups use AES-256-CBC with HMAC-SHA256 authentication and PBKDF2 key derivation. See the [security threat model](docs/SECURITY_THREAT_MODEL.md).
 
 ## Build from source

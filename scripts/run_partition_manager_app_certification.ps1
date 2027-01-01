@@ -273,12 +273,12 @@ function Invoke-CertClient {
     if ($LASTEXITCODE -ne 0) { throw "The client task did not start: $started" }
     $seen = @{}
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds + 120)
-    while (-not (Test-Path -LiteralPath "$JobPath.done")) {
+    while ($null -eq ($exitCode = Read-RbClientExitCode -Path "$JobPath.done")) {
         if ((Get-Date) -gt $deadline) { throw "The client did not finish within $TimeoutSeconds seconds: $JobPath" }
         Get-CertHelperObservation -ClientPidPath "$JobPath.pid" -Seen $seen
         Start-Sleep -Milliseconds 500
     }
-    $seen.exit_code = [int]("$(Get-Content -LiteralPath "$JobPath.done")".Trim())
+    $seen.exit_code = $exitCode
     return $seen
 }
 

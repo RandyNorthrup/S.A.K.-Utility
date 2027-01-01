@@ -18,7 +18,7 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   vault has no passphrase, so anyone with the drive can read the saved keys; set a passphrase in AI Accounts and
   the vault is encrypted (AES-256-CBC with HMAC-SHA256, its key derived from the passphrase with PBKDF2 at
   600,000 iterations). A key can also be kept for this session only, and is then never saved. The OpenAI key
-  saved by v0.9.3, which was encrypted for your Windows account, moves into the vault the first time S.A.K.
+  saved by v0.9.3 or v0.9.4, which was encrypted for your Windows account, moves into the vault the first time S.A.K.
   starts on the PC and Windows account that saved it, or, if the vault already has a passphrase, when you unlock
   the vault in AI Accounts there (anywhere else it is left as it is, until you save a new OpenAI key, which
   replaces it); without a passphrase, anyone with the drive can then read it.
@@ -72,6 +72,11 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   field in one message is now exempt: the chat page's request for a picture ("attachMedia") names it by a
   "pathToken", which S.A.K. discards unread and never logs, shows or sends back; the picture comes from
   S.A.K.'s own file dialog. The same name anywhere else, nested, or spelled another way is still refused.
+- **Unattended refuses what it used to ask about** - In the AI Assistant's Unattended mode, a step that can erase
+  data or stop Windows from starting (erasing a disk, changing partitions, editing boot settings, deleting
+  backups), a command S.A.K. cannot inspect, and anything that controls another app, a web page or the clipboard
+  is now refused, with a line in the chat that says so. Before, such a step stopped and waited for an answer. Use
+  Assisted for these: it asks before every command and every change.
 - **Run a workflow from Workflows** - A workflow opened in Workflows can now be run there, without the chat:
   Step by step asks before every step, and Run all asks its questions once, up front (whether to go ahead, listing
   every package the run would install, remove or download, and whether to make a restore point), then runs
@@ -453,7 +458,7 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   version Chrome runs; an older extension, with an Update button; two copies in Chrome, and which
   to remove; or an organization's Chrome policy in the way. When Chrome cannot get the extension,
   Install manually opens the `browser-extension` folder, puts its path on the clipboard, opens
-  Chrome's Extensions page and shows the three steps; Chrome's notice about developer-mode
+  Chrome's Extensions page and shows the four steps; Chrome's notice about developer-mode
   extensions is explained as safe. Microsoft Edge, whose own policy refuses Chrome Web Store
   extensions on such PCs, gets the same manual install, from its own button. Turn off removes
   everything S.A.K. wrote and says so, and never takes away a copy it did not install.

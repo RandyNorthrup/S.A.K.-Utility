@@ -709,6 +709,21 @@ function Get-RbRangeSha256 {
     } finally { $sha.Dispose(); $stream.Dispose() }
 }
 
+function Read-RbClientExitCode {
+    <#
+    .SYNOPSIS
+        The step client's exit code from the file its task writes, or $null while it is not all there.
+        The file is listed before its writer lets go of it: for a moment it cannot be opened, or is
+        empty, and an empty one read as a number is 0. The caller looks again.
+    #>
+    param([Parameter(Mandatory = $true)] [string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $written = try { Get-Content -LiteralPath $Path -ErrorAction Stop } catch [IO.IOException] { '' }
+    $code = 0
+    if (-not [int]::TryParse("$written".Trim(), [ref]$code)) { return $null }
+    return $code
+}
+
 function Get-RbProcessElevation {
     <#
     .SYNOPSIS

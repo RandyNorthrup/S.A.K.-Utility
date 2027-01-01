@@ -11580,6 +11580,19 @@ add_test(NAME test_partition_manager_scan_settle_windows_powershell
                  -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test_partition_manager_scan_settle.ps1")
 set_tests_properties(test_partition_manager_scan_settle_windows_powershell PROPERTIES TIMEOUT 120)
 
+# A step client's exit code is read while its task may still be writing it. The rows run under
+# Windows PowerShell 5.1, so this runs under both.
+add_test(NAME test_partition_manager_client_exit_code
+         COMMAND "${SAK_PWSH_EXECUTABLE}" -NoProfile -NonInteractive
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test_partition_manager_client_exit_code.ps1")
+set_tests_properties(test_partition_manager_client_exit_code PROPERTIES TIMEOUT 120)
+
+add_test(NAME test_partition_manager_client_exit_code_windows_powershell
+         COMMAND "${CMAKE_COMMAND}" -E env --unset=PSModulePath
+                 "${SAK_WINDOWS_POWERSHELL_EXECUTABLE}" -NoProfile -NonInteractive
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test_partition_manager_client_exit_code.ps1")
+set_tests_properties(test_partition_manager_client_exit_code_windows_powershell PROPERTIES TIMEOUT 120)
+
 # The accessibility runtime audit says why a program that refused to start did (its "Fatal:" line,
 # which the v0.9.3-rc.1 dry run printed as System.Object[]), and the release readiness gate audits
 # a copy of the package that ships, never build/Release. A compiled stand-in plays the program.
@@ -12748,7 +12761,8 @@ set(_sak_labels_cert test_apple_filesystem_capability_matrix
     test_partition_manager_rig_pc_target_jobs test_partition_manager_rig_pc_target_plans
     test_partition_manager_operation_proof_prepare
     test_partition_manager_rig_sign_in test_partition_manager_storage_helpers
-    test_partition_manager_certification_chains)
+    test_partition_manager_certification_chains
+    test_partition_manager_client_exit_code test_partition_manager_client_exit_code_windows_powershell)
 set(_sak_labels_tooling_extended
     test_process_capture_ownership test_process_capture_ownership_windows_powershell
     test_process_capture_deadline test_process_capture_deadline_windows_powershell
