@@ -133,19 +133,19 @@ DriveScanner* DriveScanner::s_instance = nullptr;
 
 DriveScanner::DriveScanner(QObject* parent)
     : QObject(parent)
-    , m_rescanDebounce(new QTimer(this))
+    , m_rescan_debounce(new QTimer(this))
     , m_notificationWindow(nullptr)
     , m_diskNotify(nullptr)
     , m_volumeNotify(nullptr)
-    , m_isScanning(false) {
+    , m_is_scanning(false) {
     Q_ASSERT_X(s_instance == nullptr, "DriveScanner", "Only one DriveScanner instance is allowed");
     s_instance = this;
 
     // No periodic rescan. A device notification arms this single-shot debounce, and the scan
     // runs once the burst of notifications for one plug-in or removal has settled.
-    m_rescanDebounce->setSingleShot(true);
-    m_rescanDebounce->setInterval(kDeviceChangeDebounceMs);
-    connect(m_rescanDebounce, &QTimer::timeout, this, &DriveScanner::scanDrives);
+    m_rescan_debounce->setSingleShot(true);
+    m_rescan_debounce->setInterval(kDeviceChangeDebounceMs);
+    connect(m_rescan_debounce, &QTimer::timeout, this, &DriveScanner::scanDrives);
     connect(&m_scanWatcher,
             &QFutureWatcher<sak::DriveScanResult>::finished,
             this,
@@ -159,7 +159,7 @@ DriveScanner::~DriveScanner() {
 
 void DriveScanner::start() {
     // The constructor creates m_rescanDebounce (new QTimer(this)) and nothing reassigns it.
-    Q_ASSERT(m_rescanDebounce);
+    Q_ASSERT(m_rescan_debounce);
     sak::logInfo("Starting drive scanner");
     m_monitoring = true;
 
@@ -173,15 +173,12 @@ void DriveScanner::stop() {
     sak::logInfo("Stopping drive scanner");
 
     m_monitoring = false;
-    m_rescanPending = false;
-    m_rescanDebounce->stop();
-    // Block until any in-flight worker scan finishes so its lambda does not
-    // touch this object after destruction.
-    if (m_scanWatcher.isRunning()) {
-        // SAK-ALLOW-BLOCKING: giving up would leave the scan lambda holding this object.
-        // A drive enumeration is bounded work with no network or user input in it.
-        m_scanWatcher.waitForFinished();
-    }
+    m_rescan_pending = false;
+    m_rescan_debounce->stop();
+    // A scan in flight is not waited for: its task is a static enumeration that captures
+    // nothing (scanDrives) and returns its result through its own future, so it never touches
+    // this object. Waiting here froze the GUI thread for as long as a slow drive's enumeration
+    // took.
     unregisterDeviceNotification();
     m_drives.clear();
 }
@@ -220,7 +217,7 @@ void DriveScanner::scheduleRescan() {
     if (!m_monitoring) {
         return;
     }
-    m_rescanDebounce->start();  // restarts a pending debounce: one rescan per burst
+    m_rescan_debounce->start();  // restarts a pending debounce: one rescan per burst
 }
 
 bool DriveScanner::deviceChangeRequestsRescan(WPARAM event_type, const DEV_BROADCAST_HDR* header) {
@@ -242,10 +239,10 @@ bool DriveScanner::deviceChangeRequestsRescan(WPARAM event_type, const DEV_BROAD
 
 void DriveScanner::scanDrives() {
     bool expected = false;
-    if (!m_isScanning.compare_exchange_strong(expected, true)) {
+    if (!m_is_scanning.compare_exchange_strong(expected, true)) {
         // A scan is already in flight. Its result may predate this request, so run once more
         // when it lands rather than dropping the change.
-        m_rescanPending = m_monitoring;
+        m_rescan_pending = m_monitoring;
         return;
     }
     // Enumerate/query drives off the UI thread; each drive query issues blocking
@@ -279,9 +276,9 @@ QList<sak::DriveInfo> DriveScanner::enumerateDrivesOnce(bool& enumeration_ok) {
 void DriveScanner::onScanFinished() {
     const sak::DriveScanResult result = m_scanWatcher.result();
     applyDriveScan(result.drives, result.enumeration_ok);
-    m_isScanning = false;
-    if (m_rescanPending && m_monitoring) {
-        m_rescanPending = false;
+    m_is_scanning = false;
+    if (m_rescan_pending && m_monitoring) {
+        m_rescan_pending = false;
         scanDrives();
     }
 }

@@ -14,9 +14,11 @@
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QThread>
 
 #include <chrono>
+#include <utility>
 
 #include <windows.h>
 
@@ -53,7 +55,7 @@ std::shared_ptr<ElevationBroker>& sessionBrokerSlot() {
 void shutdownSessionBroker() {
     std::shared_ptr<ElevationBroker> broker;
     {
-        const std::lock_guard<std::mutex> lock(sessionBrokerMutex());
+        const std::scoped_lock lock(sessionBrokerMutex());
         broker = std::move(sessionBrokerSlot());
     }
     if (broker) {
@@ -111,11 +113,11 @@ bool ElevationBroker::isConnected() const {
 }
 
 std::shared_ptr<ElevationBroker> ElevationBroker::sessionBroker() {
-    const std::lock_guard<std::mutex> lock(sessionBrokerMutex());
+    const std::scoped_lock lock(sessionBrokerMutex());
     auto& slot = sessionBrokerSlot();
     if (!slot) {
         slot = std::make_shared<ElevationBroker>();
-        if (auto* app = QCoreApplication::instance()) {
+        if (const auto* app = QCoreApplication::instance()) {
             // First use is usually on a worker thread; give the broker the application
             // thread's affinity so the post-routine teardown runs on the thread that owns it.
             slot->moveToThread(app->thread());
@@ -149,8 +151,32 @@ void ElevationBroker::retireStaleHelper() {
     shutdown();
 }
 
+bool ElevationBroker::refreshConnectedHelper() {
+    bool not_in_flight = false;
+    if (!m_task_in_flight.compare_exchange_strong(not_in_flight, true, std::memory_order_acq_rel)) {
+        return false;  // a task is running: its own messages keep the helper awake
+    }
+    const auto release_flight =
+        qScopeGuard([this] { m_task_in_flight.store(false, std::memory_order_release); });
+    // Checked under the single-flight flag, so nothing can retire or start a helper in between.
+    // Never ensureConnected(): a refresh that started a helper would be a UAC prompt nobody asked
+    // for.
+    if (!isConnected() || !helperReusable(isHelperAlive(), helperIdleMs())) {
+        return false;
+    }
+    const QString task_id = QString::fromLatin1(kHelperKeepAliveTaskId);
+    if (!sendRaw(buildTaskRequest(task_id, QJsonObject{}))) {
+        sak::logError("ElevationBroker: failed to send the keepalive task");
+        cleanup();
+        return false;
+    }
+    setCurrentTaskId(task_id);
+    const auto result = awaitTaskResult(task_id);
+    return result.has_value() && result->success;
+}
+
 auto ElevationBroker::executeTask(const QString& task_id,
-                                  const QString&,
+                                  const QString& /*unused*/,
                                   const QJsonObject& payload)
     -> std::expected<ElevatedTaskResult, sak::error_code> {
     // Fail closed on a nameless task: no helper handler can ever match it, so
@@ -188,10 +214,10 @@ auto ElevationBroker::executeTask(const QString& task_id,
     // AI-planned arguments -- then send. Publish the current task id only AFTER the
     // request is on the wire, so a cancel cannot race ahead of the task it names.
     const QByteArray request = buildTaskRequest(task_id, payload);
-    if (static_cast<uint64_t>(request.size()) > static_cast<uint64_t>(kPipeMaxPayload)) {
+    if (std::cmp_greater(request.size(), kPipeMaxPayload)) {
         sak::logError("ElevationBroker: task '{}' request too large: {} bytes",
                       task_id.toStdString(),
-                      static_cast<long long>(request.size()));
+                      request.size());
         return std::unexpected(sak::error_code::invalid_argument);
     }
     if (!sendRaw(request)) {
@@ -289,7 +315,7 @@ auto ElevationBroker::handleTaskMessage(const PipeMessage& msg, const QString& t
 }
 
 void ElevationBroker::setCurrentTaskId(const QString& id) {
-    const std::lock_guard<std::mutex> lock(m_task_state_mutex);
+    const std::scoped_lock lock(m_task_state_mutex);
     m_current_task_id = id;
 }
 
@@ -298,7 +324,7 @@ void ElevationBroker::cancelCurrentTask() {
     // worker thread may be clearing it in handleTaskMessage/cleanup.
     QString task_id;
     {
-        const std::lock_guard<std::mutex> lock(m_task_state_mutex);
+        const std::scoped_lock lock(m_task_state_mutex);
         task_id = m_current_task_id;
     }
     if (!isConnected() || task_id.isEmpty()) {
@@ -372,7 +398,7 @@ auto ElevationBroker::launchHelper() -> std::expected<void, sak::error_code> {
         // Publish the launched-helper handle under m_send_mutex -- the same lock cleanup()
         // nulls+closes it under, and isHelperAlive() reads it under -- so a concurrent GUI/AI
         // shutdown() can never race this write of the raw HANDLE.
-        const std::lock_guard<std::mutex> lock(m_send_mutex);
+        const std::scoped_lock lock(m_send_mutex);
         m_helper_process = static_cast<HANDLE>(*launched);
     }
     sak::logInfo("ElevationBroker: helper launched successfully");
@@ -430,7 +456,7 @@ auto ElevationBroker::connectPipe() -> std::expected<void, sak::error_code> {
         // same lock cleanup() nulls+closes it under) so a concurrent shutdown() cannot race
         // this read; a nulled handle short-circuits to "not crashed" and the loop retries.
         {
-            const std::lock_guard<std::mutex> lock(m_send_mutex);
+            const std::scoped_lock lock(m_send_mutex);
             DWORD exit_code = 0;
             if (m_helper_process != nullptr &&
                 (GetExitCodeProcess(m_helper_process, &exit_code) != 0) &&
@@ -460,7 +486,7 @@ auto ElevationBroker::verifyPipeServer(HANDLE handle) -> std::expected<void, sak
         // Read the raw helper handle under m_send_mutex (the lock cleanup() nulls it under) so a
         // concurrent shutdown() cannot race this read; a nulled handle yields PID 0, which
         // serverPidMatchesHelper() rejects fail-closed.
-        const std::lock_guard<std::mutex> lock(m_send_mutex);
+        const std::scoped_lock lock(m_send_mutex);
         expected_pid = static_cast<qint64>(GetProcessId(m_helper_process));
     }
     if (!serverPidMatchesHelper(expected_pid, static_cast<qint64>(server_pid))) {
@@ -472,8 +498,7 @@ auto ElevationBroker::verifyPipeServer(HANDLE handle) -> std::expected<void, sak
     return verifyServerImage(server_pid);
 }
 
-auto ElevationBroker::verifyServerImage(unsigned long server_pid)
-    -> std::expected<void, sak::error_code> {
+auto ElevationBroker::verifyServerImage(ULONG server_pid) -> std::expected<void, sak::error_code> {
     // Bind identity to the image too: the server MUST run from the helper executable
     // we resolved, not merely hold the expected PID. Fail closed if either path is
     // unresolvable.
@@ -499,7 +524,7 @@ bool ElevationBroker::sendRaw(const QByteArray& data) {
     // Serialize every pipe write: the worker thread sends the task request while
     // the GUI thread may send a cancel frame; interleaved WriteFile calls on a
     // byte-mode pipe would corrupt the framing.
-    const std::lock_guard<std::mutex> lock(m_send_mutex);
+    const std::scoped_lock lock(m_send_mutex);
     const HANDLE handle = m_pipe_handle.load(std::memory_order_acquire);
     if (handle == INVALID_HANDLE_VALUE) {
         return false;
@@ -541,7 +566,8 @@ auto ElevationBroker::readMessage() -> std::expected<PipeMessage, sak::error_cod
         (static_cast<uint32_t>(static_cast<uint8_t>(header[kPipeFrameLengthByte3]))
          << kPipeFrameByteShift3);
 
-    auto type = static_cast<PipeMessageType>(static_cast<uint8_t>(header[kPipeFrameTypeByte]));
+    const auto type =
+        static_cast<PipeMessageType>(static_cast<uint8_t>(header[kPipeFrameTypeByte]));
 
     if (payload_len > kPipeMaxPayload) {
         sak::logError("ElevationBroker: message too large: {} bytes", payload_len);
@@ -576,7 +602,7 @@ bool ElevationBroker::readExact(char* buffer, int size, const QDeadlineTimer& de
             // and CloseHandle under the same lock, so the close cannot land between this load
             // and the ReadFile. peekAvailable() already reported data, so this read does not
             // block long enough to starve a concurrent cancel (which sends between polls).
-            const std::lock_guard<std::mutex> lock(m_send_mutex);
+            const std::scoped_lock lock(m_send_mutex);
             const HANDLE handle = m_pipe_handle.load(std::memory_order_acquire);
             if (handle == INVALID_HANDLE_VALUE ||
                 ReadFile(handle, into, to_read, &bytes_read, nullptr) == 0) {
@@ -590,7 +616,7 @@ DWORD ElevationBroker::peekAvailable() const {
     DWORD available = 0;
     // Pin the handle across PeekNamedPipe under m_send_mutex so a concurrent
     // cleanup() close (which holds the same lock) cannot tear it mid-peek.
-    const std::lock_guard<std::mutex> lock(m_send_mutex);
+    const std::scoped_lock lock(m_send_mutex);
     const HANDLE handle = m_pipe_handle.load(std::memory_order_acquire);
     if (handle == INVALID_HANDLE_VALUE ||
         (PeekNamedPipe(handle, nullptr, 0, nullptr, &available, nullptr) == 0)) {
@@ -604,7 +630,7 @@ bool ElevationBroker::isHelperAlive() const {
     // holds the same lock) cannot land between this null-check and GetExitCodeProcess.
     // This method is only ever called outside the lock (from readExact's poll), so the
     // acquisition never recurses.
-    const std::lock_guard<std::mutex> lock(m_send_mutex);
+    const std::scoped_lock lock(m_send_mutex);
     DWORD exit_code = 0;
     if ((m_helper_process != nullptr) && (GetExitCodeProcess(m_helper_process, &exit_code) != 0) &&
         exit_code != STILL_ACTIVE) {
@@ -626,7 +652,7 @@ void ElevationBroker::cleanup() {
         // lock CloseHandle could land between sendRaw's INVALID_HANDLE_VALUE check and its
         // WriteFile, writing to a closed (possibly reused) handle -- a data race on a
         // non-atomic HANDLE. Holding m_send_mutex serializes the close against any write.
-        const std::lock_guard<std::mutex> lock(m_send_mutex);
+        const std::scoped_lock lock(m_send_mutex);
         const HANDLE handle = m_pipe_handle.load(std::memory_order_acquire);
         if (handle != INVALID_HANDLE_VALUE) {
             // Invalidate BEFORE closing so a concurrent lock-free reader

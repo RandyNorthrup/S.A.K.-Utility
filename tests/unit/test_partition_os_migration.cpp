@@ -503,7 +503,7 @@ void PartitionOsMigrationTests::scriptWithoutConsentStopsOnNoSnapshot() {
 
 void PartitionOsMigrationTests::scriptNeedsPinnedIdentityAndConfirmation() {
     const auto source = gptWindowsDisk();
-    const auto build = [&source](const QJsonObject& payload, const PartitionTarget& target) {
+    const auto build = [](const QJsonObject& payload, const PartitionTarget& target) {
         return PartitionScriptBuilder().buildScript(PartitionOperationPlanner::makeOperation(
             PartitionOperationType::MigrateOs, target, payload));
     };
@@ -722,7 +722,7 @@ void PartitionOsMigrationTests::aRefusalReachesThePersonInItsOwnWords() {
     QCOMPARE(PartitionExecutor::scriptFailureReason(in_use), plain);
     QCOMPARE(PartitionExecutor::localFailureMessage(in_use, false, false), plain);
     QCOMPARE(PartitionExecutor::localFailureMessage(snapshot, true, false),
-             QStringLiteral("Command cancelled"));
+             QStringLiteral("Command canceled"));
     QCOMPARE(PartitionExecutor::localFailureMessage(snapshot, false, true),
              QStringLiteral("Command timed out"));
 }

@@ -15,6 +15,7 @@
 #include "sak/program_enumerator.h"
 #include "sak/restore_point_manager.h"
 #include "sak/uninstall_worker.h"
+#include "sak/user_accounts.h"
 
 #include <QFutureWatcher>
 #include <QMetaType>
@@ -120,6 +121,11 @@ UninstallWorker::Mode uninstallModeForProgram(const ProgramInfo& program) {
         program.source == ProgramInfo::Source::Provisioned) {
         return UninstallWorker::Mode::UwpRemove;
     }
+    // Another account's program: its own uninstaller would run as this account and remove nothing
+    // of theirs, so its leftovers are listed instead, for that account (owner ruling 2026-11-17).
+    if (!accountSidOfRegistryPath(program.registryKeyPath).isEmpty()) {
+        return UninstallWorker::Mode::ForcedUninstall;
+    }
     return UninstallWorker::Mode::Standard;
 }
 
@@ -213,7 +219,7 @@ AdvancedUninstallController::State AdvancedUninstallController::currentState() c
 
 void AdvancedUninstallController::refreshPrograms() {
     if (m_enumerationStopping) {
-        Q_EMIT statusMessage("Waiting for cancelled enumeration to stop.", kStatusTimeoutShortMs);
+        Q_EMIT statusMessage("Waiting for canceled enumeration to stop.", kStatusTimeoutShortMs);
         return;
     }
     if (m_state != State::Idle) {
@@ -234,7 +240,7 @@ void AdvancedUninstallController::refreshPrograms() {
         return;
     }
     m_enumerator->resetCancel();
-    // Bump the generation so a still-running prior enumeration (cancelled, but whose cooperative
+    // Bump the generation so a still-running prior enumeration (canceled, but whose cooperative
     // stop was cleared by resetCancel above) cannot pass its stale completion off as this run's.
     const int generation = ++m_enumGeneration;
     QMetaObject::invokeMethod(
@@ -274,7 +280,7 @@ bool AdvancedUninstallController::refuseWhileEnumerationStopping(const QString& 
         return false;
     }
     Q_EMIT statusMessage(QStringLiteral(
-                             "Cannot %1 while cancelled program enumeration is still stopping.")
+                             "Cannot %1 while canceled program enumeration is still stopping.")
                              .arg(operation),
                          kStatusTimeoutShortMs);
     return true;
@@ -423,7 +429,8 @@ AdvancedUninstallController::CleanupScreenResult AdvancedUninstallController::sc
     return result;
 }
 
-void AdvancedUninstallController::cleanLeftovers(const QVector<LeftoverItem>& selected_items) {
+void AdvancedUninstallController::cleanLeftovers(const QVector<LeftoverItem>& selected_items,
+                                                 const QStringList& confirmed_accounts) {
     if (refuseWhileEnumerationStopping(QStringLiteral("clean leftovers"))) {
         return;
     }
@@ -482,10 +489,12 @@ void AdvancedUninstallController::cleanLeftovers(const QVector<LeftoverItem>& se
     // through to a permanent delete, turning the recoverable removal the user asked for into an
     // irreversible one behind their back. A user who chose permanent deletion (m_useRecycleBin
     // false) reviewed the items and gets exactly that.
+    m_confirmed_accounts = confirmed_accounts;
     startCleanupWorker(screen.allowed,
                        screen.refused,
                        m_useRecycleBin,
                        /*require_recoverable=*/m_useRecycleBin);
+    m_confirmed_accounts.clear();  // a confirmation is for this one clean
 }
 
 void AdvancedUninstallController::startCleanupWorker(const QVector<LeftoverItem>& screened_items,
@@ -504,6 +513,7 @@ void AdvancedUninstallController::startCleanupWorker(const QVector<LeftoverItem>
     retireWorker(m_cleanupWorker, this);
     m_cleanupWorker = makeWorker<CleanupWorker>(screened_items, use_recycle_bin, this);
     m_cleanupWorker->setRequireRecoverable(require_recoverable);
+    m_cleanupWorker->setConfirmedAccounts(m_confirmed_accounts);
     connectCleanupWorkerSignals(m_cleanupWorker.get(), screened_items, generation);
     m_cleanupWorker->start();
 }
@@ -811,7 +821,7 @@ void AdvancedUninstallController::cancelOperation() {
     if (m_state == State::Enumerating && m_enumerator) {
         m_enumerator->requestCancel();
         m_enumerationStopping = true;
-        Q_EMIT statusMessage("Cancelling program enumeration...", 0);
+        Q_EMIT statusMessage("Canceling program enumeration...", 0);
     }
 
     if (m_uninstallWorker && (m_uninstallWorker->isExecuting() || m_uninstallWorker->isRunning())) {
@@ -823,7 +833,7 @@ void AdvancedUninstallController::cancelOperation() {
     if (m_batchRestorePointPending) {
         // The restore point cannot be interrupted mid-checkpoint; the batch stops once it lands.
         m_batchCancelledBeforeStart = true;
-        Q_EMIT statusMessage("Cancelling batch uninstall after the restore point...", 0);
+        Q_EMIT statusMessage("Canceling batch uninstall after the restore point...", 0);
     }
 }
 
@@ -909,7 +919,7 @@ bool AdvancedUninstallController::clearQueue() {
 bool AdvancedUninstallController::startBatchUninstall(bool create_restore_point) {
     if (refuseWhileEnumerationStopping(QStringLiteral("start a batch uninstall"))) {
         Q_EMIT batchFailed(
-            QStringLiteral("Cannot start batch while cancelled enumeration is still stopping."));
+            QStringLiteral("Cannot start batch while canceled enumeration is still stopping."));
         return false;
     }
     if (m_state != State::Idle) {
@@ -968,8 +978,8 @@ void AdvancedUninstallController::continueBatchAfterRestorePoint(
     if (m_batchCancelledBeforeStart) {
         m_batchCancelledBeforeStart = false;
         setState(State::Idle);
-        Q_EMIT statusMessage("Batch uninstall cancelled.", kStatusTimeoutLongMs);
-        Q_EMIT batchFailed(QStringLiteral("Batch uninstall cancelled before it started."));
+        Q_EMIT statusMessage("Batch uninstall canceled.", kStatusTimeoutLongMs);
+        Q_EMIT batchFailed(QStringLiteral("Batch uninstall canceled before it started."));
         return;
     }
     // FAIL CLOSED: the user asked for a rollback point. With none -- not created, and no recent
@@ -1151,8 +1161,8 @@ void AdvancedUninstallController::onEnumerationFinished(int generation,
         Q_EMIT enumerationCancelled();
         return;
     }
-    // Drop a stale completion: a run cancelled then restarted would otherwise apply the OLD (or an
-    // un-cancelled superseded) result to the NEW run. Also guard the post-cancel Idle state.
+    // Drop a stale completion: a run canceled then restarted would otherwise apply the OLD (or an
+    // un-canceled superseded) result to the NEW run. Also guard the post-cancel Idle state.
     if (generation != m_enumGeneration || m_state != State::Enumerating) {
         return;
     }
@@ -1254,14 +1264,14 @@ void AdvancedUninstallController::onUninstallWorkerCancelled() {
         m_batchAutoCleanItems.clear();
         setState(State::Idle);
         Q_EMIT uninstallCancelled();
-        Q_EMIT statusMessage("Batch cancelled.", kStatusTimeoutShortMs);
-        Q_EMIT batchFailed(QStringLiteral("Batch uninstall was cancelled."));
+        Q_EMIT statusMessage("Batch canceled.", kStatusTimeoutShortMs);
+        Q_EMIT batchFailed(QStringLiteral("Batch uninstall was canceled."));
         return;
     }
 
     setState(State::Idle);
     Q_EMIT uninstallCancelled();
-    Q_EMIT statusMessage("Uninstall cancelled.", kStatusTimeoutShortMs);
+    Q_EMIT statusMessage("Uninstall canceled.", kStatusTimeoutShortMs);
 }
 
 void AdvancedUninstallController::onCleanupComplete(int succeeded,
@@ -1313,18 +1323,18 @@ void AdvancedUninstallController::onCleanupWorkerFailed(int error_code, const QS
 }
 
 void AdvancedUninstallController::onCleanupWorkerCancelled() {
-    // A cancelled cleanup is NOT a completed one: surface it as cancelled rather
+    // A canceled cleanup is NOT a completed one: surface it as canceled rather
     // than emitting cleanupFinished with partial (success-looking) counts.
     m_pendingCleanupRefused = 0;
     setState(State::Idle);
     Q_EMIT cleanupCancelled();
     if (m_batchCompletionPending) {
         failDeferredBatchCleanup(
-            QStringLiteral("Batch uninstall completed, but automatic cleanup was cancelled."));
+            QStringLiteral("Batch uninstall completed, but automatic cleanup was canceled."));
         return;
     }
-    failDeferredAutoClean(QStringLiteral("Automatic cleanup was cancelled."));
-    Q_EMIT statusMessage("Cleanup cancelled.", kStatusTimeoutShortMs);
+    failDeferredAutoClean(QStringLiteral("Automatic cleanup was canceled."));
+    Q_EMIT statusMessage("Cleanup canceled.", kStatusTimeoutShortMs);
     // Same as the failure path: finish the deferred uninstall + re-show leftovers, clear the flag.
     finalizeDeferredAutoClean();
 }

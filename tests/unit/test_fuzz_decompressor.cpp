@@ -350,7 +350,7 @@ private Q_SLOTS:
 
     /// The fuzz above scores an ACCEPTED stream and a REJECTED one identically: every invariant in
     /// runOneDecoder fires only on an overrun or a resumed failure, so a clean end of stream is
-    /// honoured for every input. That leaves the corpus's rejection seeds unobserved -- turn
+    /// honored for every input. That leaves the corpus's rejection seeds unobserved -- turn
     /// read()'s terminal -1 into a 0 (streaming_decompressor.cpp:97-100) and the entire corpus
     /// goes silently green, even though the header comment claims those seeds "exercise
     /// header/format rejection". These are the deterministic controls the fuzz cannot supply.

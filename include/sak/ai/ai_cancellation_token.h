@@ -44,7 +44,7 @@ private:
         // the caller holding only the grandchild token: the intermediate state was destroyed the
         // moment its token went out of scope, the root's weak link to it expired, and cancel() on
         // the root then walked past the expired entry and never reached the LIVE grandchild. The
-        // work the user cancelled kept running, and nothing reported it.
+        // work the user canceled kept running, and nothing reported it.
         std::shared_ptr<State> parent;
         // The token is shared across the UI thread (cancel) and worker threads
         // (createChild/isCancellationRequested), so mutable state is synchronized:

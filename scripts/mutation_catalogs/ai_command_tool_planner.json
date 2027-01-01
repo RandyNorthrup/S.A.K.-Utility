@@ -15,16 +15,16 @@
     {
       "id": "combining-display-mark-is-not-escaped",
       "file": "src/ai/ai_command_tool_planner.cpp",
-      "find": "    constexpr std::array kHazardCategories{QChar::Mark_NonSpacing,",
-      "replace": "    constexpr std::array kHazardCategories{QChar::Letter_Lowercase,",
+      "find": "        QChar::Mark_NonSpacing,",
+      "replace": "        QChar::Letter_Lowercase,",
       "expect": "killed",
       "why": "previewEncodingDistinguishesControlsFromLiteralTokens requires a combining overlay to render as its visible Unicode token."
     },
     {
       "id": "literal-escape-token-collides-with-control",
       "file": "src/ai/ai_command_tool_planner.cpp",
-      "find": "        } else if (ch == QLatin1Char('<') && generatedEscapeTokenAt(value, i)) {",
-      "replace": "        } else if (ch == QLatin1Char('<') && value.isEmpty()) {",
+      "find": "            (ch == QLatin1Char('<') && generatedEscapeTokenAt(value, i))) {",
+      "replace": "            (ch == QLatin1Char('<') && value.isEmpty())) {",
       "expect": "killed",
       "why": "previewEncodingDistinguishesControlsFromLiteralTokens requires literal text such as <LF> to differ from an actual line feed."
     },

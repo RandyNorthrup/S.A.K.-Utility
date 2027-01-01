@@ -159,13 +159,21 @@ void logSensorStatuses(const QStringList& statuses) {
     // through CIM do. A disk that runs out of time says so ("no_answer"). Each disk names its
     // identity, skipped or not, so the monitor sees a drive arrive or leave; $skip names the
     // identities an earlier poll heard nothing from, which are not asked again.
+    //
+    // The disks are listed through CIM, never the Storage module: Windows PowerShell 5.1 importing
+    // that module rewrites HKCU's Internet Settings\ZoneMap values every time (Process Monitor,
+    // testpc2, 2026-11-21), and this poll runs whenever the Benchmark and Diagnostics tab is open.
+    // A PC without the Storage provider has no such namespace or class: not supported.
     return QStringLiteral(
-        "try{$d=@(Get-PhysicalDisk -ErrorAction Stop)"
-        "}catch [System.Management.Automation.CommandNotFoundException]{"
-        "Write-Output 'status_disk=unavailable:command_not_supported';$d=@()"
+        "try{$d=@(Get-CimInstance -Namespace root/Microsoft/Windows/Storage "
+        "-ClassName MSFT_PhysicalDisk -OperationTimeoutSec 10 -ErrorAction Stop)"
         "}catch{"
-        "if($_.CategoryInfo.Reason -match 'NotSupported'){"
+        "if($_.FullyQualifiedErrorId -like 'HRESULT 0x8004100e,*' -or "
+        "$_.FullyQualifiedErrorId -like 'HRESULT 0x80041010,*' -or "
+        "$_.CategoryInfo.Reason -match 'NotSupported'){"
         "Write-Output 'status_disk=unavailable:command_not_supported';$d=@()"
+        "}elseif($_.FullyQualifiedErrorId -like 'HRESULT 0x40004,*'){"
+        "Write-Output 'status_disk=unavailable:no_answer';$d=@()"
         "}else{throw}};"
         "if($d.Count -eq 0){Write-Output 'status_disk=unavailable:no_devices'};"
         "$d|ForEach-Object{$id=$_.DeviceId;"
@@ -207,13 +215,11 @@ ThermalMonitor::ThermalMonitor(QObject* parent) : QObject(parent) {
 }
 
 ThermalMonitor::~ThermalMonitor() {
+    // Not waited for: a running poll writes its readings into its future's own shared state,
+    // not into this object -- its task is a static function of values it captured -- and
+    // destroying the watcher only detaches it from that future. Waiting here froze the GUI
+    // thread for as long as a slow sensor query took.
     stop();
-    if (m_poll_watcher.isRunning()) {
-        // SAK-ALLOW-BLOCKING: the pool task writes its readings into m_poll_watcher, which
-        // dies with this object. A single sensor poll is short, bounded work; abandoning it
-        // would hand the pool a dangling watcher.
-        m_poll_watcher.waitForFinished();
-    }
 }
 
 // ============================================================================

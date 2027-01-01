@@ -157,7 +157,7 @@ void TestImageSource::detectFormat_unknown() {
     QCOMPARE(FileImageSource::detectFormat("bundle.zip"), ImageFormat::ZIP);
     QCOMPARE(FileImageSource::detectFormat("apple.dmg"), ImageFormat::DMG);
     QCOMPARE(FileImageSource::detectFormat("floppy.dsk"), ImageFormat::DSK);
-    // A near-miss extension must stay Unknown rather than fall into a neighbouring row.
+    // A near-miss extension must stay Unknown rather than fall into a neighboring row.
     QCOMPARE(FileImageSource::detectFormat("archive.gzipped"), ImageFormat::Unknown);
     QCOMPARE(FileImageSource::detectFormat("readme.txt.bak"), ImageFormat::Unknown);
 }
@@ -194,7 +194,7 @@ void TestImageSource::isCompressed_iso() {
     QCOMPARE(plain.write(plainBytes), qint64(plainBytes.size()));
     plain.close();
     QVERIFY(!CompressedImageSource::isCompressed(plain.fileName()));
-    // ...while a gzip stream is recognised from its MAGIC even when the name carries no
+    // ...while a gzip stream is recognized from its MAGIC even when the name carries no
     // compressed extension at all. A .iso that is really a gzip image must never be written
     // raw to the device.
     QTemporaryFile gzipBody;
@@ -330,7 +330,7 @@ void TestImageSource::measure_stopsWhenAsked() {
     int polls = 0;
     const auto outcome = CompressedImageSource::measure(path, [&polls]() {
         ++polls;
-        return polls > 1;  // One read happens, then the stop is honoured.
+        return polls > 1;  // One read happens, then the stop is honored.
     });
     QVERIFY(outcome.cancelled);
     QCOMPARE(outcome.uncompressedBytes, qint64(-1));
@@ -430,7 +430,7 @@ void TestImageSource::fileSource_openNonExistent() {
     // The tail must be the OS reason, never an echo of the path the caller already supplied.
     QVERIFY2(!reported.contains(QStringLiteral("definitely_does_not_exist_12345")),
              qPrintable(reported));
-    // The failed open must leave the source cleanly closed rather than half-initialised: a
+    // The failed open must leave the source cleanly closed rather than half-initialized: a
     // second attempt re-tries and reports again instead of taking an "already open"
     // short-circuit and returning true.
     QVERIFY(!source.open());

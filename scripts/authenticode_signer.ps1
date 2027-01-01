@@ -16,8 +16,10 @@
 # This is the one place it is written. sign-exe.ps1 checks the exe it signed against it, and
 # verify_authenticode_signatures.ps1, the filesystem tool re-pin and release.yml's sign job (through
 # the build job's "publisher" output) check the package against it. The certificate carries the
-# validated identity's locality, state and country as well as CN and O; v0.9.3-rc.2's verify job
-# refused every first-party binary because this held CN and O only.
+# validated identity's locality, state and country as well as CN and O; this held CN and O only
+# in v0.9.3-rc.2, and its verify job stopped at the filesystem tool re-pin, which refused the signed
+# e2fsprogs and hfsprogs tools (the verifier, a later step, would have refused every first-party
+# binary on the same pin).
 $SakPublisherSubject = "CN=Randy Northrup, O=Randy Northrup, L=Ventura, S=California, C=US"
 
 # Who signs the Artifact Signing client (Microsoft.ArtifactSigning.Client 1.0.146): its dlib and

@@ -58,13 +58,13 @@ public:
     ConnectivityTester& operator=(ConnectivityTester&&) = delete;
 
     /// @brief Run ping (blocking)
-    void ping(const PingConfig& rawConfig);
+    void ping(const PingConfig& raw_config);
 
     /// @brief Run traceroute (blocking)
-    void traceroute(const TracerouteConfig& rawConfig);
+    void traceroute(const TracerouteConfig& raw_config);
 
     /// @brief Run MTR -- continuous ping+traceroute (blocking)
-    void mtr(const MtrConfig& rawConfig);
+    void mtr(const MtrConfig& raw_config);
 
     /// @brief Cancel current operation
     void cancel();
@@ -95,13 +95,13 @@ private:
                                                      const QString& operation);
 
     /// @brief Send single ICMP echo
-    [[nodiscard]] PingReply sendIcmpEcho(const QString& targetIP,
+    [[nodiscard]] PingReply sendIcmpEcho(const QString& target_ip,
                                          int timeoutMs,
                                          int packetSize,
                                          int ttl);
 
     /// @brief Sweep the hops of one MTR cycle, updating per-hop stats in place
-    void runMtrCycle(const QString& targetIP,
+    void runMtrCycle(const QString& target_ip,
                      const MtrConfig& config,
                      QVector<MtrHopStats>& hopStats,
                      int& maxDiscoveredHop);
@@ -113,7 +113,7 @@ private:
     /// @brief Set final hop stats after probing (IP, avg RTT, hostname)
     void finalizeHop(TracerouteHop& hop,
                      const QVector<double>& rtts,
-                     const QString& hopIP,
+                     const QString& hop_ip,
                      bool resolveHostnames);
 
     /// @brief Resolve hostname to IPv4 address

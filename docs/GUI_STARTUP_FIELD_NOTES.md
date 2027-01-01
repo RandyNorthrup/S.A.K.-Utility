@@ -70,7 +70,7 @@ it byte-for-byte when the evidence did not meet that condition. The former
 removed; its historical comment was not evidence that GDI was selected.
 The current startup failure and backend comparison are tracked in R5. What earlier probes missed:
 
-| Trap | Why it misleads | Defence |
+| Trap | Why it misleads | Defense |
 | --- | --- | --- |
 | The alias-table cost migrates between probes | Building the family alias table is a *second* full walk of every installed family, separate from `QFontDatabase::families()`. It is triggered by the first font MATCH that misses -- a style-sheet fallback stack naming a family that is not installed -- so it attaches to whichever font operation happens next and looks like a different panel's cost on every run. | Never attribute it to the panel the timing log blames. Confirm by moving the probe. |
 | An existence check does not trigger it | `QFontDatabase::hasFamily()` does not build the alias table; only a real match does. | The warmup constructs `QFontMetrics(QFont("sak-alias-warmup-probe")).height()` rather than a cheaper query. The W51 experiment temporarily removed this synthetic work; actual UI font matching remained. |
@@ -312,14 +312,14 @@ down moments later and would race the scan.
 Why the flag exists is documented beside `m_shutting_down` in `include/sak/main_window.h`. Three
 things that comment cannot convey:
 
-**A null check is not a defence.** The tool panels are `unique_ptr` members freed in the
+**A null check is not a defense.** The tool panels are `unique_ptr` members freed in the
 member-destruction phase, but their raw pointers are not cleared, so a handler reached from the
 later base-destructor teardown sees a pointer that is non-null *and* dangling. Only an explicit
 "teardown has begun" flag works, and it must be set first in `~MainWindow`, before anything else
 in the destructor body can run.
 
 **Every handler reachable from `currentChanged` needs the guard, not just the obvious one.** In
-tree that is `onTabChanged`, the lazy `materializeTab` lambda, `updateVulnerabilityStatusBarVisibility`,
+tree that is `onTabChanged`, the lazy `materializeTab` lambda, `updatePanelStatus`,
 `updateAiStatusBarVisibility`, and `appendLogIfActive` -- anything that resolves a panel pointer
 through `findPanelTabIndex`, or writes a per-tab container that is itself destroyed early because
 of member declaration order.

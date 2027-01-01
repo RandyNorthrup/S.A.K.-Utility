@@ -6,16 +6,20 @@
 
 #include "sak/registry_snapshot_engine.h"
 
+#include <optional>
+
 namespace sak {
 
 namespace {
 constexpr DWORD kRegistrySubkeyNameBufferChars = 256;
 // Breadth budgets. HKCU is writable by the very account being uninstalled from, so a
 // planted key can otherwise fan this walk out without bound (memory and CPU) even though
-// the depth is capped. Hitting either budget truncates the walk AND clears the
-// reliability flag, so an elevated caller can never consume the result as complete.
+// the depth is capped. Hitting either budget truncates the walk AND records a gap, so an
+// elevated caller can never consume the result as complete.
 constexpr DWORD kMaxChildKeysPerKey = 8192;
 constexpr int kMaxSnapshotKeys = 250'000;
+// How many gaps are named; the rest are counted.
+constexpr qsizetype kMaxNamedGaps = 10;
 }  // namespace
 
 // Monitored registry paths for snapshot
@@ -26,72 +30,44 @@ const QStringList RegistrySnapshotEngine::kMonitoredPaths = {
     "HKCU\\Software",
 };
 
+QString RegistrySnapshotGaps::summary() const {
+    if (named.isEmpty()) {
+        return {};
+    }
+    if (count <= 1) {
+        return named.first();
+    }
+    return QStringLiteral("%1, and %2 more").arg(named.first()).arg(count - 1);
+}
+
 namespace {
 
-// Open a monitored key for read. A hard failure (e.g. ERROR_ACCESS_DENIED) means an
-// entire subtree is invisible to this snapshot -- fail closed by clearing @p reliable
-// so the partial result is never consumed as authoritative. A key that simply no
-// longer exists (deleted between enumeration and open) is NOT a reliability failure.
-HKEY openKeyForRead(HKEY hive, const QString& subkey, bool& reliable) {
-    HKEY key = nullptr;
-    // REG_OPTION_OPEN_LINK opens a registry symbolic link itself instead of silently
-    // following it. Without it an attacker-writable REG_LINK could redirect this walk
-    // outside the monitored subtree while every emitted path kept a trusted-looking
-    // name -- and those names are what an elevated leftover cleanup later deletes.
-    const LONG rc = RegOpenKeyExW(
-        hive, reinterpret_cast<LPCWSTR>(subkey.utf16()), REG_OPTION_OPEN_LINK, KEY_READ, &key);
-    if (rc != ERROR_SUCCESS) {
-        if (rc != ERROR_FILE_NOT_FOUND && rc != ERROR_PATH_NOT_FOUND) {
-            reliable = false;
-        }
-        return nullptr;
-    }
-    DWORD link_value_type = 0;
-    if (RegQueryValueExW(key, L"SymbolicLinkValue", nullptr, &link_value_type, nullptr, nullptr) ==
-            ERROR_SUCCESS &&
-        link_value_type == REG_LINK) {
-        // A link: refuse to traverse it and mark the snapshot partial rather than
-        // recording the link target's keys under the link's own path.
-        RegCloseKey(key);
-        reliable = false;
-        return nullptr;
-    }
-    return key;
-}
-
-// Query the subkey count. A failure means we cannot know how many children exist, so
-// any of them could be silently missed -- fail closed.
-bool querySubkeyCount(HKEY key, DWORD& count, bool& reliable) {
-    const LONG rc = RegQueryInfoKeyW(key,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr,
-                                     &count,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr);
-    if (rc != ERROR_SUCCESS) {
-        reliable = false;
-        return false;
-    }
-    return true;
-}
-
-// Read every immediate child name. An enumeration error other than "no more items"
-// clears @p reliable (a child was skipped), so the snapshot is flagged partial.
-QStringList readChildNames(HKEY key, bool& reliable) {
+// Read every immediate child name of an open key. Why the list may be incomplete goes in
+// @p gap: a failed count, a list too wide to walk, an enumeration error, or a key that grew or
+// shrank while it was read.
+QStringList readChildNames(HKEY key, QString& gap) {
     DWORD count = 0;
-    if (!querySubkeyCount(key, count, reliable)) {
+    if (RegQueryInfoKeyW(key,
+                         nullptr,
+                         nullptr,
+                         nullptr,
+                         &count,
+                         nullptr,
+                         nullptr,
+                         nullptr,
+                         nullptr,
+                         nullptr,
+                         nullptr,
+                         nullptr) != ERROR_SUCCESS) {
+        gap = QStringLiteral("its subkeys could not be counted");
         return {};
     }
     if (count > kMaxChildKeysPerKey) {
         // Too wide to walk. Truncate and flag instead of growing the result without
         // bound on an attacker-chosen child count.
-        reliable = false;
+        gap = QStringLiteral("it has %1 subkeys, more than the %2 read")
+                  .arg(count)
+                  .arg(kMaxChildKeysPerKey);
         count = kMaxChildKeysPerKey;
     }
     QStringList names;
@@ -102,7 +78,7 @@ QStringList readChildNames(HKEY key, bool& reliable) {
         if (rc != ERROR_SUCCESS) {
             // ERROR_NO_MORE_ITEMS before the counted end means the child set shrank
             // under us, so this snapshot is not the complete picture either.
-            reliable = false;
+            gap = QStringLiteral("its subkeys changed while they were read");
             if (rc == ERROR_NO_MORE_ITEMS) {
                 break;
             }
@@ -111,13 +87,93 @@ QStringList readChildNames(HKEY key, bool& reliable) {
         names.append(QString::fromWCharArray(name_buf, len));
     }
     // A child added after the count was sampled would be silently missed. Probe one past
-    // the counted end so a key that grew mid-walk is reported unreliable, not ignored.
+    // the counted end so a key that grew mid-walk is reported, not ignored.
     DWORD probe_len = kRegistrySubkeyNameBufferChars;
     if (RegEnumKeyExW(key, count, name_buf, &probe_len, nullptr, nullptr, nullptr, nullptr) ==
-        ERROR_SUCCESS) {
-        reliable = false;
+            ERROR_SUCCESS &&
+        gap.isEmpty()) {
+        gap = QStringLiteral("its subkeys changed while they were read");
     }
     return names;
+}
+
+/// The live registry, read without following a link.
+class LiveRegistryWalkSource final : public RegistryWalkSource {
+public:
+    [[nodiscard]] RegistryWalkKey read(const QString& hive_name,
+                                       const QString& subkey) const override {
+        RegistryWalkKey result;
+        auto* const hive = hive_name == QLatin1String("HKCU") ? HKEY_CURRENT_USER
+                                                              : HKEY_LOCAL_MACHINE;
+        HKEY key = nullptr;
+        // REG_OPTION_OPEN_LINK opens a registry symbolic link itself instead of silently
+        // following it. Without it an attacker-writable REG_LINK could redirect this walk
+        // outside the monitored subtree while every emitted path kept a trusted-looking
+        // name -- and those names are what an elevated leftover cleanup later deletes.
+        const LONG rc = RegOpenKeyExW(
+            hive, reinterpret_cast<LPCWSTR>(subkey.utf16()), REG_OPTION_OPEN_LINK, KEY_READ, &key);
+        if (rc != ERROR_SUCCESS) {
+            result.state = rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND
+                               ? RegistryWalkKey::State::Missing
+                               : RegistryWalkKey::State::Unreadable;
+            result.error = rc;
+            return result;
+        }
+        DWORD link_value_type = 0;
+        if (RegQueryValueExW(
+                key, L"SymbolicLinkValue", nullptr, &link_value_type, nullptr, nullptr) ==
+                ERROR_SUCCESS &&
+            link_value_type == REG_LINK) {
+            RegCloseKey(key);
+            result.state = RegistryWalkKey::State::Link;
+            return result;
+        }
+        result.state = RegistryWalkKey::State::Opened;
+        result.children = readChildNames(key, result.child_gap);
+        RegCloseKey(key);
+        return result;
+    }
+};
+
+/// The walk's accumulator: the keys captured and what could not be read.
+/// Its members point at what it records into, so a const Walk still records.
+struct Walk {
+    Walk(const RegistryWalkSource& walk_source,
+         QSet<QString>& walk_keys,
+         RegistrySnapshotGaps& walk_gaps,
+         bool& walk_budget_spent)
+        : source(&walk_source)
+        , keys(&walk_keys)
+        , gaps(&walk_gaps)
+        , budget_spent(&walk_budget_spent) {}
+
+    const RegistryWalkSource* source;
+    QSet<QString>* keys;
+    RegistrySnapshotGaps* gaps;
+    bool* budget_spent;
+
+    void gap(const QString& what) const {
+        if (gaps->named.size() < kMaxNamedGaps) {
+            gaps->named.append(what);
+        }
+        ++gaps->count;
+    }
+
+    /// False, once and recorded, when the total key budget is spent.
+    [[nodiscard]] bool withinBudget() const {
+        if (keys->size() < kMaxSnapshotKeys) {
+            return true;
+        }
+        if (!*budget_spent) {
+            *budget_spent = true;
+            gap(QStringLiteral("the snapshot stopped at its %1-key limit").arg(kMaxSnapshotKeys));
+        }
+        return false;
+    }
+};
+
+QString joinKeyPath(const QString& hiveName, const QString& subkey) {
+    return subkey.isEmpty() ? hiveName : hiveName + "\\" + subkey;
 }
 
 // HKLM\SOFTWARE\Classes is enormous and irrelevant to leftover detection; skip it.
@@ -128,72 +184,88 @@ bool shouldSkipChild(const QString& childName, const QString& hiveName, const QS
            hiveName == "HKLM" && subkey == "SOFTWARE";
 }
 
-QString joinKeyPath(const QString& hiveName, const QString& subkey) {
-    return subkey.isEmpty() ? hiveName : hiveName + "\\" + subkey;
+QString unreadableReason(LONG error) {
+    return error == ERROR_ACCESS_DENIED
+               ? QStringLiteral("access denied")
+               : QStringLiteral("could not be opened (error %1)").arg(error);
+}
+
+/// Read @p subkey and record it: its children when it opened, nothing for a link or a key gone
+/// since its parent's listing (neither followed nor recorded, and nothing missed). One that would
+/// not open is a named gap, except at the last level (@p lastLevel), where its path is known from
+/// its parent's listing and its children are beyond the depth cap anyway: it is recorded and
+/// nothing is missed (Windows has keys there no administrator may open).
+std::optional<QStringList> readAndRecord(const Walk& walk,
+                                         const QString& hiveName,
+                                         const QString& subkey,
+                                         bool last_level) {
+    const QString path = joinKeyPath(hiveName, subkey);
+    const RegistryWalkKey key = walk.source->read(hiveName, subkey);
+    if (key.state == RegistryWalkKey::State::Unreadable) {
+        if (last_level) {
+            walk.keys->insert(path);
+        } else {
+            walk.gap(path + QStringLiteral(": ") + unreadableReason(key.error));
+        }
+    }
+    if (key.state != RegistryWalkKey::State::Opened) {
+        return std::nullopt;
+    }
+    walk.keys->insert(path);
+    if (!key.child_gap.isEmpty() && !last_level) {  // a last-level key's children are not walked
+        walk.gap(path + QStringLiteral(": ") + key.child_gap);
+    }
+    return key.children;
+}
+
+void walkKey(const Walk& walk,
+             const QString& hive_name,
+             const QString& subkey,
+             int depth,
+             bool listed_by_parent) {
+    if (depth <= 0 || !walk.withinBudget()) {
+        return;
+    }
+    // Every key is opened, the last level too, so a link is never recorded.
+    const std::optional<QStringList> children =
+        readAndRecord(walk, hive_name, subkey, depth == 1 && listed_by_parent);
+    if (!children) {
+        return;
+    }
+    for (const QString& child : *children) {
+        if (shouldSkipChild(child, hive_name, subkey)) {
+            continue;
+        }
+        const QString child_path = subkey.isEmpty() ? child : subkey + "\\" + child;
+        walkKey(walk, hive_name, child_path, depth - 1, true);
+    }
 }
 
 }  // namespace
 
-QSet<QString> RegistrySnapshotEngine::captureSnapshot(bool* reliable) {
-    QSet<QString> snapshot;
-    bool ok = true;
-
-    const SnapshotSink sink{.keys = snapshot, .reliable = ok};
-    for (const auto& path : kMonitoredPaths) {
-        HKEY hive = nullptr;
-        QString subkey;
-
-        if (path.startsWith("HKLM\\")) {
-            hive = HKEY_LOCAL_MACHINE;
-            subkey = path.mid(5);  // Skip "HKLM\\"
-        } else if (path.startsWith("HKCU\\")) {
-            hive = HKEY_CURRENT_USER;
-            subkey = path.mid(5);  // Skip "HKCU\\"
-        }
-
-        if (hive != nullptr) {
-            const QString hive_name = path.left(path.indexOf('\\'));
-            enumerateKeys(hive, subkey, hive_name, sink, kDefaultMaxDepth);
-        }
-    }
-
-    if (reliable != nullptr) {
-        *reliable = ok;
-    }
-    return snapshot;
+QSet<QString> RegistrySnapshotEngine::captureSnapshot(bool* reliable, RegistrySnapshotGaps* gaps) {
+    const LiveRegistryWalkSource live;
+    return captureSnapshotFrom(live, reliable, gaps);
 }
 
-void RegistrySnapshotEngine::enumerateKeys(HKEY hive,
-                                           const QString& subkey,
-                                           const QString& hiveName,
-                                           const SnapshotSink& sink,
-                                           int maxDepth) {
-    if (maxDepth <= 0) {
-        return;
+QSet<QString> RegistrySnapshotEngine::captureSnapshotFrom(const RegistryWalkSource& source,
+                                                          bool* reliable,
+                                                          RegistrySnapshotGaps* gaps) {
+    QSet<QString> snapshot;
+    RegistrySnapshotGaps found;
+    bool budget_spent = false;
+    const Walk walk(source, snapshot, found, budget_spent);
+    for (const auto& path : kMonitoredPaths) {
+        const qsizetype separator = path.indexOf('\\');
+        walkKey(walk, path.left(separator), path.mid(separator + 1), kDefaultMaxDepth, false);
     }
-    if (sink.keys.size() >= kMaxSnapshotKeys) {
-        // Total-size budget reached: stop and flag rather than letting attacker-controlled
-        // breadth grow the key set without bound. SnapshotSink::reliable is a bool& bound to
-        // captureSnapshot's local ok, which it copies out through its reliable* out-parameter.
-        sink.reliable = false;
-        return;
+    if (reliable != nullptr) {
+        *reliable = found.count == 0;
     }
-    HKEY key = openKeyForRead(hive, subkey, sink.reliable);
-    if (key == nullptr) {
-        return;
+    if (gaps != nullptr) {
+        *gaps = std::move(found);
     }
-    sink.keys.insert(joinKeyPath(hiveName, subkey));
-
-    const QStringList children = readChildNames(key, sink.reliable);
-    RegCloseKey(key);
-
-    for (const QString& child : children) {
-        if (shouldSkipChild(child, hiveName, subkey)) {
-            continue;
-        }
-        const QString child_path = subkey.isEmpty() ? child : subkey + "\\" + child;
-        enumerateKeys(hive, child_path, hiveName, sink, maxDepth - 1);
-    }
+    return snapshot;
 }
 
 }  // namespace sak

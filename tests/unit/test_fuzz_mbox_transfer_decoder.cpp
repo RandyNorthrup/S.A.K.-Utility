@@ -7,7 +7,7 @@
 /// The encoded body of a mail part is attacker-controlled. base64 decoding was a private
 /// MboxParser member and quoted-printable a file-scope helper, so neither could be fuzzed
 /// on its own; both were lifted to a pure seam (sak/mbox_transfer_decoder.h) with the
-/// member delegating, behaviour unchanged. This harness feeds thousands of mutated
+/// member delegating, behavior unchanged. This harness feeds thousands of mutated
 /// payloads through the decoders and asserts the contract for EVERY input:
 ///
 ///   * decodeQuotedPrintable never grows its input and never fails (a malformed "="

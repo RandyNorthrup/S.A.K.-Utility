@@ -193,9 +193,10 @@ private Q_SLOTS:
         // signal-only cancel() cannot satisfy: it leaves all four Queued, cancelled == 0.
         const auto stats = worker.getStats();
         QCOMPARE(stats.total, 4);
-        QVERIFY2(stats.cancelled >= 3,
-                 qPrintable(QStringLiteral("cancel() marked only %1 of 4 jobs cancelled")
-                                .arg(stats.cancelled)));
+        QVERIFY2(
+            stats.cancelled >= 3,
+            qPrintable(
+                QStringLiteral("cancel() marked only %1 of 4 jobs canceled").arg(stats.cancelled)));
 
         // Worker destructor will wait for processQueue thread to finish
     }
@@ -210,11 +211,11 @@ private Q_SLOTS:
 
         // Enough queued work that processQueue cannot drain it before pause() is
         // reached. With the previous two jobs this test RACED: the
-        // ChocolateyManager is not initialised, so every job fails instantly, and
+        // ChocolateyManager is not initialized, so every job fails instantly, and
         // the worker frequently finished before pause() took the mutex. pause()
         // then correctly no-opped on a stopped worker and isPaused() was false.
         // It passed in Release and failed about half the time in Debug, which
-        // means it had been passing on timing rather than on behaviour.
+        // means it had been passing on timing rather than on behavior.
         // Concurrency 1 keeps the queue serial so the window stays open. 200 jobs
         // is roughly a 20ms window against the microseconds it takes to reach
         // pause() - a margin of about a thousand - while keeping the test fast.

@@ -1,0 +1,33 @@
+{
+  "_comment": "v0.9.4 lane L11: Ventoy2Disk keeps its USB check, starts only if every unpacked file is as recorded, and a drive is Ventoy only with Ventoy's own partition. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/ventoy_drive_writer.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_ventoy_drive_writer",
+  "ctest_regex": "^test_ventoy_drive_writer$",
+  "mutants": [
+    {
+      "id": "USB check turned off",
+      "file": "src/core/ventoy_drive_writer.cpp",
+      "find": "QStringLiteral(\"/GPT\"),",
+      "replace": "QStringLiteral(\"/GPT\"), QStringLiteral(\"/NOUSBCheck\"),",
+      "expect": "killed",
+      "why": "Ventoy2Disk would install on a disk that is not USB: theCommandLineInstallsOnTheNamedDiskAndKeepsTheUsbCheck fails."
+    },
+    {
+      "id": "manifest not compared",
+      "file": "src/core/ventoy_drive_writer.cpp",
+      "find": "if (*now == manifest && !manifest.isEmpty()) {",
+      "replace": "if (!manifest.isEmpty()) {",
+      "expect": "killed",
+      "why": "A planted Ventoy2Disk_X64.exe would start elevated: aFileChangedAfterUnpackingStopsTheStart fails."
+    },
+    {
+      "id": "any 'Ventoy' label is a Ventoy drive",
+      "file": "src/core/ventoy_drive_writer.cpp",
+      "find": "if (label == QLatin1String(kVentoyEfiLabel)) {",
+      "replace": "if (label == QLatin1String(kVentoyEfiLabel) || label == QLatin1String(kVentoyDataLabel)) {",
+      "expect": "killed",
+      "why": "A stick merely labelled Ventoy would be treated as one and never made one: theDrivesLabelsSayWhetherItIsAVentoyDrive fails."
+    }
+  ]
+}

@@ -7,14 +7,34 @@
 #include "sak/app_scanner.h"
 
 #include <QDir>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <optional>
+
 using namespace sak;
+
+namespace {
+
+/// Every entry of @p folder, hidden and system ones included.
+QStringList entriesOf(const QString& folder) {
+    return QDir(folder).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden |
+                                  QDir::System);
+}
+
+}  // namespace
 
 class TestAppScanner : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    // The scan runs the bundled choco.exe, which makes %TEMP%\chocolatey and leaves it there. The
+    // app points TMP and TEMP at its own run folder and removes that at exit
+    // (app_paths::establishSessionTempDirectory); this test does the same with a folder of its own,
+    // so the TEMP it was given gains nothing.
+    void initTestCase();
+    void cleanupTestCase();
+
     void construction_default();
     void appInfo_defaults();
     void appInfo_confidence_defaults();
@@ -32,7 +52,33 @@ private Q_SLOTS:
 
     // Review 3 (N9): the backup wizard listed "CN=Microsoft Corporation, O=Micro...".
     void appxPublisherIsTheOrganisation();
+
+private:
+    QString m_given_temp;
+    QByteArray m_given_tmp_value;
+    QByteArray m_given_temp_value;
+    QStringList m_given_entries;
+    std::optional<QTemporaryDir> m_run_temp;
 };
+
+void TestAppScanner::initTestCase() {
+    m_given_temp = QDir::tempPath();
+    m_given_tmp_value = qgetenv("TMP");
+    m_given_temp_value = qgetenv("TEMP");
+    m_given_entries = entriesOf(m_given_temp);
+    m_run_temp.emplace(QDir(m_given_temp).filePath(QStringLiteral("app-scanner-XXXXXX")));
+    QVERIFY(m_run_temp->isValid());
+    const QByteArray native = QDir::toNativeSeparators(m_run_temp->path()).toLocal8Bit();
+    QVERIFY(qputenv("TMP", native) && qputenv("TEMP", native));
+}
+
+void TestAppScanner::cleanupTestCase() {
+    QVERIFY(qputenv("TMP", m_given_tmp_value) && qputenv("TEMP", m_given_temp_value));
+    QVERIFY(m_run_temp.has_value());
+    QVERIFY2(m_run_temp->remove(), qPrintable(m_run_temp->path()));
+    m_run_temp.reset();
+    QCOMPARE(entriesOf(m_given_temp), m_given_entries);
+}
 
 void TestAppScanner::construction_default() {
     AppScanner scanner;

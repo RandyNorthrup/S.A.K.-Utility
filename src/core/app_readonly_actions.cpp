@@ -99,16 +99,41 @@ namespace sak {
 
 namespace {
 
+// A test's planted programs, drives and leftover scan: only in a test's own hooked copy of this
+// file (tests/CMakeLists.txt, SAK_CORE_READONLY_ACTIONS_TEST_HOOK_SOURCES), never in the product.
+#ifdef SAK_CORE_TEST_HOOKS
 std::optional<QVector<ProgramInfo>> g_programs_for_testing;
 bool g_program_inventory_complete_for_testing = true;
 std::optional<QList<DriveInfo>> g_drives_for_testing;
 bool g_drive_enumeration_complete_for_testing = true;
+LeftoverScanForTesting g_leftover_scan_for_testing;
+#endif  // SAK_CORE_TEST_HOOKS
+
+// The programs a test planted, with whether that inventory counts as complete; empty in the
+// product, which always reads the PC's own.
+struct PlantedPrograms {
+    QVector<ProgramInfo> programs;
+    bool complete{true};
+};
+std::optional<PlantedPrograms> plantedPrograms() {
+#ifdef SAK_CORE_TEST_HOOKS
+    if (g_programs_for_testing) {
+        return PlantedPrograms{
+            .programs = *g_programs_for_testing,
+            .complete = g_program_inventory_complete_for_testing,
+        };
+    }
+#endif  // SAK_CORE_TEST_HOOKS
+    return std::nullopt;
+}
 
 QList<DriveInfo> readOnlyActionDrives(bool& enumeration_ok) {
+#ifdef SAK_CORE_TEST_HOOKS
     if (g_drives_for_testing) {
         enumeration_ok = g_drive_enumeration_complete_for_testing;
         return *g_drives_for_testing;
     }
+#endif  // SAK_CORE_TEST_HOOKS
     return DriveScanner::enumerateDrivesOnce(enumeration_ok);
 }
 
@@ -175,7 +200,7 @@ constexpr int kMaxScanEntriesCollected = 2000;
 constexpr int kMaxScanDepth = 64;
 constexpr int kScanTimeoutMs = 2 * 60 * 1000;  // 2 min
 // files.hash_file: wall-time ceiling on the streamed hash. calculateHash polls the stop_token per
-// chunk, so a huge file is cancelled at the deadline and mapped to an honest timeout failure (never
+// chunk, so a huge file is canceled at the deadline and mapped to an honest timeout failure (never
 // a partial digest reported as the file's hash).
 constexpr int kHashFileTimeoutMs = 2 * 60 * 1000;  // 2 min
 // Milliseconds-per-second divisor for rendering a millisecond deadline as whole seconds:
@@ -220,7 +245,7 @@ constexpr int kMaxPstItems = 500;
 // the double->uint64 cast, which would otherwise be undefined behavior.
 constexpr uint32_t kMaxPstNodeId = 0xFF'FF'FF'FFu;
 // email.search_pst: wall-time ceiling. The PST search reads message BODIES across every folder, so
-// it is O(items); the DeadlineCanceller calls worker.cancel() (the engine polls it) and a cancelled
+// it is O(items); the DeadlineCanceller calls worker.cancel() (the engine polls it) and a canceled
 // search is reported search_complete=false, never a partial result presented as the whole.
 constexpr int kPstSearchTimeoutMs = 2 * 60 * 1000;  // 2 min
 constexpr int kMaxPstSearchHits = 500;
@@ -608,12 +633,12 @@ QJsonObject serializeProgram(const ProgramInfo& program) {
 
 AppActionResult listInstalledPrograms(const QJsonObject&) {
     bool inventory_complete = true;
+    const std::optional<PlantedPrograms> planted = plantedPrograms();
     const QVector<ProgramInfo> programs =
-        g_programs_for_testing
-            ? *g_programs_for_testing
-            : VulnerabilityScanner::enumerateInstalledProgramsFast(&inventory_complete);
-    if (g_programs_for_testing) {
-        inventory_complete = g_program_inventory_complete_for_testing;
+        planted ? planted->programs
+                : VulnerabilityScanner::enumerateInstalledProgramsFast(&inventory_complete);
+    if (planted) {
+        inventory_complete = planted->complete;
     }
     QJsonArray listed;
     for (const ProgramInfo& program : programs) {
@@ -663,9 +688,9 @@ QString clampLine(const QString& line);
 std::optional<AppActionResult> resolveProgramForLeftoverScan(const QString& name,
                                                              ProgramInfo& out) {
     ProgramEnumerator enumerator;
-    const QVector<ProgramInfo> programs = g_programs_for_testing
-                                              ? *g_programs_for_testing
-                                              : enumerator.enumerateRegistryProgramsSync();
+    const std::optional<PlantedPrograms> planted = plantedPrograms();
+    const QVector<ProgramInfo> programs = planted ? planted->programs
+                                                  : enumerator.enumerateRegistryProgramsSync();
     if (programs.isEmpty()) {
         // A running Windows box always has registered uninstall entries, so an empty list is a
         // failed enumeration, not an honest zero (fail-open close).
@@ -770,6 +795,12 @@ QJsonArray serializeLeftovers(const QVector<LeftoverItem>& items, LeftoverTotals
         if (!item.registryValueName.isEmpty()) {
             obj.insert(QStringLiteral("registry_value_name"), clampLine(item.registryValueName));
         }
+        if (!item.account_sid.isEmpty()) {
+            // Another account's: software.clean_leftovers deletes it only with this SID in its
+            // confirm_accounts (owner ruling 2026-11-17).
+            obj.insert(QStringLiteral("account_sid"), item.account_sid);
+            obj.insert(QStringLiteral("account"), clampLine(item.account_name));
+        }
         arr.append(obj);
     }
     return arr;
@@ -816,6 +847,20 @@ QString buildLeftoverMessage(const ProgramInfo& program,
         .arg(program.displayName);
 }
 
+// The leftover scan itself: the app's own LeftoverScanner, or a test's stand-in for it.
+QVector<LeftoverItem> runLeftoverScan(const ProgramInfo& program,
+                                      ScanLevel level,
+                                      const std::atomic<bool>& stop,
+                                      LeftoverScanReliability* reliability) {
+#ifdef SAK_CORE_TEST_HOOKS
+    if (g_leftover_scan_for_testing) {
+        return g_leftover_scan_for_testing(program, level, reliability);
+    }
+#endif  // SAK_CORE_TEST_HOOKS
+    LeftoverScanner scanner(LeftoverScanner::withWindowsInstallerLocation(program), level);
+    return scanner.scan(stop, {}, reliability);
+}
+
 AppActionResult scanLeftovers(const QJsonObject& args) {
     const QString name = args.value(QStringLiteral("program_name")).toString().trimmed();
     if (name.isEmpty()) {
@@ -832,8 +877,6 @@ AppActionResult scanLeftovers(const QJsonObject& args) {
     // now fills a LeftoverScanReliability so a FAILED phase is reported as scan_complete=false +
     // named in failed_system_phases, never as an honest empty scan.
     const bool advanced = args.value(QStringLiteral("advanced")).toBool(false);
-    LeftoverScanner scanner(LeftoverScanner::withWindowsInstallerLocation(program),
-                            advanced ? ScanLevel::Advanced : ScanLevel::Moderate);
 
     // Run the synchronous scan on this (worker) thread under a wall-time deadline. The scanner
     // polls stopRequested between phases + items AND inside calculateSize's subtree walk, so the
@@ -843,7 +886,8 @@ AppActionResult scanLeftovers(const QJsonObject& args) {
     std::atomic<bool> stop{false};
     DeadlineCanceller canceller([&stop]() { stop.store(true); }, kLeftoverScanTimeoutMs);
     LeftoverScanReliability reliability;
-    const QVector<LeftoverItem> items = scanner.scan(stop, {}, &reliability);
+    const QVector<LeftoverItem> items = runLeftoverScan(
+        program, advanced ? ScanLevel::Advanced : ScanLevel::Moderate, stop, &reliability);
     canceller.finish();
     const bool timed_out = canceller.fired();
     const QStringList failed_phases = failedLeftoverPhases(reliability);
@@ -939,8 +983,8 @@ AppActionResult scanVulnerabilities(const QJsonObject& args) {
                 scan.findings.size(), QStringLiteral("finding"), QStringLiteral("findings")))
             .arg(scan.criticalCount);
     if (scan.cancelled) {
-        // A cancelled scan is PARTIAL: say so instead of presenting the findings as a full result.
-        message += QStringLiteral(" (scan was CANCELLED; results are partial)");
+        // A canceled scan is PARTIAL: say so instead of presenting the findings as a full result.
+        message += QStringLiteral(" (scan was CANCELED; results are partial)");
     }
     return {true, message, data};
 }
@@ -1931,7 +1975,7 @@ struct DirScanOutcome {
     qint64 directories{0};
     qint64 total_size{0};
     qint64 errors{0};      // engine errors_encountered (only meaningful when `complete`)
-    bool complete{false};  // the walk finished fully (not cancelled / timed out)
+    bool complete{false};  // the walk finished fully (not canceled / timed out)
     bool timed_out{false};
     bool failed{false};
     QString error;
@@ -2232,7 +2276,7 @@ QStringList discoverAppDataDirs(const QString& app_name) {
 }
 
 // Sum one directory's size via the hardened file_scanner under the shared stop token. Returns false
-// if the walk errored/cancelled or hit any unreadable subtree (so the caller marks the total
+// if the walk errored/canceled or hit any unreadable subtree (so the caller marks the total
 // partial). skip_symlinks keeps a planted symlink FILE inside the tree from being followed to a UNC
 // target; the ROOT is reparse-screened by the caller before we get here.
 bool sumAppDataDirSize(const QString& path,
@@ -3562,6 +3606,7 @@ QJsonObject serializeAdapter(const NetworkAdapterInfo& adapter) {
         {QStringLiteral("mac"), adapter.macAddress},
         {QStringLiteral("interface_index"), static_cast<int>(adapter.interfaceIndex)},
         {QStringLiteral("connected"), adapter.isConnected},
+        {QStringLiteral("disabled"), adapter.admin_disabled},
         {QStringLiteral("link_speed_bps"), static_cast<double>(adapter.linkSpeedBps)},
         {QStringLiteral("media_state"), adapter.mediaState},
         {QStringLiteral("ipv4"), jsonStrings(adapter.ipv4Addresses)},
@@ -4148,7 +4193,7 @@ QJsonObject serializeFirewallAudit(const QVector<FirewallRule>& rules,
 
 // Audit the Windows Firewall via FirewallRuleAuditor (INetFwPolicy2 COM: local, no network).
 // fullAudit() BLOCKS and emits auditComplete (rules + conflicts + gaps) inline on this thread --
-// captured by a direct connection, no event loop -- with the engine self-initialising COM
+// captured by a direct connection, no event loop -- with the engine self-initializing COM
 // (ComInitializer) so it is thread-safe on the AI worker thread. Any COM failure (init /
 // CoCreateInstance / get_Rules / enumerator-acquisition / a mid-enumeration Next failure) emits
 // errorOccurred and yields an empty result, which maps to an honest op failure (fail-closed).
@@ -4336,7 +4381,7 @@ ConnectivityTester::MtrConfig mtrConfigFromArgs(const QString& target, const QJs
     ConnectivityTester::MtrConfig config;
     config.target = target;
     // Hard-clamped so worst-case cycles*maxHops*timeoutMs stays under the wall-time ceiling
-    // (see kMaxMtrCycles). Defaults favour a short, useful sample over the engine's 100-cycle GUI
+    // (see kMaxMtrCycles). Defaults favor a short, useful sample over the engine's 100-cycle GUI
     // default, which would run for many minutes headless.
     config.cycles = clampArgInt(args, "cycles", kMtrCyclesMin, kMaxMtrCycles, kMtrCyclesDefault);
     config.maxHops =
@@ -4626,7 +4671,11 @@ AppActionResult driveNetworkProbe(NetworkProbeWorker& worker,
                      inv.context(),
                      [&inv](int, const QString& error) { inv.finish({false, error, {}}); });
     QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv]() {
-        inv.finish({false, QStringLiteral("Network probe was cancelled"), {}});
+        inv.finish({
+            .success = false,
+            .message = QStringLiteral("Network probe was canceled"),
+            .data = {},
+        });
     });
     const AppActionResult result = inv.run([&worker]() { worker.start(); });
     worker.cancelExecution();  // cooperative stop before teardown (no-op if already finished)
@@ -5604,6 +5653,7 @@ int registerReadOnlyAppActionsInto(AppActionRegistry& registry) {
     return registered;
 }
 
+#ifdef SAK_CORE_TEST_HOOKS
 void setReadOnlyActionProgramsForTesting(QVector<ProgramInfo> programs, bool inventory_complete) {
     g_programs_for_testing = std::move(programs);
     g_program_inventory_complete_for_testing = inventory_complete;
@@ -5614,9 +5664,15 @@ void setReadOnlyActionDrivesForTesting(QList<DriveInfo> drives, bool enumeration
     g_drive_enumeration_complete_for_testing = enumeration_complete;
 }
 
+void setReadOnlyActionLeftoverScanForTesting(LeftoverScanForTesting scan) {
+    g_leftover_scan_for_testing = std::move(scan);
+}
+
 void clearReadOnlyActionFixturesForTesting() {
     g_programs_for_testing.reset();
     g_drives_for_testing.reset();
+    g_leftover_scan_for_testing = nullptr;
 }
+#endif  // SAK_CORE_TEST_HOOKS
 
 }  // namespace sak

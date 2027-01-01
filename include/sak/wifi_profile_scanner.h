@@ -33,7 +33,7 @@ using WifiScanLogger = std::function<void(const QString&)>;
 ///         says false, is absent, is blank, or holds anything else.
 /// @note Like the security type, this reads a schema BOOLEAN rather than console text. The parse
 ///       it replaces keyed off the English "Network broadcast : Don't broadcast" line of
-///       `netsh wlan show profile`, which reports nothing recognisable on a non-English Windows.
+///       `netsh wlan show profile`, which reports nothing recognizable on a non-English Windows.
 [[nodiscard]] bool wifiHiddenFromProfileXml(const QString& xml);
 
 /// @brief Extract the cleartext pre-shared key from a WLANProfile document.
@@ -60,7 +60,7 @@ enum class WifiKeyMaterial {
     /// for profiles whose key Windows agrees to decrypt for this token. Ask for this ONLY when a
     /// human is about to be shown or handed the key -- it is what the WiFi panel's "add known
     /// networks" does, because re-deploying a network elsewhere needs the actual passphrase.
-    Plaintext
+    Plaintext,
 };
 
 /// @brief Scan all Windows WiFi profiles using the native WLAN API (wlanapi).

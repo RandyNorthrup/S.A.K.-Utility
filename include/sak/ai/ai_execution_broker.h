@@ -112,7 +112,7 @@ struct AiCommandResult {
 enum class AiCommandTarget {
     PowerShell,
     Cmd,
-    Process
+    Process,
 };
 
 /// @brief The broker's pre-launch preconditions, decided from the request ALONE.
@@ -123,7 +123,7 @@ enum class AiCommandTarget {
 /// cmd.exe or direct-process launch, an out-of-domain output budget, and an oversized direct-
 /// process command line were each previewed, risk-classified, confirmed and leased, and only
 /// then refused at the broker's door.
-/// Authorising a command that cannot run is worse than refusing it early -- it spends the
+/// Authorizing a command that cannot run is worse than refusing it early -- it spends the
 /// approver's attention on a decision that had no effect, and teaches them that the
 /// confirmation dialog does not mean what it says.
 ///

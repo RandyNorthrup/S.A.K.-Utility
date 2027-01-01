@@ -17,6 +17,7 @@ private Q_SLOTS:
     void reset_clearsUsage();
     void fromJson_clampsOutOfRangeAndNegative();
     void addTurn_saturatesInsteadOfOverflowing();
+    void cacheWrites_areSummedAndReadBack();
 };
 
 void AiTokenUsageTrackerTests::fromJson_parsesNestedUsage() {
@@ -42,8 +43,20 @@ void AiTokenUsageTrackerTests::fromJson_parsesNestedUsage() {
 
 void AiTokenUsageTrackerTests::addTurn_accumulatesSession() {
     sak::ai::TokenUsageTracker tracker;
-    tracker.addTurn({10, 1, 5, 2, 15});
-    tracker.addTurn({20, 3, 7, 4, 27});
+    tracker.addTurn({.input_tokens = 10,
+                     .cached_input_tokens = 1,
+                     .output_tokens = 5,
+                     .reasoning_tokens = 2,
+                     .total_tokens = 15,
+                     .reported_cost_pico_usd = {},
+                     .cost_pico_usd = {}});
+    tracker.addTurn({.input_tokens = 20,
+                     .cached_input_tokens = 3,
+                     .output_tokens = 7,
+                     .reasoning_tokens = 4,
+                     .total_tokens = 27,
+                     .reported_cost_pico_usd = {},
+                     .cost_pico_usd = {}});
 
     QCOMPARE(tracker.lastTurn().input_tokens, qint64{20});
     QCOMPARE(tracker.sessionTotal().input_tokens, qint64{30});
@@ -55,7 +68,13 @@ void AiTokenUsageTrackerTests::addTurn_accumulatesSession() {
 
 void AiTokenUsageTrackerTests::reset_clearsUsage() {
     sak::ai::TokenUsageTracker tracker;
-    tracker.addTurn({10, 1, 5, 2, 15});
+    tracker.addTurn({.input_tokens = 10,
+                     .cached_input_tokens = 1,
+                     .output_tokens = 5,
+                     .reasoning_tokens = 2,
+                     .total_tokens = 15,
+                     .reported_cost_pico_usd = {},
+                     .cost_pico_usd = {}});
     tracker.reset();
 
     // isEmpty() only checks total_tokens == 0; reset() assigns {} which zeroes ALL five fields.
@@ -90,11 +109,51 @@ void AiTokenUsageTrackerTests::fromJson_clampsOutOfRangeAndNegative() {
 void AiTokenUsageTrackerTests::addTurn_saturatesInsteadOfOverflowing() {
     sak::ai::TokenUsageTracker tracker;
     const qint64 near_max = std::numeric_limits<qint64>::max() - 5;
-    tracker.addTurn({near_max, 0, 0, 0, near_max});
-    tracker.addTurn({100, 0, 0, 0, 100});  // would overflow without saturation
+    tracker.addTurn({.input_tokens = near_max,
+                     .cached_input_tokens = 0,
+                     .output_tokens = 0,
+                     .reasoning_tokens = 0,
+                     .total_tokens = near_max,
+                     .reported_cost_pico_usd = {},
+                     .cost_pico_usd = {}});
+    tracker.addTurn({.input_tokens = 100,
+                     .cached_input_tokens = 0,
+                     .output_tokens = 0,
+                     .reasoning_tokens = 0,
+                     .total_tokens = 100,
+                     .reported_cost_pico_usd = {},
+                     .cost_pico_usd = {}});  // would overflow without saturation
 
     QCOMPARE(tracker.sessionTotal().input_tokens, std::numeric_limits<qint64>::max());
     QCOMPARE(tracker.sessionTotal().total_tokens, std::numeric_limits<qint64>::max());
+}
+
+// Anthropic's cache writes (P2b): summed into the session like every other count, and read back
+// from the flat key the trace store and usage.json write.
+void AiTokenUsageTrackerTests::cacheWrites_areSummedAndReadBack() {
+    sak::ai::TokenUsageTracker tracker;
+    tracker.addTurn({.input_tokens = 1941,
+                     .output_tokens = 4,
+                     .total_tokens = 1945,
+                     .cache_write_tokens = 1925,
+                     .reported_cost_pico_usd = {},
+                     .cost_pico_usd = {}});
+    tracker.addTurn({.input_tokens = 1941,
+                     .cached_input_tokens = 1925,
+                     .output_tokens = 4,
+                     .total_tokens = 1945,
+                     .cache_write_tokens = 0,
+                     .reported_cost_pico_usd = {},
+                     .cost_pico_usd = {}});
+    QCOMPARE(tracker.lastTurn().cache_write_tokens, qint64{0});
+    QCOMPARE(tracker.sessionTotal().cache_write_tokens, qint64{1925});
+    QCOMPARE(tracker.sessionTotal().cached_input_tokens, qint64{1925});
+    QJsonObject usage_json;
+    usage_json["input_tokens"] = 1941;
+    usage_json["cache_write_tokens"] = 1925;
+    QCOMPARE(sak::ai::TokenUsageTracker::fromJson(usage_json).cache_write_tokens, qint64{1925});
+    tracker.reset();
+    QCOMPARE(tracker.sessionTotal().cache_write_tokens, qint64{0});
 }
 
 QTEST_GUILESS_MAIN(AiTokenUsageTrackerTests)

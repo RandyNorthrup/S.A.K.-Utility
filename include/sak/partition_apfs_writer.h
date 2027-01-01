@@ -208,6 +208,21 @@ struct PartitionApfsImageRootDirectoryMutationRequest {
     // "/docs" or "/docs/sub" nests it. Used by directory-create; ignored by delete.
     QString parent_directory_path{};
     PartitionApfsWriteOptions options{};
+    // Directory-create only (import fidelity): when preserve_inode_metadata is true the new
+    // directory carries this adopted owner/group/mode (a directory type)/bsd_flags/timestamps,
+    // and each of `xattrs` as an embedded attribute. False keeps the generated inode.
+    bool preserve_inode_metadata{false};
+    uint32_t inode_owner{0};
+    uint32_t inode_group{0};
+    uint16_t inode_mode{0};
+    uint32_t inode_bsd_flags{0};
+    uint64_t inode_create_time{0};
+    uint64_t inode_mod_time{0};
+    uint64_t inode_change_time{0};
+    uint64_t inode_access_time{0};
+    QVector<QPair<QByteArray, QByteArray>> xattrs{};
+    // Directory-create only: the new directory's date_added (0 = the commit's time).
+    uint64_t date_added{0};
 };
 
 struct PartitionApfsImageVolumeLabelRequest {
@@ -215,6 +230,20 @@ struct PartitionApfsImageVolumeLabelRequest {
     QString written_image_path;
     QString volume_name;
     PartitionApfsWriteOptions options;
+    // Import fidelity: when preserve_root_metadata is true the volume root directory takes this
+    // adopted owner/group/mode (a directory type)/bsd_flags/timestamps and these embedded
+    // attributes instead of keeping its live identity. False changes only the label.
+    bool preserve_root_metadata{false};
+    uint32_t root_owner{0};
+    uint32_t root_group{0};
+    uint16_t root_mode{0};
+    uint32_t root_bsd_flags{0};
+    uint64_t root_create_time{0};
+    uint64_t root_mod_time{0};
+    uint64_t root_change_time{0};
+    uint64_t root_access_time{0};
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
+    QVector<QPair<QByteArray, QByteArray>> root_xattrs{};
 };
 
 struct PartitionApfsRawVolumeLabelRequest {
@@ -333,6 +362,7 @@ struct PartitionApfsImageFileInsertCommitRequest {
     // (ACL in com.apple.system.Security, com.apple.FinderInfo, user xattrs). Each is
     // stored embedded; the matching inode flag (HAS_SECURITY_EA / HAS_FINDER_INFO)
     // is set automatically.
+    // NOLINTNEXTLINE(readability-redundant-member-init) ; clang-cl needs it for designated inits
     QVector<QPair<QByteArray, QByteArray>> xattrs{};
     // A7 (A-h): when greater than file_data.size(), insert the file sparse with a
     // trailing hole -- its extents cover file_data and the gap up to this logical
@@ -352,6 +382,13 @@ struct PartitionApfsImageFileInsertCommitRequest {
     uint64_t inode_change_time{0};
     uint64_t inode_access_time{0};
     PartitionApfsWriteOptions options{};
+    // Insert only: when non-empty, the new entry is a SYMLINK to this target (file_data must be
+    // empty, no compression or sparse size). Its mode is inode_mode when preserve_inode_metadata
+    // names a symlink type, else 0120755.
+    QString symlink_target{};
+    // Import fidelity: the new entry's directory-entry date_added (Finder's Date Added, APFS ns);
+    // 0 stamps the commit's time.
+    uint64_t date_added{0};
 };
 
 /// @brief Request to clone one root file in a generated APFS container with a true
@@ -390,6 +427,9 @@ struct PartitionApfsImageFileHardlinkCommitRequest {
     QString source_file_name;
     QString link_file_name;
     PartitionApfsWriteOptions options;
+    // Import fidelity: the new name's directory-entry date_added (Finder's Date Added, APFS ns);
+    // each name of a hard link has its own. 0 stamps the commit's time.
+    uint64_t date_added{0};
 };
 
 /// @brief Request to delete one root file from a generated APFS container with a
@@ -968,6 +1008,9 @@ public:
     [[nodiscard]] static bool foreignIpBlockIsLiveMetadataForTesting(const QString& image_path,
                                                                      quint64 block,
                                                                      QStringList* blockers);
+    /// @brief Pin the time created inodes and directory entries carry (APFS nanoseconds since
+    ///        1970); nullopt returns to the real clock.
+    static void setClockForTesting(std::optional<uint64_t> nanos);
 #endif  // SAK_PARTITION_FS_TEST_HOOKS
     [[nodiscard]] static PartitionApfsWritePreflight preflightExistingContainer(
         const PartitionFileSystemDetection& detection,
@@ -1129,6 +1172,19 @@ public:
     ///        fails closed (reports the flush failure, leaves no output) instead of reporting
     ///        success for an output it never flushed. Never call from production code.
     static void setDurableFlushFailureForTesting(bool fail);
+    /// @brief Test-only seam: install @p hook in place of every checked durable flush the APFS
+    ///        writer runs (the issue #9 write barriers around each container-superblock write,
+    ///        and the flush before close). The hook receives the target and returns the flush
+    ///        outcome, so a test can record what the target holds at each flush, or fail a
+    ///        chosen flush; it may call @c flushDeviceBuffers itself for the real flush. Pass
+    ///        an empty function to restore the product flush. Never call from production code.
+    static void setDurableFlushHookForTesting(std::function<bool(QIODevice*, QString*)> hook);
+    /// @brief Test-only seam: while @p limit holds a value, every folder-limit check and message
+    ///        of the in-place commits (the preflight on what each folder holds now, and the check
+    ///        on what a folder would hold after the change) uses it in place of the product
+    ///        limit, so a unit test can drive them on a folder of a few items. Pass
+    ///        @c std::nullopt to restore the product limit. Never call from production code.
+    static void setFolderItemLimitForTesting(std::optional<int> limit);
 #endif  // SAK_PARTITION_FS_TEST_HOOKS
     /// @brief True when @p path is currently accepted as a raw-device commit target:
     ///        the production Windows raw-device rule, or whatever the test seam

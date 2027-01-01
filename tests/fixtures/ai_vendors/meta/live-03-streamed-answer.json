@@ -1,0 +1,289 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "meta",
+ "request": {
+  "body": {
+   "input": "Reply with the single word SAKLIVE and nothing else.",
+   "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+   "max_output_tokens": 1024,
+   "model": "muse-spark-1.3",
+   "prompt_cache_key": "sak-utility-e72249975c7ddbd35eef021c9eb98fc6",
+   "store": false,
+   "stream": true
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Authorization": "<redacted>",
+   "Content-Type": "application/json"
+  },
+  "method": "POST",
+  "url": "https://api.meta.ai/v1/responses"
+ },
+ "response": {
+  "events": [
+   {
+    "data": {
+     "response": {
+      "background": false,
+      "created_at": 1795103294,
+      "error": null,
+      "id": "resp_6aff1a3f1baab048ae5b4d95",
+      "incomplete_details": null,
+      "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+      "max_output_tokens": 1024,
+      "model": "muse-spark-1.3",
+      "object": "response",
+      "output": [],
+      "parallel_tool_calls": true,
+      "prompt_cache_key": "sak-utility-e72249975c7ddbd35eef021c9eb98fc6",
+      "reasoning": {
+       "effort": "high"
+      },
+      "service_tier": "default",
+      "status": "in_progress",
+      "store": false,
+      "temperature": 1,
+      "tool_choice": "auto",
+      "tools": [],
+      "top_logprobs": 0,
+      "top_p": 1,
+      "truncation": "disabled"
+     },
+     "sequence_number": 0,
+     "type": "response.created"
+    },
+    "event": "response.created"
+   },
+   {
+    "data": {
+     "response": {
+      "background": false,
+      "created_at": 1795103294,
+      "error": null,
+      "id": "resp_6aff1a3f1baab048ae5b4d95",
+      "incomplete_details": null,
+      "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+      "max_output_tokens": 1024,
+      "model": "muse-spark-1.3",
+      "object": "response",
+      "output": [],
+      "parallel_tool_calls": true,
+      "prompt_cache_key": "sak-utility-e72249975c7ddbd35eef021c9eb98fc6",
+      "reasoning": {
+       "effort": "high"
+      },
+      "service_tier": "default",
+      "status": "in_progress",
+      "store": false,
+      "temperature": 1,
+      "tool_choice": "auto",
+      "tools": [],
+      "top_logprobs": 0,
+      "top_p": 1,
+      "truncation": "disabled"
+     },
+     "sequence_number": 1,
+     "type": "response.in_progress"
+    },
+    "event": "response.in_progress"
+   },
+   {
+    "data": {
+     "item": {
+      "id": "rs_6aff1a3f1baab048ae5b4d95:rs_01a1f47e864d7008a906e573f8405c9d",
+      "status": "in_progress",
+      "summary": [],
+      "type": "reasoning"
+     },
+     "output_index": 0,
+     "sequence_number": 2,
+     "type": "response.output_item.added"
+    },
+    "event": "response.output_item.added"
+   },
+   {
+    "data": {
+     "item": {
+      "encrypted_content": "Q-PaDgEX4MTH3JLq_423HGOToZTGq8vELfmi0GZiN43JISp6fcIjj4qoylo43pwI02u-3QHuxOWSbHdo_b24-mqcMyNTrbCFxgf8GbraksZIqDEVw0LUEjiuFvfcjMF-y8nlq9djtAjl7J6sloxl4FqagGP2Eu_yptuF8YqYd3a5nNgunqjJo-RBLg-iI6La7JnknkBaTepOKIbgqBt_DObDdVRYzaAlzxJecrLMIXaQJjIjyjgkyW99Pk1N-iBKEzz6MwSwlcTQyvb9WYBnkF6BCkn6Nv-1xRCgHhyAHCRH3-A_tFu5vW5CJcR5LKZGdpeG6P2bbk9-M0hlFE8R7QWuT13QgwxxoIusKQJ3ubArVt4eW6mAG556wXL8AfSWM9QW8hq_ri2w410nPe02Wkz5FdAgD4TWPAwmq2brRpoG_n_4HGfSDuh4BsZiXtAyUEtUoeGKzmWGLJdU0xehE6xf9EMuTMpihlv8fwFyurEA9IFthpckT7P-Uv5A3-z6O-uMZMzSEU0dBAyU6qj2EF7W8eOpJRr2vtAH1EtmqVjAWcEw9T6UO9ZnlobdAF4NdFVUgSj78co-9KVbQ5gCgr1cni8HD_lFd79eVFG-Pl5ww0O2kQtBj8XQPTIY5Ef1JxZ2l59i4akS1YLCaWFLTMQf3u_XL9DWNvTSS83Vm8sjy9sUqC8y5BL8FCX7FBXYEO5b7RCybMubvzvVbIDqodP7uTWDYFgaEp19NNrCNpMJ9OiA-1lm8NaKFLgNDy42Z55_86rcxyo8_DdFMwqscjzJHkf77rJOglz-hff8ZRX--4vZEZdTDc9o8YJe7YYrvHnZ4q3cQP0iCmA8FO2h7rUZGy9Qhw7xuuFY_L_rkfDhPc1AFhf651R7NvZ1_gSX2Q7XikIT47DLGCXYpsrTjNf4fdnYiF40t6yW6yPY04WWAMlGDAtZ7H1m5cNp2Hp4cpSCSIgI0judcqxn-PvbSJ3kJTDHF9sR98skBcR9HF9PNZD96fT9kcoNNZUsN3nJd-PZCaEa8br8zPGvxxLeEwmlpKfxf8O8DxZWISqWwvpoQflbqmhIme0quo8c3BZwyaDNVe_d4OByQ2vSksqwi0eyK4bdn1A3kKSj8VUzkRDrDu76yGvcAZG0UEMreE6iPyZjrr9wtqlu6AmwuH6AGrRCqwTahnJoWJxGftbWcF2kDGPf-8OXfoCsCVDnNbOoPFyAQEv6M1b9Qq5gfkUBPqvG_RlL-VgyhD3bMLxMyoKUAPfKp2-uHy2adUs4lRh85xpm9XDl9otR_HJZ3sQ8YzG7L4511o_rrT-1vV8gQrGj5GVPPCpxku5xQybHSqmsMOO6Ua8WpAvtR1rVdqX4yyOJ__gQNdzWKIuZq3tNbykktWfRmW13WAKxagpNVGKJN2N_znutUziHdBp65g",
+      "id": "rs_6aff1a3f1baab048ae5b4d95:rs_01a1f47e864d7008a906e573f8405c9d",
+      "status": "completed",
+      "summary": [],
+      "type": "reasoning"
+     },
+     "output_index": 0,
+     "sequence_number": 3,
+     "type": "response.output_item.done"
+    },
+    "event": "response.output_item.done"
+   },
+   {
+    "data": {
+     "item": {
+      "content": [],
+      "id": "msg_01a1f47e8a07730d8531c941dde12bdb",
+      "role": "assistant",
+      "status": "in_progress",
+      "type": "message"
+     },
+     "output_index": 1,
+     "sequence_number": 4,
+     "type": "response.output_item.added"
+    },
+    "event": "response.output_item.added"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "item_id": "msg_01a1f47e8a07730d8531c941dde12bdb",
+     "output_index": 1,
+     "part": {
+      "annotations": [],
+      "logprobs": [],
+      "text": "",
+      "type": "output_text"
+     },
+     "sequence_number": 5,
+     "type": "response.content_part.added"
+    },
+    "event": "response.content_part.added"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "delta": "SAKLIVE",
+     "item_id": "msg_01a1f47e8a07730d8531c941dde12bdb",
+     "logprobs": [],
+     "output_index": 1,
+     "sequence_number": 6,
+     "type": "response.output_text.delta"
+    },
+    "event": "response.output_text.delta"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "item_id": "msg_01a1f47e8a07730d8531c941dde12bdb",
+     "logprobs": [],
+     "output_index": 1,
+     "sequence_number": 7,
+     "text": "SAKLIVE",
+     "type": "response.output_text.done"
+    },
+    "event": "response.output_text.done"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "item_id": "msg_01a1f47e8a07730d8531c941dde12bdb",
+     "output_index": 1,
+     "part": {
+      "annotations": [],
+      "logprobs": [],
+      "text": "SAKLIVE",
+      "type": "output_text"
+     },
+     "sequence_number": 8,
+     "type": "response.content_part.done"
+    },
+    "event": "response.content_part.done"
+   },
+   {
+    "data": {
+     "item": {
+      "content": [
+       {
+        "annotations": [],
+        "logprobs": [],
+        "text": "SAKLIVE",
+        "type": "output_text"
+       }
+      ],
+      "id": "msg_01a1f47e8a07730d8531c941dde12bdb",
+      "role": "assistant",
+      "status": "completed",
+      "type": "message"
+     },
+     "output_index": 1,
+     "sequence_number": 9,
+     "type": "response.output_item.done"
+    },
+    "event": "response.output_item.done"
+   },
+   {
+    "data": {
+     "response": {
+      "background": false,
+      "completed_at": 1795103296,
+      "created_at": 1795103294,
+      "error": null,
+      "id": "resp_6aff1a3f1baab048ae5b4d95",
+      "incomplete_details": null,
+      "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+      "max_output_tokens": 1024,
+      "model": "muse-spark-1.3",
+      "object": "response",
+      "output": [
+       {
+        "encrypted_content": "Q-PaDgFcJpj-APlpogKcOiTh-zKWbylmG7bNJbZgn0t_cyL_uiGA0VgfVolKUC4tHTKrJV1u3rNvUK79sELI1_bBOwAxAA-vjfvn9lniYWa5Nh4Bo_xECj5xH2XzjaiId-ENDuqZV7WhMtNY0WLMW-HYUkJb8SK3_QafDhhbN4F_8gNTdeY-szp24nNKK8TCXPl4s3uZbz9xB5jVmM1fGNGokjigY7dCwGgyJ4nTVJHrdqtclzOWT2Ld6lmlicrCJmeLt4mwLdjWvofUiEryBi3IR0O662fJhF1Qq0lppH__EuGpa3Wr8-36kS0Ymm93I08ZowSAbTr564WpWdlIOKz27W_NIWQ4QTZhkXi8xDHJdnNbJNX7A8DtWv5Pcp_0lUzmOLyX5cNSQ_Rc48ZP22z7sCs-1GfqmIXgKoTpOyBOddPZYY_0EXT3bcB8BZw_M8O6KlTDccXNrWmGiIGLTO9ugacyfbuX6vIIFVHd7u-JvqfqQuJh9aF546MwD_q1kWcgs1xuRyOs7yMm4UAf5KJtWBerMunu42DnF9ayF8dSI4BmVYWNPq9Al_gmTgvXWTT_Fh4DECFqsI2xfT1dshoAraSZGCI0I3YqPPUxKyzBPPeaIr0glaIQWnoSJdpxBYxGxr2WwnS9dxfgvnMY_p2nRwXPQvQr9iBzhgsV0R9Zfs-NsmFf3Bxllo7Te1QwbT5Bx_ubDl4RLkkdN-Ve-634ln_W8JZXlRHIabH0HrYEiciSeT3ajXKK9x4aM0i0was8VtuejDZWoYwYzB-qOr10YFmMv3uNntTc0CHULxxAcH_C6uYcUKqtapXsOhpYye0KbtiNReDGtRaz6UlyyCZ-pNbRQAyIfQlFVRf9Rf9tTx2XjM8K4ck-UHKmDTssHvWvSA8XnC3ZfI3AcH2TDVCQHhRC0BLRdW4JES-E3EPUMj8Qenl8xkeX6_bE17Uoaq6R6thyp6L6A-zNhFcjimura93-t-5FVompvssbJz9Sn0OTMFVctKBppro0TxDSNGxw_FgFFaXASG4yiMWGUY4MP_k3X9n00s6oTybFFC8SMocJNsFEmqOSflykX9QWkXjtHw6hZeSEUZJSlgK_2ztaUHsTlb8Fy8PGINdGxcqLSHLMNTkn8SwERxiO-Glf-uZp0YknQKmkOzypitsCeFxpsznm8AGWUJdnbdSCdTN1S12mBqfe6hJjiOkF9b8Q6m1HiQFUW4a8fXPDECGXszGuxY6zMQ61hDbC7EXC0310RZJvhd89_-YXABBsoqHWPaOZrt0QVb-JYgPjI-giy2mLIbnaCidbGoNnRIvxtHb0agpAuAlErJKBd0XxBu12UzrRaY24GQ8GlU0TOwJ-FpFK45eeErI2Vk96dQO1a1O-Ne88SCrsuZx137UXBj7ckR4pYjQtm79XPVUQ3w",
+        "id": "rs_6aff1a3f1baab048ae5b4d95:rs_01a1f47e864d7008a906e573f8405c9d",
+        "status": "completed",
+        "summary": [],
+        "type": "reasoning"
+       },
+       {
+        "content": [
+         {
+          "annotations": [],
+          "logprobs": [],
+          "text": "SAKLIVE",
+          "type": "output_text"
+         }
+        ],
+        "id": "msg_01a1f47e8a07730d8531c941dde12bdb",
+        "role": "assistant",
+        "status": "completed",
+        "type": "message"
+       }
+      ],
+      "parallel_tool_calls": true,
+      "prompt_cache_key": "sak-utility-e72249975c7ddbd35eef021c9eb98fc6",
+      "reasoning": {
+       "effort": "high"
+      },
+      "service_tier": "default",
+      "status": "completed",
+      "store": false,
+      "temperature": 1,
+      "tool_choice": "auto",
+      "tools": [],
+      "top_logprobs": 0,
+      "top_p": 1,
+      "truncation": "disabled",
+      "usage": {
+       "input_tokens": 45,
+       "input_tokens_details": {
+        "cached_tokens": 0
+       },
+       "output_tokens": 167,
+       "output_tokens_details": {
+        "reasoning_tokens": 155
+       },
+       "total_tokens": 212
+      }
+     },
+     "sequence_number": 10,
+     "type": "response.completed"
+    },
+    "event": "response.completed"
+   },
+   {
+    "data": "[DONE]"
+   }
+  ],
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-03-streamed-answer",
+ "run": "20261119-154734"
+}

@@ -117,8 +117,11 @@ if ($SkipExternalTools) {
 $gitleaks = Get-Command gitleaks -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
 if ($gitleaks) {
     & $gitleaks.Source detect --source . --config .gitleaks.toml --redact --verbose
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
+    $gitleaksExit = $LASTEXITCODE
+    if ($gitleaksExit -ne 0) {
+        # gitleaks exits 1 for a finding and for a failure of its own: its lines above say which.
+        Write-Host "Secret scan failed: gitleaks exited $gitleaksExit (a finding it lists above, or its own error if it lists none)." -ForegroundColor Red
+        exit $gitleaksExit
     }
 } else {
     # Fail closed (R5-G21-4): the external scan was requested (no -SkipExternalTools), so a
@@ -137,9 +140,45 @@ if ($trufflehog) {
     # blocking the push rather than skipping the scan -- which is why nothing surfaced it until
     # a push was first attempted. The script has already Set-Location'd to $ProjectRoot, so the
     # relative form names the same repository.
-    & $trufflehog.Source git "file://." --only-verified --fail --no-update
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
+    #
+    # A temporary folder of this scan's own, for trufflehog alone. trufflehog 3.99.7 clones into
+    # %TEMP%\trufflehog-<pid>-<n> and, when it starts and when it ends, deletes every OTHER
+    # trufflehog-* folder there as "orphaned", the clone of a trufflehog that is still running
+    # included. Two pushes at once on one PC so failed each other's scan with exit 1 ("error
+    # cleaning temporary artifacts ... index.lock: ... being used by another process",
+    # 2026-11-29). With TEMP and TMP pointing at a folder nothing else uses, it has no other
+    # scan's folder to delete. The folder is PID-local in the system temporary directory, as the
+    # other scripts' captures are, and goes when the scan ends, however it ends.
+    $scanTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("sak-secret-scan-$PID-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $scanTemp -ErrorAction Stop | Out-Null
+    $savedTemp = $env:TEMP
+    $savedTmp = $env:TMP
+    $trufflehogExit = -1
+    try {
+        $env:TEMP = $scanTemp
+        $env:TMP = $scanTemp
+        & $trufflehog.Source git "file://." --only-verified --fail --no-update
+        $trufflehogExit = $LASTEXITCODE
+    } finally {
+        $env:TEMP = $savedTemp
+        $env:TMP = $savedTmp
+        # A clone's objects are read-only: -Force. A folder that will not go is named, and is not
+        # a reason to fail a scan that has its answer.
+        Remove-Item -LiteralPath $scanTemp -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $scanTemp) {
+            Write-Warning "Could not remove the secret scan's temporary folder $scanTemp"
+        }
+    }
+    # trufflehog --fail exits 183 for a verified secret; any other nonzero code is the tool
+    # failing, which blocks the push just the same and must not be read as a finding.
+    $trufflehogFindingExit = 183
+    if ($trufflehogExit -eq $trufflehogFindingExit) {
+        Write-Host "Secret scan failed: trufflehog found a verified secret in this repository's history (exit $trufflehogExit). Its report is above." -ForegroundColor Red
+        exit $trufflehogExit
+    }
+    if ($trufflehogExit -ne 0) {
+        Write-Host "Secret scan could not run: trufflehog itself failed (exit $trufflehogExit). This is a tool error, not a finding; its message is above." -ForegroundColor Red
+        exit $trufflehogExit
     }
 } else {
     # Fail closed (R5-G21-4): same rule as gitleaks above -- a requested external scan whose

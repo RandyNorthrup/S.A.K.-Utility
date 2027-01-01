@@ -1,3 +1,5 @@
+Status: Scrapped by the owner, 2026-11-16.
+
 # macOS Bootable USB Creator - Comprehensive Implementation Plan
 
 **Version**: 1.0

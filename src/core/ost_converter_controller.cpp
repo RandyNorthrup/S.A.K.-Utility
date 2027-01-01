@@ -164,7 +164,7 @@ void OstConverterController::cancelAll() {
     m_cancelled.store(true);
 
     // Cancel all active workers
-    for (auto& aw : m_active_workers) {
+    for (const auto& aw : m_active_workers) {
         if (aw.worker != nullptr) {
             aw.worker->cancel();
         }
@@ -271,7 +271,7 @@ void OstConverterController::startNextFile() {
     // Start conversion when thread starts
     const QString source = job.source_path;
     const OstConversionConfig config = m_config;
-    connect(aw.thread, &QThread::started, aw.worker, [worker = aw.worker, source, config]() {
+    connect(aw.thread, &QThread::started, aw.worker, [worker = aw.worker, source, config] {
         worker->convert(source, config);
     });
 
@@ -298,7 +298,7 @@ void OstConverterController::finalizeBatch() {
                                                                       m_config.output_directory);
     }
 
-    logInfo("OST Converter: batch complete - {} succeeded, {} failed, {} cancelled of {}",
+    logInfo("OST Converter: batch complete - {} succeeded, {} failed, {} canceled of {}",
             std::to_string(m_batch_result.files_succeeded),
             std::to_string(m_batch_result.files_failed),
             std::to_string(m_batch_result.files_cancelled),
@@ -317,7 +317,7 @@ void OstConverterController::finalizeBatch() {
 
 OstConversionJob::Status OstConverterController::classifyOutcome(
     const OstConversionResult& result) {
-    // A user-cancelled run is never Complete: convert() returned early, so the counts are
+    // A user-canceled run is never Complete: convert() returned early, so the counts are
     // partial even when no item failed and no error was recorded. Surface it as Cancelled so
     // the batch accounting and the completion line distinguish it from a clean conversion.
     if (result.cancelled) {
@@ -336,7 +336,7 @@ OstConversionJob::Status OstConverterController::classifyOutcome(
 }
 
 void OstConverterController::onWorkerFinished(OstConversionResult result) {
-    auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
+    const auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
 
     // Find which ActiveWorker completed
     int worker_index = -1;
@@ -366,7 +366,7 @@ void OstConverterController::onWorkerFinished(OstConversionResult result) {
                 : result.errors.first();
         ++m_batch_result.files_failed;
     } else if (job.status == OstConversionJob::Status::Cancelled) {
-        // Count a cancelled result into files_cancelled, never files_succeeded, so the
+        // Count a canceled result into files_cancelled, never files_succeeded, so the
         // succeeded + failed + cancelled == total accounting stays exact. (cancelAll() only
         // tallies jobs still Queued/Converting, so a job counted here is never double-counted.)
         ++m_batch_result.files_cancelled;
@@ -405,7 +405,7 @@ void OstConverterController::disposeWorker(ActiveWorker& aw) {
         return;
     }
     aw.thread->quit();
-    // The worker checks the cancel flag at every folder/item loop, so a cancelled conversion
+    // The worker checks the cancel flag at every folder/item loop, so a canceled conversion
     // returns promptly and this graceful wait succeeds. We deliberately do NOT call terminate():
     // forcibly killing a thread mid-PST-write can corrupt the output file and leave internal locks
     // held. If the thread still has not stopped after the full budget (e.g. blocked in a stuck
@@ -423,7 +423,7 @@ void OstConverterController::disposeWorker(ActiveWorker& aw) {
             std::unique_ptr<QThread> thread;
             std::unique_ptr<OstConversionWorker> worker;  // Destroyed first, after the thread.
         };
-        auto retained = std::make_shared<RetainedConversion>();
+        const auto retained = std::make_shared<RetainedConversion>();
         retained->thread.reset(aw.thread);
         retained->worker.reset(aw.worker);
         ThreadCustody::retain(aw.thread,
@@ -437,7 +437,7 @@ void OstConverterController::disposeWorker(ActiveWorker& aw) {
 }
 
 void OstConverterController::onWorkerProgress(int items_done, int items_total, QString folder) {
-    auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
+    const auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
 
     int file_index = -1;
     for (const auto& aw : m_active_workers) {
@@ -458,7 +458,7 @@ void OstConverterController::onWorkerProgress(int items_done, int items_total, Q
 }
 
 void OstConverterController::onWorkerError(QString message) {
-    auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
+    const auto* sender_worker = qobject_cast<OstConversionWorker*>(sender());
 
     int file_index = -1;
     for (const auto& aw : m_active_workers) {

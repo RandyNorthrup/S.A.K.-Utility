@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "name": "Back up data before a repair",
+  "group": "Data",
+  "icon": "backup",
+  "summary": "Back up user profiles, email data and Wi-Fi profiles to a separate drive before a repair, then hash the backup so it can be proven intact later.",
+  "order": 110,
+  "inputs": [
+    {
+      "id": "backup_target",
+      "label": "Where the backup goes: a drive or folder that is not on the PC's own disk",
+      "type": "path",
+      "required": true
+    },
+    {
+      "id": "evidence_path",
+      "label": "The backup archive, or the manifest file listing the backup folder, to hash",
+      "type": "path",
+      "required": true
+    }
+  ],
+  "guidance": [
+    "instruction:evidence_policy",
+    "skill:artifact-verification",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin the pre-repair backup",
+      "sub": "Back up to a drive that is not the PC's own disk",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "list-users",
+      "kind": "step",
+      "title": "List the user accounts",
+      "body": "List the local accounts and their profile folders so no profile is missed. Ask the customer which accounts are in use.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "system.list_users",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The account names and profile paths from the step output, each marked in use or not.",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "back-up-profiles",
+      "kind": "step",
+      "title": "Back up the user profiles with User Migration",
+      "body": "Open S.A.K.'s User Migration tool and back up every in-use profile to the backup target named when the workflow started: Desktop, Documents, Pictures, Downloads, browser data and any folder the customer named. Never back up to the PC's own disk. Let the tool finish, then read its summary for skipped or locked files.",
+      "checks": [
+        "Every in-use profile is in the backup",
+        "Skipped or locked files are listed, not ignored"
+      ],
+      "evidence": "The backup folder path, the profiles included, the file count and size, and any skipped files the tool reported.",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "list-email",
+      "kind": "step",
+      "title": "List the email profiles",
+      "body": "Find each mail client and its data files. An OST is a cache of a server mailbox; a PST or a local Thunderbird profile may be the only copy of that mail and must be in the backup.",
+      "checks": [
+        "Each local mail data file is in the backup, or noted as a server mailbox"
+      ],
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "email.list_profiles",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The mail clients, profiles and data-file paths found, and which of them are local only.",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "list-wifi",
+      "kind": "step",
+      "title": "List the saved Wi-Fi profiles",
+      "body": "List the saved networks so the customer can reconnect after the repair. The list carries network names and security types only.",
+      "action": {
+        "tool": "sak_app_action",
+        "operation": "run",
+        "args": {
+          "id": "network.list_wifi_profiles",
+          "args": {}
+        }
+      },
+      "risk": "read_only",
+      "evidence": "The Wi-Fi profile names and security types from the step output.",
+      "x": 0,
+      "y": 400
+    },
+    {
+      "id": "export-wifi",
+      "kind": "step",
+      "title": "Export the Wi-Fi profiles",
+      "body": "In S.A.K.'s Wi-Fi tool, export the saved profiles the customer still uses into the backup target. The export holds the network passwords, so keep it with the backup and never copy a password into notes or the report.",
+      "evidence": "The export file's path and the profile names it holds.",
+      "x": 0,
+      "y": 500
+    },
+    {
+      "id": "hash-backup",
+      "part": "part-evidence-hash",
+      "x": 0,
+      "y": 600
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 700
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "list-users",
+      "type": "flow"
+    },
+    {
+      "from": "list-users",
+      "to": "back-up-profiles",
+      "type": "flow"
+    },
+    {
+      "from": "back-up-profiles",
+      "to": "list-email",
+      "type": "flow"
+    },
+    {
+      "from": "list-email",
+      "to": "list-wifi",
+      "type": "flow"
+    },
+    {
+      "from": "list-wifi",
+      "to": "export-wifi",
+      "type": "flow"
+    },
+    {
+      "from": "export-wifi",
+      "to": "hash-backup",
+      "type": "flow"
+    },
+    {
+      "from": "hash-backup",
+      "to": "report",
+      "type": "flow"
+    }
+  ]
+}

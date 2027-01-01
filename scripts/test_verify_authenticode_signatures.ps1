@@ -16,7 +16,8 @@
     from the build job's "publisher" output. Each is run here as it runs in the release, and each must
     accept a signer's full subject and refuse its CN and O alone and any subject that differs in
     locality, state or country: v0.9.3-rc.2 was signed by a certificate whose subject carries those,
-    and a pin of CN and O alone refused every first-party binary at verify.
+    and a pin of CN and O alone stopped its verify job at the re-pin, which refused the signed
+    filesystem tools; the verifier, a later step, would have refused every first-party binary.
 #>
 
 [CmdletBinding()]
@@ -25,6 +26,7 @@ param()
 $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 . (Join-Path $ProjectRoot "scripts\authenticode_signer.ps1")
+. (Join-Path $ProjectRoot "scripts\web_engine_package_files.ps1")
 $Verifier = Join-Path $ProjectRoot "scripts\verify_authenticode_signatures.ps1"
 $Repin = Join-Path $ProjectRoot ".github\release-tools\repin_signed_filesystem_tools.ps1"
 $Workflow = Join-Path $ProjectRoot ".github\workflows\release.yml"
@@ -36,8 +38,13 @@ $FirstParty = @(
     "sak_utility.exe",
     "sak_elevated_helper.exe",
     "sak_apfs_writer_cli.exe",
-    "sak_hfs_writer_cli.exe"
+    "sak_hfs_writer_cli.exe",
+    "sak_web_host_policy.dll",
+    "sak_web_host.dll"
 )
+# Qt WebEngine's programs: Qt's own files with Qt's signature (a fixture from another valid publisher than the
+# first-party one stands in for Qt).
+$QtWebEngineBinaries = @($WebEnginePackageFiles | Where-Object { $_ -match '\.(exe|dll)$' })
 
 function Get-Subject([string]$Path) {
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
@@ -55,10 +62,13 @@ function New-ScratchFolder {
 }
 
 function New-PackageFixture {
-    param([string[]]$Names = $FirstParty)
+    param([string[]]$Names = $FirstParty, [string[]]$QtNames = $QtWebEngineBinaries)
     $root = New-ScratchFolder
     foreach ($name in $Names) {
         Copy-Item -LiteralPath $ChocoSource -Destination (Join-Path $root $name)
+    }
+    foreach ($name in $QtNames) {
+        Copy-Item -LiteralPath $MicrosoftSource -Destination (Join-Path $root $name)
     }
     return $root
 }
@@ -231,6 +241,15 @@ try {
     # A tree without the package's binaries is not the package.
     $root = New-PackageFixture -Names @("sak_utility.exe")
     Assert-Refused (Invoke-Verifier $root $chocoSubject) "First-party binaries missing" "verifier: missing binaries"
+    # The web host's glue is first-party and required; Qt WebEngine's programs must be there too, validly signed
+    # by their own publisher (never held to the release publisher, never unsigned).
+    $root = New-PackageFixture -Names @($FirstParty | Where-Object { $_ -ne "sak_web_host.dll" })
+    Assert-Refused (Invoke-Verifier $root $chocoSubject) "First-party binaries missing" "verifier: no web host glue"
+    $root = New-PackageFixture -QtNames @($QtWebEngineBinaries | Where-Object { $_ -ne "QtWebEngineProcess.exe" })
+    Assert-Refused (Invoke-Verifier $root $chocoSubject) "Qt WebEngine's binaries missing" "verifier: no QtWebEngineProcess.exe"
+    $root = New-PackageFixture
+    [IO.File]::WriteAllBytes((Join-Path $root "QtWebEngineProcess.exe"), [byte[]](0x4D, 0x5A, 0, 0))
+    Assert-Refused (Invoke-Verifier $root $chocoSubject) "Unsigned or invalid" "verifier: an unsigned Qt WebEngine program"
 
     # Unsigned binaries are still refused.
     $root = New-PackageFixture
@@ -321,6 +340,9 @@ try {
     $runnerTemp = New-SignedPackageFixture -Catalog @($FirstParty | Where-Object { $_ -ne "sak_utility.exe" })
     Assert-Refused (Invoke-SignCheck $runnerTemp $chocoSubject) "does not name sak_utility.exe" `
         "sign job: a catalog without sak_utility.exe"
+    $runnerTemp = New-SignedPackageFixture -Catalog @($FirstParty | Where-Object { $_ -ne "sak_web_host.dll" })
+    Assert-Refused (Invoke-SignCheck $runnerTemp $chocoSubject) "does not name sak_web_host.dll" `
+        "sign job: a catalog without the web host glue"
 }
 finally {
     foreach ($fixture in $fixtures) {

@@ -384,7 +384,7 @@ public static class Copy {
         Io.Write(target, targetBase + sectors * bytesPerSector, sector, bytesPerSector);
         Io.Flush(target);
     }
-    // The volume's allocated clusters as offset/length pairs, close neighbours merged to spare a seek.
+    // The volume's allocated clusters as offset/length pairs, close neighbors merged to spare a seek.
     public static long[] UsedRanges(SafeFileHandle volume) {
         byte[] data = new byte[512];
         Io.Control(volume, VolumeDataCode, null, data, 0);

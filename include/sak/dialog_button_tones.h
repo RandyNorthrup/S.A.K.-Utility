@@ -18,7 +18,7 @@ namespace sak::ui {
 
 /// Installs the application-wide button tone policy (UI review F27: Close was primary in some
 /// dialogs and secondary in others, Cancel likewise). The theme makes every push button primary,
-/// so a dialog button box's Close, Cancel and No, and a message box's, came out in the colour of
+/// so a dialog button box's Close, Cancel and No, and a message box's, came out in the color of
 /// the action beside them. When such a button is polished it takes the secondary tone, unless it
 /// already carries a style of its own (a Cancel that stops running work is the danger tone).
 void installDialogButtonTones(QApplication& app);

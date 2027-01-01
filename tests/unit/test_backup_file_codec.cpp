@@ -486,9 +486,9 @@ void BackupFileCodecTests::cancelDuringWrite_removesPartialFile() {
     };
 
     auto written = sak::writeBackupFile(sourcePath(), storedPath(), options, cancelled);
-    QVERIFY2(!written.has_value(), "a cancelled write must report failure, not partial success");
+    QVERIFY2(!written.has_value(), "a canceled write must report failure, not partial success");
     QCOMPARE(written.error(), sak::error_code::operation_cancelled);
-    QVERIFY2(!QFile::exists(storedPath()), "a cancelled write must not leave a truncated file");
+    QVERIFY2(!QFile::exists(storedPath()), "a canceled write must not leave a truncated file");
 }
 
 void BackupFileCodecTests::digestsAreOfTheOriginalContent_data() {

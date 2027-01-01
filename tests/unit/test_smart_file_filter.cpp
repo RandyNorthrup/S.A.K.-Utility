@@ -363,7 +363,7 @@ void SmartFileFilterTests::cacheDirectory_detected() {
         "Data/Default/Cache/cached_data.bin");
     QVERIFY(filter.isInCacheDirectory(cachePath));
     // The detector is a 14-entry catalog, not one "/cache/" probe: a build that dropped any
-    // family (or either separator flavour) would still pass the single Chrome-Cache probe
+    // family (or either separator flavor) would still pass the single Chrome-Cache probe
     // above while backing up GPU/shader/service-worker state.
     QVERIFY(filter.isInCacheDirectory("C:/p/GPUCache/x.bin"));
     QVERIFY(filter.isInCacheDirectory("C:/p/Code Cache/x.bin"));

@@ -726,7 +726,7 @@ void TestPstParser::unicode4kZeroDeclaredSizeStoresUncompressed() {
     // the declared == cb passthrough. Store the root PC heap raw with declared == 0; open() must
     // succeed by reading the heap directly. Without the `uncompressed_size == 0` guard the parser
     // would drive qUncompress over the non-zlib heap and fail the block closed, so this pins that
-    // the 0 marker is honoured rather than treated as a compressed block.
+    // the 0 marker is honored rather than treated as a compressed block.
     const QByteArray heap = buildRootPcHeapForTest();
     QTemporaryFile temp_file;
     QVERIFY(temp_file.open());

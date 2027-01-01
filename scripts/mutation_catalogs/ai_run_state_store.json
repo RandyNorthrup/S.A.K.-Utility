@@ -15,10 +15,10 @@
     {
       "id": "directory-creation-failure-hidden",
       "file": "src/ai/ai_run_state_store.cpp",
-      "find": "if (!QDir().mkpath(directory)) {",
-      "replace": "if (directory.isEmpty() && !QDir().mkpath(directory)) {",
+      "find": "QStringLiteral(\"Could not create run-state directory: %1 (%2)\")",
+      "replace": "QStringLiteral(\"Cannot save run-state snapshot: %1 (%2)\")",
       "expect": "killed",
-      "why": "saveReportsDirectoryCreationFailure pins the direct mkdir failure and its exact path instead of accepting a later indirect QSaveFile error."
+      "why": "saveReportsDirectoryCreationFailure pins the direct folder-creation failure (now app_paths::holdFolder, F-L4-1/F-L4-3) and its exact path instead of accepting a later, indirect write error."
     },
     {
       "id": "bounded-reader-admits-growth",

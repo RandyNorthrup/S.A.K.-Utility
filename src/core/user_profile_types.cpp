@@ -32,25 +32,25 @@ constexpr qint64 kDirHashChunkBytes = 64 * 1024;
 // The groups behind the Smart Filters page's tick boxes. Everything else in the default lists
 // always applies.
 const QStringList& cacheFolderNames() {
-    static const QStringList names = {
+    static const QStringList kNames = {
         "Cache", "GPUCache", "Code Cache", "Service Worker", "Session Storage", "WebCache"};
-    return names;
+    return kNames;
 }
 
 const QStringList& temporaryFolderNames() {
-    static const QStringList names = {"Temp", "temp"};
-    return names;
+    static const QStringList kNames = {"Temp", "temp"};
+    return kNames;
 }
 
 const QStringList& temporaryFilePatterns() {
-    static const QStringList patterns = {
+    static const QStringList kPatterns = {
         ".*\\.tmp$", ".*\\.temp$", ".*\\.cache$", ".*~$", ".*\\.crdownload$", ".*\\.part$"};
-    return patterns;
+    return kPatterns;
 }
 
 const QStringList& lockFilePatterns() {
-    static const QStringList patterns = {".*\\.lock$", ".*\\.lck$"};
-    return patterns;
+    static const QStringList kPatterns = {".*\\.lock$", ".*\\.lck$"};
+    return kPatterns;
 }
 
 void removeAllOf(QStringList& list, const QStringList& entries) {
@@ -580,7 +580,7 @@ QString folderTypeToString(FolderType type) {
 }
 
 FolderType stringToFolderType(const QString& str) {
-    // Parses a name out of persisted JSON, so an empty or unrecognised value is
+    // Parses a name out of persisted JSON, so an empty or unrecognized value is
     // data and maps to Custom. The BackupManifest, FolderSelection and
     // BackupUserData fromJson asserts were removed for exactly this reason; this
     // one was missed and still aborted every Debug run.
@@ -671,7 +671,7 @@ QString EthernetConfigInfo::prefixLengthToSubnetMask(int prefixLength) {
     if (prefixLength < 0 || prefixLength > kIpv4BitCount) {
         return {};
     }
-    // The top `prefixLength` bits set. Shifting a 32-bit value by 32 is undefined behaviour, so
+    // The top `prefixLength` bits set. Shifting a 32-bit value by 32 is undefined behavior, so
     // the all-zero (prefix 0) mask is produced explicitly rather than via ~0u << 32.
     const quint32 mask = (prefixLength == 0) ? 0u : (~0u << (kIpv4BitCount - prefixLength));
     QStringList octets;

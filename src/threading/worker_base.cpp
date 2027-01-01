@@ -46,7 +46,7 @@ bool WorkerBase::release(std::unique_ptr<WorkerBase> worker, int stop_wait_ms) n
     WorkerBase* const raw = worker.get();
     return sak::ThreadCustody::release(
         std::move(worker),
-        [raw]() {
+        [raw] {
             if (raw != nullptr) {
                 raw->requestStop();
             }
@@ -71,7 +71,7 @@ void WorkerBase::run() {
     m_is_running.store(true, std::memory_order_release);
     // Do NOT clear m_stop_requested here: a requestStop() issued between start()
     // and the thread actually entering run() would otherwise be lost. It defaults
-    // to false at construction, so a fresh worker starts un-cancelled either way.
+    // to false at construction, so a fresh worker starts un-canceled either way.
 
     Q_EMIT started();
 
@@ -102,7 +102,7 @@ void WorkerBase::run() {
         // std::terminate and aborts the process. Second, failed() has already been
         // emitted at that point, so every observer has been told the error was
         // handled and the process then dies anyway; the two statements contradict
-        // each other. The reporting below IS the fail-closed behaviour: the run is
+        // each other. The reporting below IS the fail-closed behavior: the run is
         // marked not-running, the cause is logged, and the caller is told the
         // operation failed with internal_error.
         //

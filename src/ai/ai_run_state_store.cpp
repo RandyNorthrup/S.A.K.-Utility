@@ -3,13 +3,15 @@
 
 #include "sak/ai/ai_run_state_store.h"
 
+#include "sak/app_paths.h"
+#include "sak/no_follow_fs.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
-#include <QSaveFile>
 #include <QStringList>
 
 #include <algorithm>
@@ -159,25 +161,20 @@ bool AiRunStateStore::saveSnapshot(const AiRunState& state, QString* error_messa
         return false;
     }
 
-    const QString directory = QFileInfo(path).absolutePath();
-    if (!QDir().mkpath(directory)) {
+    // The folder is created and held without following a link, and the snapshot is staged
+    // under a random name there and published by a rename (owner ruling 2026-11-11, F-L4-1). It
+    // used to be QDir().mkpath plus a QSaveFile at the path.
+    const QFileInfo info(path);
+    const auto folder = sak::app_paths::holdFolder(info.absolutePath(), true);
+    if (!folder) {
         setError(error_message,
-                 QStringLiteral("Could not create run-state directory: %1").arg(directory));
+                 QStringLiteral("Could not create run-state directory: %1 (%2)")
+                     .arg(info.absolutePath(), folder.error()));
         return false;
     }
-
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        setError(error_message, file.errorString());
-        return false;
-    }
-
-    if (file.write(payload) != payload.size()) {
-        setError(error_message, file.errorString());
-        return false;
-    }
-    if (!file.commit()) {
-        setError(error_message, file.errorString());
+    if (const auto written = sak::no_follow::replaceFile(*folder, info.fileName(), payload);
+        !written) {
+        setError(error_message, written.error());
         return false;
     }
     return true;
@@ -272,12 +269,18 @@ bool AiRunStateStore::clearSnapshot(QString* error_message) const {
         setError(error_message, QStringLiteral("Run-state store has no session directory"));
         return false;
     }
-    QFile file(path);
-    if (!file.exists()) {
-        return true;
+    // By a handle opened without following a link, in the session folder held the same way: a
+    // link at the name is removed itself, never what it points at (F-L4-1).
+    const QFileInfo info(path);
+    if (!QFileInfo::exists(info.absolutePath())) {
+        return true;  // no session folder, so no snapshot
     }
-    if (!file.remove()) {
-        setError(error_message, file.errorString());
+    const auto folder = sak::app_paths::holdFolder(info.absolutePath(), false);
+    const std::expected<void, QString> removed =
+        folder ? sak::no_follow::removeFile(*folder, info.fileName())
+               : std::expected<void, QString>(std::unexpected(folder.error()));
+    if (!removed) {
+        setError(error_message, removed.error());
         return false;
     }
     return true;

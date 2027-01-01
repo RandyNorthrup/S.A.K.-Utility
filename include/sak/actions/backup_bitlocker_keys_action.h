@@ -49,7 +49,7 @@ public:
         return "Backup BitLocker recovery keys for all "
                "encrypted volumes";
     }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::EmergencyRecovery; }
     bool requiresAdmin() const override { return true; }
 
@@ -197,9 +197,9 @@ private:
     /// @brief Outcome of the recovery-key gate that decides whether a backup has
     /// anything worth persisting.
     enum class KeyGate {
-        Ok,                  ///< At least one recovery password was captured.
-        NoProtectors,        ///< No key protectors could be read (needs admin).
-        NoRecoveryPasswords  ///< Protectors exist but none is a recovery password.
+        Ok,                   ///< At least one recovery password was captured.
+        NoProtectors,         ///< No key protectors could be read (needs admin).
+        NoRecoveryPasswords,  ///< Protectors exist but none is a recovery password.
     };
 
     /// @brief Decide the backup gate. A backup is only meaningful when at least

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /// @file wheel_policy.h
-/// @brief The application's one mouse-wheel policy: standard Windows behaviour.
+/// @brief The application's one mouse-wheel policy: standard Windows behavior.
 
 #pragma once
 

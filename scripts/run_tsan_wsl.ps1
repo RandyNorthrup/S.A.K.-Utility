@@ -27,7 +27,7 @@
 
     So the rule here is positive, not subtractive: a report FAILS the run if any of its frames
     names first-party source (a path under this repository). Everything else is printed under a
-    clearly-labelled third-party heading and counted, never hidden. A race of ours that merely
+    clearly-labeled third-party heading and counted, never hidden. A race of ours that merely
     passes through Qt still names our file, so it still fails.
 
 .PARAMETER Distro

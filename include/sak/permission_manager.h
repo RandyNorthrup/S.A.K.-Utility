@@ -42,7 +42,7 @@ public:
      * @param userSID SID of destination user
      * @return true if successful
      */
-    [[nodiscard]] bool takeOwnership(const QString& path, const QString& userSID);
+    [[nodiscard]] bool takeOwnership(const QString& path, const QString& user_sid);
 
     /**
      * @brief Set standard user permissions
@@ -50,7 +50,7 @@ public:
      * @param userSID SID of user to grant permissions
      * @return true if successful
      */
-    [[nodiscard]] bool setStandardUserPermissions(const QString& path, const QString& userSID);
+    [[nodiscard]] bool setStandardUserPermissions(const QString& path, const QString& user_sid);
 
     /**
      * @brief Get current file owner
@@ -87,7 +87,7 @@ public:
         -> std::expected<void, sak::error_code>;
 
     /// @brief Take ownership, returning error_code::elevation_required on access denied
-    [[nodiscard]] auto tryTakeOwnership(const QString& path, const QString& userSID)
+    [[nodiscard]] auto tryTakeOwnership(const QString& path, const QString& user_sid)
         -> std::expected<void, sak::error_code>;
 
     /// @brief Pure preflight for the administrator-only ownership path.
@@ -96,7 +96,7 @@ public:
         bool is_admin) noexcept;
 
     /// @brief Set standard user permissions, returning error_code on failure
-    [[nodiscard]] auto trySetStandardUserPermissions(const QString& path, const QString& userSID)
+    [[nodiscard]] auto trySetStandardUserPermissions(const QString& path, const QString& user_sid)
         -> std::expected<void, sak::error_code>;
 
 
@@ -104,10 +104,10 @@ public:
      * @brief Get last error message
      * @return Error description
      */
-    QString getLastError() const { return m_lastError; }
+    [[nodiscard]] QString getLastError() const { return m_lastError; }
 
 private:
-    static bool enablePrivilege(const wchar_t* privilegeName);
+    static bool enablePrivilege(const wchar_t* privilege_name);
 
     QString m_lastError;
 };

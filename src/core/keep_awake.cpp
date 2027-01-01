@@ -89,7 +89,7 @@ unsigned KeepAwake::executionStateForFlags(int power_flags) noexcept {
 
 auto KeepAwake::start(PowerRequest request, const char* reason)
     -> std::expected<void, sak::error_code> {
-    const std::lock_guard<std::mutex> lock(s_mutex);
+    const std::scoped_lock lock(s_mutex);
 
     // A process power request is process-global, so it stays in force regardless of which
     // worker thread later calls stop() -- unlike the old per-thread SetThreadExecutionState,
@@ -120,7 +120,7 @@ auto KeepAwake::start(PowerRequest request, const char* reason)
 }
 
 auto KeepAwake::stop() -> std::expected<void, sak::error_code> {
-    const std::lock_guard<std::mutex> lock(s_mutex);
+    const std::scoped_lock lock(s_mutex);
 
     // A stop() with nothing outstanding is a no-op: never underflow the count or release a
     // request the process does not hold. This fail-closes a stray or doubled stop().
@@ -144,7 +144,7 @@ auto KeepAwake::stop() -> std::expected<void, sak::error_code> {
 }
 
 bool KeepAwake::isActive() noexcept {
-    const std::lock_guard<std::mutex> lock(s_mutex);
+    const std::scoped_lock lock(s_mutex);
     return s_active_count > 0;
 }
 
@@ -153,7 +153,7 @@ bool KeepAwake::isActive() noexcept {
 // ============================================================================
 
 KeepAwakeGuard::KeepAwakeGuard(KeepAwake::PowerRequest request, const char* reason) {
-    auto result = KeepAwake::start(request, reason);
+    const auto result = KeepAwake::start(request, reason);
     m_is_active = result.has_value();
 
     if (!m_is_active) {
@@ -163,7 +163,7 @@ KeepAwakeGuard::KeepAwakeGuard(KeepAwake::PowerRequest request, const char* reas
 
 KeepAwakeGuard::~KeepAwakeGuard() {
     if (m_is_active) {
-        auto result = KeepAwake::stop();
+        const auto result = KeepAwake::stop();
         if (!result) {
             sak::logWarning("KeepAwakeGuard: Failed to deactivate keep awake");
         }

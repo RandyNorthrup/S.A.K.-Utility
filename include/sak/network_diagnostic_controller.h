@@ -26,6 +26,7 @@
 class QHostAddress;
 class QTcpServer;
 class QTcpSocket;
+class TestNetworkDiagnosticController;
 
 namespace sak {
 
@@ -63,7 +64,8 @@ public:
         AuditingFirewall,
         BrowsingShares,
         RunningLanTransfer,
-        GeneratingReport
+        GeneratingReport,
+        RestoringEthernet,
     };
 
     explicit NetworkDiagnosticController(QObject* parent = nullptr);
@@ -223,7 +225,9 @@ public:
     ///        cannot be read (the reason goes to errorOccurred).
     [[nodiscard]] QPair<QString, QString> ethernetBackupIdentity(const QString& filePath);
 
-    /// @brief Restore Ethernet adapter settings from a JSON backup file
+    /// @brief Restore Ethernet adapter settings from a JSON backup file. The netsh calls (and a
+    ///        DHCP restore's renew and wait for a lease) run off the calling thread; the outcome
+    ///        arrives as ethernetRestoreComplete.
     void restoreEthernetSettings(const QString& filePath, const QString& targetAdapter);
 
     /// @brief List available Ethernet adapter names
@@ -231,6 +235,8 @@ public:
 
     /// @brief What the Log says about a finished iPerf3 test. Pure.
     [[nodiscard]] static QString iperfLogLine(const BandwidthTestResult& result);
+    /// @brief What the local iPerf3 server measured for the test it served, in one line.
+    [[nodiscard]] static QString servedTestText(const IperfServedTest& test);
     /// @brief What the Log says about a finished HTTP speed test. Pure.
     [[nodiscard]] static QString httpSpeedLogLine(double downloadMbps,
                                                   double uploadMbps,
@@ -272,6 +278,8 @@ Q_SIGNALS:
     void bandwidthComplete(sak::BandwidthTestResult result);
     void iperfServerStarted(uint16_t port);
     void iperfServerStopped();
+    /// The local iPerf3 server served a test for another device and stopped.
+    void iperfServerTestServed(sak::IperfServedTest test);
     void httpSpeedComplete(double downloadMbps, double uploadMbps, double latencyMs);
     void wifiScanComplete(QVector<sak::WiFiNetworkInfo> networks);
     void wifiChannelUtilization(QVector<sak::WiFiChannelUtilization> channels);
@@ -303,25 +311,34 @@ private:
     /// @brief Keep a finished HTTP speed test's numbers for the report.
     void cacheHttpSpeedResult(double downloadMbps, double uploadMbps, double latencyMs);
 
+    // Runs an operation that ignores cancel through runOnThread, to show teardown never waits for
+    // it without bound.
+    friend class ::TestNetworkDiagnosticController;
+
     State m_state = State::Idle;  ///< Legacy: first active op or Idle
     QSet<State> m_activeOps;      ///< Currently running operations
     QSet<State> m_attemptedOps;   ///< Every op attempted this session (for not-run report state)
 
-    std::unique_ptr<NetworkAdapterInspector> m_adapterInspector;
-    std::unique_ptr<ConnectivityTester> m_connectivityTester;
-    std::unique_ptr<DnsDiagnosticTool> m_dnsTool;
-    std::unique_ptr<PortScanner> m_portScanner;
-    std::unique_ptr<BandwidthTester> m_bandwidthTester;
-    std::unique_ptr<WiFiAnalyzer> m_wifiAnalyzer;
+    // Shared, not unique: an operation's thread holds the one worker it uses, so a thread that
+    // outlives its stop deadline at teardown keeps that worker alive in sak::ThreadCustody
+    // instead of running into a freed object (cleanupAllThreads).
+    std::shared_ptr<NetworkAdapterInspector> m_adapter_inspector;
+    std::shared_ptr<ConnectivityTester> m_connectivity_tester;
+    std::shared_ptr<DnsDiagnosticTool> m_dns_tool;
+    std::shared_ptr<PortScanner> m_port_scanner;
+    std::shared_ptr<BandwidthTester> m_bandwidth_tester;
+    std::shared_ptr<WiFiAnalyzer> m_wifi_analyzer;
     int m_continuousWiFiIntervalMs{0};
     bool m_continuousWiFiRequested{false};  ///< cleared by stop; read when the first scan lands
     std::unique_ptr<ActiveConnectionsMonitor> m_connectionMonitor;
-    std::unique_ptr<FirewallRuleAuditor> m_firewallAuditor;
-    std::unique_ptr<NetworkShareBrowser> m_shareBrowser;
-    std::unique_ptr<NetworkDiagnosticReportGenerator> m_reportGenerator;
+    std::shared_ptr<FirewallRuleAuditor> m_firewall_auditor;
+    std::shared_ptr<NetworkShareBrowser> m_share_browser;
+    std::shared_ptr<NetworkDiagnosticReportGenerator> m_report_generator;
     std::unique_ptr<EthernetConfigManager> m_ethernetConfigManager;
 
-    QHash<State, QThread*> m_workerThreads;  ///< Per-operation threads
+    /// Per-operation threads, each owning the work it runs (QThread::create), so a thread that
+    /// overruns its stop deadline can be released into sak::ThreadCustody with everything it uses.
+    QHash<State, QThread*> m_worker_threads;
 
     // LAN transfer server state
     QTcpServer* m_lanTransferServer = nullptr;
@@ -347,13 +364,18 @@ private:
     void removeOperation(State op);
     bool isWorkerGroupBusy(State op) const;
     /// Runs @p work on a fresh worker thread; @p afterFinished (optional) runs on this thread once
-    /// the worker has finished and the operation has been removed.
+    /// the worker has finished and the operation has been removed. @p work must hold what it uses
+    /// by shared ownership and never reach this controller through `this`: a thread that overruns
+    /// its stop deadline at teardown is retained with @p work after the controller is gone.
     void runOnThread(std::function<void()> work,
                      State operationState,
                      std::function<void()> afterFinished = {});
     /// Starts the periodic WiFi refresh after the continuous scan's first (worker) scan.
     void beginContinuousWiFiRefresh();
-    void cleanupThread(State op);
+    /// Destroys @p op's thread, or -- still running past @p stop_wait_ms -- reports it and hands
+    /// it, with the work it runs, to sak::ThreadCustody. Never terminates and never waits longer.
+    void cleanupThread(State op, int stop_wait_ms);
+    /// cleanupThread() for every operation, all within one kWorkerStopWaitMs.
     void cleanupAllThreads();
     void connectWorkerSignals();
 
@@ -389,6 +411,8 @@ private:
 
     /// @brief Finalize LAN transfer and emit results
     void finalizeLanTransfer(const LanTransferData& data);
+    /// @brief Report a restore that ran off this thread.
+    void finishEthernetRestore(bool success);
 
     void connectAdapterInspectorSignals();
     void connectConnectivityTesterSignals();

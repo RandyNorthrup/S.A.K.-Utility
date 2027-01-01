@@ -4,7 +4,10 @@
 #include "sak/bounded_inflate.h"
 
 #include <limits>
+#include <utility>
 
+// next_in is a const pointer under ZLIB_CONST: inflate never writes its input.
+#define ZLIB_CONST
 #include <zlib.h>
 
 namespace sak {
@@ -23,14 +26,14 @@ std::optional<QByteArray> inflateZlibExactly(QByteArrayView stream, qsizetype ex
     if (inflateInit(&zs) != Z_OK) {
         return std::nullopt;
     }
-    zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(stream.data()));
+    zs.next_in = reinterpret_cast<const Bytef*>(stream.data());
     zs.avail_in = static_cast<uInt>(stream.size());
     zs.next_out = reinterpret_cast<Bytef*>(out.data());
     zs.avail_out = static_cast<uInt>(out.size());
     const int result = inflate(&zs, Z_FINISH);
     const uLong produced = zs.total_out;
     inflateEnd(&zs);
-    if (result != Z_STREAM_END || produced != static_cast<uLong>(expected_bytes)) {
+    if (result != Z_STREAM_END || std::cmp_not_equal(produced, expected_bytes)) {
         return std::nullopt;
     }
     out.truncate(expected_bytes);

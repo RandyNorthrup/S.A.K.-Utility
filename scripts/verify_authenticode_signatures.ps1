@@ -52,13 +52,27 @@ $requiredFirstParty = @(
     "sak_utility.exe",
     "sak_elevated_helper.exe",
     "sak_apfs_writer_cli.exe",
-    "sak_hfs_writer_cli.exe"
+    "sak_hfs_writer_cli.exe",
+    # The web host's policy DLL (R5): sak_utility.exe imports it.
+    "sak_web_host_policy.dll",
+    # The web host's glue (W3): the programs delay-load it.
+    "sak_web_host.dll"
 )
+# Qt WebEngine's programs, which a package always carries with the glue (web_engine_package_files.ps1). They are
+# Qt's own files and keep Qt's signature, as every Qt DLL in the package does: they must be there and pass the
+# validity check below like the rest; only sak_* binaries are held to the release publisher.
+. (Join-Path $PSScriptRoot "web_engine_package_files.ps1")
 $missing = @($requiredFirstParty | Where-Object {
         -not (Test-Path -LiteralPath (Join-Path $root.Path $_) -PathType Leaf)
     })
 if ($missing.Count -gt 0) {
     Stop-Verification "First-party binaries missing from $($root.Path): $($missing -join ', ')"
+}
+$missingQt = @($WebEnginePackageFiles | Where-Object { $_ -match '\.(exe|dll)$' } | Where-Object {
+        -not (Test-Path -LiteralPath (Join-Path $root.Path $_) -PathType Leaf)
+    })
+if ($missingQt.Count -gt 0) {
+    Stop-Verification "Qt WebEngine's binaries missing from $($root.Path): $($missingQt -join ', ')"
 }
 
 $invalid = @()

@@ -82,7 +82,7 @@ private Q_SLOTS:
     // There is deliberately no output-format support table any more. It existed to record
     // which formats did not work (PST, MSG, DBX, IMAP upload) -- a list of switched-off
     // features living in the source. Every one was either removed or is the single format the
-    // converter produces, so the table, its "not supported" GUI labelling and the tests that
+    // converter produces, so the table, its "not supported" GUI labeling and the tests that
     // pinned it are all gone rather than kept as a home for half-finished formats.
 
     void testResultDefaults() {

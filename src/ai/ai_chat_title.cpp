@@ -87,11 +87,11 @@ QString redactedPromptText(QString text) {
                  QStringLiteral(" website "));
     redactFilePaths(text);
     // Route the whole text through the ONE hardened redactor rather than keeping a second, weaker
-    // secret catalogue here. This file recognised only sk-* keys, so a bearer token, a JWT, a
+    // secret catalog here. This file recognized only sk-* keys, so a bearer token, a JWT, a
     // GitHub/AWS/Slack/Stripe key or a plain "password=..." went into the generated title -- and
     // a title is PERSISTED with the conversation, so it outlives the transcript it came from.
     // CredentialStore::redactSecrets covers all of those and is directly tested; a private copy
-    // of a secret catalogue is exactly the drift this campaign keeps finding.
+    // of a secret catalog is exactly the drift this campaign keeps finding.
     //
     // Its marker is mapped to this file's vocabulary BEFORE the punctuation strip below, which
     // would otherwise remove the brackets and leave the bare word "redacted" in the title.
@@ -160,7 +160,7 @@ QString titleCaseWord(const QString& word) {
         return word.toUpper();
     }
     QString out = word.toLower();
-    out[0] = out.at(0).toUpper();
+    out.front() = out.front().toUpper();
     return out;
 }
 
@@ -207,7 +207,7 @@ QStringList meaningfulWords(const QString& text) {
 // "download Google Chrome offline installer" into "Google Offline Installer", which names the
 // wrong product -- Google ships several installers and Chrome is the one that was asked for.
 //
-// A product's continuation tokens are capitalised in the prompt ("Google Chrome", "Adobe
+// A product's continuation tokens are capitalized in the prompt ("Google Chrome", "Adobe
 // Reader"), so continuation stops at the first lowercase word. That keeps "find an offline
 // installer for Firefox but do not install it" at "Firefox" rather than swallowing "but", and it
 // stops at a skip word regardless of case. THE LIMIT IS HONEST: an all-lowercase product name
@@ -268,17 +268,22 @@ QString domainTitle(const QString& text) {
         const char* m_title{};
         std::initializer_list<const char*> m_terms;
     };
-    const std::array<DomainRule, 9> rules = {{
-        {.m_title = "AI Panel Quality Pass", .m_terms = {"ai panel", "assistant panel"}},
-        {.m_title = "Windows Update Repair", .m_terms = {"windows update"}},
-        {.m_title = "BSOD Investigation", .m_terms = {"blue screen", "bsod"}},
-        {.m_title = "Malware Cleanup", .m_terms = {"malware", "virus"}},
-        {.m_title = "Bloatware Cleanup", .m_terms = {"bloatware", "adware"}},
-        {.m_title = "Drive Health Check", .m_terms = {"drive health", "smart check", "smart data"}},
-        {.m_title = "Network Connectivity Repair", .m_terms = {"network", "wifi", "wi-fi"}},
-        {.m_title = "Printer Troubleshooting", .m_terms = {"printer"}},
-        {.m_title = "Partition Manager", .m_terms = {"partition"}},
-    }};
+    const std::array<DomainRule, 9> rules = {
+        {
+            {.m_title = "AI Panel Quality Pass", .m_terms = {"ai panel", "assistant panel"}},
+            {.m_title = "Windows Update Repair", .m_terms = {"windows update"}},
+            {.m_title = "BSOD Investigation", .m_terms = {"blue screen", "bsod"}},
+            {.m_title = "Malware Cleanup", .m_terms = {"malware", "virus"}},
+            {.m_title = "Bloatware Cleanup", .m_terms = {"bloatware", "adware"}},
+            {
+                .m_title = "Drive Health Check",
+                .m_terms = {"drive health", "smart check", "smart data"},
+            },
+            {.m_title = "Network Connectivity Repair", .m_terms = {"network", "wifi", "wi-fi"}},
+            {.m_title = "Printer Troubleshooting", .m_terms = {"printer"}},
+            {.m_title = "Partition Manager", .m_terms = {"partition"}},
+        },
+    };
     for (const auto& rule : rules) {
         if (containsAnyTerm(lower, rule.m_terms)) {
             return QString::fromLatin1(rule.m_title);

@@ -168,6 +168,129 @@ kernel continuation. The multi-CIB shrink inverse also passed.
       fresh complete CTest run passed 262/262 in 627.25 seconds.
 
 --------------------------------------------------------------------------------
+## v0.9.4 ROUND (lane L7, 2026-11-16) -- workstreams 1-3 reopened on the physical MacBook
+
+Owner, 2026-11-16: workstreams 1-3 are to be fully implemented for v0.9.4, with macOS's own
+fsck_apfs and diskutil as the judge. The August rounds ran on the macOS 26.6 VM; this round runs
+on the physical cert MacBook (MacBookPro15,1, macOS 15.7.9 24G830, SIP disabled, AMFI boot-arg),
+against genuine Apple containers made there with `hdiutil create -layout NONE -fs APFS`, each
+checked by `fsck_apfs -n` on an `-nomount` attach before and after a kernel read-write mount that
+writes a file (scripts kept in the lane's scratch; recipes in the quick reference below). Apple
+snapshots are made by an ad-hoc-signed program holding com.apple.private.vfs.snapshot, run as the
+user (no root), as the quick reference describes.
+
+WS1 findings (genuine Apple metadata, v0.9.3 bytes):
+- [x] EVERY in-place commit reset every existing directory -- and the volume root and private
+      directory -- to root:wheel 040000 with generated times, no bsd flags and no named
+      attributes. Apple fsck_apfs still called the volume OK, so no oracle caught it: a 0700
+      502:80 directory came back world-readable 0755 0:0, a 1777 hidden directory lost its sticky
+      bit, its hidden flag and its xattr. Fixed: recoverTreeInodeStates recovers every existing
+      directory's identity and embedded attributes (one leaf walk) and every in-place rebuild site
+      goes through buildPreservedFsTreeNodes; a directory whose inode is missing fails closed
+      (only the one this commit creates keeps the generated inode). Test
+      apfsWriter_inPlaceCommitsPreserveAppleDirectoryMetadata on the new genuine fixture
+      tests/fixtures/apfs/apple-dirmeta-64m.dmg.gz. Live: a 256 MiB Apple container through insert,
+      directory-create under the 0700 directory and delete -- the kernel's view differs from the
+      source only by those three changes; Apple fsck OK before mount and after kernel continuation.
+- [x] EVERY in-place mutation of a genuine 64 MiB Apple container refused ("foreign internal-pool
+      commit: no reusable block is available"). Apple sizes the internal pool at exactly three
+      copies per object (6 blocks); the allocator reused an IP free-queue run only when it was two
+      checkpoints older than the LIVE xid, one checkpoint stricter than the advance that retires
+      the run, so nothing was ever reusable. foreignIpRunReusable now uses the advance's own test
+      (xid <= newXid - 2): the live checkpoint and the one before it keep every block. Covered by
+      the same test (its insert is the first in-place commit on a 64 MiB Apple pool).
+- [x] Apple-MADE snapshots (the August residual): a container with two kernel-made snapshots
+      (appleA xid 4, appleB xid 6, files changed between them) went through a S.A.K. insert, a
+      S.A.K. patch, deleting Apple's appleA, and reverting to appleB. Apple fsck OK on all four
+      before mount and after kernel continuation; each snapshot mounted read-only
+      (`mount_apfs -s`) with exactly its harvest-time contents; the revert completed on mount to
+      appleB's tree with both snapshots kept. No defect.
+
+WS2 findings (import-image, v0.9.3 bytes):
+- [x] import refused every volume macOS had ever mounted (.fseventsd is a directory and import was
+      flat-root only), dropped every named attribute, re-emitted compressed files plain while
+      keeping UF_COMPRESSED (the kernel then looks for a decmpfs attribute that is not there), and
+      could not carry a symlink, a hard link, or the root directory's identity. Fixed:
+      sak::PartitionApfsImporter (src/core/partition_apfs_import.cpp) walks the whole tree and
+      re-emits every directory, file and symlink with owner, group, mode, flags, times and embedded
+      attributes; root hard links keep one inode; the root's identity rides on a same-name label
+      commit. It REFUSES, never imports partly: more than one volume, a case-sensitive volume,
+      snapshots, data-stream attributes, special files, hard links below the root. Compressed and
+      sparse files come back plain with identical content (reported). New writer support: symlink
+      insert (`symlink_target`), directory-create and label commits that adopt an identity, and
+      commit-image-file-write now refuses the request fields it used to ignore (attributes, sparse
+      size, parent directory). Tests apfsImport_rebuildsAppleTreeWithIdentityAndAttributes,
+      apfsImport_refusesWhatItCannotReproduce, apfsWriter_fileWriteAndInsertRefuseWhatTheyCannotCarry
+      on two new genuine fixtures. Live: ten genuine fixtures (identity, xattrs, compression,
+      sparse, symlink, hard link, empty file, nested directories, case-sensitive, two volumes);
+      the eight importable ones are Apple-fsck-clean before mount and after kernel continuation and
+      the kernel's view equals the source's except the documented compression flag; the
+      case-sensitive and two-volume sources are refused with their reason.
+
+WS3 findings (grow increments, v0.9.3 bytes):
+- [x] Any grow of a genuine macOS 15 multi-CIB container (17 GiB, 2 CIBs) refused ("a reclaimed
+      block outside chunk 0 is not supported"), because its main free queue holds aged runs in far
+      chunks. Fixed: a grow keeps such runs queued (advanceGrowMainFreeQueue) instead of reclaiming
+      them -- their blocks stay marked used in their own chunks, the CAB-tier precedent. Test
+      apfsWriter_growKeepsFarChunkFreeQueueRunsQueued on the new genuine block map
+      tests/fixtures/apfs/apple-farfq-multicib-17g.bin (grow 17 -> 18 GiB, then a foreign insert).
+      Live: grows of genuine Apple containers by amounts that are not whole chunks -- 256 MiB
+      +1 MiB, 256 MiB -> 384 MiB + 12 KiB, a +1 MiB grow chained on a grown output, the 17 GiB
+      two-CIB container into a third CIB (31.75 GiB + 1 MiB), and the far-free-queue container
+      to 18 GiB -- all Apple-fsck-clean before mount and after kernel continuation, the kernel
+      reporting each new size, every file's hash equal to its harvest-time value.
+- [x] A grow smaller than the relocated internal pool (+1 block) refused with a bare "would overrun".
+      DESIGN DECISION, not a format limit: a chunk-adding grow lays the relocated pool at the old end,
+      the only space every source has free, so the smallest reachable size is the fixed point of
+      old + pool(new) (minimumPoolRelocatingGrowBlocks). Placing the pool inside existing chunks would
+      mean rewriting live chunk bitmaps in the same commit -- possible in APFS, not done here. The
+      refusal states the minimum in bytes; test apfsWriter_growBelowPoolMinimumRefusesAndRemovesItsOutput
+      (one block below refuses, the minimum commits). Live: the 256 MiB Apple container's minimum is
+      +48 KiB; one block less refused and left no file, the minimum grow was Apple-fsck-clean before
+      mount and after kernel continuation, every file hash unchanged.
+- [x] A failed in-place commit left its output image behind (a full-size copy of the source). Every
+      public image commit now holds an ApfsScratchOutputScope that removes what copyToScratchImage
+      created unless the commit ends ok (same test; drilled).
+- [x] Entries S.A.K. creates carried one fixed 2026-06-11 time (inode times and drec date_added). They
+      now carry the current time through a writer clock that only tests pin (setClockForTesting, test
+      hooks only); test apfsWriter_createdEntriesCarryTheClockTime. Live: a created file and folder
+      stat on the Mac at the commit's own second (birth, modify, change, access); an untouched file
+      keeps its time.
+- [x] An EXISTING entry's directory-record date_added (Finder's Date Added) was re-stamped on
+      every in-place rebuild, metadata loss of the directory-identity kind (commit 4b7ed34d). The
+      reader exposes each entry's date_added, every rebuilt file and directory record carries its
+      own, and only a new entry gets the commit's time; import carries the source's. Test: the
+      directory-identity test compares date_added for the root, every directory and an untouched
+      root file; drill d13 (every record takes the clock) RED on a clean build, GREEN after
+      restore. Live (MacBook, getattrlist ATTR_CMN_ADDEDTIME, to the nanosecond): an unrelated
+      insert into the genuine Apple WS1DM container with the clean CLI kept root.txt, shared and
+      shared/s.txt exactly, the new file carried the commit's second, and Apple fsck was clean
+      before mount and after kernel continuation.
+- [x] A hard link's second name was still re-stamped (APFS keeps date_added per NAME, in
+      j_drec_val; the sibling record holds only parent and name), and a patch re-stamped the
+      patched name (commit 2b22d886). Each recovered name now takes its own date from the
+      collected tree (recoverNamedSiblings), the extra names' records carry it, the primary takes
+      its own (it may be another name than the entry the walk met first), a hard-link rename keeps
+      it as a single-name rename does, a patch keeps every name's, and import passes the source's
+      date_added on the hard-link commit. Test: apfsWriter_inPlaceCommitsKeepEachHardLinkNamesDateAdded
+      on the genuine Apple import fixture: an insert, patches of hard2.txt and owned.txt, renames
+      of both names (the primary to primary.txt, whose key hash sorts after the other name's, so
+      the next walk meets the second name first) and two deletes; the import test no longer masks
+      a second name's date. Drills, each alone on a clean build, all RED, GREEN after restore: d14
+      (extra names drop the date), d15 (sibling dates not filled), d16 (a patch re-stamps the
+      patched name), d17 (a hard-link rename re-stamps), d18 (the primary keeps the first-walked
+      entry's date; GREEN until the test renamed the primary) and d19 (import drops the second
+      name's date). Live: on the genuine Apple hard-link container WS2HL, after an unrelated insert and
+      then a patch of h2.txt with the clean CLI, h1.txt and h2.txt each kept its own Date Added to
+      the nanosecond (they differ by 74 ms), stayed one inode with two links and the patched
+      content, and Apple fsck was clean before mount and after kernel continuation.
+      DESIGN DECISION: a file write that REPLACES an existing name builds a new inode (one
+      checkpoint, delete plus insert, a new birth time), so that name takes a new Date Added, as a
+      Finder replace does.
+- [x] Four import messages read "snapshot(s)", "data-stream attribute(s)" and "sparse file(s)"
+      (test_plural_placeholders red in T2); they use sak::countOf now (commit b9e23119).
+
+--------------------------------------------------------------------------------
 ## WORKSTREAM 4 -- infra / gate backlog (no live rig needed)
 
 Status: IN PROGRESS. Not APFS. Carried from the R5 campaign. Two gates wired this pass;
@@ -236,6 +359,32 @@ the rest is a debt-reduction + test-infra program (multi-session, much of it cos
       The completed read-only 307-TU inventory now measures 3,098 unique naming findings across
       117 source headers, plus ten generated-version findings owned by cmake/version.h.in.
       It excludes tests-only or unreachable headers; exact counts and scope remain in R5.
+      v0.9.4 PHASE A 2026-11-16 (lane L6, owner: the whole backlog for v0.9.4): the header gap is
+      closed and the backlog is held by a ratchet while phase B burns it down.
+      `.clang-tidy`'s HeaderFilterRegex now accepts either separator (clang names a header
+      `<root>\include\sak/x.h` on Windows, which the old `include/sak/.*` never matched: one
+      partition_safety_validator.cpp probe on testpc2 showed 88 findings with the committed filter
+      and 115 with the fixed one, the 27 more all in include/sak headers). The naming gate keeps
+      its translation-unit scope. `scripts/clang_tidy_ratchet.py` holds every finding of the root
+      config (core and naming included) in `scripts/clang_tidy_baseline.txt` by file, check and
+      identity: T2 analyzes the translation units a push changes, T4 all of them; a new finding
+      fails even at an equal total, a fixed one fails until the baseline is lowered.
+      Measured on testpc2 (main f2c45ff9, LLVM 23.1.3, 330 TUs,
+      no compiler error): 20,660 findings in 675 files (15,533 in sources, 5,127 in 378 headers), 108
+      checks; naming 8,469 (core 5,292, headers 3,177 in 116 files, non-core 0; PANEL-6 is 116 of
+      them). On the 2026-08-30 terms (core naming off, no headers) the count is 10,241, not 5,624:
+      LLVM 23 added or widened readability-trailing-comma (2,797), redundant-lambda-parameter-list
+      (806), misc-const-correctness (755) and portability-avoid-pragma-once (371). All in
+      `scripts/clang_tidy_baseline.txt`; docs/RELEASE_READINESS.md "v0.9.4 lane L6, phase A".
+      Phase B plan, by check, by file and by owner lane: docs/QUALITY_BURNDOWN.md.
+      v0.9.4 PHASE B 2026-11-17 (lane L6, on files no other lane changes): batch 1 (a19b94c3,
+      20,660 to 20,649) and batch 2 (9740a549, to 20,619), built and tested on testpc2. Owner: the
+      unchecked-container-access, enum-size and throwing-static-initialization checks come after
+      v0.9.4 (held by the ratchet, not suppressed); naming and nodiscard after the lanes merge;
+      portability-avoid-pragma-once is off (coordinator decision; efbde365, 20,619 to 20,248,
+      exactly its 371 rows). Waves A and B (clang-tidy's own
+      fix-its, filtered to L6-only files and to edits the ratchet can take) and google-runtime-int
+      follow; decisions and procedure in docs/QUALITY_BURNDOWN.md, "Phase B so far".
 - [x] cppcheck-suppression audit -- DONE, corrected 2026-08-31. All 26 inline suppressions were
       re-checked with inline suppressions disabled. Three genuinely suppressed nothing and remain
       removed. A real template-instantiating include-path run later proved two `strong_index.h`
@@ -246,6 +395,30 @@ the rest is a debt-reduction + test-infra program (multi-session, much of it cos
       whole-project gate gap it exposed.
 - [ ] Test-infra program (each a dedicated effort): G14 coverage ledger, G18 mutation
       testing, fuzz harnesses, fault injection, G20/G21 remaining gate wiring.
+      v0.9.4 PHASE A 2026-11-16 (lane L6): the G14 ledger and the G18 sweep exist and are measured.
+      G14: `scripts/coverage_ledger.py` folds clang-cl source-based line AND branch coverage of
+      every native product suite into subsystems (`scripts/coverage_subsystems.json`) and holds
+      `scripts/coverage_baseline.json` (no subsystem falls; a new file meets its subsystem's
+      floor); the nightly's coverage job runs it (docs/COVERAGE_BASELINE.md). Measured 2026-11-17 (testpc2, main f2c45ff9, 261 tests, binaries proven
+      fresh): 45.0% of lines, 35.9% of branches over 13 subsystems, ai 74.6 / 63.4 down to
+      partition-safety 17.2 / 12.9 (line / branch %); tolerance 0.5 points (2.0 for
+      elevation-and-process-containment), from two pairs of identical runs. Drill: the run
+      without test_ai_orchestrator fails the ledger (ai lines 74.59% to 71.77%).
+      G18: `scripts/mutation_sweep.py` generates mutants from operator rules (ROR, LCR, UOI, COND,
+      BOOL, AOR, SDL) over the high-risk subsystems and runs each through the existing harness
+      (`run_mutation_test.py --sweep-report`), holding each subsystem's score and survivors in
+      `scripts/mutation_sweep_baseline.json`; the nightly runs it on manual dispatch. No
+      established C++ mutation tool runs on this MSVC/Windows product (Mull and Dextool need a
+      clang-built Linux or macOS toolchain). Measured 2026-11-17 (testpc2, RelWithDebInfo): command-guard
+      79.7% (47 killed, 12 survived, 6 did not compile; all 65), cleanup-guard 91.7% (33/3/4;
+      40 of 69), redaction 82.4% (28/6/6; 40 of 98), credential-store 72.4% (21/8/1; 30 of
+      119); a mutant that does not compile is never counted as killed. partition-safety 96.3%
+      (26/1/3; 30 of 750), measured 2026-11-17 once b85ecc78 put RelWithDebInfo tests beside the
+      program (tools bundle and sak_script_types.dll); its one survivor is a proven equivalent
+      program (docs/QUALITY_BURNDOWN.md). leftover_cleanup_item_guard.h has no
+      direct test and is not swept. Drill: one killing test skipped, the sweep fails on the
+      new survivor; restored, it passes. Survivors and the phase B plan:
+      docs/QUALITY_BURNDOWN.md.
       PROGRESS 2026-08-31: WS3c's six manual red drills are now two registered mutation catalogs.
       The ratchet now validates 33 catalogs / 289 mutants (282 killed, 7 proven equivalent),
       including 15 newly permanent AI package/prompt/provider/offline/OpenAI guards; every new
@@ -328,3 +501,29 @@ the rest is a debt-reduction + test-infra program (multi-session, much of it cos
 - Mac fsck without kernel-mutation confounder: `hdiutil attach -nomount` then
   `fsck_apfs -n /dev/r<container>` BEFORE any mount (a rw auto-mount advances the checkpoint).
 - Physical USB raw-block cert available after 4:30 PM PST if image-level is not enough.
+- Physical cert MacBook (address and account in the untracked AGENTS.local.md; no credential
+  here). Everything above runs WITHOUT root on image files: `hdiutil attach -nomount`, then
+  `fsck_apfs -n /dev/r<image whole disk>`, `diskutil apfs listSnapshots`, mounts as the user.
+  Root is needed only to `chown`/`diskutil enableOwnership` a fixture and to `mount_apfs -s` a
+  snapshot. Apple-made snapshots: compile a small C program calling `fs_snapshot_create`,
+  `codesign -f -s - --entitlements` it with com.apple.private.vfs.snapshot, run it as the user on
+  a mounted image volume (SIP is off and AMFI is relaxed on this Mac only).
+- Shipping a large sparse image: send only its non-zero 1 MiB blocks and rebuild a sparse file on
+  the far side (the lane's spack.py); a 17 GiB container moves as about 300 MB.
+- Finder's Date Added of an entry on a mounted image: getattrlist with ATTR_CMN_ADDEDTIME (a
+  struct timespec; print tv_nsec too, names made in the same second differ only there). `mdls
+  kMDItemDateAdded` prints (null) because image volumes are not Spotlight-indexed.
+
+--------------------------------------------------------------------------------
+## L7 status (2026-11-17)
+
+Branch v094-l7-apple, local commits only. The Date Added work closed: 4b7ed34d (existing entries),
+2b22d886 (hard-link names and patch), b9e23119 (import counts). Builds and tests ran on testpc2
+(W:\l7); the Mac proofs on the physical MacBook (~/l7-work). Round 4's T2 labels there (BUILD EXIT
+0, standard-user console session, -j 3): 335 tests, 4 failed, 2 skipped (test_startup_budget,
+test_single_instance_app, as everywhere). test_plural_placeholders was this lane's (fixed in
+b9e23119); the other three fail only in that context and pass in CI's T2: test_bandwidth_tester
+(netsh for the firewall rule is denied to a standard-user token), test_run_lizard_js_baseline
+(lizard is not on that session's PATH) and test_partition_manager_rig_pc_target (timed out at
+305 s under other lanes' builds). test_partition_manager_core passed in 344 s, inside Qt's
+per-function limit, so no rerun with a raised QTEST_FUNCTION_TIMEOUT was needed.

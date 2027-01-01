@@ -93,7 +93,7 @@ QMap<QString, QString> computeHashes(const FileManagementTarget& target,
     }
     // Truncation is decided by the bytes actually read, not just the entry's claimed size:
     // if the capped read came back full, the digest covers a prefix and must never be
-    // labelled whole-file, even when (untrusted) metadata under-reports the real length.
+    // labeled whole-file, even when (untrusted) metadata under-reports the real length.
     const bool truncated = hashInputTruncated(full_size, kPropertiesHashMaxBytes) ||
                            static_cast<uint64_t>(read.data.size()) >= kPropertiesHashMaxBytes;
     static const QMap<QString, QCryptographicHash::Algorithm> kQtAlgorithms = {
@@ -121,9 +121,9 @@ QMap<QString, QString> computeHashes(const FileManagementTarget& target,
 
 // Wrap a directory lister so that, once @p cancel is set, it stops calling @p base
 // and reports each directory as unlistable. treeSize then marks the total
-// incomplete and stops descending, so a cancelled walk unwinds promptly instead
+// incomplete and stops descending, so a canceled walk unwinds promptly instead
 // of freezing the GUI in the destructor's waitForFinished(). Fail-closed: a
-// cancelled size is a lower bound, never a wrong exact figure.
+// canceled size is a lower bound, never a wrong exact figure.
 DirectoryLister makeCancelableLister(DirectoryLister base,
                                      std::shared_ptr<const std::atomic_bool> cancel) {
     return [base = std::move(base), cancel = std::move(cancel)](const QString& path,
@@ -172,21 +172,15 @@ FileExplorerPropertiesDialog::FileExplorerPropertiesDialog(FileManagementTarget 
 }
 
 FileExplorerPropertiesDialog::~FileExplorerPropertiesDialog() {
-    // QtConcurrent::run futures ignore QFuture::cancel(), so flip the shared flag
-    // first: the walk's lister and the hash loop check it and bail, letting the
-    // waits below return promptly instead of freezing the GUI on close.
+    // QtConcurrent::run futures ignore QFuture::cancel(), so flip the shared flag: the walk's
+    // lister and the hash loop check it and bail. Neither is waited for: their tasks hold only
+    // copies of the target, the entries and this flag (startSizeCalculation,
+    // startHashCalculation), never the dialog, and their results go to their own futures, which
+    // the watchers only observe -- destroying a watcher detaches it. Waiting here froze the GUI
+    // thread on close for as long as one slow folder or read took.
     if (auto flag = property(kScanCancelProperty).value<std::shared_ptr<std::atomic_bool>>()) {
         flag->store(true);
     }
-    m_size_watcher.cancel();
-    m_hash_watcher.cancel();
-    // SAK-ALLOW-BLOCKING: the shared cancel flag set above is polled by the directory
-    // walk's lister and by the hash loop, so both return promptly. The watchers are
-    // members destroyed on return, so abandoning the wait would free them under a
-    // running task.
-    m_size_watcher.waitForFinished();
-    // SAK-ALLOW-BLOCKING: same contract as the size watcher above.
-    m_hash_watcher.waitForFinished();
 }
 
 QString FileExplorerPropertiesDialog::editedName() const {

@@ -131,7 +131,15 @@ void UupDumpApi::getFiles(const QString& updateId, const QString& lang, const QS
     QMap<QString, QString> params;
     params["id"] = updateId;
     params["lang"] = lang;
-    params["edition"] = edition;
+    // Several editions (joined with ';') go as UUP dump's edition array: edition[0], edition[1].
+    const QStringList editions = edition.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    if (editions.size() > 1) {
+        for (qsizetype i = 0; i < editions.size(); ++i) {
+            params.insert(QStringLiteral("edition[%1]").arg(i), editions.at(i));
+        }
+    } else {
+        params["edition"] = edition;
+    }
     const bool same_request = m_filesRequest.update_id == updateId && m_filesRequest.lang == lang &&
                               m_filesRequest.edition == edition;
     m_filesRequest = {.update_id = updateId,
@@ -219,7 +227,7 @@ namespace {
 
 /// Windows has two feature updates a year, H1 and H2.
 constexpr int kReleaseHalvesPerYear = 2;
-/// The rank of a title with no "version YYHn" label: below every labelled one.
+/// The rank of a title with no "version YYHn" label: below every labeled one.
 constexpr int kUnlabelledReleaseRank = -1;
 
 /// A feature update's place in Windows' release order, from the "version YYHn" in @p title:
@@ -240,7 +248,7 @@ int releaseRank(const QString& title) {
 }  // namespace
 
 QList<UupDumpApi::BuildInfo> UupDumpApi::inReleaseOrder(QList<BuildInfo> builds) {
-    // Stable, so builds of one version keep the order they came in. An unlabelled title ranks
+    // Stable, so builds of one version keep the order they came in. An unlabeled title ranks
     // below every label, so it is kept, after them all, in the order it came in.
     std::ranges::stable_sort(builds, std::ranges::greater{}, [](const BuildInfo& build) {
         return releaseRank(build.title);
@@ -532,6 +540,7 @@ void UupDumpApi::onFilesReply() {
     }
 
     const QString updateName = response["updateName"].toString();
+    m_fetched_build = response.value(QLatin1String("build")).toString();
 
     QList<FileInfo> files;
     if (!collectValidFiles(response["files"].toObject(), files)) {

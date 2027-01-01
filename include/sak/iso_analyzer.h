@@ -47,7 +47,7 @@ struct IsoInfo {
     uint64_t volume_size{0};  ///< Logical volume size from volume descriptor
 
     /// @brief Whether any meaningful info was extracted
-    bool isValid() const { return !volume_label.isEmpty() || !os_name.isEmpty(); }
+    [[nodiscard]] bool isValid() const { return !volume_label.isEmpty() || !os_name.isEmpty(); }
 };
 
 /// @brief Analyze an ISO/IMG file and extract build identity information
@@ -70,7 +70,7 @@ public:
     /// @return Extracted info (check isValid())
     /// @note analyze() is this method wrapped around a QFile::open(). Splitting it out lets
     ///       the ISO 9660 volume-descriptor / El Torito / UDF parsing be exercised with an
-    ///       in-memory QBuffer of attacker bytes, without a file on disk. Behaviour for a
+    ///       in-memory QBuffer of attacker bytes, without a file on disk. Behavior for a
     ///       file is identical.
     static IsoInfo analyzeDevice(QIODevice& device);
 

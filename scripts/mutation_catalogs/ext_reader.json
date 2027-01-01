@@ -39,8 +39,8 @@
     {
       "id": "readblock-volume-size-bound-inverted",
       "file": "src/core/partition_ext_file_system_reader.cpp",
-      "find": "if (blockNumber >= m_superblock.blocks_count) {",
-      "replace": "if (blockNumber < m_superblock.blocks_count) {",
+      "find": "if (block_number >= m_superblock.blocks_count) {",
+      "replace": "if (block_number < m_superblock.blocks_count) {",
       "expect": "killed",
       "why": "readBlock must reject a block at/after the declared volume size; inverting >= to < both stops emitting 'past the declared volume size' for the crafted block 4096 and rejects every in-range block on the valid fixture. extFileSystemReader_boundsBlockAndInodeReferences asserts blockersFor(blockPastVolume).contains(\"past the declared volume size\") (and the shared blockersFor QVERIFY(!listing.ok))"
     },
@@ -55,8 +55,8 @@
     {
       "id": "first-data-block-check-inverted",
       "file": "src/core/partition_ext_file_system_reader.cpp",
-      "find": "if (m_superblock.first_data_block != expectedFirstDataBlock) {",
-      "replace": "if (m_superblock.first_data_block == expectedFirstDataBlock) {",
+      "find": "if (m_superblock.first_data_block != expected_first_data_block) {",
+      "replace": "if (m_superblock.first_data_block == expected_first_data_block) {",
       "expect": "killed",
       "why": "s_first_data_block is fixed by the format (1 at 1KiB blocks, 0 above); inverting != to == accepts the malformed first_data_block=0 so the volume lists as valid and drops the 'first data block' blocker (and flags the valid fixture). extFileSystemReader_boundsBlockAndInodeReferences asserts blockersFor(wrongFirstBlock).contains(\"first data block\") after QVERIFY(!listing.ok)"
     },

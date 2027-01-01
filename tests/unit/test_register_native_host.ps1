@@ -20,11 +20,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "..\..\scripts\child_powershell_text.ps1")
 
 $script:Failures = 0
 $RegRoot = "HKCU:\Software\SAK-Utility-Tests\NativeMessagingHosts-" + [guid]::NewGuid().ToString("N")
 $RegKey = "$RegRoot\com.sak.browsercontrol"
-$PinnedId = "ofodhfbipljnhenjjjpbdaglkjdphoec"
+$PinnedId = "mbkacllnbffbadcajpkkpelifdkfgcbd"
 
 function Report([bool]$Ok, [string]$Name, [string]$Detail) {
     if ($Ok) {
@@ -49,7 +50,7 @@ function Get-RegDefault([string]$Key) {
 function Invoke-Script([string]$ScriptPath, [string[]]$ScriptArgs) {
     $all = @($ScriptArgs) + @("-RegistryRoot", $RegRoot)
     $out = & pwsh -NoProfile -NonInteractive -File $ScriptPath @all 2>&1
-    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($out | Out-String) }
+    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = (ConvertTo-SakChildText $out) }
 }
 
 # A guard has to reject for its OWN reason: an incidental "not found" further down the

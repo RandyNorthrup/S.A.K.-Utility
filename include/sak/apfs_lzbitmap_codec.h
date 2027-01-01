@@ -380,14 +380,14 @@ struct BitCursor {
 // Returns false on any malformed input. @maxOut bounds the output for safety.
 [[nodiscard]] inline bool zbmDecompress(const uint8_t* src,
                                         size_t srcSize,
-                                        size_t maxOut,
+                                        size_t max_out,
                                         std::vector<uint8_t>& out) {
-    out.assign(maxOut, 0);
+    out.assign(max_out, 0);
     DecodeState s{};
     s.src = src;
     s.src_size = srcSize;
     s.dest = out.data();
-    s.dest_size = maxOut;
+    s.dest_size = max_out;
     s.src_left = srcSize;
     if (!zbmCheckMagic(s)) {
         return false;

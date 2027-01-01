@@ -97,7 +97,7 @@ AiSubagentToolOutput AiSubagentToolExecutor::executeToolCall(const AiSubagentTas
     if (token.isValid() && token.isCancellationRequested()) {
         return errorOutput(call.call_id,
                            call.name,
-                           QStringLiteral("Cancelled before tool dispatch"));
+                           QStringLiteral("Canceled before tool dispatch"));
     }
     const QString normalized = normalizedToolName(call.name);
     if (normalized.isEmpty() || !m_allowed_tools.contains(normalized)) {

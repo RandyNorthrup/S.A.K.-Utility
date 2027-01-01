@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T11:04:07.941Z",
+    "completed_utc": "2027-01-01T06:31:02.166Z",
     "disk_before": {
         "bus_type": "File Backed Virtual",
         "disk_number": 1,
@@ -32,7 +32,7 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "cdd39a80-f03f-4072-b120-2a76afc39ebf",
+                "operation_id": "33283927-ffee-4701-97ba-cb1c54363d2a",
                 "skipped": false,
                 "stderr": "",
                 "stdout": "SAK Partition Manager: Quick partition recovery scan on Disk 1\r\nCandidate partition boot sector at byte offset 134217728 (NTFS, size 268435456 bytes)\r\n",
@@ -59,7 +59,7 @@
     ],
     "queued_operations": [
         {
-            "id": "cdd39a80-f03f-4072-b120-2a76afc39ebf",
+            "id": "33283927-ffee-4701-97ba-cb1c54363d2a",
             "payload": {
                 "scan_mode": "Quick"
             },
@@ -67,7 +67,7 @@
             "summary": "Partition Recovery Scan - Disk 1",
             "target": {
                 "disk_number": 1,
-                "disk_unique_id": "600224808A305D9B563A5127BB2AEBAA",
+                "disk_unique_id_sha256": "9cf9ee88bee2a03d4515f584264dca1d6c7565598174c92e13d509349c5c06f5",
                 "drive_letter": "",
                 "kind": "Disk",
                 "offset_bytes": "0",
@@ -80,15 +80,15 @@
         }
     ],
     "review": {
-        "fingerprint": "4de1f5d02d24d98e997f264da6ed59c848b16304668a59209cb90074650ac96c",
-        "layout_hash": "c4877e635c8988bae9f916feb84f7feb40d94ff18b70722711d052394df23da0",
+        "fingerprint": "a4a79e0307e3f7b981a19266a2e194c12c59b7ada74064df0fd3f8f7702f08f1",
+        "layout_hash": "675471b316439cdb2864e6caf7a18bbe6695ab12cd0528b59628a4820ce79e90",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "cf80b604-219d-4f40-91cc-136320fc171e",
+    "run_id": "fdadfebe-8ffa-4f67-872a-13636d871eb7",
     "scenario_id": "vhd.recovered-partition-restore",
     "schema_version": 1,
-    "started_utc": "2026-11-20T11:03:44.517Z",
+    "started_utc": "2027-01-01T06:30:25.321Z",
     "status": "Passed",
     "step": "scan",
     "tool": "partition-manager-scenario-step"

@@ -16,8 +16,10 @@ namespace sak::win32mcp {
 struct UiaRefNode {
     QString role;
     QString name;
+    // NOLINTBEGIN(google-runtime-int) ; UIA's RECT LONG origin; the header is windows.h-free
     long left{0};  // bounding-rectangle origin, screen space
     long top{0};
+    // NOLINTEND(google-runtime-int)
 };
 
 // True when ref no longer identifies the same control it did at inspection time -- i.e. the tree

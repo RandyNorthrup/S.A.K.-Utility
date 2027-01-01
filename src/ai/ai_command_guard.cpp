@@ -289,9 +289,9 @@ AiCommandGuardResult evaluateCommandGuard(const AiCommandRequest& request) {
     const QStringList clauses = commandSecurityClauses(request);
     QString block_error = commandGuardBlockError(clauses);
     if (!block_error.isEmpty()) {
-        return AiCommandGuardResult(std::move(block_error), {});
+        return {std::move(block_error), {}};
     }
-    return AiCommandGuardResult({}, commandGuardApprovalReason(clauses));
+    return {{}, commandGuardApprovalReason(clauses)};
 }
 
 }  // namespace sak::ai

@@ -18,7 +18,7 @@ namespace sak {
 /**
  * @brief System Inventory Report action
  *
- * Collects a live inventory of this PC (Windows and licence status, hardware, storage, network,
+ * Collects a live inventory of this PC (Windows and license status, hardware, storage, network,
  * volumes) from PowerShell and Qt collectors into a UTF-8 text file in the output folder: the
  * folder the technician chose in the Diagnostics panel, or the assistant's session staging folder.
  * Not the Diagnostics panel's scan report, which renders the results of scans already run.
@@ -27,7 +27,7 @@ class GenerateSystemReportAction : public QuickAction {
     // Test seam, matching this tree's convention (DriveScannerTests, FileScannerTests,
     // PackageMatcherTests, TestMboxWriter, ...). saveReport writes the report as UTF-8 and now
     // reports the BYTE count it wrote; that unit is the whole point of the fix, so it needs a
-    // test that can call it. Widening the public API to reach it would not be behaviour-
+    // test that can call it. Widening the public API to reach it would not be behavior-
     // preserving; a friend declaration is.
     friend class ::GenerateSystemReportActionTests;
 
@@ -71,8 +71,8 @@ private:
     /// @return True when the location was rejected and its result already emitted.
     bool rejectInvalidOutputLocation();
 
-    /// @brief Mid-run cancellation check: when execute() has been cancelled,
-    /// emits the cancelled result stamped with @p start_time and returns true.
+    /// @brief Mid-run cancellation check: when execute() has been canceled,
+    /// emits the canceled result stamped with @p start_time and returns true.
     /// @return True when cancellation was handled and execute() should return.
     bool finishIfCancelled(const QDateTime& start_time);
 
@@ -117,7 +117,7 @@ private:
     /// @brief Writes @p report to @p filepath as UTF-8.
     /// @return The size of the file on disk in BYTES -- not QString::size(), which counts UTF-16
     /// code units and disagrees with the file for any non-ASCII content -- or the reason the
-    /// save failed, carrying QSaveFile's own error text.
+    /// save failed, carrying the file system's own error text.
     std::expected<qint64, QString> saveReport(const QString& report, const QString& filepath);
 
     /// @brief Create @p output_dir when it is missing.

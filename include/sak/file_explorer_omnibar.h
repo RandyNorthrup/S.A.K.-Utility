@@ -89,6 +89,7 @@ protected:
 private:
     void createNavigationButtons(QHBoxLayout* row);
     void createAddressAndSearch(QHBoxLayout* row);
+    void createSearchCluster(QHBoxLayout* row);
     void ensureSuggestionPopup();
     void positionSuggestionPopup();
     [[nodiscard]] bool claimShortcutOverride(QKeyEvent* key_event) const;

@@ -89,7 +89,7 @@ protected:
 Q_SIGNALS:
     void statusMessage(const QString& message, int timeout_ms);
     void progressUpdate(int current, int maximum);
-    /// The operation ended without running to its end (refused, failed or cancelled): the
+    /// The operation ended without running to its end (refused, failed or canceled): the
     /// status bar hides its progress bar at once, as when idle (MainWindow::resetProgress).
     void progressReset();
     void logOutput(const QString& message);
@@ -123,6 +123,7 @@ private Q_SLOTS:
     void onManageBitLocker();
     void onOpenOptimizeDrives();
     void onSsdSecureErase();
+    void onSanitizeDisk();
     void onOpenDiskBenchmark();
     void onOpenBootableMedia();
     void onInitializeDisk();
@@ -158,7 +159,7 @@ private Q_SLOTS:
 private:
     void onChangeApfsVolumeLabel();
     /// SHA-256 the selected image before operator approval, with a cancellable progress dialog.
-    /// Empty means failed or cancelled, and the caller must then queue NOTHING: the emitted
+    /// Empty means failed or canceled, and the caller must then queue NOTHING: the emitted
     /// restore script refuses an operation that carries no content fingerprint (M-B3-1 A).
     [[nodiscard]] QString pinRestoreImageDigest(const QString& path);
     /// Preflight file shape, self-disk placement, and capacity before approval. The following
@@ -235,7 +236,8 @@ private:
                                                           const ActionLinkSpec& spec);
     QWidget* createWorkspace(QWidget* parent);
     QWidget* createDiskMapPane(QWidget* parent);
-    QWidget* createLegend(QWidget* parent);
+    /// The disk map's color key, in the status bar's legend.
+    void publishLegend();
     QToolButton* createRibbonButton(QWidget* parent,
                                     const QString& text,
                                     const QString& icon_path,
@@ -248,7 +250,6 @@ private:
                            const QString& title,
                            const QVector<QToolButton*>& buttons,
                            bool scroll_buttons = false);
-    void addLegendItem(QHBoxLayout* layout, const QString& text, const QColor& color);
     void connectController();
     void connectControllerSignals();
     /// Apply's and the queue's refusals: a warning box with the reasons, and what happened in the
@@ -323,6 +324,7 @@ private:
     [[nodiscard]] std::optional<PartitionQueueReviewToken> showApplyReviewDialog();
     void showSelectedTargetContextMenuAt(const QPoint& global_position);
     void addDiskContextMenuActions(QMenu& menu);
+    void addDiskEraseContextMenuActions(QMenu& menu);
     void addPartitionContextMenuActions(QMenu& menu);
     void addPartitionLayoutContextMenuActions(QMenu& menu, const PartitionInfoEx* partition);
     void addPartitionFilesystemContextMenuActions(QMenu& menu, const PartitionInfoEx* partition);
@@ -349,7 +351,6 @@ private:
     QWidget* m_disk_map_container{nullptr};
     QListWidget* m_queue_list{nullptr};
     QTextEdit* m_details{nullptr};
-    QLabel* m_pending_label{nullptr};
     /// Says which step Windows is carrying out on its own, while one is; hidden otherwise.
     QLabel* m_windows_phase_label{nullptr};
     QAbstractButton* m_refresh_button{nullptr};
@@ -367,7 +368,7 @@ private:
     bool m_scan_overlay_shown{false};
     bool m_inventory_load_started{false};
     /// The run going now is Check File System of a drive that can be unplugged, so its result
-    /// says to wait before unplugging it.
+    /// says to eject the drive in Windows before unplugging it.
     bool m_unplug_note_pending{false};
 };
 

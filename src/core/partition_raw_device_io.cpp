@@ -39,13 +39,13 @@ void setError(QString* errorMessage, const QString& value) {
     }
 }
 
-QString win32ErrorMessage(DWORD errorCode) {
+QString win32ErrorMessage(DWORD error_code) {
     LPWSTR buffer = nullptr;
     const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
                         FORMAT_MESSAGE_IGNORE_INSERTS;
     const DWORD length = FormatMessageW(flags,
                                         nullptr,
-                                        errorCode,
+                                        error_code,
                                         MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
                                         reinterpret_cast<LPWSTR>(&buffer),
                                         0,
@@ -57,48 +57,48 @@ QString win32ErrorMessage(DWORD errorCode) {
     if (buffer != nullptr) {
         LocalFree(buffer);
     }
-    return message.isEmpty() ? QStringLiteral("Win32 error %1").arg(errorCode) : message;
+    return message.isEmpty() ? QStringLiteral("Win32 error %1").arg(error_code) : message;
 }
 
 class WindowsRawDevice final : public QIODevice {
 public:
-    WindowsRawDevice(QString path, bool writable, bool takesVolume = false)
-        : path_(std::move(path)), writable_(writable), takesVolume_(writable && takesVolume) {}
+    WindowsRawDevice(QString path, bool writable, bool takes_volume = false)
+        : m_path(std::move(path)), m_writable(writable), m_takes_volume(writable && takes_volume) {}
 
     ~WindowsRawDevice() override { close(); }
 
     bool open(OpenMode mode) override {
-        const bool wantsWrite = (mode & QIODevice::WriteOnly) != 0;
-        if (wantsWrite && !writable_) {
+        const bool wants_write = (mode & QIODevice::WriteOnly) != 0;
+        if (wants_write && !m_writable) {
             setErrorString(QStringLiteral("Raw device helper is read-only"));
             return false;
         }
-        const DWORD openError = openHandle();
-        if (handle_ == INVALID_HANDLE_VALUE) {
-            setErrorString(takesVolume_ && openError == ERROR_SHARING_VIOLATION
-                               ? partitionInUseMessage(openError)
-                               : win32ErrorMessage(openError));
+        const DWORD open_error = openHandle();
+        if (m_handle == INVALID_HANDLE_VALUE) {
+            setErrorString(m_takes_volume && open_error == ERROR_SHARING_VIOLATION
+                               ? partitionInUseMessage(open_error)
+                               : win32ErrorMessage(open_error));
             return false;
         }
-        if (takesVolume_ && !takeVolume()) {
-            CloseHandle(handle_);
-            handle_ = INVALID_HANDLE_VALUE;
+        if (m_takes_volume && !takeVolume()) {
+            CloseHandle(m_handle);
+            m_handle = INVALID_HANDLE_VALUE;
             return false;
         }
         position_ = 0;
-        return QIODevice::open(writable_ ? QIODevice::ReadWrite : QIODevice::ReadOnly);
+        return QIODevice::open(m_writable ? QIODevice::ReadWrite : QIODevice::ReadOnly);
     }
 
     void close() override {
-        if (handle_ != INVALID_HANDLE_VALUE) {
+        if (m_handle != INVALID_HANDLE_VALUE) {
             // Best-effort final flush on teardown; QIODevice::close() cannot report a
             // failure. Callers that must surface a durable-flush failure call
             // syncToDevice() (via flushDeviceBuffers) BEFORE close while the handle lives.
-            if (writable_) {
-                FlushFileBuffers(handle_);
+            if (m_writable) {
+                FlushFileBuffers(m_handle);
             }
-            CloseHandle(handle_);
-            handle_ = INVALID_HANDLE_VALUE;
+            CloseHandle(m_handle);
+            m_handle = INVALID_HANDLE_VALUE;
         }
         position_ = 0;
         QIODevice::close();
@@ -108,37 +108,37 @@ public:
     // recorded) when FlushFileBuffers fails, so a caller never reports a durable write it
     // could not flush. A read-only or closed device has nothing to flush and succeeds.
     [[nodiscard]] bool syncToDevice() {
-        if (handle_ == INVALID_HANDLE_VALUE || !writable_) {
+        if (m_handle == INVALID_HANDLE_VALUE || !m_writable) {
             return true;
         }
-        if (FlushFileBuffers(handle_) == 0) {
+        if (FlushFileBuffers(m_handle) == 0) {
             const DWORD error = GetLastError();
             // Once this handle has dismounted it, a FAT or exFAT partition answers a flush with
             // "The device is not ready" (ERROR_NOT_READY). That one answer, only on a partition
             // this handle took and dismounted, is accepted only when every block written since
             // the last flush reads back exactly as written: a write that did not reach the
             // device fails here instead of passing as a tolerated flush. Any other error fails.
-            if (takesVolume_ && error == ERROR_NOT_READY) {
+            if (m_takes_volume && error == ERROR_NOT_READY) {
                 return verifyWrittenBlocks();
             }
             setErrorString(win32ErrorMessage(error));
             return false;
         }
-        writtenBlocks_.clear();
+        m_written_blocks.clear();
         return true;
     }
 
-    bool isSequential() const override { return false; }
+    [[nodiscard]] bool isSequential() const override { return false; }
 
-    qint64 pos() const override { return position_; }
+    [[nodiscard]] qint64 pos() const override { return position_; }
 
     bool seek(qint64 pos) override {
-        if (handle_ == INVALID_HANDLE_VALUE || pos < 0) {
+        if (m_handle == INVALID_HANDLE_VALUE || pos < 0) {
             return false;
         }
         LARGE_INTEGER target{};
         target.QuadPart = pos;
-        if (SetFilePointerEx(handle_, target, nullptr, FILE_BEGIN) == 0) {
+        if (SetFilePointerEx(m_handle, target, nullptr, FILE_BEGIN) == 0) {
             // A volume handle refuses a position off a sector boundary, read-only or not. The
             // aligned start is set instead and readUnaligned/writeUnaligned cut out the bytes.
             if ((pos % kRawAlignment) == 0) {
@@ -146,7 +146,7 @@ public:
                 return false;
             }
             target.QuadPart = alignedStartFor(pos);
-            if (SetFilePointerEx(handle_, target, nullptr, FILE_BEGIN) == 0) {
+            if (SetFilePointerEx(m_handle, target, nullptr, FILE_BEGIN) == 0) {
                 setErrorString(win32ErrorMessage(GetLastError()));
                 return false;
             }
@@ -157,12 +157,12 @@ public:
         return true;
     }
 
-    qint64 size() const override {
-        if (handle_ == INVALID_HANDLE_VALUE) {
+    [[nodiscard]] qint64 size() const override {
+        if (m_handle == INVALID_HANDLE_VALUE) {
             return -1;
         }
         LARGE_INTEGER fileSize{};
-        if (GetFileSizeEx(handle_, &fileSize) != 0) {
+        if (GetFileSizeEx(m_handle, &fileSize) != 0) {
             return fileSize.QuadPart;
         }
         // A physical-drive / partition / volume handle rejects GetFileSizeEx; ask the
@@ -173,7 +173,7 @@ public:
 
 protected:
     qint64 readData(char* data, qint64 maxSize) override {
-        if (handle_ == INVALID_HANDLE_VALUE || (data == nullptr) || maxSize < 0) {
+        if (m_handle == INVALID_HANDLE_VALUE || (data == nullptr) || maxSize < 0) {
             return -1;
         }
         if (maxSize == 0) {
@@ -185,11 +185,11 @@ protected:
     }
 
     qint64 writeData(const char* data, qint64 maxSize) override {
-        if (!writable_) {
+        if (!m_writable) {
             setErrorString(QStringLiteral("Raw device helper is read-only"));
             return -1;
         }
-        if (handle_ == INVALID_HANDLE_VALUE || (data == nullptr) || maxSize < 0) {
+        if (m_handle == INVALID_HANDLE_VALUE || (data == nullptr) || maxSize < 0) {
             return -1;
         }
         if (maxSize == 0) {
@@ -214,7 +214,7 @@ private:
     [[nodiscard]] qint64 rawDeviceLength() const {
         GET_LENGTH_INFORMATION info{};
         DWORD returned = 0;
-        if (DeviceIoControl(handle_,
+        if (DeviceIoControl(m_handle,
                             IOCTL_DISK_GET_LENGTH_INFO,
                             nullptr,
                             0,
@@ -228,8 +228,8 @@ private:
     }
 
     [[nodiscard]] bool isAlignedRawRequest(qint64 maxSize) const {
-        const qint64 prefixBytes = position_ - alignedStart();
-        return prefixBytes == 0 && (maxSize % kRawAlignment) == 0;
+        const qint64 prefix_bytes = position_ - alignedStart();
+        return prefix_bytes == 0 && (maxSize % kRawAlignment) == 0;
     }
 
     [[nodiscard]] qint64 alignedStart() const { return alignedStartFor(position_); }
@@ -239,14 +239,14 @@ private:
     }
 
     [[nodiscard]] qint64 readAligned(char* data, qint64 maxSize) {
-        const DWORD bytesRequested = clampedDword(maxSize);
-        DWORD bytesRead = 0;
-        if (ReadFile(handle_, data, bytesRequested, &bytesRead, nullptr) == 0) {
+        const DWORD bytes_requested = clampedDword(maxSize);
+        DWORD bytes_read = 0;
+        if (ReadFile(m_handle, data, bytes_requested, &bytes_read, nullptr) == 0) {
             setErrorString(win32ErrorMessage(GetLastError()));
             return -1;
         }
-        position_ += static_cast<qint64>(bytesRead);
-        return static_cast<qint64>(bytesRead);
+        position_ += static_cast<qint64>(bytes_read);
+        return static_cast<qint64>(bytes_read);
     }
 
     [[nodiscard]] qint64 readUnaligned(char* data, qint64 maxSize) {
@@ -257,15 +257,15 @@ private:
         // satisfied as a short read the caller loops over; the single scratch ReadFile is
         // already capped to kMaxAlignedRequest via clampedDword.
         const qint64 span = std::min<qint64>(maxSize, kMaxAlignedRequest);
-        const qint64 alignedBytes = alignedReadSize(prefixBytes + span);
-        const DWORD bytesRequested = clampedDword(alignedBytes);
+        const qint64 aligned_bytes = alignedReadSize(prefixBytes + span);
+        const DWORD bytes_requested = clampedDword(aligned_bytes);
         if (!seekHandle(start)) {
             return -1;
         }
 
-        std::vector<char> scratch(bytesRequested);
+        std::vector<char> scratch(bytes_requested);
         DWORD bytesRead = 0;
-        if (ReadFile(handle_, scratch.data(), bytesRequested, &bytesRead, nullptr) == 0) {
+        if (ReadFile(m_handle, scratch.data(), bytes_requested, &bytesRead, nullptr) == 0) {
             setErrorString(win32ErrorMessage(GetLastError()));
             return -1;
         }
@@ -279,8 +279,8 @@ private:
         return copied;
     }
 
-    [[nodiscard]] static qint64 alignedReadSize(qint64 wantedBytes) {
-        return ((wantedBytes + kRawAlignment - 1) / kRawAlignment) * kRawAlignment;
+    [[nodiscard]] static qint64 alignedReadSize(qint64 wanted_bytes) {
+        return ((wanted_bytes + kRawAlignment - 1) / kRawAlignment) * kRawAlignment;
     }
 
     [[nodiscard]] static DWORD clampedDword(qint64 size) {
@@ -290,7 +290,7 @@ private:
     [[nodiscard]] bool seekHandle(qint64 offset) {
         LARGE_INTEGER target{};
         target.QuadPart = offset;
-        if (SetFilePointerEx(handle_, target, nullptr, FILE_BEGIN) != 0) {
+        if (SetFilePointerEx(m_handle, target, nullptr, FILE_BEGIN) != 0) {
             return true;
         }
         setErrorString(win32ErrorMessage(GetLastError()));
@@ -298,25 +298,25 @@ private:
     }
 
     [[nodiscard]] qint64 writeAligned(const char* data, qint64 maxSize) {
-        const DWORD bytesRequested = clampedDword(maxSize);
-        DWORD bytesWritten = 0;
-        recordWrittenBlocks(position_, data, bytesRequested);
-        if (WriteFile(handle_, data, bytesRequested, &bytesWritten, nullptr) == 0) {
+        const DWORD bytes_requested = clampedDword(maxSize);
+        DWORD bytes_written = 0;
+        recordWrittenBlocks(position_, data, bytes_requested);
+        if (WriteFile(m_handle, data, bytes_requested, &bytes_written, nullptr) == 0) {
             setErrorString(win32ErrorMessage(GetLastError()));
             return -1;
         }
-        if (bytesWritten != bytesRequested) {
+        if (bytes_written != bytes_requested) {
             // Windows reports success for a write that runs past the end of what the handle
             // reaches; say so instead of leaving the caller an empty error ("Unknown error").
             setErrorString(QStringLiteral("Windows wrote only %1 of %2 bytes at offset %3: the "
                                           "rest is past the end of the partition as this handle "
                                           "sees it")
-                               .arg(bytesWritten)
-                               .arg(bytesRequested)
+                               .arg(bytes_written)
+                               .arg(bytes_requested)
                                .arg(position_));
         }
-        position_ += static_cast<qint64>(bytesWritten);
-        return static_cast<qint64>(bytesWritten);
+        position_ += static_cast<qint64>(bytes_written);
+        return static_cast<qint64>(bytes_written);
     }
 
     // Windows mounts the file system it recognizes (NTFS, FAT32, exFAT) on a partition as soon
@@ -334,61 +334,62 @@ private:
             .arg(win32ErrorMessage(error));
     }
 
-    /// Opens handle_ for path_; returns the error when it could not.
+    /// Opens m_handle for m_path; returns the error when it could not.
     [[nodiscard]] DWORD openHandle() {
-        const DWORD desiredAccess = writable_ ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ;
+        const DWORD desired_access = m_writable ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ;
         // A writable commit takes the device with write access UNshared so a concurrent
         // third-party writer cannot open it for writing and corrupt an APFS/HFS commit
         // mid-flight; readers are still permitted. A read-only opener shares fully. The
         // app's own post-commit read-back opens only after the write handle is closed, so
         // the tighter share mode never blocks it.
-        const DWORD shareMode = writable_ ? FILE_SHARE_READ : (FILE_SHARE_READ | FILE_SHARE_WRITE);
+        const DWORD share_mode = m_writable ? FILE_SHARE_READ
+                                            : (FILE_SHARE_READ | FILE_SHARE_WRITE);
         // A partition taken for writing is written through to the device. Windows or the
         // antivirus often holds a partition it has just mounted or formatted for a moment, so a
         // sharing violation there is tried again, as the lock is.
-        const DWORD flags = takesVolume_ ? FILE_FLAG_WRITE_THROUGH : FILE_ATTRIBUTE_NORMAL;
-        DWORD openError = ERROR_SUCCESS;
+        const DWORD flags = m_takes_volume ? FILE_FLAG_WRITE_THROUGH : FILE_ATTRIBUTE_NORMAL;
+        DWORD open_error = ERROR_SUCCESS;
         for (int attempt = 0; attempt < kVolumeLockAttempts; ++attempt) {
             if (attempt > 0) {
                 Sleep(kVolumeLockRetryMs);
             }
-            handle_ = CreateFileW(reinterpret_cast<LPCWSTR>(path_.utf16()),
-                                  desiredAccess,
-                                  shareMode,
-                                  nullptr,
-                                  OPEN_EXISTING,
-                                  flags,
-                                  nullptr);
-            openError = handle_ == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
-            if (!takesVolume_ || openError != ERROR_SHARING_VIOLATION) {
+            m_handle = CreateFileW(reinterpret_cast<LPCWSTR>(m_path.utf16()),
+                                   desired_access,
+                                   share_mode,
+                                   nullptr,
+                                   OPEN_EXISTING,
+                                   flags,
+                                   nullptr);
+            open_error = m_handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+            if (!m_takes_volume || open_error != ERROR_SHARING_VIOLATION) {
                 break;
             }
         }
-        return openError;
+        return open_error;
     }
 
     [[nodiscard]] bool takeVolume() {
         DWORD returned = 0;
         // Best effort: RAW may decline it, and needs no extension. A short write still fails.
         (void)DeviceIoControl(
-            handle_, FSCTL_ALLOW_EXTENDED_DASD_IO, nullptr, 0, nullptr, 0, &returned, nullptr);
+            m_handle, FSCTL_ALLOW_EXTENDED_DASD_IO, nullptr, 0, nullptr, 0, &returned, nullptr);
         bool locked = false;
-        DWORD lockError = ERROR_SUCCESS;
+        DWORD lock_error = ERROR_SUCCESS;
         for (int attempt = 0; attempt < kVolumeLockAttempts && !locked; ++attempt) {
             if (attempt > 0) {
                 Sleep(kVolumeLockRetryMs);
             }
             locked = DeviceIoControl(
-                         handle_, FSCTL_LOCK_VOLUME, nullptr, 0, nullptr, 0, &returned, nullptr) !=
+                         m_handle, FSCTL_LOCK_VOLUME, nullptr, 0, nullptr, 0, &returned, nullptr) !=
                      0;
-            lockError = locked ? ERROR_SUCCESS : GetLastError();
+            lock_error = locked ? ERROR_SUCCESS : GetLastError();
         }
         if (!locked) {
-            setErrorString(partitionInUseMessage(lockError));
+            setErrorString(partitionInUseMessage(lock_error));
             return false;
         }
         if (DeviceIoControl(
-                handle_, FSCTL_DISMOUNT_VOLUME, nullptr, 0, nullptr, 0, &returned, nullptr) == 0) {
+                m_handle, FSCTL_DISMOUNT_VOLUME, nullptr, 0, nullptr, 0, &returned, nullptr) == 0) {
             setErrorString(QStringLiteral("Windows would not let go of the partition's file "
                                           "system: %1")
                                .arg(win32ErrorMessage(GetLastError())));
@@ -399,46 +400,46 @@ private:
 
     [[nodiscard]] qint64 writeUnaligned(const char* data, qint64 maxSize) {
         const qint64 start = alignedStart();
-        const qint64 prefixBytes = position_ - start;
+        const qint64 prefix_bytes = position_ - start;
         // The scratch buffer is read/written in one ReadFile/WriteFile whose byte count
         // must fit in a DWORD and be an alignment multiple (kMaxAlignedRequest). Cap the
         // payload so prefix + payload never rounds past it; a larger request returns a
         // short write and QIODevice::write() loops for the remainder. Without this cap a
         // clamped scratch would be smaller than prefix + maxSize and std::copy_n below
         // would write past the buffer (heap overflow).
-        const qint64 payload = std::min<qint64>(maxSize, kMaxAlignedRequest - prefixBytes);
+        const qint64 payload = std::min<qint64>(maxSize, kMaxAlignedRequest - prefix_bytes);
         if (payload <= 0) {
             setErrorString(QStringLiteral("Raw device unaligned write prefix exceeds request cap"));
             return -1;
         }
-        const qint64 alignedBytes = alignedReadSize(prefixBytes + payload);
-        const auto bytesRequested = static_cast<DWORD>(alignedBytes);
+        const qint64 aligned_bytes = alignedReadSize(prefix_bytes + payload);
+        const auto bytes_requested = static_cast<DWORD>(aligned_bytes);
         if (!seekHandle(start)) {
             return -1;
         }
 
-        std::vector<char> scratch(bytesRequested);
-        DWORD bytesRead = 0;
-        if (ReadFile(handle_, scratch.data(), bytesRequested, &bytesRead, nullptr) == 0) {
+        std::vector<char> scratch(bytes_requested);
+        DWORD bytes_read = 0;
+        if (ReadFile(m_handle, scratch.data(), bytes_requested, &bytes_read, nullptr) == 0) {
             setErrorString(win32ErrorMessage(GetLastError()));
             return -1;
         }
-        if (bytesRead != bytesRequested) {
+        if (bytes_read != bytes_requested) {
             setErrorString(QStringLiteral("Raw device short read before unaligned write"));
             return -1;
         }
-        std::copy_n(data, payload, scratch.data() + prefixBytes);
+        std::copy_n(data, payload, scratch.data() + prefix_bytes);
         if (!seekHandle(start)) {
             return -1;
         }
 
-        DWORD bytesWritten = 0;
-        recordWrittenBlocks(start, scratch.data(), bytesRequested);
-        if (WriteFile(handle_, scratch.data(), bytesRequested, &bytesWritten, nullptr) == 0) {
+        DWORD bytes_written = 0;
+        recordWrittenBlocks(start, scratch.data(), bytes_requested);
+        if (WriteFile(m_handle, scratch.data(), bytes_requested, &bytes_written, nullptr) == 0) {
             setErrorString(win32ErrorMessage(GetLastError()));
             return -1;
         }
-        if (bytesWritten != bytesRequested) {
+        if (bytes_written != bytes_requested) {
             setErrorString(QStringLiteral("Raw device short unaligned write"));
             return -1;
         }
@@ -450,27 +451,27 @@ private:
     // read-back a tolerated flush needs. Writes reach here block-aligned (the unaligned path
     // writes the whole blocks it read and patched); a later write of a block replaces its entry.
     void recordWrittenBlocks(qint64 offset, const char* data, DWORD bytes) {
-        if (!takesVolume_ || (offset % kRawAlignment) != 0) {
+        if (!m_takes_volume || (offset % kRawAlignment) != 0) {
             return;
         }
         constexpr auto kBlockBytes = static_cast<DWORD>(kRawAlignment);
         for (DWORD done = 0; done + kBlockBytes <= bytes; done += kBlockBytes) {
-            writtenBlocks_[(offset + done) / kRawAlignment] = QCryptographicHash::hash(
+            m_written_blocks[(offset + done) / kRawAlignment] = QCryptographicHash::hash(
                 QByteArrayView(data + done, kRawAlignment), QCryptographicHash::Sha256);
         }
     }
 
     [[nodiscard]] bool verifyWrittenBlocks() {
         std::vector<char> block(static_cast<size_t>(kRawAlignment));
-        for (const auto& [index, expected] : writtenBlocks_) {
-            DWORD bytesRead = 0;
+        for (const auto& [index, expected] : m_written_blocks) {
+            DWORD bytes_read = 0;
             if (!seekHandle(index * kRawAlignment) ||
-                ReadFile(handle_,
+                ReadFile(m_handle,
                          block.data(),
                          static_cast<DWORD>(kRawAlignment),
-                         &bytesRead,
+                         &bytes_read,
                          nullptr) == 0 ||
-                bytesRead != static_cast<DWORD>(kRawAlignment) ||
+                bytes_read != static_cast<DWORD>(kRawAlignment) ||
                 QCryptographicHash::hash(QByteArrayView(block.data(), kRawAlignment),
                                          QCryptographicHash::Sha256) != expected) {
                 setErrorString(QStringLiteral("The partition did not flush, and the block at "
@@ -479,7 +480,7 @@ private:
                 return false;
             }
         }
-        writtenBlocks_.clear();
+        m_written_blocks.clear();
         return seekHandle(position_);
     }
 
@@ -487,12 +488,12 @@ private:
     // on it was closed (testpc1, 2026-11-11), longer than the two seconds tried before.
     static constexpr int kVolumeLockAttempts = 50;
     static constexpr DWORD kVolumeLockRetryMs = 200;
-    std::map<qint64, QByteArray> writtenBlocks_;
+    std::map<qint64, QByteArray> m_written_blocks;
 
-    QString path_;
-    bool writable_{false};
-    bool takesVolume_{false};
-    HANDLE handle_{INVALID_HANDLE_VALUE};
+    QString m_path;
+    bool m_writable{false};
+    bool m_takes_volume{false};
+    HANDLE m_handle{INVALID_HANDLE_VALUE};
     qint64 position_{0};
 };
 
@@ -540,24 +541,24 @@ bool copyHandleRange(HANDLE src, HANDLE dst, qint64 offset, qint64 length) {
 
 enum class ImageCopyMode {
     Sparse,
-    Dense
+    Dense,
 };
 
 std::optional<ImageCopyMode> chooseImageCopyMode(
     HANDLE src, HANDLE dst, const QString& destination, qint64 size, QString* errorMessage) {
-    DWORD sourceFlags = 0;
-    DWORD destinationFlags = 0;
+    DWORD source_flags = 0;
+    DWORD destination_flags = 0;
     if ((GetVolumeInformationByHandleW(
-             src, nullptr, 0, nullptr, nullptr, &sourceFlags, nullptr, 0) == 0) ||
+             src, nullptr, 0, nullptr, nullptr, &source_flags, nullptr, 0) == 0) ||
         (GetVolumeInformationByHandleW(
-             dst, nullptr, 0, nullptr, nullptr, &destinationFlags, nullptr, 0) == 0)) {
+             dst, nullptr, 0, nullptr, nullptr, &destination_flags, nullptr, 0) == 0)) {
         setError(errorMessage,
                  QStringLiteral("Unable to inspect image-copy volume: %1")
                      .arg(win32ErrorMessage(GetLastError())));
         return std::nullopt;
     }
-    if ((sourceFlags & FILE_SUPPORTS_SPARSE_FILES) != 0 &&
-        (destinationFlags & FILE_SUPPORTS_SPARSE_FILES) != 0) {
+    if ((source_flags & FILE_SUPPORTS_SPARSE_FILES) != 0 &&
+        (destination_flags & FILE_SUPPORTS_SPARSE_FILES) != 0) {
         DWORD returned = 0;
         if (DeviceIoControl(dst, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr) ==
             0) {
@@ -568,10 +569,10 @@ std::optional<ImageCopyMode> chooseImageCopyMode(
         }
         return ImageCopyMode::Sparse;
     }
-    const QString destinationDirectory =
+    const QString destination_directory =
         QDir::toNativeSeparators(QFileInfo(destination).absolutePath());
     ULARGE_INTEGER available{};
-    if (GetDiskFreeSpaceExW(reinterpret_cast<LPCWSTR>(destinationDirectory.utf16()),
+    if (GetDiskFreeSpaceExW(reinterpret_cast<LPCWSTR>(destination_directory.utf16()),
                             &available,
                             nullptr,
                             nullptr) == 0) {
@@ -597,10 +598,10 @@ bool copyAllocatedRanges(HANDLE src, HANDLE dst, qint64 size) {
     query.Length.QuadPart = size;
     constexpr int kInitialAllocatedRangeCount = 1024;
     std::vector<FILE_ALLOCATED_RANGE_BUFFER> ranges(kInitialAllocatedRangeCount);
-    qint64 scanStart = 0;
-    while (scanStart < size) {
-        query.FileOffset.QuadPart = scanStart;
-        query.Length.QuadPart = size - scanStart;
+    qint64 scan_start = 0;
+    while (scan_start < size) {
+        query.FileOffset.QuadPart = scan_start;
+        query.Length.QuadPart = size - scan_start;
         DWORD returned = 0;
         const BOOL ok = DeviceIoControl(src,
                                         FSCTL_QUERY_ALLOCATED_RANGES,
@@ -625,7 +626,7 @@ bool copyAllocatedRanges(HANDLE src, HANDLE dst, qint64 size) {
             }
         }
         const auto& last = ranges[count - 1];
-        scanStart = last.FileOffset.QuadPart + last.Length.QuadPart;
+        scan_start = last.FileOffset.QuadPart + last.Length.QuadPart;
         if (ok != 0) {
             break;
         }
@@ -651,12 +652,12 @@ void disposeFailedImageCopy(HANDLE dst, QString* errorMessage) {
         0) {
         return;
     }
-    const QString cleanupError = win32ErrorMessage(GetLastError());
-    const QString copyError = errorMessage == nullptr ? QStringLiteral("Image copy failed")
-                                                      : *errorMessage;
+    const QString cleanup_error = win32ErrorMessage(GetLastError());
+    const QString copy_error = errorMessage == nullptr ? QStringLiteral("Image copy failed")
+                                                       : *errorMessage;
     setError(errorMessage,
              QStringLiteral("%1; partial destination could not be disposed: %2")
-                 .arg(copyError, cleanupError));
+                 .arg(copy_error, cleanup_error));
 }
 
 bool copyFileSparseWindows(const QString& source,
@@ -712,6 +713,30 @@ bool copyFileSparseWindows(const QString& source,
 
 bool copyFileSparse(const QString& source, const QString& destination, QString* errorMessage) {
     return copyFileSparseWindows(source, destination, errorMessage);
+}
+
+std::expected<no_follow::UniqueHandle, QString> pinCreatedFile(const QString& path) {
+    const QString native = QDir::toNativeSeparators(path);
+    no_follow::UniqueHandle pin(CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),
+                                            FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                                            FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                            nullptr,
+                                            OPEN_EXISTING,
+                                            FILE_FLAG_OPEN_REPARSE_POINT,
+                                            nullptr));
+    if (!pin.valid()) {
+        return std::unexpected(
+            QStringLiteral("Unable to hold %1: %2").arg(native, win32ErrorMessage(GetLastError())));
+    }
+    const auto kind = no_follow::entryKindOfHandle(pin.get());
+    if (!kind.has_value()) {
+        return std::unexpected(kind.error());
+    }
+    if (*kind != no_follow::EntryKind::File) {
+        return std::unexpected(
+            QStringLiteral("%1 is not an ordinary file, so it was not used").arg(native));
+    }
+    return pin;
 }
 
 void markFileSparse(int fileDescriptor) {
@@ -785,10 +810,10 @@ bool rawDevicePathIsPartition(const QString& path) {
         return false;
     }
     // \Device\HarddiskN\Partition0 and \Device\HarddiskN\DRn are the whole disk.
-    static const QRegularExpression wholeDisk(
+    static const QRegularExpression kWholeDisk(
         QStringLiteral(R"(^\\\\\.\\GLOBALROOT\\Device\\Harddisk\d+\\(Partition0|DR\d+)$)"),
         QRegularExpression::CaseInsensitiveOption);
-    return !wholeDisk.match(canonical).hasMatch();
+    return !kWholeDisk.match(canonical).hasMatch();
 }
 
 std::optional<uint32_t> rawDevicePhysicalDriveNumber(const QString& path) {

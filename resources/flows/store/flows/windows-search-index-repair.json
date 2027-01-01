@@ -1,0 +1,235 @@
+{
+ "schema": 1,
+ "name": "Windows Search Index Repair",
+ "group": "Repair",
+ "icon": "search",
+ "summary": "Diagnose Windows Search/indexing failures, restart Search only when approved, and verify service health.",
+ "order": 22,
+ "requires": [
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:windows_repair_safety",
+  "instruction:reporting_standard",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"windows_search_index_repair\". Changes: role and agents dropped; collect_search_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_search: the read_only risk of a step that runs nothing was dropped; verify_search: risk raised from read_only to system_change to match S.A.K.'s policy class.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Fix Windows search or indexing problems with approval before service changes.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "plan",
+   "kind": "check",
+   "title": "Plan",
+   "body": "Scope the search/indexing symptom and collect evidence before restarting services.",
+   "evidence": "Search repair scope is clear.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-search-evidence",
+   "kind": "step",
+   "title": "Collect search evidence",
+   "body": "Collect read-only Windows Search service, process, and event evidence.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; function Section($n){ Write-Output ('== {0} ==' -f [string]$n) }; Section 'Search service'; Get-Service WSearch -ErrorAction SilentlyContinue | Select-Object Name,Status,StartType,CanStop | Format-List; Section 'Search process'; Get-Process SearchIndexer,SearchProtocolHost,SearchFilterHost -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,CPU,WorkingSet64 | Format-Table -AutoSize; Section 'Search events'; Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-Search'; StartTime=(Get-Date).AddDays(-14)} -MaxEvents 120 -ErrorAction SilentlyContinue | Select-Object TimeCreated,Id,LevelDisplayName,Message | Format-List",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 150
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Search evidence is captured.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "analyze-search",
+   "kind": "step",
+   "title": "Analyze search",
+   "body": "Analyze Search evidence and decide whether restart/reindex guidance is justified. Call out missing event evidence.",
+   "evidence": "Search findings are prioritized. Output: search_findings.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "approval-gate",
+   "kind": "check",
+   "title": "Approval gate",
+   "body": "Ask for explicit approval before restarting Windows Search. Offer restore point handling for service/system changes.",
+   "evidence": "Approval and restore point decision are recorded.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "approved-search-restart-gate",
+   "kind": "decision",
+   "title": "Did approval gate succeed?",
+   "decide": "result:approval-gate",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "approved-search-restart",
+   "kind": "step",
+   "title": "Approved search restart",
+   "body": "Run only after approval and restore point offer. Restart Windows Search and capture final service status.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "repair",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output 'Restarting Windows Search after approval.'; Restart-Service WSearch -Force -ErrorAction Stop; $svc = Get-Service WSearch; $svc | Select-Object Name,Status,StartType | Format-List; if ($svc.Status -ne 'Running') { throw ('Windows Search did not reach Running state after restart: {0}' -f [string]$svc.Status) }",
+     "max_output_bytes": 524288,
+     "requires_admin": true,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Approved service restart completed or failure is recorded.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "verify-search",
+   "kind": "step",
+   "title": "Verify search",
+   "body": "Verify Windows Search service/process state after any approved action.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Get-Service WSearch -ErrorAction SilentlyContinue | Select-Object Name,Status,StartType | Format-List; Get-Process SearchIndexer -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,CPU,WorkingSet64 | Format-List",
+     "max_output_bytes": 262144,
+     "requires_admin": false,
+     "timeout_seconds": 60
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Search verification evidence is captured.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "critic",
+   "kind": "step",
+   "title": "Critic",
+   "body": "Check that service restart was justified and that deeper index reset is left as a separate approved step.",
+   "evidence": "Quality review is complete. Output: quality_review.",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician and customer-ready handoff report with evidence, findings, actions/tools used, verification status, artifacts/logs, cleanup status, residual risk, and prioritized follow-up next actions.",
+   "evidence": "Report outline is ready. Output: report_outline.",
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Keep logs and reports. Remove only workflow-created scratch files.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 1000
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Search evidence is collected before service restart.",
+    "Service restart runs only after approval.",
+    "Verification captures Search service/process state.",
+    "Final report includes evidence, actions, cleanup status, risks, and follow-up items."
+   ],
+   "x": 0,
+   "y": 1100
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "plan",
+   "type": "flow"
+  },
+  {
+   "from": "plan",
+   "to": "collect-search-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-search-evidence",
+   "to": "analyze-search",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-search",
+   "to": "approval-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approval-gate",
+   "to": "approved-search-restart-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approved-search-restart-gate",
+   "to": "approved-search-restart",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "approved-search-restart",
+   "to": "verify-search",
+   "type": "flow"
+  },
+  {
+   "from": "approved-search-restart-gate",
+   "to": "verify-search",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "verify-search",
+   "to": "critic",
+   "type": "flow"
+  },
+  {
+   "from": "critic",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

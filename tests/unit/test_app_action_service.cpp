@@ -105,7 +105,7 @@ public:
         while (!m_released.load() && !isCancelled()) {
             QThread::msleep(2);
         }
-        // A run ended by cancel reports itself cancelled, like the real actions do.
+        // A run ended by cancel reports itself canceled, like the real actions do.
         const bool cancelled = isCancelled() && !m_released.load();
         ExecutionResult result;
         result.success = m_succeed && !cancelled;
@@ -463,7 +463,7 @@ void AppActionServiceTests::asyncInvocation_stopBeforeStartNeverStartsTheWork() 
     const AppActionResult result = inv.run([&started]() { started = true; });
     QVERIFY(!started);
     QVERIFY(!result.success);
-    QCOMPARE(result.message, QStringLiteral("Action cancelled"));
+    QCOMPARE(result.message, QStringLiteral("Action canceled"));
     QVERIFY(result.data.value(QStringLiteral("cancelled")).toBool());
 }
 
@@ -492,7 +492,7 @@ void AppActionServiceTests::asyncInvocation_stopAsksTheOpAndTakesItsOwnResult() 
 }
 
 // An op that does not answer a Stop is not waited on past the grace: the wait settles as
-// cancelled and the caller's teardown stops the work.
+// canceled and the caller's teardown stops the work.
 void AppActionServiceTests::asyncInvocation_unansweredStopSettlesAfterTheGrace() {
     FakeAsyncOp op;  // never completes, ignores the stop request
     bool stop = false;
@@ -507,7 +507,7 @@ void AppActionServiceTests::asyncInvocation_unansweredStopSettlesAfterTheGrace()
     const AppActionResult result =
         inv.run([&stop]() { QTimer::singleShot(30, [&stop]() { stop = true; }); });
     QVERIFY(stop_requested);
-    QCOMPARE(result.message, QStringLiteral("Action cancelled"));
+    QCOMPARE(result.message, QStringLiteral("Action canceled"));
     QVERIFY2(elapsed.elapsed() < 4000, "an unanswered Stop must settle after the grace");
 }
 
@@ -522,13 +522,13 @@ void AppActionServiceTests::asyncInvocation_stopWithoutStopRequestSettlesAtOnce(
     elapsed.start();
     const AppActionResult result =
         inv.run([&stop]() { QTimer::singleShot(30, [&stop]() { stop = true; }); });
-    QCOMPARE(result.message, QStringLiteral("Action cancelled"));
+    QCOMPARE(result.message, QStringLiteral("Action canceled"));
     QVERIFY(elapsed.elapsed() < 4000);
 }
 
 // The quick-action thunk's Stop cancels the action on its controller (the route that also reaches
 // the elevated helper), and the action -- never released by the test -- unwinds and reports
-// itself cancelled, which is what the caller is told.
+// itself canceled, which is what the caller is told.
 void AppActionServiceTests::runQuickActionSync_stopCancelsTheRunningAction() {
     QuickActionController controller;
     auto probe = std::make_unique<ProbeAction>(QStringLiteral("Stoppable Probe"));
@@ -593,7 +593,7 @@ void AppActionServiceTests::stopWorkerOnCancel_settlesOnTheWorkersCancelled() {
         QTimer::singleShot(30, [&stop]() { stop = true; });
     });
     QVERIFY(!result.success);
-    QCOMPARE(result.message, QStringLiteral("Action cancelled"));
+    QCOMPARE(result.message, QStringLiteral("Action canceled"));
     QVERIFY2(elapsed.elapsed() < 4000, "the worker's cancelled() must settle the Stop");
 }
 // The assistant's staging folder travels with its run (it used to be set on the shared action

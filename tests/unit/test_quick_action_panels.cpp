@@ -50,14 +50,18 @@ using namespace quick_action_fakes;
 constexpr int kRunTimeoutMs = 10'000;
 constexpr int kDialogPollMs = 5;
 
-/// Every action the three panels offer, registered on the one controller they share.
-const QStringList kAllPanelActions{kScreenshotSettings,
-                                   kBitLocker,
-                                   kOptimizePower,
-                                   kVerifySystemFiles,
-                                   kCheckDisk,
-                                   kInventoryReport,
-                                   kResetNetwork};
+/// Every action the three panels offer, registered on the one controller they share. Built when
+/// asked, never a QStringList of this file: clang-cl ran such a list's initializer before the
+/// inline originals' (quick_action_fakes.h), so it held empty names and no fake registered.
+QStringList allPanelActions() {
+    return {kScreenshotSettings,
+            kBitLocker,
+            kOptimizePower,
+            kVerifySystemFiles,
+            kCheckDisk,
+            kInventoryReport,
+            kResetNetwork};
+}
 
 QPushButton* buttonNamed(const QWidget& panel, const QString& accessible_name) {
     for (auto* button : panel.findChildren<QPushButton*>()) {
@@ -328,7 +332,7 @@ void QuickActionPanelTests::userMigrationScreenshotWithNoFolderRunsNothing() {
     QVERIFY(!anyStartsWith(status, QStringLiteral("Running: ")));
     QVERIFY(m_system->inProcessRuns().isEmpty());
     QVERIFY(
-        texts(log).contains(QStringLiteral("Screenshot Settings cancelled: no folder was chosen")));
+        texts(log).contains(QStringLiteral("Screenshot Settings canceled: no folder was chosen")));
 }
 
 void QuickActionPanelTests::userMigrationBitLockerAsksForAFolderAndHandsItToTheHelper() {
@@ -472,7 +476,7 @@ void QuickActionPanelTests::userMigrationBitLockerWithNoFolderRunsNothing() {
     QVERIFY(!anyStartsWith(status, QStringLiteral("Running: ")));
     QVERIFY(m_system->elevatedTasks().isEmpty());
     QVERIFY(texts(log).contains(
-        QStringLiteral("BitLocker key backup cancelled: no destination was chosen")));
+        QStringLiteral("BitLocker key backup canceled: no destination was chosen")));
 }
 
 namespace {
@@ -688,7 +692,7 @@ void QuickActionPanelTests::exitCancelsARunningElevatedQuickAction() {
 // no status, no log line, no button change.
 void QuickActionPanelTests::eachPanelReactsOnlyToItsOwnRuns() {
     sak::QuickActionController controller;
-    QVERIFY(registerFakes(controller, m_system, kAllPanelActions));
+    QVERIFY(registerFakes(controller, m_system, allPanelActions()));
     sak::UserMigrationPanel backup(controller);
     sak::DiagnosticBenchmarkPanel diagnostics(controller);
     sak::NetworkDiagnosticPanel network(controller);
@@ -728,7 +732,7 @@ void QuickActionPanelTests::eachPanelReactsOnlyToItsOwnRuns() {
 // A click while another caller's action runs is queued behind it, and the panel says so.
 void QuickActionPanelTests::aClickWhileAnotherCallersRunIsGoingSaysQueued() {
     sak::QuickActionController controller;
-    QVERIFY(registerFakes(controller, m_system, kAllPanelActions));
+    QVERIFY(registerFakes(controller, m_system, allPanelActions()));
     sak::DiagnosticBenchmarkPanel diagnostics(controller);
     sak::NetworkDiagnosticPanel network(controller);
     QSignalSpy diagnostics_status(&diagnostics, &sak::DiagnosticBenchmarkPanel::statusMessage);
@@ -764,7 +768,7 @@ void QuickActionPanelTests::aQueuedPanelRunKeepsTheFolderItsUserChose() {
     QTemporaryDir assistant_staging;
     QVERIFY(chosen.isValid() && assistant_staging.isValid());
     sak::QuickActionController controller;
-    QVERIFY(registerFakes(controller, m_system, kAllPanelActions));
+    QVERIFY(registerFakes(controller, m_system, allPanelActions()));
     sak::DiagnosticBenchmarkPanel diagnostics(controller);
     sak::NetworkDiagnosticPanel network(controller);
     QSignalSpy diagnostics_status(&diagnostics, &sak::DiagnosticBenchmarkPanel::statusMessage);

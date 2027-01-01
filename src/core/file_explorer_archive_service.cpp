@@ -54,6 +54,21 @@ constexpr qint64 kExtractMaxFileBytes = 512LL * 1024 * 1024;  // 512 MiB per fil
 constexpr int kZipMaxEntriesWithoutZip64 = 0xFFFF;
 constexpr qint64 kZipMaxBytesWithoutZip64 = 0xFF'FF'FF'FFLL;
 
+#ifdef SAK_CORE_TEST_HOOKS
+// FileExplorerArchiveService::setZipEntryLimitForTesting's limit; 0 for the real one.
+int g_zip_entry_limit_for_testing = 0;
+#endif
+
+// The most entries compressToZip writes: kZipMaxEntriesWithoutZip64, or the test hook's limit.
+int zipEntryLimit() {
+#ifdef SAK_CORE_TEST_HOOKS
+    if (g_zip_entry_limit_for_testing > 0) {
+        return g_zip_entry_limit_for_testing;
+    }
+#endif
+    return kZipMaxEntriesWithoutZip64;
+}
+
 // End-Of-Central-Directory (EOCD) record layout, all little-endian. The record is at least 22
 // bytes, and the total central-directory byte size is a uint32 field at EOCD offset +12.
 constexpr int kEocdMinRecordBytes = 22;
@@ -362,7 +377,7 @@ bool extractZipEntry(const QZipReader& reader,
 void appendEntryCapBlocker(FileExplorerArchiveResult* result) {
     const QString truncated =
         QStringLiteral("Archive exceeds the %1-entry limit; refusing to write a partial archive.")
-            .arg(kZipMaxEntriesWithoutZip64);
+            .arg(zipEntryLimit());
     if (!result->blockers.contains(truncated)) {
         result->blockers.append(truncated);
     }
@@ -379,7 +394,7 @@ void appendFinalizeBlockers(const QZipWriter& writer,
         result->blockers.append(
             QStringLiteral("Could not finalize archive %1.").arg(result->output_path));
     }
-    if (result->entries > kZipMaxEntriesWithoutZip64) {
+    if (result->entries > zipEntryLimit()) {
         appendEntryCapBlocker(result);
     }
     if (archive_bytes > kZipMaxBytesWithoutZip64) {
@@ -464,7 +479,7 @@ void addDirectoryEntries(QZipWriter* writer,
     // The iterator still descends into a junction it listed, so whatever it yields beneath a
     // skipped link is skipped too.
     QStringList skipped_links;
-    while (it.hasNext() && result->entries < kZipMaxEntriesWithoutZip64) {
+    while (it.hasNext() && result->entries < zipEntryLimit()) {
         const QString path = it.next();
         const QFileInfo info = it.fileInfo();
         const QString entry_name = prefix + QLatin1Char('/') + base.relativeFilePath(path);
@@ -735,5 +750,15 @@ bool FileExplorerArchiveService::hasSingleTopLevelRoot(const QString& zip_path,
     }
     return true;
 }
+
+#ifdef SAK_CORE_TEST_HOOKS
+int FileExplorerArchiveService::zipEntryLimitForTesting() {
+    return zipEntryLimit();
+}
+
+void FileExplorerArchiveService::setZipEntryLimitForTesting(int limit) {
+    g_zip_entry_limit_for_testing = limit;
+}
+#endif  // SAK_CORE_TEST_HOOKS
 
 }  // namespace sak

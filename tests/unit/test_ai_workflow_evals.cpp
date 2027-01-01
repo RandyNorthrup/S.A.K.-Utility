@@ -473,7 +473,7 @@ void AiWorkflowEvalsTests::cancellationDuringWorkflowPropagatesToChildren() {
     QCOMPARE(result.status, sak::ai::AiRunStatus::Cancelled);
     // The cancel REASON must survive the child token -> subagent result -> run result relay;
     // !isEmpty() is satisfied by the canned "Phase cancelled" fallback instead. The root token is
-    // never cancelled here (propagation is downward only, ai_cancellation_token.cpp:147-149), so
+    // never canceled here (propagation is downward only, ai_cancellation_token.cpp:147-149), so
     // the relay is the only carrier.
     QCOMPARE(result.error_message, QStringLiteral("eval_cancel"));
     QCOMPARE(result.phases.last().phase_id, QStringLiteral("report"));

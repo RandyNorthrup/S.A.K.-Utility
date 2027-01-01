@@ -6,7 +6,6 @@
 
 #include "sak/diagnostic_types.h"
 
-#include <QDir>
 #include <QtTest/QtTest>
 
 using namespace sak;
@@ -15,7 +14,7 @@ class DiagnosticTypesTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
-    void diskTestFolderAvoidsTheSystemRoot();
+    void diskTestFolderIsTheRunFolderOnItsDriveAndTheRootElsewhere();
     void cpuBenchmarkResult_defaults();
     void diskBenchmarkConfig_defaults();
     void diskBenchmarkResult_defaults();
@@ -156,19 +155,23 @@ void DiagnosticTypesTests::smartHealthStatus_enum() {
     QVERIFY(SmartHealthStatus::Critical != SmartHealthStatus::Unknown);
 }
 
-void DiagnosticTypesTests::diskTestFolderAvoidsTheSystemRoot() {
-    // The drive that holds the temp folder uses the temp folder: its root may need administrator
-    // rights. A disk test on that drive still measures that disk.
-    const QString temp = QDir::tempPath();
-    const QString temp_drive = temp.left(2) + QStringLiteral("\\");
-    QCOMPARE(sak::diskTestFolder(temp_drive), temp);
-    QCOMPARE(sak::diskTestFolder(temp_drive.toLower()), temp);
+// The folder is decided from S.A.K.'s run folder, given here: compared with this process's own
+// QDir::tempPath(), as it was until 2026-12-06, the case could not fail, and it never saw that the
+// run folder moved TEMP to the drive S.A.K. runs from (v0.9.3), so a test of C: went to C:\ again.
+void DiagnosticTypesTests::diskTestFolderIsTheRunFolderOnItsDriveAndTheRootElsewhere() {
+    // With S.A.K. run from D:, a test of D: writes in its run folder, the letter in either case.
+    // C: and any other drive write in their root, which on the Windows drive needs administrator
+    // rights (DiagnosticController::refuseDiskTestUpFront says so before the test starts).
+    const QString run_on_d = QStringLiteral("D:/SAK/data/temp/run-4242-0123456789abcdef");
+    QCOMPARE(sak::diskTestFolder(QStringLiteral("D:\\"), run_on_d), run_on_d);
+    QCOMPARE(sak::diskTestFolder(QStringLiteral("d:\\"), run_on_d), run_on_d);
+    QCOMPARE(sak::diskTestFolder(QStringLiteral("C:\\"), run_on_d), QStringLiteral("C:\\"));
+    QCOMPARE(sak::diskTestFolder(QStringLiteral("E:\\"), run_on_d), QStringLiteral("E:\\"));
 
-    // Any other drive keeps its root: the test has to land on the drive that was picked.
-    const QString other = (temp.startsWith(QStringLiteral("Q"), Qt::CaseInsensitive))
-                              ? QStringLiteral("R:\\")
-                              : QStringLiteral("Q:\\");
-    QCOMPARE(sak::diskTestFolder(other), other);
+    // With S.A.K. run from C:, a test of C: writes in its run folder there, never in C:\ itself.
+    const QString run_on_c = QStringLiteral("C:/Tools/SAK/data/temp/run-77-fedcba9876543210");
+    QCOMPARE(sak::diskTestFolder(QStringLiteral("C:\\"), run_on_c), run_on_c);
+    QCOMPARE(sak::diskTestFolder(QStringLiteral("D:\\"), run_on_c), QStringLiteral("D:\\"));
 }
 
 QTEST_MAIN(DiagnosticTypesTests)

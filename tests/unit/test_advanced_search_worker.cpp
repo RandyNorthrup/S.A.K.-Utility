@@ -1338,7 +1338,7 @@ void AdvancedSearchWorkerTests::cancellation_stopsEarly() {
 
     QVERIFY(worker.wait(5000));
 
-    // The cooperative stop was HONOURED, not merely survived. cancelled() alone does not prove
+    // The cooperative stop was HONORED, not merely survived. cancelled() alone does not prove
     // that -- run() emits it from the flag regardless of how much work execute() did -- so pin
     // the silence too: aborting at the first check returns before any scan outcome is reported.
     // Delete that poll and the walk runs all 100 files and reports "Search complete" via a
@@ -2038,7 +2038,7 @@ void AdvancedSearchWorkerTests::classifyNetworkReadStep_timeoutIsFailureNotShort
     QCOMPARE(AdvancedSearchWorker::classifyNetworkReadStep(false, true, 10, 4096), Step::TimedOut);
     QCOMPARE(AdvancedSearchWorker::classifyNetworkReadStep(false, false, 0, 4096), Step::TimedOut);
 
-    // A signalled-but-failed I/O is a failure, never a clean end of file.
+    // A signaled-but-failed I/O is a failure, never a clean end of file.
     QCOMPARE(AdvancedSearchWorker::classifyNetworkReadStep(true, false, 0, 4096), Step::Failed);
     QCOMPARE(AdvancedSearchWorker::classifyNetworkReadStep(true, true, -1, 4096), Step::Failed);
 

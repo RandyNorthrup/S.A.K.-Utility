@@ -270,7 +270,7 @@ void SmartDiskAnalyzerTests::parseOutput_emptyJson() {
 }
 
 // A partial payload populates exactly the fields that were present; every absent field keeps
-// its default rather than picking up a neighbouring value.
+// its default rather than picking up a neighboring value.
 void SmartDiskAnalyzerTests::parseOutput_missingFields() {
     sak::SmartDiskAnalyzer analyzer;
     const QByteArray json =

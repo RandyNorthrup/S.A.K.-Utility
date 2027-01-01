@@ -42,7 +42,7 @@ struct FileExplorerStorageHistory {
 /// -1; pushing a new entry truncates any redo branch beyond it. Unlike the
 /// unbounded Files original, the retained length is capped at
 /// kMaxRetainedEntries; once full the oldest entries are dropped, leaving
-/// undo/redo behaviour within the cap unchanged (bounds long-session memory).
+/// undo/redo behavior within the cap unchanged (bounds long-session memory).
 class FileExplorerStorageHistoryWrapper {
 public:
     /// Upper bound on retained undo/redo entries; the oldest are dropped once a

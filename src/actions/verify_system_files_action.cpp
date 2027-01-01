@@ -33,7 +33,7 @@ namespace {
 // not assess" rather than a false clean -- but it also meant this check could never assess the
 // component store at all on a non-English Windows. Every DISM invocation here now passes
 // /English, which forces English output regardless of system language, so these phrases are what
-// DISM prints on any locale. The fail-closed behaviour is unchanged if the switch is ever
+// DISM prints on any locale. The fail-closed behavior is unchanged if the switch is ever
 // unavailable: the phrases simply do not match and the probe reports "did not run".
 constexpr int kSfcQuotedLines = 2;
 
@@ -131,7 +131,7 @@ void VerifySystemFilesAction::noteStepOutcome(const ProcessResult& proc,
 ProcessResult VerifySystemFilesAction::runStep(const QString& script,
                                                int timeout_ms,
                                                const ProcessOutputCallback& on_output) {
-    const CancelCheck cancelled = [this]() {
+    const CancelCheck cancelled = [this] {
         return isCancelled();
     };
     if (!on_output) {
@@ -146,13 +146,15 @@ ProcessResult VerifySystemFilesAction::runStep(const QString& script,
         return refused;
     }
     PowerShellInvocation invocation = powerShellInvocation(script, true, true);
-    return runProcessStreaming({.program = powershell,
-                                .args = std::move(invocation.args),
-                                .timeout_ms = timeout_ms,
-                                .on_output = on_output,
-                                .on_started = {},
-                                .should_cancel = cancelled,
-                                .std_in = std::move(invocation.std_in)});
+    return runProcessStreaming({
+        .program = powershell,
+        .args = std::move(invocation.args),
+        .timeout_ms = timeout_ms,
+        .on_output = on_output,
+        .on_started = {},
+        .should_cancel = cancelled,
+        .std_in = std::move(invocation.std_in),
+    });
 }
 
 std::optional<double> VerifySystemFilesAction::lastDismProgressPercent(const QString& chunk) {
@@ -180,8 +182,8 @@ void VerifySystemFilesAction::runSFC() {
     // redirect target name cannot be predicted -- a predictable pid/time/counter name could be
     // pre-empted by a reparse point planted at the guessed path to hijack the elevated write. The
     // monotonic counter still guarantees two runs in the same millisecond never collide.
-    const qint64 entropy = static_cast<qint64>(QRandomGenerator::system()->generate64() &
-                                               0x7F'FF'FF'FF'FF'FF'FF'FFULL);
+    const auto entropy = static_cast<qint64>(QRandomGenerator::system()->generate64() &
+                                             0x7F'FF'FF'FF'FF'FF'FF'FFULL);
     const QString sfc_out_name =
         makeUniqueSfcOutputName(entropy,
                                 QDateTime::currentMSecsSinceEpoch(),
@@ -248,7 +250,7 @@ bool VerifySystemFilesAction::runDismCheckHealth() {
         Q_EMIT logMessage("DISM CheckHealth warning: " + proc.std_err.trimmed());
     }
     if (proc.cancelled) {
-        return false;  // cancelled probe conservatively reports no corruption
+        return false;  // canceled probe conservatively reports no corruption
     }
     // Require a clean process outcome AND an authoritative verdict phrase; a timed-out or crashed
     // probe (or one that never reached DISM) is NOT an assessment and must not count.
@@ -295,7 +297,7 @@ bool VerifySystemFilesAction::runDismScanHealth() {
         Q_EMIT logMessage("DISM ScanHealth warning: " + proc.std_err.trimmed());
     }
     if (proc.cancelled) {
-        return false;  // cancelled probe conservatively reports nothing to repair
+        return false;  // canceled probe conservatively reports nothing to repair
     }
     // Require a clean process outcome AND an authoritative verdict phrase; a timed-out or crashed
     // probe (or one that never reached DISM) is NOT an assessment and must not count.
@@ -405,7 +407,7 @@ QString VerifySystemFilesAction::buildSfcSummary() const {
 
 void VerifySystemFilesAction::execute() {
     if (isCancelled()) {
-        emitCancelledResult("System file verification cancelled");
+        emitCancelledResult("System file verification canceled");
         return;
     }
     setStatus(ActionStatus::Running);
@@ -429,12 +431,12 @@ void VerifySystemFilesAction::execute() {
 
     runSFC();
     if (isCancelled()) {
-        emitCancelledResult(QStringLiteral("System file verification cancelled"), start_time);
+        emitCancelledResult(QStringLiteral("System file verification canceled"), start_time);
         return;
     }
     runDISM();
     if (isCancelled()) {
-        emitCancelledResult(QStringLiteral("System file verification cancelled"), start_time);
+        emitCancelledResult(QStringLiteral("System file verification canceled"), start_time);
         return;
     }
 
@@ -501,7 +503,7 @@ VerifySystemFilesAction::ExecutionResult VerifySystemFilesAction::buildVerificat
     ExecutionResult result;
     result.success = verificationSucceeded();
     result.inconclusive = resultIsInconclusive();
-    result.message = message;
+    result.message = std::move(message);
     result.duration_ms = start_time.msecsTo(QDateTime::currentDateTime());
     result.log = QString(
                      "SFC issues: %1, repaired: %2\n"

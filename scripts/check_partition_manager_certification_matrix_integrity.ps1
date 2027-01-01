@@ -26,7 +26,9 @@ function Assert-Condition {
 }
 
 $knownTests = @('equals', 'equals_path', 'differs_from_path', 'spins_by_rotation_path', 'at_least', 'is_true', 'is_false', 'contains')
-$knownClasses = @('virtual_disk', 'virtual_machine', 'physical')
+$knownClasses = @('virtual_disk', 'virtual_machine', 'physical', 'emulated_sata')
+# What a supplementary row may narrow (v0.9.4): the guest's Windows build, and the emulated device's fields.
+$knownDeviceFields = @('bus_type', 'model', 'media_type')
 $knownExpectations = @('success', 'refused', 'failed')
 
 $matrix = Get-Content -LiteralPath (Join-Path $ProjectRoot 'certification\PARTITION_MANAGER_CERTIFICATION_MATRIX.json') -Raw | ConvertFrom-Json
@@ -39,18 +41,46 @@ $bodies = Get-Content -LiteralPath (Join-Path $ProjectRoot 'scripts\partition_ma
 $stepClient = Get-Content -LiteralPath (Join-Path $ProjectRoot 'tests\certification\partition_manager_scenario_step.cpp') -Raw
 $vhdRows = @($matrix.vhd_scenarios)
 $externalRows = @($matrix.external_gates)
+$supplementaryRows = @($matrix.supplementary_gates)
 Assert-Condition ($vhdRows.Count -gt 0) 'Certification matrix has no VHD scenarios'
 Assert-Condition ($externalRows.Count -gt 0) 'Certification matrix has no external gates'
 
 $seen = @{}
-foreach ($row in @($vhdRows + $externalRows)) {
+$levelIds = @(@($vhdRows + $externalRows) | ForEach-Object { "$($_.id)" })
+foreach ($row in @($vhdRows + $externalRows + $supplementaryRows)) {
     $id = "$($row.id)"
     Assert-Condition (-not [string]::IsNullOrWhiteSpace($id)) 'A row has no id'
     Assert-Condition (-not $seen.ContainsKey($id)) "The matrix names $id twice"
     $seen[$id] = $true
     Assert-Condition (-not [string]::IsNullOrWhiteSpace("$($row.name)")) "$id has no name"
     Assert-Condition (-not [string]::IsNullOrWhiteSpace("$($row.not_proved)")) "$id does not say what it leaves unproved"
-    Assert-Condition ($bodies.Contains("CertRowBodies['$id']")) "$id has no row body in partition_manager_certification_row_bodies.ps1"
+    $supplementary = $supplementaryRows -contains $row
+    $bodyId = $id
+    if ($supplementary -and $id -cmatch '^sanitize\.') {
+        # An operation's own supplementary row (v0.9.4, NVMe Sanitize): no copy, a body of its own, and
+        # it may rest on a real device. It still never feeds the level.
+        Assert-Condition ($null -eq $row.PSObject.Properties['base']) "$id is an operation's own row and copies another"
+        Assert-Condition (@($row.ran_on.accepted) -cnotcontains 'emulated_sata') "$id accepts an emulated device"
+    } elseif ($supplementary) {
+        # A supplementary row copies a level-bearing row, and runs that row's body.
+        $bodyId = "$($row.base)"
+        Assert-Condition ($levelIds -ccontains $bodyId) "$id copies $bodyId, which is not a vhd_scenarios or external_gates row"
+        Assert-Condition ($id -cmatch '^(win10|sata)\.') "$id is a supplementary row without the win10. or sata. prefix"
+        Assert-Condition ($id.Split('.', 2)[1] -ceq $bodyId.Split('.', 2)[1]) "$id does not carry the name of $bodyId"
+        Assert-Condition (-not $row.ran_on.physical_claim) "$id is supplementary, and so cannot be the claim a real device rests on"
+        Assert-Condition (@($row.ran_on.accepted) -cnotcontains 'physical') "$id is supplementary and accepts a real device"
+        $builds = $row.ran_on.PSObject.Properties['guest_os_build']
+        $device = $row.ran_on.PSObject.Properties['device_requirement']
+        Assert-Condition ($null -ne $builds -or $null -ne $device) "$id narrows nothing, so it adds nothing to its base row"
+        if ($null -ne $builds) { Assert-Condition (@($builds.Value | Where-Object { "$_" -cnotmatch '^\d+$' }).Count -eq 0) "$id names a guest build that is not a number" }
+        if ($null -ne $device) {
+            foreach ($field in $device.Value.PSObject.Properties) { Assert-Condition ($knownDeviceFields -ccontains $field.Name) "$id narrows an unknown device field: $($field.Name)" }
+        }
+    } else {
+        Assert-Condition ($null -eq $row.PSObject.Properties['base']) "$id is level-bearing and copies another row"
+        Assert-Condition (@($row.ran_on.accepted) -cnotcontains 'emulated_sata') "$id is level-bearing and accepts an emulated device"
+    }
+    Assert-Condition ($bodies.Contains("CertRowBodies['$bodyId']")) "$id has no row body in partition_manager_certification_row_bodies.ps1"
     Assert-Condition (@('unelevated', 'elevated') -ccontains "$($row.client)") "$id names an unknown client: $($row.client)"
     $accepted = @($row.ran_on.accepted)
     Assert-Condition ($accepted.Count -gt 0) "$id accepts no media"
@@ -78,4 +108,4 @@ foreach ($row in @($vhdRows + $externalRows)) {
     }
 }
 
-Write-Host "Partition Manager certification matrix integrity passed: $($vhdRows.Count) VHD rows, $($externalRows.Count) other rows."
+Write-Host "Partition Manager certification matrix integrity passed: $($vhdRows.Count) VHD rows, $($externalRows.Count) other rows, $($supplementaryRows.Count) supplementary rows."

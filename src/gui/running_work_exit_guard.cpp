@@ -43,7 +43,7 @@ RunningWorkExitGuard::RunningWorkExitGuard(QWidget* window) : QObject(window), m
 bool RunningWorkExitGuard::proceedNowOrAfterCancelling(Intent intent,
                                                        std::function<void()> proceed) {
     if (isWaitingForCancellation()) {
-        return false;  // Already cancelling; the deferred action runs once that work stops.
+        return false;  // Already canceling; the deferred action runs once that work stops.
     }
     const QStringList running = RunningOperations::runningNames();
     if (running.isEmpty()) {
@@ -53,7 +53,7 @@ bool RunningWorkExitGuard::proceedNowOrAfterCancelling(Intent intent,
             intent == Intent::Exit ? "Exit" : "Restart as administrator",
             running.join(QStringLiteral(", ")).toStdString());
     if (!askToCancel(intent, running, RunningOperations::cannotStopNotes())) {
-        logInfo(m_prompt_outlived ? "The work the exit prompt asked about ended; nothing cancelled"
+        logInfo(m_prompt_outlived ? "The work the exit prompt asked about ended; nothing canceled"
                                   : "Exit declined; running work continues");
         return false;
     }
@@ -80,8 +80,8 @@ QString RunningWorkExitGuard::question(Intent intent, const QStringList& names) 
 }
 
 QString RunningWorkExitGuard::proceedButtonText(Intent intent) {
-    return intent == Intent::RestartElevated ? tr("Restart after cancelling")
-                                             : tr("Exit after cancelling");
+    return intent == Intent::RestartElevated ? tr("Restart after canceling")
+                                             : tr("Exit after canceling");
 }
 
 QString RunningWorkExitGuard::questionWhenSomeCannotStop(Intent intent, const QStringList& names) {
@@ -126,7 +126,7 @@ bool RunningWorkExitGuard::askToCancel(Intent intent,
     RunningOperations::setChangeListener([this, &box, go_ahead, intent](const QObject* finished) {
         refreshPrompt(&box, go_ahead, intent, finished);
     });
-    const auto stop_following = qScopeGuard([]() { RunningOperations::setChangeListener({}); });
+    const auto stop_following = qScopeGuard([] { RunningOperations::setChangeListener({}); });
     box.exec();
     return !m_prompt_outlived && box.clickedButton() == go_ahead;
 }

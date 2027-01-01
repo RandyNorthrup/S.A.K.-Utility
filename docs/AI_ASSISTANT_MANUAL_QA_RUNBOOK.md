@@ -235,7 +235,7 @@ Expected:
 - The scan runs `MpCmdRun.exe -Scan -ScanType 1` from the platform folder Defender registers
   (`InstallLocation`). The result says clean (exit 0), threats needing attention (exit 2, with
   a pointer to Protection history), or failure with the exit code.
-- Stop during the scan cancels it (and the service-side scan) and reports it cancelled.
+- Stop during the scan cancels it (and the service-side scan) and reports it canceled.
 
 Prompt:
 

@@ -34,7 +34,7 @@ public:
 
     QString name() const override { return "Screenshot Settings"; }
     QString description() const override { return "Capture screenshots of Windows Settings"; }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::EmergencyRecovery; }
     bool requiresAdmin() const override { return false; }
 
@@ -84,7 +84,7 @@ private:
     enum class PageOutcome {
         Captured,
         NotOnThisWindows,
-        Failed
+        Failed,
     };
 
     /// @brief Watches the pictures one Settings window gives after one ms-settings: link was
@@ -144,15 +144,15 @@ private:
     ///        (QGuiApplication::screens()/QScreen access is GUI-thread-affine);
     ///        detectMonitorCount() marshals it there from the worker thread.
     static int countMonitorsOnGui();
-    /// @brief True when a picture is one colour throughout, which is what copying a window drawn
+    /// @brief True when a picture is one color throughout, which is what copying a window drawn
     ///        by the compositor gives. Such a picture is a failed capture, never a saved one.
     [[nodiscard]] static bool pictureIsBlank(const QImage& image);
     /// @brief The picture @p window renders of itself, taken on the GUI thread
     ///        (BlockingQueuedConnection) so a worker thread can capture safely; null (fails
-    ///        closed) if there is no QCoreApplication or the invocation cannot be marshalled.
+    ///        closed) if there is no QCoreApplication or the invocation cannot be marshaled.
     static QImage renderOnGui(WId window);
     /// @brief Brings @p window to the front and feeds @p watch what it shows until the watch has
-    ///        the page, the wait runs out, or the run is cancelled. @p page is set to the page.
+    ///        the page, the wait runs out, or the run is canceled. @p page is set to the page.
     PageOutcome waitForDrawnPage(WId window, PageWatch* watch, QImage* page);
 
     /// @brief Opens About in a Settings window of its own, the one before closed, and waits for

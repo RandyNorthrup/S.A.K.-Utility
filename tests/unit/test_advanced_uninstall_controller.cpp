@@ -717,7 +717,7 @@ void AdvancedUninstallControllerTests::startBatch_exposesFailureTerminalAndCheck
     QCOMPARE(ctrl.currentState(), AdvancedUninstallController::State::Enumerating);
     QCOMPARE(source.count(QStringLiteral("Q_EMIT batchFailed(error);")), 3);
     QVERIFY(source.contains(
-        QStringLiteral("Cannot start batch while cancelled enumeration is still stopping.")));
+        QStringLiteral("Cannot start batch while canceled enumeration is still stopping.")));
     QVERIFY(panel.contains(QStringLiteral(
         "m_controller->currentState() == AdvancedUninstallController::State::Idle")));
     const qsizetype batch_failed_handler =
@@ -931,7 +931,7 @@ void AdvancedUninstallControllerTests::enumerationCancel_emitsTerminalAndBlocksO
     ctrl.refreshPrograms();
     QCOMPARE(ctrl.currentState(), AdvancedUninstallController::State::Enumerating);
     QCOMPARE(statusSpy.last().at(0).toString(),
-             QStringLiteral("Waiting for cancelled enumeration to stop."));
+             QStringLiteral("Waiting for canceled enumeration to stop."));
     QTRY_COMPARE_WITH_TIMEOUT(ctrl.currentState(), AdvancedUninstallController::State::Idle, 5000);
     QCOMPARE(cancelledSpy.count(), 1);
     QVERIFY(cancelled_at_idle);
@@ -971,7 +971,7 @@ void AdvancedUninstallControllerTests::enumerationCancel_emitsTerminalAndBlocksO
         QVERIFY(idle > stopping_cleared && cancelled > idle && branch_return > cancelled);
     }
     QVERIFY(panel.contains(QStringLiteral("&AdvancedUninstallPanel::onEnumerationCancelled")));
-    QVERIFY(panel.contains(QStringLiteral("Program enumeration cancelled.")));
+    QVERIFY(panel.contains(QStringLiteral("Program enumeration canceled.")));
 }
 
 void AdvancedUninstallControllerTests::enumerationStopping_blocksDestructiveAdmission() {
@@ -1429,7 +1429,7 @@ void AdvancedUninstallControllerTests::batchCancel_emitsCancelledQueueStatus() {
     QCOMPARE(emitted_status, UninstallQueueItem::Status::Cancelled);
     QCOMPARE(finishedSpy.count(), 0);
     QCOMPARE(failedSpy.count(), 1);
-    QCOMPARE(failedSpy.at(0).at(0).toString(), QStringLiteral("Batch uninstall was cancelled."));
+    QCOMPARE(failedSpy.at(0).at(0).toString(), QStringLiteral("Batch uninstall was canceled."));
     QCOMPARE(cancelledSpy.count(), 1);
     QCOMPARE(ctrl.m_batchIndex, -1);
     const QString source =
@@ -1439,8 +1439,8 @@ void AdvancedUninstallControllerTests::batchCancel_emitsCancelledQueueStatus() {
     QVERIFY(source.contains(QStringLiteral(
         "Q_EMIT queueItemStatusChanged(m_batchIndex, UninstallQueueItem::Status::Cancelled)")));
     QVERIFY(source.contains(
-        QStringLiteral("Q_EMIT batchFailed(QStringLiteral(\"Batch uninstall was cancelled.\"))")));
-    QVERIFY(header.contains(QStringLiteral("was cancelled during uninstall")));
+        QStringLiteral("Q_EMIT batchFailed(QStringLiteral(\"Batch uninstall was canceled.\"))")));
+    QVERIFY(header.contains(QStringLiteral("was canceled during uninstall")));
 }
 
 void AdvancedUninstallControllerTests::registryOnly_connectsCancellation() {

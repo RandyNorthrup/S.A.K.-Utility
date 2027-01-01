@@ -11,6 +11,8 @@
 #include <QHash>
 #include <QMutex>
 
+#include <array>
+
 #include <windows.h>
 
 #include <shellapi.h>
@@ -62,17 +64,19 @@ bool pathVolumeHasRecycleBin(const QString& path) {
     // Resolve the volume the path actually lives on (a mount point under C:\ can
     // be a different volume than C:), then require a fixed volume: removable, optical
     // and network volumes have no Recycle Bin the shell will use.
-    wchar_t volume_root[MAX_PATH] = {};
-    if (GetVolumePathNameW(reinterpret_cast<LPCWSTR>(native.utf16()), volume_root, MAX_PATH) == 0) {
+    std::array<wchar_t, MAX_PATH> volume_root{};
+    if (GetVolumePathNameW(reinterpret_cast<LPCWSTR>(native.utf16()),
+                           volume_root.data(),
+                           static_cast<DWORD>(volume_root.size())) == 0) {
         return false;
     }
-    if (GetDriveTypeW(volume_root) != DRIVE_FIXED) {
+    if (GetDriveTypeW(volume_root.data()) != DRIVE_FIXED) {
         return false;
     }
     // DRIVE_FIXED alone would still pass a fixed volume whose Recycle Bin is disabled by
     // policy, where FOF_ALLOWUNDO silently becomes a permanent delete; ask the shell for
     // the volume's actual bin and fail closed when it has none.
-    return volumeRecycleBinIsUsable(volume_root);
+    return volumeRecycleBinIsUsable(volume_root.data());
 }
 
 namespace {

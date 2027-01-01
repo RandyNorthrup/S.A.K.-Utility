@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T11:25:23.856Z",
+    "completed_utc": "2027-01-01T07:13:40.911Z",
     "disk_before": {
         "bus_type": "SATA",
         "disk_number": 1,
@@ -20,7 +20,7 @@
         "model": "VBOX HARDDISK",
         "partition_count": 2,
         "partition_style": "GPT",
-        "serial_sha256": "76ed48a0bddf4ffae1ae992670171367ae8ba0db319c2852a7e4da6a5a35b8ed",
+        "serial_sha256": "351c1590482aec56187a081a2ee064ff34644d95cce82f525288ef9c55cc8ea6",
         "size_bytes": "1073741824"
     },
     "execution": {
@@ -32,7 +32,7 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "faa4d22c-9798-41c9-a74b-65178c076979",
+                "operation_id": "3ff23e7f-b6f0-412e-96d7-53996e2316d8",
                 "skipped": false,
                 "stderr": "",
                 "stdout": "SAK Partition Manager: Wipe Disk 1\r\n\r\nDriveLetter FriendlyName FileSystemType DriveType HealthStatus OperationalStatus SizeRemaining       Size\r\n----------- ------------ -------------- --------- ------------ ----------------- -------------       ----\r\n            SAK_WIPE     NTFS           Fixed     Healthy      OK                    991.06 MB 1007.93 MB\r\n\r\n\r\n",
@@ -59,14 +59,14 @@
     ],
     "queued_operations": [
         {
-            "id": "faa4d22c-9798-41c9-a74b-65178c076979",
+            "id": "3ff23e7f-b6f0-412e-96d7-53996e2316d8",
             "payload": {
             },
-            "script_sha256": "13ab14d93328ceb79e67489e5a49ef5669b4708f2f92a3b6a1ff930cd3f64caa",
+            "script_sha256": "e70b859084738b51f88c05fb7c6ed9cde954bd2fe3c5499432eb1a577b016f05",
             "summary": "Wipe Disk - Disk 1",
             "target": {
                 "disk_number": 1,
-                "disk_unique_id": "ATAVBOX HARDDISK",
+                "disk_unique_id_sha256": "3e394b9e0f9d959408f04c59ebcff2d5f388c3d8c74b4e1f77d70b8abaa41c4d",
                 "drive_letter": "",
                 "kind": "Disk",
                 "offset_bytes": "0",
@@ -79,15 +79,15 @@
         }
     ],
     "review": {
-        "fingerprint": "65aabee10109541e0b180e10a62cca907fd6ecfa84b4c67bcfd5903947fb932e",
-        "layout_hash": "90cb211980e94585b6b63ae587248bb215386d22d8bf092270a22c3800a6cc41",
+        "fingerprint": "b4643e8f6d9530387b513d6ae0f62d6f13acf92b5438d8192eebc3b801809165",
+        "layout_hash": "aa8470fa630e38dabbbcd3e192c13e836d8be13a58f50a6206983b2baa6f82c4",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "b2d9c27e-6fd7-4026-ba69-b06c378d5dc5",
+    "run_id": "fbce23f6-2bce-48fe-9085-923315518685",
     "scenario_id": "vhd.clear-disk-wipe",
     "schema_version": 1,
-    "started_utc": "2026-11-20T11:24:49.975Z",
+    "started_utc": "2027-01-01T07:12:45.367Z",
     "status": "Passed",
     "step": "wipe",
     "tool": "partition-manager-scenario-step"

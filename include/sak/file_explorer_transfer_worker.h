@@ -110,10 +110,13 @@ private:
     /// destinations have no exclusive-create primitive and fall back to proving the
     /// name vacant through @ref destinationPathVacant.
     [[nodiscard]] bool reserveStagingPath(const QString& path, bool directory) const;
-    // Best-effort cleanup of a staged/backup sibling, resolving its kind at
-    // execution time; the caller reports the real outcome, so the removal result is
-    // advisory (not [[nodiscard]]).
-    bool removeDestinationEntry(const QString& path) const;
+    /// Remove a staged/backup sibling, resolving its kind at execution time. False when
+    /// the entry is still there: every caller either reports that leftover or fails on it.
+    [[nodiscard]] bool removeDestinationEntry(const QString& path) const;
+    /// Cleanup of a replace's staged copy after the replace has already failed: the
+    /// transfer's result stands, and a staged copy that cannot be removed is reported as
+    /// a warning naming where it remains (as a set-aside original that survives is).
+    void discardStagedCopy(const FileExplorerTransferItem& item, const QString& staged);
     [[nodiscard]] bool renameDestination(const QString& from, const QString& to) const;
     /// Source and destination name the SAME entry: parent and last component match
     /// case-insensitively (an exact spelling, or a case-only change on a

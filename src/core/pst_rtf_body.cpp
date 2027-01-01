@@ -88,7 +88,7 @@ bool inflateStream(const QByteArray& input, uint32_t raw_size, QByteArray& out) 
             if (pos + kReferenceBytes > input.size()) {
                 return false;
             }
-            const uint16_t reference = qFromBigEndian<uint16_t>(input.constData() + pos);
+            const auto reference = qFromBigEndian<uint16_t>(input.constData() + pos);
             pos += kReferenceBytes;
             const int read_start = reference >> kReferenceOffsetShift;
             const int length = (reference & kReferenceLengthMask) + kReferenceMinLength;
@@ -239,7 +239,8 @@ private:
             return;
         }
         QByteArray word;
-        while (m_pos < m_rtf.size() && std::isalpha(static_cast<unsigned char>(m_rtf.at(m_pos)))) {
+        while (m_pos < m_rtf.size() &&
+               (std::isalpha(static_cast<unsigned char>(m_rtf.at(m_pos))) != 0)) {
             word.append(m_rtf.at(m_pos++));
         }
         const std::optional<int> param = readParam();
@@ -254,7 +255,8 @@ private:
         if (m_pos < m_rtf.size() && m_rtf.at(m_pos) == '-') {
             ++m_pos;
         }
-        while (m_pos < m_rtf.size() && std::isdigit(static_cast<unsigned char>(m_rtf.at(m_pos)))) {
+        while (m_pos < m_rtf.size() &&
+               (std::isdigit(static_cast<unsigned char>(m_rtf.at(m_pos))) != 0)) {
             ++m_pos;
         }
         bool ok = false;
@@ -376,10 +378,10 @@ std::optional<QByteArray> decompressRtf(const QByteArray& compressed) {
         return std::nullopt;
     }
     const char* data = compressed.constData();
-    const uint32_t comp_size = qFromLittleEndian<uint32_t>(data);
-    const uint32_t raw_size = qFromLittleEndian<uint32_t>(data + kHeaderRawSizeOffset);
-    const uint32_t type = qFromLittleEndian<uint32_t>(data + kHeaderTypeOffset);
-    const uint32_t crc = qFromLittleEndian<uint32_t>(data + kHeaderCrcOffset);
+    const auto comp_size = qFromLittleEndian<uint32_t>(data);
+    const auto raw_size = qFromLittleEndian<uint32_t>(data + kHeaderRawSizeOffset);
+    const auto type = qFromLittleEndian<uint32_t>(data + kHeaderTypeOffset);
+    const auto crc = qFromLittleEndian<uint32_t>(data + kHeaderCrcOffset);
     // COMPSIZE counts everything after its own field.
     const qint64 declared_total = static_cast<qint64>(comp_size) + kCompSizeFieldBytes;
     if (declared_total > compressed.size() || raw_size > kMaxRawSize) {

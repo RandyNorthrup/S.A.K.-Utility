@@ -113,6 +113,13 @@ function Get-RelativeEntries([string]$Folder) {
         } | Sort-Object)
 }
 
+# The audit's own folders in TEMP (check_accessibility_patterns.ps1 makes one per audit).
+function Get-AuditFolders {
+    return @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Force -Filter 'sak_accessibility_audit_*' |
+        ForEach-Object { $_.Name } | Sort-Object)
+}
+
+$auditFoldersBefore = Get-AuditFolders
 $work = Join-Path ([IO.Path]::GetTempPath()) ('sak-audit-runner-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $previousEvidence = $env:SAK_AUDIT_STANDIN_EVIDENCE
@@ -176,6 +183,12 @@ try {
     $stale = Invoke-Audit @{ PackageRoot = $package }
     Assert-Condition ($stale -match "older than HEAD's commit") "A package older than HEAD was not refused:`n$stale"
     Write-Host "PASS a package program older than HEAD's commit is refused"
+
+    # Every audit above, passed or refused, took its folder in TEMP away with it.
+    $auditFoldersLeft = @(Get-AuditFolders | Where-Object { $auditFoldersBefore -notcontains $_ })
+    Assert-Condition ($auditFoldersLeft.Count -eq 0) (
+        "The audit left its folder in TEMP: $($auditFoldersLeft -join ', ')")
+    Write-Host 'PASS the audit leaves no folder of its own in TEMP'
 
     # 3. The readiness gate passes the package to the audit, after a signed package's signatures.
     $readiness = Get-Content -LiteralPath (Join-Path $ScriptsRoot 'check_release_readiness.ps1') -Raw

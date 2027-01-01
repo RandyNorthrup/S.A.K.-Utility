@@ -13,6 +13,7 @@
 #include <QFutureWatcher>
 #include <QMap>
 
+class FileManagementExplorerPanelTests;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -27,6 +28,8 @@ namespace sak {
 /// ones. Multi-selections show the combined General page only.
 class FileExplorerPropertiesDialog : public QDialog {
     Q_OBJECT
+    // Puts a calculation that cannot see its cancel flag in flight, to show closing never waits.
+    friend class ::FileManagementExplorerPanelTests;
 
 public:
     FileExplorerPropertiesDialog(FileManagementTarget target,

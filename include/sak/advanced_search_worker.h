@@ -99,11 +99,11 @@ public:
                     ///< and discards the whole buffer, because handing back a
                     ///< truncated read would make a hung share look like a clean
                     ///< "no match" for everything it never delivered.
-        Failed      ///< The I/O reported an error.
+        Failed,     ///< The I/O reported an error.
     };
 
     /// @brief Classify one bounded overlapped read window.
-    /// @param wait_signalled   The completion event signalled inside the budget.
+    /// @param wait_signalled   The completion event signaled inside the budget.
     /// @param io_succeeded     GetOverlappedResult reported success. End-of-file
     ///                         counts as success: the bytes that landed are real.
     /// @param bytes_read       Bytes the I/O reported.

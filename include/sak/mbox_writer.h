@@ -29,7 +29,7 @@ class MboxWriter {
     // FileScannerTests, PackageMatcherTests, ...). sanitizeFolderName is a pure private static
     // whose reserved-device-name arm was PROVEN UNTESTED by a mutation drill: breaking the shared
     // sak::isWindowsReservedName turned every other migrated suite red and left this one green.
-    // Granting the test access is behaviour-preserving; widening the public API to reach it would
+    // Granting the test access is behavior-preserving; widening the public API to reach it would
     // not be.
     friend class ::TestMboxWriter;
 

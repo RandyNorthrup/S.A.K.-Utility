@@ -71,7 +71,7 @@ QIcon InfoButton::createInfoIcon(int size) {
     p.drawEllipse(QPoint(cx, size * kInfoGlyphDotTopPercent / kPercentMax), dot_r, dot_r);
 
     p.end();
-    return QIcon(pixmap);
+    return {pixmap};
 }
 
 // ============================================================================
@@ -79,7 +79,7 @@ QIcon InfoButton::createInfoIcon(int size) {
 // ============================================================================
 
 InfoButton::InfoButton(const QString& info_text, QWidget* parent)
-    : QToolButton(parent), m_infoText(info_text) {
+    : QToolButton(parent), m_info_text(info_text) {
     static const QIcon kSIcon(QStringLiteral(":/icons/icons/icons8-settings_help.svg"));
     setIcon(kSIcon);
     setIconSize(QSize(ui::kUiIconSmall, ui::kUiIconSmall));
@@ -121,7 +121,7 @@ void InfoButton::togglePopup() {
                                sak::ui::kUiIconCompact,
                                sak::ui::kSpacingDefault);
 
-    auto* label = new QLabel(m_infoText, popup);
+    auto* label = new QLabel(m_info_text, popup);
     label->setWordWrap(true);
     label->setMaximumWidth(sak::kTooltipMaxW);
     label->setStyleSheet(sak::ui::infoPopupLabelStyle());

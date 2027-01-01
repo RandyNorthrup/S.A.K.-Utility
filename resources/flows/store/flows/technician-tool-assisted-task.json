@@ -1,0 +1,322 @@
+{
+ "schema": 1,
+ "name": "Technician Tool Assisted Task",
+ "group": "Diagnostics",
+ "icon": "wrench",
+ "summary": "Use an approved technician tool for a bounded task with official-source verification, result validation, reporting, and cleanup.",
+ "order": 56,
+ "inputs": [
+  {
+   "id": "task_goal",
+   "label": "Task goal",
+   "type": "text",
+   "required": true
+  },
+  {
+   "id": "tool_name",
+   "label": "Tool name",
+   "type": "text",
+   "required": true
+  },
+  {
+   "id": "tool_url",
+   "label": "Official HTTPS tool URL",
+   "type": "text",
+   "required": true
+  },
+  {
+   "id": "tool_arguments",
+   "label": "Tool arguments",
+   "type": "text",
+   "required": false
+  }
+ ],
+ "requires": [
+  {
+   "id": "download_file",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  },
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:windows_repair_safety",
+  "instruction:reporting_standard",
+  "skill:artifact-verification",
+  "skill:cleanup-after-job",
+  "skill:customer-handoff-report"
+ ],
+ "origin": "Converted from the workflow \"technician_tool_assisted_task\". Changes: role and agents dropped; source_review: the web_read_only risk of a step that runs nothing was dropped; verify_download: risk raised from read_only to system_change to match S.A.K.'s policy class; approval_gate: the system_change risk of a step that runs nothing was dropped; verify_result: risk raised from read_only to system_change to match S.A.K.'s policy class; verify_analysis: the read_only risk of a step that runs nothing was dropped; cleanup: risk raised from artifact_cleanup to system_change to match S.A.K.'s policy class.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Use an official technician tool to complete the requested task. Download it to session artifacts, verify it, run it only after approval, verify the result, then remove the downloaded tool.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "scope",
+   "kind": "check",
+   "title": "Scope",
+   "body": "Confirm the task goal, official tool source, expected output, and any risk before download.",
+   "evidence": "Tool use scope is clear.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "source-review",
+   "kind": "step",
+   "title": "Source review",
+   "body": "Review the supplied official HTTPS URL for ${tool_name}. Identify vendor, expected signature/checksum guidance, license/safety notes, and whether the tool fits this task goal: ${task_goal}. Do not execute anything.",
+   "evidence": "Official source and safety notes are documented. Output: tool_source_review.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "download-tool",
+   "kind": "step",
+   "title": "Download tool",
+   "body": "Download the official technician tool into the session artifacts/downloads folder.",
+   "action": {
+    "tool": "download_file",
+    "operation": "download",
+    "args": {
+     "filename": "",
+     "url": "${tool_url}"
+    }
+   },
+   "risk": "download_only",
+   "evidence": "Downloaded tool path, size, SHA-256, and source URL are captured.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "verify-download",
+   "kind": "step",
+   "title": "Verify download",
+   "body": "Verify downloaded tool path, size, SHA-256, and source before execution.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Stop'; $tool='${result_download_tool_path}'; Write-Output '== Downloaded tool =='; if ([string]::IsNullOrWhiteSpace($tool) -or -not (Test-Path -LiteralPath $tool)) { throw 'Downloaded tool path missing' }; Get-Item -LiteralPath $tool | Select-Object FullName,Length,LastWriteTime | Format-List; Write-Output '== SHA256 =='; $computed=(Get-FileHash -Algorithm SHA256 -LiteralPath $tool).Hash; Write-Output ('Computed SHA256: {0}' -f [string]$computed); $reported='${result_download_tool_sha256}'; Write-Output ('Download phase SHA256: {0}' -f [string]$reported); Write-Output 'Source URL: ${result_download_tool_source_url}'; if ([string]::IsNullOrWhiteSpace($reported)) { throw 'Download phase did not report a SHA-256 to verify against' }; if ($computed -ne $reported.Trim()) { throw ('Downloaded tool SHA-256 mismatch: computed {0} vs download phase {1}' -f [string]$computed, [string]$reported) }",
+     "max_output_bytes": 262144,
+     "requires_admin": false,
+     "timeout_seconds": 60
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Downloaded tool integrity evidence is captured.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "approval-gate",
+   "kind": "check",
+   "title": "Approval gate",
+   "body": "Ask human or apply access-mode policy before running the downloaded tool. Offer restore point when needed.",
+   "evidence": "Risk gate is resolved.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "run-tool-gate",
+   "kind": "decision",
+   "title": "Did verify download succeed?",
+   "decide": "result:verify-download",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "run-tool",
+   "kind": "step",
+   "title": "Run tool",
+   "body": "Run the downloaded tool with the supplied arguments only after approval. Capture stdout/stderr and exit code.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "repair",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; $tool='${result_download_tool_path}'; if ([string]::IsNullOrWhiteSpace($tool) -or -not (Test-Path -LiteralPath $tool)) { throw 'Downloaded tool path missing' }; Write-Output '== Running downloaded technician tool =='; Write-Output ('Tool: {0}' -f [string]$tool); Write-Output 'Task goal: ${task_goal}'; $toolArgsRaw='${tool_arguments}'; $toolArgs=@($toolArgsRaw -split '\\s{1,}' | Where-Object { $_ -ne '' }); Write-Output ('Tool args: {0}' -f [string]($toolArgs -join ' ')); & $tool @toolArgs; $launched=$?; $exit=$LASTEXITCODE; if ($null -eq $exit) { $exit = if ($launched) { 0 } else { 1 } }; Write-Output ('tool-exit-code={0}' -f [string]$exit); exit $exit",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 1800
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Tool run result and logs are captured.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "verify-result-gate",
+   "kind": "decision",
+   "title": "Did run tool succeed?",
+   "decide": "result:run-tool",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "verify-result",
+   "kind": "step",
+   "title": "Verify result",
+   "body": "Verify the tool run result, exit code, and remaining artifact state.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output '== Tool run verification =='; Write-Output 'Task goal: ${task_goal}'; Write-Output 'Tool exit code from run phase: ${result_run_tool_exit_code}'; $tool='${result_download_tool_path}'; if (Test-Path -LiteralPath $tool) { Get-Item -LiteralPath $tool | Select-Object FullName,Length,LastWriteTime | Format-List; Get-FileHash -Algorithm SHA256 -LiteralPath $tool | Format-List } else { Write-Output 'Downloaded tool already absent' }",
+     "max_output_bytes": 262144,
+     "requires_admin": false,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Post-run evidence is captured.",
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "verify-analysis",
+   "kind": "step",
+   "title": "Verify analysis",
+   "body": "Analyze source review, download verification, tool run output, exit code, and post-run verification. Decide whether the task goal was met and what evidence proves it.",
+   "evidence": "Task completion confidence and evidence are documented. Output: tool_task_verification.",
+   "x": 0,
+   "y": 1000
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician handoff report with task goal, official source, downloaded artifact hash, command/tools used, actions taken, verification evidence, cleanup status, residual risk, artifacts, and follow-up.",
+   "evidence": "User has a clear technician report. Output: tool_task_report.",
+   "x": 0,
+   "y": 1100
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Remove the downloaded technician tool from artifacts after preserving logs, hash, source URL, and report evidence.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "cleanup",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; $tool='${result_download_tool_path}'; Write-Output '== Cleanup downloaded technician tool =='; if (-not [string]::IsNullOrWhiteSpace($tool) -and (Test-Path -LiteralPath $tool)) { Remove-Item -LiteralPath $tool -Force -ErrorAction Stop; if (Test-Path -LiteralPath $tool) { throw ('Cleanup failed; downloaded tool still present: {0}' -f [string]$tool) }; Write-Output ('Removed downloaded tool: {0}' -f [string]$tool) } else { Write-Output 'No downloaded tool file to remove' }; Write-Output 'Logs, reports, hashes, and command output are preserved in session artifacts.'",
+     "max_output_bytes": 262144,
+     "requires_admin": false,
+     "timeout_seconds": 120
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Downloaded tool is removed or cleanup debt is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 1200
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Tool source is HTTPS and official or explicitly rejected.",
+    "Downloaded file path, size, SHA-256, and source URL are captured before execution.",
+    "Tool execution is approved according to access mode and logs are preserved.",
+    "Post-run verification determines whether the task goal was met.",
+    "Downloaded tool is removed after completion while reports and logs remain."
+   ],
+   "x": 0,
+   "y": 1300
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "scope",
+   "type": "flow"
+  },
+  {
+   "from": "scope",
+   "to": "source-review",
+   "type": "flow"
+  },
+  {
+   "from": "source-review",
+   "to": "download-tool",
+   "type": "flow"
+  },
+  {
+   "from": "download-tool",
+   "to": "verify-download",
+   "type": "flow"
+  },
+  {
+   "from": "verify-download",
+   "to": "approval-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approval-gate",
+   "to": "run-tool-gate",
+   "type": "flow"
+  },
+  {
+   "from": "run-tool-gate",
+   "to": "run-tool",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "run-tool",
+   "to": "verify-result-gate",
+   "type": "flow"
+  },
+  {
+   "from": "run-tool-gate",
+   "to": "verify-result-gate",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "verify-result-gate",
+   "to": "verify-result",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "verify-result",
+   "to": "verify-analysis",
+   "type": "flow"
+  },
+  {
+   "from": "verify-result-gate",
+   "to": "verify-analysis",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "verify-analysis",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

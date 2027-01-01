@@ -11,16 +11,16 @@
 namespace sak {
 
 NetworkProbeWorker::NetworkProbeWorker(ConnectivityTester::PingConfig config, QObject* parent)
-    : WorkerBase(parent), m_kind(Kind::Ping), m_pingConfig(std::move(config)) {}
+    : WorkerBase(parent), m_kind(Kind::Ping), m_ping_config(std::move(config)) {}
 
 NetworkProbeWorker::NetworkProbeWorker(ConnectivityTester::TracerouteConfig config, QObject* parent)
-    : WorkerBase(parent), m_kind(Kind::Traceroute), m_traceConfig(std::move(config)) {}
+    : WorkerBase(parent), m_kind(Kind::Traceroute), m_trace_config(std::move(config)) {}
 
 NetworkProbeWorker::NetworkProbeWorker(PortScanner::ScanConfig config, QObject* parent)
-    : WorkerBase(parent), m_kind(Kind::PortScan), m_scanConfig(std::move(config)) {}
+    : WorkerBase(parent), m_kind(Kind::PortScan), m_scan_config(std::move(config)) {}
 
 NetworkProbeWorker::NetworkProbeWorker(ConnectivityTester::MtrConfig config, QObject* parent)
-    : WorkerBase(parent), m_kind(Kind::Mtr), m_mtrConfig(std::move(config)) {}
+    : WorkerBase(parent), m_kind(Kind::Mtr), m_mtr_config(std::move(config)) {}
 
 NetworkProbeWorker::~NetworkProbeWorker() {
     // Join the thread HERE, while m_tester/m_scanner are still alive. WorkerBase's own
@@ -34,7 +34,7 @@ NetworkProbeWorker::~NetworkProbeWorker() {
     // ONE uninterruptible section is name resolution -- getaddrinfo (ping/traceroute target)
     // and the per-hop reverse getnameinfo -- which ignores the flag and blocks for the OS
     // resolver timeout. ACCEPTED RESIDUAL (adversarial review, low-probability): if a run is
-    // cancelled/torn down while stuck in a slow resolver past the 15s wait, terminate() fires
+    // canceled/torn down while stuck in a slow resolver past the 15s wait, terminate() fires
     // inside Winsock. This is a read-only probe that mutates no local state and holds only
     // stack-local engine handles, so the cost is at worst a stranded resolver/loader lock;
     // bounding teardown is judged better than an unbounded hang on an unresponsive resolver.
@@ -101,7 +101,7 @@ void NetworkProbeWorker::runPing() {
         &m_tester,
         [this](const QString& e) { m_error = e; },
         Qt::DirectConnection);
-    m_tester.ping(m_pingConfig);
+    m_tester.ping(m_ping_config);
 }
 
 void NetworkProbeWorker::runTraceroute() {
@@ -120,7 +120,7 @@ void NetworkProbeWorker::runTraceroute() {
         &m_tester,
         [this](const QString& e) { m_error = e; },
         Qt::DirectConnection);
-    m_tester.traceroute(m_traceConfig);
+    m_tester.traceroute(m_trace_config);
 }
 
 void NetworkProbeWorker::runPortScan() {
@@ -139,7 +139,7 @@ void NetworkProbeWorker::runPortScan() {
         &m_scanner,
         [this](const QString& e) { m_error = e; },
         Qt::DirectConnection);
-    m_scanner.scan(m_scanConfig);
+    m_scanner.scan(m_scan_config);
 }
 
 void NetworkProbeWorker::runMtr() {
@@ -162,7 +162,7 @@ void NetworkProbeWorker::runMtr() {
         &m_tester,
         [this](const QString& e) { m_error = e; },
         Qt::DirectConnection);
-    m_tester.mtr(m_mtrConfig);
+    m_tester.mtr(m_mtr_config);
 }
 
 }  // namespace sak

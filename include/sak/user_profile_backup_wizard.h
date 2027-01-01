@@ -33,6 +33,7 @@ class UserProfileAppRestoreFlowTests;  // unit-test friend (global namespace)
 
 namespace sak {
 
+class BusyStrip;
 class UserProfileBackupWorker;
 
 /**
@@ -151,16 +152,25 @@ private:
  */
 class UserProfileBackupSelectUsersPage : public QWizardPage {
     Q_OBJECT
+    friend class ::UserProfileAppRestoreFlowTests;
 
 public:
     explicit UserProfileBackupSelectUsersPage(QVector<UserProfile>& users,
                                               QWidget* parent = nullptr);
+    /// Stops a scan in flight without waiting for it.
+    ~UserProfileBackupSelectUsersPage() override;
+
+    UserProfileBackupSelectUsersPage(const UserProfileBackupSelectUsersPage&) = delete;
+    UserProfileBackupSelectUsersPage& operator=(const UserProfileBackupSelectUsersPage&) = delete;
+    UserProfileBackupSelectUsersPage(UserProfileBackupSelectUsersPage&&) = delete;
+    UserProfileBackupSelectUsersPage& operator=(UserProfileBackupSelectUsersPage&&) = delete;
 
     void initializePage() override;
     bool isComplete() const override;
 
 private Q_SLOTS:
     void onScanUsers();
+    void onScanFinished();
     void onSelectAll();
     void onSelectNone();
     void onUserScanned(const QString& username);
@@ -174,15 +184,14 @@ private:
     void populateTable();
 
     QVector<UserProfile>& m_users;
-    WindowsUserScanner* m_scanner{nullptr};
+    QFutureWatcher<UserScanResult>* m_scan_watcher{nullptr};
 
     QTableWidget* m_userTable{nullptr};
     QPushButton* m_scanButton{nullptr};
     QPushButton* m_selectAllButton{nullptr};
     QPushButton* m_selectNoneButton{nullptr};
     QLabel* m_summaryLabel{nullptr};
-    QLabel* m_statusLabel{nullptr};
-    QProgressBar* m_scanProgress{nullptr};
+    BusyStrip* m_scan_strip{nullptr};
 
     bool m_scanned{false};
 };
@@ -261,7 +270,7 @@ private:
 
     /// @brief Watches the off-GUI-thread app-data size scan
     QFutureWatcher<QVector<AppDataSourceInfo>>* m_scanWatcher{nullptr};
-    /// @brief Cooperative cancel flag so teardown can bound the scan wait
+    /// @brief Cooperative cancel flag the destructor sets; shared with the scan's task
     std::shared_ptr<std::atomic_bool> m_scanCancel;
 };
 

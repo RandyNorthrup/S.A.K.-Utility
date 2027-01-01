@@ -58,17 +58,17 @@ namespace detail {
 /// Half-open end of [start, start+length), or false when the span would wrap the address
 /// space. Failing closed here matters: an end computed BELOW its own start makes every
 /// overlap test silently false and turns the guard into a no-op for the most malformed input.
-[[nodiscard]] inline bool spanEnd(uint64_t start, uint64_t length, uint64_t& endOut) {
+[[nodiscard]] inline bool spanEnd(uint64_t start, uint64_t length, uint64_t& end_out) {
     if (start > std::numeric_limits<uint64_t>::max() - length) {
         return false;
     }
-    endOut = start + length;
+    end_out = start + length;
     return true;
 }
 
 /// True when the single run [run.paddr, runEnd) clears every region in @p reserved.
 [[nodiscard]] inline bool runAvoidsReserved(const FreeQueueRun& run,
-                                            uint64_t runEnd,
+                                            uint64_t run_end,
                                             const QString& which,
                                             const QVector<ReservedRegion>& reserved,
                                             QStringList* blockers) {
@@ -76,8 +76,8 @@ namespace detail {
         if (region.blocks == 0) {
             continue;
         }
-        uint64_t regionEnd = 0;
-        if (!spanEnd(region.start, region.blocks, regionEnd)) {
+        uint64_t region_end = 0;
+        if (!spanEnd(region.start, region.blocks, region_end)) {
             if (blockers != nullptr) {
                 blockers->append(QStringLiteral("APFS reserved region %1 at block %2 length "
                                                 "%3 overflows the address space")
@@ -88,17 +88,17 @@ namespace detail {
             return false;
         }
         // Half-open overlap: [a,b) meets [c,d) iff a < d and c < b.
-        if (run.paddr < regionEnd && region.start < runEnd) {
+        if (run.paddr < region_end && region.start < run_end) {
             if (blockers != nullptr) {
                 blockers->append(
                     QStringLiteral("APFS %1 free-queue would release live metadata: run "
                                    "[%2,%3) overlaps the %4 at [%5,%6)")
                         .arg(which)
                         .arg(run.paddr)
-                        .arg(runEnd)
+                        .arg(run_end)
                         .arg(region.name)
                         .arg(region.start)
-                        .arg(regionEnd));
+                        .arg(region_end));
             }
             return false;
         }
@@ -122,8 +122,8 @@ namespace detail {
         if (run.length == 0) {
             continue;
         }
-        uint64_t runEnd = 0;
-        if (!detail::spanEnd(run.paddr, run.length, runEnd)) {
+        uint64_t run_end = 0;
+        if (!detail::spanEnd(run.paddr, run.length, run_end)) {
             if (blockers != nullptr) {
                 blockers->append(QStringLiteral("APFS %1 free-queue run at block %2 length %3 "
                                                 "overflows the address space")
@@ -133,7 +133,7 @@ namespace detail {
             }
             return false;
         }
-        if (!detail::runAvoidsReserved(run, runEnd, which, reserved, blockers)) {
+        if (!detail::runAvoidsReserved(run, run_end, which, reserved, blockers)) {
             return false;
         }
     }

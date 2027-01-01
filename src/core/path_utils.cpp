@@ -23,7 +23,7 @@ namespace sak {
 namespace {
 
 /// @brief Normalize path separators and case for comparison
-std::string normalize_for_compare(std::string value) {
+std::string normalizeForCompare(std::string value) {
     std::ranges::replace(value, '\\', '/');
     std::ranges::transform(value, value.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
@@ -67,7 +67,7 @@ bool accumulateFileEntry(const std::filesystem::directory_entry& entry,
 /// @brief Outcome of trying to open a directory for enumeration.
 enum class OpenDirResult {
     opened,
-    skipped_denied,
+    SkippedDenied,
     failed
 };
 
@@ -79,7 +79,7 @@ OpenDirResult classifyOpenDir(const std::error_code& ec) {
         return OpenDirResult::opened;
     }
     if (ec == std::errc::permission_denied) {
-        return OpenDirResult::skipped_denied;
+        return OpenDirResult::SkippedDenied;
     }
     return OpenDirResult::failed;
 }
@@ -109,7 +109,7 @@ bool recordOpenOutcome(OpenDirResult result,
     case OpenDirResult::opened:
         stack.push_back(std::move(child));
         return true;
-    case OpenDirResult::skipped_denied:
+    case OpenDirResult::SkippedDenied:
         info.complete = false;
         ++info.skipped_dirs;
         return true;
@@ -265,8 +265,8 @@ auto path_utils::isSafePath(const std::filesystem::path& path,
         auto path_str = pathAsUtf8(norm_path);
         auto base_str = pathAsUtf8(norm_base);
 
-        path_str = normalize_for_compare(std::move(path_str));
-        base_str = normalize_for_compare(std::move(base_str));
+        path_str = normalizeForCompare(std::move(path_str));
+        base_str = normalizeForCompare(std::move(base_str));
 
         // Ensure both end with separator for proper comparison
         if (!base_str.empty() && base_str.back() != '/') {
@@ -274,7 +274,7 @@ auto path_utils::isSafePath(const std::filesystem::path& path,
         }
 
         return path_str.starts_with(base_str) ||
-               path_str == normalize_for_compare(pathAsUtf8(norm_base));
+               path_str == normalizeForCompare(pathAsUtf8(norm_base));
 
     } catch (const std::exception& e) {
         logError("Exception in isSafePath(): {}", e.what());
@@ -350,7 +350,11 @@ path_utils::DirectoryOpenStepForTesting path_utils::applyDirectoryOpenErrorForTe
     std::vector<std::filesystem::directory_iterator> stack;
     std::filesystem::directory_iterator child;
     const bool continued = recordOpenOutcome(classifyOpenDir(ec), std::move(child), stack, info);
-    return DirectoryOpenStepForTesting{continued, info.complete, info.skipped_dirs};
+    return DirectoryOpenStepForTesting{
+        .continued = continued,
+        .complete_after = info.complete,
+        .skipped_dirs_after = info.skipped_dirs,
+    };
 }
 
 auto path_utils::getAvailableSpace(const std::filesystem::path& path)
@@ -358,7 +362,7 @@ auto path_utils::getAvailableSpace(const std::filesystem::path& path)
     // An empty path makes std::filesystem::space() fail; the handler below turns
     // that into read_error.
     try {
-        auto space_info = std::filesystem::space(path);
+        const auto space_info = std::filesystem::space(path);
         return space_info.available;
     } catch (const std::filesystem::filesystem_error& e) {
         logError("Failed to get available space: {}", e.what());

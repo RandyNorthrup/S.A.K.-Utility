@@ -7,14 +7,24 @@
 #pragma once
 
 #include "sak/advanced_uninstall_types.h"
+#include "sak/hive_lease.h"
+#include "sak/leftover_shared_item_guard.h"
+#include "sak/uninstall_change_journal.h"
+#include "sak/user_accounts.h"
 #include "sak/worker_base.h"
 
 #include <QDir>
 #include <QFileInfo>
+#include <QSet>
+#include <QStringList>
 #include <QVector>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 // Global-namespace unit-test class, befriended below so it can reach the pure static
 // denylist seams. Forward-declared here so the qualified friend name resolves.
@@ -32,8 +42,8 @@ namespace sak {
 class CleanupWorker : public WorkerBase {
     Q_OBJECT
 
-    // Unit-test seam: exercise the pure static denylist screens (itemCleanupRefusal /
-    // startupEntryCleanupRefusal) directly without driving a full worker run. The test class
+    // Unit-test seam: exercise the pure static denylist screen (itemCleanupRefusal)
+    // directly without driving a full worker run. The test class
     // lives in the global namespace, so befriend ::TestCleanupWorker (not sak::TestCleanupWorker).
     friend class ::TestCleanupWorker;
 
@@ -67,6 +77,33 @@ public:
     ///        execute() and is not synchronized, so mutating it after the run begins is a data
     ///        race.
     void setRequireRecoverable(bool require) { m_requireRecoverable = require; }
+
+    /// @brief Reads what Windows records about everything still installed (see
+    ///        leftover_shared_item_guard.h), once per run, before the first item is touched.
+    using SharedEvidenceProvider = std::function<SharedItemEvidence(const SharedEvidenceExclusions&,
+                                                                    const std::atomic<bool>&)>;
+
+    /// @brief Replace the live evidence reader (the unit suites hand in fixed evidence, since a
+    ///        test may not depend on what is installed where it runs). Configure before start().
+    void setSharedEvidenceProvider(SharedEvidenceProvider provider) {
+        m_evidence_provider = std::move(provider);
+    }
+
+    /// @brief Where the run's change journal goes: a new "run-<random>" folder inside
+    ///        @p parentFolder. Empty (the default) is S.A.K.'s own data\uninstall-journal.
+    ///        Configure before start().
+    void setJournalFolder(const QString& parent_folder) { m_journal_parent = parent_folder; }
+
+    /// @brief The accounts the technician confirmed for this cleanup (owner ruling 2026-11-17):
+    ///        another account's leftover (a key under its HKEY_USERS hive, a file in its profile)
+    ///        is deleted only when its account is here; any other is left in place and reported.
+    ///        Configure before start().
+    void setConfirmedAccounts(const QStringList& account_sids) {
+        m_confirmed_accounts.clear();
+        for (const QString& sid : account_sids) {
+            m_confirmed_accounts.insert(sid.toLower());
+        }
+    }
 
     /// @brief Whether recoverable-only mode is in effect (defaults to the constructor's
     ///        useRecycleBin). Exposed so a caller -- and the unit suite -- can assert the
@@ -105,6 +142,10 @@ Q_SIGNALS:
     void itemCleanupError(const QString& path, const QString& reason);
     void cleanupComplete(int succeeded, int failed, qint64 bytesRecovered);
 
+    /// @brief The run's change journal (what was recorded before each change, for undo). Emitted
+    ///        before cleanupComplete when anything was recorded.
+    void journalWritten(const QString& journal_file);
+
     /// @brief Emitted when recycle-bin mode was requested but recycling failed and
     ///        the items were removed permanently instead. Surfaces the silent
     ///        escalation so the user knows these items are NOT recoverable.
@@ -115,6 +156,21 @@ protected:
 
 private:
     QVector<LeftoverItem> m_items;
+    SharedEvidenceProvider m_evidence_provider;
+    /// What the run's shared-item screen goes by: read once, before the first item.
+    SharedItemEvidence m_evidence;
+    /// Parent folder of the run's change journal; empty for S.A.K.'s data folder.
+    QString m_journal_parent;
+    /// The run's change journal, or null with m_journalError saying why it could not be opened.
+    std::unique_ptr<UninstallChangeJournal> m_journal;
+    /// Whose each path is (user_accounts.h), read once per run.
+    AccountPaths m_accounts;
+    QSet<QString> m_confirmed_accounts;  ///< lower-case SIDs
+    /// The run's hive loader, and the leases of confirmed accounts nobody is signed in to (the
+    /// leases go first: they unload through the loader).
+    std::unique_ptr<HiveLoader> m_hive_loader;
+    std::vector<std::unique_ptr<HiveLease>> m_account_leases;
+    QString m_journal_error;
     bool m_useRecycleBin = false;
     bool m_requireRecoverable = false;   ///< Recycle-only: never permanently delete on recycle fail
     QStringList m_recycleFallbackPaths;  ///< Recycle failed -> deleted permanently instead
@@ -201,6 +257,17 @@ private:
     [[nodiscard]] bool cleanSingleItem(const LeftoverItem& item);
     [[nodiscard]] bool cleanStartupEntry(const LeftoverItem& item);
 
+    /// @brief Before the first item: read the shared-item evidence and open the journal.
+    void prepareRun();
+    /// @brief After the last item: report the journal and the counts.
+    void finishRun(int succeeded, int failed, qint64 bytes_recovered);
+    /// @brief Lease the hives of the confirmed accounts Windows has not loaded.
+    void leaseConfirmedAccounts();
+    /// @brief Open the run's change journal (m_journal, or m_journalError).
+    void openJournal();
+    /// @brief Record @p item in the journal before it changes. Empty when recorded.
+    [[nodiscard]] QString recordInJournal(const LeftoverItem& item);
+
     /// @brief Run the defense-in-depth denylist screen (itemCleanupRefusal) for @p item, then
     ///        dispatch to cleanSingleItem only when allowed; a refused item is logged and reported
     ///        failed (fail-closed) without reaching any destructive syscall.
@@ -210,8 +277,10 @@ private:
     ///        leftover_cleanup_guard screen the controller applies, matched to the item's type, as
     ///        an independent second layer inside the worker.
     [[nodiscard]] static QString itemCleanupRefusal(const LeftoverItem& item);
-    /// @brief Denylist refusal for a StartupEntry (registry value if named, else its on-disk file).
-    [[nodiscard]] static QString startupEntryCleanupRefusal(const LeftoverItem& item);
+    /// @brief itemCleanupRefusal, then the shared-item rules against @p evidence: what another
+    ///        installed program still uses, by name or by Windows' records, is kept.
+    [[nodiscard]] static QString itemCleanupRefusal(const LeftoverItem& item,
+                                                    const SharedItemEvidence& evidence);
 
     /// @brief Delete a folder through recycle mode or the handle-verified recursive walk.
     [[nodiscard]] bool deleteFolder(const QString& path);
@@ -231,10 +300,15 @@ private:
     ///        syscall is preceded by an immediate open+GetFinalPathNameByHandleW verification of
     ///        the exact target, so a swapped ancestor is caught at every node (fail-closed).
     [[nodiscard]] bool removeFolderTreeVerified(const QString& path, int depth = 0);
-    /// @brief Remove one child during removeFolderTreeVerified: reparse -> unlink the link only;
-    ///        subdir -> recurse; file -> delete by verified handle. @p depth carries the recursion
-    ///        depth so a pathologically deep tree fails closed instead of exhausting the stack.
-    [[nodiscard]] bool removeVerifiedFolderEntry(const QFileInfo& entry, int depth);
+    /// @brief Remove one child during removeFolderTreeVerified: link (symbolic link or junction)
+    ///        -> unlink the link only; subdir -> recurse; file -> delete by verified handle. What
+    ///        the child is comes from its own directory entry, never from a link's or a .lnk
+    ///        shortcut's target. @p depth carries the recursion depth so a pathologically deep tree
+    ///        fails closed instead of exhausting the stack.
+    [[nodiscard]] bool removeVerifiedFolderEntry(const QString& child,
+                                                 bool is_link,
+                                                 bool is_directory,
+                                                 int depth);
     [[nodiscard]] bool deleteRegistryKey(const QString& fullKeyPath);
     [[nodiscard]] bool deleteRegistryValue(const QString& keyPath, const QString& valueName);
     [[nodiscard]] bool removeService(const QString& serviceName);

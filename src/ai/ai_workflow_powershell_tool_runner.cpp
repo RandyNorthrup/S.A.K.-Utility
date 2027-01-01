@@ -111,7 +111,7 @@ void recordWorkflowCompletion(const QString& command_id,
             CredentialStore::redactSecrets(preview).left(kSessionMemoryPreviewChars);
         callbacks.append_session_memory(QStringLiteral("Tool"),
                                         QStringLiteral("Workflow PowerShell finished"),
-                                        QStringLiteral("%1 exit=%2 cancelled=%3 timed_out=%4")
+                                        QStringLiteral("%1 exit=%2 canceled=%3 timed_out=%4")
                                             .arg(safe_preview)
                                             .arg(command_result.exit_code)
                                             .arg(command_result.cancelled)
@@ -122,7 +122,7 @@ void recordWorkflowCompletion(const QString& command_id,
             QStringLiteral("Workflow PowerShell %1 finished (exit %2%3)")
                 .arg(command_id)
                 .arg(command_result.exit_code)
-                .arg(command_result.cancelled   ? QStringLiteral(", cancelled")
+                .arg(command_result.cancelled   ? QStringLiteral(", canceled")
                      : command_result.timed_out ? QStringLiteral(", timed out")
                                                 : QString()));
     }

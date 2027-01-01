@@ -180,7 +180,7 @@ Q_SIGNALS:
 private:
     enum class ReadLevel {
         Everything,
-        WhatAStandardUserCanRead
+        WhatAStandardUserCanRead,
     };
     [[nodiscard]] static StorageInventoryScanResult finishScan(const ProcessResult& result,
                                                                ReadLevel level,
@@ -188,7 +188,7 @@ private:
                                                                const CancelCheck& should_cancel);
     enum class VolumeStateWarnings {
         Now,
-        Later
+        Later,
     };
     [[nodiscard]] static PartitionInventory parseInventory(
         const QByteArray& json_data,

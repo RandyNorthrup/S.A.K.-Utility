@@ -89,7 +89,7 @@ enum class EmailItemType {
     JournalEntry,    ///< IPM.Activity
     DistList,        ///< IPM.DistList
     MeetingRequest,  ///< IPM.Schedule.Meeting.Request
-    Unknown
+    Unknown,
 };
 
 /// @brief Export format for the export worker
@@ -106,7 +106,7 @@ enum class ExportFormat {
     CsvTasks,        ///< CSV with task fields
     PlainTextNotes,  ///< Plain .txt files for sticky notes
     Attachments,     ///< Extract attachment files
-    CsvJournal       ///< CSV with journal entry fields
+    CsvJournal,      ///< CSV with journal entry fields
 };
 
 // ============================================================================
@@ -490,7 +490,7 @@ enum class EmailClientType {
     Outlook,
     Thunderbird,
     WindowsMail,
-    Other
+    Other,
 };
 
 /// @brief A data file belonging to an email client profile

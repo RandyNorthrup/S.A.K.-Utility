@@ -117,7 +117,7 @@ void AiChatTitleTests::workflowTitleIsFallbackForLowSignalPrompt() {
 
 void AiChatTitleTests::titleRedactsEverySecretShapeNotJustOpenAiKeys() {
     // A generated title is PERSISTED with the conversation, so it outlives the transcript it came
-    // from. This file used to carry its own secret catalogue that recognised ONLY sk-* keys, so a
+    // from. This file used to carry its own secret catalog that recognized ONLY sk-* keys, so a
     // bearer token, a GitHub/AWS/Slack/Stripe key or a plain password=... went straight into it.
     // It now routes through the single hardened redactor; these are the shapes that used to pass.
     // Every fixture below is assembled at RUN TIME from split literals. The credentials are fake,

@@ -422,7 +422,7 @@ inline BuilderMessage event(const QString& subject,
 inline constexpr int kStaffMeetingIndex = 2;
 
 /// The staff meeting is the one event that shows a calendar's people and repeats: weekly, with one
-/// week cancelled, in the bakery's own time zone. Its wall clock is the start read in UTC-8, which
+/// week canceled, in the bakery's own time zone. Its wall clock is the start read in UTC-8, which
 /// is why this zone: the sample's times are stated in UTC and this keeps them what they say.
 inline void addStaffMeetingSeries(BuilderMessage& meeting, const QDateTime& start_utc) {
     constexpr int kOffsetHours = -8;
@@ -452,12 +452,15 @@ inline void addStaffMeetingSeries(BuilderMessage& meeting, const QDateTime& star
                                 sak::email::kPropTypeUnicode,
                                 builderUnicode(QStringLiteral("Harbor Lane time"))});
 
-    BuilderRecipient organizer{kOwnerName, kOwnerAddress};
+    BuilderRecipient organizer{kOwnerName, kOwnerAddress, QString()};
     organizer.organizer = true;
     BuilderRecipient baker{QStringLiteral("Marisol Quint"),
-                           QStringLiteral("marisol@harborlane.example")};
+                           QStringLiteral("marisol@harborlane.example"),
+                           QString()};
     baker.track_status = 3;
-    BuilderRecipient driver{QStringLiteral("Owen Lark"), QStringLiteral("owen@harborlane.example")};
+    BuilderRecipient driver{QStringLiteral("Owen Lark"),
+                            QStringLiteral("owen@harborlane.example"),
+                            QString()};
     driver.recipient_type = 2;
     driver.track_status = 2;
     meeting.recipients = {organizer, baker, driver};

@@ -231,14 +231,14 @@ private:
     /// @return Total bytes read in this pass
     size_t readSequentialPass(void* file_handle,
                               uint8_t* buffer,
-                              size_t bufSize,
+                              size_t buf_size,
                               size_t total_bytes);
 
     /// @brief Execute a single sequential write pass
     /// @return Total bytes written in this pass
     size_t writeSequentialPass(void* file_handle,
                                const uint8_t* buffer,
-                               size_t bufSize,
+                               size_t buf_size,
                                size_t total_bytes);
 
     /// @brief Calculate the P99 latency from a sorted list
@@ -261,10 +261,12 @@ private:
     ///        Set from m_config by execute() (via effectiveBlockBytes) before any
     ///        benchmark phase runs; the defaults mirror the config defaults so a
     ///        member is never read uninitialized.
-    size_t m_seq_block_bytes{static_cast<size_t>(kDiskBenchmarkSequentialBlockSizeKb) *
-                             static_cast<size_t>(kBytesPerKB)};
-    size_t m_rand_block_bytes{static_cast<size_t>(kDiskBenchmarkRandomBlockSizeKb) *
-                              static_cast<size_t>(kBytesPerKB)};
+    size_t m_seq_block_bytes{
+        static_cast<size_t>(kDiskBenchmarkSequentialBlockSizeKb) * static_cast<size_t>(kBytesPerKB),
+    };
+    size_t m_rand_block_bytes{
+        static_cast<size_t>(kDiskBenchmarkRandomBlockSizeKb) * static_cast<size_t>(kBytesPerKB),
+    };
 
     /// @brief Path exclusively claimed by createTestFile for this run. Empty
     ///        until a file is claimed; every read/write/cleanup uses it so the

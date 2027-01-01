@@ -1,0 +1,98 @@
+name: Repository cleanup
+
+# Every hour, deletes what the repository no longer needs from GitHub Actions: workflow runs (their
+# artifacts go with them), expired and orphaned artifacts, caches whose ref is gone, and the lane
+# proof kit's stale wip/0.10.0 snapshot branches. Every rule, and what it never deletes (Release
+# runs, runs still going, lane proof evidence cited by a commit, a base build a lane may still reuse,
+# the newest run of each workflow on main, dev, v094-integration and each open pull request), is in
+# scripts/repository_cleanup.py; this file only grants the tokens and runs it. The step summary
+# lists what was deleted and kept, and why. A manual run is a dry run unless dry-run is turned off:
+# it lists what would go.
+
+on:
+  schedule:
+    # 41 minutes past each hour: off the top of the hour, where scheduled runs queue up, and away
+    # from the nightly's 08:23.
+    - cron: '41 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: List what would be deleted, and delete nothing.
+        type: boolean
+        default: true
+
+permissions: {}
+
+# One cleanup at a time; a second one waits rather than deleting from a stale list.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  # ==========================================================================================
+  # Runs, artifacts and caches. Its token cannot touch the repository's contents.
+  # ==========================================================================================
+  storage:
+    name: Runs, artifacts and caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    outputs:
+      branch-plan: ${{ steps.prune.outputs.branch-plan }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts/repository_cleanup.py
+        sparse-checkout-cone-mode: false
+
+    - name: Delete runs, artifacts and caches
+      id: prune
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+      run: |
+        set -euo pipefail
+        dry_run=()
+        if [ "$DRY_RUN" = 'true' ]; then dry_run=(--dry-run); fi
+        python3 scripts/repository_cleanup.py prune --repo "$GITHUB_REPOSITORY" "${dry_run[@]}" \
+          --summary "$GITHUB_STEP_SUMMARY" --github-output "$GITHUB_OUTPUT"
+
+  # ==========================================================================================
+  # Stale wip/0.10.0 snapshot branches: the only job whose token may delete a branch. It reads
+  # everything again and deletes a planned branch only if it is unchanged and still stale.
+  # ==========================================================================================
+  branches:
+    name: Stale wip/0.10.0 branches
+    needs: storage
+    if: >-
+      ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry-run)
+      && needs.storage.outputs.branch-plan != '' && needs.storage.outputs.branch-plan != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts/repository_cleanup.py
+        sparse-checkout-cone-mode: false
+
+    - name: Delete stale branches
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BRANCH_PLAN: ${{ needs.storage.outputs.branch-plan }}
+      run: |
+        python3 scripts/repository_cleanup.py branches --repo "$GITHUB_REPOSITORY" \
+          --plan "$BRANCH_PLAN" --summary "$GITHUB_STEP_SUMMARY"

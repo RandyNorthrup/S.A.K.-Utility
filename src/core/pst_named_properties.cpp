@@ -15,6 +15,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace sak::pst {
 
@@ -39,7 +40,23 @@ constexpr uint8_t kSetByteLog = 0x0A;
 constexpr uint8_t kSetByteNote = 0x0E;
 
 const std::array<uint8_t, kGuidBytes> kSetGuidTemplate = {
-    0x00, 0x20, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46};
+    0x00,
+    0x20,
+    0x06,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0xC0,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x46,
+};
 
 NamedPropertySet setFromGuid(const char* guid) {
     if (std::memcmp(guid + 1, kSetGuidTemplate.data() + 1, kGuidBytes - 1) != 0) {
@@ -180,13 +197,13 @@ QStringList oneOffStrings(const QByteArrayView entry) {
     const auto flags = qFromLittleEndian<uint16_t>(entry.data() + kOneOffFlagsOffset);
     const bool wide = (flags & kOneOffUnicodeFlag) != 0;
     const int unit = wide ? kWideCharBytes : 1;
-    const auto endsHere = [&entry, wide](qsizetype where) {
+    const auto ends_here = [&entry, wide](qsizetype where) {
         return entry[where] == 0 && (!wide || entry[where + 1] == 0);
     };
     qsizetype at = kOneOffStringsOffset;
     while (strings.size() < kOneOffStringCount) {
         qsizetype end = at;
-        while (end + unit <= entry.size() && !endsHere(end)) {
+        while (end + unit <= entry.size() && !ends_here(end)) {
             end += unit;
         }
         if (end + unit > entry.size()) {
@@ -206,21 +223,22 @@ QVector<sak::PstDistListMember> oneOffMembers(const QByteArray& raw) {
         return members;
     }
     const auto count = qFromLittleEndian<uint32_t>(raw.constData());
-    if (count > static_cast<uint32_t>((raw.size() - kFieldBytes) / kFieldBytes)) {
+    if (std::cmp_greater(count, (raw.size() - kFieldBytes) / kFieldBytes)) {
         return members;
     }
-    const auto offsetOf = [&raw](uint32_t index) {
+    const auto offset_of = [&raw](uint32_t index) {
         return qFromLittleEndian<uint32_t>(raw.constData() + kFieldBytes + index * kFieldBytes);
     };
     for (uint32_t i = 0; i < count; ++i) {
-        const uint32_t start = offsetOf(i);
-        const uint32_t end = i + 1 < count ? offsetOf(i + 1) : static_cast<uint32_t>(raw.size());
-        if (start > end || end > static_cast<uint32_t>(raw.size())) {
+        const uint32_t start = offset_of(i);
+        const uint32_t end = i + 1 < count ? offset_of(i + 1) : static_cast<uint32_t>(raw.size());
+        if (start > end || std::cmp_greater(end, raw.size())) {
             continue;
         }
         const QStringList strings = oneOffStrings(QByteArrayView(raw).sliced(start, end - start));
         if (strings.size() == kOneOffStringCount) {
-            members.append({strings.at(kOneOffNameIndex), strings.at(kOneOffAddressIndex)});
+            members.append(
+                {.name = strings.at(kOneOffNameIndex), .email = strings.at(kOneOffAddressIndex)});
         }
     }
     return members;
@@ -250,7 +268,7 @@ QHash<uint16_t, NamedPropertyKey> parseNameIdMap(const QByteArray& guid_stream,
     for (int i = 0; i < entries; ++i) {
         const char* entry = entry_stream.constData() +
                             (static_cast<qsizetype>(i) * kNameIdEntryBytes);
-        const uint16_t guid_field = qFromLittleEndian<uint16_t>(entry + kEntryGuidFieldOffset);
+        const auto guid_field = qFromLittleEndian<uint16_t>(entry + kEntryGuidFieldOffset);
         if ((guid_field & kEntryIsStringBit) != 0) {
             continue;
         }
@@ -263,7 +281,7 @@ QHash<uint16_t, NamedPropertyKey> parseNameIdMap(const QByteArray& guid_stream,
         if (set == NamedPropertySet::Other) {
             continue;
         }
-        const uint16_t prop_index = qFromLittleEndian<uint16_t>(entry + kEntryIndexFieldOffset);
+        const auto prop_index = qFromLittleEndian<uint16_t>(entry + kEntryIndexFieldOffset);
         if (prop_index > std::numeric_limits<uint16_t>::max() - kFirstNamedPropertyId) {
             continue;
         }

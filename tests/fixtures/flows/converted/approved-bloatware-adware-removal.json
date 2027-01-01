@@ -1,0 +1,249 @@
+{
+ "schema": 1,
+ "name": "Approved Bloatware or Adware Removal",
+ "group": "Cleanup",
+ "icon": "uninstall",
+ "summary": "Remove explicitly approved unwanted software with ownership, startup/persistence, uninstall, verification, cleanup, and handoff evidence.",
+ "order": 0,
+ "inputs": [
+  {
+   "id": "app_name",
+   "label": "Exact approved app or package name",
+   "type": "text",
+   "required": true
+  }
+ ],
+ "requires": [
+  {
+   "id": "sak_package_manager",
+   "kind": "sak_tool",
+   "required": false,
+   "install": "built_in_only"
+  },
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:software_install_policy",
+  "instruction:windows_repair_safety",
+  "instruction:security_cleanup_safety",
+  "instruction:reporting_standard",
+  "skill:system-cleanup-bloatware-adware",
+  "skill:package-selection",
+  "skill:artifact-verification",
+  "skill:cleanup-after-job",
+  "skill:customer-handoff-report"
+ ],
+ "origin": "Converted from the workflow \"approved_bloatware_adware_removal\". Changes: role and agents dropped; identify_target: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_target: the read_only risk of a step that runs nothing was dropped; approval_gate: the system_change risk of a step that runs nothing was dropped; verify_uninstall: risk raised from read_only to system_change to match S.A.K.'s policy class; leftover_review: the read_only risk of a step that runs nothing was dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Remove this approved unwanted, bloatware, or adware application. Identify it first, uninstall only the exact approved target, preserve user data unless explicitly approved, verify removal, and report leftovers.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "scope",
+   "kind": "check",
+   "title": "Scope",
+   "body": "Confirm the exact approved target '${app_name}'. If the name is broad or ambiguous, ask the user for the exact product/package before removing anything.",
+   "evidence": "Exact removal target is clear or human input is requested.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "identify-target",
+   "kind": "step",
+   "title": "Identify target",
+   "body": "Collect read-only exact-target evidence across uninstall keys, package manager, Appx packages, services, scheduled tasks, startup, proxy, and browser policy clues.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; $name='${app_name}'; function Section($n){ Write-Output ('== ' + $n + ' ==') }; Section 'Registry uninstall matches'; Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like \"*$name*\" } | Select-Object DisplayName,DisplayVersion,Publisher,InstallLocation,UninstallString,QuietUninstallString,PSChildName | Format-List; Section 'Winget matches'; winget list --disable-interactivity --accept-source-agreements 2>$null | Select-String -Pattern $name -SimpleMatch; Section 'Appx matches'; Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { $_.Name -like \"*$name*\" -or $_.PackageFullName -like \"*$name*\" } | Select-Object Name,Publisher,Version,PackageFullName | Format-List; Section 'Services matches'; Get-Service | Where-Object { $_.Name -like \"*$name*\" -or $_.DisplayName -like \"*$name*\" } | Select-Object Name,DisplayName,Status,StartType | Format-Table -AutoSize; Section 'Scheduled task matches'; Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like \"*$name*\" -or $_.TaskPath -like \"*$name*\" } | Select-Object TaskPath,TaskName,State | Format-Table -AutoSize; Section 'Startup command matches'; Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Where-Object { $_.Name -like \"*$name*\" -or $_.Command -like \"*$name*\" } | Select-Object Name,Command,Location,User | Format-List; Section 'Proxy and browser policy clues'; netsh winhttp show proxy; reg query HKCU\\Software\\Policies\\Microsoft\\Edge /s 2>$null; reg query HKCU\\Software\\Policies\\Google\\Chrome /s 2>$null",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Target identity, ownership, and possible persistence links are captured.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "analyze-target",
+   "kind": "step",
+   "title": "Analyze target",
+   "body": "Analyze target evidence for '${app_name}'. Decide whether the app identity is exact enough to uninstall, identify package/native uninstall route, and list leftovers that must not be deleted without separate approval.",
+   "evidence": "Uninstall route and safety notes are documented. Output: bloatware_adware_target_assessment.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "approval-gate",
+   "kind": "check",
+   "title": "Approval gate",
+   "body": "Ask human or apply access-mode policy before uninstalling '${app_name}'. Offer restore point when needed. Do not remove user data or browser profiles.",
+   "evidence": "Uninstall approval gate is resolved.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "execute-uninstall",
+   "kind": "step",
+   "title": "Execute uninstall",
+   "body": "Use SAK package manager first to uninstall the exact approved target '${app_name}'. Capture package selection and uninstall result.",
+   "action": {
+    "tool": "sak_package_manager",
+    "operation": "uninstall"
+   },
+   "risk": "system_change",
+   "evidence": "Approved uninstall result is captured.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "verify-uninstall-gate",
+   "kind": "decision",
+   "title": "Did execute uninstall succeed?",
+   "decide": "result:execute-uninstall",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "verify-uninstall",
+   "kind": "step",
+   "title": "Verify uninstall",
+   "body": "Verify whether the approved target remains in installed apps, Appx packages, services, scheduled tasks, or startup commands.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "verify",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; $name='${app_name}'; Write-Output '== Remaining uninstall entries =='; Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like \"*$name*\" } | Select-Object DisplayName,DisplayVersion,Publisher,InstallLocation | Format-List; Write-Output '== Remaining Appx matches =='; Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { $_.Name -like \"*$name*\" -or $_.PackageFullName -like \"*$name*\" } | Select-Object Name,Version,PackageFullName | Format-List; Write-Output '== Remaining services/tasks/startup matches =='; Get-Service | Where-Object { $_.Name -like \"*$name*\" -or $_.DisplayName -like \"*$name*\" } | Select-Object Name,DisplayName,Status,StartType | Format-Table -AutoSize; Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like \"*$name*\" -or $_.TaskPath -like \"*$name*\" } | Select-Object TaskPath,TaskName,State | Format-Table -AutoSize; Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Where-Object { $_.Name -like \"*$name*\" -or $_.Command -like \"*$name*\" } | Select-Object Name,Command,Location,User | Format-List",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Removal is verified or leftovers are captured.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "leftover-review",
+   "kind": "step",
+   "title": "Leftover review",
+   "body": "Review post-uninstall evidence. List leftovers, risk, and exact cleanup commands that would require separate approval. Do not claim leftovers were removed unless evidence proves it.",
+   "evidence": "Leftover cleanup recommendations are clear. Output: leftover_cleanup_review.",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician-readable bloatware/adware removal handoff report with target identity, evidence, actions/tools used, uninstall method, result, verification, artifacts/logs, leftover items, user-data preservation, cleanup status, residual risk, and next steps.",
+   "evidence": "User has a clear removal handoff report. Output: bloatware_adware_removal_report.",
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve uninstall and verification evidence; remove only temporary scratch files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 1000
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Exact target identity is collected before removal.",
+    "SAK package manager is tried before raw uninstall commands.",
+    "Uninstall is approval-gated and restore point is offered when needed.",
+    "User data, browser profiles, and unrelated apps are preserved.",
+    "Verification checks installed state and persistence leftovers.",
+    "Report separates removed target from leftovers requiring separate approval."
+   ],
+   "x": 0,
+   "y": 1100
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "scope",
+   "type": "flow"
+  },
+  {
+   "from": "scope",
+   "to": "identify-target",
+   "type": "flow"
+  },
+  {
+   "from": "identify-target",
+   "to": "analyze-target",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-target",
+   "to": "approval-gate",
+   "type": "flow"
+  },
+  {
+   "from": "approval-gate",
+   "to": "execute-uninstall",
+   "type": "flow"
+  },
+  {
+   "from": "execute-uninstall",
+   "to": "verify-uninstall-gate",
+   "type": "flow"
+  },
+  {
+   "from": "verify-uninstall-gate",
+   "to": "verify-uninstall",
+   "type": "flow",
+   "label": "succeeded"
+  },
+  {
+   "from": "verify-uninstall",
+   "to": "leftover-review",
+   "type": "flow"
+  },
+  {
+   "from": "verify-uninstall-gate",
+   "to": "leftover-review",
+   "type": "flow",
+   "label": "otherwise"
+  },
+  {
+   "from": "leftover-review",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

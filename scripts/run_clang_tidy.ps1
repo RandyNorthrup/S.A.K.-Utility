@@ -51,6 +51,10 @@ param(
     # which disables naming while debt remains; the core clean-file ratchet explicitly uses the
     # root config so readability-identifier-naming is observable there.
     [string]$ConfigFile = ""
+    # GeneratedInputsOnly prepares only the generated files first-party sources include (each
+    # product target's moc step and sak_script_types) instead of building -AutogenTarget, which
+    # under Ninja compiles every library that target links. The clang-tidy ratchet uses it.
+    ,[switch]$GeneratedInputsOnly
     ,[switch]$AllowAnalyzerFindings
     ,[ValidateRange(-1, 255)] [int]$AnalyzerExitCodeForTesting = -1
 )
@@ -98,8 +102,18 @@ try {
     }
 
     # De-duplicate to one entry per first-party (src/ or include/) source file.
+    #
+    # Which sources are first-party is read from each one's path RELATIVE to the checkout, as
+    # scripts/clang_tidy_ratchet.py's database_units reads it. Matched against the absolute path,
+    # the folders the checkout itself sits in took part: below a build\ folder (every ctest test's
+    # TEMP is <build>\tt\<n>, so every fixture here) nothing was first-party and the run threw, and
+    # below a src\ folder tests\ and scripts\ sources were. A source outside the checkout is not
+    # first-party. Where the checkout's own path has none of these segments, as in CI, the
+    # selection is the one the absolute match made.
     $skip = '[\\/](build|build-tidy|build-tidy-fp|third_party|3rdparty|external|_archived|vcpkg|CMakeFiles)[\\/]'
     $want = '[\\/](src|include)[\\/]'
+    $rootFull = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $Root).ProviderPath)
+    $rootPrefix = ($rootFull -replace '\\', '/').TrimEnd('/') + '/'
     $entries = Get-Content -Raw -LiteralPath $db | ConvertFrom-Json
     $seen = [System.Collections.Generic.HashSet[string]]::new()
     $kept = [System.Collections.Generic.List[object]]::new()
@@ -107,13 +121,21 @@ try {
     $prunedMissingSources = 0
     foreach ($e in $entries) {
         $f = ($e.file -replace '\\', '/')
-        if ($f -notmatch $want -or $f -match $skip) { continue }
-        if ($IncludeFilter -and $f -notmatch $IncludeFilter) { continue }
-        if ($ExcludeFilter -and $f -match $ExcludeFilter) { continue }
         $sourcePath = [string]$e.file
         if (-not [IO.Path]::IsPathRooted($sourcePath)) {
             $sourcePath = Join-Path ([string]$e.directory) $sourcePath
         }
+        if (-not [IO.Path]::IsPathRooted($sourcePath)) {
+            $sourcePath = Join-Path $rootFull $sourcePath
+        }
+        $fullSource = [IO.Path]::GetFullPath($sourcePath) -replace '\\', '/'
+        if (-not $fullSource.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        $relative = '/' + $fullSource.Substring($rootPrefix.Length)
+        if ($relative -notmatch $want -or $relative -match $skip) { continue }
+        if ($IncludeFilter -and $f -notmatch $IncludeFilter) { continue }
+        if ($ExcludeFilter -and $f -match $ExcludeFilter) { continue }
         if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
             $prunedMissingSources++
             continue
@@ -155,9 +177,12 @@ try {
         return
     }
 
-    # Locate the developer environment and the LLVM tools.
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    $vsRoot = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    # The developer environment of the Visual Studio the compilation database was configured
+    # with (its tree's CMakeCache.txt names the compiler; scripts/developer_environment.ps1), and
+    # the LLVM tools.
+    . (Join-Path $PSScriptRoot 'developer_environment.ps1')
+    $tidyCache = Join-Path (Join-Path $Root $TidyBuildDir) 'CMakeCache.txt'
+    $vsRoot = Resolve-SakVisualStudioRoot -CachePath $tidyCache
     $vcvars = Join-Path $vsRoot "VC\Auxiliary\Build\vcvars64.bat"
     $runTidy = "${env:ProgramFiles}\LLVM\bin\run-clang-tidy"
     $tidyBin = "${env:ProgramFiles}\LLVM\bin\clang-tidy.exe"
@@ -166,10 +191,59 @@ try {
         if (-not (Test-Path $t)) { throw "required tool missing: $t" }
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($AutogenTarget)) {
+    if ($GeneratedInputsOnly) {
+        # The analysis needs only what first-party sources include from the build tree: the moc
+        # output two GUI sources include, script_types_pin.inc and web_host_pin.inc (whose rule
+        # links the web host's DLLs: the pin is their SHA-256). Building an autogen TARGET
+        # under Ninja first compiles every library it links, which is most of the product; so
+        # each product target's moc step runs directly, and the one custom target builds alone.
+        $generatedDir = Join-Path $Root $TidyBuildDir
+        $cache = Join-Path $generatedDir 'CMakeCache.txt'
+        $configLine = Select-String -LiteralPath $cache -Pattern '^CMAKE_BUILD_TYPE:[^=]*=(.+)$' |
+            Select-Object -First 1
+        if ($null -eq $configLine) { throw "CMAKE_BUILD_TYPE not set in $cache" }
+        $buildType = $configLine.Matches[0].Groups[1].Value.Trim()
+        $infos = @(Get-ChildItem -LiteralPath (Join-Path $generatedDir 'CMakeFiles') -Directory `
+            -Filter '*_autogen.dir' | ForEach-Object { Join-Path $_.FullName 'AutogenInfo.json' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+        if ($infos.Count -eq 0) { throw "No product AutogenInfo.json under $generatedDir\CMakeFiles." }
+        Write-Host "preparing generated analysis inputs: $($infos.Count) moc steps, sak_script_types and sak_web_host_pins"
+        $savedEnvironment = [Environment]::GetEnvironmentVariables()
+        try {
+            $null = Import-SakDeveloperEnvironment -CachePath $tidyCache
+            & cmake --build $generatedDir --target sak_script_types --parallel $Jobs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to build sak_script_types in $generatedDir." }
+            & cmake --build $generatedDir --target sak_web_host_pins --parallel $Jobs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to build sak_web_host_pins in $generatedDir." }
+            # The build rule runs the moc step from the build directory; so does this.
+            Push-Location -LiteralPath $generatedDir
+            try {
+                foreach ($info in $infos) {
+                    & cmake -E cmake_autogen $info $buildType
+                    if ($LASTEXITCODE -ne 0) { throw "Failed to generate the moc output of $info." }
+                }
+            }
+            finally { Pop-Location }
+        }
+        finally {
+            # The developer environment was for these steps only; run-clang-tidy below sets its own.
+            foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+                if (-not $savedEnvironment.Contains($name)) {
+                    [Environment]::SetEnvironmentVariable($name, $null)
+                }
+            }
+            foreach ($entry in $savedEnvironment.GetEnumerator()) {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+            }
+        }
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($AutogenTarget)) {
         $autogenBuildDir = Join-Path $Root $TidyBuildDir
+        # Ninja builds the autogen target's link dependencies too, at one job per core plus two
+        # unless told otherwise; -Jobs caps it like the analysis, so a shared machine is not
+        # handed a dozen compilers by a step meant to write moc output.
         $autogenCommand = "call `"$vcvars`" >nul 2>&1 && cmake --build " +
-            "`"$autogenBuildDir`" --target `"$AutogenTarget`""
+            "`"$autogenBuildDir`" --target `"$AutogenTarget`" --parallel $Jobs"
         Write-Host "preparing generated analysis inputs: $AutogenTarget"
         & cmd.exe /c $autogenCommand
         if ($LASTEXITCODE -ne 0) {

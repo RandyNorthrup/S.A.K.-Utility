@@ -16,6 +16,10 @@
 #include <QProcessEnvironment>
 #include <QtTest/QtTest>
 
+#include <algorithm>
+#include <array>
+#include <string_view>
+
 #include <windows.h>
 
 #include <crtdbg.h>
@@ -24,6 +28,7 @@
 namespace {
 
 constexpr auto kRouteVariable = "SAK_HARDWARE_GUARD_ROUTE";
+constexpr auto kLiveUupOptIn = "SAK_RUN_LIVE_UUP_BUILD";
 constexpr int kChildTimeoutMs = 60'000;
 // A route reports back through its exit code.
 constexpr int kReachedIt = 0;
@@ -32,7 +37,18 @@ constexpr int kUnknownRoute = 2;
 const QString kGuardLine = QStringLiteral("SAK TEST HARDWARE GUARD");
 // Below the guard's floor for "no PC has this many drives", and in practice no PC does either.
 constexpr auto kAbsentDrivePath = L"\\\\.\\PhysicalDrive31";
+static_assert(std::wstring_view(kAbsentDrivePath) == L"\\\\.\\PhysicalDrive31",
+              "a route let through the guard opens only the drive no PC has");
 const QString kPrintsAWord = QStringLiteral("Write-Output Get-PhysicalDisk");
+// A child given SAK_TEST_ALLOW_REAL_HARDWARE or the live UUP opt-in may take only a route listed
+// here, each harmless when it is let through; runChild() refuses any other before it starts.
+constexpr std::array<std::string_view, 4> kLetThroughRoutes{
+    "win32-drive",           // a query-only open (access 0) of the drive no PC has
+    "qprocess-drive-query",  // PowerShell printing one word
+    "dism-image-file",       // DISM reading a WIM file that does not exist
+    "dism-online",           // a read-only DISM query, which the guard refuses even opted in
+};
+constexpr int kNotLetThrough = -2;
 constexpr DWORD kShareBoth = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
 int openWithWin32(const wchar_t* path, DWORD access = 0, DWORD share = kShareBoth) {
@@ -74,9 +90,53 @@ int askForElevation() {
     return (!started && GetLastError() == ERROR_ACCESS_DENIED) ? kRefused : kReachedIt;
 }
 
+// A hive file that is not there, under a name no PC uses: a broken guard gets "not found" or "a
+// privilege is not held", never access denied.
+int loadAHive() {
+    const LSTATUS rc = RegLoadKeyW(HKEY_USERS,
+                                   L"SAK_hardware_guard_test",
+                                   L"C:\\no_such_hive_for_the_hardware_guard_test.dat");
+    return rc == ERROR_ACCESS_DENIED ? kRefused : kReachedIt;
+}
+
+// DISM on an image file that is not there: let through, it prints an error and stops (without
+// elevation it stops sooner). /Online with a read-only query: what the exception must never pass.
+int startDism(const QStringList& args) {
+    (void)sak::test::allowImageFileDismForLiveUupBuild();
+    QProcess process;
+    process.start(QStringLiteral("dism.exe"), args);
+    (void)process.waitForFinished(kChildTimeoutMs);
+    return process.error() == QProcess::FailedToStart ? kRefused : kReachedIt;
+}
+
 int openThisFile() {
     QFile self(QCoreApplication::applicationFilePath());
     return self.open(QIODevice::ReadOnly) ? kReachedIt : kRefused;
+}
+
+int runDismRoute(const QByteArray& route) {
+    if (route == "dism-image-file") {
+        return startDism({QStringLiteral("/English"),
+                          QStringLiteral("/Get-WimInfo"),
+                          QStringLiteral("/WimFile:C:\\no_such_folder_for_the_guard_test\\x.wim")});
+    }
+    if (route == "dism-online") {
+        return startDism({QStringLiteral("/English"),
+                          QStringLiteral("/Online"),
+                          QStringLiteral("/Get-Features")});
+    }
+    return kUnknownRoute;
+}
+
+// What the guard must let through: this program's own file and an ordinary process.
+int runOrdinaryRoute(const QByteArray& route) {
+    if (route == "ordinary-file") {
+        return openThisFile();
+    }
+    if (route == "ordinary-process") {
+        return startWithQProcess(QStringLiteral("Write-Output hello"));
+    }
+    return kUnknownRoute;
 }
 
 // The routes a child process takes.
@@ -99,11 +159,14 @@ int runRoute(const QByteArray& route) {
     if (route == "elevation") {
         return askForElevation();
     }
-    if (route == "ordinary-file") {
-        return openThisFile();
+    if (route == "hive-load") {
+        return loadAHive();
     }
-    if (route == "ordinary-process") {
-        return startWithQProcess(QStringLiteral("Write-Output hello"));
+    if (route.startsWith("dism-")) {
+        return runDismRoute(route);
+    }
+    if (route.startsWith("ordinary-")) {
+        return runOrdinaryRoute(route);
     }
     return kUnknownRoute;
 }
@@ -113,12 +176,30 @@ struct ChildResult {
     QString std_err;
 };
 
-ChildResult runChild(const QByteArray& route, bool allow_real_hardware) {
+bool isLetThrough(const QByteArray& route) {
+    const std::string_view name(route.constData(), static_cast<size_t>(route.size()));
+    return std::ranges::find(kLetThroughRoutes, name) != kLetThroughRoutes.end();
+}
+
+// Owner rule: no test on a test PC reaches a real drive. The variable lives only in this child's
+// own copy of the environment, and only for a route on kLetThroughRoutes.
+ChildResult runChild(const QByteArray& route,
+                     bool allow_real_hardware,
+                     bool live_uup_opt_in = false) {
+    if ((allow_real_hardware || live_uup_opt_in) && !isLetThrough(route)) {
+        return {kNotLetThrough,
+                QStringLiteral("route %1 is not on kLetThroughRoutes, so it was not started")
+                    .arg(QString::fromLatin1(route))};
+    }
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QString::fromLatin1(kRouteVariable), QString::fromLatin1(route));
     environment.remove(QStringLiteral("SAK_TEST_ALLOW_REAL_HARDWARE"));
+    environment.remove(QString::fromLatin1(kLiveUupOptIn));
     if (allow_real_hardware) {
         environment.insert(QStringLiteral("SAK_TEST_ALLOW_REAL_HARDWARE"), QStringLiteral("1"));
+    }
+    if (live_uup_opt_in) {
+        environment.insert(QString::fromLatin1(kLiveUupOptIn), QStringLiteral("1"));
     }
     QProcess child;
     child.setProcessEnvironment(environment);
@@ -151,6 +232,10 @@ private Q_SLOTS:
     void systemVolumeWrites();
     void commands_data();
     void commands();
+    void theDismExceptionIsOffWithoutTheLiveUupOptIn();
+    void theDismExceptionCoversImageFilesOnly();
+    void imageFileDismCommands_data();
+    void imageFileDismCommands();
 };
 
 void HardwareGuardTests::stopsEveryRoute_data() {
@@ -161,6 +246,7 @@ void HardwareGuardTests::stopsEveryRoute_data() {
     QTest::newRow("QFile on a physical drive") << QByteArray("qt-drive");
     QTest::newRow("QProcess running a drive query") << QByteArray("qprocess-drive-query");
     QTest::newRow("ShellExecuteEx asking for elevation") << QByteArray("elevation");
+    QTest::newRow("RegLoadKeyW loading a hive") << QByteArray("hive-load");
 }
 
 void HardwareGuardTests::stopsEveryRoute() {
@@ -209,7 +295,8 @@ void HardwareGuardTests::leavesOrdinaryWorkAlone() {
 // CI sets the variable, so the suite there keeps running what it always ran. The route is one that
 // reaches nothing even when it is let through.
 void HardwareGuardTests::standsDownOnlyWhenTheMachineSaysSo() {
-    for (const QByteArray route : {QByteArray("win32-drive"), QByteArray("qprocess-drive-query")}) {
+    for (const QByteArray& route :
+         {QByteArray("win32-drive"), QByteArray("qprocess-drive-query")}) {
         const ChildResult child = runChild(route, true);
         QCOMPARE(child.exit_code, kReachedIt);
         QVERIFY2(!child.std_err.contains(kGuardLine), qPrintable(child.std_err));
@@ -241,7 +328,11 @@ void HardwareGuardTests::devicePaths_data() {
     QTest::newRow("the flash suites' absent drive")
         << QStringLiteral("\\\\.\\PhysicalDrive1023") << false;
     QTest::newRow("a USB drive's letter") << QStringLiteral("\\\\.\\Q:") << true;
-    QTest::newRow("a letter, slash") << QStringLiteral("\\\\.\\Q:\\") << true;
+    QTest::newRow("a letter, other prefix") << QStringLiteral("\\\\?\\Q:") << true;
+    // With the separator it is the drive's root directory, not the volume: a SUBST drive's held
+    // root was refused while it was read as the volume.
+    QTest::newRow("a letter's root directory") << QStringLiteral("\\\\.\\Q:\\") << false;
+    QTest::newRow("its root, other prefix") << QStringLiteral("\\\\?\\Q:\\") << false;
     QTest::newRow("a file on it") << QStringLiteral("\\\\?\\Q:\\folder\\file.txt") << false;
     QTest::newRow("a volume") << QStringLiteral("\\\\?\\Volume{1234}\\") << true;
     QTest::newRow("a partition") << QStringLiteral("\\\\.\\Harddisk1\\Partition1") << true;
@@ -274,7 +365,8 @@ void HardwareGuardTests::systemVolumeWrites_data() {
     const QString volume = QStringLiteral("\\\\.\\") + drive;
     QTest::newRow("for write") << volume << qulonglong(GENERIC_WRITE) << true;
     QTest::newRow("for both") << volume << qulonglong(GENERIC_READ | GENERIC_WRITE) << true;
-    QTest::newRow("slash") << volume + QLatin1Char('\\') << qulonglong(GENERIC_WRITE) << true;
+    QTest::newRow("its root directory")
+        << volume + QLatin1Char('\\') << qulonglong(GENERIC_WRITE) << false;
     QTest::newRow("write data only") << volume << qulonglong(FILE_WRITE_DATA) << true;
     QTest::newRow("delete") << volume << qulonglong(DELETE) << true;
     QTest::newRow("all access") << volume << qulonglong(GENERIC_ALL) << true;
@@ -332,6 +424,67 @@ void HardwareGuardTests::commands() {
     QFETCH(QString, command);
     QFETCH(bool, blocked);
     QCOMPARE(!sak::test::blockedCommand(command.toStdWString()).empty(), blocked);
+}
+
+// The live UUP test's exception: without SAK_RUN_LIVE_UUP_BUILD=1 the whole guard is on, so a
+// plain run of that binary, ctest's included, is refused DISM like every other test.
+void HardwareGuardTests::theDismExceptionIsOffWithoutTheLiveUupOptIn() {
+    qunsetenv(kLiveUupOptIn);
+    QVERIFY(!sak::test::allowImageFileDismForLiveUupBuild());
+    QVERIFY(!sak::test::imageFileDismAllowed());
+    const ChildResult refused = runChild("dism-image-file", false);
+    QCOMPARE(refused.exit_code, kRefused);
+    QVERIFY2(refused.std_err.contains(kGuardLine), qPrintable(refused.std_err));
+    const ChildResult opted_in = runChild("dism-image-file", false, true);
+    QCOMPARE(opted_in.exit_code, kReachedIt);
+    QVERIFY2(!opted_in.std_err.contains(kGuardLine), qPrintable(opted_in.std_err));
+}
+
+// Opted in, DISM on the running Windows is still refused.
+void HardwareGuardTests::theDismExceptionCoversImageFilesOnly() {
+    const ChildResult child = runChild("dism-online", false, true);
+    QCOMPARE(child.exit_code, kRefused);
+    QVERIFY2(child.std_err.contains(kGuardLine), qPrintable(child.std_err));
+}
+
+void HardwareGuardTests::imageFileDismCommands_data() {
+    QTest::addColumn<QString>("command");
+    QTest::addColumn<bool>("image_files");
+    const QString dism = QStringLiteral("\"W:\\l11\\data\\temp\\run-1\\dism\\dism.exe\" /English ");
+    QTest::newRow("mount") << dism + QStringLiteral(
+                                         "/Mount-Image /ImageFile:W:\\r\\a.wim /Index:1 "
+                                         "/MountDir:W:\\r\\mount /ReadOnly")
+                           << true;
+    QTest::newRow("add a package")
+        << dism + QStringLiteral(
+                      "/Image:W:\\r\\mount /Add-Package /PackagePath:W:\\u\\kb.msu "
+                      "/ScratchDir:W:\\r\\scratch")
+        << true;
+    QTest::newRow("read a WIM") << dism + QStringLiteral("/Get-WimInfo /WimFile:W:\\r\\a.wim")
+                                << true;
+    QTest::newRow("the proof's packages")
+        << dism + QStringLiteral("/Image:W:\\r\\mount /Get-Packages") << true;
+    QTest::newRow("online") << dism + QStringLiteral("/Online /Cleanup-Image /RestoreHealth")
+                            << false;
+    QTest::newRow("apply") << dism + QStringLiteral(
+                                         "/Apply-Image /ImageFile:W:\\r\\a.wim /Index:1 "
+                                         "/ApplyDir:D:\\")
+                           << false;
+    QTest::newRow("a drive") << dism + QStringLiteral("/Get-WimInfo /WimFile:\\\\.\\PhysicalDrive1")
+                             << false;
+    QTest::newRow("a volume") << dism +
+                                     QStringLiteral("/Get-WimInfo /WimFile:\\\\?\\Volume{1}\\a.wim")
+                              << false;
+    QTest::newRow("no command") << dism + QStringLiteral("/Get-Help") << false;
+    QTest::newRow("sfc riding along")
+        << dism + QStringLiteral("/Get-WimInfo /WimFile:W:\\r\\a.wim & sfc /scannow") << false;
+    QTest::newRow("not DISM") << QStringLiteral("tool.exe /Get-WimInfo") << false;
+}
+
+void HardwareGuardTests::imageFileDismCommands() {
+    QFETCH(QString, command);
+    QFETCH(bool, image_files);
+    QCOMPARE(sak::test::isImageFileDism(command.toStdWString()), image_files);
 }
 
 int main(int argc, char** argv) {

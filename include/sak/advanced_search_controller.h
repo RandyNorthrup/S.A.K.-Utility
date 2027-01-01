@@ -36,7 +36,7 @@ public:
     enum class State {
         Idle,
         Searching,
-        Cancelled
+        Cancelled,
     };
 
     explicit AdvancedSearchController(QObject* parent = nullptr);
@@ -93,7 +93,7 @@ public:
 
 Q_SIGNALS:
     /// @brief Emitted when controller state changes
-    void stateChanged(sak::AdvancedSearchController::State newState);
+    void stateChanged(sak::AdvancedSearchController::State new_state);
 
     /// @brief Emitted when search starts
     void searchStarted(const QString& pattern);
@@ -104,7 +104,7 @@ Q_SIGNALS:
     /// @brief Emitted per-file as search progresses
     void fileSearched(const QString& filePath, int matchCount);
 
-    /// @brief Emitted when a search run ends without failing or being cancelled
+    /// @brief Emitted when a search run ends without failing or being canceled
     /// @param totalMatches Matches delivered to the UI
     /// @param totalFiles   Files that produced at least one match
     /// @param complete     False when the run could not cover everything it was
@@ -119,7 +119,7 @@ Q_SIGNALS:
     /// @brief Emitted when search fails
     void searchFailed(const QString& error);
 
-    /// @brief Emitted when search is cancelled
+    /// @brief Emitted when search is canceled
     void searchCancelled();
 
     /// @brief Status message for the UI status bar
@@ -140,7 +140,7 @@ private Q_SLOTS:
 private:
     QStringList m_incomplete_reasons;
     /// @brief Transition to a new state
-    void setState(State newState);
+    void setState(State new_state);
 
     /// @brief Clean up the current worker
     void cleanupWorker();

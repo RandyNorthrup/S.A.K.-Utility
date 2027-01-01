@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T11:17:13.689Z",
+    "completed_utc": "2027-01-01T06:55:08.716Z",
     "disk_before": {
         "bus_type": "File Backed Virtual",
         "disk_number": 1,
@@ -32,10 +32,10 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "cb034b48-ffb8-41f1-ae07-8e5741343b3d",
+                "operation_id": "1c34ae12-478a-499b-ad3b-eab7608ad1cb",
                 "skipped": false,
                 "stderr": "",
-                "stdout": "SAK Partition Manager: Clone Partition from \\\\.\\T: to \\\\.\\PhysicalDrive2\r\nRunning full clone verification\r\n",
+                "stdout": "SAK Partition Manager: Clone Partition from \\\\.\\T: to sha256:7a2af107e282b31cdacdebed821cdd4aba1d86ccb6d5a8f3caa86d429374ccca\r\nRunning full clone verification\r\n",
                 "stop_cleanup_not_removed": [
                 ],
                 "stop_cleanup_removed": [
@@ -59,25 +59,25 @@
     ],
     "queued_operations": [
         {
-            "id": "cb034b48-ffb8-41f1-ae07-8e5741343b3d",
+            "id": "1c34ae12-478a-499b-ad3b-eab7608ad1cb",
             "payload": {
                 "source_path": "\\\\.\\T:",
                 "source_size_bytes": "134217728",
                 "target_disk_number": 2,
-                "target_disk_serial_number": "",
+                "target_disk_serial_number_sha256": "",
                 "target_disk_size_bytes": "805306368",
-                "target_disk_unique_id": "6002248085CA7D16148776FDDF98871F",
+                "target_disk_unique_id_sha256": "b94a5519ea7fad61cd2f76bdd99256979999c7a5d6fbe4d34efe401edd665c83",
                 "target_offset_bytes": "83886080",
-                "target_path": "\\\\.\\PhysicalDrive2",
+                "target_path": "sha256:7a2af107e282b31cdacdebed821cdd4aba1d86ccb6d5a8f3caa86d429374ccca",
                 "target_size_bytes": "402653184",
                 "target_wipe_confirmed": true,
                 "verify_mode": "Full verification"
             },
-            "script_sha256": "b9fab8656da07286b517797002bee8fb922d39f91b74686a93f398c8f41d25a7",
+            "script_sha256": "e8ec884cff51d052ce973ad87290ad5a3d92da7e3e582607d6e53e0e69dfc6d5",
             "summary": "Clone Partition - Disk 1 Partition 2",
             "target": {
                 "disk_number": 1,
-                "disk_unique_id": "600224805DF0FC10C36892B46EE520B1",
+                "disk_unique_id_sha256": "26f532db7a1d5b65253a419fdfdfbd849f963bc9b590a43c622506cbb6f33728",
                 "drive_letter": "T",
                 "kind": "Partition",
                 "offset_bytes": "16777216",
@@ -90,15 +90,15 @@
         }
     ],
     "review": {
-        "fingerprint": "86cdbfe55faa8fe2db77dbeba846a9f7172e19e61d578fea3dacc1cad1bc92ff",
-        "layout_hash": "9b524ae83d03f928eb480dbf8a5e95de9c5ca56844118f5337a144d3c629de9b",
+        "fingerprint": "620d84a6e4134cea5b8da302378af710f95cca25954081634bbac14997667f72",
+        "layout_hash": "418e6aeca4f5a6118573eddd58d29fae726bda8c454507abdaf8fed95449f28b",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "cf80b604-219d-4f40-91cc-136320fc171e",
+    "run_id": "fdadfebe-8ffa-4f67-872a-13636d871eb7",
     "scenario_id": "vhd.partition-clone-region",
     "schema_version": 1,
-    "started_utc": "2026-11-20T11:16:56.565Z",
+    "started_utc": "2027-01-01T06:54:21.239Z",
     "status": "Passed",
     "step": "clone",
     "tool": "partition-manager-scenario-step"

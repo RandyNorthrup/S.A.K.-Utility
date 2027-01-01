@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <utility>
 
 namespace sak::pst {
 
@@ -212,7 +213,7 @@ QDateTime transitionIn(int year, const PstTimeZoneRule& rule) {
     while (date.month() != rule.month) {
         date = date.addDays(-kDaysPerWeek);
     }
-    return QDateTime(date, QTime(rule.hour, rule.minute), QTimeZone::UTC);
+    return {date, QTime(rule.hour, rule.minute), QTimeZone::UTC};
 }
 
 /// Whether @p wall falls in daylight time. Southern-hemisphere zones change back early in the year,
@@ -264,13 +265,27 @@ bool isDaylightInstant(const PstTimeZone& zone, const QDateTime& utc) {
 
 QString weekdayToken(int bit) {
     static const std::array<const char*, kDaysPerWeek> kTokens = {
-        "SU", "MO", "TU", "WE", "TH", "FR", "SA"};
+        "SU",
+        "MO",
+        "TU",
+        "WE",
+        "TH",
+        "FR",
+        "SA",
+    };
     return QString::fromLatin1(kTokens[static_cast<size_t>(bit)]);
 }
 
 QString weekdayName(int bit) {
     static const std::array<const char*, kDaysPerWeek> kNames = {
-        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    };
     return QString::fromLatin1(kNames[static_cast<size_t>(bit)]);
 }
 
@@ -348,7 +363,7 @@ struct PatternFields {
 };
 
 std::optional<QVector<uint32_t>> readDateList(BlobReader& reader) {
-    const uint32_t count = reader.read<uint32_t>();
+    const auto count = reader.read<uint32_t>();
     if (reader.failed() || count > kMaxListedDates) {
         return std::nullopt;
     }
@@ -383,17 +398,17 @@ bool readPatternTypeFields(BlobReader& reader, PatternFields& fields) {
 
 /// Read one ExceptionInfo: the wall-clock times, and whichever fields it overrides.
 bool readExceptionInfo(BlobReader& reader, PstRecurrenceException& exception, uint32_t& original) {
-    const uint32_t start = reader.read<uint32_t>();
-    const uint32_t end = reader.read<uint32_t>();
+    const auto start = reader.read<uint32_t>();
+    const auto end = reader.read<uint32_t>();
     original = reader.read<uint32_t>();
-    const uint16_t overrides = reader.read<uint16_t>();
+    const auto overrides = reader.read<uint16_t>();
     exception.start = fromOutlookMinutes(start);
     exception.end = fromOutlookMinutes(end);
     exception.original_start = fromOutlookMinutes(original);
     exception.body_changed = (overrides & kOverrideBody) != 0;
     if ((overrides & kOverrideSubject) != 0) {
         (void)reader.read<uint16_t>();
-        const uint16_t length = reader.read<uint16_t>();
+        const auto length = reader.read<uint16_t>();
         exception.subject = QString::fromLocal8Bit(reader.bytes(length));
         exception.has_subject = true;
     }
@@ -407,7 +422,7 @@ bool readExceptionInfo(BlobReader& reader, PstRecurrenceException& exception, ui
     skip_dword_if(kOverrideReminder);
     if ((overrides & kOverrideLocation) != 0) {
         (void)reader.read<uint16_t>();
-        const uint16_t length = reader.read<uint16_t>();
+        const auto length = reader.read<uint16_t>();
         exception.location = QString::fromLocal8Bit(reader.bytes(length));
         exception.has_location = true;
     }
@@ -419,7 +434,7 @@ bool readExceptionInfo(BlobReader& reader, PstRecurrenceException& exception, ui
 }
 
 QString readWideText(BlobReader& reader) {
-    const uint16_t chars = reader.read<uint16_t>();
+    const auto chars = reader.read<uint16_t>();
     const QByteArray raw = reader.bytes(static_cast<qsizetype>(chars) * 2);
     if (reader.failed()) {
         return {};
@@ -432,10 +447,10 @@ QString readWideText(BlobReader& reader) {
 void readExtendedExceptions(BlobReader& reader, PatternFields& fields) {
     for (PstRecurrenceException& exception : fields.exceptions) {
         if (fields.writer_version2 >= kWriterVersionWithChangeHighlight) {
-            const uint32_t highlight_size = reader.read<uint32_t>();
+            const auto highlight_size = reader.read<uint32_t>();
             reader.skip(highlight_size);
         }
-        const uint32_t reserved = reader.read<uint32_t>();
+        const auto reserved = reader.read<uint32_t>();
         reader.skip(reserved);
         if (exception.has_subject || exception.has_location) {
             reader.skip(kExceptionTimesBytes);
@@ -451,7 +466,7 @@ void readExtendedExceptions(BlobReader& reader, PatternFields& fields) {
                     exception.location = wide;
                 }
             }
-            const uint32_t tail = reader.read<uint32_t>();
+            const auto tail = reader.read<uint32_t>();
             reader.skip(tail);
         }
         if (reader.failed()) {
@@ -488,11 +503,11 @@ QString readAppointmentPart(BlobReader& reader, PatternFields& fields) {
     fields.writer_version2 = reader.read<uint32_t>();
     fields.start_offset = reader.read<uint32_t>();
     fields.end_offset = reader.read<uint32_t>();
-    const uint16_t exception_count = reader.read<uint16_t>();
+    const auto exception_count = reader.read<uint16_t>();
     if (reader.failed()) {
         return QStringLiteral("the data ends too early");
     }
-    for (int i = 0; i < exception_count; ++i) {
+    for (int i = 0; std::cmp_less(i, exception_count); ++i) {
         PstRecurrenceException exception;
         uint32_t original = 0;
         if (!readExceptionInfo(reader, exception, original)) {
@@ -527,7 +542,7 @@ QString readPattern(const QByteArray& blob, PatternFields& fields) {
     if (!problem.isEmpty()) {
         return problem;
     }
-    const uint32_t reserved = reader.read<uint32_t>();
+    const auto reserved = reader.read<uint32_t>();
     reader.skip(reserved);
     if (!reader.failed()) {
         readExtendedExceptions(reader, fields);
@@ -574,18 +589,22 @@ RuleWords weeklyRule(const PatternFields& fields, const QDate& start) {
         return {.rule = {}, .words = {}, .problem = QStringLiteral("its weekly pattern is empty")};
     }
     if ((fields.day_or_mask & (1U << (start.dayOfWeek() % kDaysPerWeek))) == 0) {
-        return {.rule = {},
-                .words = {},
-                .problem = QStringLiteral("its first date is not on one of its own weekdays")};
+        return {
+            .rule = {},
+            .words = {},
+            .problem = QStringLiteral("its first date is not on one of its own weekdays"),
+        };
     }
     const QString rule = QStringLiteral("FREQ=WEEKLY;INTERVAL=%1;BYDAY=%2;WKST=%3")
                              .arg(fields.period)
                              .arg(weekdayTokens(fields.day_or_mask).join(QLatin1Char(',')))
                              .arg(weekdayToken(static_cast<int>(fields.first_day_of_week)));
-    return {.rule = rule,
-            .words = everyWords(static_cast<int>(fields.period), QStringLiteral("week")) +
-                     QStringLiteral(" on ") + weekdayWords(fields.day_or_mask),
-            .problem = {}};
+    return {
+        .rule = rule,
+        .words = everyWords(static_cast<int>(fields.period), QStringLiteral("week")) +
+                 QStringLiteral(" on ") + weekdayWords(fields.day_or_mask),
+        .problem = {},
+    };
 }
 
 RuleWords dailyRule(const PatternFields& fields, const QDate& start) {
@@ -598,20 +617,26 @@ RuleWords dailyRule(const PatternFields& fields, const QDate& start) {
         return weekly;
     }
     if (fields.period == 0 || fields.period % kMinutesPerDay != 0) {
-        return {.rule = {},
-                .words = {},
-                .problem = QStringLiteral("its daily interval is not a whole number of days")};
+        return {
+            .rule = {},
+            .words = {},
+            .problem = QStringLiteral("its daily interval is not a whole number of days"),
+        };
     }
     const int days = static_cast<int>(fields.period / kMinutesPerDay);
-    return {.rule = QStringLiteral("FREQ=DAILY;INTERVAL=%1").arg(days),
-            .words = everyWords(days, QStringLiteral("day")),
-            .problem = {}};
+    return {
+        .rule = QStringLiteral("FREQ=DAILY;INTERVAL=%1").arg(days),
+        .words = everyWords(days, QStringLiteral("day")),
+        .problem = {},
+    };
 }
 
 RuleWords dayOutOfRange() {
-    return {.rule = {},
-            .words = {},
-            .problem = QStringLiteral("its day of the month is out of range")};
+    return {
+        .rule = {},
+        .words = {},
+        .problem = QStringLiteral("its day of the month is out of range"),
+    };
 }
 
 /// The Nth weekday of a month.
@@ -641,16 +666,18 @@ RuleWords nthDayPart(const PatternFields& fields, const QDate& start) {
     // series' did not, and its stored start, clip start and Outlook's wording all named another
     // month. Nothing in the store says which is right, so the series says so instead of picking.
     if (nthDayOfMonth(start, fields.day_or_mask, fields.nth) != start) {
-        return {.rule = {},
-                .words = {},
-                .problem =
-                    QStringLiteral("its first date is not on the weekday its pattern names")};
+        return {
+            .rule = {},
+            .words = {},
+            .problem = QStringLiteral("its first date is not on the weekday its pattern names"),
+        };
     }
-    return {.rule = nthDayRule(fields),
-            .words = QStringLiteral("the %1 %2")
-                         .arg(nthWord(static_cast<int>(fields.nth)),
-                              weekdayWords(fields.day_or_mask)),
-            .problem = {}};
+    return {
+        .rule = nthDayRule(fields),
+        .words = QStringLiteral("the %1 %2")
+                     .arg(nthWord(static_cast<int>(fields.nth)), weekdayWords(fields.day_or_mask)),
+        .problem = {},
+    };
 }
 
 /// The day part shared by monthly and yearly rules, in rule and in words.
@@ -659,9 +686,11 @@ RuleWords monthDayPart(const PatternFields& fields, const QDate& start) {
         return nthDayPart(fields, start);
     }
     if (fields.pattern_type == kPatternMonthEnd) {
-        return {.rule = QStringLiteral("BYMONTHDAY=-1"),
-                .words = QStringLiteral("the last day"),
-                .problem = {}};
+        return {
+            .rule = QStringLiteral("BYMONTHDAY=-1"),
+            .words = QStringLiteral("the last day"),
+            .problem = {},
+        };
     }
     if (fields.pattern_type != kPatternMonth || fields.day_or_mask < 1 ||
         fields.day_or_mask > kLastMonthDay) {
@@ -670,9 +699,11 @@ RuleWords monthDayPart(const PatternFields& fields, const QDate& start) {
     const int day = static_cast<int>(fields.day_or_mask);
     // The first date is the day itself, or the last day of a month too short to have it.
     if (start.day() != day && start.day() != start.daysInMonth()) {
-        return {.rule = {},
-                .words = {},
-                .problem = QStringLiteral("its first date is not on its own day of the month")};
+        return {
+            .rule = {},
+            .words = {},
+            .problem = QStringLiteral("its first date is not on its own day of the month"),
+        };
     }
     return {.rule = monthDayRule(day), .words = QStringLiteral("day %1").arg(day), .problem = {}};
 }
@@ -683,14 +714,18 @@ RuleWords monthlyRule(const PatternFields& fields, const QDate& start) {
         return part;
     }
     if (fields.period == 0) {
-        return {.rule = {},
-                .words = {},
-                .problem = QStringLiteral("its monthly interval is empty")};
+        return {
+            .rule = {},
+            .words = {},
+            .problem = QStringLiteral("its monthly interval is empty"),
+        };
     }
-    return {.rule = QStringLiteral("FREQ=MONTHLY;INTERVAL=%1;%2").arg(fields.period).arg(part.rule),
-            .words = everyWords(static_cast<int>(fields.period), QStringLiteral("month")) +
-                     QStringLiteral(" on ") + part.words,
-            .problem = {}};
+    return {
+        .rule = QStringLiteral("FREQ=MONTHLY;INTERVAL=%1;%2").arg(fields.period).arg(part.rule),
+        .words = everyWords(static_cast<int>(fields.period), QStringLiteral("month")) +
+                 QStringLiteral(" on ") + part.words,
+        .problem = {},
+    };
 }
 
 RuleWords yearlyRule(const PatternFields& fields, const QDate& start) {
@@ -699,21 +734,25 @@ RuleWords yearlyRule(const PatternFields& fields, const QDate& start) {
         return part;
     }
     if (fields.period == 0 || fields.period % kMonthsPerYear != 0) {
-        return {.rule = {},
-                .words = {},
-                .problem = QStringLiteral("its yearly interval is not a whole number of years")};
+        return {
+            .rule = {},
+            .words = {},
+            .problem = QStringLiteral("its yearly interval is not a whole number of years"),
+        };
     }
     const int years = static_cast<int>(fields.period / kMonthsPerYear);
     const QString month = QLocale::c().monthName(start.month());
     const QString on_words = fields.pattern_type == kPatternMonth
                                  ? QStringLiteral("%1 %2").arg(month).arg(fields.day_or_mask)
                                  : QStringLiteral("%1 of %2").arg(part.words, month);
-    return {.rule = QStringLiteral("FREQ=YEARLY;INTERVAL=%1;BYMONTH=%2;%3")
-                        .arg(years)
-                        .arg(start.month())
-                        .arg(part.rule),
-            .words = everyWords(years, QStringLiteral("year")) + QStringLiteral(" on ") + on_words,
-            .problem = {}};
+    return {
+        .rule = QStringLiteral("FREQ=YEARLY;INTERVAL=%1;BYMONTH=%2;%3")
+                    .arg(years)
+                    .arg(start.month())
+                    .arg(part.rule),
+        .words = everyWords(years, QStringLiteral("year")) + QStringLiteral(" on ") + on_words,
+        .problem = {},
+    };
 }
 
 RuleWords ruleForFrequency(const PatternFields& fields, const QDate& start) {
@@ -723,17 +762,21 @@ RuleWords ruleForFrequency(const PatternFields& fields, const QDate& start) {
     case kFreqWeekly:
         return fields.pattern_type == kPatternWeek
                    ? weeklyRule(fields, start)
-                   : RuleWords{.rule = {},
-                               .words = {},
-                               .problem = QStringLiteral("its weekly pattern is malformed")};
+                   : RuleWords{
+                         .rule = {},
+                         .words = {},
+                         .problem = QStringLiteral("its weekly pattern is malformed"),
+                     };
     case kFreqMonthly:
         return monthlyRule(fields, start);
     case kFreqYearly:
         return yearlyRule(fields, start);
     default:
-        return {.rule = {},
-                .words = {},
-                .problem = QStringLiteral("its frequency is not one this version reads")};
+        return {
+            .rule = {},
+            .words = {},
+            .problem = QStringLiteral("its frequency is not one this version reads"),
+        };
     }
 }
 
@@ -810,7 +853,7 @@ int effectiveRuleOffset(const QByteArray& raw, qsizetype rules_at) {
         if (at + kTzRuleBytes > raw.size()) {
             return -1;
         }
-        const uint16_t flags = fieldAt<uint16_t>(raw, static_cast<int>(at) + kTzRuleFlagsOffset);
+        const auto flags = fieldAt<uint16_t>(raw, static_cast<int>(at) + kTzRuleFlagsOffset);
         if ((flags & kTzRuleEffective) != 0 || chosen < 0) {
             chosen = static_cast<int>(at);
         }
@@ -833,12 +876,15 @@ PstTimeZone parseTimeZoneStruct(const QByteArray& raw, const QString& descriptio
     if (raw.size() != kTzStructBytes) {
         return {};
     }
-    return finishZone({.bias = fieldAt<int32_t>(raw, 0),
-                       .standard_bias = fieldAt<int32_t>(raw, kTzStructStandardBiasOffset),
-                       .daylight_bias = fieldAt<int32_t>(raw, kTzStructDaylightBiasOffset),
-                       .to_standard = ruleFromSystemTime(raw, kTzStructStandardDateOffset),
-                       .to_daylight = ruleFromSystemTime(raw, kTzStructDaylightDateOffset)},
-                      description);
+    return finishZone(
+        {
+            .bias = fieldAt<int32_t>(raw, 0),
+            .standard_bias = fieldAt<int32_t>(raw, kTzStructStandardBiasOffset),
+            .daylight_bias = fieldAt<int32_t>(raw, kTzStructDaylightBiasOffset),
+            .to_standard = ruleFromSystemTime(raw, kTzStructStandardDateOffset),
+            .to_daylight = ruleFromSystemTime(raw, kTzStructDaylightDateOffset),
+        },
+        description);
 }
 
 PstTimeZone parseTimeZoneDefinition(const QByteArray& raw) {
@@ -860,12 +906,15 @@ PstTimeZone parseTimeZoneDefinition(const QByteArray& raw) {
     }
     const QString key = QString::fromUtf16(
         reinterpret_cast<const char16_t*>(raw.constData() + kTzDefKeyNameOffset), key_chars);
-    return finishZone({.bias = fieldAt<int32_t>(raw, chosen + kTzRuleBiasOffset),
-                       .standard_bias = fieldAt<int32_t>(raw, chosen + kTzRuleStandardBiasOffset),
-                       .daylight_bias = fieldAt<int32_t>(raw, chosen + kTzRuleDaylightBiasOffset),
-                       .to_standard = ruleFromSystemTime(raw, chosen + kTzRuleStandardDateOffset),
-                       .to_daylight = ruleFromSystemTime(raw, chosen + kTzRuleDaylightDateOffset)},
-                      key);
+    return finishZone(
+        {
+            .bias = fieldAt<int32_t>(raw, chosen + kTzRuleBiasOffset),
+            .standard_bias = fieldAt<int32_t>(raw, chosen + kTzRuleStandardBiasOffset),
+            .daylight_bias = fieldAt<int32_t>(raw, chosen + kTzRuleDaylightBiasOffset),
+            .to_standard = ruleFromSystemTime(raw, chosen + kTzRuleStandardDateOffset),
+            .to_daylight = ruleFromSystemTime(raw, chosen + kTzRuleDaylightDateOffset),
+        },
+        key);
 }
 
 QDateTime zoneWallClockToUtc(const PstTimeZone& zone, const QDateTime& wall) {

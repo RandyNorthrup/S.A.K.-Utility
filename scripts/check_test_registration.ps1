@@ -22,6 +22,8 @@
 #   3. a test_*.ps1 with no add_test         -> it needs no build, so nothing else
 #                                               would ever notice it does not run
 #   4. a test_*.mjs/.js/.py with no add_test -> same no-build blind spot in another language
+#   5. a test that builds the main window or the AI panel without the program's resources
+#      (sak_add_product_resources) -> it runs, but against tabs the program does not ship
 #
 # Direction 3 was added after two PowerShell guard tests landed in tests/unit/ during
 # the R5 campaign. This gate scanned only test_*.cpp, so they sat in the tree looking
@@ -31,8 +33,11 @@
 # Fails closed: a missing file, an unreadable CMakeLists, or zero discovered
 # tests is an error, never a silent pass.
 
-[CmdletBinding()]
-param()
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    # The tree to check: the repository this script sits in, unless a self-test plants its own.
+    [string]$RepoRoot = ''
+)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -167,7 +172,11 @@ function Assert-CMakePowerShellLaunches {
     }
 }
 
-$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+$ProjectRoot = if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+    Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+} else {
+    [IO.Path]::GetFullPath($RepoRoot)
+}
 $TestsDir = Join-Path $ProjectRoot 'tests'
 $TestsCMake = Join-Path $TestsDir 'CMakeLists.txt'
 $RootCMake = Join-Path $ProjectRoot 'CMakeLists.txt'
@@ -186,7 +195,11 @@ $IntentionallyUnregistered = @(
     'file_management_live_certifier',
     'flash_live_certifier',
     'partition_file_recovery_certifier',
-    'partition_filesystem_probe_certifier'
+    'partition_filesystem_probe_certifier',
+    # v0.9.4 L11: a real UUP build downloads about 9 GB and needs an elevated session (opt-in by
+    # hand on a test PC), and the Ventoy certifier erases a USB stick.
+    'test_uup_iso_build_live',
+    'ventoy_live_certifier'
 )
 
 # The "is it built" question looks at both files, because a test source may be
@@ -324,7 +337,26 @@ foreach ($py in $pySources) {
     $pyUnregistered += $py.FullName.Substring($ProjectRoot.Length + 1)
 }
 
-$failed = $false
+# Direction 5: test_main_window_help linked only icons.qrc, so its AI tab showed the chat's
+# "catalogue missing" error and its label cases tested a page no user sees (P3-B9).
+$productWindowPattern = '(?<![\w:])(?:sak::)?(?:MainWindow|AiAssistantPanel)\b(?=\s*(?:>|\s+\w+\s*[;({]))'
+$withoutProductResources = @()
+foreach ($src in $sources) {
+    # Comments are not code: a comment that names the main window builds nothing.
+    $code = [regex]::Replace((Get-Content -LiteralPath $src.FullName -Raw), '(?s)/\*.*?\*/|//[^\r\n]*', '')
+    if ($code -notmatch $productWindowPattern) { continue }
+    $call = 'sak_add_product_resources\(\s*' + [regex]::Escape($src.BaseName) + '\s*\)'
+    if ($testsCMakeText -match $call) { continue }
+    $withoutProductResources += $src.FullName.Substring($ProjectRoot.Length + 1)
+}
+if ($withoutProductResources.Count -gt 0) {
+    Write-Host ''
+    Write-Host 'TESTS THAT BUILD THE MAIN WINDOW OR THE AI PANEL WITHOUT THE PROGRAM''S RESOURCES:' -ForegroundColor Red
+    $withoutProductResources | Sort-Object | ForEach-Object { Write-Host "  $_" }
+    Write-Host 'Add sak_add_product_resources(<target>) after its add_executable in tests/CMakeLists.txt.'
+}
+
+$failed = $withoutProductResources.Count -gt 0
 
 if ($unbuilt.Count -gt 0) {
     $failed = $true

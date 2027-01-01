@@ -44,8 +44,15 @@ function Get-CertReadPin {
     $found = @(Get-Disk | Where-Object { [uint64]$_.Size -eq $DataDiskBytes })
     if ($found.Count -ne 1) { throw "Expected one disk of $DataDiskBytes bytes: found $($found.Count)" }
     $disk = $found[0]
-    if ($disk.IsBoot -or $disk.IsSystem -or "$($disk.FriendlyName)" -notmatch 'VBOX HARDDISK') { throw "Disk $($disk.Number) is not a throwaway VDI" }
-    return [pscustomobject]@{ number = [int]$disk.Number; pin = (Get-CertPin -DiskNumber $disk.Number); class = 'virtual_machine'; kind = 'VirtualBox VDI' }
+    # The rig's throwaway disk: a VirtualBox VDI, or a VHDX the Hyper-V host attached (not one this Windows mounted).
+    $rigDisk = "$($disk.FriendlyName)" -match 'VBOX HARDDISK' -or ("$($disk.FriendlyName)" -match 'Msft Virtual Disk' -and "$($disk.BusType)" -cne 'File Backed Virtual')
+    if ($disk.IsBoot -or $disk.IsSystem -or -not $rigDisk) { throw "Disk $($disk.Number) is not a throwaway rig disk" }
+    # A sata.x row (v0.9.4) ran on VirtualBox's AHCI controller, and says so: emulated SATA, not a drive.
+    if ("$($Script:RowId)" -cmatch '^sata\.') {
+        if ("$($disk.BusType)" -cne 'SATA') { throw "Disk $($disk.Number) is on $($disk.BusType), not VirtualBox's AHCI (SATA)" }
+        return [pscustomobject]@{ number = [int]$disk.Number; pin = (Get-CertPin -DiskNumber $disk.Number); class = 'emulated_sata'; kind = 'VirtualBox AHCI VDI' }
+    }
+    return [pscustomobject]@{ number = [int]$disk.Number; pin = (Get-CertPin -DiskNumber $disk.Number); class = 'virtual_machine'; kind = $Script:VmDiskKind }
 }
 
 function Get-CertDataFixture {
@@ -56,9 +63,16 @@ function Get-CertDataFixture {
         alone: old data remains on it, and nothing here reads it.
     #>
     param([string]$Name, [int]$SizeMB = 1024, [string]$Style = 'GPT')
-    if ($DataRowsOnDevice) {
+    # A sata.x data row (v0.9.4) is about the emulated SATA disk, so it works there, never in a VHD.
+    $onSata = "$($Script:RowId)" -cmatch '^sata\.'
+    if ($DataRowsOnDevice -or $onSata) {
         $found = Get-CertReadPin -Role 'hdd'
         $Script:RowDeviceRole = 'hdd'
+        if ($onSata -and "$((Get-Disk -Number $found.number).PartitionStyle)" -ceq 'RAW') {
+            # The group's VDI is new, so the first row on it starts it.
+            Initialize-Disk -Number $found.number -PartitionStyle $Style
+            $found = Get-CertReadPin -Role 'hdd'
+        }
         return [pscustomobject]@{ number = $found.number; media = (Get-CertMedia -DiskNumber $found.number -Class $found.class -Kind $found.kind) }
     }
     $disk = New-CertVhd -Name $Name -SizeMB $SizeMB
@@ -254,8 +268,14 @@ function Get-CertBootSectorSerial {
 
 function Get-CertRowBody {
     param([Parameter(Mandatory = $true)] [string]$Id)
-    if (-not $Script:CertRowBodies.ContainsKey($Id)) { throw "No such row: $Id" }
-    return $Script:CertRowBodies[$Id]
+    if ($Script:CertRowBodies.ContainsKey($Id)) { return $Script:CertRowBodies[$Id] }
+    # A supplementary row (v0.9.4) runs the body of the row it copies: win10.x and sata.x copy vhd.x or
+    # external.x, and the matrix integrity check holds each to exactly one of them.
+    if ($Id -cmatch '^(win10|sata)\.(.+)$') {
+        $bases = @("vhd.$($Matches[2])", "external.$($Matches[2])" | Where-Object { $Script:CertRowBodies.ContainsKey($_) })
+        if ($bases.Count -eq 1) { return $Script:CertRowBodies[$bases[0]] }
+    }
+    throw "No such row: $Id"
 }
 
 $Script:CertRowBodies = @{}
@@ -757,6 +777,100 @@ $Script:CertRowBodies['external.hardware-wipe'] = {
     Invoke-CertWholeDiskWipe -Role 'ssd' -Choices @{}
 }
 
+function Get-CertOtherClaimsOnDisk {
+    <#
+    .SYNOPSIS
+        The test PC's claim files, read right before a sanitize: how many lines of another lane's
+        claim name the drive (its W: volume or disk 0), and in which files. A sanitize waits for none.
+    #>
+    param([Parameter(Mandatory = $true)] [int]$DiskNumber)
+    $folder = 'C:\TESTLAB_CLAIMS'
+    $holding = @()
+    if (Test-Path -LiteralPath $folder) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -File)) {
+            if ($file.Name -like 'sak-utility-l8*') { continue }
+            foreach ($line in @(Get-Content -LiteralPath $file.FullName)) {
+                if ($line -match '(?i)(^|\s)W:|\bdisk\s+' + $DiskNumber + '\b') { $holding += $file.Name }
+            }
+        }
+    }
+    return [ordered]@{ others_holding_it = $holding.Count; files = @($holding | Sort-Object -Unique) }
+}
+
+function Get-CertMountedLetters {
+    param([Parameter(Mandatory = $true)] [int]$DiskNumber)
+    return @(Get-Partition -DiskNumber $DiskNumber -ErrorAction Ignore | Where-Object { $_.DriveLetter -and [char]::IsLetter([char]$_.DriveLetter) } | ForEach-Object { "$($_.DriveLetter)" })
+}
+
+function Assert-CertNvmeDrive {
+    # Sanitize is an NVMe command: the pinned drive must be on the NVMe bus, whatever the pin says.
+    param([object]$Found)
+    $bus = "$((Get-Disk -Number $Found.number).BusType)"
+    if ($bus -cne 'NVMe') { throw "Disk $($Found.number) is on $bus, and Sanitize is for an NVMe drive" }
+}
+
+$Script:CertRowBodies['sanitize.refused-mounted'] = {
+    # It changes nothing: the app must refuse before anything reaches the drive. A drive with no
+    # mounted volume (a final run, after the ssd rows left it blank) gets one, which goes again after.
+    $found = Get-CertReadPin -Role 'ssd'
+    Assert-CertNvmeDrive -Found $found
+    $number = $found.number
+    $media = Get-CertMedia -DiskNumber $number -Class $found.class -Kind $found.kind
+    $letters = @(Get-CertMountedLetters -DiskNumber $number)
+    $made = $null
+    if ($letters.Count -eq 0) {
+        if ("$((Get-Disk -Number $number).PartitionStyle)" -ceq 'RAW') { Initialize-Disk -Number $number -PartitionStyle GPT }
+        $made = New-CertVolume -DiskNumber $number -SizeBytes (1024 * $Script:CertMiB) -Label 'SAKMOUNT'
+        $letters = @($made.letter)
+    }
+    try {
+        $volumeBefore = [ordered]@{ mounted = [bool](Get-Volume -DriveLetter $letters[0] -ErrorAction Ignore); letters = $letters.Count }
+        $tableBefore = (Read-RbRawTable -DiskNumber $number | ConvertTo-Json -Depth 4 -Compress)
+        $found = Get-CertReadPin -Role 'ssd'
+        # dry_run: the step client never applies what it queued, so a refusal that did not come changes nothing.
+        $report = Invoke-CertStep -Step 'refused_mounted' -Operation 'SanitizeDisk' -Pin $found.pin -Choices @{ sanitize_method = 'block-erase'; dry_run = $true } `
+            -Expect 'refused' -RefusalContains 'has mounted volumes'
+        $tableAfter = (Read-RbRawTable -DiskNumber $number | ConvertTo-Json -Depth 4 -Compress)
+        $volumeAfter = [ordered]@{ mounted = [bool](Get-Volume -DriveLetter $letters[0] -ErrorAction Ignore) }
+    } finally {
+        if ($null -ne $made) { Remove-Partition -DiskNumber $number -PartitionNumber $made.partition_number -Confirm:$false }
+    }
+    return @{ media = $media; independent = [ordered]@{
+            bus_type = $media.bus_type; volume_before = $volumeBefore; refusal = (Get-CertRefusal -Report $report)
+            table_before = $tableBefore; table_after = $tableAfter; volume_after = $volumeAfter } }
+}
+
+$Script:CertRowBodies['sanitize.block-erase'] = {
+    # The drive's own Block Erase, through the app. Only on the pinned NVMe drive, only with no
+    # mounted volume on it (the row never removes one) and no other lane's claim naming it.
+    $found = Get-CertReadPin -Role 'ssd'
+    Assert-CertNvmeDrive -Found $found
+    $number = $found.number
+    $claims = Get-CertOtherClaimsOnDisk -DiskNumber $number
+    if ($claims.others_holding_it -gt 0) { throw "Another lane's claim names this drive ($($claims.files -join ', ')): it was not sanitized" }
+    $mounted = @(Get-CertMountedLetters -DiskNumber $number)
+    if ($mounted.Count -gt 0) { throw "Disk $number still has a mounted volume ($($mounted -join ', ')): it was not sanitized, and the row removes no volume" }
+    $media = Get-CertMedia -DiskNumber $number -Class $found.class -Kind $found.kind
+    $capabilities = (Get-RbNvmeSanitize -DiskNumber $number).capabilities
+    Clear-CertWholeDisk -DiskNumber $number
+    $serialBefore = (Get-CertSha256OfText "$((Get-Disk -Number $number).SerialNumber)".Trim())
+    $placed = Write-CertRawMarkers -DiskNumber $number
+    $before = Find-RbMarkerHits -DiskNumber $number -Marker $Script:Marker -Offsets $placed
+    $found = Get-CertReadPin -Role 'ssd'
+    $passSeconds = Get-PmWholeDiskPassSeconds -SizeBytes ([uint64](Get-Disk -Number $number).Size)
+    Invoke-CertStep -Step 'sanitize' -Operation 'SanitizeDisk' -Pin $found.pin -Choices @{ sanitize_method = 'block-erase' } -TimeoutSeconds $passSeconds | Out-Null
+    Update-HostStorageCache
+    $status = Get-RbNvmeSanitize -DiskNumber $number
+    $after = Find-RbMarkerHits -DiskNumber $number -Marker $Script:Marker -Offsets $placed
+    return @{ media = $media; independent = [ordered]@{
+            bus_type = $media.bus_type; sanitize_capabilities = $capabilities; claims = $claims
+            markers_before = $before; markers_after = $after
+            sanitize_status = [ordered]@{ last_result = $status.last_result; progress_percent = $status.progress_percent }
+            snapshots = [ordered]@{ after = (Get-CertSnapshot -DiskNumber $number) }
+            serial_sha256_before = $serialBefore
+            serial_sha256_after = (Get-CertSha256OfText "$((Get-Disk -Number $number).SerialNumber)".Trim()) } }
+}
+
 $Script:CertRowBodies['external.bitlocker'] = {
     $disk = New-CertGptVhd -Name 'bitlocker'
     $media = Get-CertMedia -DiskNumber $disk -Class 'virtual_disk' -Kind $Script:VhdKind
@@ -993,7 +1107,7 @@ function Invoke-CertBootRepairPhase {
     param([ValidateSet('UEFI', 'BIOS')] [string]$Mode)
     Assert-CertBootRowInVm
     $found = Get-CertReadPin -Role 'any'
-    $media = Get-CertMedia -DiskNumber $found.number -Class 'virtual_machine' -Kind 'Windows on a VirtualBox VDI'
+    $media = Get-CertMedia -DiskNumber $found.number -Class 'virtual_machine' -Kind "Windows on a $Script:VmDiskKind"
     $state = Join-Path $OutputRoot "$($Script:RowId).phase.json"
     $independent = if (Test-Path -LiteralPath $state) { Get-Content -LiteralPath $state -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
     if ($Phase -eq 'break') {
@@ -1014,7 +1128,7 @@ $Script:CertRowBodies['external.boot-repair-bios'] = { Invoke-CertBootRepairPhas
 $Script:CertRowBodies['external.os-migration-reboot'] = {
     Assert-CertBootRowInVm
     $found = Get-CertReadPin -Role 'any'
-    $media = Get-CertMedia -DiskNumber $found.number -Class 'virtual_machine' -Kind 'Windows on a VirtualBox VDI'
+    $media = Get-CertMedia -DiskNumber $found.number -Class 'virtual_machine' -Kind "Windows on a $Script:VmDiskKind"
     Set-Content -LiteralPath 'C:\SAKCert\source-marker.txt' -Value $Script:RunId -Encoding ASCII
     $snapshots = [ordered]@{ before = Get-CertSnapshot -DiskNumber $found.number }
     Invoke-CertStep -Step 'migrate' -Operation 'MigrateOs' -Pin $found.pin -Choices @{ verify_mode = 'Sample verification'; allow_no_snapshot = $false } -TimeoutSeconds 7200 | Out-Null
@@ -1028,7 +1142,7 @@ $Script:CertRowBodies['external.system-mbr2gpt'] = {
     $disk = @(Get-Disk | Where-Object IsBoot)[0]
     if ("$($disk.PartitionStyle)" -ne 'MBR') { throw 'mbr2gpt needs a Windows running from an MBR disk' }
     $number = [int]$disk.Number
-    $media = Get-CertMedia -DiskNumber $number -Class 'virtual_machine' -Kind 'Windows on a VirtualBox VDI'
+    $media = Get-CertMedia -DiskNumber $number -Class 'virtual_machine' -Kind "Windows on a $Script:VmDiskKind"
     $snapshots = [ordered]@{ before = Get-CertSnapshot -DiskNumber $number }
     Invoke-CertStep -Step 'convert' -Operation 'ConvertPartitionStyle' -Pin (Get-CertPin -DiskNumber $number) -Choices @{ target_style = 'GPT' } -TimeoutSeconds 1800 | Out-Null
     $snapshots.after = Get-CertSnapshot -DiskNumber $number

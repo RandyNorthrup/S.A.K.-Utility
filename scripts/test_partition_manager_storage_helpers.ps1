@@ -253,7 +253,32 @@ function Test-E2fsckOutputRule {
     }
 }
 
+function Test-DiskSerialsAreHashed {
+    # No-serials rule: the validation scripts record a disk serial only as its SHA-256.
+    . (Join-Path $ProjectRoot "scripts\partition_manager_storage.ps1")
+    $abc = 'b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78'
+    Assert-Condition -Condition ((ConvertTo-HardwareIdHash 'ABC') -ceq $abc) -Message 'ConvertTo-HardwareIdHash is not lowercase SHA-256 of UTF-8'
+    Assert-Condition -Condition ((ConvertTo-HardwareIdHash ' ABC ') -ceq $abc) `
+        -Message 'ConvertTo-HardwareIdHash does not hash the trimmed value'
+    $scripts = @(
+        "scripts\run_partition_manager_apfs_raw_format_validation.ps1",
+        "scripts\run_partition_manager_physical_apple_probe_validation.ps1",
+        "scripts\run_partition_manager_physical_hfs_file_apply_validation.ps1",
+        "scripts\run_partition_manager_physical_hfsprogs_validation.ps1",
+        "scripts\launch_partition_manager_physical_cross_filesystem_destructive_validation_local.ps1",
+        "scripts\launch_partition_manager_physical_hfsprogs_validation_local.ps1"
+    )
+    foreach ($relativePath in $scripts) {
+        $text = Get-Content -LiteralPath (Join-Path $ProjectRoot $relativePath) -Raw -ErrorAction Stop
+        Assert-Condition -Condition ($text -notmatch '(?m)^\s*\w*serial\w*\s*=\s*(\[string\])?\$\w+\.SerialNumber') `
+            -Message "Script writes a raw disk serial into its report: $relativePath"
+        Assert-Condition -Condition ($text -notmatch '(?m)^\s*(Write-Host|Write-Output|Write-Warning|throw)\b.*\$\(\$\w+\.SerialNumber\)') `
+            -Message "Script prints a raw disk serial: $relativePath"
+    }
+}
+
 Assert-NoCertificationFailureSilences
 Test-PartitionManagerStorageHelpers
+Test-DiskSerialsAreHashed
 Test-E2fsckOutputRule
 Write-Host 'Partition Manager storage helper and run scripts: all checks held.'

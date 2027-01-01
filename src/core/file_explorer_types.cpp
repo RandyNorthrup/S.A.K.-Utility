@@ -36,7 +36,7 @@ QString localParentPath(const QString& normalized_path) {
     }
     const int separator = static_cast<int>(normalized_path.lastIndexOf(QLatin1Char('/')));
     if (separator < 0) {
-        return QString();
+        return {};
     }
     if (separator == kWindowsDriveSeparatorIndex &&
         normalized_path.size() >= kWindowsDriveRootLength &&
@@ -129,7 +129,7 @@ QString FileExplorerLocation::normalizePath(const QString& path, const bool loca
 QString FileExplorerLocation::parentPath(const QString& path, const bool local_file_system) {
     const QString normalized_path = normalizePath(path, local_file_system);
     if (normalized_path.isEmpty()) {
-        return QString();
+        return {};
     }
     return local_file_system ? localParentPath(normalized_path) : remoteParentPath(normalized_path);
 }

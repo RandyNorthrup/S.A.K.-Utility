@@ -178,7 +178,7 @@ LIVE at an empty one. Consequences:
 - Newer snapshots and live both start empty.
 - The live tree is therefore a **signed delta** over those bases, not a standalone map.
 
-| Trap | Symptom | Defence |
+| Trap | Symptom | Defense |
 |---|---|---|
 | Deleting the min-xid **owner** and freeing its extent-ref tree | apfsck "doesn't seem covered by any physical extent" | re-home the owner's tree onto the next-oldest kept snapshot (`reHomeSnapshotExtentRef`) and free *that* one's empty tree instead |
 | Resolving a versioned omap oid by index 0 | the diverge-added file silently vanishes; apfsck "wrong count of sparse bytes" | index 0 is the **lowest** xid, i.e. a snapshot root. Resolve by **max** xid (`liveVersionPaddr`) |
@@ -361,7 +361,7 @@ whether you read the field or assume the constant, and the bug only appears on f
 **Parse the real on-disk offset field, never a computed offset or a format constant.** apfsck reads
 them that way and so must we. This applies on read *and* on write.
 
-| Real-Apple behaviour | What breaks | Defence |
+| Real-Apple behavior | What breaks | Defense |
 |---|---|---|
 | macOS nodes offset their omap-leaf slots | a dense `index * 16` read returns bogus oids | read the fixed-KV TOC `{koff, voff}` pairs |
 | Foreign layouts can invert cib vs bitmap ordering (ours is always cib < bitmap) | a `liveCib` base overshoots into the *new* cib | freed-cib slot and IP ghost blocks are `min(cib, bitmap)` |
@@ -371,6 +371,12 @@ them that way and so must we. This applies on read *and* on write.
 
 A real macOS volume can share our object-id **values**, so provenance is never detectable from
 oids alone.
+
+| Real-Apple behavior | What breaks | Defense |
+|---|---|---|
+| Every in-place commit rebuilds the whole fs-tree, directories included | a directory's owner, mode, flags, times and xattrs reset to the generated root:wheel 040000 inode -- and fsck_apfs still says OK, so only a kernel `stat` comparison sees it | recover every existing directory, the root and the private directory (`recoverTreeInodeStates`) at every rebuild site (`buildPreservedFsTreeNodes`) |
+| Apple sizes the internal pool at exactly three copies per object (a 64 MiB container: 6 blocks) | an IP reuse rule one checkpoint stricter than the queue advance finds no reusable block, and every in-place mutation refuses | reuse an IP free-queue run exactly when this commit's advance retires it (`foreignIpRunReusable`) |
+| Every volume macOS has mounted holds `.fseventsd` | a flat-root-only import refuses every real volume | import walks the whole tree (`PartitionApfsImporter`) |
 
 **Keep `writeApfsRepairBlock`'s guard** (reject a bad block index, and reject a block-0 write whose
 buffer lacks NXSB magic). A miscomputed bitmap block address zeroes the container superblock, and
@@ -570,5 +576,4 @@ Do not "fix" any of these by loosening the guard:
 |---|---|
 | CAB-tier far-chunk reclaim defers on the free queue | a far-cib repoint lives inside a cab; the reclaim is queued, never lost and never corrupting |
 | omap snapshot entries must fit **one** fixed-KV node (`omapSnapshotEntriesFitNode`, roughly 140 snapshots at a 4 KiB block) | fails closed; snap-meta itself is multi-node (`planVariableKvTree`), so only the omap side is bounded |
-| Directory xattrs are not carried by directory payloads | a real loss, but apfsck and the kernel both accept it silently -- so it must be tracked deliberately rather than discovered |
 | Snapshot-delete refuses a merge that would strand an extent referenced elsewhere | correctness over completeness; the coverage check is the whole point |

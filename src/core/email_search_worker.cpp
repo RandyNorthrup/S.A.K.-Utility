@@ -177,7 +177,7 @@ void EmailSearchWorker::searchSingleFolder(PstParser* parser,
         }
         const auto& page = *items;
         if (!searchItemPage(parser, criteria, folder_path, page, state)) {
-            return;  // cancelled or result cap reached
+            return;  // canceled or result cap reached
         }
         if (page.size() < sak::email::kMaxItemsPerLoad) {
             break;
@@ -289,7 +289,7 @@ void EmailSearchWorker::searchMbox(MboxParser* parser, const sak::EmailSearchCri
             break;
         }
         if (!searchMessagePage(parser, criteria, *messages, state)) {
-            break;  // cancelled or result cap reached
+            break;  // canceled or result cap reached
         }
         // Fail closed against a mailbox whose index somehow never exhausts: past INT_MAX the
         // offset increment is signed-overflow UB. A real mailbox ends long before this.
@@ -369,7 +369,7 @@ void EmailSearchWorker::emitTerminal(int total_hits, double elapsed_seconds) {
     // render a truncated scan as a finished one. m_cancelled is still true here (cancel() sets
     // it; only a fresh search() / searchMbox() entry clears it). A cancel that lands in the
     // narrow window between the last loop check and this call harmlessly labels an otherwise
-    // complete run as cancelled -- the initiator did ask to cancel, and the hit count is honest.
+    // complete run as canceled -- the initiator did ask to cancel, and the hit count is honest.
     if (m_cancelled.load(std::memory_order_relaxed)) {
         Q_EMIT searchCancelled(total_hits, elapsed_seconds);
         return;
@@ -494,10 +494,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstSubject
         !matchesQuery(item.subject, criteria.query_text, criteria.case_sensitive)) {
         return std::nullopt;
     }
-    return MatchResult{.field = QStringLiteral("subject"),
-                       .context = extractContextSnippet(item.subject,
-                                                        criteria.query_text,
-                                                        sak::email::kSearchContextSnippetChars)};
+    return MatchResult{
+        .field = QStringLiteral("subject"),
+        .context = extractContextSnippet(
+            item.subject, criteria.query_text, sak::email::kSearchContextSnippetChars),
+    };
 }
 
 std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstSender(
@@ -509,9 +510,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstSender(
         !matchesQuery(item.sender_email, criteria.query_text, criteria.case_sensitive)) {
         return std::nullopt;
     }
-    return MatchResult{.field = QStringLiteral("sender"),
-                       .context = item.sender_name + QStringLiteral(" <") + item.sender_email +
-                                  QStringLiteral(">")};
+    return MatchResult{
+        .field = QStringLiteral("sender"),
+        .context = item.sender_name + QStringLiteral(" <") + item.sender_email +
+                   QStringLiteral(">"),
+    };
 }
 
 std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstItemRecipients(
@@ -551,8 +554,10 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstItemMap
         if (criteria.mapi_property_value.isEmpty() || matchesQuery(prop.display_value,
                                                                    criteria.mapi_property_value,
                                                                    criteria.case_sensitive)) {
-            return MatchResult{.field = QStringLiteral("mapi_property"),
-                               .context = prop.display_value};
+            return MatchResult{
+                .field = QStringLiteral("mapi_property"),
+                .context = prop.display_value,
+            };
         }
     }
     return std::nullopt;
@@ -567,9 +572,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstItemBod
     if (!matchesQuery(body, criteria.query_text, criteria.case_sensitive)) {
         return std::nullopt;
     }
-    return MatchResult{.field = QStringLiteral("body"),
-                       .context = extractContextSnippet(
-                           body, criteria.query_text, sak::email::kSearchContextSnippetChars)};
+    return MatchResult{
+        .field = QStringLiteral("body"),
+        .context = extractContextSnippet(
+            body, criteria.query_text, sak::email::kSearchContextSnippetChars),
+    };
 }
 
 std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchPstItemAttachments(
@@ -603,11 +610,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchMboxHeader
     const sak::MboxMessage& msg, const sak::EmailSearchCriteria& criteria) const {
     if (criteria.search_subject &&
         matchesQuery(msg.subject, criteria.query_text, criteria.case_sensitive)) {
-        return MatchResult{.field = QStringLiteral("subject"),
-                           .context =
-                               extractContextSnippet(msg.subject,
-                                                     criteria.query_text,
-                                                     sak::email::kSearchContextSnippetChars)};
+        return MatchResult{
+            .field = QStringLiteral("subject"),
+            .context = extractContextSnippet(
+                msg.subject, criteria.query_text, sak::email::kSearchContextSnippetChars),
+        };
     }
 
     if (criteria.search_sender &&
@@ -660,9 +667,11 @@ std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchMboxBody(
     if (!matchesQuery(body, criteria.query_text, criteria.case_sensitive)) {
         return std::nullopt;
     }
-    return MatchResult{.field = QStringLiteral("body"),
-                       .context = extractContextSnippet(
-                           body, criteria.query_text, sak::email::kSearchContextSnippetChars)};
+    return MatchResult{
+        .field = QStringLiteral("body"),
+        .context = extractContextSnippet(
+            body, criteria.query_text, sak::email::kSearchContextSnippetChars),
+    };
 }
 
 std::optional<EmailSearchWorker::MatchResult> EmailSearchWorker::matchMboxRecipients(

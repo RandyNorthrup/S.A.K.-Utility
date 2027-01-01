@@ -97,7 +97,7 @@ bool waitForPipeClient(HANDLE pipe_handle) {
 
 // Perform one overlapped read or write with a timeout. The pipe is created OVERLAPPED, so every
 // ReadFile/WriteFile MUST supply an OVERLAPPED (passing nullptr is undefined). Returns the byte
-// count transferred, or -1 on any error/timeout (cancelling a pending op before freeing the
+// count transferred, or -1 on any error/timeout (canceling a pending op before freeing the
 // event) so callers fail closed instead of blocking or reading garbage.
 int overlappedPipeIo(HANDLE handle, bool is_write, char* buffer, DWORD size, DWORD timeout_ms) {
     OVERLAPPED ov{};
@@ -323,7 +323,7 @@ bool ElevatedPipeServer::sendRaw(const QByteArray& data) {
     if (data.size() < kPipeHeaderSize ||
         data.size() > static_cast<qsizetype>(kPipeHeaderSize) + kPipeMaxPayload) {
         sak::logError("ElevatedPipeServer: refusing to send malformed frame of {} bytes",
-                      static_cast<long long>(data.size()));
+                      data.size());
         return false;
     }
     const int written = overlappedPipeIo(m_pipe_handle,
@@ -337,7 +337,7 @@ bool ElevatedPipeServer::sendRaw(const QByteArray& data) {
         // the protocol. Fail closed by tearing the connection down.
         sak::logError("ElevatedPipeServer: sendRaw wrote {} of {} bytes; closing pipe",
                       written,
-                      static_cast<long long>(data.size()));
+                      data.size());
         stop();
         return false;
     }
@@ -393,13 +393,13 @@ bool ElevatedPipeServer::validateClient() const {
     return validateClientImage(client_pid);
 }
 
-bool ElevatedPipeServer::validateClientImage(unsigned long client_pid) const {
+bool ElevatedPipeServer::validateClientImage(DWORD client_pid) const {
     // A PID match alone can be forged by an unrelated process that inherited the
     // recycled parent PID. Bind identity to the image path as well: the client MUST
     // be the main app executable that ships alongside this helper. Fail closed if
     // either path cannot be resolved.
     const QString expected_image = expectedClientImagePath();
-    const QString client_image = processImagePath(static_cast<DWORD>(client_pid));
+    const QString client_image = processImagePath(client_pid);
     if (!clientImageMatchesExpected(expected_image, client_image)) {
         sak::logError("ElevatedPipeServer: client image '{}' does not match expected '{}'",
                       client_image.toStdString(),

@@ -235,7 +235,7 @@ private Q_SLOTS:
                 return result;
             });
 
-        // Normal run -- not cancelled
+        // Normal run -- not canceled
         auto result1 = dispatcher.dispatch(
             "CancellableTask", {}, [](int, const QString&) {}, [] { return false; });
         QVERIFY(result1.has_value());
@@ -243,7 +243,7 @@ private Q_SLOTS:
         QVERIFY(result1->error_message.isEmpty());
         QCOMPARE(result1->data, QJsonObject{});
 
-        // Cancelled run: the handler reports failure through the SAME structured result, so the
+        // Canceled run: the handler reports failure through the SAME structured result, so the
         // two runs must differ in `success` alone -- a cancellation is not an error_message and
         // does not fabricate a data payload.
         auto result2 = dispatcher.dispatch(

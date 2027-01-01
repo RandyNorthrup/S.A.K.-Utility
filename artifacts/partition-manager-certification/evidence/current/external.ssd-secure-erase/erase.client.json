@@ -4,13 +4,13 @@
         "elevated": false,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T11:03:20.926Z",
+    "completed_utc": "2027-01-01T06:30:39.127Z",
     "disk_before": {
         "bus_type": "NVMe",
         "disk_number": 0,
@@ -32,7 +32,7 @@
                 "cancelled": false,
                 "error_message": "",
                 "may_still_run_in_windows": false,
-                "operation_id": "5876feb2-5871-4319-8657-23bf2017f667",
+                "operation_id": "96fd4924-1209-48c0-8e94-a9491f8d17d3",
                 "skipped": false,
                 "stderr": "",
                 "stdout": "SAK Partition Manager: Wipe Disk 0\r\nVERBOSE: Invoking retrim on SAKWIPE (T:)...\r\nVERBOSE: Retrim:  100% complete.  \nVERBOSE: \r\nPost Defragmentation Report:\nVERBOSE: \r\r\n Volume Information:\nVERBOSE:   Volume size                 = 1023.99 MB\nVERBOSE:   Cluster size                = 4 KB\nVERBOSE:   Used space                  = 41.48 MB\nVERBOSE:   Free space                  = 982.51 MB\nVERBOSE: \r\r\n Retrim:\nVERBOSE:   Backed allocations          = 0\nVERBOSE:   Allocations trimmed         = 0\nVERBOSE:   Total space trimmed         = 0 bytes\n\r\nDriveLetter FriendlyName FileSystemType DriveType HealthStatus OperationalStatus SizeRemaining      Size\r\n----------- ------------ -------------- --------- ------------ ----------------- -------------      ----\r\n            SAK_WIPE     NTFS           Fixed     Healthy      OK                    476.82 GB 476.92 GB\r\n\r\n\r\n",
@@ -59,16 +59,16 @@
     ],
     "queued_operations": [
         {
-            "id": "5876feb2-5871-4319-8657-23bf2017f667",
+            "id": "96fd4924-1209-48c0-8e94-a9491f8d17d3",
             "payload": {
                 "ssd_secure_erase": true,
                 "target_wipe_confirmed": true
             },
-            "script_sha256": "09a3d4436eea07e71eec9a514e7d15e6da08254c060ee435522db6f831ae7998",
+            "script_sha256": "7daf82c7439da05e293c34d17d49b1dd9ddc5fad130e9467fee8f845782b5c43",
             "summary": "Wipe Disk - Disk 0",
             "target": {
                 "disk_number": 0,
-                "disk_unique_id": "eui.002538B821B737C0",
+                "disk_unique_id_sha256": "132da982baeeee4ac090d185cad319fff89fd98a7e1dafb79bc93c33a65c09d9",
                 "drive_letter": "",
                 "kind": "Disk",
                 "offset_bytes": "0",
@@ -82,15 +82,15 @@
         }
     ],
     "review": {
-        "fingerprint": "2ebc8149f2b38b8a7b385f96f45f6a021f375f3afaeef51522a4dd65dbf022d5",
-        "layout_hash": "3807d497665a569c0b45bfe7bfbdcfb63528a850704428c93c3c50581dd6945c",
+        "fingerprint": "e9365ae5513de23c07830c895f42478db0fcc317fe8b144199ab430aee8ddde8",
+        "layout_hash": "949ef423b51c5212a2700b807f6038bcdd403e616a9a6633f71de524dd81f054",
         "revision": "2"
     },
     "route": "elevated-helper",
-    "run_id": "4d324e59-232e-416b-a508-bd6bbceaafef",
+    "run_id": "5f1b116c-a7ed-47f6-8d88-81c01a10f7b2",
     "scenario_id": "external.ssd-secure-erase",
     "schema_version": 1,
-    "started_utc": "2026-11-20T10:53:44.739Z",
+    "started_utc": "2027-01-01T06:17:47.323Z",
     "status": "Passed",
     "step": "erase",
     "tool": "partition-manager-scenario-step"

@@ -276,16 +276,18 @@ namespace {
 // What only the app sets on an operation: the routing to a bundled tool, the person's
 // destructive-change confirmations, and the identities a queue binds from its scan.
 const QStringList& appOwnedPayloadFields() {
-    static const QStringList kFields = {QStringLiteral("non_native_file_system_tool"),
-                                        QStringLiteral("target_wipe_confirmed"),
-                                        QStringLiteral("overwrite_confirmed"),
-                                        QStringLiteral("restore_acknowledged"),
-                                        QStringLiteral("apfs_cow_mutation_certified"),
-                                        QStringLiteral("target_disk_unique_id"),
-                                        QStringLiteral("target_disk_serial_number"),
-                                        QStringLiteral("target_disk_size_bytes"),
-                                        QStringLiteral("backup_volume_guid"),
-                                        QStringLiteral("backup_volume_identity_error")};
+    static const QStringList kFields = {
+        QStringLiteral("non_native_file_system_tool"),
+        QStringLiteral("target_wipe_confirmed"),
+        QStringLiteral("overwrite_confirmed"),
+        QStringLiteral("restore_acknowledged"),
+        QStringLiteral("apfs_cow_mutation_certified"),
+        QStringLiteral("target_disk_unique_id"),
+        QStringLiteral("target_disk_serial_number"),
+        QStringLiteral("target_disk_size_bytes"),
+        QStringLiteral("backup_volume_guid"),
+        QStringLiteral("backup_volume_identity_error"),
+    };
     return kFields;
 }
 
@@ -301,9 +303,11 @@ bool isExtFileSystem(const QString& file_system) {
 }
 
 bool isLinuxSwap(const QString& file_system) {
-    return QStringList{QStringLiteral("Linux swap"),
-                       QStringLiteral("linux-swap"),
-                       QStringLiteral("swap")}
+    return QStringList{
+        QStringLiteral("Linux swap"),
+        QStringLiteral("linux-swap"),
+        QStringLiteral("swap"),
+    }
         .contains(file_system.trimmed(), Qt::CaseInsensitive);
 }
 
@@ -578,12 +582,12 @@ uint64_t quickPartitionTotalBytes(const QVector<uint64_t>& sizes) {
 }
 
 bool quickPartitionSizesAreValid(const QVector<uint64_t>& sizes, uint64_t usable_bytes) {
-    constexpr uint64_t minimum_bytes = static_cast<uint64_t>(kQuickPartitionMinimumSizeMb) *
+    constexpr uint64_t kMinimumBytes = static_cast<uint64_t>(kQuickPartitionMinimumSizeMb) *
                                        kMegabyte;
     if (sizes.isEmpty() || quickPartitionTotalBytes(sizes) > usable_bytes) {
         return false;
     }
-    return std::ranges::all_of(sizes, [](uint64_t size) { return size >= minimum_bytes; });
+    return std::ranges::all_of(sizes, [](uint64_t size) { return size >= kMinimumBytes; });
 }
 
 bool diskNeedsInitializeForQuickPartition(const PartitionDiskInfo& disk) {
@@ -599,22 +603,27 @@ QVector<PartitionOperationRequest> quickPartitionRequests(const PartitionDiskInf
     if (diskNeedsInitializeForQuickPartition(disk)) {
         QJsonObject style;
         style[QStringLiteral("target_style")] = options.value(QStringLiteral("partition_scheme"));
-        requests.append({.type = PartitionOperationType::InitializeDisk,
-                         .target = disk_target,
-                         .payload = style});
+        requests.append({
+            .type = PartitionOperationType::InitializeDisk,
+            .target = disk_target,
+            .payload = style,
+        });
     }
     if (!disk.partitions.isEmpty()) {
-        requests.append({.type = PartitionOperationType::DeleteAllPartitions,
-                         .target = disk_target,
-                         .payload = {}});
+        requests.append({
+            .type = PartitionOperationType::DeleteAllPartitions,
+            .target = disk_target,
+            .payload = {},
+        });
     }
     uint64_t offset_bytes = kFirstPartitionOffsetBytes;
     for (int index = 0; index < sizes.size(); ++index) {
         const uint64_t size_bytes = sizes.at(index);
-        requests.append(
-            {.type = PartitionOperationType::Create,
-             .target = unallocatedOperationTarget(disk.disk_number, offset_bytes, size_bytes),
-             .payload = quickPartitionCreatePayload(options, size_bytes, index)});
+        requests.append({
+            .type = PartitionOperationType::Create,
+            .target = unallocatedOperationTarget(disk.disk_number, offset_bytes, size_bytes),
+            .payload = quickPartitionCreatePayload(options, size_bytes, index),
+        });
         if (size_bytes > std::numeric_limits<uint64_t>::max() - offset_bytes) {
             return {};
         }
@@ -678,14 +687,18 @@ QJsonObject createImagePayload(const PartitionTarget& selected,
     const uint64_t source_offset = offline_source && selected.kind == PartitionTargetKind::Partition
                                        ? selected.offset_bytes
                                        : 0;
-    return {{QStringLiteral("source_path"), source_path},
-            {QStringLiteral("target_path"), image_path},
-            {QStringLiteral("overwrite_confirmed"), overwrite_confirmed},
-            {QStringLiteral("source_size_bytes"), QString::number(selected.size_bytes)},
-            {QStringLiteral("verify_mode"), QStringLiteral("Full")},
-            {QStringLiteral("source_capture_mode"),
-             offline_source ? QStringLiteral("OfflineDisk") : QStringLiteral("LockedVolumes")},
-            {QStringLiteral("source_offset_bytes"), QString::number(source_offset)}};
+    return {
+        {QStringLiteral("source_path"), source_path},
+        {QStringLiteral("target_path"), image_path},
+        {QStringLiteral("overwrite_confirmed"), overwrite_confirmed},
+        {QStringLiteral("source_size_bytes"), QString::number(selected.size_bytes)},
+        {QStringLiteral("verify_mode"), QStringLiteral("Full")},
+        {
+            QStringLiteral("source_capture_mode"),
+            offline_source ? QStringLiteral("OfflineDisk") : QStringLiteral("LockedVolumes"),
+        },
+        {QStringLiteral("source_offset_bytes"), QString::number(source_offset)},
+    };
 }
 
 QJsonObject restoreImagePayload(const PartitionTarget& selected,

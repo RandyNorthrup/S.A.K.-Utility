@@ -5,9 +5,13 @@
 /// @brief Unit tests for RegexPatternLibrary built-in and custom pattern management
 
 #include "sak/app_paths.h"
+#include "sak/no_follow_fs.h"
 #include "sak/regex_pattern_library.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QDir>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -72,6 +76,8 @@ private Q_SLOTS:
     void construction_withNoSavedPatternsDoesNotAbort();
     void persistence_roundTripSavesAndLoads();
     void persistence_saveEmptyListDoesNotAbort();
+    void persistence_refusesAJunctionAtItsName();
+    void persistence_isNeverWrittenThroughAJunctionedFolder();
 };
 
 // -- Per-test Cleanup ---------------------------------------------------------
@@ -83,8 +89,10 @@ void RegexPatternLibraryTests::init() {
     const QString appDir = QCoreApplication::applicationDirPath();
     QFile::remove(appDir + "/custom_regex_patterns.json");
     QFile::remove(QDir(appDir).filePath(QStringLiteral("data/config/custom_regex_patterns.json")));
-    QFile::remove(QDir(sak::app_paths::configDirectory())
-                      .filePath(QStringLiteral("custom_regex_patterns.json")));
+    // removeTree, not QFile::remove: a crashed run of the junction test can leave a junction
+    // here, and removeTree removes the link itself, never what it points at.
+    (void)sak::no_follow::removeTree(QDir(sak::app_paths::configDirectory())
+                                         .filePath(QStringLiteral("custom_regex_patterns.json")));
 }
 
 // -- Built-in Patterns -------------------------------------------------------
@@ -521,6 +529,75 @@ void RegexPatternLibraryTests::persistence_saveEmptyListDoesNotAbort() {
     }
     sak::RegexPatternLibrary reloaded(nullptr);
     QCOMPARE(reloaded.customPatterns().size(), 0);
+}
+
+// Owner ruling 2026-11-11: the custom patterns file is in the data folder, which an elevated
+// process writes, so it is staged in the held config folder and published by name. A junction
+// planted at its name is never written through: NTFS will not rename a file over a folder, so
+// the save fails and the add is not applied, the junction stays, nothing is left staged, and the
+// folder it points at is untouched.
+void RegexPatternLibraryTests::persistence_refusesAJunctionAtItsName() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString config = sak::app_paths::configDirectory();
+    QVERIFY(!config.isEmpty() && QDir().mkpath(config));
+    const QString stored = QDir(config).filePath(QStringLiteral("custom_regex_patterns.json"));
+    QVERIFY(sak::test::createJunction(stored, canary));
+    const auto cleanup = qScopeGuard([&stored] { (void)sak::no_follow::removeTree(stored); });
+
+    sak::RegexPatternLibrary lib(nullptr);
+    const QSignalSpy changed(&lib, &sak::RegexPatternLibrary::patternsChanged);
+    lib.addCustomPattern("linked", "Linked", R"(linked\d+)");
+
+    QCOMPARE(lib.customPatterns().size(), 0);
+    QCOMPARE(changed.count(), 0);
+    QVERIFY2(sak::no_follow::entryKind(stored) == sak::no_follow::EntryKind::Link,
+             "the junction at the patterns file is gone");
+    QVERIFY(QDir(config)
+                .entryList({QStringLiteral("*.sakpart")}, QDir::Files | QDir::Hidden)
+                .isEmpty());
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the patterns were written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
+}
+
+// The patterns file is staged in its folder held without following a link. The folder is an
+// ordinary one when the library opens it and is swapped for a junction to another folder before
+// a pattern is added: the save is refused, the add is not applied, and nothing lands where the
+// junction points (QSaveFile wrote through it).
+void RegexPatternLibraryTests::persistence_isNeverWrittenThroughAJunctionedFolder() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString canary_name = QStringLiteral("canary.txt");
+    const QByteArray canary_bytes = QByteArrayLiteral("must stay exactly this");
+    QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+    const QString folder = root.filePath(QStringLiteral("cfg"));
+
+    sak::RegexPatternLibrary lib(
+        QDir(folder).filePath(QStringLiteral("custom_regex_patterns.json")));
+    QVERIFY(QFileInfo(folder).isDir());
+    QVERIFY(sak::no_follow::removeTree(folder).has_value());
+    QVERIFY(sak::test::createJunction(folder, canary));
+
+    const QSignalSpy changed(&lib, &sak::RegexPatternLibrary::patternsChanged);
+    lib.addCustomPattern("linked", "Linked", R"(linked\d+)");
+
+    QCOMPARE(lib.customPatterns().size(), 0);
+    QCOMPARE(changed.count(), 0);
+    QVERIFY2(sak::test::canaryIntact(canary, canary_name, canary_bytes),
+             "the patterns were written through the junction");
+    QCOMPARE(QDir(canary)
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)
+                 .size(),
+             1);
 }
 
 QTEST_GUILESS_MAIN(RegexPatternLibraryTests)

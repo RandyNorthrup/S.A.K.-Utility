@@ -48,7 +48,7 @@ enum class FlashState {
     Verifying,      // Verifying writes
     Completed,      // Successfully completed
     Failed,         // Failed with error
-    Cancelled       // User cancelled
+    Cancelled,      // User canceled
 };
 
 /**
@@ -65,7 +65,7 @@ struct FlashProgress {
     int completedDrives{};     // Number of drives completed
     QString currentOperation;  // Human-readable description
 
-    double getOverallProgress() const {
+    [[nodiscard]] double getOverallProgress() const {
         if (totalBytes == 0) {
             return 0.0;
         }
@@ -102,7 +102,7 @@ struct FlashResult {
     /// nothing read it back, and the result must say so rather than imply a verify.
     bool verified = false;
 
-    bool hasErrors() const { return !failedDrives.isEmpty(); }
+    [[nodiscard]] bool hasErrors() const { return !failedDrives.isEmpty(); }
     int totalDrives() const { return successfulDrives.size() + failedDrives.size(); }
 };
 
@@ -211,7 +211,7 @@ public:
      */
     [[nodiscard]] bool isFlashing() const;
 
-    /// @brief True while any writer thread of the current run is still running. A cancelled
+    /// @brief True while any writer thread of the current run is still running. A canceled
     ///        run stops reporting isFlashing() at once, while its writers may still be finishing
     ///        their current block; this is the question "has the disk write actually stopped?".
     [[nodiscard]] bool hasRunningWriters() const;
@@ -298,7 +298,7 @@ public:
     ///
     /// Static and public because the Image Flasher has two writers: this coordinator
     /// for raw images, and WindowsUSBCreator for Windows installation media. Both
-    /// honour the same eject-on-completion setting, and they share this so the two
+    /// honor the same eject-on-completion setting, and they share this so the two
     /// paths cannot drift into reporting removal differently.
     static void ejectCompletedDrives(sak::FlashResult& result);
 
@@ -316,7 +316,7 @@ Q_SIGNALS:
      * @param newState New state
      * @param message Human-readable message
      */
-    void stateChanged(sak::FlashState newState, const QString& message);
+    void stateChanged(sak::FlashState new_state, const QString& message);
 
     /**
      * @brief Emitted periodically during operation
@@ -351,7 +351,7 @@ Q_SIGNALS:
     void flashError(const QString& error);
 
 private Q_SLOTS:
-    void onWorkerProgress(double percentage, qint64 bytesWritten);
+    void onWorkerProgress(double percentage, qint64 bytes_written);
     void onWorkerCompleted(const sak::ValidationResult& result);
     void onWorkerFailed(const QString& error);
 
@@ -378,7 +378,7 @@ private:
                          const sak::CompressedImageMeasurement& outcome);
     /// @brief Publish how far through the compressed file the measurement has read.
     void publishMeasureProgress(qint64 compressedRead, qint64 compressedTotal);
-    /// @brief End a run cancelled before any writer existed, with a terminal outcome that names
+    /// @brief End a run canceled before any writer existed, with a terminal outcome that names
     ///        every target as not written, so a caller waiting on one is released.
     void finishCancelledBeforeWriting(const QStringList& targetDrives);
 
@@ -396,9 +396,9 @@ private:
     ///        refuses on a boot disk OR an indeterminate probe. Protects a split-boot
     ///        ESP that lives on a different physical disk than \Windows.
     bool passesBootDiskGuard(const QString& devicePath, int driveNumber);
-    /// @brief Stop a run that was cancelled during its synchronous phase: re-online
+    /// @brief Stop a run that was canceled during its synchronous phase: re-online
     ///        anything already taken offline, publish Cancelled and drop the image
-    ///        handle. Returns true when the run was cancelled (caller must bail).
+    ///        handle. Returns true when the run was canceled (caller must bail).
     bool abortIfCancelled(const QString& reason);
     bool unmountVolumes(const QStringList& targetDrives);
     /// @brief Roll back (clear OFFLINE on) drives already offlined this run when a
@@ -477,7 +477,7 @@ private:
     void retireWorkers(std::vector<sak::WorkerPtr<FlashWorker>>& workers);
     /// Start as many queued workers as the concurrent-write ceiling currently
     /// allows. Called once the workers are built and again each time one finishes.
-    /// Starts nothing once the run has been cancelled or has left Flashing/Verifying,
+    /// Starts nothing once the run has been canceled or has left Flashing/Verifying,
     /// so a cancel cannot be followed by a queued drive quietly starting to write.
     /// MUST be called with m_mutex released (it takes the lock itself and then
     /// starts threads outside it).
@@ -487,7 +487,7 @@ private:
     /// a terminal signal it can never send. MUST be called with m_mutex released.
     void startWorkers(const std::vector<FlashWorker*>& workers);
     /// Record every still-queued (never-started) worker as a failed drive so a
-    /// cancelled run can still reach its finalize predicate. MUST be called with
+    /// canceled run can still reach its finalize predicate. MUST be called with
     /// m_mutex released (it takes the lock itself).
     void markQueuedWorkersCancelled();
     /// Wire one worker's progress/completion/error/abort signals to the coordinator.
@@ -503,37 +503,37 @@ private:
     std::unique_ptr<ImageSource> m_imageSource;
     /// Size a measurement found for this run's compressed image, handed to every worker's source
     /// so none of them decodes it again just to answer size(). 0 when there is none.
-    qint64 m_measuredImageBytes = 0;
+    qint64 m_measured_image_bytes = 0;
     /// The running measurement, or null. Non-null also refuses a new run, so a stale finish cannot
     /// continue a run that has since been replaced.
     QFutureWatcher<sak::CompressedImageMeasurement>* m_measureWatcher = nullptr;
     QFuture<sak::CompressedImageMeasurement> m_measureFuture;
     std::vector<sak::WorkerPtr<FlashWorker>> m_workers;
 
-    mutable QMutex m_mutex;                  ///< Guards m_state, m_progress, m_result
-    sak::FlashState m_state;                 // Protected by m_mutex
-    sak::FlashProgress m_progress;           // Protected by m_mutex
-    sak::FlashResult m_result;               // Protected by m_mutex
-    QSet<const QObject*> m_reportedWorkers;  ///< Workers that reported a terminal (m_mutex)
+    mutable QMutex m_mutex;                   ///< Guards m_state, m_progress, m_result
+    sak::FlashState m_state;                  // Protected by m_mutex
+    sak::FlashProgress m_progress;            // Protected by m_mutex
+    sak::FlashResult m_result;                // Protected by m_mutex
+    QSet<const QObject*> m_reported_workers;  ///< Workers that reported a terminal (m_mutex)
 
     bool m_verificationEnabled;
-    qint64 m_bufferSize;
-    int m_maxConcurrentWrites;
+    qint64 m_buffer_size;
+    int m_max_concurrent_writes;
     bool m_ejectOnCompletion;
     /// Index of the first worker in m_workers that has not been started yet.
     /// Everything before it is running or finished. Protected by m_mutex.
     size_t m_nextWorkerIndex;
     // Initialized in the constructor, not here: ValidationMode is only forward-declared in
     // this header, so its enumerators are not nameable at this point.
-    sak::ValidationMode m_validationMode;
+    sak::ValidationMode m_validation_mode;
     std::atomic<bool> m_isCancelled;
 
-    QStringList m_targetDrives;
+    QStringList m_target_drives;
     /// Targets whose PERSISTENT OFFLINE attribute this run set and has not cleared
     /// yet. Written and read only on the coordinator (run-driving) thread, so it is
     /// not part of the m_mutex set; it exists so a teardown that never reaches
     /// emitTerminalOutcome (destructor, cancel during the synchronous phase) can still
     /// bring the disks back instead of stranding them offline.
-    QStringList m_offlinedDrives;
-    QElapsedTimer m_flashTimer;  ///< Wall-clock for FlashResult::elapsedSeconds
+    QStringList m_offlined_drives;
+    QElapsedTimer m_flash_timer;  ///< Wall-clock for FlashResult::elapsedSeconds
 };

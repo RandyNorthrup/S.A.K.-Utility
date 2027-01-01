@@ -7,19 +7,20 @@
 #include "sak/actions/reset_network_action.h"
 
 #include "sak/action_constants.h"
+#include "sak/app_paths.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/network_adapter_admin.h"
+#include "sak/no_follow_fs.h"
 #include "sak/process_runner.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
-#include <QTemporaryDir>
-#include <QTemporaryFile>
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace sak {
@@ -39,6 +40,24 @@ QString indented(const QStringList& lines) {
         out << QStringLiteral("  ") + line;
     }
     return out.join(QLatin1Char('\n'));
+}
+
+/// @p prefix, the time now as the settings record's name has it, and @p suffix.
+QString backupName(const QString& prefix, const QString& suffix) {
+    return prefix + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")) +
+           suffix;
+}
+
+/// Remove @p folder, made in @p parent, and everything in it, without following a link. The
+/// parent stays held, so the name cannot be swapped first.
+std::expected<void, QString> removeMadeFolder(const no_follow::HeldDirectory& parent,
+                                              no_follow::HeldDirectory folder) {
+    const QString path = parent.filePath(QFileInfo(folder.path()).fileName());
+    {
+        // Closed first: Windows removes no folder that is open without delete sharing.
+        const no_follow::HeldDirectory released = std::move(folder);
+    }
+    return no_follow::removeTree(path);
 }
 
 }  // namespace
@@ -73,7 +92,7 @@ bool ResetNetworkAction::stepFailed(bool timed_out, int exit_code) {
 
 void ResetNetworkAction::execute() {
     if (isCancelled()) {
-        emitCancelledResult("Network reset cancelled");
+        emitCancelledResult("Network reset canceled");
         return;
     }
     setStatus(ActionStatus::Running);
@@ -96,15 +115,15 @@ void ResetNetworkAction::execute() {
         return;
     }
     if (!executeFlushDns(errors)) {
-        emitCancelledResult(QStringLiteral("Network reset cancelled by user"), start_time);
+        emitCancelledResult(QStringLiteral("Network reset canceled by user"), start_time);
         return;
     }
     if (!executeResetWinsock(errors)) {
-        emitCancelledResult(QStringLiteral("Network reset cancelled by user"), start_time);
+        emitCancelledResult(QStringLiteral("Network reset canceled by user"), start_time);
         return;
     }
     if (!executeResetIpStack(errors)) {
-        emitCancelledResult(QStringLiteral("Network reset cancelled by user"), start_time);
+        emitCancelledResult(QStringLiteral("Network reset canceled by user"), start_time);
         return;
     }
     // The stack is reset now. A cancel from here only shortens the waits: stopping without these
@@ -118,13 +137,11 @@ bool ResetNetworkAction::executeRecordSettings(const QDateTime& start_time) {
     Q_EMIT executionProgress("Recording every adapter's settings...", progress::kStep3);
     QString problem;
     auto capture = captureNetworkSettings(m_options.capture_timeout_ms,
-                                          [this]() { return isCancelled(); });
+                                          [this] { return isCancelled(); });
     if (!capture) {
         problem = capture.error();
     } else {
-        const QString folder = m_options.backup_directory.isEmpty() ? networkBackupDirectory()
-                                                                    : m_options.backup_directory;
-        const auto saved = saveNetworkCapture(*capture, folder);
+        const auto saved = saveNetworkCapture(*capture, backupFolder());
         if (saved) {
             m_before = *capture;
             m_settings_backup_path = *saved;
@@ -146,60 +163,67 @@ bool ResetNetworkAction::executeRecordSettings(const QDateTime& start_time) {
     return false;
 }
 
+QString ResetNetworkAction::backupFolder() const {
+    return m_options.backup_directory.isEmpty() ? networkBackupDirectory()
+                                                : m_options.backup_directory;
+}
+
 bool ResetNetworkAction::executeBackupWinsock(QStringList& errors, const QDateTime& start_time) {
     // Step 1: Backup current Winsock configuration BEFORE any destructive reset.
     Q_EMIT executionProgress("Backing up Winsock catalog...", progress::kStep5);
-
-    QTemporaryFile backup_file(QDir::temp().filePath(QStringLiteral("sak_winsock_XXXXXX.txt")));
-    QString backup_error;
-    if (!backup_file.open()) {
-        backup_error = "Failed to create temp file for Winsock backup";
-    } else {
-        const QString backup_path = backup_file.fileName();
-        // Run netsh directly and write its captured stdout to the backup file in
-        // process. Wrapping this as `cmd.exe /C "netsh ... > <path>"` would let
-        // cmd perform %VAR% expansion and metacharacter (& | < >) parsing on the
-        // environment-derived TEMP path, an elevated command-injection vector.
-        const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
-                                              QStringList() << "winsock" << "show" << "catalog",
-                                              sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
-        const QByteArray bytes = proc.std_out.toUtf8();
-        if (stepFailed(proc.timed_out, proc.exit_code)) {
-            backup_error = QString("Winsock backup failed (exit %1)").arg(proc.exit_code);
-        } else if (proc.std_out.trimmed().isEmpty()) {
-            // An exit-0 run with no catalog text is not a usable backup; refuse it rather
-            // than retaining an empty file as the claimed rollback reference.
-            backup_error = "Winsock backup is empty (no catalog captured)";
-        } else if (backup_file.write(bytes) != bytes.size() || !backup_file.flush()) {
-            // Write through the still-open QTemporaryFile handle so there is no by-name
-            // reopen for a reparse/hard-link swap to race (the random name was never
-            // exposed). On any failure the QTemporaryFile auto-removes.
-            backup_error = "Failed to write Winsock backup file";
-        } else {
-            backup_file.close();
-            backup_file.setAutoRemove(false);
-            m_winsock_backup_path = backup_path;
-        }
+    const auto saved = saveWinsockBackup();
+    if (saved) {
+        m_winsock_backup_path = *saved;
+        return true;
     }
+    // Fail closed: do not run a destructive network reset with no rollback
+    // reference captured.
+    errors << saved.error();
+    ExecutionResult result;
+    result.success = false;
+    result.message = "Network reset aborted: Winsock backup failed";
+    result.duration_ms = start_time.msecsTo(QDateTime::currentDateTime());
+    result.log =
+        "Aborted before any change because the pre-reset Winsock backup could not "
+        "be captured:\n" +
+        saved.error();
+    finishWithResult(result, ActionStatus::Failed);
+    return false;
+}
 
-    if (!backup_error.isEmpty()) {
-        // Fail closed: do not run a destructive network reset with no rollback
-        // reference captured.
-        errors << backup_error;
-        ExecutionResult result;
-        result.success = false;
-        result.message = "Network reset aborted: Winsock backup failed";
-        result.duration_ms = start_time.msecsTo(QDateTime::currentDateTime());
-        result.log =
-            "Aborted before any change because the pre-reset Winsock backup could not "
-            "be captured:\n" +
-            backup_error;
-        finishWithResult(result, ActionStatus::Failed);
-        return false;
+std::expected<QString, QString> ResetNetworkAction::saveWinsockBackup() {
+    // Run netsh directly and write its captured stdout to the backup file in process. Wrapping
+    // this as `cmd.exe /C "netsh ... > <path>"` would let cmd perform %VAR% expansion and
+    // metacharacter (& | < >) parsing on the path, an elevated command-injection vector.
+    const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
+                                          QStringList() << "winsock" << "show" << "catalog",
+                                          sak::kTimeoutNetworkReadMs,
+                                          [this] { return isCancelled(); });
+    if (stepFailed(proc.timed_out, proc.exit_code)) {
+        return std::unexpected(QString("Winsock backup failed (exit %1)").arg(proc.exit_code));
     }
-
-    return true;
+    if (proc.std_out.trimmed().isEmpty()) {
+        // An exit-0 run with no catalog text is not a usable backup; refuse it rather
+        // than retaining an empty file as the claimed rollback reference.
+        return std::unexpected(QStringLiteral("Winsock backup is empty (no catalog captured)"));
+    }
+    // Beside the settings record, in a folder held without following a link; the file is staged
+    // and published by name, so a link there is replaced, never written through.
+    const QString folder_path = backupFolder();
+    const auto folder = app_paths::holdFolder(folder_path, true);
+    if (!folder) {
+        return std::unexpected(
+            QStringLiteral("Cannot create the folder for the Winsock backup %1: %2")
+                .arg(QDir::toNativeSeparators(folder_path), folder.error()));
+    }
+    const QString name = backupName(QStringLiteral("winsock-catalog-before-reset-"),
+                                    QStringLiteral(".txt"));
+    if (const auto written = no_follow::replaceFile(*folder, name, proc.std_out.toUtf8());
+        !written) {
+        return std::unexpected(QStringLiteral("Failed to write the Winsock backup %1: %2")
+                                   .arg(folder->filePath(name), written.error()));
+    }
+    return folder->filePath(name);
 }
 
 bool ResetNetworkAction::executeFlushDns(QStringList& errors) {
@@ -213,7 +237,7 @@ bool ResetNetworkAction::executeFlushDns(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("ipconfig.exe")),
                                               QStringList() << "/flushdns",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (stepFailed(proc.timed_out, proc.exit_code)) {
             errors << QString("DNS flush failed (exit %1)").arg(proc.exit_code);
         }
@@ -229,7 +253,7 @@ bool ResetNetworkAction::executeResetWinsock(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                               QStringList() << "winsock" << "reset",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "Winsock reset timed out";
         } else if (proc.exit_code != 0) {
@@ -262,7 +286,7 @@ void ResetNetworkAction::executeNetshReset(const QString& family,
     const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                           QStringList() << "int" << family << "reset",
                                           sak::kTimeoutNetworkReadMs,
-                                          [this]() { return isCancelled(); });
+                                          [this] { return isCancelled(); });
     // netsh exits 1 on a stock Windows 11 when one protected item is refused, although every
     // other item reset and it asks for a restart (VM smoke, 2026-11-09). Read what it printed.
     const NetshResetReading reading = readNetshReset(proc.std_out, proc.exit_code, proc.timed_out);
@@ -291,7 +315,7 @@ bool ResetNetworkAction::executeResetIpStack(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("ipconfig.exe")),
                                               QStringList() << "/release",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "IP release timed out";
         } else if (proc.exit_code != 0) {
@@ -306,7 +330,7 @@ bool ResetNetworkAction::executeResetIpStack(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("ipconfig.exe")),
                                               QStringList() << "/renew",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "IP renew timed out";
         } else if (proc.exit_code != 0) {
@@ -343,50 +367,52 @@ void ResetNetworkAction::executeResetFirewall(QStringList& errors) {
     const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                           QStringList() << "advfirewall" << "reset",
                                           sak::kTimeoutNetworkReadMs,
-                                          [this]() { return isCancelled(); });
+                                          [this] { return isCancelled(); });
     if (stepFailed(proc.timed_out, proc.exit_code)) {
         errors << QString("Firewall reset failed (exit %1)").arg(proc.exit_code);
     }
 }
 
 QString ResetNetworkAction::exportFirewallRules(QStringList& errors) {
-    // Host the backup in a freshly-made, uniquely-named subdirectory instead of a
-    // shared-%TEMP% placeholder. QTemporaryDir creates the directory atomically with a
-    // random name (the underlying mkdir fails if the name already exists), so it is owned
-    // by this (elevated) process and cannot be pre-seeded by another user. netsh then
-    // writes the .wfw for the first time inside a directory only we can write to, which
-    // removes the delete-then-recreate window the old create-placeholder/remove/re-export
-    // sequence opened.
-    QTemporaryDir backup_dir(QDir::temp().filePath(QStringLiteral("sak_fw_XXXXXX")));
-    if (!backup_dir.isValid()) {
-        errors << "Failed to create temp directory for firewall backup";
+    // netsh writes the export by name, so it writes into a folder made for it: a fresh random
+    // name created fail-if-exists (nobody can have planted it or a link in it first) beside the
+    // settings record, held without following a link while netsh writes, so it cannot be
+    // swapped for a link that would redirect the elevated write.
+    const QString parent_path = backupFolder();
+    const auto parent = app_paths::holdFolder(parent_path, true);
+    if (!parent) {
+        errors << QStringLiteral("Cannot create the folder for the firewall rules backup %1: %2")
+                      .arg(QDir::toNativeSeparators(parent_path), parent.error());
         return {};
     }
-    // Verify the freshly-created directory is not a reparse point BEFORE netsh writes into
-    // it: a symlink/junction here would redirect the elevated write off-target.
-    if (QFileInfo(backup_dir.path()).isSymLink()) {
-        errors << "Firewall backup directory is a reparse point; refusing to export";
+    auto folder = parent->createUniqueChild(QStringLiteral("firewall-rules-before-reset-"),
+                                            QString());
+    if (!folder) {
+        errors << QStringLiteral("Cannot create the folder for the firewall rules backup: ") +
+                      folder.error();
         return {};
     }
 
-    const QString backup_path = backup_dir.filePath(QStringLiteral("firewall_rules.wfw"));
+    const QString backup_path = folder->filePath(QStringLiteral("firewall_rules.wfw"));
     const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                           QStringList() << "advfirewall" << "export" << backup_path,
                                           sak::kTimeoutNetworkReadMs,
-                                          [this]() { return isCancelled(); });
+                                          [this] { return isCancelled(); });
     const QFileInfo backup_info(backup_path);
-    if (stepFailed(proc.timed_out, proc.exit_code) || QFileInfo(backup_dir.path()).isSymLink() ||
-        backup_info.isSymLink() || backup_info.size() <= 0) {
-        // Re-check the hosting directory AND the exported file for a reparse point after the
-        // write: either being a junction/symlink means netsh's elevated write may have landed
-        // on a redirected target, so the "backup" is not trustworthy. Refuse it (QTemporaryDir
-        // auto-removes any partial output) and do not proceed to wipe the rules.
+    if (stepFailed(proc.timed_out, proc.exit_code) || backup_info.isSymLink() ||
+        backup_info.size() <= 0) {
+        // The exported file being a link means netsh's elevated write may have landed on a
+        // redirected target, so the "backup" is not trustworthy. Refuse it, remove the folder and
+        // any partial output, and do not proceed to wipe the rules.
         errors << QString("Firewall rules export failed (exit %1)").arg(proc.exit_code);
+        if (const auto removed = removeMadeFolder(*parent, std::move(*folder)); !removed) {
+            errors << QStringLiteral("Could not remove the failed firewall rules export: ") +
+                          removed.error();
+        }
         return {};
     }
 
-    // Keep the backup and its hosting directory on disk as the rollback reference.
-    backup_dir.setAutoRemove(false);
+    // Kept in the data folder as the rollback reference; it outlives this run.
     m_firewall_backup_path = backup_path;
     return backup_path;
 }
@@ -399,7 +425,7 @@ bool ResetNetworkAction::executeResetAdaptersAndCache(QStringList& errors) {
                                                           sak::kTimeoutNetworkReadMs,
                                                           /*no_profile=*/true,
                                                           /*bypass_policy=*/true,
-                                                          [this]() { return isCancelled(); });
+                                                          [this] { return isCancelled(); });
         if (stepFailed(adapter_reset.timed_out, adapter_reset.exit_code)) {
             errors << QString("Adapter restart failed (exit %1)").arg(adapter_reset.exit_code);
         }
@@ -418,7 +444,7 @@ bool ResetNetworkAction::executeResetAdaptersAndCache(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("nbtstat.exe")),
                                               QStringList() << "-R",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "NetBIOS cache clear timed out";
         } else if (proc.exit_code != 0) {
@@ -429,7 +455,7 @@ bool ResetNetworkAction::executeResetAdaptersAndCache(QStringList& errors) {
         const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("nbtstat.exe")),
                                               QStringList() << "-RR",
                                               sak::kTimeoutNetworkReadMs,
-                                              [this]() { return isCancelled(); });
+                                              [this] { return isCancelled(); });
         if (proc.timed_out) {
             errors << "NetBIOS refresh timed out";
         } else if (proc.exit_code != 0) {
@@ -445,10 +471,11 @@ SettleResult ResetNetworkAction::settle(
     QElapsedTimer clock;
     clock.start();
     const SettleProbe probe{
-        .capture = [this]() { return captureNetworkSettings(m_options.capture_timeout_ms); },
-        .now_ms = [&clock]() { return clock.elapsed(); },
-        .sleep_ms = [](int ms) { QThread::msleep(static_cast<unsigned long>(ms)); },
-        .cancelled = [this]() { return isCancelled(); }};
+        .capture = [this] { return captureNetworkSettings(m_options.capture_timeout_ms); },
+        .now_ms = [&clock] { return clock.elapsed(); },
+        .sleep_ms = [](int ms) { QThread::sleep(std::chrono::milliseconds(ms)); },
+        .cancelled = [this] { return isCancelled(); },
+    };
     return waitForSettledNetwork(
         probe, settled, m_options.settle_budget_ms, m_options.settle_poll_ms);
 }

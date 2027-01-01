@@ -59,7 +59,7 @@ public:
     [[nodiscard]] QVector<NetworkShareInfo> listSharesReadOnly(const QString& hostname, bool& ok);
 
     /// @brief Test read/write access to a UNC path (blocking)
-    void testAccess(const QString& uncPath);
+    void testAccess(const QString& unc_path);
 
     void cancel();
 
@@ -70,31 +70,33 @@ Q_SIGNALS:
     /// The enumeration did NOT complete, so @p partialShares is whatever was read before the
     /// failure/cancel and carries no wholeness claim. Emitted INSTEAD of discoveryComplete so a
     /// truncated read can never be consumed as a finished discovery.
-    void discoveryFailed(QVector<sak::NetworkShareInfo> partialShares, QString reason);
-    void accessTestComplete(QString uncPath, bool canRead, bool canWrite);
+    void discoveryFailed(QVector<sak::NetworkShareInfo> partial_shares, QString reason);
+    void accessTestComplete(QString unc_path, bool can_read, bool can_write);
     void errorOccurred(QString error);
 
 private:
     std::atomic<bool> m_cancelled{false};
 
     [[nodiscard]] QVector<NetworkShareInfo> enumerateShares(const QString& hostname,
-                                                            bool testAccess,
+                                                            bool test_access,
                                                             bool& ok);
     /// Emit the single terminal signal for one discovery run: discoveryComplete when @p ok,
     /// discoveryFailed (with the partial list and a reason naming cancel vs enumeration error)
     /// otherwise. Never emits both.
     void emitDiscoveryOutcome(const QVector<NetworkShareInfo>& shares,
                               bool ok,
-                              const QString& displayHost);
+                              const QString& display_host);
     /// Append one NetShareEnum result buffer to @p shares (probing access when asked).
     /// @p shareInfoBuffer is a PSHARE_INFO_1 passed as void* to keep the Windows LAN
     /// Manager headers out of this public header.
-    void appendSharesFromBuffer(const void* shareInfoBuffer,
+    // NOLINTBEGIN(google-runtime-int) ; NetShareEnum's DWORD; no windows.h here
+    void appendSharesFromBuffer(const void* share_info_buffer,
                                 unsigned long entriesRead,
-                                const QString& displayHost,
-                                bool testAccess,
+                                const QString& display_host,
+                                bool test_access,
                                 QVector<NetworkShareInfo>& shares);
-    [[nodiscard]] QPair<bool, bool> testReadWriteAccess(const QString& uncPath);
+    // NOLINTEND(google-runtime-int)
+    [[nodiscard]] QPair<bool, bool> testReadWriteAccess(const QString& unc_path);
 };
 
 }  // namespace sak

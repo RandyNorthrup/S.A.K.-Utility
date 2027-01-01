@@ -6,6 +6,504 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## v0.10.0 (unreleased)
+
+The release after v0.9.4, with the changes below.
+
+Every file added or changed since v0.9.4 passed the commit hooks.
+
+- **Choose your AI provider; saved keys are kept in the app folder's key vault** - The AI Assistant works with a
+  hosted AI provider, with your own key or sign-in, or with a model running on your own PC. Keys and sign-ins you
+  save are kept in the app folder's key vault (`data\credentials`) and travel with the drive. By default the
+  vault has no passphrase, so anyone with the drive can read the saved keys; set a passphrase in AI Accounts and
+  the vault is encrypted (AES-256-CBC with HMAC-SHA256, its key derived from the passphrase with PBKDF2 at
+  600,000 iterations). A key can also be kept for this session only, and is then never saved. The OpenAI key
+  saved by v0.9.3 or v0.9.4, which was encrypted for your Windows account, moves into the vault the first time S.A.K.
+  starts on the PC and Windows account that saved it, or, if the vault already has a passphrase, when you unlock
+  the vault in AI Accounts there (anywhere else it is left as it is, until you save a new OpenAI key, which
+  replaces it); without a passphrase, anyone with the drive can then read it.
+- **The AI chat's "/" menu offers /report, and the chat names no other coding agent** - The chat's "/" menu
+  offers /report beside /compact and /clear, the chat's menu has an Instructions entry that adds a file of
+  instructions to the chat, and the chat page names no other coding agent or editor (chat UI bundle
+  0.18.2-sak.1).
+- **The AI chat can offer fork and rewind without rewinding code** - The chat page can now hide the
+  user-message menu's "Rewind Code to Here" and "Fork and Rewind" on their own, and S.A.K. keeps them hidden, so
+  fork and rewind can show without the two items S.A.K. does not offer (chat UI bundle 0.18.2-sak.3).
+- **The AI chat's history shows no archive and no Save** - The chat page can now hide the history list's Archive
+  button and its Delete key, and its Save, on their own, and S.A.K. keeps them hidden, so the history shows no
+  control S.A.K. does not offer (chat UI bundle 0.18.2-sak.4).
+- **Retry brings the AI chat back as it is, with Stop while a reply runs** - When the chat page fails and you press
+  Retry while a reply is still being written, the new page now shows the chat as it stands: your message and the
+  reply so far, each once (including what was written while no page was shown), and Stop, which still stops the
+  reply. Before, the page came back as it was before you sent the message, with Send instead of Stop, so the
+  running reply could not be stopped from it. A Retry after the reply has finished shows the reply and Send.
+- **More of the AI chat's page is in US English** - Five more of the chat page's English tips and labels that
+  used British spelling, among them the /compact and /handoff tips, now use US spelling like the rest of S.A.K.
+  (chat UI bundle 0.18.2-sak.5).
+- **The AI chat comes back when its page stops** - When the AI chat's page stopped unexpectedly (its browser
+  process ended), the chat stayed blank until S.A.K. was restarted. It now says the chat stopped and offers
+  Retry, which brings the chat back as it is, with Stop while a reply is still being written.
+- **The AI chat compacts a long chat on its own** - When a chat comes close to filling the model's context window
+  (for a model whose window S.A.K. knows), or the model refuses a request as too long, the AI chat now summarizes
+  the conversation so far and carries on from the summary, as /compact does, and shows it in the chat. It may
+  also do so earlier, when a summary saves more than it costs. Automatic compaction is on because it passed
+  S.A.K.'s own paired evaluation on OpenAI's gpt-5.4-mini and Google's gemini-3.8-flash: with it, the assistant
+  passed the required share of test tasks, recalled every fact from before the summary, and read 24% to 31%
+  fewer input tokens on long chats than without it.
+- **Hiren's BootCD PE downloads work again** - Hiren's released version 2.0.3 on December 29, 2026 with a new
+  website and a new file name. S.A.K. could no longer read the page, offered version 1.0.8 and then refused the
+  4.4 GB it had downloaded, because the vendor's link delivered the new version. S.A.K. now reads the new page
+  and downloads the version it names. The note that Secure Boot must be turned off is gone: Hiren's says that
+  version 2.0 and later start with it on, and Ventoy asks to enroll its key the first time on each PC.
+- **A restore's temporary file names cannot be predicted** - When a user profile restore replaces a file, it
+  first writes the new copy under a temporary name with a random part. That part now comes from Windows' own
+  random generator, as S.A.K.'s other temporary names do, so another program on the PC cannot work out the name
+  and get in the restore's way.
+- **Known issue: a question may not show again after Retry** - After Retry, a question the AI chat was waiting
+  on may not show again. Press Stop and send your message again.
+- **Files, folders and links never open with administrator rights** - When S.A.K. runs as administrator,
+  everything it opens for you (a report, a folder, a web or mail link, an Explorer window, a Settings page, a
+  browser on its extensions page) now opens at your own level, through Windows itself, instead of inheriting
+  S.A.K.'s administrator rights. If Windows cannot do that, nothing is opened and S.A.K. says why, naming the
+  file or address so you can open it yourself. Tools that need administrator rights on purpose (BitLocker,
+  Optimize Drives, the network troubleshooter, the terminal and Notepad in the file explorer) are unchanged.
+- **Security: the chat page's picture request carries one exempt field** - A web page never hands S.A.K. a
+  field whose name reads as a secret (a token, a password, a key); such a message is refused whole. One named
+  field in one message is now exempt: the chat page's request for a picture ("attachMedia") names it by a
+  "pathToken", which S.A.K. discards unread and never logs, shows or sends back; the picture comes from
+  S.A.K.'s own file dialog. The same name anywhere else, nested, or spelled another way is still refused.
+- **Unattended refuses what it used to ask about** - In the AI Assistant's Unattended mode, a step that can erase
+  data or stop Windows from starting (erasing a disk, changing partitions, editing boot settings, deleting
+  backups), a command S.A.K. cannot inspect, and anything that controls another app, a web page or the clipboard
+  is now refused, with a line in the chat that says so. Before, such a step stopped and waited for an answer. Use
+  Assisted for these: it asks before every command and every change.
+- **Run a workflow from Workflows** - A workflow opened in Workflows can now be run there, without the chat:
+  Step by step asks before every step, and Run all asks its questions once, up front (whether to go ahead, listing
+  every package the run would install, remove or download, and whether to make a restore point), then runs
+  without stopping. Each step goes through the same checks, approvals and tools as an AI Assistant request; a
+  high-stakes step is always confirmed in a S.A.K. dialog, never on the page. Each change a run makes to the PC is
+  recorded in that run's change log, with how it was approved and its result.
+- **Workflows: a canvas that stops comes back** - If the workflow canvas stops, the workflow is shown as an
+  outline, with Show canvas to bring the canvas back, and a run that was open is shown on it again. Before, the
+  canvas stayed blank until S.A.K. was restarted.
+- **The AI Assistant can run a workflow in the chat** - Ask for a fix a workflow covers and the AI Assistant can
+  run that workflow right in the conversation: it shows the workflow's checklist as it goes, asks you for any
+  details the workflow needs, and asks for your approval before a step that changes the PC, exactly as it does for
+  its own actions (a high-stakes step is still confirmed in a S.A.K. dialog). Steps that only need looking at are
+  done by the assistant, which tells you what it found. If you stop the chat, a step the workflow always runs at
+  the end still runs only when it needs no approval; one that would need your answer is skipped and marked so.
+  Every step is kept in the run's record in Workflows, and each change to the PC in its change log.
+- **Your own workflows from earlier versions come across** - Workflows you made for the AI Assistant in an earlier
+  version (the files in `data\ai\workflows`) are converted into the Workflows tab the first time it opens, each
+  saved as your own workflow with a note saying it was converted, and its old file moved to `data\flows\legacy`.
+  One that cannot be converted is never dropped: its file stays where it is, and it is listed with the reason in
+  `data\flows\conversion-report.json` and in the log. A workflow is converted only once, and the old built-in
+  workflows are not converted again: the Workflows tab's own built-ins replace them. Attaching a workflow in the
+  AI Assistant and pressing Send no longer starts it with its own input prompts; the request goes to the AI with
+  the workflow attached, and the AI asks for anything missing in the chat.
+- **Built-in workflows are pinned** - Every built-in workflow, and every command its steps run, is listed with
+  its SHA-256 in a manifest built into S.A.K. (`resources/flows/builtin-manifest.json`, written by
+  `scripts/builtin_flow_manifest.py`). A test fails when any built-in differs from it, so a changed command cannot
+  ship without the manifest being written again. A built-in workflow's step whose command is exactly the pinned one
+  (and fills in nothing you typed) is no longer stopped only because S.A.K. cannot read inside it: in Run all
+  (Unattended) it runs instead of being refused as a command that cannot be inspected, and in Step by step it is
+  asked about like any other change. Every other check still applies, a step marked catastrophic stays
+  catastrophic, and the same command in your own workflow, a copy of a built-in or the AI's own request is judged
+  exactly as before.
+- **Workflow steps their tools refused every time now run** - Every download step of a workflow run (from the
+  Workflows tab or the chat) was refused with "No active AI session for download": a workflow run gave its steps no
+  place to keep files. A run's files (downloads, offline bundles, reports) now go to that run's own folder under
+  S.A.K.'s data folder, beside its record and change log. Windows Update repair's repair step and Malware removal's
+  Defender quick scan asked for a 90-minute time limit, which S.A.K.'s command runner does not allow (5 seconds to
+  60 minutes), so both were refused too; they now allow 60 minutes. A workflow's shell step is now checked for that
+  range when it is saved, so a time limit the runner would refuse is caught there instead of when the step runs.
+- **Run all (Unattended) in the Workflows tab makes its restore point** - When you start a workflow with Run all and
+  choose a restore point, S.A.K. now creates it before any step runs, without freezing the window while Windows
+  makes it. Before, the tab could not make one at all and only said so. If it cannot be made, S.A.K. asks whether to
+  go on without one; Stop is the default and what Escape does, and the run starts only if you choose to go on.
+- **Run all (Unattended) in the Workflows tab asks for administrator rights once** - When S.A.K. itself runs without
+  administrator rights, a Run all workflow could stop on a Windows administrator (UAC) prompt part-way through: at
+  its first step that needs them, and again after about five quiet minutes, because the run held a different helper
+  from the one its steps use. The run now holds the helper its steps use for its whole length, so it asks once, when
+  it starts.
+- **One Unattended run at a time, across the Workflows tab and every chat** - Unattended (Run all) lets S.A.K. change
+  the PC without asking at each step, so only one thing may use it at a time: a run in the Workflows tab, a chat whose
+  turn is running in Unattended, or a workflow a chat started in Unattended. Anything else that asks for Unattended
+  meanwhile is refused, and the refusal names what holds it. A chat and a workflow it starts itself share Unattended,
+  but that workflow still asks its own "turn Unattended on?" question; the chat's answer is never reused.
+- **Windows Update Repair gives DISM and SFC an hour each** - The workflow's repair step ran DISM ScanHealth, DISM
+  RestoreHealth and sfc /scannow and then started the update services, all within one 60-minute limit. On a slow PC
+  DISM alone can take most of that, so the step could be stopped part-way. DISM RestoreHealth, sfc /scannow and
+  starting the services are now three steps with 60 minutes each, and the repair stops at the first that fails.
+  ScanHealth is gone: the workflow's first step already checks the component store with CheckHealth. A workflow step
+  stopped at its time limit now says it timed out after its limit (for example "60 minutes") and may just need longer
+  on this PC, where it said only "Command timed out".
+- **A Mac disk with a very full folder is refused up front, in plain words** - Saving changes to a Mac (APFS) disk
+  rebuilds its whole file index and can keep a folder only up to 999 items. A disk with a fuller folder anywhere
+  was refused with "directory '...' has too many entries to preserve safely", and one kind of save copied the
+  whole disk image before saying so. Every folder is now counted first, before anything is copied or written, and
+  the refusal names the fullest folder and its item count, states the limit, says nothing was changed and that the
+  limit is lifted in a coming update.
+- **Copying folders off a disk never skips items quietly** - Copying a folder out of a Mac, Linux or other disk
+  image (and copying a folder onto one) stopped at 10,000 items in any one folder and 32 folders deep, skipped the
+  rest, and finished as a copy with warnings. There is no per-folder count limit now; a folder too deep, or too big
+  to hold in memory while copying, stops the copy, names the folder and how many of its items were not copied, and
+  the copy is marked failed.
+- **APFS image outputs never follow a link** - An APFS image edit or build (format, file and folder changes,
+  snapshots, resize, relabel, repair) wrote its output through a junction planted at the output's folder. Each
+  output is now built under a temporary name in its folder, held so the folder cannot be swapped, flushed to the
+  disk, and given its real name only when the edit succeeds; a junction in the way is refused, and a failed edit
+  leaves nothing behind.
+- **HFS+ write-back puts the volume headers down last** - When an HFS+ operation copies its finished image back to
+  the partition, the two volume headers are now written after everything else, behind a flush, and flushed again,
+  so a power cut mid-copy leaves headers that do not point at half-written data.
+- **HFS+ saves put a file's data on the disk before the entry that names it** - Writing a file to an HFS+ disk
+  (create, replace, grow, truncate, a compressed file, a symbolic link, an extended attribute with its own data)
+  wrote the file's data and its catalog entry in place with nothing ordering them, so a power cut could leave the
+  file listed at its new size with old bytes in it, silently. The data is now flushed to the disk before the
+  entry is written; if that flush fails, the save stops before the entry is written.
+- **A save that would overfill a Mac folder is refused before it starts** - A save to a Mac (APFS) disk that saw 999
+  items in a folder could add the 1,000th, and the next save was then refused. Adding a file, folder, link, clone
+  or a file moved in is now refused up front when that folder would then hold more than 999 items; the message
+  names the folder and how many items it would hold, and nothing is changed. Replacing a file in a full folder
+  still works.
+- **The new AI chat's engine** - The chat that replaces the old AI panel has its own engine,
+  separate from the window. Each message is one turn that always ends exactly once, and Stop works at every point of
+  it, including the moment between a tool finishing and the next request. A message typed while the assistant works
+  reaches it at its next step and is never dropped. Every tool call gets an answer, even after a Stop, so a chat no
+  longer breaks after one. Reads run up to four at a time while anything that changes the PC runs alone. A failed
+  turn says why in plain words; a server error or a rate limit no longer marks the key as bad. A reply cut off at the
+  model's length limit is continued once. A passphrase-protected key vault is unlocked in S.A.K.'s own dialog before
+  the first request, never mid-turn. A workflow attached to a message, or a call that was waiting for approval when
+  S.A.K. closed, runs before the first request; what a tool returns reaches the model marked as data, never as
+  instructions.
+- **The new AI chat's page and its view** - The chat's page is compiled into the program, pinned
+  file by file, and refused whole if a single byte of it changes; its third-party parts are credited in the license
+  list. The view that shows it in the AI tab is made only after the window has painted, with a busy
+  line in its place meanwhile, says plainly why when the browser part cannot load, and offers Retry when the page is
+  not ready within ten seconds instead of spinning. The chat talks to the app in a fixed order and refuses anything
+  else; it speaks only to the model API. The questions a page must never answer (starting Unattended, the
+  restore-point question, a step that can destroy data or asks for administrator rights) open S.A.K.'s own dialog,
+  with no button pressed by a stray Enter. A setting lets the chat use the graphics card, with a note that the
+  driver then keeps a cache file in the Windows user folder.
+- **The new AI chat keeps its chats** - Each chat is kept in its own folder inside the app's
+  data folder, one line at a time and only ever added to, and a chat opened again after S.A.K. restarts shows what
+  it showed and carries on from where it stopped. A chat that was still working when S.A.K. closed opens with that
+  turn stopped and any approval it was waiting for closed, to be asked again; nothing runs just because a chat is
+  opened. A chat can be forked into a new one from any of its messages, or rewound to before one with that
+  message back in the box; the original is never changed and stays in the list. A new chat takes its title from
+  its first message and can be renamed. Chats from earlier versions open read-only, with a note to continue in a
+  new chat.
+- **The new AI chat writes a report of a chat** - Typing /report (or /report md, /report txt)
+  writes the chat as an HTML, Markdown or plain-text report: what was asked, what ran, what failed and why,
+  approvals still waiting, and the files the chat made. Secrets are taken out, and the report is saved only in
+  the chat's own reports folder. Open report, Open folder and Save a copy... appear under the chat; a copy goes
+  only where you pick it. The AI panel's Generate Report now uses the same report code.
+- **Duplicate finder: adding folders no longer stalls** - The folder summary counted every file to scan with the
+  window frozen; it now says it is counting and fills in the count when it is ready.
+- **Email Inspector: opening a mail store no longer freezes the window** - Opening a PST, OST or NST read the whole
+  store's structure with the window frozen, which on a large mailbox looked like a hang. The window now says which
+  file it is opening, shows its progress bar and offers Stop; stopping leaves nothing half open.
+- **File Explorer: a column hidden in one pane stays hidden** - In dual pane, a column hidden in one pane
+  no longer reappears after the other pane is resized.
+- **File Explorer: Undo, Redo and Flatten keep the window alive** - Undoing or redoing a move or copy, and
+  flattening a folder, froze the window until the files had moved; it now paints throughout and says what is
+  happening.
+- **Image Flasher: Flash answers at once** - Choosing how to write a large image looked inside it with the window
+  frozen; it now says what it is doing, and the progress page appears before the write starts.
+- **The email preview shows a message the way a mail program does, and nothing in it can act** - The Email
+  Inspector's preview (and the calendar's appointment pane) now shows an HTML message in the shared built-in web
+  view, locked down: no script runs, nothing is fetched from the network, the message's own pictures are shown, and
+  the message sits on white in both themes. A picture too large to show leaves the message as text with a notice,
+  never opened anywhere else. Clicking a link asks first, showing the whole address and the real site (an
+  international name also in its xn-- form); only web and mail links open, and only on Yes. Without the built-in
+  view, the message is shown as text under a plain notice. Opening the Email Inspector loads nothing of the web view
+  until the first HTML message.
+- **The Images switch fetches only from the internet** - With Images on, S.A.K. Utility downloads a message's remote
+  pictures itself. It now refuses any address that points at this PC or the local network (checked on every
+  redirect, at most three), sends no cookies and no login, stops a picture past 512 KiB as it arrives, gives up on a
+  slow server, and keeps only real png, jpeg, gif, webp or bmp pictures.
+- **Mail text is never read as formatting** - A store's name in the status line, a folder in a search result's
+  tooltip and an event's subject in "Exported With a Note" are shown exactly as written; a crafted name could
+  render as markup before. The contact card loads no picture or file named in it.
+- **Image Flasher Settings, Calendar and Contacts open at once** - Image Flasher Settings sized its download caches,
+  and the email Calendar and Contacts read every event or contact, before they appeared. They open at once and say
+  what they are reading; Calendar and Contacts can be stopped.
+- **Partition Manager: reading a Mac or Linux file system keeps the window alive** - Browsing, checking, extracting
+  from and exporting an HFS+, APFS or ext file system read the disk with the window frozen; it now paints throughout
+  and says what is being read.
+- **The backup and restore wizards answer at once** - Scan Users sized every profile on the PC while the window
+  froze; it now runs in the background with a count and Stop, and reads each folder once instead of twice. The
+  restore's Map Users step read every account's sizes only to list their names; it lists them without sizing. Known
+  Networks Scan, the backup location box (checked once typing pauses) and the encrypted backup's password check no
+  longer freeze the window either. Their buttons read Back, Next and Skip.
+- **Customize Selected User opens at once** - In the backup wizard, Customize Selected User showed nothing at all
+  until it had listed every folder of the profile, AppData included, which on a large profile looked like a stall.
+  The dialog now opens at once, fills in each folder as it is read with a count of what has been read and a Stop
+  button, says which folders could not be opened and why, and lists the same folders, sizes and choices as before.
+  A folder with more than 500 entries also keeps its check box now; it had none, so a large Downloads could be
+  neither ticked nor unticked there.
+- **Every text button is one height, the fields' height** - Buttons with text stood 36 px tall beside 32 px fields,
+  dialog buttons 34, and a row of a field and buttons did not line up. Every button that shows text is now 32 px,
+  the height of a single-line field, with its text box a full line tall; icon-only buttons keep their squares and
+  action cards their 48 px.
+- **Wizards say Back, Next and Finish** - The Partition Manager wizards and the Wi-Fi QR dialogs showed "< Back" and
+  "Next >", the arrows drawn with "<" and ">". Their buttons now say the words alone.
+- **Wi-Fi's Location header option is a check box** - In both QR dialogs it was a slider switch beside the format
+  check boxes. The Log switch is now the only slider switch in the app.
+- **AI replies render formatting instead of showing raw markdown** - The assistant's replies showed their markdown
+  as written ("**Chat and Research mode**"). Headings, bold and italic, lists, inline code, code blocks (in Consolas
+  on an inset surface) and links now render; HTML in a reply stays plain text, a picture it names is not loaded, and
+  links are not followed. Copy still gives the reply as written. The transcript also drops the "PROMPT:" and
+  "ASSISTANT RESULT:" labels (your messages sit on the right, replies on the left), sits on one surface instead of a
+  band per message, and puts each reply's copy button at its top right.
+- **Every list, table and tree lights its whole row** - Pointing at a row, selecting it and the alternate-row shading
+  now fill the row from edge to edge: a table's cells and the empty space past its last column, and a tree's
+  indented part too, in one color; a table lit only the cell under the pointer. Lists picked by their check boxes
+  (the backup and restore wizards' application, application data, network and folder lists, and the Windows ISO
+  download's extra editions) light under the pointer and show no other selection, and section headers do not light.
+- **A selected row in a check-box table no longer looks ticked** - Tables with check boxes whose selected row also
+  fills a details pane (the backup user and restore mapping tables, Advanced Uninstall's programs and leftovers, the
+  email inspector's list and attachments, Wi-Fi Manager's networks) show the selected row in a soft gray band with
+  its text in the normal color, in place of the blue a ticked box is drawn in.
+- **One row to choose where a file tool works** - File Organizer, Duplicate Finder and Advanced Search each had a
+  target list with Refresh, Scan Disks and Add Raw/Image beside it, and File Organizer a second row for the folder and
+  Browse. One row replaces them: type a folder or choose a drive from its list, or Browse. "+ Add raw disk or
+  image..." and "Scan disks..." are at the top of the list; the drives are read again each time the list opens, so
+  there is no Refresh button, and a slow drive no longer holds the window. A typed folder is found on the drive it
+  is on.
+- **File Organizer's settings are in its Log row** - "If a name exists" (Rename, Skip, Overwrite) and "Create
+  category subfolders", each with its info button, are at the right of the Log switch's row; the Settings button and
+  its dialog are gone. Add Category, Remove Selected and Reset to Defaults moved into the row with Preview and
+  Organize Files, so the category table has their row's height.
+- **Pick several regex patterns without reopening the menu** - Advanced Search's Regex Patterns menu showed no check
+  boxes and closed on every choice. Its entries are check boxes, it stays open while they are ticked, Esc or a click
+  outside closes it, and the button reads "Regex Patterns (2)" while two are ticked. File Explorer's column chooser,
+  its sidebar's "Show sections" and its Tags menu work the same way.
+- **Button icons read as their text does** - The File Explorer's icons were drawn in the window's text color, so on
+  the theme's blue buttons they were dark slate on blue beside white text. Every gray, black or white one-color icon
+  on a button is now drawn in that button's text color: white on a colored button, the theme's text on a plain one,
+  and the disabled text color while the button is disabled, in both themes. An icon whose color means something
+  (Partition Manager's cyan undo and redo, a red or green status mark) and multi-color icons keep their colors.
+- **A drop-down's Add action can be its top entry** - The app has one way to put "+ Add <thing>..." at the top of
+  a drop-down, above a separator, so choosing it runs the add and keeps the choice you had (or picks the item you
+  added); it is never left as the drop-down's value, and the arrow keys and the wheel pass over it.
+- **A tab's status and actions sit in one place on every tab** - The tab or sub-tab on screen shows its status,
+  counts and color key in the main window's status bar, in place of "Ready", and its actions right-aligned in the
+  Log row at the foot of the page; a tab holding sub-tabs shows the open sub-tab's. When the window is narrow the
+  color key goes first, then the smaller items, and the main item is shortened last, all of it in its tooltip. The
+  Vulnerability Scanner's scan summary is shown this way too.
+- **Counts and actions where every page keeps them** - Advanced Search, Advanced Uninstall, Email Tools (the
+  inspector and the OST converter), File Organizer and Duplicate Finder each drew their own status row, count labels
+  or button bar. Their status and counts ("12 matches, 3 files", "251 programs", "Total: 40 GB", "100 items") and
+  Advanced Uninstall's name-color key are in the main window's status bar while the page shows, and their actions
+  (Settings, View Report, Save Selected Email, Convert All, Cancel, Stop) are at the right of the page's Log row.
+  The email preview's Images and HTML switches are check boxes there.
+- **Image Flasher's steps are in the footer row** - The image page offered Next and a Back with nothing to go back
+  to, and the step buttons had a row of their own above the Log switch. Once an image is chosen, Flash to Disk opens
+  drive selection, which offers Back and Flash; while a write runs only Cancel shows, and Flash Another starts over.
+  Settings and every step button are in the Log switch's row, "Flash!" reads "Flash", and the drive count is in the
+  status bar.
+- **No administrator banner** - "Some operations on this tab require administrator privileges. You will be prompted
+  when needed." is gone from App Installation and Image Flasher; the status bar's elevation indicator and Run as Admin
+  remain.
+- **Partition Manager's color key and pending count are in the status bar** - The disk map's color key in the Log
+  switch's row and "0 Operations Pending" over the queue show in the status bar while Partition Manager is shown.
+- **Wi-Fi Manager's actions are in the footer row** - Generate QR Code, the script and profile exports and Scan Known
+  Networks had a row of their own over Network Management's Log switch row; they are in that row now.
+- **Warnings and errors keep their color in the status bar** - Email Tools' "Export INCOMPLETE" and "Error:"
+  messages read in the error color, a canceled search and an export with notes in the caution color, and the
+  Duplicate Finder's last results in the caution color when it found duplicates and the success color when it
+  found none, as they did on the panels' own status lines, in both themes.
+- **No idle status lines in Diagnostics** - "Status: Not Running" and "Suite not started" are gone: the stress
+  test's and the full suite's status lines appear when the run starts and keep its result after it ends.
+- **File Explorer's status is in the status bar** - The explorer's own status row (item count, selection,
+  target summary) and each pane's status line are gone. The main window's status bar shows the active pane's
+  target, provider and access, its item count and, while something is selected, the selection's count and size;
+  in dual-pane mode it swaps to the other pane's when that pane is clicked.
+- **File Explorer lists each drive once** - The sidebar's This PC section listed every local place a second time,
+  under Mounted Volumes too, and after Scan Disks a drive with a letter was listed again under its partition's name
+  ("Disk 0 Partition 3 - NTFS"). This PC is gone from the sidebar and its Show sections menu; Mounted Volumes lists
+  each drive and folder once, and a partition with no drive letter is under Disks and Partitions only.
+- **File Explorer's sidebar reads as sections** - Section titles are smaller, semibold and muted, start left of the
+  places under them and have space above, with a thin line between sections; every place is one height. A section
+  with nothing in it is left out (Scan Disks and Add Raw/Image stay at the foot). "[Writable]" no longer follows
+  every place: a read-only place says "Read-only" in small muted type, and each place's tooltip still says which.
+- **File Explorer's command bar buttons are one height** - The selection and sort buttons stood 3 px taller than
+  Cut, Copy and the other icon buttons beside them. Every icon button in the command bar is now the app's compact
+  button height. The selection button's menu arrow also ran into the sort icon beside it: a button with an icon
+  and a menu arrow is now as wide as the two need with the bar's padding at each end, so every pair of buttons
+  keeps the bar's gap between them. Cut, Copy and the other buttons with only an icon are the compact square, the
+  icon in its middle.
+- **File Explorer's command bar fits a narrow window** - With the details pane open in a window about 1000 px wide,
+  the command bar was wider than its pane and squeezed its buttons: "+ New" lost its left edge and the New and View
+  menu arrows ran into their text. Buttons now keep their full width, and commands that do not fit leave the bar
+  from its end (the details-pane toggle, View, Sort and Selection, then Properties back to Cut) for a "More" menu
+  button at its end, whose menu offers them in the same order with their icons, shortcuts and state; they return
+  to the bar as it widens, and New always stays. The file list stays the main area: the sidebar and the details
+  pane open at their narrowest and the list takes the rest, until you drag a divider.
+- **File Explorer's sidebar buttons are never cut short** - In the sidebar at its narrowest, "Scan Disks" and "Add
+  Raw/Image" were cut to "Add Raw/Ima...". They are icon buttons now, the compact square like the settings button
+  beside them, each named in full in its tooltip and to screen readers; in the narrow icon-only sidebar the three
+  stack one above another instead of running past its edge. The back, forward, up and refresh buttons
+  and the sidebar toggle sit 6 px apart, the app's gap for a row of small buttons, in place of 4.
+- **Icon buttons beside a box are square** - An icon button on the same row as a text box is now exactly as wide as
+  it is tall, the box's height, with its icon whole in the middle: File Explorer's address-row buttons (sidebar
+  toggle, back, forward, up, refresh, search, command palette and status center) were 36 px wide, and Wi-Fi
+  Manager's previous and next match and show-password buttons 49 px. The explorer's narrow-window "..." opens its
+  menu without a chevron beside it.
+- **Groundwork for web pages inside the app** - The parts the AI chat, the workflow canvas and the email preview will
+  use to show a web page: one shared host that loads only pages compiled into the program, or content with
+  JavaScript off and nothing fetched, each in a profile that keeps nothing on disk, with links handed back to the app
+  instead of followed and the page painted in the app's own theme colors. It sets itself up in an empty folder of its
+  own in the app's data folder that only the system, administrators and the person running the app can change, not
+  in the Windows system folder. An email is cleaned of scripts, frames and redirects, shown on white with only the
+  images it carries (as text, with a notice, when they are too large), and loaded exactly once. The app's own pages
+  reach the app through one small object that their scripts cannot touch directly, which drops a flood of messages
+  and refuses to hand a page a password or key the app holds. With a debugging port asked for in the environment,
+  the web view does not start and says why. Pages are drawn in software by default, so no graphics driver
+  writes a cache outside the app's folder; a setting turns the graphics card on (never when the app runs as
+  administrator). The browser part is loaded only when a page is first shown, and if its files are missing or
+  damaged the app says so plainly and keeps running. The package gains one small file the app checks and holds,
+  as it holds its other program files, before running as administrator.
+- **File Explorer's small buttons sit 6 px apart** - The search, command palette and status center buttons at the
+  end of the address row, and the sidebar's Scan Disks, Add Raw/Image and settings buttons (in a row, or stacked in
+  the narrow sidebar), were 4 px apart; they now use the app's 6 px gap for a row of small buttons.
+- **File Explorer's Path column shows whole paths** - Shown from the column chooser, the Path column was squeezed
+  to a sliver beside Name, so every path read "...", and a wider one broke a path at a space and cut its end. It now
+  takes at least 240 px, and each path is one line shortened in the middle, so the drive and the file name both
+  show; the whole path is in its tooltip. Ctrl+C still copies the selected files; Copy path copies their paths.
+- **Partition Manager's Scan Disks icon is sharp at 150%** - Its white icon was drawn half as large again as the
+  button shows it and then shrunk, which blurred it; it is now drawn at exactly the size shown. The AI Assistant's
+  button icons (Send, Stop and its other small buttons), drawn the same way, are fixed with it.
+- **Programs the app starts never start in its web folder** - Every program, file or folder the app starts or opens
+  (the tools it runs, an AI command, a browser, an MCP server, iPerf3 and its firewall rule, a folder opened in
+  Explorer, a report, a file's properties) is now given the folder the app started in as its working folder, rather
+  than inheriting whichever folder the app is in at that moment. While a web page is being set up, that is the app's
+  own web folder, and a program started then would have kept that folder in use after the app closed. The check
+  that looks for a launch without a working folder now fails on any it finds.
+- **Web links open the browser in the app's starting folder** - The help buttons (feature request, bug report, wiki,
+  Discord), the links on the About tabs, the Microsoft download page and a Linux distribution's homepage opened the
+  browser in whichever folder the app was in at that moment, which on a flash drive kept the app's folder in use
+  while the browser ran. They now give the browser the folder the app started in, as every other program the app
+  starts gets, and only an http or https address opens in the browser; anything else is refused and logged.
+- **Long status messages keep their end** - A status-bar message too long for the bar was cut where the bar ended:
+  Reset Network's result lost the folder it had saved the old settings to ("saved to C:\SA"). A message that does
+  not fit is now shortened in its middle, keeping what happened and the file or folder it names, and the whole
+  message is in its tooltip.
+- **The tab strip shows whole tabs** - With the window too narrow for every tab, the strip scrolls, and the tab
+  beside an arrow showed as a piece ("ager" of Partition Manager). Only whole tabs show now; the arrows say there is
+  more.
+- **A full format says how long it has left** - While Windows carries out a step S.A.K. Utility cannot stop (Wipe
+  Disk's full format, a full format of a new or existing partition, a file system scan), the notice said "No time
+  estimate is available". It now shows how far Windows says it is and, once the share has grown five points, the time
+  left at the rate so far ("40% done, about 4 minutes left"); on a 61-minute full format of a USB stick it was within
+  four minutes of the real end from 6% on, and within a minute at each quarter. A defragmentation or ReTrim shows its pass's share, since
+  Windows does not say how many passes it makes; a shrink, which Windows reports nothing for, says so.
+- **The helper and the writers carry the app's icon** - The administrator prompt for the elevated helper, and
+  Explorer for the APFS and HFS+ writers, showed Windows' generic program icon; they show S.A.K. Utility's.
+- **Sanitize Disk** - A Partition Manager operation for an NVMe drive: the drive's own firmware erase (NVMe
+  Sanitize: Block Erase, or Crypto Erase where the drive offers it), sent through the elevated helper. It refuses the
+  disk Windows runs from, a disk with a mounted volume, a drive that is not NVMe, a method the drive does not offer
+  and a drive already sanitizing, and the review asks for a typed confirmation. How far it is and the time left come
+  from the drive itself; the result from the drive's Sanitize Status and a read of the drive's start, middle and end
+  before and after.
+- **Create Partition no longer prints the new partition's raw data** - Its log ended with several kilobytes of the
+  partition's storage object, this PC's name among it. The log ends with the new volume's table.
+- **APFS: Mac-made containers keep what they hold** - In-place edits of a Mac-made container keep every
+  folder's owner, permissions, flags, dates and attributes (they used to reset each folder, which could make a
+  private folder world-readable). Small (64 MiB) Mac containers can be edited. `import-image` copies a whole Mac
+  volume faithfully - folders, files, symlinks, hard links, owners, permissions, dates and attributes - and
+  refuses, with the reason, what it cannot copy (a second volume, a case-sensitive volume, snapshots). Multi-CIB
+  Mac containers can grow; a grow too small to hold the moved internal pool says the smallest size that works;
+  a failed edit no longer leaves its output image behind; and files and folders S.A.K. creates carry the
+  current time instead of one fixed date.
+- **APFS import never writes through a link** - `import-image` saved its container in a way that followed a junction
+  or symbolic link planted at the output or its folder, and built it in a temporary folder made the same way. The
+  container is now written beside the output in its folder, held without following a link, and takes the output's
+  name only once it is whole (a file link at the name is replaced, a junction there refuses); it is built in a new
+  folder of its own in S.A.K.'s run folder, which is removed without following a link.
+- **The assistant works in its own browser tabs** - Browser control now speaks the same bridge
+  (protocol 2) as the owner's chrome-control-mcp. The assistant opens a tab of its own and every
+  action is bound to it: clicking another tab while it works no longer redirects its next click or
+  keystroke, a tab you close is refused by name, and the tab in front stays the one you chose.
+  New tools: find an element by name without a whole snapshot, fill a whole form in one call,
+  upload a file with no file dialog, the assistant's own clipboard (never yours), the page's
+  console and network logs, recording, and release when it is done. Every action says what it
+  changed. The extension's toolbar button stops the assistant in every tab at once. Before, a
+  snapshot and the click that used it could run in two different server processes, so the click
+  could not use the snapshot's element; all browser tools now run in one.
+- **Nothing of browser control on the PC outside the program's folder but what Chrome requires** -
+  The extension's update and host manifests and the bridge's records now live in the program's
+  `data` folder (they were in `%LOCALAPPDATA%\SAK`). What Chrome reads only from the registry --
+  the native-messaging host key and the extension's install policy -- is written when you install
+  the extension from S.A.K. Utility and removed in full when you uninstall it, together with what
+  older versions left in `%LOCALAPPDATA%\SAK`.
+
+- **One browser extension for S.A.K. Utility and Chrome Control MCP** - S.A.K. Utility no longer
+  carries an extension of its own. It uses the Chrome Control MCP extension from the Chrome Web
+  Store (`mbkacllnbffbadcajpkkpelifdkfgcbd`), which now serves both apps through separate native
+  hosts, so neither sees the other's tabs, sessions or clipboard, and Chrome installs and updates
+  it. If you already have Chrome Control MCP's store extension, S.A.K. Utility uses that one. The
+  release zip has a `browser-extension` folder: the same extension, unpacked, for the manual way in
+  (Developer mode, then "Load unpacked") on a PC where Chrome cannot reach the store. Its manifest
+  carries the store's public key, so it gets the same id; no private key ships, and the build
+  checks the folder against a SHA-256 lock.
+
+- **Browser control in one step, and says where it stands** - Press Turn on and close Chrome:
+  Chrome installs the extension from the Chrome Web Store by itself, on any PC. (S.A.K.'s own
+  extension, installed from a file, never could: Chrome only takes that on PCs an organization
+  manages, and blocked it everywhere else.) The Browser Control section then says what is
+  happening and updates by itself: waiting for a Chrome restart; connected, and which extension
+  version Chrome runs; an older extension, with an Update button; two copies in Chrome, and which
+  to remove; or an organization's Chrome policy in the way. When Chrome cannot get the extension,
+  Install manually opens the `browser-extension` folder, puts its path on the clipboard, opens
+  Chrome's Extensions page and shows the four steps; Chrome's notice about developer-mode
+  extensions is explained as safe. Microsoft Edge, whose own policy refuses Chrome Web Store
+  extensions on such PCs, gets the same manual install, from its own button. Turn off removes
+  everything S.A.K. wrote and says so, and never takes away a copy it did not install.
+
+- **Only an administrator turns browser control on** - The shared extension connects to S.A.K.'s
+  native host only while its own Chrome policy (`sakHostEnabled`, under `Software\Policies`) says
+  so, and only an administrator can set that: a program running as you that registers a host of
+  S.A.K.'s name gets nothing. Turn on sets it (also when Chrome already has the extension, and for
+  the manual install) and Turn off removes it, so both ask to restart S.A.K. Utility as
+  administrator first when it is not running as one, and change nothing until it is; Chrome reads
+  the setting when it starts, so close Chrome and open it again. The extension also no longer tells
+  S.A.K.
+  your Chrome account's email under any name, keeps each app's windows and tab numbering to
+  itself, and refuses one app's cookie or site-setting calls for a site the other is working on.
+- **Disk tests on the Windows drive say when they need administrator rights** - v0.9.3 said Disk Benchmark and
+  disk stress work on C: without administrator rights. That holds only with S.A.K. run from C:. Run from another
+  drive and not as administrator, they failed with a read error (the stress test said "1 error detected"):
+  Windows refuses them a test file in the root of C:. They now say before they start that testing C: needs
+  administrator rights, and offer to restart S.A.K. as administrator. The full diagnostic suite reports the same
+  in its report, not as a disk failure.
+- **Workflows: step-by-step technician workflows in the AI Assistant** - The AI Assistant tab has a row
+  of two sub-tabs: Chat, the assistant as before, and Workflows (a sub-tab, not a tab of its own),
+  opened the first time you select it. Workflows lists the workflows built into S.A.K. and your own,
+  each with what the check found in it, and shows the selected one step by step with every command and
+  its risk class. Built-in workflows are read-only: Duplicate makes an editable copy to customize. Your
+  own are kept in S.A.K.'s data folder (`data\flows`), and Delete moves one to the workflow trash with
+  the reason you give. Import... shows everything in a .sakflow file before anything is added: every
+  command it would run, with its risk class and S.A.K.'s own class for it, and every part it brings; an
+  id already in use is refused until you choose another, and a part that differs from the one here comes
+  in under a new name, so nothing is ever replaced silently. Export... saves the selected workflow as a
+  .sakflow file. The count, the selected workflow's check and each result are in the status bar, the
+  actions in the Log row. The built-in PC decommission wipe erases one data disk only after the
+  customer's written sign-off is confirmed, with the disk pinned by number, model and size: the
+  inventory must show that disk and not the system or boot disk, a preview lists every partition and
+  volume it would destroy and any blocker, the disk is confirmed once more, and the erase itself checks
+  the pin, refuses a disk whose layout changed since the preview and asks for its own confirmation; a
+  last read shows the disk empty.
+- **Workflow names and findings easier to read** - A workflow name too long for the Workflows library is
+  shortened in the middle, so its start and its end both show, and its tooltip has it in full. The workflow
+  canvas shows errors and warnings in S.A.K.'s own status colors, the ones the status bar uses, as well as
+  in words and by the weight of their border, in both themes.
+- **Reset Network keeps its Winsock and firewall backups** - Reset Network now keeps its Winsock and firewall
+  backups in the data folder beside the settings record. Before, they sat in S.A.K.'s temporary folder and were
+  deleted when S.A.K. closed.
+
 ## v0.9.4 (2026-11-20)
 
 A safety patch for v0.9.3. It fixes the faults below, which v0.9.3 has, and changes nothing else.
@@ -153,14 +651,14 @@ of its own put on the PC.
 - **A progress bar shows nothing when nothing ran** - Offline Deploy's status-bar progress bar read 100% after a
   refusal, though nothing had started, and so did Advanced Uninstall's, Image Flasher's, a stopped benchmark's and
   Partition Manager's refused Apply; File Organizer's failed runs left it at 0%, and a failed Advanced Search and
-  the OST converter left it busy. A run that is refused, fails before its first step or is cancelled now hides the
+  the OST converter left it busy. A run that is refused, fails before its first step or is canceled now hides the
   bar at once, as when nothing runs; a run that finishes still ends at 100%. A benchmark that fails no longer leaves
   Benchmark and Diagnostics locked, Image Flasher's progress page no longer shows the last run's figures under a
   refusal, the ISO download dialogs put their bars back after a failure, and an AI workflow refused before its
   first phase shows no progress.
-- **A disabled slider looks disabled** - In Resize with a size that cannot change, the size box was greyed and the
+- **A disabled slider looks disabled** - In Resize with a size that cannot change, the size box was grayed and the
   size handle's knob was still the enabled blue. A disabled slider's knob, a disabled size bar's drag handles and a
-  disabled switch are drawn in the theme's disabled colour, in light and dark.
+  disabled switch are drawn in the theme's disabled color, in light and dark.
 - **The administrator prompt names S.A.K. Utility's helper** - Windows asked whether to let
   "sak_elevated_helper.exe" make changes, by its bare file name, because only sak_utility.exe carried a version
   resource. The helper and the APFS and HFS+ writers now carry one too: the prompt reads "S.A.K. Utility - Elevated
@@ -229,7 +727,7 @@ of its own put on the PC.
   adding its firewall rule needs administrator rights.", and the Bandwidth tab says so beside Start Server before
   it is pressed. Running as administrator, a rule Windows still does not add gives Windows Firewall's own reason
   and no guess. A server for this PC only (127.0.0.1) needs no administrator rights, as before.
-- **Format to APFS asks for a volume name before it starts** - A partition with no label (a RAW or unlabelled
+- **Format to APFS asks for a volume name before it starts** - A partition with no label (a RAW or unlabeled
   volume) went to Apply and failed with only "APFS writer helper failed with exit code 1"; Add to Queue now says
   "An APFS volume needs a name: type one in Volume label".
 - **A slow PC no longer times out starting the administrator helper** - S.A.K. Utility waited 10 seconds for the
@@ -269,7 +767,7 @@ of its own put on the PC.
   download whose size the server gives must fit there before it begins: "Not enough free space for the work
   files: S.A.K. keeps them in its own folder (...)". Removing a work folder no longer follows a link inside it.
 
-- **A cancelled step reads as cancelled** - The Log window's report listed a step a Cancel had stopped as "Failed:".
+- **A canceled step reads as canceled** - The Log window's report listed a step a Cancel had stopped as "Failed:".
   It now reads "Cancelled:", in the report text, its HTML and its JSON, for a cancel from the Cancel button, a close,
   or one before anything was sent; a step stopped while Windows carries its work on still reads "May still be running
   in Windows". A step's output no longer keeps the empty lines that stood around the markers taken out of it.
@@ -283,7 +781,7 @@ of its own put on the PC.
   prompt closes before the work's result appears, so "complete" never opens over a prompt still saying "running".
 - **No internal lines in the log** - The lines Partition Manager's scripts write for the application (the markers of a
   step Windows carries out, and the cleanup's) no longer reach the Log window, a result or a report.
-- **A stopped step's leftovers are removed** - Cancelling or closing kills a step's script, and the cleanup at its
+- **A stopped step's leftovers are removed** - Canceling or closing kills a step's script, and the cleanup at its
   end never ran: a step that backs a volume up first (Allocate Free Space, Change Cluster Size, Move, Primary/Logical,
   Volume Serial, Dynamic-to-Basic) left its VSS shadow copy and that copy's link in the temp folder, and Wipe Free
   Space left cipher's EFSTMPWP folder of fill files on the volume. Each script now names what it makes the moment it
@@ -316,7 +814,7 @@ of its own put on the PC.
 - **Reset Network no longer reports a reset that worked as failed** - `netsh int ip reset` and `int ipv6 reset` exit 1
   on a stock Windows 11 when Windows refuses one protected item, although every other item resets and netsh asks for a
   restart. S.A.K. reads netsh's answer: that case is a reset that needs a restart, and any other failure is still a
-  failure (on a Windows in another language netsh's text is not recognised, so a non-zero exit stays a failure). The
+  failure (on a Windows in another language netsh's text is not recognized, so a non-zero exit stays a failure). The
   check afterwards waits, within a limit, for the adapters to finish restarting instead of failing after 5 seconds; if
   they are still restarting at the limit, the result says so and asks for a check after the restart. What the check
   prints and the verdict now come from the same reading.
@@ -357,7 +855,7 @@ of its own put on the PC.
   scroll, and its Download, Cancel and Close buttons stay in view.
 - **Readable progress bars in light** - Progress bars in the light theme fill in a lighter blue, so their dark
   percentage reads over the fill; the AI workflow bar uses the same fill.
-- **Clear button icons** - The AI page's Close, Stop, Send, Rename Chat and Attach buttons have plain one-colour
+- **Clear button icons** - The AI page's Close, Stop, Send, Rename Chat and Attach buttons have plain one-color
   icons, so Close shows its X instead of a blank square and a disabled Send or Rename Chat looks like the other
   disabled buttons.
 - **Disk icons in dark** - Partition Manager's disk icon in the table, the action list, the menus and the disk map
@@ -366,8 +864,8 @@ of its own put on the PC.
   shows each path whole (the list scrolls sideways when a path is wider than the page).
 - **System partitions named everywhere** - Partition Manager's table and disk map name a partition with no letter
   "EFI", "MSR", "Recovery" or "Partition N" (they said "*:"); the Copy Disk and Migrate OS bars give every partition
-  room for its name and a line between neighbours (in the wizards too, where the line had drawn nothing), and free
-  space is one grey on the map and the bars.
+  room for its name and a line between neighbors (in the wizards too, where the line had drawn nothing), and free
+  space is one gray on the map and the bars.
 - **Page icons at one weight** - In the light theme the page icons of File Explorer, Advanced Search, Duplicate
   Finder, Advanced Uninstall, the Vulnerability Scanner, Network Adapters, Wi-Fi Manager and Benchmarks are drawn as
   dark as the other pages' (most of them had been too pale to read on the page); the dark theme keeps their drawings.
@@ -385,7 +883,7 @@ of its own put on the PC.
   as tall as its results.
 - **Smaller fixes** - A finished restore shows only Finish, and its summary uses round bullets; Benchmarks' Run
   buttons sit one gap below their bars with the result lines evenly spaced; Image Flasher's and the other tools' Log
-  rows sit on the page colour; the AI status line puts Context first, names the access mode as its box does, gives
+  rows sit on the page color; the AI status line puts Context first, names the access mode as its box does, gives
   the last turn and the session in one form and says "none" until there is a turn, so it fits the status bar; the AI chips share one fill and their close X follows the theme;
   Advanced Uninstall's leftovers are a "Leftover Items" group and "Loading installed programs..." shows only over an
   empty list; Email Inspector's page arrows sit together and its list starts unsorted; Advanced Search's wrapped
@@ -397,9 +895,9 @@ of its own put on the PC.
   The AI page said "(3 KB)" for 3.5 KB, the backup wizard "4.9 GB" and "0.0 GB" for profiles the restore showed as
   "4.88 GB" and "252.1 KB", and Advanced Search's file details "242 bytes" beside its list's "242 B". Messages,
   progress bars and the log give sizes the same way.
-- **Greyed menu entries look greyed** - A menu entry that cannot be used now shows its label in the disabled colour
+- **Grayed menu entries look grayed** - A menu entry that cannot be used now shows its label in the disabled color
   in every menu and context menu (Partition Manager's "Convert Dynamic Disk to Basic" on a basic disk looked as
-  usable as its neighbours), and so does a row of a list, table or tree that cannot be used (File Explorer's
+  usable as its neighbors), and so does a row of a list, table or tree that cannot be used (File Explorer's
   command palette listed "Compare Panes - Enable dual pane first." as dark as the commands that run).
 - **Drop-down lists show their entries whole** - The AI page's pickers open as wide as their longest entry and
   stay inside the window, and a name too long for the field ends in "...".
@@ -407,9 +905,9 @@ of its own put on the PC.
   Manager, Email Tools and Network Management are drawn in darker tones, Help's question mark and About's "i" are
   bolder, and Network Management's outline is a whole pixel wide. In the dark theme, Partition Manager and Network
   Management are lighter, Backup and Restore's arrowhead is a lighter blue and Benchmark and Diagnostics'
-  stethoscope tube is drawn in light grey. Panel headers follow the theme too.
+  stethoscope tube is drawn in light gray. Panel headers follow the theme too.
 - **The selected tab shows its icon whole** - The selected tab drew its icon as a flat white silhouette, which lost
-  every line inside it. It now shows the icon's own drawing, in the colours every other tab shows it in, and is
+  every line inside it. It now shows the icon's own drawing, in the colors every other tab shows it in, and is
   filled like the page under it with a blue outline, so the icon reads on it in both themes.
 - **The About tab says what was tested** - It said Partition Manager had not been tested through the app on real
   hardware. It now says what the certification of this version found, in its words: what ran on virtual machines and
@@ -494,7 +992,7 @@ of its own put on the PC.
   a scan. A running stress test says so in the status bar.
 - **AI Assistant** - Disabled button icons look disabled in both themes (some vanished, some looked enabled). Its
   drop-down lists are as wide as their entries and no longer run past the window. The workflow pane's headings are
-  the pane's size, its Close button is the secondary colour, and the workflow picker has the pane's width. The AI
+  the pane's size, its Close button is the secondary color, and the workflow picker has the pane's width. The AI
   status in the status bar ends in "..." when squeezed, with the whole text in its tooltip.
 - **Network Management** - "Disconnected" reads whole in the adapter list. A finished port scan says so in the
   status bar.
@@ -507,7 +1005,7 @@ of its own put on the PC.
   Windows ISO download bar shows tenths below 1%. "1 drive available". The settings dialog has one primary button.
 - **Vulnerability Scanner** - The Findings table fits the window, wraps long recommendations, and says what to do
   while it is empty.
-- **File Explorer and Advanced Search** - The file list and sidebar select in the same colour as every other list.
+- **File Explorer and Advanced Search** - The file list and sidebar select in the same color as every other list.
   The preview caption gives sizes as the list does ("242 B"). Advanced Search shows metadata dates as
   "2026-11-06 18:02" and an incomplete search's message fits the status bar.
 - **Partition Manager** - Convert MBR/GPT names the disk and its present partition style and starts on the other
@@ -523,7 +1021,7 @@ of its own put on the PC.
   the log gives netsh's own words. A console program the app runs no longer fails because the console host Windows
   starts for it is still closing (on a slow PC that made netsh fail after doing its work).
 - **The back arrow is gone from every wizard page in the light theme** - Partition Manager, backup and restore
-  wizards drew a grey back arrow over the page title in light. The earlier fix looked for the arrow by a class
+  wizards drew a gray back arrow over the page title in light. The earlier fix looked for the arrow by a class
   name it does not carry, so it never found it.
 - **Partition Recovery refuses a place that holds a partition now** - The Candidate Restore page says in red why
   an offset and size cannot be written back (it overlaps a partition the disk has now, or runs past the disk's
@@ -553,7 +1051,7 @@ of its own put on the PC.
 - **Smaller fixes** - A stress test you stop reads "STOPPED", not "FAILED", and every finished run shows its whole
   length and ends the status-bar bar. A disk scan that found no disks says why on the page and the status bar. The
   Windows USB waits three minutes for Windows to show its new partition, shows the wait, and says what to do when
-  it never comes. A command-palette match that cannot run yet is listed greyed with what it needs, and Dual Pane
+  it never comes. A command-palette match that cannot run yet is listed grayed with what it needs, and Dual Pane
   shows a check while two panes are open. The Log switch is a named check box for screen readers. System Inventory
   Report says in the status bar when no folder was chosen. Email Inspector's item list is wider. Advanced Search's
   preview and File Explorer's dual-pane status use backslashes. Actions that move no bytes no longer end "(0 bytes
@@ -572,12 +1070,12 @@ of its own put on the PC.
   have, and nothing is saved for it. On a PC with no Wi-Fi adapter the WiFi page is left out and the result says so;
   neither counts as a failure. "1 monitors" reads "1 monitor", and the report names its folder with backslashes.
 - **One look for buttons and cards** - Close, Cancel and No, which only leave a dialog or message, are the plain
-  secondary colour everywhere, as are a wizard's Back and Cancel; the button that does the work keeps the blue. The
-  Backup and Restore, Image Flasher and Help cards share one layout: a centred title under a 48 px picture.
+  secondary color everywhere, as are a wizard's Back and Cancel; the button that does the work keeps the blue. The
+  Backup and Restore, Image Flasher and Help cards share one layout: a centered title under a 48 px picture.
 - **Tab icons read in both themes** - The File Management and Email Tools tab icons were faint, and in the dark
   theme File Management's lines all but vanished; both are drawn again, with a dark-theme drawing where the light
   one does not show. Selected, the Help and About icons keep their question mark and "i" instead of becoming plain
-  discs. The Linux ISO card's black penguin is drawn in light grey in the dark theme. Icons follow a theme change
+  discs. The Linux ISO card's black penguin is drawn in light gray in the dark theme. Icons follow a theme change
   at once.
 - **SMART and the hardware list name each drive** - The SMART table names each drive by its number and model
   ("PhysicalDrive0 (VBOX HARDDISK)"), so drives of one model can be told apart, takes an unreadable drive's model and
@@ -605,7 +1103,7 @@ of its own put on the PC.
   Book shows its Company column. The duplicate summary uses one size unit. Benchmark groups share one layout, and
   the suite's steps line up. A finished search leaves no busy bar. Several forms line up their fields. Empty lists
   say what goes in them. A Store app's publisher reads as a name, not a certificate subject. Uninstall's program
-  colours have a key, its Uninstall button is the danger colour like Force Uninstall, and a registry key shows
+  colors have a key, its Uninstall button is the danger color like Force Uninstall, and a registry key shows
   whole. SMART says one thing for every drive it cannot judge, and why. Today's week header, a workflow's name and
   the Wi-Fi Password row read as they should.
 - **A Windows install USB starts UEFI PCs** - The USB was one NTFS partition, and UEFI firmware reads FAT32, so a
@@ -631,10 +1129,10 @@ of its own put on the PC.
 - **The status bar keeps a running job's message** - A message about work in progress ran out after 5 seconds and
   left "Ready" beside a progress bar at 5%. It now stays until the work ends. A Windows install USB's steps reach the
   status bar too; they showed only on the page, and the status bar read "Ready" for the whole run.
-- **Dark theme: AI context chips and search matches are readable** - A colour already chosen for the theme went
-  through the light-theme aliases a second time, so the chips' labels took their own fill colour. Advanced Search
+- **Dark theme: AI context chips and search matches are readable** - A color already chosen for the theme went
+  through the light-theme aliases a second time, so the chips' labels took their own fill color. Advanced Search
   marked matches with a yellow or orange fill under light text; the text on a match is dark now.
-- **Cancelling a Linux ISO download removes the partial file** - The .iso and its .aria2 file stayed if the dialog
+- **Canceling a Linux ISO download removes the partial file** - The .iso and its .aria2 file stayed if the dialog
   closed before the download's end was processed. Answering Yes to overwrite an existing file now replaces it.
 - **BitLocker Key Backup and Screenshot Settings say what they saved** - The result was only in the log. A box now
   says what was saved and where, or what failed.
@@ -715,11 +1213,11 @@ of its own put on the PC.
   counters any account may read. A disk that refused a standard user blanked every reading, CPU and GPU too; it now
   has its own line. A drive temperature Windows does not report comes from the last SMART scan.
 - **Partition Manager's disk map is whole again** - The Log switch's row took the map's height, cutting the last
-  disk's tile. The legend now shares that row, and the map gets more of the window. Size-bar labels take the colour
-  that reads on their fill, where a dark label sat on the green and orange bars at 3.5:1. The wizards lost a grey
+  disk's tile. The legend now shares that row, and the map gets more of the window. Size-bar labels take the color
+  that reads on their fill, where a dark label sat on the green and orange bars at 3.5:1. The wizards lost a gray
   back arrow that sat on the first letter of each page title, and every page has a subtitle, as in the backup and
   restore wizards. The Migrate OS review scrolls instead of cutting off its last lines, such as a "Blocked:" reason.
-  The resize preview shows its "Max online" row, and both wipe dialogs start their acknowledgement at one indent.
+  The resize preview shows its "Max online" row, and both wipe dialogs start their acknowledgment at one indent.
 - **Manage BitLocker offers only the action that applies** - A protected volume offered Suspend and Resume together.
   Suspend is offered while protection is on, Unlock while the volume is locked, and Resume while protection is
   suspended, which now reads "Protection suspended". A suspended volume could not be managed at all before.
@@ -740,16 +1238,16 @@ of its own put on the PC.
 - **Check boxes show a tick, and the theme draws every state readably in light and dark** - A checked box was a
   filled square with no tick, the Windows picture of "partly checked"; it now has a white tick, a partly checked box a
   dash, and a chosen option a white dot. Selected text in a box is readable, disabled boxes look disabled,
-  placeholder text and status colours reach WCAG AA contrast, a selected row is one shade in every list and table, and
+  placeholder text and status colors reach WCAG AA contrast, a selected row is one shade in every list and table, and
   spin boxes are as tall as the combo beside them. In dark, plain buttons keep their blue fill, progress bars and the
-  calendar use dark surfaces, and status, error and accent colours have their own dark shades.
+  calendar use dark surfaces, and status, error and accent colors have their own dark shades.
 - **The Log switch is in one place on every tab** - At the bottom left of the tab, under the sub-tabs where a tab has
   them. Image Flasher's Settings, Back, Next and Flash! stay in view at any window height.
 - **Plain text in the window** - One dash style, no stand-in tags such as "[x]" or "(!)", counts that agree with
   their noun ("1 hop"), and dates such as "November 4, 2026" in About.
 - **Fixes the review found** - The email calendar no longer fills later days blue or hides its grid in work hours;
   Space Analyzer sorts sizes by bytes; the format dialog hides whole rows and shows its whole confirmation; Quick
-  Partition rows fit their editors; the disk map legend and the before-and-after bars use the map's colours; the
+  Partition rows fit their editors; the disk map legend and the before-and-after bars use the map's colors; the
   Email Inspector shows one header; Run Details reads as text; Wi-Fi's Delete Selected needs a selected row; Image
   Details values sit next to their labels; a listening connection's state no longer draws black in dark; File
   Explorer lists drives as "Local Disk (C:)", folders you pick show with backslashes, and install dates read as dates;
@@ -823,8 +1321,8 @@ of its own put on the PC.
   1", with the reason only in the log. The message now gives the script's own words, so a refusal that wrote
   nothing reads differently from a copy that failed halfway.
 - **Dialog buttons show whether they are on** - Every plain button in a dialog, such as Next, Cancel, OK and
-  Finish, drew in the disabled grey whether it was on or not, so a Finish that was still off looked the same as
-  a Cancel that was on. They now draw in the theme's button colour, and in grey only when they are off.
+  Finish, drew in the disabled gray whether it was on or not, so a Finish that was still off looked the same as
+  a Cancel that was on. They now draw in the theme's button color, and in gray only when they are off.
 - **A screen reader can read what Partition Manager's actions open** - Pressing a sidebar action, a context
   menu item or Apply through Windows' UI Automation, as a screen reader does, held every later UI Automation
   request until the dialog it opened was closed, so that dialog could not be read. The action now runs after
@@ -1198,7 +1696,7 @@ of its own put on the PC.
 
 - **System Inventory Report asks where to save** - It used to write to a fixed `C:\SAK_Backups`
   without saying so. It now asks for a folder each time, starting in Documents, and the
-  completion message gives the full path of the file it saved. Cancelling the folder choice runs
+  completion message gives the full path of the file it saved. Canceling the folder choice runs
   nothing. The assistant saves it to the chat session's artifacts, as before.
 
 - **One quick-action runner for the whole app** - Backup and Restore's Quick Tools, the
@@ -1208,13 +1706,13 @@ of its own put on the PC.
   own actions' progress and results. Administrator quick actions share one elevated helper, so
   several in a row ask for administrator approval once while the helper is still running (it
   closes itself after five idle minutes and when S.A.K. exits) instead of once per action. A
-  cancelled action says "Cancelled", a failure is reported once instead of twice, and warnings an
+  canceled action says "Cancelled", a failure is reported once instead of twice, and warnings an
   action logs now reach the panel's log.
 
 - **Screenshot Settings asks where to save** - Backup and Restore's Screenshot Settings wrote to
   a fixed `C:\SAK_Backups` without saying so. It now asks for a folder each time, starting in
   Documents, saves the screenshots and their report in a `SettingsScreenshots` folder there, and
-  the completion message gives the folder's full path. Cancelling the folder choice runs nothing,
+  the completion message gives the folder's full path. Canceling the folder choice runs nothing,
   and a folder it cannot create stops the run before any Settings page opens. BitLocker Key
   Backup's completion message names its folder too.
 
@@ -1288,7 +1786,7 @@ of its own put on the PC.
   Systems run immediately instead of waiting in the Apply queue. The erase dialog no longer shows
   the certification lab's evidence checklist or its Copy button, and the non-Windows metadata
   check says its results come from the last disk scan. A non-Windows file-system repair is no
-  longer labelled "Read-only" in the Apply review.
+  longer labeled "Read-only" in the Apply review.
 
 - **R5 Wave 31 local integration passed** - Partition operations now bind reviewed source and raw
   target identities, validate atomic Quick Partition batches against projected layouts, and use a
@@ -1648,7 +2146,7 @@ of its own put on the PC.
 ## v0.9.2.0 (2026-06-30)
 
 - **Full driver-level APFS + HFS+/HFSX write - Apple-certified (milestones A1-A8, H1-H8, I1, I2)** - S.A.K.'s APFS and HFS+/HFSX write support reached full driver-level parity, each capability proven by Apple's own validators (`fsck_apfs` / `fsck_hfs`) and macOS-kernel mount in the qemu/KVM macOS Sequoia VMs, and the two track gates (A8, H8) proven by physical-USB destructive + crash-interruption + rollback on disposable media (2026-06-28). **APFS (A1-A8):** multi-CIB / CAB space manager to a 24 TiB cap; crash-safe in-place copy-on-write checkpoint mutation of files and directories (create/delete/write/rename/cross-directory move/object-id-preserving byte-range patch); snapshots (create/delete/revert); multi-volume containers; inline zlib `com.apple.decmpfs` compression; credential-gated FileVault encryption (the secret is never persisted and never appears in generated script text); and file clones / sparse files / hard-links / xattr-ACL / in-chunk container resize. **HFS+/HFSX (H1-H8):** streaming catalog, attributes, and extents-overflow B-trees of arbitrary depth/width with split + underflow merge/rebalance; the fragmenting allocator with multi-leaf extents; hard-links, symlinks, and complex/hard-linked delete; inline/broad attribute growth with overflow records; little- and big-endian journal replay; the embedded HFS-wrapper write edge; and decmpfs read+write of all types. **I1 (production wiring):** every certified capability is reachable through the Partition Manager queue -> safety validation -> Apply review -> exact-target identity -> explicit confirmation -> operation report (16/16), with the FileVault secret materialized to an owner-scoped temp credential file at execution and shred-deleted, never on a command line. **I2 (docs/release gate):** `certification/APPLE_FILESYSTEM_CAPABILITY_MATRIX.json` is the machine-readable status owner and `docs/archive/APFS_HFS_FULL_DRIVER_WRITE_PLAN.md` its narrative realization record; the cross-filesystem plan, File Explorer plan, README, and certification/readiness docs are synced to it, with every claim bounded to its evidence ID. **Fail-closed by design (not defects):** APFS Fusion/Tier2 multi-device is out of scope (no certification rig); encrypted volumes require the user credential; sealed/signed system-volume writes need a typed seal-invalidation confirmation; APFS container shrink and chunk-adding grow are documented follow-ons; arbitrary non-generated Apple-media mutation stays fail-closed at the Apply layer (the COW engine is certified, the production exposure is generated-layout-only); XFS/Btrfs stay read-only metadata. This entry supersedes the earlier in-development "remains blocked" / "64-128 MiB one-spaceman-chunk" / "Apple-native validation pending" notes in the bullets below, which were accurate at the time each was written.
-- **File Management cross-filesystem target bridge and explorer** - Added a shared File Management target bridge for mounted volumes, scanned disk/partition inventory targets, and manual raw/image targets. The File Organizer now exposes the selected file-system target and blocks raw/non-native generic moves with explicit safety text; Duplicate Finder can scan supported ext2/ext3/ext4, HFS+/HFSX, and APFS raw/image targets read-only through existing S.A.K. readers; Advanced Search can search supported raw/image targets; and a new File Explorer tab provides target selection, path navigation, directory listing, copy path, text preview, and explicit create folder/write file/rename/delete actions for supported HFS+/HFSX and 64-128 MiB one-spaceman-chunk generated-layout APFS targets. Added the destructive `file_management_live_certifier` lane plus `scripts/run_file_management_live_filesystem_certification.ps1`; the public script now captures native certifier stderr under relaxed native-command error handling so informational worker logs do not false-fail the run. Current live proof covers APFS raw create/write/read/duplicate-search/advanced-search/delete/delete-folder on JMicron serial `DD56419883A5B`, Disk 2 Partition 2, and HFS+ raw create/write/read/duplicate-search/advanced-search/rename/delete/delete-folder on Best Buy serial `DD564198838A8`, Disk 3 Partition 3.
+- **File Management cross-filesystem target bridge and explorer** - Added a shared File Management target bridge for mounted volumes, scanned disk/partition inventory targets, and manual raw/image targets. The File Organizer now exposes the selected file-system target and blocks raw/non-native generic moves with explicit safety text; Duplicate Finder can scan supported ext2/ext3/ext4, HFS+/HFSX, and APFS raw/image targets read-only through existing S.A.K. readers; Advanced Search can search supported raw/image targets; and a new File Explorer tab provides target selection, path navigation, directory listing, copy path, text preview, and explicit create folder/write file/rename/delete actions for supported HFS+/HFSX and 64-128 MiB one-spaceman-chunk generated-layout APFS targets. Added the destructive `file_management_live_certifier` lane plus `scripts/run_file_management_live_filesystem_certification.ps1`; the public script now captures native certifier stderr under relaxed native-command error handling so informational worker logs do not false-fail the run. Current live proof covers APFS raw create/write/read/duplicate-search/advanced-search/delete/delete-folder on a JMicron USB enclosure, Disk 2 Partition 2, and HFS+ raw create/write/read/duplicate-search/advanced-search/rename/delete/delete-folder on the Best Buy NS-PCNVMEHDE(-C) USB NVMe enclosure (256 GB), Disk 3 Partition 3.
 - **File Management Explorer Files-like foundation** - Added `FileExplorerTargetId`, normalized explorer locations, pane/tab state, view settings, selection summaries, and a UI-independent command registry. Target identity now requires bridge-provided explicit IDs and never derives synthetic IDs. The registry centralizes command text, shortcuts, destructive/write metadata, feature gates for tabs and dual pane, selection requirements, target capability checks, and exact raw write blockers.
 - **File Management Explorer shell refactor** - Replaced the target-combo form layout with a Files-inspired shell: grouped sidebar target navigation, command bar, back/forward/up path row, editable path omnibar, model/view details table, bottom status strip, table/sidebar context menus, command shortcuts, and persistent Preview/Properties/Safety/Evidence tabs. Existing open, copy path, preview, create folder, write file, rename, and delete actions remain wired, while button/menu enabled states, status blockers, tooltips, and safety-pane text now use the shared command registry. The shell is now split into dedicated Qt widgets for sidebar, command bar, omnibar, main pane, and details pane so later M5-M12 work can evolve each area without re-growing `FileManagementExplorerPanel`. The sidebar now exposes Home, Favorites, This PC, Mounted Volumes, Disks and Partitions, Raw Images, Recent, and Certification Targets, with persisted favorites/recent/last-target state, target properties, text badges, and stale pane-target write guards. The details table now supports safe multi-select: rename/open/preview/properties stay single-item, while copy path and delete handle multiple selected items. Added `test_file_management_explorer_panel`, `test_file_explorer_item_model`, and expanded `test_file_explorer_types` coverage for shell creation, responsive collapse, sidebar groups, target selection, command blockers, omnibar load, context-menu actions, target-type command states, extended selection, and shortcut smoke coverage.
 - **File Management Explorer details view hardening** - Added `FileExplorerSortFilterModel` and `FileExplorerDetailsView` for folder-first proxy sorting/filtering, attributes/capability summary column, persisted column widths/order, loading/empty/error state text, stale async listing result discard, and `QtConcurrent` directory listing so large local/raw target folders do not block the UI thread. GUI coverage now includes pane states, column persistence, and the open route for directory activation.
@@ -1717,7 +2215,7 @@ of its own put on the PC.
 - **GUI contrast polish** - Kept the existing dark secondary button tone for Backup/Restore wizard card actions, gave missed Settings, Organizer category, Duplicate Finder, Benchmark panel, Application Management, WiFi, migration wizard, ISO/download, settings, log, and dialog buttons explicit shared action styling with hover states, centralized combo/spin/date selector controls behind Icons8 SVG chevrons and calendar icons, lightened shared card surfaces in dark mode, and restored the original Linux ISO Tux icon.
 - **Style constants enforcement** - Moved Windows theme QSS, in-app rich text styles, and generated report CSS through shared style/report constants and tightened the raw-style gate so style literals fail outside approved constants.
 - **Workflow accuracy** - Pinned TruffleHog secret scanning to the current stable `v3.95.3` tag and refreshed release notes/build-script documentation for the current package contents and readiness gates.
-- **Tests** - Added Partition Manager core coverage for inventory parsing, RAW disk initializability, protected-partition blockers, clone/image safety, partition-clone overwrite and capacity checks, recovery write-back acknowledgement/bounds, MBR2GPT scripts, clone verification, create selected-region scripts, resize safety, MovePartition/primary-logical/serial/dynamic-to-basic script generation and validation, adjacent-donor Allocate Free Space, create/format/change-cluster scripts, OS migration boot validation, recovered-partition scripts, merge/resize/label scripts, PowerShell escaping, layout-hash queue guards, and panel chrome. Panel tests cover the fixed sidebar, disk map, context menu, Properties, Data Recovery, Quick Partition, Extend Partition Wizard, adjacent-donor Allocate Free Space, unallocated Allocate Free Space To resize/move queueing, Change Cluster Size, primary/logical, volume serial-number, dynamic-to-basic, Space Analyzer, Disk Benchmark, BitLocker, Disk Defrag, SSD Secure Erase, Make Bootable Media, create-dialog handles, and table/disk-map synchronization. Release gates verify certification matrix integrity, commercial/destructive feature mapping, external checklist/lab package, VHD preflight, strict VHD/hardware orchestrators, certification gap/bundle, feature matrix, release claims, imported evidence reports, and malformed evidence rejection.
+- **Tests** - Added Partition Manager core coverage for inventory parsing, RAW disk initializability, protected-partition blockers, clone/image safety, partition-clone overwrite and capacity checks, recovery write-back acknowledgment/bounds, MBR2GPT scripts, clone verification, create selected-region scripts, resize safety, MovePartition/primary-logical/serial/dynamic-to-basic script generation and validation, adjacent-donor Allocate Free Space, create/format/change-cluster scripts, OS migration boot validation, recovered-partition scripts, merge/resize/label scripts, PowerShell escaping, layout-hash queue guards, and panel chrome. Panel tests cover the fixed sidebar, disk map, context menu, Properties, Data Recovery, Quick Partition, Extend Partition Wizard, adjacent-donor Allocate Free Space, unallocated Allocate Free Space To resize/move queueing, Change Cluster Size, primary/logical, volume serial-number, dynamic-to-basic, Space Analyzer, Disk Benchmark, BitLocker, Disk Defrag, SSD Secure Erase, Make Bootable Media, create-dialog handles, and table/disk-map synchronization. Release gates verify certification matrix integrity, commercial/destructive feature mapping, external checklist/lab package, VHD preflight, strict VHD/hardware orchestrators, certification gap/bundle, feature matrix, release claims, imported evidence reports, and malformed evidence rejection.
 - **Release metadata** - Bumped project/version metadata to 0.9.1.8.
 
 ---

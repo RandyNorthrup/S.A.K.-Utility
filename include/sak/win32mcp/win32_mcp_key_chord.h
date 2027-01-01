@@ -7,6 +7,8 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
+
 namespace sak::win32mcp {
 
 // Parse a key chord such as "Ctrl+Shift+S" into the modifier virtual-key codes (in written order)
@@ -22,8 +24,8 @@ namespace sak::win32mcp {
 // caller initialized them (modifiers may hold the prefix parsed before the failure); callers must
 // gate on the return value, not inspect the outputs.
 bool parseKeyChord(const QString& chord,
-                   QVector<unsigned short>& modifiers,
-                   unsigned short& main_key);
+                   QVector<std::uint16_t>& modifiers,
+                   std::uint16_t& main_key);
 
 }  // namespace sak::win32mcp
 

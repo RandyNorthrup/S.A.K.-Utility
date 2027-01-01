@@ -12,6 +12,7 @@
 #include <QCryptographicHash>
 #include <QFile>
 
+#include <cstdint>
 #include <optional>
 
 #include <windows.h>
@@ -36,39 +37,39 @@ bool bcrypt_length_ok(qsizetype n) {
 }
 
 /// @brief Generate cryptographic random bytes
-QByteArray generate_random_bytes(int size) {
+QByteArray generateRandomBytes(int size) {
     if (size <= 0) {
         sak::logWarning("generate_random_bytes called with non-positive size {}", size);
         return {};
     }
     QByteArray result(size, 0);
-    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_ALG_HANDLE h_alg = nullptr;
 
-    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_RNG_ALGORITHM, nullptr, 0) != 0) {
+    if (BCryptOpenAlgorithmProvider(&h_alg, BCRYPT_RNG_ALGORITHM, nullptr, 0) != 0) {
         sak::logError("BCrypt: Failed to open RNG algorithm provider");
         return {};
     }
 
     if (BCryptGenRandom(
-            hAlg, reinterpret_cast<PUCHAR>(result.data()), static_cast<ULONG>(size), 0) != 0) {
+            h_alg, reinterpret_cast<PUCHAR>(result.data()), static_cast<ULONG>(size), 0) != 0) {
         sak::logError("BCrypt: Failed to generate {} random bytes", size);
-        BCryptCloseAlgorithmProvider(hAlg, 0);
+        BCryptCloseAlgorithmProvider(h_alg, 0);
         return {};
     }
 
-    BCryptCloseAlgorithmProvider(hAlg, 0);
+    BCryptCloseAlgorithmProvider(h_alg, 0);
     return result;
 }
 
 /// @brief Derive encryption key from password using PBKDF2
-QByteArray derive_key(const QString& password,
-                      const QByteArray& salt,
-                      int iterations,
-                      int key_length) {
-    BCRYPT_ALG_HANDLE hAlg = nullptr;
+QByteArray deriveKey(const QString& password,
+                     const QByteArray& salt,
+                     int iterations,
+                     int key_length) {
+    BCRYPT_ALG_HANDLE h_alg = nullptr;
 
     if (BCryptOpenAlgorithmProvider(
-            &hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) {
+            &h_alg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) {
         sak::logError("BCrypt: Failed to open SHA-256 HMAC algorithm provider for key derivation");
         return {};
     }
@@ -77,13 +78,13 @@ QByteArray derive_key(const QString& password,
     if (!bcrypt_length_ok(pwd_bytes.size()) || !bcrypt_length_ok(salt.size())) {
         sak::logError("BCrypt: password or salt length exceeds the 32-bit BCrypt limit");
         sak::secure_wiper::wipe(pwd_bytes.data(), pwd_bytes.size());
-        BCryptCloseAlgorithmProvider(hAlg, 0);
+        BCryptCloseAlgorithmProvider(h_alg, 0);
         return {};
     }
     QByteArray derived_key(key_length, 0);
 
     NTSTATUS const status =
-        BCryptDeriveKeyPBKDF2(hAlg,
+        BCryptDeriveKeyPBKDF2(h_alg,
                               reinterpret_cast<PUCHAR>(pwd_bytes.data()),
                               pwd_bytes.size(),
                               reinterpret_cast<PUCHAR>(const_cast<char*>(salt.data())),
@@ -93,11 +94,11 @@ QByteArray derive_key(const QString& password,
                               key_length,
                               0);
 
-    BCryptCloseAlgorithmProvider(hAlg, 0);
+    BCryptCloseAlgorithmProvider(h_alg, 0);
 
     if (status != 0) {
         sak::logError("BCrypt: PBKDF2 key derivation failed (NTSTATUS 0x{:08X})",
-                      static_cast<unsigned long>(status));
+                      static_cast<std::uint32_t>(status));
         sak::secure_wiper::wipe(pwd_bytes.data(), pwd_bytes.size());
         sak::secure_wiper::wipe(derived_key.data(), derived_key.size());
         return {};
@@ -158,21 +159,21 @@ QByteArray compute_hmac(const QByteArray& mac_key, const QByteArray& message) {
         sak::logError("BCrypt: HMAC input exceeds the 32-bit BCrypt length limit");
         return {};
     }
-    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_ALG_HANDLE h_alg = nullptr;
     if (BCryptOpenAlgorithmProvider(
-            &hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) {
+            &h_alg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) {
         sak::logError("BCrypt: Failed to open SHA-256 HMAC provider for authentication");
         return {};
     }
     QByteArray tag(kEncryptionMacBytes, 0);
-    NTSTATUS const status = BCryptHash(hAlg,
+    NTSTATUS const status = BCryptHash(h_alg,
                                        reinterpret_cast<PUCHAR>(const_cast<char*>(mac_key.data())),
                                        static_cast<ULONG>(mac_key.size()),
                                        reinterpret_cast<PUCHAR>(const_cast<char*>(message.data())),
                                        static_cast<ULONG>(message.size()),
                                        reinterpret_cast<PUCHAR>(tag.data()),
                                        static_cast<ULONG>(tag.size()));
-    BCryptCloseAlgorithmProvider(hAlg, 0);
+    BCryptCloseAlgorithmProvider(h_alg, 0);
     if (status != 0) {
         sak::logError("BCrypt: HMAC-SHA256 computation failed");
         return {};
@@ -375,7 +376,7 @@ bool derive_enc_and_mac_keys(const QString& password,
                              QByteArray& enc_key,
                              QByteArray& mac_key) {
     QByteArray combined =
-        derive_key(password, salt, params.iterations, params.key_size + kEncryptionMacKeyBytes);
+        deriveKey(password, salt, params.iterations, params.key_size + kEncryptionMacKeyBytes);
     if (combined.isEmpty()) {
         return false;
     }
@@ -396,10 +397,10 @@ QByteArray aes_encrypt(const QByteArray& plaintext, const QByteArray& key, const
         sak::logError("BCrypt: plaintext exceeds the 32-bit BCrypt length limit");
         return {};
     }
-    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_ALG_HANDLE h_alg = nullptr;
     BCRYPT_KEY_HANDLE hKey = nullptr;
 
-    if (!initialize_aes_key(hAlg, hKey, key, "encryption")) {
+    if (!initialize_aes_key(h_alg, hKey, key, "encryption")) {
         return {};
     }
 
@@ -418,7 +419,7 @@ QByteArray aes_encrypt(const QByteArray& plaintext, const QByteArray& key, const
                       BCRYPT_BLOCK_PADDING) != 0) {
         sak::logError("BCrypt: Failed to calculate encrypted output size ({} bytes input)",
                       plaintext.size());
-        destroy_aes_key(hAlg, hKey);
+        destroy_aes_key(h_alg, hKey);
         return {};
     }
 
@@ -436,12 +437,12 @@ QByteArray aes_encrypt(const QByteArray& plaintext, const QByteArray& key, const
                       &ciphertext_len,
                       BCRYPT_BLOCK_PADDING) != 0) {
         sak::logError("BCrypt: AES-256-CBC encryption failed ({} bytes input)", plaintext.size());
-        destroy_aes_key(hAlg, hKey);
+        destroy_aes_key(h_alg, hKey);
         return {};
     }
 
     ciphertext.resize(ciphertext_len);
-    destroy_aes_key(hAlg, hKey);
+    destroy_aes_key(h_alg, hKey);
 
     return ciphertext;
 }
@@ -459,10 +460,10 @@ std::optional<QByteArray> aes_decrypt(const QByteArray& ciphertext,
         sak::logError("BCrypt: ciphertext exceeds the 32-bit BCrypt length limit");
         return std::nullopt;
     }
-    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_ALG_HANDLE h_alg = nullptr;
     BCRYPT_KEY_HANDLE hKey = nullptr;
 
-    if (!initialize_aes_key(hAlg, hKey, key, "decryption")) {
+    if (!initialize_aes_key(h_alg, hKey, key, "decryption")) {
         return std::nullopt;
     }
 
@@ -481,7 +482,7 @@ std::optional<QByteArray> aes_decrypt(const QByteArray& ciphertext,
                       BCRYPT_BLOCK_PADDING) != 0) {
         sak::logError("BCrypt: Failed to calculate decrypted output size ({} bytes input)",
                       ciphertext.size());
-        destroy_aes_key(hAlg, hKey);
+        destroy_aes_key(h_alg, hKey);
         return {};
     }
 
@@ -499,12 +500,12 @@ std::optional<QByteArray> aes_decrypt(const QByteArray& ciphertext,
                       &plaintext_len,
                       BCRYPT_BLOCK_PADDING) != 0) {
         sak::logError("BCrypt: AES-256-CBC decryption failed ({} bytes input)", ciphertext.size());
-        destroy_aes_key(hAlg, hKey);
+        destroy_aes_key(h_alg, hKey);
         return {};
     }
 
     plaintext.resize(plaintext_len);
-    destroy_aes_key(hAlg, hKey);
+    destroy_aes_key(h_alg, hKey);
 
     return plaintext;
 }
@@ -517,8 +518,8 @@ auto encryptData(const QByteArray& data, const QString& password, const Encrypti
     }
 
     // Generate salt and IV
-    const QByteArray salt = generate_random_bytes(params.salt_size);
-    const QByteArray iv = generate_random_bytes(params.iv_size);
+    const QByteArray salt = generateRandomBytes(params.salt_size);
+    const QByteArray iv = generateRandomBytes(params.iv_size);
 
     if (salt.isEmpty() || iv.isEmpty()) {
         logError("Failed to generate random bytes for encryption");
@@ -649,8 +650,8 @@ auto StreamEncryptor::create(const QString& password, const EncryptionParams& pa
     std::unique_ptr<StreamEncryptor> self(new StreamEncryptor());
     Impl& impl = *self->m_impl;
 
-    impl.salt = generate_random_bytes(params.salt_size);
-    impl.iv = generate_random_bytes(params.iv_size);
+    impl.salt = generateRandomBytes(params.salt_size);
+    impl.iv = generateRandomBytes(params.iv_size);
     if (impl.salt.isEmpty() || impl.iv.isEmpty()) {
         logError("Failed to generate random bytes for the encryption stream");
         return std::unexpected(error_code::crypto_error);

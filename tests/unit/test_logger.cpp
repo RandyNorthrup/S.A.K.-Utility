@@ -22,14 +22,31 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
+
+namespace {
+
+/// Keeps nothing: what the logger gets once the test's log folder has to go.
+class DiscardLogSink final : public sak::LogSink {
+public:
+    [[nodiscard]] bool write(std::string_view /*entry*/) override { return true; }
+    [[nodiscard]] bool rotate() override { return true; }
+    [[nodiscard]] std::filesystem::path location() const override { return "discarded"; }
+};
+
+}  // namespace
 
 class LoggerTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
     void initTestCase();
+    // The logger keeps the file it writes open, and Windows removes no folder that holds an open
+    // file: it is handed a sink that keeps nothing, and then the log folder must go.
+    void cleanupTestCase();
 
     // Initialization (verified against the single init)
     void initialize_validDir();
@@ -101,6 +118,11 @@ void LoggerTests::initTestCase() {
     QVERIFY2(result.has_value(), "Logger must initialize for tests to proceed");
     log.setLevel(sak::log_level::debug);
     log.setConsoleOutput(false);
+}
+
+void LoggerTests::cleanupTestCase() {
+    QVERIFY(sak::logger::instance().initialize(std::make_unique<DiscardLogSink>()).has_value());
+    QVERIFY2(m_logDir.remove(), qPrintable(m_logDir.path()));
 }
 
 std::string LoggerTests::readLogContent() {
@@ -470,7 +492,7 @@ void LoggerTests::logLevel_toString() {
     static_assert(sak::log_level::error < sak::log_level::critical);
 
     // The default arm is a real production path: a level outside the catalog must
-    // be labelled UNKNOWN, not mislabelled as a genuine severity.
+    // be labeled UNKNOWN, not mislabeled as a genuine severity.
     QCOMPARE(sak::to_string(static_cast<sak::log_level>(7)), std::string_view("UNKNOWN"));
 }
 
@@ -570,6 +592,10 @@ void LoggerTests::initializePrunesOldSessionLogs() {
     }
     QVERIFY2(remaining <= 30, qPrintable(QString::number(remaining)));
     QVERIFY(newest_old_kept);
+    // Back to the run's own log (initTestCase), which also closes the file opened here: Windows
+    // removes no folder that holds an open file, and this one must go.
+    QVERIFY(log.initialize(m_logSubDir, "test_logger").has_value());
+    QVERIFY2(dir.remove(), qPrintable(dir.path()));
 }
 
 // Security brief 4a.3: the elevated helper writes its log into the program's data folder, which can

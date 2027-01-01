@@ -7,7 +7,16 @@
 
 #include <QObject>
 
+#include <functional>
+
 namespace sak {
+
+/// What a user scan run on a worker thread hands back to the page that started it.
+struct UserScanResult {
+    QVector<UserProfile> users;
+    /// False when the accounts could not be read (or the scan was stopped).
+    bool query_ok{false};
+};
 
 /**
  * @brief Scans Windows system for user profiles
@@ -39,6 +48,17 @@ public:
      */
     QVector<UserProfile> scanUsers(bool& queryOk);
 
+    /// @brief The same accounts scanUsers() finds, with their profile path and SID, but without
+    ///        sizing any folder (total_size_estimated 0, no folder selections). For a caller that
+    ///        only needs the accounts, such as the restore wizard's destination list: sizing walks
+    ///        every profile.
+    QVector<UserProfile> scanUserAccounts(bool& query_ok);
+
+    /// @brief A check the scan polls before each account and between the files of each folder it
+    ///        sizes; once it returns true the scan stops, returns no profiles and reports
+    ///        queryOk false. Set it before scanning on the thread that scans.
+    void setCancelCheck(std::function<bool()> cancelled);
+
     /**
      * @brief Get current logged-in username
      */
@@ -63,34 +83,45 @@ public:
 
     /**
      * @brief Estimate size of user profile
-     * @param profilePath Path to user profile
+     * @param profile_path Path to user profile
      * @return Estimated size in bytes (quick estimate, not full scan)
      */
-    static qint64 estimateProfileSize(const QString& profilePath);
+    static qint64 estimateProfileSize(const QString& profile_path,
+                                      const std::function<bool()>& cancelled = {});
 
-    /// @brief Sum of file sizes directly under @p folderPath (recursive), capped
-    ///        at @p fileLimit files. Unlike estimateProfileSize (which expects a
+    /// @brief Sum of file sizes directly under @p folder_path (recursive), capped
+    ///        at @p file_limit files. Unlike estimateProfileSize (which expects a
     ///        profile ROOT and scans its standard subfolders), this sizes a single
     ///        folder -- so a per-folder selection reports a real size, not 0. NOTE:
-    ///        the walk stops after @p fileLimit files, so a folder with more files
+    ///        the walk stops after @p file_limit files, so a folder with more files
     ///        than that reports a LOWER-BOUND size, not the exact total.
     ///        Unit-testable.
-    [[nodiscard]] static qint64 sumFolderFileSizes(const QString& folderPath, int fileLimit);
+    [[nodiscard]] static qint64 sumFolderFileSizes(const QString& folder_path,
+                                                   int file_limit,
+                                                   const std::function<bool()>& cancelled = {});
 
     /**
      * @brief Get default folder selections for a user
-     * @param profilePath User profile path
+     * @param profile_path User profile path
      * @return Standard folder selections with basic info
      */
-    static QVector<FolderSelection> getDefaultFolderSelections(const QString& profilePath);
+    static QVector<FolderSelection> getDefaultFolderSelections(
+        const QString& profile_path, const std::function<bool()>& cancelled = {});
 
 Q_SIGNALS:
     void scanProgress(int current, int total);
     void userFound(const QString& username);
 
 private:
-    bool enumerateWindowsUsers(QVector<UserProfile>& profiles);
-    static void populateFolderSelections(UserProfile& profile);
+    bool enumerateWindowsUsers(QVector<UserProfile>& profiles, bool with_sizes);
+    [[nodiscard]] bool cancelRequested() const;
+    void sizeProfile(UserProfile& profile) const;
+    /// Fills @p profile for the account @p name; false when it has no profile folder here.
+    static bool readAccount(const wchar_t* name,
+                            const QString& current_user_lower,
+                            UserProfile& profile);
+
+    std::function<bool()> m_cancelled;
 };
 
 }  // namespace sak

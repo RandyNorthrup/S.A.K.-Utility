@@ -1,0 +1,44 @@
+{
+ "billed": false,
+ "capturedAt": "2026-11-19",
+ "provider": "zai",
+ "request": {
+  "body": {
+   "max_tokens": 1024,
+   "messages": [
+    {
+     "content": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+     "role": "system"
+    },
+    {
+     "content": "Reply with OK.",
+     "role": "user"
+    }
+   ],
+   "model": "sak-live-no-such-model",
+   "stream": true,
+   "stream_options": {
+    "include_usage": true
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Authorization": "<redacted>",
+   "Content-Type": "application/json"
+  },
+  "method": "POST",
+  "url": "https://api.z.ai/api/paas/v4/chat/completions"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "code": "1211",
+    "message": "Unknown Model, please check the model code."
+   }
+  },
+  "status": 400
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-02-invalid-model",
+ "run": "20261119-154734"
+}

@@ -21,8 +21,8 @@ class RibbonToolButton : public QToolButton {
 public:
     RibbonToolButton(QWidget* parent, QSize base_cell);
 
-    QSize sizeHint() const override;
-    QSize minimumSizeHint() const override;
+    [[nodiscard]] QSize sizeHint() const override;
+    [[nodiscard]] QSize minimumSizeHint() const override;
 
 protected:
     void changeEvent(QEvent* event) override;

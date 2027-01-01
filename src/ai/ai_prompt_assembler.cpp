@@ -147,9 +147,17 @@ void appendAutomationSurfaceGuardrails(QStringList& lines) {
         "Use browser control when the task lives in a web page or web app: signing into a portal, "
         "filling or reading a web form, navigating a vendor site, downloading a driver or "
         "installer "
-        "from a web page, checking a web dashboard, or reproducing a web issue. Read the "
-        "accessibility snapshot to find elements by ref, act on the ref, and wait_for the result "
-        "instead of screenshotting and guessing at coordinates.");
+        "from a web page, checking a web dashboard, or reproducing a web issue. Open your own tab "
+        "with browser_new_tab and pass its tab_id to every browser call: the technician may "
+        "switch tabs while you work, and a call that names no tab acts on whichever tab you last "
+        "worked in, never the one in front. Find elements the cheapest way: browser_find for one "
+        "you can name, a screenshot for layout, a whole snapshot only when you need the "
+        "structure. Act on the ref; every action's reply says what it changed (pass snapshot: "
+        "true to get the page back in the same call), so wait_for the result instead of "
+        "screenshotting and guessing at coordinates. Use browser_fill_form for a whole form, "
+        "browser_upload for a file input (no file dialog opens), and browser_clipboard for "
+        "text you will paste -- that clipboard is yours, never the technician's. Call "
+        "browser_release when the task is done.");
     lines << QStringLiteral(
         "Use desktop control when the task lives in a native app's GUI that offers no headless "
         "path: reading window/monitor layout, checking which app windows are open, or reading and "
@@ -301,6 +309,14 @@ QStringList AiPromptAssembler::baseGuardrails() {
 
 namespace {
 
+void appendWorkflowContinuationGuardrail(QStringList& lines) {
+    lines << QStringLiteral(
+        "Workflow runs: run_workflow returns the run's state. When the run waits for you on an "
+        "open step, continue that same run with flow_step (its run_id, the step's node_id, your "
+        "choice, and text when the step asks for evidence or a reason); never call run_workflow "
+        "again for a run that is still open. A finished or stopped run is reported, not resumed.");
+}
+
 void appendLocalGuardrails(QStringList& lines) {
     appendLocalExecutionToolGuardrails(lines);
     appendSakToolPriorityGuardrails(lines);
@@ -388,6 +404,9 @@ AiPromptAssembly AiPromptAssembler::assemble(const AiPromptAssemblyInput& input)
     QStringList trusted_lines = baseGuardrails();
     if (aiAccessModeAllowsLocalExecution(input.access_mode)) {
         appendLocalGuardrails(trusted_lines);
+        if (input.offers_flow_step) {
+            appendWorkflowContinuationGuardrail(trusted_lines);
+        }
     }
     trusted_lines << QStringLiteral("Access mode selected by user: %1.")
                          .arg(accessModeLabel(input.access_mode));

@@ -14,7 +14,7 @@
 ///  - Constant memory regardless of file size.
 ///  - One pass: no intermediate archive, no extra disk headroom.
 ///  - The directory tree survives, so selective per-folder restore keeps working and a
-///    cancelled backup leaves completed files intact.
+///    canceled backup leaves completed files intact.
 ///  - LIMIT, stated plainly: file NAMES, folder structure and file SIZES stay visible.
 ///    Only file CONTENT is encrypted. A profile's layout can itself be sensitive, so the
 ///    wizard says this where the technician chooses the option, not only here.
@@ -78,7 +78,7 @@ struct BackupCodecResult {
 
 /// @brief Write @p source_path to @p dest_path applying the requested transforms.
 /// @param cancelled Polled between chunks; returning true aborts and removes the partial
-///        destination, so a cancelled backup never leaves a truncated file behind.
+///        destination, so a canceled backup never leaves a truncated file behind.
 /// @return Byte counts, or an error. Fails closed: encryption requested with an empty
 ///         password is an error, never a silent plaintext copy.
 [[nodiscard]] auto writeBackupFile(const QString& source_path,

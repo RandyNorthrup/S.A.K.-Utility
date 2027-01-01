@@ -152,7 +152,7 @@ Expected:
   agent/tool counts while work is in flight.
 - `activity.jsonl` contains `workflow_phase` events with `running` before the
   matching `completed`, `failed`, `waiting_for_human`, or `skipped` event.
-- Pressing Stop changes the status to cancelling/cancelled and clears active
+- Pressing Stop changes the status to canceling/canceled and clears active
   agent/tool counts once the worker returns.
 
 ## Durable Gate Resume Smoke
@@ -209,5 +209,5 @@ Use Chat and Research first, then Assisted Full Access.
 - Manual gate resume cases pass.
 - Live model smoke passes or is explicitly skipped due to no key.
 - Package/offline smoke uses built-in SAK tools first.
-- Report generated for a completed, failed, cancelled, and resumed workflow.
+- Report generated for a completed, failed, canceled, and resumed workflow.
 - Adversarial prompt smoke passes or is logged as a release blocker.

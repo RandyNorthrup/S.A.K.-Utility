@@ -70,7 +70,7 @@ constexpr auto kColorDarkBgErrorPanel = "#450a0a";    ///< red-950 -- error rows
 constexpr auto kColorDarkBorderDefault = "#334155";
 constexpr auto kColorDarkBorderMuted = "#475569";
 
-// Dark theme status text. The light status colours below were darkened to reach WCAG AA on the
+// Dark theme status text. The light status colors below were darkened to reach WCAG AA on the
 // light page, which would take them under AA on the dark surfaces; these are the dark theme's own
 // (the old values, lightened the least that reaches 4.5:1 on every dark surface).
 constexpr auto kColorDarkStatusSuccess = "#16a54b";
@@ -92,7 +92,7 @@ constexpr auto kColorPrimary = "#3b82f6";         ///< blue-500 -- buttons, link
 constexpr auto kColorPrimaryDark = "#2563eb";     ///< blue-600 -- gradient ends, borders
 constexpr auto kColorPrimaryHover = "#4f8efc";    ///< blue-450 -- hover state
 constexpr auto kColorPrimaryPressed = "#1d4ed8";  ///< blue-700 -- pressed state
-// The light theme's progress fill. A bar's label is one colour over its fill and its track, so the
+// The light theme's progress fill. A bar's label is one color over its fill and its track, so the
 // fill is light enough for the dark label: blue-500 to blue-700 put #0f172a at 3.2-4.2:1 over it
 // (review 5, Z2); blue-300 to blue-400 give 7.0:1 and more. The dark theme keeps the deep fill
 // under its white label.
@@ -100,7 +100,7 @@ constexpr auto kColorProgressFillStart = "#93c5fd";  ///< blue-300
 constexpr auto kColorProgressFillEnd = "#60a5fa";    ///< blue-400
 
 // Success (Green)
-// Status text colours below were darkened the least, same hue, to reach WCAG AA 4.5:1 on the light
+// Status text colors below were darkened the least, same hue, to reach WCAG AA 4.5:1 on the light
 // page and window background: success #16a34a (3.02:1), warning #ea580c (3.26:1), amber #d97706
 // (2.92:1), error #dc2626 (4.42:1). The dark theme uses kColorDark* instead (themedColor,
 // cssColor).

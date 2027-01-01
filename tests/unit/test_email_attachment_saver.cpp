@@ -5,12 +5,23 @@
 /// @brief Unit tests for the shared attachment-saving utilities
 
 #include "sak/email_attachment_saver.h"
+#include "sak/no_follow_fs.h"
+
+#include "../support/junction_fixture.h"
 
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+
+namespace {
+
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+
+}  // namespace
 
 class TestEmailAttachmentSaver : public QObject {
     Q_OBJECT
@@ -21,6 +32,11 @@ private Q_SLOTS:
     void saveToPathWritesExactBytes();
     void saveToDirectoryDeduplicates();
     void saveToDirectoryDoesNotTruncateWhenExhausted();
+    void attachmentIsNeverSavedThroughAJunctionedFolder();
+    void saveToPathRefusesAJunctionAtItsName();
+    void saveToPathReplacesAFileLinkAtTheNameNeverWritingThroughIt();
+    void saveToDirectorySkipsANameADanglingJunctionHolds();
+    void saveToDirectorySkipsANameADanglingFileLinkHolds();
     void batchRefusesArrivalItDidNotRequest();
     void batchRecordsEachExpectedRefOnce();
     void batchRecordErrorCountsOnlyOutstandingRef();
@@ -155,6 +171,116 @@ void TestEmailAttachmentSaver::saveToDirectoryDoesNotTruncateWhenExhausted() {
     QFile last(dir.path() + QStringLiteral("/a_999.txt"));
     QVERIFY(last.open(QIODevice::ReadOnly));
     QCOMPARE(last.readAll(), sentinel);
+}
+
+// F-L4-3: a folder planted as a junction received the attachment (the old write opened the path
+// and followed the link). The folder is now held without following a link, so the save is refused
+// and nothing lands where the junction points (saveAttachmentToDirectory).
+void TestEmailAttachmentSaver::attachmentIsNeverSavedThroughAJunctionedFolder() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString link = root.filePath(QStringLiteral("picked"));
+    QVERIFY(sak::test::createCanary(canary, kCanaryName, kCanaryBytes));
+    QVERIFY(sak::test::createJunction(link, canary));
+
+    const auto result = sak::saveAttachmentToDirectory(link, QStringLiteral("a.txt"), "payload");
+    QVERIFY(!result.success);
+    QVERIFY(sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes));
+    QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System).size(), 1);
+}
+
+// A directory junction planted at the exact name the person chose. NTFS refuses to rename a file
+// over a directory, so the save is refused and reported, the junction stays as it was, what it
+// points at is untouched, and no staged file is left behind (saveAttachmentToPath).
+void TestEmailAttachmentSaver::saveToPathRefusesAJunctionAtItsName() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString path = root.filePath(QStringLiteral("file.bin"));
+    QVERIFY(sak::test::createCanary(canary, kCanaryName, kCanaryBytes));
+    QVERIFY(sak::test::createJunction(path, canary));
+
+    const auto result = sak::saveAttachmentToPath(path, "payload");
+    QVERIFY(!result.success);
+    QCOMPARE(result.error_message, QStringLiteral("Failed to finalize attachment: ") + path);
+    QVERIFY(sak::no_follow::entryKind(path) == sak::no_follow::EntryKind::Link);
+    QVERIFY(sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes));
+    QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System).size(), 1);
+    QVERIFY(QDir(root.path())
+                .entryList({QStringLiteral("*.sakpart")}, QDir::Files | QDir::Hidden | QDir::System)
+                .isEmpty());
+}
+
+// A file symbolic link at the exact name the person chose, pointing at a canary file. QSaveFile
+// resolved the link and wrote the canary; the staged file is renamed over the link's NAME, so the
+// name becomes an ordinary file with the attachment and the canary is untouched
+// (saveAttachmentToPath). Making the link needs Developer Mode or an elevated run (the elevated
+// CI step "File links at an output name").
+void TestEmailAttachmentSaver::saveToPathReplacesAFileLinkAtTheNameNeverWritingThroughIt() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString path = root.filePath(QStringLiteral("file.bin"));
+    QVERIFY(sak::test::createCanary(canary, kCanaryName, kCanaryBytes));
+    if (!sak::test::createFileSymlink(path, QDir(canary).filePath(kCanaryName))) {
+        QSKIP("creating a file symbolic link needs Developer Mode or an elevated run");
+    }
+
+    const auto result = sak::saveAttachmentToPath(path, "payload");
+    QVERIFY2(result.success, qPrintable(result.error_message));
+    QVERIFY(sak::no_follow::entryKind(path) == sak::no_follow::EntryKind::File);
+    QFile written(path);
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    QCOMPARE(written.readAll(), QByteArray("payload"));
+    QVERIFY(sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes));
+    QVERIFY(QDir(root.path())
+                .entryList({QStringLiteral("*.sakpart")}, QDir::Files | QDir::Hidden | QDir::System)
+                .isEmpty());
+}
+
+// A junction to a folder that does not exist holds the first name: the name is taken, so the
+// attachment is saved under the next one and the junction is left alone
+// (saveAttachmentToDirectory). Qt 6's QFile::exists counts a dangling junction as there, so this
+// case held with the old check too (drill F19, 2026-11-17); the file-link case below is the one the
+// old check failed.
+void TestEmailAttachmentSaver::saveToDirectorySkipsANameADanglingJunctionHolds() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString taken = root.filePath(QStringLiteral("a.txt"));
+    QVERIFY(sak::test::createJunction(taken, root.filePath(QStringLiteral("gone"))));
+
+    const auto result =
+        sak::saveAttachmentToDirectory(root.path(), QStringLiteral("a.txt"), "payload");
+    QVERIFY2(result.success, qPrintable(result.error_message));
+    QCOMPARE(result.saved_path, root.path() + QStringLiteral("/a_1.txt"));
+    QFile saved(result.saved_path);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), QByteArray("payload"));
+    QVERIFY(sak::no_follow::entryKind(taken) == sak::no_follow::EntryKind::Link);
+    QVERIFY(!QFileInfo::exists(root.filePath(QStringLiteral("gone"))));
+}
+
+// A file symbolic link to a file that does not exist holds the first name. QFile::exists followed
+// it, called the name free, and the save then failed on it instead of moving to the next name.
+void TestEmailAttachmentSaver::saveToDirectorySkipsANameADanglingFileLinkHolds() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString taken = root.filePath(QStringLiteral("a.txt"));
+    const QString gone = root.filePath(QStringLiteral("gone.txt"));
+    if (!sak::test::createFileSymlink(taken, gone)) {
+        QSKIP("creating a file symbolic link needs Developer Mode or an elevated run");
+    }
+
+    const auto result =
+        sak::saveAttachmentToDirectory(root.path(), QStringLiteral("a.txt"), "payload");
+    QVERIFY2(result.success, qPrintable(result.error_message));
+    QCOMPARE(result.saved_path, root.path() + QStringLiteral("/a_1.txt"));
+    QFile saved(result.saved_path);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), QByteArray("payload"));
+    QVERIFY(sak::no_follow::entryKind(taken) == sak::no_follow::EntryKind::Link);
+    QVERIFY(!QFileInfo::exists(gone));
 }
 
 // A batch must only ever record the attachments it asked for. Attachment content

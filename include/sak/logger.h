@@ -321,7 +321,7 @@ void logger::log(log_level level,
     }
 
     try {
-        auto message = std::vformat(format, std::make_format_args(arg1, args...));
+        const auto message = std::vformat(format, std::make_format_args(arg1, args...));
         logInternal(level, message, std::source_location::current());
     } catch (...) {
         // Final safety net in a noexcept function (never throw from the logger). Do not

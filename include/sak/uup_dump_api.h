@@ -123,6 +123,10 @@ public:
      */
     void getFiles(const QString& updateId, const QString& lang, const QString& edition);
 
+    /// The build ("26300.10066") UUP dump said the last file set fetched is; empty when it did not
+    /// say. The finished ISO is checked against it.
+    [[nodiscard]] QString fetchedBuild() const { return m_fetched_build; }
+
     /**
      * @brief Cancel all pending API requests
      */
@@ -179,7 +183,7 @@ public:
      *        Public Release list read 26H1, 25H2, 26H2, 23H2: each month's update of every
      *        version is added together. Builds of one version keep the order they came in. A
      *        title with no such label (an Insider or preview build) is kept, after every
-     *        labelled one, in the order it came in. Pure; unit-testable.
+     *        labeled one, in the order it came in. Pure; unit-testable.
      */
     [[nodiscard]] static QList<BuildInfo> inReleaseOrder(QList<BuildInfo> builds);
 
@@ -233,6 +237,7 @@ private Q_SLOTS:
     void onFilesReply();
 
 private:
+    QString m_fetched_build;
     QNetworkReply* sendApiRequest(const QString& endpoint, const QMap<QString, QString>& params);
     bool checkApiError(const QJsonObject& response, const QString& context);
     bool parseApiResponse(const QByteArray& data, const QString& context, QJsonObject& response);

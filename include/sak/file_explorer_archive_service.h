@@ -66,6 +66,15 @@ public:
     /// Files smart-extract probe: true when every entry lives under one
     /// top-level folder; @p root_name receives that folder's name.
     [[nodiscard]] static bool hasSingleTopLevelRoot(const QString& zip_path, QString* root_name);
+
+#ifdef SAK_CORE_TEST_HOOKS
+    /// Test-only: the most entries compressToZip writes, 65,535 (a zip without ZIP64 counts its
+    /// entries in 16 bits), or the lower limit setZipEntryLimitForTesting set.
+    [[nodiscard]] static int zipEntryLimitForTesting();
+    /// Test-only: hold compressToZip to @p limit entries, so a suite reaches the limit with a few
+    /// entries instead of 65,535 folders on disk; 0 puts the real limit back.
+    static void setZipEntryLimitForTesting(int limit);
+#endif  // SAK_CORE_TEST_HOOKS
 };
 
 }  // namespace sak

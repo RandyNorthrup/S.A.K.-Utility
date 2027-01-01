@@ -7,7 +7,7 @@
 /// The encoded body of a mail part is attacker-controlled bytes. The decoding was a
 /// private member of MboxParser (base64) plus a file-scope helper (quoted-printable), so
 /// neither could be fuzzed on its own. This seam lifts both to pure, stateless functions
-/// with MboxParser::decodeTransferEncoding now delegating here. Behaviour is identical,
+/// with MboxParser::decodeTransferEncoding now delegating here. Behavior is identical,
 /// including the strict base64 policy: Qt's default base64 decoder silently yields partial
 /// bytes for malformed input, so a decode error must fail the whole part (ok == false)
 /// rather than hand back a truncated body. The member turns ok == false back into its
@@ -94,15 +94,15 @@ struct TransferDecodeResult {
         const auto decoded = QByteArray::fromBase64Encoding(
             compact, QByteArray::Base64Encoding | QByteArray::AbortOnBase64DecodingErrors);
         if (!decoded) {
-            return {{}, false};
+            return {.bytes = {}, .ok = false};
         }
-        return {decoded.decoded, true};
+        return {.bytes = decoded.decoded, .ok = true};
     }
     if (encoding.compare(QLatin1String("quoted-printable"), Qt::CaseInsensitive) == 0) {
-        return {decodeQuotedPrintable(data), true};
+        return {.bytes = decodeQuotedPrintable(data), .ok = true};
     }
     // 7bit, 8bit, binary, or unknown -- no decoding needed.
-    return {data, true};
+    return {.bytes = data, .ok = true};
 }
 
 }  // namespace sak::mbox

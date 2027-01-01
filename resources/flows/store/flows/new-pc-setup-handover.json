@@ -1,0 +1,151 @@
+{
+  "schema": 1,
+  "name": "Set up and hand over a new PC",
+  "group": "Software",
+  "icon": "laptop",
+  "summary": "Make a restore point and check Microsoft Defender on a new PC, then run updates, remove bloatware, install apps or hand the PC over to the customer.",
+  "order": 150,
+  "guidance": [
+    "instruction:software_install_policy",
+    "skill:cleanup-after-job",
+    "instruction:reporting_standard",
+    "skill:customer-handoff-report"
+  ],
+  "origin": "Built-in workflow written for S.A.K. 0.10.0.",
+  "nodes": [
+    {
+      "id": "begin",
+      "kind": "start",
+      "title": "Begin the new PC setup",
+      "sub": "Signed in, connected to the internet",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "restore-point",
+      "part": "part-restore-point",
+      "x": 0,
+      "y": 100
+    },
+    {
+      "id": "defender-status",
+      "part": "part-verify-defender",
+      "x": 0,
+      "y": 200
+    },
+    {
+      "id": "next",
+      "kind": "decision",
+      "title": "What comes next?",
+      "body": "Pick the next job for this PC. Hand it over only when updates, bloatware and apps are done or the customer declined them.",
+      "decide": "technician",
+      "x": 0,
+      "y": 300
+    },
+    {
+      "id": "to-updates",
+      "kind": "goto",
+      "title": "Windows Update repair",
+      "goto": "windows-update-repair",
+      "x": -900,
+      "y": 400
+    },
+    {
+      "id": "to-bloatware",
+      "kind": "goto",
+      "title": "Approved bloatware and adware removal",
+      "goto": "approved-bloatware-adware-removal",
+      "x": -600,
+      "y": 400
+    },
+    {
+      "id": "to-install",
+      "kind": "goto",
+      "title": "Install an app now",
+      "goto": "install-app-now",
+      "x": -300,
+      "y": 400
+    },
+    {
+      "id": "handover",
+      "kind": "step",
+      "title": "Go through the handover checklist",
+      "body": "Go through the PC with the customer. Windows signs in with their account and Windows Update shows no pending restart. Microsoft Defender is on. The apps they asked for open. Their data and mail are in place. Wi-Fi and the printer work. They know where their backup and BitLocker recovery key are kept. Sign out of anything you used during setup.",
+      "checks": [
+        "Windows signs in with the customer's account",
+        "No update is waiting for a restart",
+        "Microsoft Defender real-time protection is on",
+        "The requested apps open",
+        "Wi-Fi and the printer work",
+        "The customer knows where the backup and recovery key are kept",
+        "Every setup sign-in is signed out"
+      ],
+      "evidence": "The checklist with each item ticked or noted, and the customer's sign-off.",
+      "x": 0,
+      "y": 400
+    },
+    {
+      "id": "tidy-up",
+      "part": "part-cleanup-downloads",
+      "x": 0,
+      "y": 500
+    },
+    {
+      "id": "report",
+      "part": "part-customer-report",
+      "x": 0,
+      "y": 600
+    }
+  ],
+  "edges": [
+    {
+      "from": "begin",
+      "to": "restore-point",
+      "type": "flow"
+    },
+    {
+      "from": "restore-point",
+      "to": "defender-status",
+      "type": "flow"
+    },
+    {
+      "from": "defender-status",
+      "to": "next",
+      "type": "flow"
+    },
+    {
+      "from": "next",
+      "to": "to-updates",
+      "type": "flow",
+      "label": "updates"
+    },
+    {
+      "from": "next",
+      "to": "to-bloatware",
+      "type": "flow",
+      "label": "remove bloatware"
+    },
+    {
+      "from": "next",
+      "to": "to-install",
+      "type": "flow",
+      "label": "install apps"
+    },
+    {
+      "from": "next",
+      "to": "handover",
+      "type": "flow",
+      "label": "hand over"
+    },
+    {
+      "from": "handover",
+      "to": "tidy-up",
+      "type": "flow"
+    },
+    {
+      "from": "tidy-up",
+      "to": "report",
+      "type": "flow"
+    }
+  ]
+}

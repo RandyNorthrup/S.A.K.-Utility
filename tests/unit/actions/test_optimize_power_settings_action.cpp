@@ -128,7 +128,7 @@ void OptimizePowerSettingsActionTests::parsePowerTimeout_isLocaleIndependent() {
     // EVERY label in this output translates, "Current AC Power Setting Index" included. This
     // file has already shipped that bug twice -- the list parser and the active-plan parser both
     // matched English text and returned nothing on a translated Windows -- so the read-back
-    // anchors on the setting GUID and on indentation, neither of which localises.
+    // anchors on the setting GUID and on indentation, neither of which localizes.
     //
     // German labels, identical structure and identical GUIDs.
     const QString german = QStringLiteral(
@@ -228,7 +228,7 @@ void OptimizePowerSettingsActionTests::parseActivePowerPlan_isLocaleIndependent(
     QCOMPARE(english.guid, QStringLiteral("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"));
     QCOMPARE(english.name, QStringLiteral("High performance"));
     QVERIFY(english.isActive);
-    // ...and it is recognised as the built-in High Performance scheme, which is the decision
+    // ...and it is recognized as the built-in High Performance scheme, which is the decision
     // this parse actually feeds.
     QVERIFY(OptimizePowerSettingsAction::isHighPerformanceGuid(english.guid));
 
@@ -240,7 +240,7 @@ void OptimizePowerSettingsActionTests::parseActivePowerPlan_isLocaleIndependent(
     QVERIFY(german.isActive);
     QVERIFY(OptimizePowerSettingsAction::isHighPerformanceGuid(german.guid));
 
-    // An uppercase GUID normalises, so the built-in comparison still holds.
+    // An uppercase GUID normalizes, so the built-in comparison still holds.
     const auto upper = OptimizePowerSettingsAction::parseActivePowerPlan(
         QStringLiteral("GUID: 8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C  (High)\r\n"));
     QVERIFY(OptimizePowerSettingsAction::isHighPerformanceGuid(upper.guid));
@@ -260,12 +260,12 @@ void OptimizePowerSettingsActionTests::parseActivePowerPlan_isLocaleIndependent(
 void OptimizePowerSettingsActionTests::parsePowerPlanList_isLocaleIndependent() {
     // R5-G23-4 (locale) via R5-LEDGER. The previous parser required the literal English label
     // "Power Scheme GUID:", so on a non-English Windows it matched NOTHING: the plan list came
-    // back empty and the whole optimisation refused. Fail-closed, but the feature was dead --
+    // back empty and the whole optimization refused. Fail-closed, but the feature was dead --
     // the same defect class already fixed twice in this campaign (the ipconfig /displaydns
     // scrape and the netsh ethernet-config scrape).
     //
-    // What does NOT localise is the scheme GUID and the trailing '*' active marker, and those
-    // are what every DECISION here is made on. The parenthesised name is localised and is used
+    // What does NOT localize is the scheme GUID and the trailing '*' active marker, and those
+    // are what every DECISION here is made on. The parenthesized name is localized and is used
     // for display only, which these fixtures also pin.
 
     // English, exactly as this host prints it (recon'd with powercfg /list).
@@ -299,7 +299,7 @@ void OptimizePowerSettingsActionTests::parsePowerPlanList_isLocaleIndependent() 
     QCOMPARE(de.at(0).name, QStringLiteral("Ausbalanciert"));
     QVERIFY(!de.at(0).isActive);
     // The ACTIVE plan is identified on a locale the parser has never seen, and it is the
-    // High Performance GUID -- which is what the optimisation actually decides on.
+    // High Performance GUID -- which is what the optimization actually decides on.
     QCOMPARE(de.at(1).guid, QStringLiteral("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"));
     QVERIFY(de.at(1).isActive);
 
@@ -323,7 +323,7 @@ void OptimizePowerSettingsActionTests::parsePowerPlanList_rejectsNonPlanText() {
     QVERIFY(OptimizePowerSettingsAction::parsePowerPlanList(
                 QStringLiteral("Existing Power Schemes (* Active)\r\n--------\r\n"))
                 .isEmpty());
-    // A GUID-shaped string with no parenthesised name is not a plan row.
+    // A GUID-shaped string with no parenthesized name is not a plan row.
     QVERIFY(OptimizePowerSettingsAction::parsePowerPlanList(
                 QStringLiteral("381b4222-f694-41f0-9685-ff5bb260df2e\r\n"))
                 .isEmpty());
@@ -332,7 +332,7 @@ void OptimizePowerSettingsActionTests::parsePowerPlanList_rejectsNonPlanText() {
     QVERIFY(OptimizePowerSettingsAction::parsePowerPlanList(
                 QStringLiteral("Power Scheme GUID: 381b4222-f694-41f0-9685  (Balanced)\r\n"))
                 .isEmpty());
-    // Uppercase GUIDs are normalised, so a comparison against the canonical constants holds.
+    // Uppercase GUIDs are normalized, so a comparison against the canonical constants holds.
     const auto upper = OptimizePowerSettingsAction::parsePowerPlanList(
         QStringLiteral("Power Scheme GUID: 8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C  (High)\r\n"));
     QCOMPARE(upper.size(), qsizetype(1));

@@ -629,7 +629,7 @@ void InputValidatorTests::validateNumeric_nanRejected() {
 
 void InputValidatorTests::safeCast_nonFiniteAndOutOfRangeFloatRejected() {
     // Converting a non-finite or out-of-range floating value to an integral target is undefined
-    // behaviour; safeCast must refuse it rather than perform the UB cast.
+    // behavior; safeCast must refuse it rather than perform the UB cast.
     const auto nan_cast =
         sak::input_validator::safeCast<int>(std::numeric_limits<double>::quiet_NaN());
     QVERIFY(!nan_cast.has_value());

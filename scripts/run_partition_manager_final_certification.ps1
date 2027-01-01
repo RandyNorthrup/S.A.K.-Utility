@@ -7,9 +7,10 @@
     runs every group, checks every row, selects the run as current, and regenerates the state block.
     The groups run as chains (run_partition_manager_certification_chains.ps1): with -PcFile, the VM
     rig's groups and the physical PC's device groups are two chains that run at the same time (owner,
-    2026-11-06); otherwise one chain. A chain stops at its first group that fails, the other runs on to
-    its end, and both results are reported. Selection and the state block run only once both have
-    ended, and only when both passed. It writes evidence and that block, and commits
+    2026-11-06); otherwise one chain. With -Win10RigFile (v0.9.4), the Hyper-V Windows 10 rig's
+    supplementary win10.* rows are one more chain, at the same time. A chain stops at its first group
+    that fails, the others run on to their ends, and every result is reported. Selection and the state
+    block run only once every chain has ended, and only when every one passed. It writes evidence and that block, and commits
     nothing: docs and evidence may change after a freeze, code may not.
 
     Without -PinFile the device rows run on virtual disks, except the one only a real hard drive can
@@ -46,6 +47,9 @@ param(
     [string]$CredFile = 'temp\vm-auth\sak-capture-technician.json',
     [string]$PinFile = '',
     [string]$PcFile = '',
+    # The Hyper-V Windows 10 rig's file (v0.9.4). With it, the win10.* supplementary rows run there as
+    # a chain of their own, at the same time as the others.
+    [string]$Win10RigFile = '',
     [string]$RunName = '',
     [string]$WorkDir = 'temp\partition-manager-final',
     [switch]$PlanOnly
@@ -74,9 +78,11 @@ $deviceDataRows = @('external.allocate-free-space', 'external.partition-move', '
 $plan = @(@{ group = 'vhd' })
 if ($PinFile) {
     $plan += @{ group = 'data'; rows = @('external.file-level-data-recovery', 'external.bitlocker', 'external.bitlocker-mutation', 'external.primary-logical-conversion', 'external.dynamic-to-basic') }
-    $plan += @(@{ group = 'boot-uefi' }, @{ group = 'boot-bios' }, @{ group = 'ssd-device'; device = $true }, @{ group = 'hdd-device'; device = $true }, @{ group = 'data-device'; device = $true; rows = $deviceDataRows })
+    # sata-virtual: the supplementary emulated-SATA rows (v0.9.4), on VirtualBox's AHCI controller in the VM rig.
+    # sanitize-device: NVMe Sanitize on the pinned NVMe drive, right after ssd-device left it blank (v0.9.4).
+    $plan += @(@{ group = 'boot-uefi' }, @{ group = 'boot-bios' }, @{ group = 'sata-virtual' }, @{ group = 'ssd-device'; device = $true }, @{ group = 'sanitize-device'; device = $true }, @{ group = 'hdd-device'; device = $true }, @{ group = 'data-device'; device = $true; rows = $deviceDataRows })
 } else {
-    $plan += @(@{ group = 'data' }, @{ group = 'boot-uefi' }, @{ group = 'boot-bios' }, @{ group = 'ssd-virtual' }, @{ group = 'usb-virtual' })
+    $plan += @(@{ group = 'data' }, @{ group = 'boot-uefi' }, @{ group = 'boot-bios' }, @{ group = 'ssd-virtual' }, @{ group = 'usb-virtual' }, @{ group = 'sata-virtual' })
 }
 # The device groups need the physical PC and the others the VM rig, so with a PC they are two chains.
 # @(): a lone chain must stay a list, or Count counts its keys.
@@ -86,13 +92,23 @@ $chains = @(if ($PcFile) {
 } else {
     @([ordered]@{ name = 'vm-rig'; steps = $plan })
 })
+# The Windows 10 rows: every VHD row, the data rows that need no device of their own, and the boot rows.
+$win10Plan = @()
+if ($Win10RigFile) {
+    $win10Rig = Resolve-FinalPath $Win10RigFile
+    $win10Data = @('external.file-level-data-recovery', 'external.bitlocker', 'external.bitlocker-mutation', 'external.primary-logical-conversion', 'external.dynamic-to-basic')
+    $win10Plan = @(@{ group = 'vhd' }, @{ group = 'data'; rows = $win10Data }, @{ group = 'boot-uefi' }, @{ group = 'boot-bios' }) |
+        ForEach-Object { $_ + @{ rig_file = $win10Rig; row_prefix = 'win10' } }
+    $chains = @($chains) + @([ordered]@{ name = 'win10-rig'; steps = $win10Plan })
+}
 if ($PlanOnly) {
     foreach ($step in $plan) {
         $where = if ($step.device -and $PcFile) { 'physical PC' } else { 'VM rig' }
         "$($step.group) on $where$(if ($step.device) { ', pinned' }): $(if ($step.rows) { $step.rows -join ',' } else { 'every row' })"
     }
+    foreach ($step in $win10Plan) { "$($step.group) on Windows 10 rig, as win10.*: $(if ($step.rows) { $step.rows -join ',' } else { 'every row' })" }
     foreach ($chain in $chains) { "Chain $($chain.name): $((@($chain.steps) | ForEach-Object { $_.group }) -join ', ')" }
-    if ($chains.Count -gt 1) { 'The chains run at the same time. Selection and the state block wait for both.' }
+    if ($chains.Count -gt 1) { 'The chains run at the same time. Selection and the state block wait for every chain.' }
     return
 }
 
@@ -117,6 +133,10 @@ if (-not $client.Contains("$($code.code_digest)")) {
 }
 & pwsh -NoProfile -File $Rig -Action Deploy -CredFile $credentials -StageDir $stage
 if ($LASTEXITCODE -ne 0) { throw 'Deploying to the VM failed' }
+if ($Win10RigFile) {
+    & pwsh -NoProfile -File $Rig -Action Deploy -RigFile $win10Rig -StageDir $stage
+    if ($LASTEXITCODE -ne 0) { throw 'Deploying to the Windows 10 rig failed' }
+}
 
 $pc = ''
 $deny = @()
@@ -143,12 +163,33 @@ $arguments = @('-NoProfile', '-File', $ChainsScript, '-PlanFile', $planFile, '-E
 if ($pins) { $arguments += @('-PinFile', $pins) }
 if ($pc) { $arguments += @('-PcFile', $pc) }
 & pwsh @arguments
-if ($LASTEXITCODE -ne 0) { throw "A chain failed; both results are above, each chain's log is in $evidence, and nothing was selected" }
+if ($LASTEXITCODE -ne 0) { throw "A chain failed; every chain's result is above, each chain's log is in $evidence, and nothing was selected" }
 Say "All groups ran in $([int]((Get-Date) - $started).TotalMinutes) minutes"
 
 Say 'Check every row, and select this run as current'
 $cred = Get-Content -LiteralPath $credentials -Raw | ConvertFrom-Json
-& (Join-Path $PSScriptRoot 'select_partition_manager_evidence.ps1') -RunDir $evidence -DenyNames (@($cred.denyNames) + $deny) -CodeDigest $code.code_digest
+# Every drive's identifiers (UniqueId, serial) on each machine the run used, read live, and the pinned
+# drives' from the pin file, held only in this process: no row may carry one (2026-11-17, real serials
+# and a UniqueId were published). Never printed.
+function Get-FinalIdentifiers {
+    param([string[]]$Target)
+    $said = @(& pwsh -NoProfile -File $Rig -Action PinIdentities @Target 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { throw 'A machine could not be read for the privacy check, and nothing was selected' }
+    $line = @($said | Where-Object { $_.StartsWith('PIN-IDENTITIES ', [StringComparison]::Ordinal) })
+    if ($line.Count -ne 1) { throw 'A machine gave no identifiers for the privacy check, and nothing was selected' }
+    return @([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line[0].Substring(15))) | ConvertFrom-Json)
+}
+$identifiers = @()
+$mainTarget = if ($pc) { @('-PcFile', $pc) } else { @('-CredFile', $credentials) }
+if ($pins) { $mainTarget += @('-PinFile', $pins) }
+$identifiers += Get-FinalIdentifiers -Target $mainTarget
+# With a PC, the VM rig's own drives too (a USB device it was handed is a real drive).
+if ($pc) { $identifiers += Get-FinalIdentifiers -Target @('-CredFile', $credentials) }
+if ($Win10RigFile) { $identifiers += Get-FinalIdentifiers -Target @('-RigFile', $win10Rig) }
+$identifiers = @($identifiers | Sort-Object -Unique)
+# The Windows 10 rig's names too: its host's, and its guest's.
+if ($Win10RigFile) { $deny += @((Get-Content -LiteralPath $win10Rig -Raw | ConvertFrom-Json).deny_names | Where-Object { $_ }) }
+& (Join-Path $PSScriptRoot 'select_partition_manager_evidence.ps1') -RunDir $evidence -DenyNames (@($cred.denyNames) + $deny) -DenyIdentifiers $identifiers -CodeDigest $code.code_digest
 
 Say 'Regenerate the state block'
 & (Join-Path $PSScriptRoot 'check_partition_manager_release_claims.ps1') -Update

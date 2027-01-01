@@ -139,7 +139,7 @@ void TestNetworkShareBrowser::emitDiscoveryOutcome_cancelNamesTheCancel() {
     QCOMPARE(complete.count(), 0);
     QCOMPARE(failed.count(), 1);
     QCOMPARE(failed.at(0).at(1).toString(),
-             QStringLiteral("Share discovery on SERVER01 was cancelled; the partial list is not "
+             QStringLiteral("Share discovery on SERVER01 was canceled; the partial list is not "
                             "a complete enumeration"));
 }
 

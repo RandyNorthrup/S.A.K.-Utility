@@ -1,0 +1,484 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chat-ui-bundle:host-protocol:v1:item-snapshot",
+  "title": "item-snapshot",
+  "description": "One transcript item, inside historyLoaded and agent events",
+  "x-protocolVersion": 1,
+  "type": "object",
+  "properties": {
+    "itemId": { "type": "string" },
+    "kind": { "type": "string" },
+    "status": { "type": "string" },
+    "turnId": { "type": "string" },
+    "text": { "type": "string" },
+    "displayText": { "type": "string" },
+    "summary": { "type": "array", "items": { "type": "string" } },
+    "tool": { "type": "string" },
+    "args": { "type": "string" },
+    "visibleOutput": { "type": "string" },
+    "failureReason": { "type": "string" },
+    "outputRef": {
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "byteLen": { "type": "number" } },
+      "required": ["id", "byteLen"],
+      "additionalProperties": false
+    },
+    "patchRef": {
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "byteLen": { "type": "number" } },
+      "required": ["id", "byteLen"],
+      "additionalProperties": false
+    },
+    "patchSummary": {
+      "type": "object",
+      "properties": {
+        "files": { "type": "number" },
+        "added": { "type": "number" },
+        "removed": { "type": "number" }
+      },
+      "required": ["files", "added", "removed"],
+      "additionalProperties": false
+    },
+    "fallbackText": { "type": "string" },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string" },
+          "mediaType": { "type": "string" },
+          "width": { "type": "number" },
+          "height": { "type": "number" },
+          "name": { "type": "string" },
+          "sizeBytes": { "type": "number" },
+          "pageCount": { "type": "number" }
+        },
+        "required": ["type", "mediaType"],
+        "additionalProperties": false
+      }
+    },
+    "role": { "type": "string" },
+    "objective": { "type": "string" },
+    "subagentId": { "type": "string" },
+    "childSessionId": { "type": "string" },
+    "depth": { "type": "number" },
+    "durationMs": { "type": "number" },
+    "controlStatus": { "type": "string" },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "inputTokens": { "type": "number" },
+        "outputTokens": { "type": "number" },
+        "cachedTokens": { "type": "number" },
+        "reasoningTokens": { "type": "number" }
+      },
+      "required": ["inputTokens", "outputTokens", "cachedTokens", "reasoningTokens"],
+      "additionalProperties": false
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "summary": { "type": "string" },
+        "text": { "type": "string" },
+        "errorKind": { "type": "string" }
+      },
+      "required": ["summary"],
+      "additionalProperties": false
+    },
+    "background": { "type": "boolean" },
+    "backgroundInitiator": { "type": "string" },
+    "commandText": { "type": "string" },
+    "exitCode": { "type": "number" },
+    "exitSignal": { "type": "number" },
+    "paid": {
+      "type": "string",
+      "enum": [
+        "autoCompaction",
+        "webSearch",
+        "imageGeneration",
+        "voice",
+        "subagents",
+        "scheduledPrompts",
+        "autoReviewer",
+        "bestOfN",
+        "teamWorkers",
+        "tab",
+        "hookModels",
+        "judge",
+        "legalExplanation"
+      ]
+    },
+    "modelVisibleContent": { "type": "array", "items": {} },
+    "citations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "url": { "type": "string" }, "title": { "type": "string" } },
+        "required": ["url"],
+        "additionalProperties": false
+      }
+    },
+    "costUsd": { "type": "string", "pattern": "^(?:0|[1-9]\\d*)(?:\\.\\d*[1-9])?$" },
+    "workflowRunId": { "type": "string" },
+    "entryId": { "type": "string" },
+    "scriptId": { "type": "string" },
+    "triggerSource": { "type": "string" },
+    "children": { "type": "array", "items": {} },
+    "message": { "type": "string" },
+    "verifySummary": {
+      "type": "object",
+      "properties": {
+        "files": { "type": "array", "items": { "type": "string" } },
+        "errors": { "type": "number" },
+        "warnings": { "type": "number" },
+        "unchecked": { "type": "number" },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "outcome": {
+                "type": "string",
+                "enum": ["passed", "failed", "timedOut", "cancelled", "notRun"]
+              },
+              "skip": {
+                "type": "string",
+                "enum": [
+                  "rejected",
+                  "hookDenied",
+                  "refused",
+                  "restricted",
+                  "unsafePath",
+                  "changed",
+                  "stopped"
+                ]
+              },
+              "detail": { "type": "string" }
+            },
+            "required": ["name", "outcome"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["files", "checks"],
+      "additionalProperties": false
+    },
+    "thenRun": {
+      "type": "object",
+      "properties": {
+        "command": { "type": "string" },
+        "outcome": {
+          "type": "string",
+          "enum": ["passed", "failed", "timedOut", "cancelled", "notRun"]
+        },
+        "skip": {
+          "type": "string",
+          "enum": [
+            "rejected",
+            "hookDenied",
+            "refused",
+            "restricted",
+            "unsafePath",
+            "changed",
+            "stopped"
+          ]
+        },
+        "detail": { "type": "string" },
+        "output": { "type": "string" },
+        "exitCode": { "type": "number" }
+      },
+      "required": ["command", "outcome", "output"],
+      "additionalProperties": false
+    },
+    "teamPlan": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "disposition": { "type": "string", "enum": ["delegated", "kept"] },
+              "role": { "type": "string" },
+              "brief": { "type": "string" },
+              "reason": { "type": "string" },
+              "entry": { "type": "string" }
+            },
+            "required": ["disposition", "role", "reason"],
+            "additionalProperties": false
+          }
+        },
+        "dryRun": { "type": "boolean" }
+      },
+      "required": ["items", "dryRun"],
+      "additionalProperties": false
+    },
+    "teamSwitch": {
+      "type": "object",
+      "properties": {
+        "roleId": { "type": "string" },
+        "fromEntry": { "type": "string" },
+        "toEntry": { "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "required": ["roleId", "fromEntry", "toEntry", "reason"],
+      "additionalProperties": false
+    },
+    "teamWaiting": {
+      "type": "object",
+      "properties": {
+        "waitingId": { "type": "string" },
+        "roleId": { "type": "string" },
+        "brief": { "type": "string" },
+        "reasonText": { "type": "string" }
+      },
+      "required": ["waitingId", "roleId"],
+      "additionalProperties": false
+    },
+    "teamMerge": {
+      "type": "object",
+      "properties": {
+        "taskId": { "type": "string" },
+        "roleId": { "type": "string" },
+        "brief": { "type": "string" },
+        "branch": { "type": "string" },
+        "filesChanged": { "type": "number" },
+        "affectedFiles": { "readOnly": true, "type": "array", "items": { "type": "string" } },
+        "protectedPaths": { "readOnly": true, "type": "array", "items": { "type": "string" } },
+        "conflictPaths": { "readOnly": true, "type": "array", "items": { "type": "string" } },
+        "reviewVerdict": { "type": "string" },
+        "reviewerFindings": { "readOnly": true, "type": "array", "items": { "type": "string" } },
+        "review": { "type": "string", "enum": ["reviewed", "same-model", "not-reviewed"] },
+        "branchMoved": { "type": "boolean" },
+        "conflicted": { "type": "boolean" }
+      },
+      "required": ["taskId", "roleId", "brief", "branch", "review"],
+      "additionalProperties": false
+    },
+    "teamReport": {
+      "type": "object",
+      "properties": {
+        "taskId": { "type": "string" },
+        "roleId": { "type": "string" },
+        "brief": { "type": "string" },
+        "summary": { "type": "string" }
+      },
+      "required": ["taskId", "roleId", "summary"],
+      "additionalProperties": false
+    },
+    "teamWorker": {
+      "type": "object",
+      "properties": {
+        "roleId": { "type": "string" },
+        "agentLabel": { "type": "string" },
+        "taskId": { "type": "string" }
+      },
+      "required": ["roleId", "agentLabel", "taskId"],
+      "additionalProperties": false
+    },
+    "teamDecision": { "type": "string" },
+    "recordedAt": { "type": "string" },
+    "argumentPreview": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "maxLength": 16000 },
+        "truncated": { "type": "boolean" },
+        "bytes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "frozen": { "type": "boolean" }
+      },
+      "required": ["text", "truncated"],
+      "additionalProperties": false
+    },
+    "agentEvidence": {
+      "type": "object",
+      "properties": {
+        "stopReason": {
+          "type": "string",
+          "enum": ["normal", "budget", "error", "cancelled", "unknown"]
+        },
+        "reportedComplete": { "type": "boolean" },
+        "unfinished": { "type": "array", "items": { "type": "string" } },
+        "checksRequired": { "type": "boolean" },
+        "finalCheck": { "type": "string", "enum": ["passed", "failed", "missing", "unknown"] },
+        "worktree": { "type": "string", "enum": ["clean", "dirty", "unknown", "shared"] },
+        "inFlight": { "type": "boolean" },
+        "lastOutputAt": { "type": "number" },
+        "waiting": {
+          "type": "string",
+          "enum": ["approval", "input", "queued", "interrupted", "idle"]
+        },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+              "outcome": {
+                "type": "string",
+                "enum": ["complete", "incomplete", "failed", "cancelled", "unverified"]
+              },
+              "receipt": {
+                "type": "object",
+                "properties": {
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": { "type": "string" },
+                        "added": { "type": "number" },
+                        "removed": { "type": "number" }
+                      },
+                      "required": ["path", "added", "removed"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "checks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "command": { "type": "string" },
+                        "exitCode": { "type": "number" },
+                        "durationMs": { "type": "number" },
+                        "outcome": { "type": "string" }
+                      },
+                      "required": ["command"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "stopReason": {
+                    "type": "string",
+                    "enum": ["normal", "budget", "error", "cancelled", "unknown"]
+                  },
+                  "finalMessage": { "type": "string" },
+                  "unfinished": { "type": "array", "items": { "type": "string" } },
+                  "truncated": { "type": "boolean" }
+                },
+                "required": [
+                  "files",
+                  "checks",
+                  "stopReason",
+                  "finalMessage",
+                  "unfinished",
+                  "truncated"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": ["number", "outcome", "receipt"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "agentWorkflowEvidence": {
+      "type": "object",
+      "propertyNames": { "type": "string" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "stopReason": {
+            "type": "string",
+            "enum": ["normal", "budget", "error", "cancelled", "unknown"]
+          },
+          "reportedComplete": { "type": "boolean" },
+          "unfinished": { "type": "array", "items": { "type": "string" } },
+          "checksRequired": { "type": "boolean" },
+          "finalCheck": { "type": "string", "enum": ["passed", "failed", "missing", "unknown"] },
+          "worktree": { "type": "string", "enum": ["clean", "dirty", "unknown", "shared"] },
+          "inFlight": { "type": "boolean" },
+          "lastOutputAt": { "type": "number" },
+          "waiting": {
+            "type": "string",
+            "enum": ["approval", "input", "queued", "interrupted", "idle"]
+          },
+          "attempt": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+                "outcome": {
+                  "type": "string",
+                  "enum": ["complete", "incomplete", "failed", "cancelled", "unverified"]
+                },
+                "receipt": {
+                  "type": "object",
+                  "properties": {
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": { "type": "string" },
+                          "added": { "type": "number" },
+                          "removed": { "type": "number" }
+                        },
+                        "required": ["path", "added", "removed"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "command": { "type": "string" },
+                          "exitCode": { "type": "number" },
+                          "durationMs": { "type": "number" },
+                          "outcome": { "type": "string" }
+                        },
+                        "required": ["command"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "stopReason": {
+                      "type": "string",
+                      "enum": ["normal", "budget", "error", "cancelled", "unknown"]
+                    },
+                    "finalMessage": { "type": "string" },
+                    "unfinished": { "type": "array", "items": { "type": "string" } },
+                    "truncated": { "type": "boolean" }
+                  },
+                  "required": [
+                    "files",
+                    "checks",
+                    "stopReason",
+                    "finalMessage",
+                    "unfinished",
+                    "truncated"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["number", "outcome", "receipt"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "changedFiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "added": { "type": "number" },
+          "removed": { "type": "number" }
+        },
+        "required": ["path", "added", "removed"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["itemId", "kind", "status"],
+  "additionalProperties": false
+}

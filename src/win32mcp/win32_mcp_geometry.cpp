@@ -14,9 +14,11 @@ Scaled scaledSize(int src_w, int src_h, int max_edge) {
         return Scaled{.w = src_w, .h = src_h, .scale = 1.0};
     }
     const double scale = static_cast<double>(max_edge) / static_cast<double>(longest);
-    return Scaled{.w = std::max(1, static_cast<int>(src_w * scale)),
-                  .h = std::max(1, static_cast<int>(src_h * scale)),
-                  .scale = scale};
+    return Scaled{
+        .w = std::max(1, static_cast<int>(src_w * scale)),
+        .h = std::max(1, static_cast<int>(src_h * scale)),
+        .scale = scale,
+    };
 }
 
 QString validateCaptureRect(int width, int height) {
@@ -38,11 +40,14 @@ double inverseScale(double scale) {
     return (scale > 0.0) ? (1.0 / scale) : 1.0;
 }
 
+// NOLINTNEXTLINE(google-runtime-int) ; RECT LONG origin, as its windows.h-free header declares
 AbsBox mapWordBox(const WordRectF& rect, long origin_x, long origin_y, double inv) {
-    return AbsBox{.x = static_cast<int>(std::llround(origin_x + (rect.x * inv))),
-                  .y = static_cast<int>(std::llround(origin_y + (rect.y * inv))),
-                  .w = static_cast<int>(std::llround(rect.w * inv)),
-                  .h = static_cast<int>(std::llround(rect.h * inv))};
+    return AbsBox{
+        .x = static_cast<int>(std::llround(origin_x + (rect.x * inv))),
+        .y = static_cast<int>(std::llround(origin_y + (rect.y * inv))),
+        .w = static_cast<int>(std::llround(rect.w * inv)),
+        .h = static_cast<int>(std::llround(rect.h * inv)),
+    };
 }
 
 }  // namespace sak::win32mcp

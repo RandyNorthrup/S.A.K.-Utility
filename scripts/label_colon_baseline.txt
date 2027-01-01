@@ -1,0 +1,216 @@
+# Form labels that still end with a colon (scripts/check_label_colons.ps1, scripts/remove_label_colons.py).
+# Owner rule 2026-11-19: form labels carry NO trailing colon. The post-merge pass (remove_label_colons.py --apply)
+# empties this list. Never add a line by hand: a new label has no colon.
+# path<TAB>label text as written in the source; a repeated label appears once per site.
+src/gui/advanced_search_panel.cpp	Context:
+src/gui/advanced_search_panel.cpp	Default context lines:
+src/gui/advanced_search_panel.cpp	Extensions:
+src/gui/advanced_search_panel.cpp	File Explorer:
+src/gui/advanced_search_panel.cpp	Max preview file size:
+src/gui/advanced_search_panel.cpp	Max results:
+src/gui/advanced_search_panel.cpp	Max search file size:
+src/gui/advanced_search_panel.cpp	Preview:
+src/gui/advanced_search_panel.cpp	Preview:
+src/gui/advanced_search_panel.cpp	Preview:
+src/gui/advanced_search_panel.cpp	Preview:
+src/gui/advanced_search_panel.cpp	Search for:
+src/gui/advanced_search_panel.cpp	Search Results:
+src/gui/advanced_search_panel.cpp	Sort:
+src/gui/app_installation_panel.cpp	Payload type:
+src/gui/app_installation_panel.cpp	Preset:
+src/gui/app_installation_panel.cpp	Preset:
+src/gui/diagnostic_benchmark_panel.cpp	Battery:
+src/gui/diagnostic_benchmark_panel.cpp	Components:
+src/gui/diagnostic_benchmark_panel.cpp	CPU:
+src/gui/diagnostic_benchmark_panel.cpp	CPU:
+src/gui/diagnostic_benchmark_panel.cpp	Drive:
+src/gui/diagnostic_benchmark_panel.cpp	Duration (min):
+src/gui/diagnostic_benchmark_panel.cpp	GPU:
+src/gui/diagnostic_benchmark_panel.cpp	GPU:
+src/gui/diagnostic_benchmark_panel.cpp	Hottest disk:
+src/gui/diagnostic_benchmark_panel.cpp	Memory:
+src/gui/diagnostic_benchmark_panel.cpp	Motherboard:
+src/gui/diagnostic_benchmark_panel.cpp	Notes:
+src/gui/diagnostic_benchmark_panel.cpp	OS:
+src/gui/diagnostic_benchmark_panel.cpp	Technician:
+src/gui/diagnostic_benchmark_panel.cpp	Ticket #:
+src/gui/diagnostic_benchmark_panel.cpp	Uptime:
+src/gui/email_inspector_panel.cpp	Per page:
+src/gui/email_inspector_panel.cpp	Save selected emails as:
+src/gui/email_inspector_panel.cpp	Search for:
+src/gui/file_explorer_properties_dialog.cpp	Attributes:
+src/gui/file_explorer_properties_dialog.cpp	Created:
+src/gui/file_explorer_properties_dialog.cpp	File system:
+src/gui/file_explorer_properties_dialog.cpp	Location:
+src/gui/file_explorer_properties_dialog.cpp	Modified:
+src/gui/file_explorer_properties_dialog.cpp	Name:
+src/gui/file_explorer_properties_dialog.cpp	Size:
+src/gui/file_explorer_properties_dialog.cpp	Type:
+src/gui/file_management_explorer_panel.cpp	File name:
+src/gui/file_management_explorer_panel.cpp	File system:
+src/gui/file_management_explorer_panel.cpp	Folder name:
+src/gui/file_management_explorer_panel.cpp	Folder name:
+src/gui/file_management_explorer_panel.cpp	Target file name:
+src/gui/file_management_explorer_panel.cpp	Target path:
+src/gui/image_flasher_panel.cpp	Architecture:
+src/gui/image_flasher_panel.cpp	Boot Type:
+src/gui/image_flasher_panel.cpp	Created:
+src/gui/image_flasher_panel.cpp	Editions:
+src/gui/image_flasher_panel.cpp	File System:
+src/gui/image_flasher_panel.cpp	Format:
+src/gui/image_flasher_panel.cpp	OS:
+src/gui/image_flasher_panel.cpp	Publisher:
+src/gui/image_flasher_panel.cpp	Size:
+src/gui/image_flasher_panel.cpp	Volume Label:
+src/gui/image_flasher_settings_dialog.cpp	Buffer size:
+src/gui/image_flasher_settings_dialog.cpp	Large drive threshold:
+src/gui/image_flasher_settings_dialog.cpp	Max concurrent writes:
+src/gui/image_flasher_settings_dialog.cpp	Validation mode:
+src/gui/linux_iso_download_dialog.cpp	Category:
+src/gui/location_picker.cpp	File system:
+src/gui/location_picker.cpp	Target path:
+src/gui/network_diagnostic_panel.cpp	Block Size:
+src/gui/network_diagnostic_panel.cpp	Concurrent:
+src/gui/network_diagnostic_panel.cpp	Count:
+src/gui/network_diagnostic_panel.cpp	Custom Ports:
+src/gui/network_diagnostic_panel.cpp	Cycles:
+src/gui/network_diagnostic_panel.cpp	DNS Servers:
+src/gui/network_diagnostic_panel.cpp	Duration:
+src/gui/network_diagnostic_panel.cpp	Duration:
+src/gui/network_diagnostic_panel.cpp	Gateway:
+src/gui/network_diagnostic_panel.cpp	Hostname:
+src/gui/network_diagnostic_panel.cpp	Hostname:
+src/gui/network_diagnostic_panel.cpp	Interval:
+src/gui/network_diagnostic_panel.cpp	IP Address:
+src/gui/network_diagnostic_panel.cpp	Listen on:
+src/gui/network_diagnostic_panel.cpp	Listen on:
+src/gui/network_diagnostic_panel.cpp	Listen Port:
+src/gui/network_diagnostic_panel.cpp	Max Hops:
+src/gui/network_diagnostic_panel.cpp	Notes:
+src/gui/network_diagnostic_panel.cpp	Port:
+src/gui/network_diagnostic_panel.cpp	Preset:
+src/gui/network_diagnostic_panel.cpp	Primary DNS:
+src/gui/network_diagnostic_panel.cpp	Process:
+src/gui/network_diagnostic_panel.cpp	Refresh:
+src/gui/network_diagnostic_panel.cpp	Secondary DNS:
+src/gui/network_diagnostic_panel.cpp	Server:
+src/gui/network_diagnostic_panel.cpp	Server:
+src/gui/network_diagnostic_panel.cpp	Size:
+src/gui/network_diagnostic_panel.cpp	Streams:
+src/gui/network_diagnostic_panel.cpp	Subnet Mask:
+src/gui/network_diagnostic_panel.cpp	Target:
+src/gui/network_diagnostic_panel.cpp	Target:
+src/gui/network_diagnostic_panel.cpp	Target:
+src/gui/network_diagnostic_panel.cpp	Target:
+src/gui/network_diagnostic_panel.cpp	Target:
+src/gui/network_diagnostic_panel.cpp	Technician:
+src/gui/network_diagnostic_panel.cpp	Ticket #:
+src/gui/network_diagnostic_panel.cpp	Timeout:
+src/gui/network_diagnostic_panel.cpp	Timeout:
+src/gui/network_diagnostic_panel.cpp	Type:
+src/gui/organizer_panel.cpp	If a name exists:
+src/gui/organizer_panel.cpp	Minimum File Size:
+src/gui/organizer_panel.cpp	Parallel Hashing:
+src/gui/organizer_panel.cpp	Recursive Scan:
+src/gui/organizer_panel.cpp	Thread Count:
+src/gui/ost_converter_widget.cpp	Date range:
+src/gui/ost_converter_widget.cpp	Destination:
+src/gui/ost_converter_widget.cpp	Recipient:
+src/gui/ost_converter_widget.cpp	Sender:
+src/gui/ost_converter_widget.cpp	Threads:
+src/gui/partition_manager_panel.cpp	Action:
+src/gui/partition_manager_panel.cpp	Action:
+src/gui/partition_manager_panel.cpp	Action:
+src/gui/partition_manager_panel.cpp	Additional APFS volumes:
+src/gui/partition_manager_panel.cpp	Adjacent free after:
+src/gui/partition_manager_panel.cpp	Amount handle:
+src/gui/partition_manager_panel.cpp	Amount handle:
+src/gui/partition_manager_panel.cpp	Amount:
+src/gui/partition_manager_panel.cpp	Amount:
+src/gui/partition_manager_panel.cpp	Backup directory:
+src/gui/partition_manager_panel.cpp	Backup directory:
+src/gui/partition_manager_panel.cpp	Backup directory:
+src/gui/partition_manager_panel.cpp	Cluster size:
+src/gui/partition_manager_panel.cpp	Cluster size:
+src/gui/partition_manager_panel.cpp	Cluster size:
+src/gui/partition_manager_panel.cpp	Donor partition:
+src/gui/partition_manager_panel.cpp	Donor:
+src/gui/partition_manager_panel.cpp	Drive letter:
+src/gui/partition_manager_panel.cpp	File system:
+src/gui/partition_manager_panel.cpp	File system:
+src/gui/partition_manager_panel.cpp	File system:
+src/gui/partition_manager_panel.cpp	File system:
+src/gui/partition_manager_panel.cpp	First partition size in MB:
+src/gui/partition_manager_panel.cpp	Free space before:
+src/gui/partition_manager_panel.cpp	Label prefix:
+src/gui/partition_manager_panel.cpp	Label:
+src/gui/partition_manager_panel.cpp	Label:
+src/gui/partition_manager_panel.cpp	Label:
+src/gui/partition_manager_panel.cpp	Location handle:
+src/gui/partition_manager_panel.cpp	Method:
+src/gui/partition_manager_panel.cpp	Mode:
+src/gui/partition_manager_panel.cpp	Mode:
+src/gui/partition_manager_panel.cpp	Mode:
+src/gui/partition_manager_panel.cpp	Name:
+src/gui/partition_manager_panel.cpp	New APFS volume name:
+src/gui/partition_manager_panel.cpp	New drive letter:
+src/gui/partition_manager_panel.cpp	New partition label:
+src/gui/partition_manager_panel.cpp	Offset bytes:
+src/gui/partition_manager_panel.cpp	Partition count:
+src/gui/partition_manager_panel.cpp	Partition number to merge into selection:
+src/gui/partition_manager_panel.cpp	Partition style:
+src/gui/partition_manager_panel.cpp	Partition type:
+src/gui/partition_manager_panel.cpp	Partitions:
+src/gui/partition_manager_panel.cpp	Path:
+src/gui/partition_manager_panel.cpp	Preset name:
+src/gui/partition_manager_panel.cpp	Preset:
+src/gui/partition_manager_panel.cpp	Recovery key:
+src/gui/partition_manager_panel.cpp	Recovery password:
+src/gui/partition_manager_panel.cpp	Scope:
+src/gui/partition_manager_panel.cpp	Size bytes:
+src/gui/partition_manager_panel.cpp	Size handle:
+src/gui/partition_manager_panel.cpp	Size handle:
+src/gui/partition_manager_panel.cpp	Size mode:
+src/gui/partition_manager_panel.cpp	Size:
+src/gui/partition_manager_panel.cpp	Source path:
+src/gui/partition_manager_panel.cpp	Start offset:
+src/gui/partition_manager_panel.cpp	Status:
+src/gui/partition_manager_panel.cpp	Swap page size:
+src/gui/partition_manager_panel.cpp	Target cluster size:
+src/gui/partition_manager_panel.cpp	Target disk:
+src/gui/partition_manager_panel.cpp	Target path:
+src/gui/partition_manager_panel.cpp	Target path:
+src/gui/partition_manager_panel.cpp	Target region:
+src/gui/partition_manager_panel.cpp	Target size:
+src/gui/partition_manager_panel.cpp	Target:
+src/gui/partition_manager_panel.cpp	Target:
+src/gui/partition_manager_panel.cpp	Type ID:
+src/gui/partition_manager_panel.cpp	Verify:
+src/gui/partition_manager_panel.cpp	Verify:
+src/gui/partition_manager_panel.cpp	Volume password:
+src/gui/user_profile_backup_wizard_execute.cpp	Current Operation:
+src/gui/user_profile_backup_wizard_execute.cpp	Log:
+src/gui/user_profile_backup_wizard_execute.cpp	Overall Progress:
+src/gui/user_profile_backup_wizard_pages.cpp	Backup destination:
+src/gui/user_profile_backup_wizard_pages.cpp	Compression level:
+src/gui/user_profile_backup_wizard_pages.cpp	Limit single file size:
+src/gui/user_profile_backup_wizard_pages.cpp	Permission handling:
+src/gui/user_profile_backup_wizard_pages.cpp	Warn if folder exceeds:
+src/gui/user_profile_restore_wizard_execute.cpp	Operation Log:
+src/gui/user_profile_restore_wizard_execute.cpp	Overall Progress:
+src/gui/user_profile_restore_wizard_pages.cpp	Conflict Resolution:
+src/gui/user_profile_restore_wizard_pages.cpp	Permission Mode:
+src/gui/user_profile_restore_wizard.cpp	Backup Location:
+src/gui/wifi_manager_panel.cpp	Choose output directory:
+src/gui/wifi_manager_panel.cpp	Export formats:
+src/gui/wifi_manager_panel.cpp	Location:
+src/gui/wifi_manager_panel.cpp	Output directory (one subfolder per network):
+src/gui/wifi_manager_panel.cpp	Password:
+src/gui/wifi_manager_panel.cpp	Security:
+src/gui/wifi_manager_panel.cpp	Select export formats:
+src/gui/wifi_manager_panel.cpp	SSID:
+src/gui/windows_iso_download_dialog.cpp	Also include:
+src/gui/windows_iso_download_dialog.cpp	Architecture:
+src/gui/windows_iso_download_dialog.cpp	Channel:
+src/gui/windows_iso_download_dialog.cpp	Edition:
+src/gui/windows_iso_download_dialog.cpp	Language:

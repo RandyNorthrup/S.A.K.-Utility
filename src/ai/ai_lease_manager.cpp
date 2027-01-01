@@ -9,6 +9,8 @@
 #include <QRandomGenerator>
 #include <QStringList>
 
+#include <utility>
+
 namespace sak::ai {
 namespace {
 
@@ -43,7 +45,7 @@ AiLeaseManager::AcquireResult AiLeaseManager::acquire(const QString& agent_id) {
     lease.agent_id = agent_id;
     s_active = lease;
     result.granted = true;
-    result.lease = lease;
+    result.lease = std::move(lease);
     return result;
 }
 

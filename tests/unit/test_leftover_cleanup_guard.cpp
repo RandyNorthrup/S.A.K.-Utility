@@ -68,6 +68,21 @@ private Q_SLOTS:
     // -- Delete-time ancestor-junction-swap re-verification --
     void handleRedirectAllowsExactMatch();
     void handleRedirectRefusesSwapAndProtected();
+
+    // -- Shared items by name (WinAppMigrator's lists) --
+    void sharedFolderNameKeepsSharedFolder();
+    void neverOwnedFolderNameKeepsWindowsFolder();
+    void neverOwnedPrefixKeepsWindowsPrefixedFolder();
+    void neverOwnedBelowKeepsWhatIsInside();
+    void commonFilesSharedChildKeepsItsTree();
+    void accountNameNeverCountsAsShared();
+    void startMenuProgramFolderStaysOwned();
+    void programFoldersStayAllowed();
+    void sharedRegistryKeyKeepsWholeKey();
+    void sharedRegistryKeyIgnoresWowAndHkcrSpelling();
+    void fileTypeKeyKeepsItsLists();
+    void shellContainerKeepsEveryVerb();
+    void programsOwnVerbAndKeyStayAllowed();
 };
 
 void TestLeftoverCleanupGuard::registryKeyRefusesHiveRootAndBadHive() {
@@ -539,6 +554,126 @@ void TestLeftoverCleanupGuard::fileRefusesCredentialCriticalDataFiles() {
     // Non-vacuity: an ordinary app leftover under the same AppData tree is still deletable.
     QVERIFY(!blocked(filePathDeletionRefusal(
         QStringLiteral("C:\\Users\\Username\\AppData\\Local\\AcmeCorp\\cache.dat"))));
+}
+
+// -- Shared items by name ------------------------------------------------------------------------
+
+void TestLeftoverCleanupGuard::sharedFolderNameKeepsSharedFolder() {
+    // WinAppMigrator SHARED_FOLDER_NAMES: never one program's folder, however it was matched.
+    for (const char* path : {"X:\\Users\\Pat\\AppData\\Local\\Programs",
+                             "D:\\Apps\\Program Files (Arm)",
+                             "C:\\ProgramData\\Package Cache"}) {
+        const QString refusal = sharedPathNameRefusal(QString::fromLatin1(path), true);
+        QVERIFY2(refusal.contains(QStringLiteral("holds what is Windows' or everyone's")), path);
+    }
+}
+
+void TestLeftoverCleanupGuard::neverOwnedFolderNameKeepsWindowsFolder() {
+    // WinAppMigrator NEVER_OFFERED: a folder named for what is everyone's is kept.
+    for (const char* path : {"X:\\Users\\Pat\\AppData\\Local\\CrashDumps",
+                             "C:\\Program Files\\Reference Assemblies",
+                             "C:\\ProgramData\\regid.1991-06.com.microsoft",
+                             "C:\\Program Files\\MSBuild"}) {
+        QVERIFY2(blocked(sharedPathNameRefusal(QString::fromLatin1(path), true)), path);
+    }
+    // The name rule is for folders: a FILE called "logs" says nothing by its own name.
+    QVERIFY(
+        !blocked(sharedPathNameRefusal(QStringLiteral("C:\\Program Files\\Acme\\logs"), false)));
+}
+
+void TestLeftoverCleanupGuard::neverOwnedPrefixKeepsWindowsPrefixedFolder() {
+    QVERIFY(blocked(
+        sharedPathNameRefusal(QStringLiteral("C:\\Program Files\\Windows Defender"), true)));
+    QVERIFY(blocked(
+        sharedPathNameRefusal(QStringLiteral("C:\\Program Files (x86)\\Windows NT"), true)));
+    QVERIFY(blocked(sharedPathNameRefusal(QStringLiteral("D:\\Windows.old\\Acme\\a.dll"), false)));
+}
+
+void TestLeftoverCleanupGuard::neverOwnedBelowKeepsWhatIsInside() {
+    // NEVER_OFFERED_BELOW: nothing below these is one program's, whatever it is called.
+    QCOMPARE(sharedPathNameRefusal(QStringLiteral("C:\\ProgramData\\Microsoft\\AcmeHelper"), true),
+             QStringLiteral("kept: it is inside \"microsoft\", which is Windows' or everyone's"));
+    QVERIFY(blocked(sharedPathNameRefusal(
+        QStringLiteral("C:\\Program Files\\dotnet\\shared\\Acme.App"), true)));
+    QVERIFY(blocked(sharedPathNameRefusal(
+        QStringLiteral("X:\\Users\\Pat\\AppData\\Roaming\\Microsoft\\Acme\\x.dat"), false)));
+}
+
+void TestLeftoverCleanupGuard::commonFilesSharedChildKeepsItsTree() {
+    QVERIFY(blocked(sharedPathNameRefusal(
+        QStringLiteral("C:\\Program Files\\Common Files\\System\\ado"), true)));
+    QVERIFY(blocked(sharedPathNameRefusal(
+        QStringLiteral("C:\\Program Files (x86)\\Common Files\\Merge Modules"), true)));
+    // A vendor's own folder in Common Files is still that vendor's.
+    QVERIFY(!blocked(sharedPathNameRefusal(
+        QStringLiteral("C:\\Program Files\\Common Files\\Acme Shared"), true)));
+}
+
+void TestLeftoverCleanupGuard::accountNameNeverCountsAsShared() {
+    // What an account is called is up to whoever named it: "Windows" as a user name is no reason.
+    QVERIFY(!blocked(
+        sharedPathNameRefusal(QStringLiteral("X:\\Users\\Windows\\AppData\\Roaming\\Acme"), true)));
+}
+
+void TestLeftoverCleanupGuard::startMenuProgramFolderStaysOwned() {
+    QVERIFY(!blocked(sharedPathNameRefusal(
+        QStringLiteral("C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\7-Zip"), true)));
+    QVERIFY(!blocked(sharedPathNameRefusal(
+        QStringLiteral("X:\\Users\\Pat\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\"
+                       "Programs\\Startup\\Acme.lnk"),
+        false)));
+    // ...but the Start Menu's own folders are everyone's.
+    QVERIFY(blocked(sharedPathNameRefusal(
+        QStringLiteral("C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs"), true)));
+}
+
+void TestLeftoverCleanupGuard::programFoldersStayAllowed() {
+    for (const char* path : {"C:\\Program Files\\7-Zip",
+                             "C:\\Program Files (x86)\\VideoLAN\\VLC",
+                             "X:\\Users\\Pat\\AppData\\Local\\Programs\\Acme",
+                             "C:\\ProgramData\\Acme"}) {
+        QVERIFY2(!blocked(sharedPathNameRefusal(QString::fromLatin1(path), true)), path);
+    }
+}
+
+void TestLeftoverCleanupGuard::sharedRegistryKeyKeepsWholeKey() {
+    for (const char* key : {"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths",
+                            "HKCU\\Software\\RegisteredApplications",
+                            "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SharedDLLs",
+                            "HKCR\\Applications"}) {
+        QCOMPARE(sharedRegistryKeyRefusal(QString::fromLatin1(key)),
+                 QStringLiteral("kept: this key holds every program's entries side by side"));
+    }
+}
+
+void TestLeftoverCleanupGuard::sharedRegistryKeyIgnoresWowAndHkcrSpelling() {
+    QVERIFY(blocked(sharedRegistryKeyRefusal(QStringLiteral(
+        "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths"))));
+    QVERIFY(
+        blocked(sharedRegistryKeyRefusal(QStringLiteral("HKCR\\Directory\\Background\\shell"))));
+    QVERIFY(
+        blocked(sharedRegistryKeyRefusal(QStringLiteral("HKLM\\SOFTWARE\\Classes\\Applications"))));
+}
+
+void TestLeftoverCleanupGuard::fileTypeKeyKeepsItsLists() {
+    QCOMPARE(sharedRegistryKeyRefusal(QStringLiteral("HKCR\\.txt\\OpenWithProgids")),
+             QStringLiteral("kept: a file type's key lists what other programs registered too"));
+    QVERIFY(blocked(sharedRegistryKeyRefusal(QStringLiteral("HKCU\\Software\\Classes\\.7z"))));
+}
+
+void TestLeftoverCleanupGuard::shellContainerKeepsEveryVerb() {
+    QCOMPARE(sharedRegistryKeyRefusal(QStringLiteral("HKCR\\Drive\\shell")),
+             QStringLiteral("kept: this key holds every program's verbs or shell handlers"));
+    QVERIFY(blocked(
+        sharedRegistryKeyRefusal(QStringLiteral("HKCR\\Directory\\shellex\\ContextMenuHandlers"))));
+}
+
+void TestLeftoverCleanupGuard::programsOwnVerbAndKeyStayAllowed() {
+    QVERIFY(!blocked(sharedRegistryKeyRefusal(QStringLiteral("HKCR\\*\\shell\\HxD"))));
+    QVERIFY(!blocked(
+        sharedRegistryKeyRefusal(QStringLiteral("HKCR\\*\\shellex\\ContextMenuHandlers\\7-Zip"))));
+    QVERIFY(!blocked(sharedRegistryKeyRefusal(QStringLiteral("HKLM\\SOFTWARE\\7-Zip"))));
+    QVERIFY(!blocked(sharedRegistryKeyRefusal(QStringLiteral("HKCR\\7-Zip.7z"))));
 }
 
 QTEST_MAIN(TestLeftoverCleanupGuard)

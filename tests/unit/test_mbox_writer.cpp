@@ -823,11 +823,11 @@ private:
 private Q_SLOTS:
 
     // ====================================================================
-    // Folder-name sanitisation
+    // Folder-name sanitization
     // ====================================================================
 
     // FOUND BY A MUTATION DRILL, not by review. When the five private copies of the reserved
-    // device-name catalogue were migrated onto the shared sak::isWindowsReservedName, breaking
+    // device-name catalog were migrated onto the shared sak::isWindowsReservedName, breaking
     // that helper turned three of the four migrated suites RED -- and this one stayed GREEN,
     // because sanitizeFolderName had NO test at all. Its reserved-name arm was therefore
     // unproven: an "arm coverage proves never taken" hole.

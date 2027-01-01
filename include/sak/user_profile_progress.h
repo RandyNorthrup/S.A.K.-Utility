@@ -37,8 +37,8 @@ struct UserProfileProgressState {
     int percent = 0;
     while (percent < kPercentMax) {
         const int next_percent = percent + 1;
-        const qint64 threshold = whole_percent * next_percent +
-                                 ((remainder * next_percent + (kPercentMax - 1)) / kPercentMax);
+        const qint64 threshold = (whole_percent * next_percent) +
+                                 (((remainder * next_percent) + (kPercentMax - 1)) / kPercentMax);
         if (bounded < threshold) {
             break;
         }

@@ -15,8 +15,10 @@
 #include <QStringList>
 #include <QVector>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 // Global-namespace unit-test class, befriended below so it can exercise the pure static
 // path-safety seams (safeArtifactDirectoryName / commandLogPath) directly.
@@ -51,6 +53,26 @@ struct AiSessionInfo {
     /// Whether the transcript holds a user prompt. Kept in the manifest so the session picker
     /// reads manifests only and never re-parses a transcript.
     bool has_prompt{false};
+    // ---- H6 history facts, kept in the manifest so the chat history list reads manifests only.
+    // Each is none until recorded: a chat written before them, or one whose item log could not be
+    // read; aiBackfillChatHistoryFacts fills it from the item log, never from a guess. (Whether a
+    // chat is named needs no fact: it is a title that is not the default one, isDefaultChatTitle.)
+    /// The chat this one was copied from by a fork or a rewind; "" when it is no copy.
+    std::optional<QString> forked_from;
+    /// The chat's finished turns: the turns a fork or a rewind can cut at (aiFinishedTurns).
+    std::optional<int> finished_turns;
+
+    /// True when both history facts are recorded.
+    [[nodiscard]] bool hasHistoryFacts() const {
+        return forked_from.has_value() && finished_turns.has_value();
+    }
+};
+
+/// What a chat's item log says for its history facts (AiSessionInfo::forked_from and
+/// finished_turns).
+struct AiChatHistoryFacts {
+    QString forked_from;
+    int finished_turns{0};
 };
 
 struct AiSessionSearchResult {
@@ -66,6 +88,12 @@ class ConversationStore {
 
 public:
     explicit ConversationStore(QString root_dir = {});
+    /// Lets go of the chat it has open (the process-wide open-chat record).
+    ~ConversationStore();
+    ConversationStore(const ConversationStore&) = delete;
+    ConversationStore& operator=(const ConversationStore&) = delete;
+    ConversationStore(ConversationStore&&) = delete;
+    ConversationStore& operator=(ConversationStore&&) = delete;
 
     [[nodiscard]] QString rootDirectory() const;
     [[nodiscard]] QString currentSessionId() const;
@@ -103,11 +131,63 @@ public:
     [[nodiscard]] bool openSession(const QString& session_id, QString* error_message = nullptr);
     void clearCurrentSession();
     [[nodiscard]] bool renameCurrentSession(const QString& title, QString* error_message = nullptr);
+    /// H6: chat @p session_id, the open chat, finished a turn (its item log wrote the turn's
+    /// turnCompleted): its finished_turns goes up by one. Nothing when another chat is open, or
+    /// when the chat has none recorded (recordOpenChatFacts sets them as a chat opens).
+    [[nodiscard]] bool recordFinishedTurn(const QString& session_id,
+                                          QString* error_message = nullptr);
+    /// H6: the open chat is a copy of @p source_session_id made by a fork or a rewind, holding
+    /// @p kept_turns finished turns (the turns the copy kept, not the source's).
+    [[nodiscard]] bool recordCopiedFrom(const QString& source_session_id,
+                                        int kept_turns,
+                                        QString* error_message = nullptr);
+    /// H6: the open chat @p session_id has @p facts, as its item log says now that it is open
+    /// (AiChatOpening::history_facts): written when the manifest says otherwise (a chat written
+    /// before the facts existed, a turn the opening's restore closed, a count that failed to be
+    /// written). Nothing when another chat is open or the manifest already says so.
+    [[nodiscard]] bool recordOpenChatFacts(const QString& session_id,
+                                           const AiChatHistoryFacts& facts,
+                                           QString* error_message = nullptr);
+    /// H6: records @p facts in the manifest of @p session (a chat this process does not have
+    /// open in any store: never the open chat, whose manifest is its store's own). The manifest is
+    /// read again under the process-wide manifest lock and only the facts change, in one atomic
+    /// replace. False, with the reason, when it is open somewhere or cannot be written.
+    [[nodiscard]] bool recordHistoryFacts(const AiSessionInfo& session,
+                                          const AiChatHistoryFacts& facts,
+                                          QString* error_message = nullptr) const;
+    /// H6: how many user prompts chat @p session_id's old transcript holds (none without one), by
+    /// the reader AiSessionInfo::has_prompt is answered with: an old chat's turn count for the
+    /// history list. Empty, with the reason, when the transcript cannot be read.
+    [[nodiscard]] std::optional<int> transcriptUserPrompts(const QString& session_id,
+                                                           QString* error_message = nullptr) const;
+    /// True while a store of this process has the chat at @p session_path open.
+    [[nodiscard]] static bool sessionOpenInAnyStore(const QString& session_path);
 
     [[nodiscard]] bool appendTranscript(const QString& role,
                                         const QString& text,
                                         const QJsonObject& metadata = {},
                                         QString* error_message = nullptr);
+    /// @brief Appends records to the open session's turns.jsonl (TurnHistoryStore's file), one
+    /// line each, through the same link-refusing append as the transcript. Written as given:
+    /// TurnHistoryStore redacts them first. Stops at the first record that cannot be written.
+    [[nodiscard]] bool appendTurnRecords(const QVector<QJsonObject>& records,
+                                         QString* error_message = nullptr) const;
+    /// @brief The turns.jsonl records of @p session_id in order (none when it has no file yet);
+    /// empty optional, with the reason, when the file cannot be read.
+    [[nodiscard]] std::optional<QVector<QJsonObject>> loadTurnRecords(
+        const QString& session_id, QString* error_message = nullptr) const;
+    /// @brief Appends records to the open session's items.jsonl (AiSessionItemLog's file), one
+    /// line each, through the same link-refusing append. Stops at the first that cannot be written.
+    [[nodiscard]] bool appendItemRecords(const QVector<QJsonObject>& records,
+                                         QString* error_message = nullptr) const;
+    /// @brief The items.jsonl records of @p session_id in order (none when it has no file yet);
+    /// empty optional, with the reason, when the file cannot be read.
+    [[nodiscard]] std::optional<QVector<QJsonObject>> loadItemRecords(
+        const QString& session_id, QString* error_message = nullptr) const;
+    /// @brief The transcript.jsonl records of @p session_id as stored, in order (an old chat
+    /// opened read-only); empty optional, with the reason, when the file cannot be read.
+    [[nodiscard]] std::optional<QVector<QJsonObject>> loadTranscriptRecords(
+        const QString& session_id, QString* error_message = nullptr) const;
     [[nodiscard]] bool appendCommand(const QString& command,
                                      const QJsonObject& result,
                                      QString* error_message = nullptr);
@@ -155,6 +235,14 @@ public:
                                      const QString& path,
                                      qint64 size_bytes,
                                      QString* error_message = nullptr);
+    /// @brief Appends @p record to the open session's context.jsonl as given (appendContext's
+    /// fields, and AiChatContextStore's own), through the same link-refusing append.
+    [[nodiscard]] bool appendContextRecord(const QJsonObject& record,
+                                           QString* error_message = nullptr);
+    /// @brief The context.jsonl records of @p session_id in order (none when it has no file yet);
+    /// empty optional, with the reason, when the file cannot be read.
+    [[nodiscard]] std::optional<QVector<QJsonObject>> loadContextRecords(
+        const QString& session_id, QString* error_message = nullptr) const;
     [[nodiscard]] bool writeUsage(const TokenUsage& turn,
                                   const TokenUsage& session_total,
                                   QString* error_message = nullptr);
@@ -162,6 +250,9 @@ public:
 #ifdef SAK_AI_TEST_HOOKS
     // Test-only (compiled only into tests that define SAK_AI_TEST_HOOKS): race hooks run just
     // before the store opens, reads or publishes a file, so a test can swap the path underneath it.
+    // The manifest file-open, file-read and write hooks run under the process-wide manifest lock
+    // (it is not recursive): such a hook must never list, open or write a store, or it deadlocks.
+    // Sleeping, setting flags, renaming or making folders is fine.
     static void setBeforeManifestChildOpenHookForTesting(std::function<void(const QString&)> hook);
     static void setBeforeManifestFileOpenHookForTesting(std::function<void(const QString&)> hook);
     static void setBeforeManifestFileReadHookForTesting(std::function<void(const QString&)> hook);
@@ -171,12 +262,24 @@ public:
         std::function<void(const QString&)> hook);
     static void setBeforeArtifactLeafPublishHookForTesting(
         std::function<void(const QString&)> hook);
+    /// The root a store made without one uses instead of the program's own data folder; empty
+    /// restores that. A suite that builds the assistant panel gives each case an empty store of
+    /// its own, so no test reads or writes the program's session store.
+    static void setDefaultRootDirectoryForTesting(QString root_dir);
 #endif  // SAK_AI_TEST_HOOKS
 
 private:
     [[nodiscard]] QString sessionPath(const QString& session_id) const;
     [[nodiscard]] QString currentSessionPath() const;
-    [[nodiscard]] bool writeManifest(QString* error_message = nullptr) const;
+    /// How a manifest write treats a larger finished_turns already on disk: kept (an ordinary
+    /// write of this store's record, which another holder of the chat may have counted past), or
+    /// replaced exactly (the count was just read from the chat's own log, the authority).
+    enum class TurnCountWrite : std::uint8_t {
+        KeepLarger,
+        Exact,
+    };
+    [[nodiscard]] bool writeManifest(QString* error_message = nullptr,
+                                     TurnCountWrite counts = TurnCountWrite::KeepLarger) const;
     /// Retention core; @p current_id is never removed. Takes no lock on m_lock.
     int pruneSessionFolders(int keep,
                             const QString& current_id,
@@ -185,6 +288,13 @@ private:
     /// Backfills has_prompt into a legacy manifest that lacks it.
     [[nodiscard]] bool backfillPromptFlag(const AiSessionInfo& session,
                                           QString* error_message) const;
+    /// Every record of @p filename in @p session_path, or the reason it cannot be read.
+    [[nodiscard]] static std::optional<QVector<QJsonObject>> loadSessionRecords(
+        const QString& session_path,
+        const QString& filename,
+        const QString& label,
+        qint64 file_cap,
+        QString* error_message);
     [[nodiscard]] bool appendJsonLine(const QString& filename,
                                       QJsonObject object,
                                       QString* error_message = nullptr) const;
@@ -201,7 +311,7 @@ private:
     enum class ArtifactRenameOutcome {
         NoChange,
         Renamed,
-        Failed
+        Failed,
     };
 
     [[nodiscard]] static ArtifactRenameOutcome renameArtifactDirectory(
@@ -212,6 +322,9 @@ private:
 
     QString m_root_dir;
     AiSessionInfo m_current_session;
+    // H6: the open-chat registry key this store (or snapshot) holds for m_current_session, kept
+    // as taken: the folder may be gone, or reached another way, by the time it is let go.
+    QString m_open_folder_key;
     // Guards m_current_session against concurrent access: acting subagents run
     // allowlisted store-backed tools (session_search, artifact/download paths) on
     // a workflow WORKER thread while the GUI thread appends transcripts/commands

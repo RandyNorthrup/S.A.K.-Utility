@@ -7,7 +7,7 @@
 /// The header block of a mail message is attacker-controlled. The parsing used to be a
 /// private member of MboxParser (which owns an open QFile), so it could not be fuzzed on
 /// its own; it was lifted to a pure seam (sak::mbox::parseRfc5322Headers) with the member
-/// now delegating to it, behaviour unchanged. This harness feeds thousands of mutated
+/// now delegating to it, behavior unchanged. This harness feeds thousands of mutated
 /// header blocks -- folded continuation lines, missing colons, embedded CRs, no blank-line
 /// terminator, oversized values -- and asserts the parser's output contract for EVERY
 /// input, malformed or not:
@@ -175,7 +175,7 @@ private Q_SLOTS:
         // deleted alone and this stayed green. Whitespace held past extraction is carried INTO
         // the join, where the outer trim can no longer reach it, and surfaces as run-on spaces in
         // the MIDDLE of the value. A folding Content-Type is the common real case, and a
-        // downstream charset/boundary split would mis-tokenise the result.
+        // downstream charset/boundary split would mis-tokenize the result.
         const QMap<QString, QString> trailing = sak::mbox::parseRfc5322Headers(
             QByteArray("Content-Type: text/plain;   \r\n charset=utf-8\r\n\r\nbody"));
         QCOMPARE(trailing.value(QStringLiteral("content-type")),
@@ -215,7 +215,7 @@ private Q_SLOTS:
 
         // The OTHER side of that trim. "From : x" only proves the trim runs on a name with a
         // surviving non-space core; a name that the trim consumes ENTIRELY was never fed. It is
-        // reachable, because the fold check recognises only ' ' and '\t' as an indent while
+        // reachable, because the fold check recognizes only ' ' and '\t' as an indent while
         // QString::trimmed() also strips \v, \f and \r -- so "\v: x" is treated as a new header,
         // passes the raw-name guard, and is inserted under a key that trims to empty. The
         // documented output contract is that "an empty name is never emitted".

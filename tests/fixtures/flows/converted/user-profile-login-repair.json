@@ -1,0 +1,151 @@
+{
+ "schema": 1,
+ "name": "User Profile and Login Repair",
+ "group": "Repair",
+ "icon": "user",
+ "summary": "Diagnose profile, sign-in, shell, and recent logon errors before recommending repair or escalation.",
+ "order": 0,
+ "requires": [
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:windows_repair_safety",
+  "instruction:reporting_standard",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"user_profile_login_repair\". Changes: role and agents dropped; collect_profile_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_profile: the read_only risk of a step that runs nothing was dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Troubleshoot Windows user profile or login problems safely.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "plan",
+   "kind": "check",
+   "title": "Plan",
+   "body": "Scope affected user, sign-in symptom, and whether the machine is domain/Azure AD joined. Keep commands read-only.",
+   "evidence": "Profile/login scope is clear.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-profile-evidence",
+   "kind": "step",
+   "title": "Collect profile evidence",
+   "body": "Collect read-only profile, identity, and event evidence. Do not edit registry hives or profile folders.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Stop'; $fail=@(); function Section($n){ Write-Output ('== ' + $n + ' ==') }; function IsNoEvents($e){ return (($e.Exception.Message -match 'No events were found') -or ($e.FullyQualifiedErrorId -match 'NoMatchingEventsFound')) }; Section 'Current identity'; $prev=$ErrorActionPreference; try { $ErrorActionPreference='Continue'; $identity = whoami /all | Out-String; $code=$LASTEXITCODE; if ($code -ne 0) { throw ('whoami exited ' + $code) }; Write-Output $identity } catch { $fail += ('identity: ' + $_.Exception.Message) } finally { $ErrorActionPreference=$prev }; Section 'Profiles'; try { Get-CimInstance Win32_UserProfile | Select-Object LocalPath,SID,Loaded,Special,LastUseTime,Status | Format-Table -AutoSize | Out-String | Write-Output } catch { $fail += ('profiles: ' + $_.Exception.Message) }; Section 'Profile service events'; try { Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-User Profiles Service'; StartTime=(Get-Date).AddDays(-14)} -MaxEvents 120 | Select-Object TimeCreated,Id,LevelDisplayName,Message | Format-List | Out-String | Write-Output } catch { if (IsNoEvents $_) { Write-Output '(no matching events in the last 14 days)' } else { $fail += ('profile service events: ' + $_.Exception.Message) } }; Section 'Shell and logon events'; try { Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 120 | Where-Object { $_.ProviderName -match 'Winlogon|User32|Shell' } | Select-Object TimeCreated,ProviderName,Id,LevelDisplayName,Message | Format-List | Out-String | Write-Output } catch { if (IsNoEvents $_) { Write-Output '(no matching events in the last 7 days)' } else { $fail += ('shell and logon events: ' + $_.Exception.Message) } }; if ($fail.Count -gt 0) { Write-Error ('Evidence collection incomplete: ' + ($fail -join '; ')); exit 1 }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Profile/login evidence is captured.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "analyze-profile",
+   "kind": "step",
+   "title": "Analyze profile",
+   "body": "Analyze profile and login evidence. Distinguish corrupt profile, temporary profile, permission, domain/AAD, shell, and storage causes. Recommend only reversible next steps.",
+   "evidence": "Profile findings are prioritized. Output: profile_findings.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "critic",
+   "kind": "step",
+   "title": "Critic",
+   "body": "Check that no destructive profile, registry, or identity repair is recommended without backup and explicit approval.",
+   "evidence": "Quality review is complete. Output: quality_review.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician and customer-ready handoff report with evidence, findings, actions/tools used, verification status, artifacts/logs, cleanup status, residual risk, and prioritized follow-up next actions.",
+   "evidence": "Report outline is ready. Output: report_outline.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Keep logs and reports. Remove only workflow-created scratch files.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Profile and login evidence are collected read-only.",
+    "Recommendations require backup/approval before profile or registry repair.",
+    "Domain/Azure AD possibilities are disclosed when evidence is incomplete.",
+    "Final report includes evidence, actions, cleanup status, risks, and follow-up items."
+   ],
+   "x": 0,
+   "y": 700
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "plan",
+   "type": "flow"
+  },
+  {
+   "from": "plan",
+   "to": "collect-profile-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-profile-evidence",
+   "to": "analyze-profile",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-profile",
+   "to": "critic",
+   "type": "flow"
+  },
+  {
+   "from": "critic",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

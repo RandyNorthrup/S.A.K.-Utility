@@ -7,7 +7,7 @@ This document does NOT describe the surface. Those live elsewhere and are author
 
 | Question | Read |
 | --- | --- |
-| Topology, install, protocol, per-tool behaviour | `browser/README.md` |
+| Topology, install, protocol, per-tool behavior | `browser/README.md` |
 | Which win32 tools exist at all | `resources/ai/providers/providers.json` |
 | Extension version, permissions | `browser/extension/manifest.json` |
 | Harness guardrail design, threat model | `docs/archive/AI_ASSISTANT_PANEL_PLAN.md`, `docs/SECURITY_THREAT_MODEL.md` |
@@ -29,7 +29,7 @@ one of them is what the model actually measured:
 | Downscaled-capture px | `win32_mcp_capture` after `scaledSize` | the OCR engine's word boxes | `inverseScale(scale)` then add the capture origin |
 | Absolute virtual-screen px | `win32_mcp_geometry` | `SendInput`, `click_text` | -- |
 
-Consequences worth memorising:
+Consequences worth memorizing:
 
 - A screenshot's dpr must travel WITH the screenshot. A dpr read at click time is a different
   measurement of a possibly different render.
@@ -140,7 +140,7 @@ Every quirk below was found by driving a real technician app, and each one is an
 the engine rather than worked around by the caller. A live app is the engine's quirk oracle: if a
 caller needs a hack, the engine is wrong.
 
-| Trap | Defence |
+| Trap | Defense |
 | --- | --- |
 | OCR substring matching lands elsewhere ("OK" inside "cookies", "Scan" inside "Scanning") | Matching is whole-word and rank-ordered by default; substring is opt-in via `contains` and can never outrank a whole-word hit (`win32_mcp_text_match.h`) |
 | Multi-word query matching words scattered across the screen | A multi-word query must match a consecutive run on the SAME line |
@@ -221,7 +221,7 @@ sideways.
   `delegate_subagent` and `run_workflow` structurally, independent of any allowlist -- so broadening
   an allowlist later cannot expose an ungated shell to a sub-agent, and an authored template cannot
   recurse orchestration unboundedly.
-- **Policy clamps by subset, not by rank.** `clampToolPolicy` honours a request only when the session
+- **Policy clamps by subset, not by rank.** `clampToolPolicy` honors a request only when the session
   ceiling grants everything it grants; an INCOMPARABLE pair resolves to the ceiling, never to the
   union of the two capability sets.
 - **Parallelism rests on read-only handlers.** Parallel delegate phases call `dispatch()`
@@ -230,7 +230,7 @@ sideways.
 - **Degrade honestly.** A contentless "failed" becomes `AiSubagentStatus::Degraded`, never
   `Complete`. `Degraded` is appended last in the enum so no persisted enumerator value shifts.
 - **Loop guard runs first.** `AiToolLoopDetector::observe()` must run AHEAD of the
-  recognized/unknown split: identical repeats of an UNRECOGNISED tool are the most wasteful case and
+  recognized/unknown split: identical repeats of an UNRECOGNIZED tool are the most wasteful case and
   would otherwise burn the entire per-message tool-turn budget.
 - **Warn on a high-water mark.** The context-pressure notice latches its level monotonically. The
   counted total includes the live composer draft, so a plain threshold oscillates across the band and

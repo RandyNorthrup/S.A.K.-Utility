@@ -14,13 +14,17 @@
 #include <QMutex>
 #include <QScopeGuard>
 #include <QSemaphore>
+#include <QtConcurrent>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QThreadPool>
 #include <QtTest/QtTest>
 
 #include <atomic>
 #include <filesystem>
+#include <memory>
 #include <optional>
+#include <string_view>
 
 using namespace sak;
 
@@ -31,12 +35,23 @@ ProcessResult successfulSensorQuery() {
     result.std_out = QStringLiteral("cpu=42.0");
     return result;
 }
+
+/// Keeps nothing: what the logger gets once the test's log folder has to go.
+class DiscardLogSink final : public LogSink {
+public:
+    [[nodiscard]] bool write(std::string_view /*entry*/) override { return true; }
+    [[nodiscard]] bool rotate() override { return true; }
+    [[nodiscard]] std::filesystem::path location() const override { return "discarded"; }
+};
 }  // namespace
 
 class ThermalMonitorTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    // The logger keeps the file it writes open, and Windows removes no folder that holds an open
+    // file: it is handed a sink that keeps nothing, and then the log folder must go.
+    void cleanupTestCase();
     void initialState();
     void startStop();
     void startFiresInitialPollImmediately();
@@ -55,11 +70,21 @@ private Q_SLOTS:
     void aDiskWithNoReadingIsNotAskedAgain();
     void aNewDiskInTheSkippedNumberIsAsked();
     void theScriptNamesEachDisk();
+    // Windows PowerShell 5.1 importing the Storage module rewrites HKCU's ZoneMap values, and
+    // this poll runs unasked while its tab is open.
+    void thePollLoadsNoStorageModule();
+    // Item 7: teardown never waits for a sensor poll in flight.
+    void teardownDoesNotWaitForAPollInFlight();
 
 private:
     // Outlives every test: the logger keeps writing into it once initialized.
     QTemporaryDir m_log_dir;
 };
+
+void ThermalMonitorTests::cleanupTestCase() {
+    QVERIFY(logger::instance().initialize(std::make_unique<DiscardLogSink>()).has_value());
+    QVERIFY2(m_log_dir.remove(), qPrintable(m_log_dir.path()));
+}
 
 void ThermalMonitorTests::sensorScriptSurfacesUnavailableQueries() {
     const QString script = ThermalMonitor::buildCombinedThermalScript();
@@ -89,9 +114,12 @@ void ThermalMonitorTests::sensorScriptSurfacesUnavailableQueries() {
     QVERIFY2(!script.contains(QStringLiteral("Get-StorageReliabilityCounter")),
              "that cmdlet takes no time limit");
     QVERIFY(script.contains(QStringLiteral("-ResultClassName MSFT_StorageReliabilityCounter")));
+    // Every request has its own time limit: 2 s for each sensor, 10 s to list the disks.
     const qsizetype requests = script.count(QStringLiteral("Get-Cim"));
-    QVERIFY(requests >= 3);
-    QCOMPARE(script.count(QStringLiteral("-OperationTimeoutSec 2 ")), requests);
+    QVERIFY(requests >= 4);
+    QCOMPARE(script.count(QStringLiteral("-OperationTimeoutSec ")), requests);
+    QCOMPARE(script.count(QStringLiteral("-OperationTimeoutSec 2 ")), requests - 1);
+    QCOMPARE(script.count(QStringLiteral("-OperationTimeoutSec 10 ")), 1);
     QVERIFY(script.contains(QStringLiteral("'HRESULT 0x40004,*'")));
     QVERIFY(script.contains(QStringLiteral("status_disk$id=unavailable:no_answer")));
     // A quiet disk is skipped by its identity, and names that identity even when skipped, so the
@@ -263,6 +291,29 @@ void ThermalMonitorTests::theScriptNamesEachDisk() {
     QCOMPARE(poll.disk_identities, expected);
     QCOMPARE(poll.readings.size(), 1);
     QCOMPARE(poll.readings.first().component, QStringLiteral("Disk 0"));
+}
+
+// Process Monitor, testpc2, 2026-11-21: Import-Module Storage in Windows PowerShell 5.1 rewrote
+// ZoneMap's ProxyBypass, IntranetName, UNCAsIntranet and AutoDetect; listing MSFT_PhysicalDisk
+// through CIM wrote nothing. Every Storage-module command loads the module.
+void ThermalMonitorTests::thePollLoadsNoStorageModule() {
+    const QString script = ThermalMonitor::buildCombinedThermalScript().toLower();
+    for (const char* storage_cmdlet : {"get-physicaldisk",
+                                       "get-disk",
+                                       "get-volume",
+                                       "get-partition",
+                                       "get-storage",
+                                       "get-virtualdisk",
+                                       "get-storagereliabilitycounter",
+                                       "import-module"}) {
+        QVERIFY2(!script.contains(QLatin1String(storage_cmdlet)), storage_cmdlet);
+    }
+    QVERIFY(
+        script.contains(QStringLiteral("get-ciminstance -namespace root/microsoft/windows/storage "
+                                       "-classname msft_physicaldisk ")));
+    // A PC without the Storage provider says "not supported" instead of failing the poll.
+    QVERIFY(script.contains(QStringLiteral("'hresult 0x8004100e,*'")));
+    QVERIFY(script.contains(QStringLiteral("'hresult 0x80041010,*'")));
 }
 
 // The coordinator's case: technicians hot-plug drives, so disk 1 can be another drive ten minutes
@@ -556,6 +607,33 @@ void ThermalMonitorTests::missingSensorWarnsOnceAcrossPolls() {
     const QString text = QString::fromUtf8(file.readAll());
     QVERIFY2(queries.load() >= 3, "three polls ran");
     QCOMPARE(text.count(missing), 1);
+}
+
+// The destructor joined a sensor poll in flight on the GUI thread without bound. The poll's task is
+// a static query of values it captured, so it is no longer waited for.
+void ThermalMonitorTests::teardownDoesNotWaitForAPollInFlight() {
+    constexpr qint64 kSafetyMs = 60'000;
+    constexpr int kSettleTimeoutMs = 10'000;
+    auto may_return = std::make_shared<std::atomic<bool>>(false);
+    auto entered = std::make_shared<std::atomic<bool>>(false);
+    auto returned = std::make_shared<std::atomic<bool>>(false);
+    auto monitor = std::make_unique<sak::ThermalMonitor>();
+    // Stands for a sensor query stuck in a slow WMI call.
+    monitor->m_poll_watcher.setFuture(QtConcurrent::run([may_return, entered, returned]() {
+        entered->store(true);
+        QElapsedTimer safety;
+        safety.start();
+        while (!may_return->load() && safety.elapsed() < kSafetyMs) {
+            QThread::msleep(5);
+        }
+        returned->store(true);
+        return sak::ThermalPollResult{};
+    }));
+    QTRY_VERIFY_WITH_TIMEOUT(entered->load(), kSettleTimeoutMs);
+    monitor.reset();
+    QVERIFY2(!returned->load(), "teardown waited for the poll in flight");
+    may_return->store(true);
+    QThreadPool::globalInstance()->waitForDone(kSettleTimeoutMs);
 }
 
 QTEST_MAIN(ThermalMonitorTests)

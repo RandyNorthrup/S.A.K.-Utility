@@ -70,7 +70,7 @@ QString firstElementText(const QString& xml, const QString& element) {
 
 bool wifiHiddenFromProfileXml(const QString& xml) {
     // Only an explicit "true" hides the network. Absent, blank, "false" or anything unrecognized
-    // means broadcasting, which is both the schema default and the safe answer: mislabelling a
+    // means broadcasting, which is both the schema default and the safe answer: mislabeling a
     // visible network as hidden makes a re-deployed profile that never connects.
     return firstElementText(xml, QStringLiteral("nonBroadcast"))
                .compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0;
@@ -219,7 +219,7 @@ QVector<WifiProfileInfo> scanAllWifiProfiles(const WifiScanLogger& logger,
                                              bool* scan_ok,
                                              bool include_xml,
                                              WifiKeyMaterial key_material) {
-    auto fail = [&](const char* why) -> QVector<WifiProfileInfo> {
+    const auto fail = [&](const char* why) -> QVector<WifiProfileInfo> {
         sak::logWarning("WLAN enumeration failed: {}", why);
         if (logger) {
             logger(QStringLiteral("WLAN enumeration failed"));
@@ -232,7 +232,7 @@ QVector<WifiProfileInfo> scanAllWifiProfiles(const WifiScanLogger& logger,
 
     // Refuse the one combination that would leak: plaintext key material retained inside xml_data,
     // which WifiProfileInfo::toJson DOES serialize, so a backup manifest built from this result
-    // would carry every PSK in the clear. Refusing beats honouring one request and dropping the
+    // would carry every PSK in the clear. Refusing beats honoring one request and dropping the
     // other -- a caller that asked for both has a bug, and either silent choice hides it.
     if (include_xml && key_material == WifiKeyMaterial::Plaintext) {
         return fail("plaintext key material was requested together with XML retention");
@@ -252,7 +252,7 @@ QVector<WifiProfileInfo> scanAllWifiProfiles(const WifiScanLogger& logger,
         return fail("WlanEnumInterfaces");
     }
 
-    const ProfileReadRequest request{include_xml, key_material};
+    const ProfileReadRequest request{.include_xml = include_xml, .key_material = key_material};
     QVector<WifiProfileInfo> profiles;
     int detail_failures = 0;
     bool enumeration_complete = true;

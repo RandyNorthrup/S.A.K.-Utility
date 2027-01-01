@@ -208,7 +208,7 @@ private:
                          sak::error_code>;
 
     /// @brief Start a monitor thread that forwards the worker's cooperative stop (stopRequested())
-    /// into m_hash_stop, so file hashing can be cancelled MID-file. Without it, checkStop() is only
+    /// into m_hash_stop, so file hashing can be canceled MID-file. Without it, checkStop() is only
     /// evaluated between files, so a large in-flight file could outlast the teardown join and force
     /// QThread::terminate(). The returned jthread stops+joins the monitor when it leaves scope.
     [[nodiscard]] std::jthread startHashCancelMonitor();

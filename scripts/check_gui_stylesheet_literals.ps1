@@ -15,7 +15,8 @@ $allowedFiles = @(
     "include/sak/style_constants.h",
     "include/sak/report_style_constants.h",
     "include/sak/file_explorer_style_constants.h",
-    "include/sak/rich_text_constants.h"
+    "include/sak/rich_text_constants.h",
+    "include/sak/web_host_style_constants.h"
 )
 
 function Convert-ToRepoPath([string]$Path) {

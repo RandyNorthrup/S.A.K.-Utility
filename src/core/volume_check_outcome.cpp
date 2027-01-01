@@ -204,7 +204,7 @@ Outcome toolCheckOutcome(const PartitionFileSystemToolRunResult& result,
     const QString subject = QStringLiteral("The %1 file system").arg(file_system.trimmed());
     if (result.cancelled) {
         return {
-            .text = subject + QStringLiteral(": Not checked; the check was cancelled, and "
+            .text = subject + QStringLiteral(": Not checked; the check was canceled, and "
                                              "nothing was changed."),
             .needs_attention = false,
         };

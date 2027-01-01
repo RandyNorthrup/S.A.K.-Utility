@@ -39,31 +39,33 @@ bool RestorePointManager::isSystemRestoreEnabled() const {
 
     const auto result = sak::runProcess(
         powershell,
-        {QStringLiteral("-NoProfile"),
-         QStringLiteral("-NonInteractive"),
-         QStringLiteral("-Command"),
-         QStringLiteral(
-             "try { "
-             "  $k = Get-ItemProperty "
-             "    -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore' "
-             "    -Name 'RPSessionInterval' -ErrorAction Stop; "
-             // Require the REG_DWORD the API documents. A [int] cast would coerce a planted
-             // string ("1") or any other type into a number, letting a wrong-typed registry
-             // value report System Protection as on -- a safety check failing OPEN.
-             "  if (($k.RPSessionInterval -is [int]) -and ($k.RPSessionInterval -gt 0)) "
-             "    { Write-Output 'ENABLED'; } "
-             "  else { Write-Output 'DISABLED'; } "
-             "} catch { "
-             "  Write-Output 'DISABLED'; "  // fail closed: cannot confirm -> not enabled
-             "}")},
+        {
+            QStringLiteral("-NoProfile"),
+            QStringLiteral("-NonInteractive"),
+            QStringLiteral("-Command"),
+            QStringLiteral(
+                "try { "
+                "  $k = Get-ItemProperty "
+                "    -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore' "
+                "    -Name 'RPSessionInterval' -ErrorAction Stop; "
+                // Require the REG_DWORD the API documents. A [int] cast would coerce a planted
+                // string ("1") or any other type into a number, letting a wrong-typed registry
+                // value report System Protection as on -- a safety check failing OPEN.
+                "  if (($k.RPSessionInterval -is [int]) -and ($k.RPSessionInterval -gt 0)) "
+                "    { Write-Output 'ENABLED'; } "
+                "  else { Write-Output 'DISABLED'; } "
+                "} catch { "
+                "  Write-Output 'DISABLED'; "  // fail closed: cannot confirm -> not enabled
+                "}"),
+        },
         kCheckTimeoutMs);
 
     return restoreEnabledFromProbe(result.succeeded(), result.std_out);
 }
 
-bool RestorePointManager::restoreEnabledFromProbe(bool probeSucceeded, const QString& output) {
+bool RestorePointManager::restoreEnabledFromProbe(bool probe_succeeded, const QString& output) {
     // Fail closed: only a successful probe that explicitly reports ENABLED counts.
-    return probeSucceeded && output.trimmed() == QStringLiteral("ENABLED");
+    return probe_succeeded && output.trimmed() == QStringLiteral("ENABLED");
 }
 
 namespace {
@@ -190,10 +192,12 @@ bool RestorePointManager::createRestorePoint(const QString& description) {
     }
 
     const auto result = sak::runProcess(powershell,
-                                        {QStringLiteral("-NoProfile"),
-                                         QStringLiteral("-NonInteractive"),
-                                         QStringLiteral("-Command"),
-                                         buildCheckpointScript(safe_desc)},
+                                        {
+                                            QStringLiteral("-NoProfile"),
+                                            QStringLiteral("-NonInteractive"),
+                                            QStringLiteral("-Command"),
+                                            buildCheckpointScript(safe_desc),
+                                        },
                                         kCreateTimeoutMs);
 
     const QString failure = checkpointFailureReason(result);
@@ -216,8 +220,10 @@ RestorePointManager::Outcome RestorePointManager::outcomeOfCheckpoint(
     const QDateTime& now) {
     const QString failure = checkpointFailureReason(checkpoint);
     if (failure.isEmpty()) {
-        return {.kind = Outcome::Kind::Created,
-                .message = QStringLiteral("Restore point created.")};
+        return {
+            .kind = Outcome::Kind::Created,
+            .message = QStringLiteral("Restore point created."),
+        };
     }
     if (!hitCreationFrequencyLimit(checkpoint)) {
         return {.kind = Outcome::Kind::Failed, .message = failure};
@@ -227,25 +233,31 @@ RestorePointManager::Outcome RestorePointManager::outcomeOfCheckpoint(
     bool query_ok = false;
     const auto points = list_points ? list_points(query_ok) : QVector<QPair<QDateTime, QString>>{};
     if (!query_ok) {
-        return {.kind = Outcome::Kind::Failed,
-                .message = failure +
-                           QStringLiteral(" The existing restore points could not be read, so "
-                                          "none can be confirmed for reuse.")};
+        return {
+            .kind = Outcome::Kind::Failed,
+            .message = failure +
+                       QStringLiteral(" The existing restore points could not be read, so "
+                                      "none can be confirmed for reuse."),
+        };
     }
     for (const auto& [created, description] : points) {
         const qint64 age_secs = created.secsTo(now);
         if (age_secs >= 0 && age_secs <= kCreationFrequencyWindowSecs) {
-            return {.kind = Outcome::Kind::ReusedRecent,
-                    .message =
-                        QStringLiteral("Windows creates at most one restore point per 24 hours, so "
-                                       "the restore point from %1 (\"%2\") is being reused.")
-                            .arg(created.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")))
-                            .arg(description)};
+            return {
+                .kind = Outcome::Kind::ReusedRecent,
+                .message =
+                    QStringLiteral("Windows creates at most one restore point per 24 hours, so "
+                                   "the restore point from %1 (\"%2\") is being reused.")
+                        .arg(created.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")))
+                        .arg(description),
+            };
         }
     }
-    return {.kind = Outcome::Kind::Failed,
-            .message = failure + QStringLiteral(" No restore point from the last 24 hours was "
-                                                "found to reuse.")};
+    return {
+        .kind = Outcome::Kind::Failed,
+        .message = failure + QStringLiteral(" No restore point from the last 24 hours was "
+                                            "found to reuse."),
+    };
 }
 
 RestorePointManager::Outcome RestorePointManager::ensureRestorePoint(const QString& description) {
@@ -256,17 +268,21 @@ RestorePointManager::Outcome RestorePointManager::ensureRestorePoint(const QStri
     }
     const QString powershell = sak::systemPowerShellPath();
     if (powershell.isEmpty()) {
-        return {.kind = Outcome::Kind::Failed,
-                .message = QStringLiteral("Cannot resolve the System32 PowerShell path; refusing "
-                                          "to create a restore point.")};
+        return {
+            .kind = Outcome::Kind::Failed,
+            .message = QStringLiteral("Cannot resolve the System32 PowerShell path; refusing "
+                                      "to create a restore point."),
+        };
     }
     QString safe_desc = description.left(kMaxDescriptionLength);
     safe_desc.replace("'", "''");
     const auto checkpoint = sak::runProcess(powershell,
-                                            {QStringLiteral("-NoProfile"),
-                                             QStringLiteral("-NonInteractive"),
-                                             QStringLiteral("-Command"),
-                                             buildCheckpointScript(safe_desc)},
+                                            {
+                                                QStringLiteral("-NoProfile"),
+                                                QStringLiteral("-NonInteractive"),
+                                                QStringLiteral("-Command"),
+                                                buildCheckpointScript(safe_desc),
+                                            },
                                             kCreateTimeoutMs);
     return outcomeOfCheckpoint(
         checkpoint,
@@ -415,10 +431,12 @@ QVector<QPair<QDateTime, QString>> RestorePointManager::listRestorePoints(bool& 
     }
 
     const auto result = sak::runProcess(powershell,
-                                        {QStringLiteral("-NoProfile"),
-                                         QStringLiteral("-NonInteractive"),
-                                         QStringLiteral("-Command"),
-                                         restorePointQueryScript()},
+                                        {
+                                            QStringLiteral("-NoProfile"),
+                                            QStringLiteral("-NonInteractive"),
+                                            QStringLiteral("-Command"),
+                                            restorePointQueryScript(),
+                                        },
                                         kCheckTimeoutMs);
 
     if (!result.succeeded()) {

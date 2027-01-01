@@ -80,24 +80,45 @@ public:
     UupIsoBuilder(UupIsoBuilder&&) = delete;
     UupIsoBuilder& operator=(UupIsoBuilder&&) = delete;
 
+    /// One build: what to download, where the ISO goes, and what it must be.
+    struct BuildRequest {
+        QList<UupDumpApi::FileInfo> files;  ///< From UupDumpApi::getFiles
+        QString output_iso_path;            ///< Final path for the completed ISO file
+        QString edition;    ///< One UUP dump edition code, or several joined with ';'
+        QString lang;       ///< "en-us"
+        QString update_id;  ///< Build UUID; names the work folder, so a download can resume
+        /// The build UUP dump says the set is ("26300.10066"). The converter builds the base image
+        /// only; the set's updates are then installed (sak::windows_image::serviceIso) and the
+        /// finished ISO must report this build, or it is refused.
+        QString expected_build;
+    };
+
     /**
-     * @brief Start the download and ISO build process
-     * @param files List of UUP files to download (from UupDumpApi::getFiles)
-     * @param outputIsoPath Final path for the completed ISO file
-     * @param edition Edition name for converter configuration (e.g., "PROFESSIONAL")
-     * @param lang Language code for converter configuration (e.g., "en-us")
-     * @param updateId Build UUID used to create a deterministic work directory
-     *                 for download resumption after failures
+     * @brief Start the download and ISO build process. A request that cannot be built (no files,
+     *        no path or language, no build to check against, a host DISM too old for the image)
+     *        is refused with buildError before anything is downloaded.
      *
-     * Creates a deterministic work directory based on the updateId so that
-     * retried downloads can resume from previously downloaded files.
-     * The work directory is cleaned up only on successful completion.
+     * The work directory is named from the update id so a retried download resumes; it is cleaned
+     * up only on successful completion.
      */
-    void startBuild(const QList<UupDumpApi::FileInfo>& files,
-                    const QString& outputIsoPath,
-                    const QString& edition,
-                    const QString& lang,
-                    const QString& updateId = {});
+    void startBuild(const BuildRequest& request);
+
+    /// @brief Why @p request cannot be built, or empty. Unit-testable.
+    [[nodiscard]] static QString refusalToStart(const BuildRequest& request);
+    /// The same, for a run in @p run_folder (refusalToStart passes this run's,
+    /// app_paths::sessionTempDirectory()): an empty one is refused, so servicing never falls back
+    /// to the PC's own temporary folder.
+    [[nodiscard]] static QString refusalToStart(const BuildRequest& request,
+                                                const QString& run_folder);
+
+    /// @brief The free space a build needs on the program's drive: what is still to download,
+    ///        and the servicing scratch (sak::windows_image::servicingScratchBytes). Unit-testable.
+    [[nodiscard]] static qint64 requiredFreeBytes(qint64 set_bytes, qint64 present_bytes);
+    /// @brief "Building this ISO needs about N GB free on X:, and Y GB is free", or empty when
+    ///        @p free_bytes is enough. Unit-testable.
+    [[nodiscard]] static QString roomRefusal(qint64 required_bytes,
+                                             qint64 free_bytes,
+                                             const QString& drive);
 
     /**
      * @brief Cancel the current build operation
@@ -133,7 +154,15 @@ public:
      *        regular file, so a planted link is never renamed in place of an image.
      *        Unit-testable.
      */
-    [[nodiscard]] static bool replaceFinalIso(const QString& tempPath, const QString& finalPath);
+    [[nodiscard]] static std::expected<void, QString> replaceFinalIso(const QString& temp_path,
+                                                                      const QString& final_path);
+
+    /**
+     * @brief Where the converter writes the ISO for @p finalIsoPath: a file of the same name in a
+     *        new folder of the run folder (QDir::tempPath(), data\temp\run-*), never beside the
+     *        user's chosen path. Unit-testable.
+     */
+    [[nodiscard]] static QString conversionWorkPath(const QString& final_iso_path);
 
     /**
      * @brief Sum the API-declared sizes of @p files, rejecting negative sizes and
@@ -165,6 +194,25 @@ public:
     bool isRunning() const {
         return m_phase != Phase::Idle && m_phase != Phase::Completed && m_phase != Phase::Failed;
     }
+
+#ifdef SAK_CORE_TEST_HOOKS
+    /// Test-only: @p output read as onAria2ReadyRead reads aria2c's output, without a process.
+    void readAria2OutputForTesting(const QString& output) { readAria2Output(output); }
+    /// Test-only: @p output read as onConverterReadyRead reads the converter's, and @p work_iso
+    /// as the file it wrote the ISO to, which onConverterFinished then checks.
+    void readConverterOutputForTesting(const QString& output, const QString& work_iso) {
+        m_converter_output_path = work_iso;
+        readConverterOutput(output);
+    }
+    /// Test-only: the converter's exit, as its finished() signal delivers it.
+    void converterFinishedForTesting(int exit_code, QProcess::ExitStatus exit_status) {
+        onConverterFinished(exit_code, exit_status);
+    }
+    /// Test-only: aria2c's exit, as its finished() signal delivers it.
+    void aria2FinishedForTesting(int exit_code, QProcess::ExitStatus exit_status) {
+        onAria2Finished(exit_code, exit_status);
+    }
+#endif  // SAK_CORE_TEST_HOOKS
 
 Q_SIGNALS:
     /**
@@ -228,10 +276,32 @@ private:
                                       QString& uupMediaConverter);
     /// @brief Connect QProcess signals for the converter process
     void connectConverterSignals();
+    /// @brief Start aria2c or the converter inside its own kill-on-close Job (a crash of this app
+    /// ends it too), in @p working_directory (W-D9: named, never inherited); a program the Job
+    /// did not capture is killed and the build fails, naming why
+    void startContained(QProcess& process,
+                        const QString& program,
+                        const QStringList& args,
+                        const QString& working_directory);
     /// @brief Reparse-check, clear, and recreate the elevated conversion temp dir
     bool ensureCleanConversionTempDir(const QString& conversionTempDir);
-    /// @brief Reparse-check and remove our own stale .partial ISO before reuse
-    bool clearStalePartialIso(const QString& partialIso);
+    /// @brief Make this build's ISO work folder in the run folder and name the converter's output
+    bool prepareIsoWorkFile(const QString& final_iso, QString& output_iso_path);
+    /// @brief Remove this build's ISO work folder (and any half-written ISO in it)
+    void discardIsoWorkDir();
+    /// @brief The converter has ended (or never started): drop this run's record that it may have
+    /// a virtual disk attached in the workspace (app_paths::recordRunVirtualDiskUse)
+    void releaseConversionRecord();
+    /// @brief onConverterFinished's body; the slot drops the work folder when this fails
+    void handleConverterExit(int exit_code, QProcess::ExitStatus exit_status);
+    /// @brief Refuse, before anything is downloaded, a build the program's drive has no room for
+    bool checkRoomForBuild();
+    /// @brief Install the set's updates into the converter's ISO, on a worker thread
+    void startServicing();
+    /// @brief The servicing run ended: place the ISO that passed the gate, or fail with why
+    void onServicingFinished(const QString& error, const QString& iso, const QString& summary);
+    /// @brief Put the checked ISO at m_outputIsoPath and report the build complete
+    void placeFinishedIso(const QString& iso, const QString& summary);
     /// @brief Validate + promote the converter output on a clean exit code
     void finalizeSuccessfulConversion();
     void cleanupWorkDir();
@@ -248,6 +318,10 @@ private:
     [[nodiscard]] bool writeAria2Entry(QTextStream& stream, const UupDumpApi::FileInfo& fileInfo);
     void logAria2SkippedFiles(int skippedFiles, qint64 skippedBytes);
     void collectConverterError(const QString& line);
+    /// One read of aria2c's output (its \r-updated progress lines), as onAria2ReadyRead reads it.
+    void readAria2Output(const QString& output);
+    /// One read of the converter's output: kept in the output tail, then parsed line by line.
+    void readConverterOutput(const QString& output);
 
     // Check if a file is already fully downloaded and verified
     bool isFileAlreadyDownloaded(const UupDumpApi::FileInfo& fileInfo,
@@ -276,13 +350,22 @@ private:
     // Build parameters
     QList<UupDumpApi::FileInfo> m_files;
     QString m_outputIsoPath;
-    QString m_converterOutputPath;  // temp ISO the converter writes; replaces m_outputIsoPath on ok
+    QString
+        m_converter_output_path;  // work ISO the converter writes; placed at m_outputIsoPath on ok
+    QString m_iso_work_dir;       // the run-folder folder holding m_converter_output_path
+    QString m_expected_build;     // "26300.10066", what the finished ISO must report
+    std::shared_ptr<std::atomic<bool>> m_servicing_cancel{
+        std::make_shared<std::atomic<bool>>(false),
+    };
     QString m_edition;
     QString m_lang;
     QString m_updateId;
     QString m_workDir;
     /// The workspace, held without following a link for the whole build (security brief 4a).
     std::unique_ptr<sak::no_follow::HeldDirectory> m_workspace;
+    /// The workspace's name while the converter runs: recorded in this run's folder, since the
+    /// converter attaches a virtual disk there that a killed S.A.K. would leave attached.
+    QString m_conversion_record;
 
     qint64 m_totalDownloadBytes = 0;
     bool m_allFilesAlreadyDownloaded = false;

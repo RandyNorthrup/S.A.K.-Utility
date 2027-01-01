@@ -8,6 +8,8 @@
 #include "sak/error_codes.h"
 #include "sak/pdf_email_writer.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
@@ -368,6 +370,33 @@ private Q_SLOTS:
         // the refusal is only proved by observing that nothing was created outside the root.
         QVERIFY(!QDir(escape_dir).exists());
         QVERIFY(QDir(root).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+    }
+
+    // F-L4-3: an output folder planted as a junction received the .pdf (mkpath accepted the link
+    // and QSaveFile wrote through it). The folder is now held without following a link and the
+    // file staged inside it, so the write is refused and the junction's target is untouched
+    // (PdfEmailWriter::resolveTargetDirectory and writeMessage).
+    void pdfIsNeverWrittenThroughAJunctionedFolder() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString canary = root.filePath(QStringLiteral("canary"));
+        const QString link = root.filePath(QStringLiteral("picked"));
+        const QString canary_name = QStringLiteral("canary.txt");
+        const QByteArray canary_bytes("the canary must survive");
+        QVERIFY(sak::test::createCanary(canary, canary_name, canary_bytes));
+        QVERIFY(sak::test::createJunction(link, canary));
+        sak::PdfEmailWriter writer(link, false, false);
+
+        sak::PstItemDetail item;
+        item.subject = QStringLiteral("x");
+        item.sender_email = QStringLiteral("s@test.com");
+        item.body_plain = QStringLiteral("b");
+        item.date = QDateTime(QDate(2025, 1, 1), QTime(0, 0, 0), QTimeZone::utc());
+        const auto result = writer.writeMessage(item, {}, QString());
+        QVERIFY(!result.has_value());
+        QCOMPARE(result.error(), sak::error_code::write_error);
+        QVERIFY(sak::test::canaryIntact(canary, canary_name, canary_bytes));
+        QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System).size(), 1);
     }
 };
 

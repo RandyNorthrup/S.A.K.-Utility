@@ -26,6 +26,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "partition_manager_storage.ps1")
 
 function Test-IsAdmin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -491,7 +492,7 @@ try {
         partition_number = $PartitionNumber
         target_path = $targetPath
         disk_friendly_name = $disk.FriendlyName
-        disk_serial_number = $disk.SerialNumber
+        disk_serial_sha256 = ConvertTo-HardwareIdHash $disk.SerialNumber
         partition_size_bytes = [string][uint64]$partition.Size
         volume_name = $VolumeName
         relabeled_volume_name = $RelabeledVolumeName

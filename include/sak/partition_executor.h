@@ -78,7 +78,7 @@ public:
                                                         const QString& std_err,
                                                         int exit_code);
     /// What a failed operation run in this process says, as elevatedFailureMessage says it for
-    /// the helper: cancelled, timed out, or the script's own words (scriptFailureReason), and the
+    /// the helper: canceled, timed out, or the script's own words (scriptFailureReason), and the
     /// whole of @p std_err only when it gave none.
     [[nodiscard]] static QString localFailureMessage(const QString& std_err,
                                                      bool cancelled,
@@ -118,6 +118,8 @@ Q_SIGNALS:
     /// if the script is killed, so a cancel cannot stop it. Emitted from the thread running the
     /// step, as the helper's output arrives.
     void windowsPhaseStarted(const sak::WindowsContinuedPhase& phase);
+    /// Windows' storage job for that phase reported how far it is: @p phase carries the report.
+    void windowsPhaseProgressed(const sak::WindowsContinuedPhase& phase);
     /// That phase is over: its cmdlet returned, or the step ended.
     void windowsPhaseEnded();
 
@@ -127,8 +129,10 @@ private:
     /// One elevated step's streamed output, as it arrives from the helper.
     struct StepOutputState {
         QString step_summary;
-        QString pending;                ///< A partial last line, until its newline arrives.
+        QString pending;  ///< A partial last line, until its newline arrives.
         std::optional<WindowsContinuedMarker> open_phase;
+        /// That phase as reported, with Windows' progress since it began.
+        std::optional<WindowsContinuedPhase> phase;
         StopLeftoverTracker leftovers;  ///< What the script made and has not removed yet.
     };
 
@@ -156,7 +160,7 @@ private:
     /// shadow copy and that copy's link, or cipher's folder. @p run removes exactly those
     /// @p leftovers named, and the step's result says what was removed and what could not be.
     /// The step a finished elevated task describes, before any Windows-continued phase or
-    /// cleanup is considered: a task the helper or this executor cancelled is a cancelled step.
+    /// cleanup is considered: a task the helper or this executor canceled is a canceled step.
     [[nodiscard]] static PartitionExecutionStep stepFromElevatedTask(
         const PartitionOperation& operation,
         bool task_success,

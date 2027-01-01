@@ -16,6 +16,10 @@ extern const char kOsMigrationPs1[];
 extern const char kTargetBootFilesPs1[];
 extern const char kAttachedBootRepairPs1[];
 extern const char kDynamicDisksPs1[];
+// The build generates the definition (cmake/embed_text_files.cmake) as a char array, the
+// same form as the four above.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays) ; the generated definition is a char array
+extern const char kNvmeSanitizePs1[];
 }  // namespace embedded_partition_scripts
 
 namespace {
@@ -106,6 +110,12 @@ QString dynamicDiskFunctionsScript() {
     // Its probe is in sak_script_types.dll (security brief 4a: no Add-Type).
     return PartitionScriptBuilder::scriptTypesLoaderScript() +
            embedded(embedded_partition_scripts::kDynamicDisksPs1);
+}
+
+QString nvmeSanitizeFunctionsScript() {
+    // Sak.NvmeSanitize is in sak_script_types.dll (security brief 4a: no Add-Type).
+    return PartitionScriptBuilder::scriptTypesLoaderScript() +
+           embedded(embedded_partition_scripts::kNvmeSanitizePs1);
 }
 
 QString targetBootFilesFunctionScript() {

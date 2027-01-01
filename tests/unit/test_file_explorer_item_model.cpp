@@ -559,7 +559,7 @@ private Q_SLOTS:
                  QStringLiteral("none"));
         QCOMPARE(sak::fileExplorerGroupOptionFromName(QStringLiteral("dateModified")),
                  FileExplorerGroupOption::DateModified);
-        // The reader trims, and anything unrecognised must fail closed to None.
+        // The reader trims, and anything unrecognized must fail closed to None.
         QCOMPARE(sak::fileExplorerGroupOptionFromName(QStringLiteral("  size  ")),
                  FileExplorerGroupOption::Size);
         QCOMPARE(sak::fileExplorerGroupOptionFromName(QStringLiteral("bogus")),
@@ -673,7 +673,7 @@ private Q_SLOTS:
         QVERIFY(group_proxy.headerRows().isEmpty());
         QCOMPARE(group_proxy.index(0, sak::FileExplorerItemModel::NameColumn).data().toString(),
                  QStringLiteral("Alpha"));
-        // A proxy that synthesised its own flags and dropped ItemIsEditable would kill inline
+        // A proxy that synthesized its own flags and dropped ItemIsEditable would kill inline
         // rename in the grouped view while still passing the selectable probe.
         QCOMPARE(group_proxy.flags(group_proxy.index(0, 0)),
                  Qt::ItemFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable));
@@ -688,7 +688,7 @@ private Q_SLOTS:
         QVERIFY(group_proxy.index(0, 0)
                     .data(sak::FileExplorerGroupProxyModel::IsGroupHeaderRole)
                     .toBool());
-        // Qt::NoItemFlags (header renders greyed, stops receiving mouse events) and a header
+        // Qt::NoItemFlags (header renders grayed, stops receiving mouse events) and a header
         // that lost ItemNeverHasChildren (views probe it for children every layout pass) both
         // lack ItemIsSelectable, so one negative probe cannot tell them from the right value.
         QCOMPARE(group_proxy.flags(group_proxy.index(0, 0)),

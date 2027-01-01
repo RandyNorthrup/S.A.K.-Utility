@@ -1,0 +1,2136 @@
+{
+ "billed": true,
+ "capturedAt": "2026-11-19",
+ "provider": "meta",
+ "request": {
+  "body": {
+   "input": [
+    {
+     "content": [
+      {
+       "text": "Call the tool sak_session_search exactly once, with the query \"saklive\". When its result comes back, reply with that result word only.",
+       "type": "input_text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "encrypted_content": "Q-PaDgGkhzM57KjzWVBR_n3Xd8YcxUYg1syMWuuTn00gqX9ITJiokOFLUI0knOAWiKaQk9kfdwnB_wT0SiGFFgAMzWZEIIlWIfqg1zb0HwRQskBSXCIEyCHdBbSnW4RBg7lcweGOjzAB-RAUPwbAkQn2Y732VsRuEwcE8Fk7-H_6nTJLVd8GM-rd81O_yFYYOuLLmoTwSbi6-maG8oDZbjj7awEx-o5Qxx9FPpryO5YfS-Gl8oBpzjDGsUsXLHJ5ha6O7AluwzaokZ9r8YPQdtacTiHVZw4BEp8SNtBD0sTOtSnX9Ipu7rqMeK-yyMZ2gZJmOfXH9uTdjS41otV16kAdUl-PFxZXzv0LqjQ8dr46Uw206w2ETn-35X0GFlE0tG4WRWyMNTPZqEXM2_rFwbIQofcVtOLeHV_J3XNIAs3g6QC_RP-Td76lSnlaW_3ehdfYdi3ksvw0GU2mA-6fSPDoS8isXUMlxy6MGQ8j6tJUBytPAN8wPTh49qsZcAxx7_2LJwe5-lW8oJCAL_nFT_Cg5v_3mXY3Slk9oNCrIZNB_aerOnTgxZoZCI5nMOlUBC4zomgGSMvGECgjv3P_bV9V0aIoFmW-03w6BiljUCRq514Bbr4B_7g-zy1_8FRziYGfs1p9kFLBk7CM-r7rQ-41TSvXf5uybWkcZCzPOASQt5JA2n7awK-tfweRCUa6EyB62daHzXsGdUaXHBT1zxaKTQYHI-8f9lUXrOLJ_1mrx5Swy1BNLpWJOF0Ib084ereqOzRRZfVUFW2Za5qWFWx6njHeRRxav8XqxKBGiaJmX2ox9C8n1HSuvRcWiUuqo--pb8NhLAOrzINiUsVHbCi6uwaCPW85UIuS6ZX1IgPLzWdI-RRFzfTHHyf1kiUD4gIFVtDihPhp8qZmmzNkixHjn3Nncg31AdxGF6xrsj9V9wQTwSJ8a0kSIA2_bAQurwJtah9sx9jM4v--ZfKRcE_IqPIkytwnXR_grOEnj5IX6CCFbk3XOIdXu-AN2JT2KLFpUDu1owrIP8g9uixL0QEFg3bgTgmlGB6dyJLLm4PcKKYdfKHTkwkscm8OyBNHC9KCFDCsIM4HcQu15Gcw0wdaG954pE2gSj2ynD0zJ-xvwtZj5SFIYF16XIii_26pmf05ZFFdXLrTNpy3mPMKLS8JoO-eJlemT3qQbKf0qaPH4kYHbUnUnXY3juvMICzCahs7GSUdquI6cTGmr4gZrScG6J4560cYxbi5zIKv1ChKYYUFq-vKxUtTDLuCAWpqnV4itGKrcAJdVU9xUHvotAfdK1mya4gRd_nu8uYjqDdgDuHm1A6XHoVqBT4GMm-KpJg4mk5y-ZB4RcQJy9y-h3SznYa4JrvnC6T9lvDchPyTEovJoATnJ7pWwAvN3Yt25FzzgwAh_kMPQq9RkCdDs8Avt3TREsODMOzCpLutfkCA4WWmNoI_tRfzwFlVyh80xP62JeY6G2KdNPhG86pWHqmum1fuo_Rvx2Wa7rY_zpooFaiNUE-MyxCKA01e7aiSreNx-VG3UrYc0ozOdvAOcJH7Nw82IzS9iZk3refKr-tWS4etGWES0h15mkw_QOBGlNCm66mqsZdSwxKIt2yKR1IpAGt5Xmt0C4ilKRfPfC_PH0qeF7MhKiF6mpjxqCXJkhQbCM50-9YxTtGL0cqH1f7giscNVeZhvRC9bIjM_SFuUjwnEI2rvM2A0G6q_eMQ5TtfQ5NSkLJDfudUkLq61HHBEH_YP9PdSPMb9n3PrQlEDv-DwD9iLmfgVXtpuKjQlK5EfoPulPgT1nqM4znEMTkC6wsqLejwvmZXMuLcuO-jZjyyQ_ingLRigoekpnJAnf6zqfYn2P-HpG4gad1C6c45GcgDypkaF738DLwTy-p4j_UonjAARh_3pVg_yA-7nL61x1R_o6siBcpwLXgnt9pmzxz2Rx3af03zrqDr_vYTOaFa4PjyGBDlyvx7aX5a2LSBchGbCNs5Q4-o2JMOHbRWTI3rqNS7MGIrSV-_8NPTRO4ANHDwqvsnZBBgZ0JV8qTpSuvRDb0UjJ0_rkjAgiCOxb3jH4dFsspc3stJGFrDnhEx8ubHIrmhwB5koluCE-37ZVOmpaBadz87hcgTBbtPYbNd_yba9t6HZnK9VmsNp0yK_w30o3JIKGr9Do4NVREQPUGRgihlnqNU89ZITLGnNWkPqSkUKrXM7cOzmlCKpxQRxMBooV5F011pxKr4PTRqIt8VhAs5ks5tVXC868UC8IeapNJHm3EE8iHWWkJxF1abT41P6tPfACC81itV5J1Zn0azv5LaNZCyQpLYwuzZhLpy0xFLZjU9kbs1R0gzqEPm7iGZx0yfUVqel2bfO-805KN45mJd1sW2qjMa-WE33uUb71ksqaqTI-NGZfFXVGzXTPyYgjNNmc9Xo2LTUOjx--zs41mbui83tuobywR3TkzqGNLwrLYW6xKiNB39e_wpdHZM6oRqvLpAqDEyzKk0SU7Mn0_tJy19bx6Sw7Nliz2Sa61G_rTSMGsGuQbN4umA3eWCsPmNfAqZIy4nbln3_a4aFDMt1_Hv7Lubb2U1WQQDD3D5IBAQf2wLjLMSy7dHxrLlxG_sICEfUrIlpCA3YnnRxUjNxhs3R_WbH4cP66ONv2f7Us11NhNbSMAf4dIMDA018tvyGQc0Tg021DaESYQJHsqb_mu0MBKpZmBOdp1T-SFHN_Q7AwGlsXilaxvm1oPoWN_C05wXxbppy2hsY6mUnCvtxZpmtd-6l4kWghyWNMNMNBCzVKTvLjboAiFENTl_XIZ7lM37tOaxJkRDdlS1hXKCD840ge8Ot1QY46tOOqT1VWxF22Qi411cALsLDrsKIIKhOBL2clcidzzO7KHABjUl3nUglxamt5Vf1uo5qB-SGAfERVX8z4-hstjPo9T-4veR96GEnQ9qn58YdzLNBQFtTu5KhzkQMYWyJbguF9uI7HT_cRs1ooj6SVjKbpkZeSv4dRUZRpsk_YZYog31dkWlI7cWLwSLUeR9rKootBMcdhaHVIZZ3vra_R8ciD9rhQ5GxJ115wpPV3xO8fANk0kIQKk5FBhj6UjAamj_b7zf9LvWwXc3cLoEywcEzD3A9WsmNgbxnUfhl-FLDE54FKarrL5bSgA6I6-XxN-65ldk7c4-udIAQEvwD68KdrxAv3lVzVBN3uc_Ks9bxBYI5XITi8IzUpAey7UnfsgJTL-BUhSf-JlLJOn5eKfidx-Cr7sZj9q5BEn2GVfdKPwaSl5mL8B_Yr9NlDtKIXdBgAQRq6j901eOP_fHpUFmJ54sOTK-7iS7TO1LJAK66ireu_huQWIc7kiotLv1RNBSN2SaPjnC1tR_YXbEpzI3k0LYYm0TAf0Vv7mVgEjeX9_gr1MkcF3mzu7-rZzYp0FZOXDSDs22d-CphPrs1-JEqI7J2T_tKXgHOtE6CHvyCdwPSz8cSmKyugh_3R4Q4SC8MdtCyF6ra_Texeyhhf6Fa6s4pMeJm0zgoJgAduKhx9gPB2HIjIL-farBjQi74yRjvzsYnEvVxjb4rIW3oIQIvlxOQp3TfdNIqMQNW1i6IKOVarHNaQgQ-DWB5Z02KbAZ-jqMi40xqQCVCTvpSYf-pPpP6XsbXi2hw73izuaFt52QDdtY_MdYdWz8Qelw-zwgy3li2DvU25q0TeB9NrFy0GBDLE7N1bewOaymq0kHJFNcG8gDAtg6z2NRWZILeb_jveRFh5ek2R4pG7LCkL7BX2yVCXN06ZuQEpNDNbdS_2mWtgft0KFBprCxJ36m8c9nvOPk8T1Dgh3uGvxcMuoZpUk_A7OmAX1ch80uYCmLSEmb_ZcTUaICI7nymvSJ0syrWNAporRj8kTbQ-ovD1URQeJlyf_wCS4_UF0280kW-U_I3mEUhfilwm6BPSlH3YFoZTAqz9M3W7ee0bymaDl4gVDWXQBBTTQuQ-VKyKQLBdj91LZMDBxTLOiRvgc9HS_-jAEmATr2Sz57DwC3tZ2qDXIrer7B3_16cmZ00L8Zm5R4AbfVSHIR2Vf1FpsvXpn5WBURKtW7uxCAjZCeWc4kJWAQHZ16YbJ2sQdvzIHsafhg-5EcvPaYguS1KKz5lJ-q6OThId_Ubc6HIGumYHRrbu-Pb_E1d0StFGmJs3YIsL8fh_tG5pY1gs354Y97zV2CZ4NO7a_zI1hnI8kGuylpKiH9E8ATLkKguSx--iNBwKQL-VTDFGdngUvQ6ipRMhWnemVmLjlk86sQGQULo6GG11mny1YyF0S6qs-8W3YozCIqpttdZb0FZR6x-oo44MsXG9HzjT7GBRGwY77rJIx7PqDWe7tul2hTWB3v6x-mmYz24fVRtTRjfOEcskfIsBvimc66LMl5ioCMYwej8NvFWExZXP7hosDskI-kWTxeGIqj9K4khGO5lxZF_Z5WNeUy2sGvgAnIvZSX5Yg4qB2ywXpc5nqGdmXAUW6YkLDdc2FaU08r2VqHKr-9RsNLNM0WBYzYQNg-nY5Y6NpFJwk82LZNLDYTx_g1k6idZZNLu94l6Ys1sKEGSUlKDjRfbSAFPIa6wDGGBvVUqHcbe0ZMit9mU--mvnRMdQZBHCLCviX6oSNZ9F7jF06PQ7dzW8WPAIzHS3fd-QvhlwZWspxA7dg-e9v46ZVU5BfGbB5XdgkLOpYMG2FnGftvKTVm-M1qWJXTRlA46sVNoLjsWO6Vinu9j0z20bWBkzAcQRgc22HZFSfM6u6bqBaz3mfzvqySnjBJRDZVBF9wQgFWaE16uvFvaxmqWLRsz61Ah9rl_lBdfizoU4sTX5QyqKJbh94EIZ-mNT2OaE7WsU-JAeFt3PyMvWv-tAARSdNIxDXETGBT9L2k0oo0W_PUJL-AJw7Va9nqYDO7XRy54dlscUXgr8tR7TKRMdgVUdYoJwMIo0VhWim8OF1qt3Ib5lZSJt2Rc6zXIPb_877S8qNTekzdun8Ac9LNk7h0RBk-1JB9e8Pdf5wIWz7TiMgP_0lHkk3WYEvCaXceGzkDJ3lKt9hBvQkFIViSK6SuYZYGmQ3-nGgxQ5CKrtU8p9JlijfcuAE5rcNfsRo05PpGwRx8ohivrJydbkWW1x0OvN1Xk90sIB4hgs9cgSYA_5q8oeRC7MEaUdenwh4rG3P9RiHHqgWVgoAZBPd6sz9yuOMI8fBD0xFd0mmWqME5JaWsxLgTvMx-gV273QwjT-lxyieYVboYVJIyLVJHjWHTeaNcCJNy7jIBvk9HN-YcVvuDtJIy_n21HmuhM1zJnGnCpRmM2Ro2ogJE30-397oSJsDfsXyYeCqbN5RMkZ_SGfDWwnIZ9hp1bspLESw_OUSkSrLJ-KO0u1mEKgLULAl8Rk_fI6Vs7U3V0mhP6wZZPDShYXG4CsowPZq_dyAgeYtGBWPGh54pQtzFLGURBVImX1xKy29yH540M53aJse8BG-TnE7F9NLRduxageK12Nyd7Rm9qOvMlFZ6-8Kv6qNacFzUjGeMv3f46YPYL9Anog",
+     "id": "rs_6aff1a4103a06e67625447c3:rs_01a1f47e911072e0a3b2a884644de443",
+     "status": "completed",
+     "summary": [],
+     "type": "reasoning"
+    },
+    {
+     "content": [
+      {
+       "text": "Checking the session index for \u201csaklive\u201d now.",
+       "type": "output_text"
+      }
+     ],
+     "role": "assistant"
+    },
+    {
+     "arguments": "{\"max_results\":5,\"query\":\"saklive\"}",
+     "call_id": "call_01a1f47ea15374b385d74112e89eb9e5",
+     "name": "sak_session_search",
+     "type": "function_call"
+    },
+    {
+     "call_id": "call_01a1f47ea15374b385d74112e89eb9e5",
+     "output": "PEREGRINE",
+     "type": "function_call_output"
+    }
+   ],
+   "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+   "max_output_tokens": 1024,
+   "model": "muse-spark-1.3",
+   "parallel_tool_calls": false,
+   "prompt_cache_key": "sak-utility-6a562716e017a1d1ac73143bc2d0d8ef",
+   "store": false,
+   "stream": true,
+   "tools": [
+    {
+     "description": "Run arbitrary Windows PowerShell on the user's PC and return stdout, stderr, exit code, timeout, and cancellation status. Use this when the user asks you to inspect, diagnose, repair, install, uninstall, download, check logs, or verify the local computer. Prefer read-only diagnostic commands before repair commands. This is the only tool that supports elevation.",
+     "name": "run_powershell",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "command": {
+        "description": "PowerShell command or multi-line script to execute.",
+        "type": "string"
+       },
+       "requires_admin": {
+        "description": "Whether this command requires administrator rights.",
+        "type": "boolean"
+       },
+       "timeout_seconds": {
+        "description": "Timeout in seconds, from 5 to 3600.",
+        "maximum": 3600,
+        "minimum": 5,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "command",
+       "timeout_seconds",
+       "requires_admin"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Run a Windows cmd.exe command. Use when the task naturally fits cmd syntax or classic Windows tooling. Elevation is NOT supported for this tool yet; if you need admin rights, use run_powershell instead.",
+     "name": "run_cmd",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "command": {
+        "description": "cmd.exe command line. Will be invoked as `cmd.exe /c <command>`.",
+        "type": "string"
+       },
+       "requires_admin": {
+        "description": "Whether this command requires administrator rights.",
+        "type": "boolean"
+       },
+       "timeout_seconds": {
+        "description": "Timeout in seconds, from 5 to 3600.",
+        "maximum": 3600,
+        "minimum": 5,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "command",
+       "timeout_seconds",
+       "requires_admin"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Launch an executable directly with explicit arguments. Use for vendor tools, installers, or any program where shell quoting would be error-prone. Elevation is NOT supported here yet; use run_powershell for admin tasks.",
+     "name": "run_process",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "arguments": {
+        "description": "Arguments passed verbatim to the program.",
+        "items": {
+         "description": "",
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "program": {
+        "description": "Absolute path or PATH-resolvable name of the executable.",
+        "type": "string"
+       },
+       "requires_admin": {
+        "description": "Whether the program requires admin rights. Must be false because run_process does not support elevation.",
+        "type": "boolean"
+       },
+       "timeout_seconds": {
+        "description": "Timeout in seconds, from 5 to 3600.",
+        "maximum": 3600,
+        "minimum": 5,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "program",
+       "arguments",
+       "timeout_seconds",
+       "requires_admin"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Capture the user's primary screen and save it to the session artifacts. Returns the file path and dimensions. Use when visual evidence will materially help diagnose a UI issue or document state.",
+     "name": "take_screenshot",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "description": "Brief reason for the capture, recorded in the session log.",
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Download a file from an https URL into the session artifacts/downloads folder. Returns the absolute path, byte size, and SHA-256 of the downloaded file. Use for vendor tools, log bundles, or other artifacts the user wants captured.",
+     "name": "download_file",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "filename": {
+        "description": "Suggested filename. If empty, derived from the URL.",
+        "type": "string"
+       },
+       "url": {
+        "description": "Absolute https URL to download.",
+        "type": "string"
+       }
+      },
+      "required": [
+       "url",
+       "filename"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Use S.A.K. Utility's built-in bundled Chocolatey package manager. Use this before web search, raw choco/winget commands, or vendor downloads for app search, install, uninstall, upgrade, installed-version checks, and outdated-package checks. Do not use install/upgrade/uninstall as a substitute for running an installed app's scan/action. For scan requests, first check installed status and app capabilities through sak_provider_gateway; only install when the user explicitly asks to install, repair-install, or upgrade software.",
+     "name": "sak_package_manager",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "operation": {
+        "description": "Operation to run: search, install, uninstall, upgrade, is_installed, installed_version, outdated, version.",
+        "enum": [
+         "search",
+         "install",
+         "uninstall",
+         "upgrade",
+         "is_installed",
+         "installed_version",
+         "outdated",
+         "version"
+        ],
+        "type": "string"
+       },
+       "package_id": {
+        "description": "Chocolatey package id for install/uninstall/upgrade/status operations.",
+        "type": "string"
+       },
+       "query": {
+        "description": "Search text for operation=search; otherwise empty.",
+        "type": "string"
+       },
+       "timeout_seconds": {
+        "description": "Timeout in seconds, from 5 to 7200. Use 1800 or more for installs.",
+        "maximum": 7200,
+        "minimum": 5,
+        "type": "integer"
+       },
+       "version": {
+        "description": "Optional pinned package version. Empty means latest stable.",
+        "type": "string"
+       }
+      },
+      "required": [
+       "operation",
+       "query",
+       "package_id",
+       "version",
+       "timeout_seconds"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Use S.A.K. Utility's built-in offline deployment/downloader workflow. Use this first when the user asks for offline installers, direct installer downloads, offline Chocolatey bundles, package presets, or installing from an offline bundle.",
+     "name": "sak_offline_downloader",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "manifest_path": {
+        "description": "Path to manifest.json for operation=install_bundle; otherwise empty.",
+        "type": "string"
+       },
+       "operation": {
+        "description": "Operation to run: search, presets, direct_download, build_bundle, install_bundle.",
+        "enum": [
+         "search",
+         "presets",
+         "direct_download",
+         "build_bundle",
+         "install_bundle"
+        ],
+        "type": "string"
+       },
+       "output_dir": {
+        "description": "Output directory for direct_download/build_bundle. Empty uses the current AI session artifacts folder.",
+        "type": "string"
+       },
+       "packages": {
+        "description": "Packages for direct_download/build_bundle. Each item needs package_id and version; version may be empty/latest.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "package_id": {
+           "description": "Chocolatey package id.",
+           "type": "string"
+          },
+          "version": {
+           "description": "Pinned package version, empty for latest.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "package_id",
+          "version"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "query": {
+        "description": "Package/product search text for operation=search; otherwise empty.",
+        "type": "string"
+       }
+      },
+      "required": [
+       "operation",
+       "query",
+       "output_dir",
+       "manifest_path",
+       "packages"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Use S.A.K. Utility's bundled provider registry. Use this before raw shell probing when checking MCP providers. Use operation=docs_query for Microsoft Learn MCP or Context7 public documentation lookup. Use operation=win32_mcp_call for bundled Win32 MCP desktop automation when local tools are enabled. Access mode and tool risk determine confirmation/security profile. App maintenance such as Microsoft Defender scans runs through sak_app_action.",
+     "name": "sak_provider_gateway",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "arguments": {
+        "description": "JSON object string for provider-specific arguments. Use {} when unused. For win32_mcp_call use {\"tool_name\":\"...\",\"tool_arguments\":{...},\"timeout_ms\":20000}. For Context7 docs_query use {\"libraryId\":\"...\"} after resolving a library id.",
+        "type": "string"
+       },
+       "operation": {
+        "description": "Operation to run: providers, provider_status, docs_query, win32_mcp_call.",
+        "enum": [
+         "providers",
+         "provider_status",
+         "docs_query",
+         "win32_mcp_call"
+        ],
+        "type": "string"
+       },
+       "provider_id": {
+        "description": "Provider id, e.g. microsoft_docs, context7, win32_mcp.",
+        "type": "string"
+       },
+       "query": {
+        "description": "Documentation or provider query; empty when unused.",
+        "type": "string"
+       }
+      },
+      "required": [
+       "operation",
+       "provider_id",
+       "query",
+       "arguments"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Search saved S.A.K. AI session transcript and command indexes. Use this when debugging prior runs, finding QA failures, locating tool-loop evidence, or comparing a current issue against earlier sessions.",
+     "name": "sak_session_search",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "max_results": {
+        "description": "Maximum hits to return, from 1 to 100.",
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+       },
+       "query": {
+        "description": "Text to search across saved AI session titles, transcript, and command records.",
+        "type": "string"
+       }
+      },
+      "required": [
+       "query",
+       "max_results"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "List and load reusable task-guidance skills. Call operation=\"list\" to discover available skills (id, description, when to use), then operation=\"load\" with a skill_id to read the full guidance before performing a matching task. Read-only guidance lookup with no PC, disk, or network access.",
+     "name": "sak_skill",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "operation": {
+        "description": "Which action to take: \"list\" returns the skill catalog (id, title, description, when-to-use); \"load\" returns the full guidance body for one skill_id.",
+        "enum": [
+         "list",
+         "load"
+        ],
+        "type": "string"
+       },
+       "skill_id": {
+        "description": "Skill id to load when operation is \"load\" (taken from the catalog). Pass an empty string when operation is \"list\".",
+        "type": "string"
+       }
+      },
+      "required": [
+       "operation",
+       "skill_id"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Delegate one scoped sub-task to a focused sub-agent and get its structured result back. Use this to parallelize independent investigation, isolate a noisy/large sub-task from the main thread, or run a specialist step (diagnose, research, verify) without cluttering this conversation. You remain the overseer: delegate concrete, self-contained objectives, then synthesize the sub-agent's result. For a large multi-step technician procedure, prefer a declared workflow instead.",
+     "name": "delegate_subagent",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "expected_output": {
+        "description": "Short description of the result you want back (e.g. \"root-cause summary + fix steps\"). The sub-agent returns a structured JSON result you then use.",
+        "type": "string"
+       },
+       "objective": {
+        "description": "The single, self-contained task for the sub-agent, written as a complete instruction. Include the context it needs; the sub-agent does not see the chat history.",
+        "type": "string"
+       },
+       "tool_policy": {
+        "description": "Optional capability ceiling for the sub-agent, clamped to this session's access mode (the sub-agent can never be more permissive than the session). Omit or use \"read_only_pc\" for a read/diagnose sub-agent.",
+        "enum": [
+         "no_local_execution",
+         "read_only_pc",
+         "download_only",
+         "package_tools_only",
+         "mutating_requires_lease",
+         "exclusive_mutating_executor"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "objective",
+       "tool_policy",
+       "expected_output"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Run a declared multi-step S.A.K. Utility workflow from the catalog end-to-end and get its structured result back. Use this for a full technician procedure that the catalog already covers (multi-phase diagnose/repair/verify with its own agents and gates) instead of driving each step yourself. Each phase is independently gated as it runs. Provide all required inputs; for a single scoped step prefer delegate_subagent.",
+     "name": "run_workflow",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "input_values": {
+        "description": "A JSON object, encoded as a string, mapping each of the workflow's required input ids to its value, e.g. {\"app_name\":\"Chrome\"}. Use \"{}\" if it needs none. If you are missing a required input, ask the user for it before calling this.",
+        "type": "string"
+       },
+       "workflow_id": {
+        "description": "The id of a workflow from the workflow catalog shown in your context (the value in brackets, e.g. \"browser_issue_cleanup\").",
+        "type": "string"
+       }
+      },
+      "required": [
+       "workflow_id",
+       "input_values"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    },
+    {
+     "description": "Enumerate and run S.A.K. Utility's OWN built-in technician actions headless -- the same operations the app's panels perform (system file repair, disk checks, network reset, power optimization, reports, backups, and more). Call operation=\"list\" first to discover actions and their risk flags, then operation=\"run\" with an action_id. PREFER these app actions over raw run_powershell when an action already covers the task. Assisted Full Access confirms every non-read-only action; Unattended Full Access may run non-catastrophic actions without confirmation; Catastrophic actions always require explicit confirmation. A restore point is offered when eligible and must not be claimed unless creation succeeds.",
+     "name": "sak_app_action",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "action_id": {
+        "description": "Action id to run when operation is \"run\" (taken from the list). Empty string for \"list\".",
+        "type": "string"
+       },
+       "arguments": {
+        "description": "JSON object of arguments for the action, passed as a string (e.g. \"{}\"). Most actions take none; pass \"{}\".",
+        "type": "string"
+       },
+       "operation": {
+        "description": "\"list\" enumerates S.A.K. Utility's own built-in technician actions (id, title, description, category, and risk flags: read_only/mutating/destructive/requires_admin); \"run\" executes one action by id.",
+        "enum": [
+         "list",
+         "run"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "operation",
+       "action_id",
+       "arguments"
+      ],
+      "type": "object"
+     },
+     "strict": true,
+     "type": "function"
+    }
+   ]
+  },
+  "headers": {
+   "Accept": "text/event-stream",
+   "Authorization": "<redacted>",
+   "Content-Type": "application/json"
+  },
+  "method": "POST",
+  "url": "https://api.meta.ai/v1/responses"
+ },
+ "response": {
+  "events": [
+   {
+    "data": {
+     "response": {
+      "background": false,
+      "created_at": 1795103303,
+      "error": null,
+      "id": "resp_6aff1a47b995919c2d8743ef",
+      "incomplete_details": null,
+      "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+      "max_output_tokens": 1024,
+      "model": "muse-spark-1.3",
+      "object": "response",
+      "output": [],
+      "parallel_tool_calls": false,
+      "prompt_cache_key": "sak-utility-6a562716e017a1d1ac73143bc2d0d8ef",
+      "reasoning": {
+       "effort": "high"
+      },
+      "service_tier": "default",
+      "status": "in_progress",
+      "store": false,
+      "temperature": 1,
+      "tool_choice": "auto",
+      "tools": [
+       {
+        "description": "Run arbitrary Windows PowerShell on the user's PC and return stdout, stderr, exit code, timeout, and cancellation status. Use this when the user asks you to inspect, diagnose, repair, install, uninstall, download, check logs, or verify the local computer. Prefer read-only diagnostic commands before repair commands. This is the only tool that supports elevation.",
+        "name": "run_powershell",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "command": {
+           "description": "PowerShell command or multi-line script to execute.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether this command requires administrator rights.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "command",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Run a Windows cmd.exe command. Use when the task naturally fits cmd syntax or classic Windows tooling. Elevation is NOT supported for this tool yet; if you need admin rights, use run_powershell instead.",
+        "name": "run_cmd",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "command": {
+           "description": "cmd.exe command line. Will be invoked as `cmd.exe /c <command>`.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether this command requires administrator rights.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "command",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Launch an executable directly with explicit arguments. Use for vendor tools, installers, or any program where shell quoting would be error-prone. Elevation is NOT supported here yet; use run_powershell for admin tasks.",
+        "name": "run_process",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "arguments": {
+           "description": "Arguments passed verbatim to the program.",
+           "items": {
+            "description": "",
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "program": {
+           "description": "Absolute path or PATH-resolvable name of the executable.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether the program requires admin rights. Must be false because run_process does not support elevation.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "program",
+          "arguments",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Capture the user's primary screen and save it to the session artifacts. Returns the file path and dimensions. Use when visual evidence will materially help diagnose a UI issue or document state.",
+        "name": "take_screenshot",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "reason": {
+           "description": "Brief reason for the capture, recorded in the session log.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "reason"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Download a file from an https URL into the session artifacts/downloads folder. Returns the absolute path, byte size, and SHA-256 of the downloaded file. Use for vendor tools, log bundles, or other artifacts the user wants captured.",
+        "name": "download_file",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "filename": {
+           "description": "Suggested filename. If empty, derived from the URL.",
+           "type": "string"
+          },
+          "url": {
+           "description": "Absolute https URL to download.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "url",
+          "filename"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's built-in bundled Chocolatey package manager. Use this before web search, raw choco/winget commands, or vendor downloads for app search, install, uninstall, upgrade, installed-version checks, and outdated-package checks. Do not use install/upgrade/uninstall as a substitute for running an installed app's scan/action. For scan requests, first check installed status and app capabilities through sak_provider_gateway; only install when the user explicitly asks to install, repair-install, or upgrade software.",
+        "name": "sak_package_manager",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "operation": {
+           "description": "Operation to run: search, install, uninstall, upgrade, is_installed, installed_version, outdated, version.",
+           "enum": [
+            "search",
+            "install",
+            "uninstall",
+            "upgrade",
+            "is_installed",
+            "installed_version",
+            "outdated",
+            "version"
+           ],
+           "type": "string"
+          },
+          "package_id": {
+           "description": "Chocolatey package id for install/uninstall/upgrade/status operations.",
+           "type": "string"
+          },
+          "query": {
+           "description": "Search text for operation=search; otherwise empty.",
+           "type": "string"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 7200. Use 1800 or more for installs.",
+           "maximum": 7200,
+           "minimum": 5,
+           "type": "integer"
+          },
+          "version": {
+           "description": "Optional pinned package version. Empty means latest stable.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "query",
+          "package_id",
+          "version",
+          "timeout_seconds"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's built-in offline deployment/downloader workflow. Use this first when the user asks for offline installers, direct installer downloads, offline Chocolatey bundles, package presets, or installing from an offline bundle.",
+        "name": "sak_offline_downloader",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "manifest_path": {
+           "description": "Path to manifest.json for operation=install_bundle; otherwise empty.",
+           "type": "string"
+          },
+          "operation": {
+           "description": "Operation to run: search, presets, direct_download, build_bundle, install_bundle.",
+           "enum": [
+            "search",
+            "presets",
+            "direct_download",
+            "build_bundle",
+            "install_bundle"
+           ],
+           "type": "string"
+          },
+          "output_dir": {
+           "description": "Output directory for direct_download/build_bundle. Empty uses the current AI session artifacts folder.",
+           "type": "string"
+          },
+          "packages": {
+           "description": "Packages for direct_download/build_bundle. Each item needs package_id and version; version may be empty/latest.",
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "package_id": {
+              "description": "Chocolatey package id.",
+              "type": "string"
+             },
+             "version": {
+              "description": "Pinned package version, empty for latest.",
+              "type": "string"
+             }
+            },
+            "required": [
+             "package_id",
+             "version"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "query": {
+           "description": "Package/product search text for operation=search; otherwise empty.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "query",
+          "output_dir",
+          "manifest_path",
+          "packages"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's bundled provider registry. Use this before raw shell probing when checking MCP providers. Use operation=docs_query for Microsoft Learn MCP or Context7 public documentation lookup. Use operation=win32_mcp_call for bundled Win32 MCP desktop automation when local tools are enabled. Access mode and tool risk determine confirmation/security profile. App maintenance such as Microsoft Defender scans runs through sak_app_action.",
+        "name": "sak_provider_gateway",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "arguments": {
+           "description": "JSON object string for provider-specific arguments. Use {} when unused. For win32_mcp_call use {\"tool_name\":\"...\",\"tool_arguments\":{...},\"timeout_ms\":20000}. For Context7 docs_query use {\"libraryId\":\"...\"} after resolving a library id.",
+           "type": "string"
+          },
+          "operation": {
+           "description": "Operation to run: providers, provider_status, docs_query, win32_mcp_call.",
+           "enum": [
+            "providers",
+            "provider_status",
+            "docs_query",
+            "win32_mcp_call"
+           ],
+           "type": "string"
+          },
+          "provider_id": {
+           "description": "Provider id, e.g. microsoft_docs, context7, win32_mcp.",
+           "type": "string"
+          },
+          "query": {
+           "description": "Documentation or provider query; empty when unused.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "provider_id",
+          "query",
+          "arguments"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Search saved S.A.K. AI session transcript and command indexes. Use this when debugging prior runs, finding QA failures, locating tool-loop evidence, or comparing a current issue against earlier sessions.",
+        "name": "sak_session_search",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "max_results": {
+           "description": "Maximum hits to return, from 1 to 100.",
+           "maximum": 100,
+           "minimum": 1,
+           "type": "integer"
+          },
+          "query": {
+           "description": "Text to search across saved AI session titles, transcript, and command records.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "query",
+          "max_results"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "List and load reusable task-guidance skills. Call operation=\"list\" to discover available skills (id, description, when to use), then operation=\"load\" with a skill_id to read the full guidance before performing a matching task. Read-only guidance lookup with no PC, disk, or network access.",
+        "name": "sak_skill",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "operation": {
+           "description": "Which action to take: \"list\" returns the skill catalog (id, title, description, when-to-use); \"load\" returns the full guidance body for one skill_id.",
+           "enum": [
+            "list",
+            "load"
+           ],
+           "type": "string"
+          },
+          "skill_id": {
+           "description": "Skill id to load when operation is \"load\" (taken from the catalog). Pass an empty string when operation is \"list\".",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "skill_id"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Delegate one scoped sub-task to a focused sub-agent and get its structured result back. Use this to parallelize independent investigation, isolate a noisy/large sub-task from the main thread, or run a specialist step (diagnose, research, verify) without cluttering this conversation. You remain the overseer: delegate concrete, self-contained objectives, then synthesize the sub-agent's result. For a large multi-step technician procedure, prefer a declared workflow instead.",
+        "name": "delegate_subagent",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "expected_output": {
+           "description": "Short description of the result you want back (e.g. \"root-cause summary + fix steps\"). The sub-agent returns a structured JSON result you then use.",
+           "type": "string"
+          },
+          "objective": {
+           "description": "The single, self-contained task for the sub-agent, written as a complete instruction. Include the context it needs; the sub-agent does not see the chat history.",
+           "type": "string"
+          },
+          "tool_policy": {
+           "description": "Optional capability ceiling for the sub-agent, clamped to this session's access mode (the sub-agent can never be more permissive than the session). Omit or use \"read_only_pc\" for a read/diagnose sub-agent.",
+           "enum": [
+            "no_local_execution",
+            "read_only_pc",
+            "download_only",
+            "package_tools_only",
+            "mutating_requires_lease",
+            "exclusive_mutating_executor"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "objective",
+          "tool_policy",
+          "expected_output"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Run a declared multi-step S.A.K. Utility workflow from the catalog end-to-end and get its structured result back. Use this for a full technician procedure that the catalog already covers (multi-phase diagnose/repair/verify with its own agents and gates) instead of driving each step yourself. Each phase is independently gated as it runs. Provide all required inputs; for a single scoped step prefer delegate_subagent.",
+        "name": "run_workflow",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "input_values": {
+           "description": "A JSON object, encoded as a string, mapping each of the workflow's required input ids to its value, e.g. {\"app_name\":\"Chrome\"}. Use \"{}\" if it needs none. If you are missing a required input, ask the user for it before calling this.",
+           "type": "string"
+          },
+          "workflow_id": {
+           "description": "The id of a workflow from the workflow catalog shown in your context (the value in brackets, e.g. \"browser_issue_cleanup\").",
+           "type": "string"
+          }
+         },
+         "required": [
+          "workflow_id",
+          "input_values"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Enumerate and run S.A.K. Utility's OWN built-in technician actions headless -- the same operations the app's panels perform (system file repair, disk checks, network reset, power optimization, reports, backups, and more). Call operation=\"list\" first to discover actions and their risk flags, then operation=\"run\" with an action_id. PREFER these app actions over raw run_powershell when an action already covers the task. Assisted Full Access confirms every non-read-only action; Unattended Full Access may run non-catastrophic actions without confirmation; Catastrophic actions always require explicit confirmation. A restore point is offered when eligible and must not be claimed unless creation succeeds.",
+        "name": "sak_app_action",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "action_id": {
+           "description": "Action id to run when operation is \"run\" (taken from the list). Empty string for \"list\".",
+           "type": "string"
+          },
+          "arguments": {
+           "description": "JSON object of arguments for the action, passed as a string (e.g. \"{}\"). Most actions take none; pass \"{}\".",
+           "type": "string"
+          },
+          "operation": {
+           "description": "\"list\" enumerates S.A.K. Utility's own built-in technician actions (id, title, description, category, and risk flags: read_only/mutating/destructive/requires_admin); \"run\" executes one action by id.",
+           "enum": [
+            "list",
+            "run"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "action_id",
+          "arguments"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       }
+      ],
+      "top_logprobs": 0,
+      "top_p": 1,
+      "truncation": "disabled"
+     },
+     "sequence_number": 0,
+     "type": "response.created"
+    },
+    "event": "response.created"
+   },
+   {
+    "data": {
+     "response": {
+      "background": false,
+      "created_at": 1795103303,
+      "error": null,
+      "id": "resp_6aff1a47b995919c2d8743ef",
+      "incomplete_details": null,
+      "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+      "max_output_tokens": 1024,
+      "model": "muse-spark-1.3",
+      "object": "response",
+      "output": [],
+      "parallel_tool_calls": false,
+      "prompt_cache_key": "sak-utility-6a562716e017a1d1ac73143bc2d0d8ef",
+      "reasoning": {
+       "effort": "high"
+      },
+      "service_tier": "default",
+      "status": "in_progress",
+      "store": false,
+      "temperature": 1,
+      "tool_choice": "auto",
+      "tools": [
+       {
+        "description": "Run arbitrary Windows PowerShell on the user's PC and return stdout, stderr, exit code, timeout, and cancellation status. Use this when the user asks you to inspect, diagnose, repair, install, uninstall, download, check logs, or verify the local computer. Prefer read-only diagnostic commands before repair commands. This is the only tool that supports elevation.",
+        "name": "run_powershell",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "command": {
+           "description": "PowerShell command or multi-line script to execute.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether this command requires administrator rights.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "command",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Run a Windows cmd.exe command. Use when the task naturally fits cmd syntax or classic Windows tooling. Elevation is NOT supported for this tool yet; if you need admin rights, use run_powershell instead.",
+        "name": "run_cmd",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "command": {
+           "description": "cmd.exe command line. Will be invoked as `cmd.exe /c <command>`.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether this command requires administrator rights.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "command",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Launch an executable directly with explicit arguments. Use for vendor tools, installers, or any program where shell quoting would be error-prone. Elevation is NOT supported here yet; use run_powershell for admin tasks.",
+        "name": "run_process",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "arguments": {
+           "description": "Arguments passed verbatim to the program.",
+           "items": {
+            "description": "",
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "program": {
+           "description": "Absolute path or PATH-resolvable name of the executable.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether the program requires admin rights. Must be false because run_process does not support elevation.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "program",
+          "arguments",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Capture the user's primary screen and save it to the session artifacts. Returns the file path and dimensions. Use when visual evidence will materially help diagnose a UI issue or document state.",
+        "name": "take_screenshot",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "reason": {
+           "description": "Brief reason for the capture, recorded in the session log.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "reason"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Download a file from an https URL into the session artifacts/downloads folder. Returns the absolute path, byte size, and SHA-256 of the downloaded file. Use for vendor tools, log bundles, or other artifacts the user wants captured.",
+        "name": "download_file",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "filename": {
+           "description": "Suggested filename. If empty, derived from the URL.",
+           "type": "string"
+          },
+          "url": {
+           "description": "Absolute https URL to download.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "url",
+          "filename"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's built-in bundled Chocolatey package manager. Use this before web search, raw choco/winget commands, or vendor downloads for app search, install, uninstall, upgrade, installed-version checks, and outdated-package checks. Do not use install/upgrade/uninstall as a substitute for running an installed app's scan/action. For scan requests, first check installed status and app capabilities through sak_provider_gateway; only install when the user explicitly asks to install, repair-install, or upgrade software.",
+        "name": "sak_package_manager",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "operation": {
+           "description": "Operation to run: search, install, uninstall, upgrade, is_installed, installed_version, outdated, version.",
+           "enum": [
+            "search",
+            "install",
+            "uninstall",
+            "upgrade",
+            "is_installed",
+            "installed_version",
+            "outdated",
+            "version"
+           ],
+           "type": "string"
+          },
+          "package_id": {
+           "description": "Chocolatey package id for install/uninstall/upgrade/status operations.",
+           "type": "string"
+          },
+          "query": {
+           "description": "Search text for operation=search; otherwise empty.",
+           "type": "string"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 7200. Use 1800 or more for installs.",
+           "maximum": 7200,
+           "minimum": 5,
+           "type": "integer"
+          },
+          "version": {
+           "description": "Optional pinned package version. Empty means latest stable.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "query",
+          "package_id",
+          "version",
+          "timeout_seconds"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's built-in offline deployment/downloader workflow. Use this first when the user asks for offline installers, direct installer downloads, offline Chocolatey bundles, package presets, or installing from an offline bundle.",
+        "name": "sak_offline_downloader",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "manifest_path": {
+           "description": "Path to manifest.json for operation=install_bundle; otherwise empty.",
+           "type": "string"
+          },
+          "operation": {
+           "description": "Operation to run: search, presets, direct_download, build_bundle, install_bundle.",
+           "enum": [
+            "search",
+            "presets",
+            "direct_download",
+            "build_bundle",
+            "install_bundle"
+           ],
+           "type": "string"
+          },
+          "output_dir": {
+           "description": "Output directory for direct_download/build_bundle. Empty uses the current AI session artifacts folder.",
+           "type": "string"
+          },
+          "packages": {
+           "description": "Packages for direct_download/build_bundle. Each item needs package_id and version; version may be empty/latest.",
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "package_id": {
+              "description": "Chocolatey package id.",
+              "type": "string"
+             },
+             "version": {
+              "description": "Pinned package version, empty for latest.",
+              "type": "string"
+             }
+            },
+            "required": [
+             "package_id",
+             "version"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "query": {
+           "description": "Package/product search text for operation=search; otherwise empty.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "query",
+          "output_dir",
+          "manifest_path",
+          "packages"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's bundled provider registry. Use this before raw shell probing when checking MCP providers. Use operation=docs_query for Microsoft Learn MCP or Context7 public documentation lookup. Use operation=win32_mcp_call for bundled Win32 MCP desktop automation when local tools are enabled. Access mode and tool risk determine confirmation/security profile. App maintenance such as Microsoft Defender scans runs through sak_app_action.",
+        "name": "sak_provider_gateway",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "arguments": {
+           "description": "JSON object string for provider-specific arguments. Use {} when unused. For win32_mcp_call use {\"tool_name\":\"...\",\"tool_arguments\":{...},\"timeout_ms\":20000}. For Context7 docs_query use {\"libraryId\":\"...\"} after resolving a library id.",
+           "type": "string"
+          },
+          "operation": {
+           "description": "Operation to run: providers, provider_status, docs_query, win32_mcp_call.",
+           "enum": [
+            "providers",
+            "provider_status",
+            "docs_query",
+            "win32_mcp_call"
+           ],
+           "type": "string"
+          },
+          "provider_id": {
+           "description": "Provider id, e.g. microsoft_docs, context7, win32_mcp.",
+           "type": "string"
+          },
+          "query": {
+           "description": "Documentation or provider query; empty when unused.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "provider_id",
+          "query",
+          "arguments"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Search saved S.A.K. AI session transcript and command indexes. Use this when debugging prior runs, finding QA failures, locating tool-loop evidence, or comparing a current issue against earlier sessions.",
+        "name": "sak_session_search",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "max_results": {
+           "description": "Maximum hits to return, from 1 to 100.",
+           "maximum": 100,
+           "minimum": 1,
+           "type": "integer"
+          },
+          "query": {
+           "description": "Text to search across saved AI session titles, transcript, and command records.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "query",
+          "max_results"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "List and load reusable task-guidance skills. Call operation=\"list\" to discover available skills (id, description, when to use), then operation=\"load\" with a skill_id to read the full guidance before performing a matching task. Read-only guidance lookup with no PC, disk, or network access.",
+        "name": "sak_skill",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "operation": {
+           "description": "Which action to take: \"list\" returns the skill catalog (id, title, description, when-to-use); \"load\" returns the full guidance body for one skill_id.",
+           "enum": [
+            "list",
+            "load"
+           ],
+           "type": "string"
+          },
+          "skill_id": {
+           "description": "Skill id to load when operation is \"load\" (taken from the catalog). Pass an empty string when operation is \"list\".",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "skill_id"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Delegate one scoped sub-task to a focused sub-agent and get its structured result back. Use this to parallelize independent investigation, isolate a noisy/large sub-task from the main thread, or run a specialist step (diagnose, research, verify) without cluttering this conversation. You remain the overseer: delegate concrete, self-contained objectives, then synthesize the sub-agent's result. For a large multi-step technician procedure, prefer a declared workflow instead.",
+        "name": "delegate_subagent",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "expected_output": {
+           "description": "Short description of the result you want back (e.g. \"root-cause summary + fix steps\"). The sub-agent returns a structured JSON result you then use.",
+           "type": "string"
+          },
+          "objective": {
+           "description": "The single, self-contained task for the sub-agent, written as a complete instruction. Include the context it needs; the sub-agent does not see the chat history.",
+           "type": "string"
+          },
+          "tool_policy": {
+           "description": "Optional capability ceiling for the sub-agent, clamped to this session's access mode (the sub-agent can never be more permissive than the session). Omit or use \"read_only_pc\" for a read/diagnose sub-agent.",
+           "enum": [
+            "no_local_execution",
+            "read_only_pc",
+            "download_only",
+            "package_tools_only",
+            "mutating_requires_lease",
+            "exclusive_mutating_executor"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "objective",
+          "tool_policy",
+          "expected_output"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Run a declared multi-step S.A.K. Utility workflow from the catalog end-to-end and get its structured result back. Use this for a full technician procedure that the catalog already covers (multi-phase diagnose/repair/verify with its own agents and gates) instead of driving each step yourself. Each phase is independently gated as it runs. Provide all required inputs; for a single scoped step prefer delegate_subagent.",
+        "name": "run_workflow",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "input_values": {
+           "description": "A JSON object, encoded as a string, mapping each of the workflow's required input ids to its value, e.g. {\"app_name\":\"Chrome\"}. Use \"{}\" if it needs none. If you are missing a required input, ask the user for it before calling this.",
+           "type": "string"
+          },
+          "workflow_id": {
+           "description": "The id of a workflow from the workflow catalog shown in your context (the value in brackets, e.g. \"browser_issue_cleanup\").",
+           "type": "string"
+          }
+         },
+         "required": [
+          "workflow_id",
+          "input_values"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Enumerate and run S.A.K. Utility's OWN built-in technician actions headless -- the same operations the app's panels perform (system file repair, disk checks, network reset, power optimization, reports, backups, and more). Call operation=\"list\" first to discover actions and their risk flags, then operation=\"run\" with an action_id. PREFER these app actions over raw run_powershell when an action already covers the task. Assisted Full Access confirms every non-read-only action; Unattended Full Access may run non-catastrophic actions without confirmation; Catastrophic actions always require explicit confirmation. A restore point is offered when eligible and must not be claimed unless creation succeeds.",
+        "name": "sak_app_action",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "action_id": {
+           "description": "Action id to run when operation is \"run\" (taken from the list). Empty string for \"list\".",
+           "type": "string"
+          },
+          "arguments": {
+           "description": "JSON object of arguments for the action, passed as a string (e.g. \"{}\"). Most actions take none; pass \"{}\".",
+           "type": "string"
+          },
+          "operation": {
+           "description": "\"list\" enumerates S.A.K. Utility's own built-in technician actions (id, title, description, category, and risk flags: read_only/mutating/destructive/requires_admin); \"run\" executes one action by id.",
+           "enum": [
+            "list",
+            "run"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "action_id",
+          "arguments"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       }
+      ],
+      "top_logprobs": 0,
+      "top_p": 1,
+      "truncation": "disabled"
+     },
+     "sequence_number": 1,
+     "type": "response.in_progress"
+    },
+    "event": "response.in_progress"
+   },
+   {
+    "data": {
+     "item": {
+      "id": "rs_6aff1a47b995919c2d8743ef:rs_01a1f47ea61074fd898d5daebe0dbe14",
+      "status": "in_progress",
+      "summary": [],
+      "type": "reasoning"
+     },
+     "output_index": 0,
+     "sequence_number": 2,
+     "type": "response.output_item.added"
+    },
+    "event": "response.output_item.added"
+   },
+   {
+    "data": {
+     "item": {
+      "encrypted_content": "Q-PaDgH1GjRe4eoIM4CcnkrIDNycf3KpJLNi3RtxqQbciyzeIf0po0rVv4oRwE0WrQ4KAQvjf-5lpZlad286oOlxNNX3Jmh9D1gsKYUYXBNS5hT8VdacPiQ1ltfWp0Yb-bUoI0s9942yaZ-pUKlQx1f7P23KaSEwDahzoZmPD0hszSPayRS7yGqYMs6f3rMai3jazG9h2FmiBsWQcD1dx9F-cEhG_vjjLFAw1G2L6k_C3L1HVj41-qFwLcRZ-zefCAw2ItBSInLjIkz07HvFJuZ5Wxn2QVFZcuwmYSoVXQwa8xaT5wgWXKe4nkxhq2nQ88SvI1of-nbDW72TiDDkGH0scLDa3cFBCoVH8TQ-Z0xkAkfgF3qhZ0fYRlavFB48U5O18040YbETccRk1BL8Wf-EZ5CqWclztpK_IcKs0V1bw5vhFAf7atGpbco7R9CDvdNKKkI3uDrM6yyfSAddv6rTSJ3W0-38zoE17MlwN3x3Mu2j5lmaTfPnKz1DaVYZ_fZvL01PlYk9KoSSwV3aoAbOqb-hV_MJC6n6w16eqPOVrw83DUzuPf4JMFUvktKTzBgAb_gCCbBENyExvunhIGeMHenyaaGb5kDlCDvLJTqlOthIAYGnMnEpVyrTsbDoW8mVsNhMHyPuzs5cfp6AZvkY3hNwrTmHrPZxCJlofXhQfuL01oX8E6GY_gmIm2R_4B1q40mSwWMOmEb050v7hZy5hMVGjO60Yhan1AD92PifjLpWM4cX99EVYeSoULSveBkkJfID6nAR0E9k7twDeyftsVYQFnhtdfq_8mKhhjzdL4nAyMK-rr_f6kYKtKhBoMyRa00h0uh6XM_zZ3hDrPBkzNGJMrN0obue9iYVcu8wnNYQnZP69dnnPcEGRjNUV_2SuMXWiTPGcvSRqmpaRuJr6FkMrRlR2jQMFBS0qKPGcsfys7es-98n6LT-1OTyqme7VGpxQglaUU6Hc0muKHetqXxGoM1Yh56jy561Sj14331RZuE-Zcavth7IBajhjfEJ7rKN0_roWE5-fWgItcHSEHfwsFJoAI3IYAnhw0EplTYI7kihHO-kd78h6B1iX9Brnc_Te3QRSoNmpw9YPX7fhBzw8adpovFRfc5CpIJvI1Mcq1KC1v5PPCqO91FAzqcEGA9D2ay6_CV7JINmh4jTg67f-HSydvSkobtkYDl8wpahQ4wJHdQQjvn-7iXrargCKgaPiD65ifCc9YeAtUpw6FXkpybQB8-YjxZ-pQHsP2Ap8ske-FttQYSDDwNmyTGmvq8WAkzPOhxEOtRGUuT6eadv__Di1MAsImQpKsXD-zml8IXwoWjZrDSV74K6FuZFfi1tJTKM2DOUp3_BBfBAdIrSoJSmhYjlNA1wsok2m8sIFPEIPuDAllaQVoa07hOeQJ26jmdZagUnnUI-fG9-VtylEwS9K_Vca6bGhySTuUbfluwWj74j8g89Mg0ebKUPU0W8twXaUzs-54zmSbzcDRl2XajbPH5blPh7jgNZrBdijHVJEdH5Q8F8mR3EXaYmWmtEgukeGRAp2LwRZnvDfbSnOv9wmudQkjTLoDW0M7BbDqT_uMESXBf6-QKysG4TIhfd4JA9iUECisX3KWffuwk7Y2sEIj2FDIUnMRUW_jya1_P44FJeEkQ2b4X_QboHoJ2ceHQhljGDO-G1bUbRWkJJ_idDfz0BvhwZO7tToG9oKeUiIRsssE2L4C7m8An0wEoLjbU8Xpz1oVHyplfamTIYTlUzCBrCwbQeKgQwJAe7MaaL524NdaEDGYVby5NU8IEJRG_5hirYGqMDPZAet4BtQX63x-sONeaQf-IOhs_UeHWGM08WlQ393oxI9STwlX2zCqDE4NwQlGyd-4PHnLCz14iGXwhBO9yRALuOyFc4bHY0pZJQXTQdCB46eyCuK3Vr_B30wNifaiRW34CGe3OE6f2sc2TqBPtFfVIaQaIYtBS59z4SD8MVDLV-T8LA2D8dqhHp5dFDb9SEcaluSMb15OVNYaozEsyz_BPz_a4ulQ7EvFOtxt8GsnNjDpTEEdERgfhPH-rmJJeuNFdV1C9d7qzVvPp01hAQWr5722Smm92DidfCohTsyV_8e0ND8r2JH9dDFcUoMkzR0K7mvQvUAURfaTL_bNwZYbuJwXR9roU5PVvf5E34LDoIsDroBaGNNUGaI7_sKBPaigPEQ7OhCOX8qfBBD6HM5YHqpou8XEV7qRawRbiu6w6ph_St02IxaRPgBFYWfK50Zf9dcytxx19UCq210WocGfQquXJdwQwYp2DfnuNZMjvwLxzdZpv7jielb6BrFp5o5sw4ElRcUJSqgvk2LBP9M5ScU74Dx99CdzcD2OB92dmRyb8Svyd2EmRMFrbL1F9BgAhjeiwSUj3W31_5h5ZR_avRoA4u2RT32SkEiCMouuDEDCs_f3IA2KrpTWkw1NLcRUk7k-Q-a4SZNKfHAXMIoLXlFS1AMrlQn9jcjV7DCVnplNwCZpaG9Tf-Jfhrc0cGc5YM-2M5E1LZQ_Og5xs6iNX8RNoKsYqV41vHz8ZgrS8PJkF25fTPlYcpg9o0ZHXI4HyjVzX1TenU2mm7vEptpbanDh6-EgjBK2X-bGl4F7mV8Ss5h9Vz-TqRVNCZYowq_yZZfjg7SWm1Hxw8nNqnObYl17D8Xpv5NZTl2mRrA9LMeiai0LUI9mhn_Wm2jeUp2AK2KJ5nt6JpKnqqx1UcWufA55Hw-YMNkutdN539RJLqyXCExEJfGqN-oGjeegg124MkgyDeVc8APiThzCY",
+      "id": "rs_6aff1a47b995919c2d8743ef:rs_01a1f47ea61074fd898d5daebe0dbe14",
+      "status": "completed",
+      "summary": [],
+      "type": "reasoning"
+     },
+     "output_index": 0,
+     "sequence_number": 3,
+     "type": "response.output_item.done"
+    },
+    "event": "response.output_item.done"
+   },
+   {
+    "data": {
+     "item": {
+      "content": [],
+      "id": "msg_01a1f47eadf975eda1b747da9dcea82a",
+      "role": "assistant",
+      "status": "in_progress",
+      "type": "message"
+     },
+     "output_index": 1,
+     "sequence_number": 4,
+     "type": "response.output_item.added"
+    },
+    "event": "response.output_item.added"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "item_id": "msg_01a1f47eadf975eda1b747da9dcea82a",
+     "output_index": 1,
+     "part": {
+      "annotations": [],
+      "logprobs": [],
+      "text": "",
+      "type": "output_text"
+     },
+     "sequence_number": 5,
+     "type": "response.content_part.added"
+    },
+    "event": "response.content_part.added"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "delta": "P",
+     "item_id": "msg_01a1f47eadf975eda1b747da9dcea82a",
+     "logprobs": [],
+     "output_index": 1,
+     "sequence_number": 6,
+     "type": "response.output_text.delta"
+    },
+    "event": "response.output_text.delta"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "delta": "EREGRINE",
+     "item_id": "msg_01a1f47eadf975eda1b747da9dcea82a",
+     "logprobs": [],
+     "output_index": 1,
+     "sequence_number": 7,
+     "type": "response.output_text.delta"
+    },
+    "event": "response.output_text.delta"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "item_id": "msg_01a1f47eadf975eda1b747da9dcea82a",
+     "logprobs": [],
+     "output_index": 1,
+     "sequence_number": 8,
+     "text": "PEREGRINE",
+     "type": "response.output_text.done"
+    },
+    "event": "response.output_text.done"
+   },
+   {
+    "data": {
+     "content_index": 0,
+     "item_id": "msg_01a1f47eadf975eda1b747da9dcea82a",
+     "output_index": 1,
+     "part": {
+      "annotations": [],
+      "logprobs": [],
+      "text": "PEREGRINE",
+      "type": "output_text"
+     },
+     "sequence_number": 9,
+     "type": "response.content_part.done"
+    },
+    "event": "response.content_part.done"
+   },
+   {
+    "data": {
+     "item": {
+      "content": [
+       {
+        "annotations": [],
+        "logprobs": [],
+        "text": "PEREGRINE",
+        "type": "output_text"
+       }
+      ],
+      "id": "msg_01a1f47eadf975eda1b747da9dcea82a",
+      "role": "assistant",
+      "status": "completed",
+      "type": "message"
+     },
+     "output_index": 1,
+     "sequence_number": 10,
+     "type": "response.output_item.done"
+    },
+    "event": "response.output_item.done"
+   },
+   {
+    "data": {
+     "response": {
+      "background": false,
+      "completed_at": 1795103305,
+      "created_at": 1795103303,
+      "error": null,
+      "id": "resp_6aff1a47b995919c2d8743ef",
+      "incomplete_details": null,
+      "instructions": "You are checking an API connection. Follow the request exactly and keep the answer to a few words.",
+      "max_output_tokens": 1024,
+      "model": "muse-spark-1.3",
+      "object": "response",
+      "output": [
+       {
+        "encrypted_content": "Q-PaDgGM-Ir1nCpWL_n3IaAAiVxBvrOf8s2rqPEiHUn50KEEn83sfeTte9s5p1sthRvp2sQ9tylD27MgLZnrG5BZZp8UBvPWpezGFzk41Y4oAe0aEFlt-E5jYrO33o-XqG9myEZvnV75i8wDcP_3r3Ah16is7ztRNumjHM3tlV7hOy7c5Gl3XV_BTy4l2lw_bZH6WI3idflmIdy3S3JAMnf6XG02reYOkZFOLsJUUjOB8mpy7uoXJCBwDLoLJSlYBQMZJlhsPU80WxPOGE0CTTQBaSoVpku4v8Q-PxKb49C5PQx9lF1SlYkYKRPfsQRZMM2WV_2A41kq3vztUqJ_5IfRlLqDe1_hUB9fGxuL9yOnXeyFZbJVF_OR9oKlmgHzvn2fJmObkWo-7nEIeJ6bylZPIgX29BjvJuhaPTrt1TVJh69nmjYYBcw9zk1oUvpO_sdgW5QL0FqUww62C02GLLoDCPIgFp-a4CRIUSsXYpCaJLyAXzVWwU4zwpO4dEN5zgvgeVYfbGSOMzb5L7F9EF8FGEJsFYiaV3DyaC60y4u3zlzF5F5J3pNlK5NHEupCFbGbuOY7tmvHVdlLL5sQklMhh1eqAwDFrQhQ4TWWMGtvLU1TbnL_L8afxwIMV2LC33IC4iIINF885k_TOvVSv5hMSUuBuRYwXLoxGVWAXw3NN5LCAbQAnmgy2mZcrF4tRyAEOQVnn3Uby6JC8BCyLvvOFRiOV6JC_2nB9K2rWJsykS1N4eiyTPk7PM8smCMmsGaItb5SVx61Bgk3qiLMcsnvJMphVz3um7JqBZqSIbX82bqyLZcXTxwHwOqrPXn5XQILDRrgB2h9PEF6HAQ5gg2SVe-s7SATTc60VR1VVQWtm72n593I1EBmNs7sTb7w9BDjdk1rWk86FPDsWQR0Z4CsL_VnB1PvPkduQZ0eTUlyddqpo4W1WQqzAFfvcLZeeRQ53gK_2mRdShJCX0sXAlF9fH7G2tntiWWcHv1IkcazNfWxxgKmknJqAuJPc0847XjBcDMt4Vmz9YXgjO2vFbZUFdFecH4h_9q3_OeccWVLGxOgAHB9G0iTTWtZ6TgSHy8uWTwlMNvYblBW51AnkFkKSoYI4eN2azOZrXWiU9IhG4f7eS5kKaQ-FYDaO71tsd6fA1AjCFb3Ug4P01gQKXRPY37sO6rdgKjoqpXwd3XE51bwAQQylShECsPa3xjCFh4P4-ho6Jht7G77b6oducCFLdlKvM8qWgK0ycCJBILUcVYzvNu7xj-OWfPI2mxY2jOgMmsdeweYFGHMTMZvg6usGYfhNci07B9us8gKC_8HhWaH7bBicIsfDJfF9yvKX4IiqrKfhNu1QOezB17UJUDIeZlo_qt2bi9fd77BtwGz9RPZfXkzoXQqtHn5LTGtuCk6LcsKAykERdvcSm6-J0zXhgttvZQ9f9MmIkjEHzIh_tf4VXfs30pfb7AmDnkm-6O7L1PYk10et3KO504L_qMRIRNrVbbCnQBifONtV8h3a4Bse0JncgD0jNBuoohlkXDJA8xAhVGp2_bPfZSsohaIqDSiE66F8kmKCaP45JSvXZt-WR3qD3B_IZGtoskJCceVyDYqcMYqebxrfHHGPV1dQpWlWAgtfQY2mqUE4ZTJobnDny0SgqRQ0bPlAbmTIML_L1ejGB2QfTzNtWjoZcuFvbOgffhyoA7nMpvoaZBykbRzUvYf7gw2xtQmzJykWh8HtG7URaeDsJaxypLsGKhfBnnCMXtlBmTVDqPssphOL5fXK16MvJ8_LmCqZIb9m4NN_dOoCugE8reL5_H4DohMHVHy58ir5NbNQezxsF2d_ahXqUYztHLYqB1h1mzr07W4ZcCepOHD1F10oL7DyELrvdD0E3UzO4J9qFPrXD9eu0pVUtEUdnLXIqCb0nASs80twnecff2h5BX3vhNPMEcWpKCLbHJ9kbGQWpAKlo1AqWCCBXnzhKEv4CMkHAk6P1_v0TYL2H74wF79Pws2nqxCbWt6oyu-1NBdpH_sDCeWDJamoaAcDItONk-OjIj5vmwOzJYlA7CDmnZBjSp7UvBSWiKDbJ2Rb6ow_ZFJ9YMhXO4li4TvYF-LD6nnH0VS2Q2aieFi2YLVkF12I0nz59qudXcPwaJrYb0B1LEI9WsE1EfFqfTLONLRcLi6d8GiJcse9IpX0qZXXw69jXWpD8tqtwjeXvPMXgxkcMbTxfcHsyq65ucPJs3VLBpm9XdNvkjQTNoDuhzKPhKiBCvcatkFKqBmY-wsAFFp9xNJ7MAvvn3uijr8Kx4gnCQW8HezGhKmwItiindduW-heWaPy05s38AOWqWoZmodhyxgVPdkAsC0AgqapOUulxpESM8zETo_1-h4T42m3rW780jKcQ6REAxKfl9D90R8KAUjSdTc6x5YjxXIkamxWOxBgbecfWdui6LEA1kBBKlP0r_kGc_DYncVo1v_RfJVigXxiQeec7hFJVHA5u2J-CfNwQoj0K8RUtNEICLlBt7O4tash_6B7TLgUAsx2_39samtTgBsK59hkxmj6Q5SWRTywPt-1uoYpG0Wa056O1Tcld-419tZ0XlRtDU0hPRhUxJpZVe5U-vHPSPKZB7yjsO9xA_zzjsXF6sID5hs7I_oZFKnPEH7oIBTj98-GaJr8cI5H78rxn9ZrWvwY3Kc24pxwdjGlwCmgMiikm9xUapKwbu6XHCQE95vVI21E_NmVPeWQvfHjoerw6XVhp9yNA7Wox--RdkYwTQAxwNfM05tmppGfPqD8xH50zvjaDpvWTo",
+        "id": "rs_6aff1a47b995919c2d8743ef:rs_01a1f47ea61074fd898d5daebe0dbe14",
+        "status": "completed",
+        "summary": [],
+        "type": "reasoning"
+       },
+       {
+        "content": [
+         {
+          "annotations": [],
+          "logprobs": [],
+          "text": "PEREGRINE",
+          "type": "output_text"
+         }
+        ],
+        "id": "msg_01a1f47eadf975eda1b747da9dcea82a",
+        "role": "assistant",
+        "status": "completed",
+        "type": "message"
+       }
+      ],
+      "parallel_tool_calls": false,
+      "prompt_cache_key": "sak-utility-6a562716e017a1d1ac73143bc2d0d8ef",
+      "reasoning": {
+       "effort": "high"
+      },
+      "service_tier": "default",
+      "status": "completed",
+      "store": false,
+      "temperature": 1,
+      "tool_choice": "auto",
+      "tools": [
+       {
+        "description": "Run arbitrary Windows PowerShell on the user's PC and return stdout, stderr, exit code, timeout, and cancellation status. Use this when the user asks you to inspect, diagnose, repair, install, uninstall, download, check logs, or verify the local computer. Prefer read-only diagnostic commands before repair commands. This is the only tool that supports elevation.",
+        "name": "run_powershell",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "command": {
+           "description": "PowerShell command or multi-line script to execute.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether this command requires administrator rights.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "command",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Run a Windows cmd.exe command. Use when the task naturally fits cmd syntax or classic Windows tooling. Elevation is NOT supported for this tool yet; if you need admin rights, use run_powershell instead.",
+        "name": "run_cmd",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "command": {
+           "description": "cmd.exe command line. Will be invoked as `cmd.exe /c <command>`.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether this command requires administrator rights.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "command",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Launch an executable directly with explicit arguments. Use for vendor tools, installers, or any program where shell quoting would be error-prone. Elevation is NOT supported here yet; use run_powershell for admin tasks.",
+        "name": "run_process",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "arguments": {
+           "description": "Arguments passed verbatim to the program.",
+           "items": {
+            "description": "",
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "program": {
+           "description": "Absolute path or PATH-resolvable name of the executable.",
+           "type": "string"
+          },
+          "requires_admin": {
+           "description": "Whether the program requires admin rights. Must be false because run_process does not support elevation.",
+           "type": "boolean"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 3600.",
+           "maximum": 3600,
+           "minimum": 5,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "program",
+          "arguments",
+          "timeout_seconds",
+          "requires_admin"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Capture the user's primary screen and save it to the session artifacts. Returns the file path and dimensions. Use when visual evidence will materially help diagnose a UI issue or document state.",
+        "name": "take_screenshot",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "reason": {
+           "description": "Brief reason for the capture, recorded in the session log.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "reason"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Download a file from an https URL into the session artifacts/downloads folder. Returns the absolute path, byte size, and SHA-256 of the downloaded file. Use for vendor tools, log bundles, or other artifacts the user wants captured.",
+        "name": "download_file",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "filename": {
+           "description": "Suggested filename. If empty, derived from the URL.",
+           "type": "string"
+          },
+          "url": {
+           "description": "Absolute https URL to download.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "url",
+          "filename"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's built-in bundled Chocolatey package manager. Use this before web search, raw choco/winget commands, or vendor downloads for app search, install, uninstall, upgrade, installed-version checks, and outdated-package checks. Do not use install/upgrade/uninstall as a substitute for running an installed app's scan/action. For scan requests, first check installed status and app capabilities through sak_provider_gateway; only install when the user explicitly asks to install, repair-install, or upgrade software.",
+        "name": "sak_package_manager",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "operation": {
+           "description": "Operation to run: search, install, uninstall, upgrade, is_installed, installed_version, outdated, version.",
+           "enum": [
+            "search",
+            "install",
+            "uninstall",
+            "upgrade",
+            "is_installed",
+            "installed_version",
+            "outdated",
+            "version"
+           ],
+           "type": "string"
+          },
+          "package_id": {
+           "description": "Chocolatey package id for install/uninstall/upgrade/status operations.",
+           "type": "string"
+          },
+          "query": {
+           "description": "Search text for operation=search; otherwise empty.",
+           "type": "string"
+          },
+          "timeout_seconds": {
+           "description": "Timeout in seconds, from 5 to 7200. Use 1800 or more for installs.",
+           "maximum": 7200,
+           "minimum": 5,
+           "type": "integer"
+          },
+          "version": {
+           "description": "Optional pinned package version. Empty means latest stable.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "query",
+          "package_id",
+          "version",
+          "timeout_seconds"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's built-in offline deployment/downloader workflow. Use this first when the user asks for offline installers, direct installer downloads, offline Chocolatey bundles, package presets, or installing from an offline bundle.",
+        "name": "sak_offline_downloader",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "manifest_path": {
+           "description": "Path to manifest.json for operation=install_bundle; otherwise empty.",
+           "type": "string"
+          },
+          "operation": {
+           "description": "Operation to run: search, presets, direct_download, build_bundle, install_bundle.",
+           "enum": [
+            "search",
+            "presets",
+            "direct_download",
+            "build_bundle",
+            "install_bundle"
+           ],
+           "type": "string"
+          },
+          "output_dir": {
+           "description": "Output directory for direct_download/build_bundle. Empty uses the current AI session artifacts folder.",
+           "type": "string"
+          },
+          "packages": {
+           "description": "Packages for direct_download/build_bundle. Each item needs package_id and version; version may be empty/latest.",
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "package_id": {
+              "description": "Chocolatey package id.",
+              "type": "string"
+             },
+             "version": {
+              "description": "Pinned package version, empty for latest.",
+              "type": "string"
+             }
+            },
+            "required": [
+             "package_id",
+             "version"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "query": {
+           "description": "Package/product search text for operation=search; otherwise empty.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "query",
+          "output_dir",
+          "manifest_path",
+          "packages"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Use S.A.K. Utility's bundled provider registry. Use this before raw shell probing when checking MCP providers. Use operation=docs_query for Microsoft Learn MCP or Context7 public documentation lookup. Use operation=win32_mcp_call for bundled Win32 MCP desktop automation when local tools are enabled. Access mode and tool risk determine confirmation/security profile. App maintenance such as Microsoft Defender scans runs through sak_app_action.",
+        "name": "sak_provider_gateway",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "arguments": {
+           "description": "JSON object string for provider-specific arguments. Use {} when unused. For win32_mcp_call use {\"tool_name\":\"...\",\"tool_arguments\":{...},\"timeout_ms\":20000}. For Context7 docs_query use {\"libraryId\":\"...\"} after resolving a library id.",
+           "type": "string"
+          },
+          "operation": {
+           "description": "Operation to run: providers, provider_status, docs_query, win32_mcp_call.",
+           "enum": [
+            "providers",
+            "provider_status",
+            "docs_query",
+            "win32_mcp_call"
+           ],
+           "type": "string"
+          },
+          "provider_id": {
+           "description": "Provider id, e.g. microsoft_docs, context7, win32_mcp.",
+           "type": "string"
+          },
+          "query": {
+           "description": "Documentation or provider query; empty when unused.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "provider_id",
+          "query",
+          "arguments"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Search saved S.A.K. AI session transcript and command indexes. Use this when debugging prior runs, finding QA failures, locating tool-loop evidence, or comparing a current issue against earlier sessions.",
+        "name": "sak_session_search",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "max_results": {
+           "description": "Maximum hits to return, from 1 to 100.",
+           "maximum": 100,
+           "minimum": 1,
+           "type": "integer"
+          },
+          "query": {
+           "description": "Text to search across saved AI session titles, transcript, and command records.",
+           "type": "string"
+          }
+         },
+         "required": [
+          "query",
+          "max_results"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "List and load reusable task-guidance skills. Call operation=\"list\" to discover available skills (id, description, when to use), then operation=\"load\" with a skill_id to read the full guidance before performing a matching task. Read-only guidance lookup with no PC, disk, or network access.",
+        "name": "sak_skill",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "operation": {
+           "description": "Which action to take: \"list\" returns the skill catalog (id, title, description, when-to-use); \"load\" returns the full guidance body for one skill_id.",
+           "enum": [
+            "list",
+            "load"
+           ],
+           "type": "string"
+          },
+          "skill_id": {
+           "description": "Skill id to load when operation is \"load\" (taken from the catalog). Pass an empty string when operation is \"list\".",
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "skill_id"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Delegate one scoped sub-task to a focused sub-agent and get its structured result back. Use this to parallelize independent investigation, isolate a noisy/large sub-task from the main thread, or run a specialist step (diagnose, research, verify) without cluttering this conversation. You remain the overseer: delegate concrete, self-contained objectives, then synthesize the sub-agent's result. For a large multi-step technician procedure, prefer a declared workflow instead.",
+        "name": "delegate_subagent",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "expected_output": {
+           "description": "Short description of the result you want back (e.g. \"root-cause summary + fix steps\"). The sub-agent returns a structured JSON result you then use.",
+           "type": "string"
+          },
+          "objective": {
+           "description": "The single, self-contained task for the sub-agent, written as a complete instruction. Include the context it needs; the sub-agent does not see the chat history.",
+           "type": "string"
+          },
+          "tool_policy": {
+           "description": "Optional capability ceiling for the sub-agent, clamped to this session's access mode (the sub-agent can never be more permissive than the session). Omit or use \"read_only_pc\" for a read/diagnose sub-agent.",
+           "enum": [
+            "no_local_execution",
+            "read_only_pc",
+            "download_only",
+            "package_tools_only",
+            "mutating_requires_lease",
+            "exclusive_mutating_executor"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "objective",
+          "tool_policy",
+          "expected_output"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Run a declared multi-step S.A.K. Utility workflow from the catalog end-to-end and get its structured result back. Use this for a full technician procedure that the catalog already covers (multi-phase diagnose/repair/verify with its own agents and gates) instead of driving each step yourself. Each phase is independently gated as it runs. Provide all required inputs; for a single scoped step prefer delegate_subagent.",
+        "name": "run_workflow",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "input_values": {
+           "description": "A JSON object, encoded as a string, mapping each of the workflow's required input ids to its value, e.g. {\"app_name\":\"Chrome\"}. Use \"{}\" if it needs none. If you are missing a required input, ask the user for it before calling this.",
+           "type": "string"
+          },
+          "workflow_id": {
+           "description": "The id of a workflow from the workflow catalog shown in your context (the value in brackets, e.g. \"browser_issue_cleanup\").",
+           "type": "string"
+          }
+         },
+         "required": [
+          "workflow_id",
+          "input_values"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       },
+       {
+        "description": "Enumerate and run S.A.K. Utility's OWN built-in technician actions headless -- the same operations the app's panels perform (system file repair, disk checks, network reset, power optimization, reports, backups, and more). Call operation=\"list\" first to discover actions and their risk flags, then operation=\"run\" with an action_id. PREFER these app actions over raw run_powershell when an action already covers the task. Assisted Full Access confirms every non-read-only action; Unattended Full Access may run non-catastrophic actions without confirmation; Catastrophic actions always require explicit confirmation. A restore point is offered when eligible and must not be claimed unless creation succeeds.",
+        "name": "sak_app_action",
+        "parameters": {
+         "additionalProperties": false,
+         "properties": {
+          "action_id": {
+           "description": "Action id to run when operation is \"run\" (taken from the list). Empty string for \"list\".",
+           "type": "string"
+          },
+          "arguments": {
+           "description": "JSON object of arguments for the action, passed as a string (e.g. \"{}\"). Most actions take none; pass \"{}\".",
+           "type": "string"
+          },
+          "operation": {
+           "description": "\"list\" enumerates S.A.K. Utility's own built-in technician actions (id, title, description, category, and risk flags: read_only/mutating/destructive/requires_admin); \"run\" executes one action by id.",
+           "enum": [
+            "list",
+            "run"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "operation",
+          "action_id",
+          "arguments"
+         ],
+         "type": "object"
+        },
+        "strict": true,
+        "type": "function"
+       }
+      ],
+      "top_logprobs": 0,
+      "top_p": 1,
+      "truncation": "disabled",
+      "usage": {
+       "input_tokens": 4375,
+       "input_tokens_details": {
+        "cached_tokens": 3569
+       },
+       "output_tokens": 287,
+       "output_tokens_details": {
+        "reasoning_tokens": 274
+       },
+       "total_tokens": 4662
+      }
+     },
+     "sequence_number": 11,
+     "type": "response.completed"
+    },
+    "event": "response.completed"
+   },
+   {
+    "data": "[DONE]"
+   }
+  ],
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-05-tool-result",
+ "run": "20261119-154734"
+}

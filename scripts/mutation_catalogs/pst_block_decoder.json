@@ -55,16 +55,16 @@
     {
       "id": "4k-exact-size-check-inverted",
       "file": "src/core/bounded_inflate.cpp",
-      "find": "produced != static_cast<uLong>(expected_bytes)",
-      "replace": "produced == static_cast<uLong>(expected_bytes)",
+      "find": "std::cmp_not_equal(produced, expected_bytes)",
+      "replace": "!std::cmp_not_equal(produced, expected_bytes)",
       "expect": "killed",
       "why": "an inflated block is accepted only when its length EQUALS the footer's declared uncompressed_size; since sec2 that check is inflateZlibExactly's (bounded_inflate.cpp). Inverting it fails the valid compressed block (its sizes match), so the inflate fixture cannot open"
     },
     {
       "id": "4k-exact-size-check-disabled",
       "file": "src/core/bounded_inflate.cpp",
-      "find": "produced != static_cast<uLong>(expected_bytes)",
-      "replace": "produced != produced",
+      "find": "std::cmp_not_equal(produced, expected_bytes)",
+      "replace": "std::cmp_not_equal(produced, produced)",
       "expect": "killed",
       "why": "disabling the exact-size invariant in inflateZlibExactly lets a stream whose inflated length differs from the declared uncompressed_size through; the size-mismatch fixture (declared = inflated+5) then opens instead of failing closed. Validates that fail-close test is non-vacuous"
     },

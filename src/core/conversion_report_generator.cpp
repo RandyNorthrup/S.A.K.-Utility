@@ -6,14 +6,13 @@
 
 #include "sak/conversion_report_generator.h"
 
+#include "sak/app_paths.h"
 #include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/report_style_constants.h"
 
-#include <QDir>
 #include <QFile>
-#include <QSaveFile>
 #include <QTextStream>
 
 #include <algorithm>
@@ -42,38 +41,40 @@ QString ConversionReportGenerator::generateHtmlReport(const OstConversionBatchRe
     const QString html = buildReportHtml(batch);
     QString report_path = output_directory + QStringLiteral("/conversion_report.html");
 
-    const QDir dir(output_directory);
-    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
-        logError("ConversionReport: failed to create output directory {}",
-                 output_directory.toStdString());
+    const auto folder = sak::app_paths::holdFolder(output_directory, true);
+    if (!folder) {
+        logError("ConversionReport: failed to create the HTML report's folder {}: {}",
+                 output_directory.toStdString(),
+                 folder.error().toStdString());
         return {};
     }
 
-    // QSaveFile writes to a temporary sibling and atomically renames on commit(), so a
-    // short or failed write can never truncate a previously good report.
-    QSaveFile file(report_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // Staged under a random name in the held folder (never through a link) and renamed into
+    // place whole, so a short or failed write can never truncate a previously good report.
+    auto file = sak::no_follow::StagedFile::create(*folder,
+                                                   QStringLiteral("conversion_report.html"));
+    if (!file) {
         logError("ConversionReport: failed to open report {} for writing: {}",
                  report_path.toStdString(),
-                 file.errorString().toStdString());
+                 file.error().toStdString());
         return {};
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as before
 
     {
-        QTextStream out(&file);
+        QTextStream out(&file->device());
         out << html;
         out.flush();
         if (out.status() != QTextStream::Ok) {
             logError("ConversionReport: stream error writing report {}", report_path.toStdString());
-            file.cancelWriting();
             return {};
         }
     }
 
-    if (!file.commit()) {
+    if (const auto published = file->publish(sak::no_follow::Publish::ReplaceName); !published) {
         logError("ConversionReport: failed to finalize report {}: {}",
                  report_path.toStdString(),
-                 file.errorString().toStdString());
+                 published.error().toStdString());
         return {};
     }
 
@@ -182,25 +183,29 @@ QString ConversionReportGenerator::generateCsvManifest(
     }
     QString csv_path = output_directory + QStringLiteral("/properties_manifest.csv");
 
-    const QDir dir(output_directory);
-    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
-        logError("ConversionReport: failed to create output directory {}",
-                 output_directory.toStdString());
+    const auto folder = sak::app_paths::holdFolder(output_directory, true);
+    if (!folder) {
+        logError("ConversionReport: failed to create the properties manifest's folder {}: {}",
+                 output_directory.toStdString(),
+                 folder.error().toStdString());
         return {};
     }
 
-    // Atomic write: a short/failed write never truncates a previously good manifest.
-    QSaveFile file(csv_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    // Atomic write in the held folder: a short/failed write never truncates a previously good
+    // manifest, and a link is never written through.
+    auto file = sak::no_follow::StagedFile::create(*folder,
+                                                   QStringLiteral("properties_manifest.csv"));
+    if (!file) {
         logError("ConversionReport: failed to open CSV {} for writing: {}",
                  csv_path.toStdString(),
-                 file.errorString().toStdString());
+                 file.error().toStdString());
         return {};
     }
+    file->device().setTextModeEnabled(true);  // CRLF line ends, as before
 
     int count = 0;
     {
-        QTextStream out(&file);
+        QTextStream out(&file->device());
 
         // Header row. The final fixed column carries item.message_id (see writeCsvDataRows),
         // so name it MessageId to match the value written (P10-47).
@@ -217,15 +222,14 @@ QString ConversionReportGenerator::generateCsvManifest(
         out.flush();
         if (out.status() != QTextStream::Ok) {
             logError("ConversionReport: stream error writing CSV {}", csv_path.toStdString());
-            file.cancelWriting();
             return {};
         }
     }
 
-    if (!file.commit()) {
+    if (const auto published = file->publish(sak::no_follow::Publish::ReplaceName); !published) {
         logError("ConversionReport: failed to finalize CSV {}: {}",
                  csv_path.toStdString(),
-                 file.errorString().toStdString());
+                 published.error().toStdString());
         return {};
     }
 

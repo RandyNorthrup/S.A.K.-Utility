@@ -100,6 +100,9 @@ struct NetworkAdapterInfo {
 
     // Status
     bool isConnected = false;
+    /// Disabled (in Windows or by its own admin state): it carries no IP stack, so Windows' address
+    /// list leaves it out, and it is listed from the adapter list instead so it can be enabled.
+    bool admin_disabled = false;
     uint64_t linkSpeedBps = 0;
     QString mediaState;
 
@@ -316,6 +319,21 @@ struct BandwidthTestResult {
     QDateTime timestamp;
 };
 
+/// @brief A test the local iPerf3 server served for another device, read from the server's own
+///        JSON report when it exits (the server is one-off: one test, then it stops).
+struct IperfServedTest {
+    /// The address of the device that ran the test against this PC.
+    QString client_address;
+    /// What this PC received from the client: the client's upload, a normal test's result.
+    double received_mbps = 0.0;
+    /// What this PC sent to the client: a reverse test's result.
+    double sent_mbps = 0.0;
+    /// How long the test ran, in seconds.
+    double duration_sec = 0.0;
+    /// "TCP" or "UDP".
+    QString protocol;
+};
+
 // ===========================================================================
 // WiFi Analyzer Types
 // ===========================================================================
@@ -520,6 +538,7 @@ struct LanTransferResult {
 // Qt Metatype Registration
 // ===========================================================================
 
+Q_DECLARE_METATYPE(sak::IperfServedTest)
 Q_DECLARE_METATYPE(sak::NetworkAdapterInfo)
 Q_DECLARE_METATYPE(QVector<sak::NetworkAdapterInfo>)
 Q_DECLARE_METATYPE(sak::PingReply)

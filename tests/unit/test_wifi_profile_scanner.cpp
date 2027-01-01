@@ -287,7 +287,7 @@ void TestWifiProfileScanner::key_absentSharedKeyYieldsNothing() {
     QCOMPARE(sak::wifiPlaintextKeyFromProfileXml(profileXml(QStringLiteral("open"))), QString());
     QCOMPARE(sak::wifiPlaintextKeyFromProfileXml(QString()), QString());
     // protected=false with an empty keyMaterial is a readable profile that has no key: empty, and
-    // notably NOT the literal text of some neighbouring element.
+    // notably NOT the literal text of some neighboring element.
     QCOMPARE(sak::wifiPlaintextKeyFromProfileXml(sharedKeyXml(QStringLiteral("false"), QString())),
              QString());
 }

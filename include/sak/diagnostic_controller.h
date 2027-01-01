@@ -15,7 +15,10 @@
 #include <QString>
 
 #include <atomic>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 
 class DiagnosticControllerTests;
 
@@ -32,6 +35,13 @@ class MemoryBenchmarkWorker;
 class StressTestWorker;
 class ThermalMonitor;
 class DiagnosticReportGenerator;
+
+/// @brief Why a disk benchmark or disk stress test was refused before it started
+///        (DiagnosticController::refuseDiskTestUpFront).
+struct DiskTestRefusal {
+    QString message;                       ///< Plain words for the person, naming the drive
+    bool administrator_would_help{false};  ///< S.A.K. run as administrator could run the test
+};
 
 /// @brief Central orchestrator for all diagnostic and benchmarking operations
 ///
@@ -92,14 +102,18 @@ public:
 
     /// @brief Run disk benchmark on a specific drive
     /// @param config Benchmark configuration
-    void runDiskBenchmark(const DiskBenchmarkConfig& config);
+    /// @return false when it did not start: one already runs, or it was refused up front
+    ///         (diskTestRefused).
+    [[nodiscard]] bool runDiskBenchmark(const DiskBenchmarkConfig& config);
 
     /// @brief Run memory benchmark
     void runMemoryBenchmark();
 
     /// @brief Run stress test
     /// @param config Stress test configuration
-    void runStressTest(const StressTestConfig& config);
+    /// @return false when it did not start: one already runs, or its disk part was refused up
+    ///         front (diskTestRefused).
+    [[nodiscard]] bool runStressTest(const StressTestConfig& config);
 
     // -- Full Suite ----------------------------------------------
 
@@ -160,7 +174,7 @@ public:
     /// @brief Whether a completion for @p completedStep may advance the suite.
     /// @return true only while a suite is running AND the completed step is the
     ///         one still in progress.
-    /// @note Guards against stale completions: a cancelled/skipped worker can
+    /// @note Guards against stale completions: a canceled/skipped worker can
     ///       emit its completion after the suite moved on, and skipCurrentStep
     ///       queues its own advance -- ignoring non-matching completions prevents
     ///       a double-advance that would silently skip the following step.
@@ -199,6 +213,19 @@ public:
     [[nodiscard]] static QString uniqueReportBaseName(const QString& output_dir,
                                                       const QDateTime& when,
                                                       quint64 counter);
+
+    /// @brief Make a disk test's file in @p folder up front and let it go at once (it is made
+    ///        delete-on-close, so nothing stays): nothing when Windows let it be made, otherwise
+    ///        why the test on @p drive_path cannot start.
+    /// @param in_drive_root @p folder is the drive's root, not S.A.K.'s run folder
+    ///        (diskTestFolder).
+    /// @param elevated S.A.K. runs as administrator.
+    /// @note Windows refuses a new file in the root of the Windows drive to a standard user. With
+    ///       S.A.K. run from another drive the test said "Read error" (benchmark) or "1 error
+    ///       detected" (stress) once it had begun; it is now refused before it starts, saying it
+    ///       needs administrator rights.
+    [[nodiscard]] static std::optional<DiskTestRefusal> refuseDiskTestUpFront(
+        const QString& drive_path, const QString& folder, bool in_drive_root, bool elevated);
 
 Q_SIGNALS:
     // -- Scan / Analysis Results ---------------------------------
@@ -241,6 +268,12 @@ Q_SIGNALS:
 
     /// @brief Error from any worker
     void errorOccurred(const QString& message);
+
+    /// @brief A disk benchmark or disk stress test was refused before it started
+    ///        (refuseDiskTestUpFront): nothing ran and no test file was left.
+    /// @param offer_restart restarting S.A.K. as administrator would let it run, and no suite is
+    ///        running that the question would interrupt.
+    void diskTestRefused(const QString& message, bool offer_restart);
 
     /// @brief A drive the SMART scan kept with a warning (SmartDiskAnalyzer::driveWarning)
     void driveWarning(const QString& message);
@@ -289,7 +322,7 @@ private:
     /// @brief Advance the full suite, but only if @p completedStep is the step
     ///        currently in progress.
     /// @param completedStep the suite step whose worker just finished/failed.
-    /// @note Guards against stale completions: a cancelled or skipped worker can
+    /// @note Guards against stale completions: a canceled or skipped worker can
     ///       still emit its completion signal AFTER the suite has moved on (and
     ///       skipCurrentStep queues its own advance). Ignoring completions that
     ///       do not match the current step prevents a double-advance that would
@@ -299,6 +332,16 @@ private:
     /// @brief Run report generation + emit the terminal Complete state/signals.
     /// @note Shared by the stress-test and stress-skipped suite-end paths.
     void finalizeSuiteAndComplete();
+
+    /// @brief Start the suite's disk benchmark or stress test. One refused before it started
+    ///        sends no completion, so the suite moves on at once.
+    void startSuiteDiskBenchmark();
+    void startSuiteStressTest();
+
+    /// @brief Refuse @p step on @p drive_path before it starts when its test file cannot be made
+    ///        there (m_disk_test_check): diskTestRefused, and in a suite the step is recorded as
+    ///        refused, not failed. True when refused.
+    [[nodiscard]] bool refuseDiskTest(const QString& step, const QString& drive_path);
 
     /// @brief Check the fail-closed preconditions for generateReport.
     /// @param requested the report formats parsed from the spec.
@@ -320,9 +363,11 @@ private:
     void aggregateSmartHealth();
     void aggregateStressTest();
 
-    // Workers (created on-demand)
-    std::unique_ptr<HardwareInventoryScanner> m_hardware_scanner;
-    std::unique_ptr<SmartDiskAnalyzer> m_smart_analyzer;
+    // Workers (created on-demand). The two scanners run as pool tasks that cannot be joined
+    // within a bound, so they are shared and parentless: a scan still running when the controller
+    // goes away keeps its scanner alive in sak::ThreadCustody (retainFuture) until it ends.
+    std::shared_ptr<HardwareInventoryScanner> m_hardware_scanner;
+    std::shared_ptr<SmartDiskAnalyzer> m_smart_analyzer;
     WorkerPtr<CpuBenchmarkWorker> m_cpu_benchmark;
     WorkerPtr<DiskBenchmarkWorker> m_disk_benchmark;
     WorkerPtr<MemoryBenchmarkWorker> m_memory_benchmark;
@@ -347,7 +392,16 @@ private:
     ///        avoid reporting AllPassed over a run with unsuccessful steps.
     QStringList m_suite_failures;
 
-    // Async operation futures (prevent fire-and-forget)
+    /// @brief Suite steps refused before they started, each with why (refuseDiskTest). Reported
+    ///        as that refusal, not as a failed step or a disk fault.
+    QList<std::pair<QString, QString>> m_suite_refusals;
+
+    /// @brief The up-front check of a disk test's drive (refuseDiskTestUpFront on the drive's
+    ///        diskTestFolder). DiagnosticControllerTests replaces it.
+    std::function<std::optional<DiskTestRefusal>(const QString& drive_path)> m_disk_test_check;
+
+    // Async operation futures (prevent fire-and-forget). Each task holds only a raw pointer to
+    // its scanner; the controller -- or custody, after it -- owns the scanner.
     QFuture<void> m_hw_scan_future;
     QFuture<void> m_smart_analysis_future;
 

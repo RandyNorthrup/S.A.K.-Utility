@@ -1,0 +1,33 @@
+{
+  "_comment": "v0.9.4 lane L11: the UUP ISO is converted in the run folder, never beside the user's file; a build without the chosen build number, or without room, is refused before downloading. Run: python scripts/run_mutation_test.py scripts/mutation_catalogs/uup_iso_work_and_gate.json",
+  "build_dir": "build",
+  "config": "Release",
+  "target": "test_uup_iso_builder",
+  "ctest_regex": "^test_uup_iso_builder$",
+  "mutants": [
+    {
+      "id": "work file beside the user's file",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "return QDir(sak::OfflineDeploymentWorker::newWorkDirPath(QStringLiteral(\"uup-iso\")))",
+      "replace": "return QDir(QFileInfo(finalIsoPath).absolutePath())",
+      "expect": "killed",
+      "why": "The 0.9.3 placement: conversionWorkPath_isInTheRunFolderNotBesideTheOutput fails."
+    },
+    {
+      "id": "no build number accepted",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "if (const QString refusal = refusalToStart(request); !refusal.isEmpty()) {",
+      "replace": "if (const QString refusal = refusalToStart(request); refusal.isNull() && !refusal.isEmpty()) {",
+      "expect": "killed",
+      "why": "A set with no build to check against would download: startBuild_withoutTheChosenBuildDownloadsNothing fails (the empty build crashes the parse or downloads)."
+    },
+    {
+      "id": "scratch space forgotten",
+      "file": "src/core/uup_iso_builder.cpp",
+      "find": "return to_download + sak::windows_image::servicingScratchBytes(set_bytes);",
+      "replace": "return to_download;",
+      "expect": "killed",
+      "why": "Only the download is checked, and the servicing runs out of room halfway: roomForABuild_isCheckedBeforeAnythingIsDownloaded fails."
+    }
+  ]
+}

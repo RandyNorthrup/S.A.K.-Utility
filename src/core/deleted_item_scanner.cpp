@@ -126,7 +126,7 @@ void DeletedItemScanner::scanRecoverableFolder(const PstFolder& folder,
             break;
         }
         if (!appendRecoverableBatch(items, recovered)) {
-            return;  // cancelled mid-batch
+            return;  // canceled mid-batch
         }
         offset += static_cast<int>(items.size());
     }
@@ -198,7 +198,7 @@ QVector<PstItemDetail> DeletedItemScanner::scanOrphanedNodes() {
         ++nodes_scanned;
 
         // Only look at NormalMessage type nodes (low 5 bits == 0x04)
-        auto nid_type = static_cast<PstNodeType>(nid & kPstNodeTypeMask);
+        const auto nid_type = static_cast<PstNodeType>(nid & kPstNodeTypeMask);
         if (nid_type != PstNodeType::NormalMessage) {
             continue;
         }
@@ -234,7 +234,7 @@ QVector<PstItemDetail> DeletedItemScanner::recoverAll() {
         return recoverable;
     }
 
-    auto orphaned = scanOrphanedNodes();
+    const auto orphaned = scanOrphanedNodes();
     recoverable.append(orphaned);
     return recoverable;
 }
@@ -302,7 +302,7 @@ bool DeletedItemScanner::collectFolderItemNids(uint64_t folder_node_id) {
         }
         offset += static_cast<int>(items.value().size());
     }
-    return false;  // cancelled -> incomplete
+    return false;  // canceled -> incomplete
 }
 
 std::optional<PstItemDetail> DeletedItemScanner::tryReadOrphanedNode(uint64_t nid) {

@@ -1,8 +1,10 @@
 """Regression tests for the JavaScript complexity baseline ratchet."""
 
 import contextlib
+import fnmatch
 import importlib.util
 import io
+import os
 import re
 import tempfile
 import unittest
@@ -112,6 +114,30 @@ async function handleHttpAuth() { return true; }
             with contextlib.redirect_stdout(output):
                 status = RUN_LIZARD.check_javascript_parse_desync([str(path)])
         self.assertEqual(status, 0, output.getvalue())
+
+    def test_vendored_trees_are_not_first_party(self) -> None:
+        for path in ("resources/web/chat/main.js", r"resources\web\chat\main.js",
+                     "browser/shared-extension/background.js", "src/third_party/x.cpp"):
+            self.assertTrue(RUN_LIZARD.is_vendored(path), path)
+        # The Workflows canvas beside the chat bundle is S.A.K.'s own JavaScript (integration).
+        for path in ("src/gui/ai_chat/ai_chat_controller.cpp", "tests/fixtures/web_host/test/app.js",
+                     "resources/ai/workflows/x.js", "src/web/resources/x.js",
+                     "resources/web/flows/app.js", r"resources\web\flows\board.js",
+                     "resources/web/index.html"):
+            self.assertFalse(RUN_LIZARD.is_vendored(path), path)
+
+    def test_exclude_patterns_drop_the_chat_bundle_as_the_walk_names_it(self) -> None:
+        # lizard applies -x with fnmatch to os.path.join(<JS_DIRS entry>, ...), a RELATIVE path;
+        # a "*/resources/web/..." pattern alone never matched it, so the whole-tree scan read the
+        # minified bundle (integration, 2026-11-24).
+        def excluded(path: str) -> bool:
+            return any(fnmatch.fnmatch(path, p) for p in RUN_LIZARD.EXCLUDE_PATTERNS)
+        for directory in RUN_LIZARD.JS_DIRS:
+            walked = os.path.join(directory, "chat", "main.js")
+            self.assertTrue(excluded(walked), walked)
+            self.assertFalse(excluded(os.path.join(directory, "flows", "app.js")), directory)
+        self.assertTrue(excluded(str(PROJECT_ROOT / "resources" / "web" / "chat" / "main.js")))
+        self.assertFalse(excluded(str(PROJECT_ROOT / "resources" / "web" / "flows" / "app.js")))
 
     def test_precommit_lizard_hook_includes_javascript(self) -> None:
         config = (PROJECT_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")

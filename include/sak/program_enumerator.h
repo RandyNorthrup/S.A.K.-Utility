@@ -23,6 +23,8 @@ class TestProgramEnumerator;
 
 namespace sak {
 
+class SystemRecords;
+
 /// @brief Enumerates installed programs from registry (HKLM/HKCU/WOW64) and UWP
 ///
 /// Provides comprehensive program listing with metadata including display name,
@@ -44,7 +46,7 @@ public:
 
     /// @brief Start async enumeration of all installed programs.
     /// @param generation An opaque token echoed back in enumerationFinished/Failed so a driver can
-    ///        drop a stale completion from a superseded (e.g. cancelled-then-restarted) run instead
+    ///        drop a stale completion from a superseded (e.g. canceled-then-restarted) run instead
     ///        of applying its results to the new one. 0 for callers that do not track generations.
     void enumerateAll(int generation = 0);
 
@@ -96,7 +98,7 @@ public:
     ///        subject naming neither, or one whose CN is only an ID, comes back as it is. Pure.
     [[nodiscard]] static QString publisherFromSubject(const QString& subject);
 
-    /// A Store package's publisher: its organisation or common name from the certificate subject
+    /// A Store package's publisher: its organization or common name from the certificate subject
     /// (publisherFromSubject), or, when the subject names no one (a Store ID), the manifest's
     /// PublisherDisplayName, the name the Store and Settings show.
     [[nodiscard]] static QString packagePublisher(const QString& subject,
@@ -120,6 +122,9 @@ Q_SIGNALS:
 private:
     /// @brief Scan Win32 programs from all registry hives
     QVector<ProgramInfo> scanRegistryPrograms();
+
+    /// @brief Programs of the accounts nobody is signed in to, each hive leased for the read
+    QVector<ProgramInfo> scanUnloadedAccounts(const SystemRecords& records);
 
     /// @brief Scan a single registry hive's Uninstall key
     QVector<ProgramInfo> scanRegistryHive(HKEY hive,

@@ -12,14 +12,14 @@
 
 namespace sak::ui {
 
-/// @brief The colour a selected row takes in every item view of the current theme: the accent
+/// @brief The color a selected row takes in every item view of the current theme: the accent
 ///        at 22% over white in light, the dark hover surface in dark.
 [[nodiscard]] QString itemSelectionColor();
 
 /// @brief Supported app color themes.
 enum class AppThemeMode {
     Light,
-    Dark
+    Dark,
 };
 
 /// @brief The one saved theme setting (ConfigManager "ui/theme"). System follows the Windows app
@@ -27,7 +27,7 @@ enum class AppThemeMode {
 enum class ThemePreference {
     System,
     Light,
-    Dark
+    Dark,
 };
 
 /// @brief "system" / "light" / "dark" to a preference; anything else is System. Pure.

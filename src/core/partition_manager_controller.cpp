@@ -102,7 +102,7 @@ bool requestWatcherCancellation(QFutureWatcher<ResultT>* watcher,
 // than its exit code (e2fsck's "Abort? no") says that, in plain words.
 QString readOnlyCheckStatus(const PartitionFileSystemToolRunResult& result) {
     if (result.cancelled) {
-        return QStringLiteral("Filesystem check cancelled");
+        return QStringLiteral("Filesystem check canceled");
     }
     if (result.blocked) {
         return QStringLiteral("Filesystem check blocked: %1")
@@ -843,7 +843,7 @@ PartitionManagerState PartitionManagerController::finishRefresh(PartitionInvento
     Q_EMIT inventoryChanged(m_inventory);
     emitQueueChanged();
     Q_EMIT progressUpdate(kPercentMax, kPercentMax);
-    Q_EMIT statusMessage(cancelled ? QStringLiteral("Storage inventory refresh cancelled")
+    Q_EMIT statusMessage(cancelled ? QStringLiteral("Storage inventory refresh canceled")
                                    : inventoryStatusMessage(m_inventory),
                          sak::kTimerStatusDefaultMs);
     return cancelled ? PartitionManagerState::Cancelled : stableState();
@@ -861,7 +861,7 @@ std::optional<PartitionManagerState> PartitionManagerController::finishApplyPref
         // Refused or cancelled at the pre-run check: nothing ran, so the bar goes at once, as when
         // idle; ended at its maximum it read 100% (fix batch 5, F).
         Q_EMIT progressReset();
-        Q_EMIT statusMessage(QStringLiteral("Partition apply preflight cancelled"),
+        Q_EMIT statusMessage(QStringLiteral("Partition apply preflight canceled"),
                              sak::kTimerStatusDefaultMs);
         return PartitionManagerState::Cancelled;
     }
@@ -932,6 +932,10 @@ void PartitionManagerController::startApplyExecution(const QVector<PartitionOper
                 &PartitionManagerController::logOutput);
         connect(executor.get(),
                 &PartitionExecutor::windowsPhaseStarted,
+                this,
+                [this](const WindowsContinuedPhase& phase) { setWindowsPhase(phase); });
+        connect(executor.get(),
+                &PartitionExecutor::windowsPhaseProgressed,
                 this,
                 [this](const WindowsContinuedPhase& phase) { setWindowsPhase(phase); });
         connect(executor.get(), &PartitionExecutor::windowsPhaseEnded, this, [this]() {
@@ -1056,7 +1060,7 @@ PartitionManagerState PartitionManagerController::finishApplyVerification(
     } else if (!verified) {
         result.success = false;
         result.cancelled = result.cancelled || cancelled;
-        const QString reason = cancelled ? QStringLiteral("verification scan cancelled")
+        const QString reason = cancelled ? QStringLiteral("verification scan canceled")
                                          : inventoryFailureMessage(inventory);
         const QString failure = QStringLiteral("Post-apply verification failed: %1").arg(reason);
         result.message = result.message.isEmpty()
@@ -1080,7 +1084,7 @@ PartitionManagerState PartitionManagerController::publishExecutionResult(
         report_generator.generateJson(m_apply_before_inventory, m_inventory, result);
     Q_EMIT inventoryChanged(m_inventory);
     emitQueueChanged();
-    // Only a run that passed ends at 100%: one that failed or was cancelled, before its first step
+    // Only a run that passed ends at 100%: one that failed or was canceled, before its first step
     // or after, goes at once, as the bar is when idle (fix batch 5, F).
     if (result.success) {
         Q_EMIT progressUpdate(kPercentMax, kPercentMax);
@@ -1114,7 +1118,7 @@ void PartitionManagerController::publishInventoryDiagnostics(const PartitionInve
 void PartitionManagerController::cancel() {
     if (m_windows_phase && hasCancellableWork()) {
         Q_EMIT statusMessage(
-            QStringLiteral("Not cancelled: %1").arg(windowsContinuedPhaseNotice(*m_windows_phase)),
+            QStringLiteral("Not canceled: %1").arg(windowsContinuedPhaseNotice(*m_windows_phase)),
             sak::kTimerStatusLongMs);
         return;
     }

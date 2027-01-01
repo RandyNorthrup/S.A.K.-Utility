@@ -14,10 +14,8 @@ Thank you for your interest in contributing to S.A.K. Utility! This document pro
 
 ## Code of Conduct
 
-- Be respectful and inclusive
-- Focus on constructive feedback
-- Help others learn and grow
-- Maintain professional communication
+Everyone taking part in this project follows the [Code of Conduct](CODE_OF_CONDUCT.md). It also says how to report
+a problem.
 
 ## Getting Started
 
@@ -26,7 +24,7 @@ Thank you for your interest in contributing to S.A.K. Utility! This document pro
 - **Windows 10/11** (x64)
 - **Visual Studio 2022** with C++ Desktop Development
 - **CMake 3.28+**
-- **Qt 6.12.0** (msvc2022_64, LTS) - the version CI builds and releases with; CMake requires 6.12
+- **Qt 6.11.3** (msvc2022_64) - the version CI builds and releases with; CMake requires 6.11
 - **Git**
 
 ### Setting Up Your Development Environment
@@ -46,7 +44,7 @@ Thank you for your interest in contributing to S.A.K. Utility! This document pro
 
 4. **Configure CMake**:
    ```powershell
-   cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/msvc2022_64"
+   cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="C:/Qt/6.11.3/msvc2022_64"
    ```
 
 5. **Build the project**:
@@ -246,7 +244,7 @@ The tool rows below are NOT aspirational. Each names its tier (see [AGENTS.md](A
 | Magic numbers | Named `constexpr` constants | `magic-numbers` -- T2 whole tree |
 | Line length | <=100 columns | `clang-format` -- T1 changed files, T2 whole tree |
 | Dead source functions | No unique unreferenced definition in `src/*.cpp` | `dead-code` -- T4 whole tree |
-| Naming | Case conventions (snake_case locals, `k` prefix for constants, `m_` members) | `readability-identifier-naming` via `clang-tidy-naming` -- T4. NOT enforced: "no abbreviations, no single-letter vars" -- `readability-identifier-length` is deliberately disabled (`.clang-tidy:142`, reason at line 102: it flags idiomatic `i`, `x`, `id`), so short names are a review convention, not a gate |
+| Naming | Case conventions (snake_case locals, `k` prefix for constants, `m_` members) | `readability-identifier-naming`, held by the clang-tidy ratchet (`scripts/clang_tidy_baseline.txt`) -- T2 for changed files, T4 for all. NOT enforced: "no abbreviations, no single-letter vars" -- `readability-identifier-length` is deliberately disabled (`.clang-tidy:142`, reason at line 102: it flags idiomatic `i`, `x`, `id`), so short names are a review convention, not a gate |
 | Nesting depth | <=3 levels | Code review (Lizard measures complexity, not nesting depth) |
 | Assertions | Meaningful preconditions/postconditions | Code review |
 | `catch(...)` | Should have explanatory comment | Code review |
@@ -283,9 +281,9 @@ pre-commit run --hook-stage manual signed-release-verification --all-files
 # T4 (minutes each): whole-tree cppcheck, dead code, clang-tidy, mutation, coverage
 pre-commit run --hook-stage manual cppcheck-whole-project --all-files
 pre-commit run --hook-stage manual dead-code --all-files
-pre-commit run --hook-stage manual clang-tidy-naming --all-files
+pre-commit run --hook-stage manual clang-tidy-ratchet --files <changed files>
 pre-commit run --hook-stage manual mutation-catalog-integrity --all-files
-pre-commit run --hook-stage manual coverage-measurement --all-files
+pre-commit run --hook-stage manual coverage-ledger --all-files   # after a coverage build
 ```
 
 `cppcheck-whole-project` is the one that catches what the per-commit `cppcheck` hook
@@ -368,7 +366,18 @@ QTEST_MAIN(TestExample)
 - [ ] New tests added for new features
 - [ ] Documentation updated (if needed)
 - [ ] Commit messages follow conventions
-- [ ] No merge conflicts with main branch
+- [ ] Commits are authored under your own name and email, never the maintainer's
+- [ ] The pull request targets `dev`, and has no merge conflicts with it
+- [ ] `VERSION` and the CHANGELOG's version headings are unchanged (release numbering is set at
+      release time)
+- [ ] Nothing claims a maintainer approval, ruling or sign-off that the maintainer has not given
+      in writing in this repository
+- [ ] Anything not actually run (real hardware, an elevated path, a real offline disk) is labeled
+      unverified
+
+AI-assisted contributions are welcome. If an AI agent helped, it must follow
+[AGENTS.md](AGENTS.md), including its section on working for an outside contributor, and you are
+responsible for checking what it claims.
 
 ### PR Template
 

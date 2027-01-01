@@ -24,6 +24,7 @@ enum class AiToolCallKind {
     DelegateSubagent,
     RunWorkflow,
     AppAction,
+    WebFetch,
 };
 
 class AiToolCallRouter {

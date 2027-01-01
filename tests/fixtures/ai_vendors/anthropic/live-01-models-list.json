@@ -1,0 +1,1347 @@
+{
+ "billed": false,
+ "capturedAt": "2026-11-19",
+ "provider": "anthropic",
+ "request": {
+  "headers": {
+   "Accept": "application/json",
+   "anthropic-version": "2023-06-01",
+   "x-api-key": "<redacted>"
+  },
+  "method": "GET",
+  "url": "https://api.anthropic.com/v1/models?limit=1000"
+ },
+ "response": {
+  "body": {
+   "data": [
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": false
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-11-09T18:30:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Fable 5.2",
+     "id": "claude-fable-5-2",
+     "lifecycle": "active",
+     "line": "fable",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-10-07T18:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Haiku 5.5",
+     "id": "claude-haiku-5-5",
+     "lifecycle": "active",
+     "line": "haiku",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": true
+        },
+        "disabled": {
+         "supported": false
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-09-28T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Sonnet 5.5",
+     "id": "claude-sonnet-5-5",
+     "lifecycle": "active",
+     "line": "sonnet",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": false
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-09-21T16:24:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Opus 5.5",
+     "id": "claude-opus-5-5",
+     "lifecycle": "active",
+     "line": "opus",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": false
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-08-28T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Fable 5.1",
+     "id": "claude-fable-5-1",
+     "lifecycle": "active",
+     "line": "fable",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-07-24T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Opus 5",
+     "id": "claude-opus-5",
+     "lifecycle": "active",
+     "line": "opus",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-06-29T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Sonnet 5",
+     "id": "claude-sonnet-5",
+     "lifecycle": "active",
+     "line": "sonnet",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": false
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-06-07T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Fable 5",
+     "id": "claude-fable-5",
+     "lifecycle": "active",
+     "line": "fable",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-05-28T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Opus 4.8",
+     "id": "claude-opus-4-8",
+     "lifecycle": "active",
+     "line": "opus",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": true
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": false
+        }
+       }
+      }
+     },
+     "created_at": "2026-04-14T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Opus 4.7",
+     "id": "claude-opus-4-7",
+     "lifecycle": "active",
+     "line": "opus",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": false
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": true
+        }
+       }
+      }
+     },
+     "created_at": "2026-02-17T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Sonnet 4.6",
+     "id": "claude-sonnet-4-6",
+     "lifecycle": "active",
+     "line": "sonnet",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": true
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": true
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": false
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": true
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": true
+        }
+       }
+      }
+     },
+     "created_at": "2026-02-04T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Opus 4.6",
+     "id": "claude-opus-4-6",
+     "lifecycle": "active",
+     "line": "opus",
+     "max_input_tokens": 1000000,
+     "max_tokens": 128000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": false
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": true
+       },
+       "low": {
+        "supported": true
+       },
+       "max": {
+        "supported": false
+       },
+       "medium": {
+        "supported": true
+       },
+       "supported": true,
+       "xhigh": {
+        "supported": false
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": false
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": true
+        }
+       }
+      }
+     },
+     "created_at": "2025-11-24T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Opus 4.5",
+     "id": "claude-opus-4-5-20251101",
+     "lifecycle": "active",
+     "line": "opus",
+     "max_input_tokens": 200000,
+     "max_tokens": 64000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": false
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": false
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": false
+       },
+       "low": {
+        "supported": false
+       },
+       "max": {
+        "supported": false
+       },
+       "medium": {
+        "supported": false
+       },
+       "supported": false,
+       "xhigh": {
+        "supported": false
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": false
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": true
+        }
+       }
+      }
+     },
+     "created_at": "2025-10-15T00:00:00Z",
+     "deprecated_at": null,
+     "display_name": "Claude Haiku 4.5",
+     "id": "claude-haiku-4-5-20251001",
+     "lifecycle": "active",
+     "line": "haiku",
+     "max_input_tokens": 200000,
+     "max_tokens": 64000,
+     "retires_at": null,
+     "type": "model"
+    },
+    {
+     "capabilities": {
+      "batch": {
+       "supported": true
+      },
+      "citations": {
+       "supported": true
+      },
+      "code_execution": {
+       "supported": true
+      },
+      "context_management": {
+       "clear_thinking_20251015": {
+        "supported": true
+       },
+       "clear_tool_uses_20250919": {
+        "supported": true
+       },
+       "compact_20260112": {
+        "supported": false
+       },
+       "supported": true
+      },
+      "effort": {
+       "high": {
+        "supported": false
+       },
+       "low": {
+        "supported": false
+       },
+       "max": {
+        "supported": false
+       },
+       "medium": {
+        "supported": false
+       },
+       "supported": false,
+       "xhigh": {
+        "supported": false
+       }
+      },
+      "image_input": {
+       "supported": true
+      },
+      "pdf_input": {
+       "supported": true
+      },
+      "server_tools": {
+       "code_execution": {
+        "supported": true
+       },
+       "supported": true,
+       "web_search": {
+        "supported": true
+       }
+      },
+      "structured_outputs": {
+       "supported": true
+      },
+      "thinking": {
+       "supported": true,
+       "types": {
+        "adaptive": {
+         "supported": false
+        },
+        "between_tools": {
+         "supported": false
+        },
+        "disabled": {
+         "supported": true
+        },
+        "enabled": {
+         "supported": true
+        }
+       }
+      }
+     },
+     "created_at": "2025-09-29T00:00:00Z",
+     "deprecated_at": "2026-09-30T18:30:00Z",
+     "display_name": "Claude Sonnet 4.5",
+     "id": "claude-sonnet-4-5-20250929",
+     "lifecycle": "deprecated",
+     "line": "sonnet",
+     "max_input_tokens": 200000,
+     "max_tokens": 64000,
+     "retires_at": "2026-11-30T17:00:00Z",
+     "type": "model"
+    }
+   ],
+   "first_id": "claude-fable-5-2",
+   "has_more": false,
+   "last_id": "claude-sonnet-4-5-20250929"
+  },
+  "status": 200
+ },
+ "source": "S.A.K. live run 20261119-154734 (test_ai_live_vendors through ModelClient); response headers are not recorded",
+ "step": "live-01-models-list",
+ "run": "20261119-154734"
+}

@@ -9,8 +9,8 @@
 namespace sak::win32mcp {
 
 namespace {
-// Every native-messaging frame is prefixed with a little-endian uint32 length header; this is
-// that header's width in bytes.
+// Every native-messaging frame is prefixed with a little-endian uint32 length
+// header; this is that header's width in bytes.
 constexpr int kLengthPrefixBytes = 4;
 }  // namespace
 

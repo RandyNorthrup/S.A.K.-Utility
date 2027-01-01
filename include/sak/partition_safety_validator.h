@@ -58,7 +58,7 @@ struct PartitionPathVolumeIdentity {
                                               const PartitionInfoEx& partition);
 
 /// @brief Whether @p disk reports itself as solid state (SSD or NVMe).
-/// @note This is the SAME judgement the validator uses to BLOCK "HDD defrag is blocked on
+/// @note This is the SAME judgment the validator uses to BLOCK "HDD defrag is blocked on
 ///       SSD/NVMe media", so the panel must not decide it separately. It did: the panel's own
 ///       copy searched only media_type and bus_type, omitting the model string, so a drive
 ///       identified as solid state only by its model ("Samsung SSD 990 PRO" with an unhelpful
@@ -110,6 +110,14 @@ public:
     /// thin-provisioned disk: Windows allows no full format there, which is how it reports a
     /// virtual disk file, and says only "Not Supported". One text for the queue and the script.
     [[nodiscard]] static QString thinDiskFullFormatRefusal(const QString& what);
+    /// Why Sanitize Disk cannot be queued for @p disk with @p operation's method, from what the
+    /// scan knows: not an NVMe drive, a volume mounted at a drive letter, a scan that could not ask
+    /// the drive which methods it offers, a method it does not offer (or one Windows' request
+    /// cannot send), no typed confirmation. Empty when it may be queued. (The running Windows'
+    /// disks are refused with every destructive disk operation.) Apply's script asks the drive
+    /// itself again, and also refuses a drive already sanitizing.
+    [[nodiscard]] static QStringList sanitizeRefusals(const PartitionDiskInfo& disk,
+                                                      const PartitionOperation& operation);
 
 private:
     static void validateDiskOperation(const PartitionInventory& inventory,

@@ -695,7 +695,8 @@ private Q_SLOTS:
     void aStoreHasTheTablesItsSpecificationNames() {
         BuilderMessage msg = plainMessage(QStringLiteral("With parts"));
         msg.attachments = {{QStringLiteral("f.bin"), {}, QByteArray("data"), {}}};
-        msg.recipients = {{QStringLiteral("Dana"), QStringLiteral("dana@harborlane.example")}};
+        msg.recipients = {
+            {QStringLiteral("Dana"), QStringLiteral("dana@harborlane.example"), QString()}};
         BuilderFolder inbox;
         inbox.name = QStringLiteral("Inbox");
         inbox.messages = {msg};
@@ -748,19 +749,21 @@ private Q_SLOTS:
 
     void anEventsAttendeesComeFromItsRecipientTable() {
         BuilderRecipient owner{QStringLiteral("Dana Whitlock"),
-                               QStringLiteral("dana@harborlane.example")};
+                               QStringLiteral("dana@harborlane.example"),
+                               QString()};
         owner.organizer = true;
         BuilderRecipient required{QStringLiteral("Marisol Quint"),
-                                  QStringLiteral("marisol@harborlane.example")};
+                                  QStringLiteral("marisol@harborlane.example"),
+                                  QString()};
         required.track_status = 3;
-        BuilderRecipient optional{QStringLiteral("Owen Lark")};
+        BuilderRecipient optional{QStringLiteral("Owen Lark"), QString(), QString()};
         optional.email_address = QStringLiteral("owen@harborlane.example");
         optional.recipient_type = 2;
         optional.track_status = 4;
-        BuilderRecipient exchange{QStringLiteral("Theo Brandt")};
+        BuilderRecipient exchange{QStringLiteral("Theo Brandt"), QString(), QString()};
         exchange.email_address = QStringLiteral("/o=Harbor/ou=First/cn=Recipients/cn=theo");
         exchange.address_type = QStringLiteral("EX");
-        BuilderRecipient resource{QStringLiteral("Back room")};
+        BuilderRecipient resource{QStringLiteral("Back room"), QString(), QString()};
         resource.recipient_type = 3;
         resource.address_type.clear();
 

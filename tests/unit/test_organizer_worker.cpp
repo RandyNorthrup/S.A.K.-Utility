@@ -352,9 +352,9 @@ private Q_SLOTS:
         OrganizerWorker::Config config;
         config.target_directory = "C:\\nonexistent";
         OrganizerWorker worker(config);
-        // A fresh worker starts un-cancelled (WorkerBase::m_stop_requested{false}) and
+        // A fresh worker starts un-canceled (WorkerBase::m_stop_requested{false}) and
         // requestStop() is what flips it. Without the pre-state pin, a stopRequested()
-        // hard-wired to true -- a worker that believes it is cancelled from birth --
+        // hard-wired to true -- a worker that believes it is canceled from birth --
         // satisfies the post-state assertion just as well.
         QVERIFY(!worker.stopRequested());
         worker.requestStop();
@@ -363,10 +363,10 @@ private Q_SLOTS:
 
     /// The flag test above proves only that WorkerBase writes an atomic bool and reads it back --
     /// a two-line base-class fact. The worker is never STARTED there, so none of OrganizerWorker's
-    /// three cancellation checks is reached, and nothing in the tree observes whether a cancelled
+    /// three cancellation checks is reached, and nothing in the tree observes whether a canceled
     /// organize actually stops BEFORE relocating bytes. This is deterministic rather than racy:
     /// run() deliberately does not clear m_stop_requested, so a stop requested before start() is
-    /// honoured at the very first check.
+    /// honored at the very first check.
     void cancelledApplyRelocatesNothing() {
         QTemporaryDir tmpDir;
         QVERIFY(tmpDir.isValid());
@@ -384,7 +384,7 @@ private Q_SLOTS:
 
         QSignalSpy done(&worker, &OrganizerWorker::finished);
         QSignalSpy cancelled(&worker, &OrganizerWorker::cancelled);
-        worker.requestStop();  // before start(): honoured at the first checkStop
+        worker.requestStop();  // before start(): honored at the first checkStop
         worker.start();
         QVERIFY(worker.wait(5000));
 
@@ -392,11 +392,11 @@ private Q_SLOTS:
         QCOMPARE(worker.movedCount(), 0);
         for (int i = 0; i < 4; ++i) {
             QVERIFY2(QFile::exists(root.filePath(QStringLiteral("photo_%1.jpg").arg(i))),
-                     "a cancelled organize must leave every source file where it was");
+                     "a canceled organize must leave every source file where it was");
         }
         QVERIFY2(!root.exists(QStringLiteral("Images")),
-                 "a cancelled organize must not create category folders");
-        // A cancelled run reports itself as cancelled, not as a completed organize.
+                 "a canceled organize must not create category folders");
+        // A canceled run reports itself as canceled, not as a completed organize.
         QCOMPARE(cancelled.count(), 1);
         QCOMPARE(done.count(), 0);
     }

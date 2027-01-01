@@ -31,7 +31,7 @@ enum class FolderType {
     Favorites,
     StartMenu,
     Custom,
-    ApplicationData  // A source from the Application Data page, restored as a unit
+    ApplicationData,  // A source from the Application Data page, restored as a unit
 };
 
 /**
@@ -46,9 +46,9 @@ enum class FolderType {
 // still load: permissionModeFromString maps the legacy "Hybrid" string to StripAll,
 // which is what those backups actually got.
 enum class PermissionMode {
-    StripAll,            // Remove all ACLs, inherit from parent (SAFEST)
-    PreserveOriginal,    // Keep source ACLs (requires admin, risky)
-    AssignToDestination  // Replace owner SID with dest user
+    StripAll,             // Remove all ACLs, inherit from parent (SAFEST)
+    PreserveOriginal,     // Keep source ACLs (requires admin, risky)
+    AssignToDestination,  // Replace owner SID with dest user
 };
 
 /**
@@ -57,7 +57,7 @@ enum class PermissionMode {
 enum class MergeMode {
     ReplaceDestination,    // Files the backup also has are overwritten; other files stay
     MergeIntoDestination,  // Files the backup also has follow the conflict rule
-    CreateNewUser          // A new folder under Users; no Windows account is created
+    CreateNewUser,         // A new folder under Users; no Windows account is created
 };
 
 /**
@@ -67,7 +67,7 @@ enum class ConflictResolution {
     SkipDuplicate,     // Don't copy if file exists
     RenameWithSuffix,  // Add _username suffix
     KeepNewer,         // Compare timestamps
-    KeepLarger         // Compare file sizes
+    KeepLarger,        // Compare file sizes
 };
 
 /**
@@ -81,7 +81,7 @@ struct InstalledAppInfo {
     QString category;
     bool selected{true};
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static InstalledAppInfo fromJson(const QJsonObject& json);
 };
 
@@ -100,7 +100,7 @@ struct FolderSelection {
 
     FolderSelection() : type(FolderType::Documents), selected(true), size_bytes(0), file_count(0) {}
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static FolderSelection fromJson(const QJsonObject& json);
 };
 
@@ -118,7 +118,7 @@ struct UserProfile {
 
     UserProfile() : is_current_user(false), is_selected(false), total_size_estimated(0) {}
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static UserProfile fromJson(const QJsonObject& json);
 };
 
@@ -157,7 +157,7 @@ struct SmartFilter {
     [[nodiscard]] bool excludesTemporaryFiles() const;
     [[nodiscard]] bool excludesLockFiles() const;
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static SmartFilter fromJson(const QJsonObject& json);
 
     /// The registry-hive and lock files that MUST always be excluded from a
@@ -188,7 +188,7 @@ struct BackupUserData {
     BackupUserData()
         : permissions_mode(PermissionMode::StripAll), encrypted(false), compression("zip") {}
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static BackupUserData fromJson(const QJsonObject& json);
 };
 
@@ -215,7 +215,7 @@ struct WifiProfileInfo {
     /// True when the profile is a hidden network (<nonBroadcast>true</nonBroadcast>).
     bool hidden{false};
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static WifiProfileInfo fromJson(const QJsonObject& json);
 };
 
@@ -233,7 +233,7 @@ struct EthernetConfigInfo {
     QString dns_secondary;
     bool selected{true};
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static EthernetConfigInfo fromJson(const QJsonObject& json);
 
     /// @brief Convert an IPv4 CIDR prefix length (0..32) to a dotted-quad subnet mask
@@ -293,7 +293,7 @@ struct AppDataSourceInfo {
         return !include_patterns.isEmpty() || !exclude_patterns.isEmpty();
     }
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static AppDataSourceInfo fromJson(const QJsonObject& json);
 };
 
@@ -325,10 +325,10 @@ struct BackupManifest {
 
     BackupManifest() : version("1.0"), backup_type("user_profiles"), total_backup_size_bytes(0) {}
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     static BackupManifest fromJson(const QJsonObject& json);
 
-    bool saveToFile(const QString& path) const;
+    [[nodiscard]] bool saveToFile(const QString& path) const;
     static BackupManifest loadFromFile(const QString& path);
 
     // ---- Integrity checksums (B7-13) ---------------------------------------
@@ -396,7 +396,7 @@ struct OperationResult {
         , files_failed(0)
         , bytes_processed(0) {}
 
-    QString getSummary() const;
+    [[nodiscard]] QString getSummary() const;
 };
 
 // Helper functions

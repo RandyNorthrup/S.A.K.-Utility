@@ -49,6 +49,11 @@ struct PartitionApfsFileEntry {
     uint64_t change_time{0};
     uint64_t access_time{0};
     bool has_inode_metadata{false};
+    // The entry's named attributes (embedded and data-stream), sorted, without the internal
+    // com.apple.decmpfs, so a caller can see a directory's or file's xattrs without reading it.
+    QStringList xattr_names;
+    // The directory entry's date_added (APFS ns), Finder's Date Added; 0 when not listed.
+    uint64_t date_added{0};
 };
 
 struct PartitionApfsFileReadResult {
@@ -69,6 +74,19 @@ struct PartitionApfsFileReadResult {
     // A7 (A-h): the read file's named extended attributes (ACL, Finder info, user
     // xattrs), each as (name, embedded value). Populated by readFile.
     QVector<QPair<QString, QByteArray>> xattrs;
+    // Data-stream named attributes of the file just read that `xattrs` does not carry (a
+    // value too large to embed, or a resource fork on an uncompressed file). A compressed
+    // file's own compressed-content attributes are not listed: `data` already holds what
+    // they encode. A caller that copies the file must refuse rather than drop these.
+    QStringList stream_xattr_names;
+    // Volume facts, set on every successful listing or read, so a caller that rebuilds the
+    // volume elsewhere can refuse a source it cannot reproduce instead of silently dropping
+    // part of it.
+    uint32_t volume_count{0};    // live volumes in the container (nonzero nx_fs_oid slots)
+    bool case_sensitive{false};  // the read volume lacks APFS_INCOMPAT_CASE_INSENSITIVE
+    uint64_t snapshot_count{0};  // apfs_num_snapshots of the read volume
+    // A listing's own directory (identity and attribute names); entries hold only its children.
+    PartitionApfsFileEntry listed_directory;
 };
 
 struct PartitionApfsDirectoryExportResult {
@@ -80,6 +98,21 @@ struct PartitionApfsDirectoryExportResult {
     int symlinks_skipped{0};
     int entries_scanned{0};
     uint64_t bytes_exported{0};
+};
+
+/// One folder of a volume and how many items it holds directly (files, folders, links and other
+/// entries). The volume's top folder is "/".
+struct PartitionApfsFolderItemCount {
+    QString path;
+    int items{0};
+};
+
+struct PartitionApfsFolderItemCountResult {
+    bool ok{false};
+    QStringList blockers;
+    /// Every folder reachable from the volume's top folder that holds more than the asked limit,
+    /// the fullest first (ties by path). Empty when ok and no folder is over the limit.
+    QVector<PartitionApfsFolderItemCount> folders;
 };
 
 struct PartitionApfsDirectoryExportOptions {
@@ -111,11 +144,21 @@ public:
         const QString& path,
         uint64_t max_bytes,
         const QString& credential = {});
+    /// @brief The named attributes of any inode (file, symlink or directory; "/" is the root):
+    /// embedded values in `xattrs`, data-stream names in `stream_xattr_names`, identity in
+    /// entries[0]. A symlink's target is its com.apple.fs.symlink attribute.
+    [[nodiscard]] static PartitionApfsFileReadResult readAttributesFromImage(
+        const QString& image_path, const QString& path, const QString& credential = {});
     [[nodiscard]] static PartitionApfsDirectoryExportResult exportDirectoryFromImage(
         const QString& image_path,
         const QString& source_path,
         const QString& output_directory,
         const PartitionApfsDirectoryExportOptions& options);
+    /// @brief Every folder of the volume holding more than @p max_items items, counted in one
+    /// scan of the file-system tree, so a writer can refuse a volume it cannot preserve before
+    /// it reads or writes anything else.
+    [[nodiscard]] static PartitionApfsFolderItemCountResult foldersOverLimitFromImage(
+        const QString& image_path, int max_items, const QString& credential = {});
 
 #ifdef SAK_PARTITION_FS_TEST_HOOKS
     // Test-only: compiled only into test targets that define SAK_PARTITION_FS_TEST_HOOKS.

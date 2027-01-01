@@ -154,9 +154,9 @@ struct PlacedPartitions {
 /// theirs against the end, and Windows gets what is between them.
 PlacedPartitions placeAroundWindows(OsMigrationPlan* plan, uint64_t usable_end) {
     PlacedPartitions placed;
-    auto windows = std::ranges::find(plan->partitions,
-                                     OsMigrationPartitionKind::Windows,
-                                     &OsMigrationPartition::kind);
+    const auto windows = std::ranges::find(plan->partitions,
+                                           OsMigrationPartitionKind::Windows,
+                                           &OsMigrationPartition::kind);
     uint64_t cursor = kOsMigrationAlignmentBytes;
     for (auto entry = plan->partitions.begin(); entry != windows; ++entry) {
         entry->target_offset = cursor;
@@ -257,9 +257,9 @@ uint64_t usableEnd(const PartitionDiskInfo& source, uint64_t target_bytes) {
 
 void placePartitions(const PartitionDiskInfo& source, OsMigrationPlan* plan) {
     const PlacedPartitions placed = placeAroundWindows(plan, usableEnd(source, plan->target_bytes));
-    auto windows = std::ranges::find(plan->partitions,
-                                     OsMigrationPartitionKind::Windows,
-                                     &OsMigrationPartition::kind);
+    const auto windows = std::ranges::find(plan->partitions,
+                                           OsMigrationPartitionKind::Windows,
+                                           &OsMigrationPartition::kind);
     plan->minimum_target_bytes = placed.others_bytes + windows->source_size +
                                  kOsMigrationPlacementSlackBytes + kOsMigrationDiskTailBytes;
     if (!placed.fits) {
@@ -278,12 +278,14 @@ void placePartitions(const PartitionDiskInfo& source, OsMigrationPlan* plan) {
 }
 
 std::optional<OsMigrationPartitionKind> kindFromName(const QString& name) {
-    for (const auto kind : {OsMigrationPartitionKind::System,
-                            OsMigrationPartitionKind::Reserved,
-                            OsMigrationPartitionKind::Windows,
-                            OsMigrationPartitionKind::Recovery,
-                            OsMigrationPartitionKind::Data,
-                            OsMigrationPartitionKind::Other}) {
+    for (const auto kind : {
+             OsMigrationPartitionKind::System,
+             OsMigrationPartitionKind::Reserved,
+             OsMigrationPartitionKind::Windows,
+             OsMigrationPartitionKind::Recovery,
+             OsMigrationPartitionKind::Data,
+             OsMigrationPartitionKind::Other,
+         }) {
         if (osMigrationKindName(kind) == name) {
             return kind;
         }

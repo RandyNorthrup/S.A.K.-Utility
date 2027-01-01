@@ -1,0 +1,41 @@
+{
+  "provider": "bedrock",
+  "step": "doc-01-converse-text",
+  "capturedAt": null,
+  "billed": false,
+  "source": "Written from AWS's documented shapes, NOT a capture (no AWS credential exists; the bedrock row stays fixture:false until S.A.K. records one): the Converse request and response syntax of the Amazon Bedrock API reference (docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html: output.message, stopReason, usage with inputTokens, outputTokens, totalTokens, cacheReadInputTokens, cacheWriteInputTokens; metrics.latencyMs), read 2026-11-21",
+  "request": {
+    "method": "POST",
+    "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+    "headers": {
+      "Authorization": "<redacted>",
+      "Content-Type": "application/json",
+      "Accept": "application/json"
+    },
+    "body": {
+      "messages": [{"role": "user", "content": [{"text": "Say the marker word BLUEBIRD."}]}],
+      "system": [{"text": "You are S.A.K. Utility's assistant."}]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {"Content-Type": "application/json"},
+    "body": {
+      "output": {
+        "message": {
+          "role": "assistant",
+          "content": [{"text": "BLUEBIRD"}]
+        }
+      },
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 21,
+        "outputTokens": 6,
+        "totalTokens": 31,
+        "cacheReadInputTokens": 4,
+        "cacheWriteInputTokens": 0
+      },
+      "metrics": {"latencyMs": 412}
+    }
+  }
+}

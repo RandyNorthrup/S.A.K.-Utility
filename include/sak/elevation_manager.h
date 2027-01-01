@@ -43,6 +43,7 @@ public:
 
     /// @brief The result for a failed elevated launch's Win32 error: ERROR_CANCELLED (the user
     ///        declined the UAC prompt) is elevation_denied, anything else elevation_failed. Pure.
+    // NOLINTNEXTLINE(google-runtime-int) ; GetLastError's DWORD; this header has no windows.h
     [[nodiscard]] static sak::error_code elevationLaunchError(unsigned long win32_error) noexcept;
 
     /// The argument an elevated relaunch of the application carries. The new instance waits for
@@ -72,6 +73,7 @@ public:
      * @param error_code Windows error code
      * @return Human-readable error message
      */
+    // NOLINTNEXTLINE(google-runtime-int) ; GetLastError's DWORD; this header has no windows.h
     [[nodiscard]] static std::string getElevationErrorMessage(unsigned long error_code);
 
 private:

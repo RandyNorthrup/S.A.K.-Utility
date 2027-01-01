@@ -20,7 +20,14 @@
     boot-bios  A BIOS install built for the purpose, BIOS boot repair, then system MBR-to-GPT.
     ssd-virtual  The SSD rows on a VDI the guest is told does not rotate and can discard.
     usb-virtual  The USB row on a VDI behind a virtual USB controller, with no host device involved.
+    sata-virtual Supplementary (v0.9.4): device rows on VDIs behind VirtualBox's Intel AHCI controller,
+             which Windows reports as SATA. Emulated SATA, never a real drive: the SSD rows on a VDI
+             told it does not rotate and can discard, the data rows on a plain one.
     ssd-device, hdd-device    The device rows on the pinned device.
+    sanitize-device  Supplementary (v0.9.4): NVMe Sanitize on the pinned NVMe drive, right after
+             ssd-device left it blank. First the refusal while a volume is mounted (it makes one, and
+             removes it again), then the drive's own Block Erase. The live row re-reads the claim files
+             first, and removes no volume: one still mounted stops it.
     data-device  Data-volume rows, on small partitions of the pinned hard drive. No whole-disk pass.
     ops-vm   Operation proof only (scripts/run_partition_manager_operation_proof.ps1), never
              certification evidence: the ops.* rows whose target is the running Windows, a VDI or
@@ -38,7 +45,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('vhd', 'data', 'boot-uefi', 'boot-bios', 'ssd-virtual', 'usb-virtual', 'ssd-device', 'hdd-device', 'data-device', 'ops-vm')]
+    [ValidateSet('vhd', 'data', 'boot-uefi', 'boot-bios', 'ssd-virtual', 'usb-virtual', 'sata-virtual', 'ssd-device', 'sanitize-device', 'hdd-device', 'data-device', 'ops-vm')]
     [string]$Group,
     [Parameter(Mandatory = $true)] [string]$EvidenceDir,
     [string[]]$Rows = @(),
@@ -51,6 +58,11 @@ param(
     # Overrides the job limit for this group (a trial). Without it the limit is the group's own:
     # Get-PmGroupJobMinutes, with ssd-device sized from its pinned drive.
     [int]$RowMinutes = 0,
+    # A Hyper-V rig (v0.9.4), named by its rig file; the rig script reads it. Without it, VirtualBox on the macOS rig.
+    [string]$RigFile = '',
+    # Supplementary rows (v0.9.4): run the group's rows as their win10. copies, whose reports must say the guest
+    # was Windows 10. The rows and their bodies are the same; only the ids, and so the evidence, differ.
+    [ValidateSet('', 'win10')] [string]$RowPrefix = '',
     # ops-vm: the Image-route migration target, smaller than the guest's Windows partition and
     # larger than what it holds.
     [long]$MigrateTargetMiB = 61440
@@ -73,9 +85,12 @@ function Get-GroupSsdBytes {
 function Invoke-Rig {
     param([Parameter(Mandatory = $true)] [string]$Action, [hashtable]$More = @{})
     $arguments = @{ Action = $Action; CredFile = $CredFile; Vm = $Vm; EvidenceDir = $EvidenceDir; JobMinutes = $Script:JobMinutes }
+    # On the Hyper-V rig, its file names the VM; only a step on a throwaway VM names one.
+    if ($RigFile) { $arguments.Remove('Vm') }
     # A step may say more, or say otherwise.
     foreach ($key in $More.Keys) { $arguments[$key] = $More[$key] }
     if ($PcFile) { $arguments.PcFile = $PcFile }
+    if ($RigFile) { $arguments.RigFile = $RigFile }
     & pwsh -NoProfile -File $Rig @(ConvertTo-RigArguments -Arguments $arguments)
     if ($LASTEXITCODE -ne 0) { throw "The rig stopped on $Action with exit code $LASTEXITCODE" }
 }
@@ -103,8 +118,16 @@ function Say {
     "=== [$(Get-Date -Format HH:mm:ss)] $Text"
 }
 
+function Get-RowId {
+    # A row's id in this run: itself, or its win10. copy. Idempotent.
+    param([Parameter(Mandatory = $true)] [string]$Id)
+    if (-not $RowPrefix -or $Id.StartsWith("$RowPrefix.")) { return $Id }
+    return "$RowPrefix.$($Id.Split('.', 2)[1])"
+}
+
 function Assert-RowPassed {
     param([string]$Id)
+    $Id = Get-RowId -Id $Id
     $path = Join-Path (Join-Path $EvidenceDir $Id) 'report.json'
     if (-not (Test-Path -LiteralPath $path)) { throw "$Id wrote no report" }
     $report = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
@@ -130,6 +153,7 @@ function Get-Proof {
 
 function Invoke-GuestRows {
     param([string[]]$Ids, [hashtable]$More = @{})
+    $Ids = @($Ids | ForEach-Object { Get-RowId -Id $_ })
     # The operation-proof group's rows are ops.* rows, which the runner loads only in that mode.
     if ($Group -ceq 'ops-vm') { $More = $More + @{ OperationProof = $true } }
     Invoke-Rig -Action 'Rows' -More (@{ Rows = $Ids } + $More)
@@ -251,7 +275,7 @@ function Invoke-Migration {
     Assert-RowPassed -Id 'external.os-migration-reboot'
     Invoke-Rig -Action 'Off'
     Invoke-Rig -Action 'DetachDisk' -More @{ Port = 2 }
-    $row = Join-Path $EvidenceDir 'external.os-migration-reboot'
+    $row = Join-Path $EvidenceDir (Get-RowId -Id 'external.os-migration-reboot')
     $proof = Get-Proof -Disk $Disk -Name 'migrated' -Firmware 'efi' -RowDir $row -MarkerPath 'C:\SAKCert\source-marker.txt'
     $independent = Get-Content -LiteralPath (Join-Path $row 'independent.json') -Raw | ConvertFrom-Json
     $proof | Add-Member -NotePropertyName source_marker_present -NotePropertyValue ("$($proof.source_marker)" -ceq "$($independent.source_marker)") -Force
@@ -265,6 +289,7 @@ function Invoke-BootRepairRow {
         app from another Windows, and proves it starts again.
     #>
     param([string]$Id, [string]$Disk, [uint64]$Bytes, [string]$Firmware)
+    $Id = Get-RowId -Id $Id
     $row = Join-Path $EvidenceDir $Id
     New-Item -ItemType Directory -Force -Path $row | Out-Null
     $hold = Join-Path ([IO.Path]::GetTempPath()) "sakcert-proofs-$PID"
@@ -298,7 +323,7 @@ function Invoke-SystemMbr2Gpt {
     # The row runs inside the VM that boots from the disk it converts. Only the host can then turn
     # on EFI, which is the moment that says whether the conversion left a Windows that starts.
     param([string]$Disk)
-    $id = 'external.system-mbr2gpt'
+    $id = Get-RowId -Id 'external.system-mbr2gpt'
     $name = 'sakcert-mbr2gpt'
     Invoke-Rig -Action 'VmCreate' -More @{ Disk = $Disk; ProofName = $name; Firmware = 'bios' }
     try {
@@ -359,14 +384,16 @@ $DataRows = @('external.file-level-data-recovery', 'external.bitlocker', 'extern
     'external.partition-move', 'external.cluster-size-change', 'external.primary-logical-conversion',
     'external.volume-serial-number')
 
-if ($PcFile -and @('ssd-device', 'hdd-device', 'data-device') -cnotcontains $Group) { throw "The group $Group runs on the VM rig. Only the device groups run on a physical PC" }
+if ($PcFile -and @('ssd-device', 'sanitize-device', 'hdd-device', 'data-device') -cnotcontains $Group) { throw "The group $Group runs on the VM rig. Only the device groups run on a physical PC" }
 if ($Group -clike '*-device' -and -not $PinFile) { throw "The group $Group needs -PinFile" }
 # After the checks above, so a device group with no pins is told that first.
 $Script:JobMinutes = if ($RowMinutes -gt 0) { $RowMinutes } else { Get-PmGroupJobMinutes -Group $Group -SsdBytes (Get-GroupSsdBytes) }
 New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
 switch ($Group) {
     'vhd' {
-        $wanted = if ($Rows.Count) { $Rows } else { $VhdRows + 'vhd.clear-disk-wipe' }
+        # The Windows 10 rig has no clear-disk-wipe copy: Hyper-V shows every rig disk as thin, and the app
+        # rightly refuses Wipe Disk's full format there.
+        $wanted = if ($Rows.Count) { $Rows } elseif ($RowPrefix) { $VhdRows } else { $VhdRows + 'vhd.clear-disk-wipe' }
         $onVhd = @($wanted | Where-Object { $_ -cne 'vhd.clear-disk-wipe' })
         if ($onVhd.Count) {
             Invoke-GuestRows -Ids $onVhd
@@ -413,11 +440,27 @@ switch ($Group) {
         Invoke-RowsOnThrowawayDisk -Ids $(if ($Rows.Count) { $Rows } else { @('external.ssd-retrim', 'external.ssd-secure-erase', 'external.hardware-wipe') }) `
             -Disk 'cert-ssd' -SizeMiB 8192 -DiskBus 'SataSolidState'
     }
+    'sata-virtual' {
+        $all = if ($Rows.Count) { $Rows } else {
+            @('sata.ssd-retrim', 'sata.ssd-secure-erase', 'sata.hardware-wipe', 'sata.allocate-free-space',
+                'sata.partition-move', 'sata.cluster-size-change', 'sata.volume-serial-number')
+        }
+        $solid = @($all | Where-Object { $_ -cin 'sata.ssd-retrim', 'sata.ssd-secure-erase', 'sata.hardware-wipe' })
+        $plain = @($all | Where-Object { $solid -cnotcontains $_ })
+        if ($solid.Count) { Invoke-RowsOnThrowawayDisk -Ids $solid -Disk 'cert-sata-ssd' -SizeMiB 8192 -DiskBus 'SataSolidState' }
+        if ($plain.Count) { Invoke-RowsOnThrowawayDisk -Ids $plain -Disk 'cert-sata' -SizeMiB 8192 -DiskBus 'Sata' }
+    }
     'usb-virtual' {
         Invoke-RowsOnThrowawayDisk -Ids $(if ($Rows.Count) { $Rows } else { @('external.usb-removable') }) -Disk 'cert-usb' -SizeMiB 8192 -DiskBus 'Usb'
     }
     'ssd-device' {
         $ids = if ($Rows.Count) { $Rows } else { @('external.ssd-retrim', 'external.ssd-secure-erase', 'external.hardware-wipe') }
+        Invoke-GuestRows -Ids $ids -More @{ PinFile = $PinFile }
+        Assert-RowsPassed -Ids $ids
+    }
+    'sanitize-device' {
+        # The refusal first: if the live row failed, the drive must already have shown it refuses.
+        $ids = if ($Rows.Count) { $Rows } else { @('sanitize.refused-mounted', 'sanitize.block-erase') }
         Invoke-GuestRows -Ids $ids -More @{ PinFile = $PinFile }
         Assert-RowsPassed -Ids $ids
     }

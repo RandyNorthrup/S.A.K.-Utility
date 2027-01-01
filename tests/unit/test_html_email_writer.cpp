@@ -9,6 +9,8 @@
 #include "sak/error_codes.h"
 #include "sak/html_email_writer.h"
 
+#include "../support/junction_fixture.h"
+
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -16,6 +18,22 @@
 #include <QTimeZone>
 
 #include <tuple>
+
+namespace {
+
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+
+sak::PstItemDetail plainItem(const QString& subject) {
+    sak::PstItemDetail item;
+    item.subject = subject;
+    item.sender_email = QStringLiteral("s@test.com");
+    item.body_plain = QStringLiteral("b");
+    item.date = QDateTime(QDate(2025, 1, 1), QTime(0, 0, 0), QTimeZone::utc());
+    return item;
+}
+
+}  // namespace
 
 class TestHtmlEmailWriter : public QObject {
     Q_OBJECT
@@ -457,6 +475,52 @@ private Q_SLOTS:
         QVERIFY(!content.contains("cid:"));  // no unresolved reference of any kind
     }
 
+    // An inline picture's type is read from its bytes (sak::imageMimeFromMagic): a JPEG, a GIF
+    // and a WebP are embedded as what they are, and a BMP never was embedded and still is not.
+    void inlineImageTypeIsReadFromItsBytes() {
+        QTemporaryDir temp_dir;
+        QVERIFY(temp_dir.isValid());
+        sak::HtmlEmailWriter writer(temp_dir.path(), false, false);
+
+        sak::PstItemDetail item = plainItem(QStringLiteral("Picture types"));
+        item.body_html = QStringLiteral(
+            "<p><img src=\"cid:jpg1\"><img src=\"cid:gif1\"><img src=\"cid:webp1\">"
+            "<img src=\"cid:bmp1\"></p>");
+        const QList<std::tuple<QString, QString, QByteArray>> pictures{
+            {QStringLiteral("a.jpg"),
+             QStringLiteral("jpg1"),
+             QByteArray::fromHex("FFD8FFE000104A46494600")},
+            {QStringLiteral("b.gif"),
+             QStringLiteral("gif1"),
+             QByteArray("GIF89a\x01\x00\x01\x00", 10)},
+            {QStringLiteral("c.webp"),
+             QStringLiteral("webp1"),
+             QByteArray("RIFF") + QByteArray::fromHex("24000000") + QByteArray("WEBPVP8 ")},
+            {QStringLiteral("d.bmp"),
+             QStringLiteral("bmp1"),
+             QByteArray::fromHex("424D46000000000000003600000028000000")},
+        };
+        QVector<QPair<QString, QByteArray>> pairs;
+        for (const auto& [name, content_id, bytes] : pictures) {
+            sak::PstAttachmentInfo att;
+            att.filename = name;
+            att.long_filename = name;
+            att.content_id = content_id;
+            item.attachments.append(att);
+            pairs.append({name, bytes});
+        }
+
+        auto result = writer.writeMessage(item, pairs, QString());
+        QVERIFY(result.has_value());
+        QFile file(result.value());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray content = file.readAll();
+        QVERIFY(content.contains("data:image/jpeg;base64,"));
+        QVERIFY(content.contains("data:image/gif;base64,"));
+        QVERIFY(content.contains("data:image/webp;base64,"));
+        QVERIFY(!content.contains("data:image/bmp"));
+    }
+
     // ====================================================================
     // B7-05: untrusted email HTML must not carry active content into the
     // saved page, and the page must ship a strict CSP.
@@ -613,6 +677,47 @@ private Q_SLOTS:
         const auto ok = writer.writeMessage(item, {}, QStringLiteral("sub"));
         QVERIFY(ok.has_value());
         QCOMPARE(ok.value(), root + QStringLiteral("/sub/x.html"));
+    }
+
+    // F-L4-3: an output folder planted as a junction received the page (mkpath accepted the link
+    // and QSaveFile wrote through it). The folder is now held without following a link and the
+    // page staged inside it, so the write is refused and the junction's target is untouched
+    // (HtmlEmailWriter::resolveMessageDirectory and writeMessage).
+    void htmlPageIsNeverWrittenThroughAJunctionedFolder() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString canary = root.filePath(QStringLiteral("canary"));
+        const QString link = root.filePath(QStringLiteral("picked"));
+        QVERIFY(sak::test::createCanary(canary, kCanaryName, kCanaryBytes));
+        QVERIFY(sak::test::createJunction(link, canary));
+        sak::HtmlEmailWriter writer(link, false, false);
+
+        const auto result = writer.writeMessage(plainItem(QStringLiteral("x")), {}, QString());
+        QVERIFY(!result.has_value());
+        QCOMPARE(result.error(), sak::error_code::write_error);
+        QVERIFY(sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes));
+        QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System).size(), 1);
+    }
+
+    // The same for the message's "_files" folder planted as a junction: no attachment lands in
+    // its target, and no page is left advertising one (HtmlEmailWriter::saveFileAttachments).
+    void attachmentsAreNeverSavedThroughAJunctionedFilesFolder() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString canary = root.filePath(QStringLiteral("canary"));
+        const QString out = root.filePath(QStringLiteral("out"));
+        QVERIFY(QDir().mkpath(out));
+        QVERIFY(sak::test::createCanary(canary, kCanaryName, kCanaryBytes));
+        QVERIFY(sak::test::createJunction(out + QStringLiteral("/Att_files"), canary));
+        sak::HtmlEmailWriter writer(out, false, false);
+
+        QVector<QPair<QString, QByteArray>> attachments;
+        attachments.append({QStringLiteral("doc.pdf"), QByteArray("DATA")});
+        const auto result = writer.writeMessage(plainItem(QStringLiteral("Att")), attachments, {});
+        QVERIFY(!result.has_value());
+        QVERIFY(!QFile::exists(out + QStringLiteral("/Att.html")));
+        QVERIFY(sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes));
+        QCOMPARE(QDir(canary).entryList(QDir::Files | QDir::Hidden | QDir::System).size(), 1);
     }
 };
 

@@ -14,7 +14,7 @@ namespace sak {
 /// A buffer for readLineIntoBuffer that can hold a line of @p longest_line bytes. readLine keeps
 /// one byte for its terminator. Its pages are not touched until a line needs them.
 [[nodiscard]] inline QByteArray makeLineBuffer(qint64 longest_line) {
-    return QByteArray(static_cast<qsizetype>(longest_line) + 1, Qt::Uninitialized);
+    return {static_cast<qsizetype>(longest_line) + 1, Qt::Uninitialized};
 }
 
 /// The next line of @p device, read into @p buffer, which the caller keeps between calls. A line

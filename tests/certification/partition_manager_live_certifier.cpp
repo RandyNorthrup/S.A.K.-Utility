@@ -1172,9 +1172,15 @@ bool isInventoryMsrAnnotation(const sak::PartitionVolumeInfo& volume) {
     // Accept its exact representation only; any identity, geometry, protection,
     // probe detail or error requires refusal, not a guessed nonmountable state.
     const sak::PartitionVolumeInfo annotation{
+        .volume_guid = QString(),
+        .drive_letter = QString(),
+        .label = QString(),
         .file_system = QStringLiteral("Other"),
         .file_system_source = sak::PartitionFileSystemDetector::inferredProtectedSource(),
-        .health_status = QStringLiteral("Reserved")};
+        .file_system_details = QStringList(),
+        .health_status = QStringLiteral("Reserved"),
+        .dirty_bit_error = QString(),
+        .bitlocker_state_error = QString()};
     const auto fields = [](const sak::PartitionVolumeInfo& value) {
         return std::tie(value.volume_guid,
                         value.drive_letter,

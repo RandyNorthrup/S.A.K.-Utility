@@ -1,0 +1,24 @@
+{
+  "kind": "step",
+  "title": "Check Microsoft Defender status",
+  "sub": "Real-time protection, signature age and last scans, read only",
+  "body": "Read Defender's status without changing anything. Look for real-time protection off, signatures more than a few days old, or a running mode of Passive or EDR Block Mode, which means another antivirus product is in charge. The second section lists the antivirus products Windows Security knows about. If Defender's status cannot be read, it may be turned off by another product or by policy: say so in the report rather than guessing.",
+  "checks": [
+    "Real-time protection is on, or the reason it is off is known",
+    "Signature age is noted in days",
+    "Any other antivirus product in charge is named"
+  ],
+  "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+      "command": "$ErrorActionPreference='Continue'; Write-Output '== Microsoft Defender =='; try { Get-MpComputerStatus -ErrorAction Stop | Select-Object AMRunningMode,AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,BehaviorMonitorEnabled,IoavProtectionEnabled,IsTamperProtected,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,AntivirusSignatureAge,QuickScanAge,FullScanAge } catch { Write-Output ('[warning] Microsoft Defender status unavailable: {0}' -f $_.Exception.Message) }; Write-Output '== Antivirus products registered with Windows Security =='; try { Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | Select-Object displayName,productState,timestamp } catch { Write-Output ('[warning] Windows Security product list unavailable: {0}' -f $_.Exception.Message) }",
+      "timeout_seconds": 60,
+      "requires_admin": false,
+      "max_output_bytes": 262144
+    }
+  },
+  "risk": "read_only",
+  "evidence": "Defender's running mode, real-time protection state, signature version and age, and last scan ages from the step output.",
+  "origin": "Built-in workflow written for S.A.K. 0.10.0."
+}

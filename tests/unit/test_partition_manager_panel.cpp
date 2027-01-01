@@ -4,6 +4,7 @@
 #include "sak/color_constants.h"
 #include "sak/detachable_log_window.h"
 #include "sak/layout_constants.h"
+#include "sak/panel_chrome.h"
 #include "sak/partition_apfs_writer.h"
 #include "sak/partition_executor.h"
 #include "sak/partition_file_system_detector.h"
@@ -16,6 +17,7 @@
 #include "sak/storage_inventory_worker.h"
 #include "sak/style_constants.h"
 #include "sak/view_empty_state.h"
+#include "sak/widget_helpers.h"
 #include "sak/windows11_theme.h"
 
 #include <QAbstractItemDelegate>
@@ -33,6 +35,7 @@
 #include <QFileDialog>
 #include <QFrame>
 #include <QHash>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
 #include <QImage>
@@ -120,10 +123,13 @@ private Q_SLOTS:
     void wipeAcknowledgementsShareOneIndent();
     void wizardsTitleEveryPageInTheHeader();
     void diskMapLegendContainsCommercialColorRoles();
+    void thePendingCountIsInTheStatusBar();
     void diskMapLegendColorsMatchRenderedRoles();
     void unallocatedRoleUsesDarkGrayPalette();
     void ribbonButtonsUseIcons8SvgSources();
     void theRefreshIconStandsOutOnItsBlueButton();
+    void ribbonIconsAreDrawnAtTheirDeviceSize();
+    void themedIconPixmapIsTheDeviceSizeAskedFor();
     void diskMapUsesCompactSpacing();
     void diskMapHighlightsOnlySelectedPartition();
     void diskMapHighlightsSelectedDiskRow();
@@ -220,6 +226,8 @@ private Q_SLOTS:
     void diskDefragShowsOptimizeDialog();
     void diskDefragWaitsForApplyOnADriveWindowsCannotName();
     void ssdSecureEraseShowsQueueDialog();
+    void sanitizeDialogOffersOnlyWhatTheDriveReports();
+    void sanitizeQueuesOnlyAfterTheTypedConfirmation();
     void ssdSecureEraseNamesTheBusItSees();
     void readOnlyScansRunNowWithoutQueueing();
     void checkFileSystemSaysToWaitBeforeUnplugging();
@@ -270,11 +278,10 @@ constexpr int kPreviewDragTargetEndMegabytes = 448;
 constexpr int kPreviewDragExpectedSizeMegabytes = 300;
 constexpr int kHorizontalMarginCount = 2;
 constexpr int kRenderedSegmentFillLightness = 160;
-constexpr int kRenderedSegmentUsedDarkness = 118;
 constexpr int kModalWatchdogMs = 1500;
 constexpr double kWcagTextContrast = 4.5;
 
-/// WCAG 2 contrast ratio between two colours, 1 to 21.
+/// WCAG 2 contrast ratio between two colors, 1 to 21.
 double wcagContrast(const QColor& first, const QColor& second) {
     const auto luminance = [](const QColor& color) {
         const auto linear = [](double channel) {
@@ -290,7 +297,7 @@ double wcagContrast(const QColor& first, const QColor& second) {
 
 /// WCAG 2's bar for a graphic a person needs to see: 3:1 from what is around it.
 constexpr double kWcagGraphicContrast = 3.0;
-/// A pixel this opaque is the drawing's own colour, not its anti-aliased rim.
+/// A pixel this opaque is the drawing's own color, not its anti-aliased rim.
 constexpr int kSolidInkAlpha = 250;
 /// Fewer solid pixels than this is not a drawing to judge.
 constexpr int kLeastSolidInkPixels = 20;
@@ -795,8 +802,8 @@ QColor averageColor(const QImage& image, const QRect& rect) {
 // its interior -- i.e. it actually paints a rounded fill. Forces the fill role(s) (Base, and
 // AlternateBase for a gradient tile) to a distinct marker and selected=false, renders only this
 // widget's paintEvent (empty flags: no child overpaint, no auto background fill) onto a
-// contrasting ground, and samples centre vs corner. Non-vacuous: a square fill would tint the
-// corner the fill marker and fail cornerClipped, while the centre pixel proves the body is filled.
+// contrasting ground, and samples center vs corner. Non-vacuous: a square fill would tint the
+// corner the fill marker and fail cornerClipped, while the center pixel proves the body is filled.
 bool rendersRoundedCorners(QWidget* widget) {
     const QColor fillMarker(255, 0, 0);
     const QColor groundMarker(0, 0, 255);
@@ -819,7 +826,7 @@ bool rendersRoundedCorners(QWidget* widget) {
 // renders as a flat text link, not a filled/bordered button. The widget is made wide so the
 // right-edge strip is clear of the left-aligned icon/text, then only its own paintEvent is
 // rendered (empty flags: no auto background fill) over a ground marker and the strip is sampled.
-// A filled or bordered button paints that strip a non-ground colour and fails -- which is exactly
+// A filled or bordered button paints that strip a non-ground color and fails -- which is exactly
 // the "should not render as filled buttons" counterfactual this certifies against.
 bool paintsFlatRightEdge(QWidget* widget) {
     const QColor ground(0, 0, 255);
@@ -885,6 +892,52 @@ sak::PartitionInventory modalTargetBindingInventoryFixture() {
     disk.size_bytes = second.offset_bytes + second.size_bytes;
     inventory.layout_hash = QStringLiteral("modal-target-binding-layout");
     return inventory;
+}
+
+// The drive letter of every volume in @p inventory, upper case.
+QStringList fixtureDriveLetters(const sak::PartitionInventory& inventory) {
+    QStringList letters;
+    for (const auto& disk : inventory.disks) {
+        for (const auto& partition : disk.partitions) {
+            if (partition.volume) {
+                letters.append(partition.volume->drive_letter.left(1).toUpper());
+            }
+        }
+    }
+    return letters;
+}
+
+// The first letter, from Z down, that is not in @p used.
+QString spareDriveLetter(const QStringList& used) {
+    for (char letter = 'Z'; letter >= 'A'; --letter) {
+        const QString spare = QString(QLatin1Char(letter));
+        if (!used.contains(spare)) {
+            return spare;
+        }
+    }
+    return {};
+}
+
+// Create Image refuses a destination on the source disk by its drive letter, and the fixture's
+// volumes have letters of their own (D among them), while the test's temporary folder may be on
+// any drive (a CI build tree is on D:). Each fixture volume on @p destination's drive takes a
+// letter, from Z down, that no fixture volume has and that is not that drive.
+void moveFixtureVolumesOffDrive(sak::PartitionInventory& inventory, const QString& destination) {
+    if (destination.size() < 2 || !destination.at(0).isLetter() ||
+        destination.at(1) != QLatin1Char(':')) {
+        return;
+    }
+    const QString drive = destination.left(1).toUpper();
+    QStringList used = fixtureDriveLetters(inventory);
+    used.append(drive);
+    for (auto& disk : inventory.disks) {
+        for (auto& partition : disk.partitions) {
+            if (partition.volume && partition.volume->drive_letter.left(1).toUpper() == drive) {
+                partition.volume->drive_letter = spareDriveLetter(used);
+                used.append(partition.volume->drive_letter);
+            }
+        }
+    }
 }
 
 sak::PartitionInventory imageSourceMappingInventory() {
@@ -1330,6 +1383,10 @@ void verifySingleQueuedOperation(sak::PartitionManagerPanel* panel, const QStrin
     QVERIFY2(queue != nullptr, "Pending operation queue should exist");
     QCOMPARE(queue->count(), 1);
     QCOMPARE(queue->item(0)->text(), text);
+    // The count is the status bar's primary, not a label over the queue (owner, 2026-11-19).
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(panel);
+    QVERIFY(chrome != nullptr);
+    QCOMPARE(chrome->primary(), QStringLiteral("1 Operation Pending"));
 }
 
 void queueExtFormatAndVerify() {
@@ -2049,6 +2106,7 @@ void PartitionManagerPanelTests::createImageAlwaysRequestsFullVerification() {
         volume.volume_guid =
             QStringLiteral("\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\");
     }
+    moveFixtureVolumesOffDrive(inventory, destination.path());
     panel.setTestInventoryForReview(inventory);
     auto* table = panel.findChild<QTableWidget*>();
     QVERIFY(table != nullptr);
@@ -2393,14 +2451,55 @@ void PartitionManagerPanelTests::diskMapLegendContainsCommercialColorRoles() {
                                     QStringLiteral("Mirrored"),
                                     QStringLiteral("RAID5"),
                                     QStringLiteral("Unallocated")};
-    const auto swatches = panel.findChildren<QFrame*>(QStringLiteral("partitionLegendSwatch"));
+    // The map's color key is the status bar's legend while the panel is shown (owner,
+    // 2026-11-19), not swatches of the panel's own in the Log switch's row.
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(&panel);
+    QVERIFY(chrome != nullptr);
     QStringList actualRoles;
-    for (auto* swatch : swatches) {
-        actualRoles.append(swatch->property("colorRole").toString());
+    for (const auto& entry : chrome->legend()) {
+        actualRoles.append(entry.label);
+        QVERIFY2(!entry.tool_tip.isEmpty(), qPrintable(entry.label));
     }
-    for (const auto& role : expectedRoles) {
-        QVERIFY2(actualRoles.contains(role),
-                 qPrintable(QStringLiteral("Missing partition legend role: %1").arg(role)));
+    QCOMPARE(actualRoles, expectedRoles);
+    QVERIFY(panel.findChildren<QFrame*>(QStringLiteral("partitionLegendSwatch")).isEmpty());
+    // The footer row holds the Log switch, its stretch and the footer host: nothing a panel put
+    // in it by hand after addLogFooter.
+    const sak::LogToggleSwitch* toggle = panel.logToggle();
+    QVERIFY(toggle != nullptr);
+    const QHBoxLayout* footer = nullptr;
+    for (const QHBoxLayout* row : panel.findChildren<QHBoxLayout*>()) {
+        if (row->indexOf(toggle) >= 0) {
+            footer = row;
+        }
+    }
+    QVERIFY2(footer != nullptr, "the Log switch is in no row");
+    int spacers = 0;
+    for (int index = 0; index < footer->count(); ++index) {
+        // Not const: QLayoutItem::spacerItem() is not a const member.
+        QLayoutItem* item = footer->itemAt(index);
+        if (item->spacerItem() != nullptr) {
+            ++spacers;
+            continue;
+        }
+        const QWidget* widget = item->widget();
+        QVERIFY2(widget == toggle || qobject_cast<const sak::PanelFooterHost*>(widget) != nullptr,
+                 qPrintable(widget == nullptr
+                                ? QStringLiteral("a layout")
+                                : QString::fromLatin1(widget->metaObject()->className())));
+    }
+    QCOMPARE(spacers, 1);
+}
+
+// "0 Operations Pending" was a label over the queue. A count is status (owner, 2026-11-19): it is
+// the status bar's primary while the panel is shown (verifySingleQueuedOperation reads it after a
+// queued operation).
+void PartitionManagerPanelTests::thePendingCountIsInTheStatusBar() {
+    sak::PartitionManagerPanel panel;
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(&panel);
+    QVERIFY(chrome != nullptr);
+    QCOMPARE(chrome->primary(), QStringLiteral("0 Operations Pending"));
+    for (const QLabel* label : panel.findChildren<QLabel*>()) {
+        QVERIFY2(!label->text().contains(QStringLiteral("Pending")), qPrintable(label->text()));
     }
 }
 
@@ -2412,29 +2511,11 @@ void PartitionManagerPanelTests::diskMapLegendColorsMatchRenderedRoles() {
     QVERIFY(QTest::qWaitForWindowExposed(&panel));
     QApplication::processEvents();
 
-    QHash<QString, QString> legendColors;
-    const auto swatches = panel.findChildren<QFrame*>(QStringLiteral("partitionLegendSwatch"));
-    for (auto* swatch : swatches) {
-        const QString role = swatch->property("colorRole").toString();
-        const QColor expectedColor(swatch->property("colorValue").toString());
-        const QImage image = swatch->grab().toImage();
-        // UI review F13: the swatch shows the shades the map paints for its role -- free space
-        // on the right, used space on the left (all free for Unallocated) -- not the base colour
-        // no segment is drawn in.
-        const QColor freeShade = averageColor(image,
-                                              QRect(image.width() - 6, 4, 3, image.height() - 8));
-        QVERIFY2(colorDistance(freeShade, expectedColor.lighter(kRenderedSegmentFillLightness)) <
-                     30,
-                 qPrintable(
-                     QStringLiteral("Legend swatch for %1 lacks the map's free shade").arg(role)));
-        if (role != QStringLiteral("Unallocated")) {
-            const QColor usedShade = averageColor(image, QRect(3, 4, 3, image.height() - 8));
-            QVERIFY2(
-                colorDistance(usedShade, expectedColor.darker(kRenderedSegmentUsedDarkness)) < 30,
-                qPrintable(
-                    QStringLiteral("Legend swatch for %1 lacks the map's used shade").arg(role)));
-        }
-        legendColors.insert(role, expectedColor.name());
+    QHash<QString, QColor> legendColors;
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(&panel);
+    QVERIFY(chrome != nullptr);
+    for (const auto& entry : chrome->legend()) {
+        legendColors.insert(entry.label, entry.colour);
     }
 
     QHash<QString, QString> segmentColors;
@@ -2465,7 +2546,15 @@ void PartitionManagerPanelTests::diskMapLegendColorsMatchRenderedRoles() {
     for (const auto& role : expectedRoles) {
         QVERIFY2(segmentColors.contains(role),
                  qPrintable(QStringLiteral("Missing rendered disk-map role: %1").arg(role)));
-        QCOMPARE(segmentColors.value(role), legendColors.value(role));
+        QVERIFY2(legendColors.contains(role),
+                 qPrintable(QStringLiteral("Missing legend role: %1").arg(role)));
+        // UI review F13: the key shows the shade the map fills its role with, not the base color
+        // no segment is drawn in.
+        const QColor fill =
+            QColor(segmentColors.value(role)).lighter(kRenderedSegmentFillLightness);
+        QVERIFY2(colorDistance(legendColors.value(role), fill) < 30,
+                 qPrintable(QStringLiteral("the %1 key is %2, the map fills it %3")
+                                .arg(role, legendColors.value(role).name(), fill.name())));
     }
 }
 
@@ -2477,30 +2566,28 @@ void PartitionManagerPanelTests::unallocatedRoleUsesDarkGrayPalette() {
     QVERIFY(QTest::qWaitForWindowExposed(&panel));
     QApplication::processEvents();
 
-    QFrame* unallocatedSwatch = nullptr;
-    const auto swatches = panel.findChildren<QFrame*>(QStringLiteral("partitionLegendSwatch"));
-    for (auto* swatch : swatches) {
-        if (swatch->property("colorRole").toString() == QStringLiteral("Unallocated")) {
-            unallocatedSwatch = swatch;
-            break;
+    const sak::PanelChrome* chrome = sak::PanelChrome::find(&panel);
+    QVERIFY(chrome != nullptr);
+    std::optional<QColor> unallocated_key;
+    for (const auto& entry : chrome->legend()) {
+        if (entry.label == QStringLiteral("Unallocated")) {
+            unallocated_key = entry.colour;
         }
     }
-    QVERIFY2(unallocatedSwatch != nullptr, "Unallocated legend swatch should exist");
-    const QColor unallocatedColor(unallocatedSwatch->property("colorValue").toString());
-    QVERIFY2(unallocatedColor.lightness() < 110, "Unallocated should be dark gray, not white");
-    const QImage swatchImage = unallocatedSwatch->grab().toImage();
-    const QColor renderedSwatch =
-        averageColor(swatchImage, QRect(3, 3, swatchImage.width() - 6, swatchImage.height() - 6));
-    QVERIFY2(renderedSwatch.lightness() < 130,
-             "Rendered Unallocated swatch should be dark gray, not white");
+    QVERIFY2(unallocated_key.has_value(), "Unallocated legend entry should exist");
+    QVERIFY2(unallocated_key->lightness() < 130,
+             "the Unallocated key should be dark gray, not white");
 
     const auto segments = panel.findChildren<QWidget*>(QStringLiteral("partitionDiskMapSegment"));
     const auto it = std::find_if(segments.cbegin(), segments.cend(), [](const QWidget* segment) {
         return segment->property("innerColorRole").toString() == QStringLiteral("Unallocated");
     });
     QVERIFY2(it != segments.cend(), "Unallocated disk-map segment should render");
-    QCOMPARE((*it)->property("innerColorValue").toString(),
-             unallocatedSwatch->property("colorValue").toString());
+    const QColor unallocated_color((*it)->property("innerColorValue").toString());
+    QVERIFY2(unallocated_color.lightness() < 110, "Unallocated should be dark gray, not white");
+    QVERIFY2(colorDistance(*unallocated_key,
+                           unallocated_color.lighter(kRenderedSegmentFillLightness)) < 30,
+             qPrintable(unallocated_key->name()));
 }
 
 namespace {
@@ -2521,9 +2608,44 @@ qint64 totalSaturation(const QImage& image) {
 bool disabledIconIsGreyed(const QIcon& icon, const QSize& probe) {
     const qint64 normal = totalSaturation(icon.pixmap(probe, QIcon::Normal).toImage());
     const qint64 disabled = totalSaturation(icon.pixmap(probe, QIcon::Disabled).toImage());
-    // The style's greyed pixmap has next to no colour left; a scaled copy of the colour artwork
+    // The style's grayed pixmap has next to no color left; a scaled copy of the color artwork
     // keeps nearly all of it.
     return normal == 0 || disabled * 4 < normal;
+}
+
+/// What is wrong with @p button's icon in @p mode, asked for at the button's icon size and device
+/// pixel ratio, as the style asks: its drawing is exactly iconSize * devicePixelRatio device
+/// pixels (one built at the ratio applied twice is larger and Qt shrinks it to fit), it maps 1:1
+/// onto the icon's box, and it has ink. Empty when nothing is.
+QString ribbonIconDrawingProblem(const QToolButton& button, QIcon::Mode mode) {
+    const qreal dpr = button.devicePixelRatioF();
+    const QSize device_icon = (QSizeF(button.iconSize()) * dpr).toSize();
+    const QPixmap drawing = button.icon().pixmap(button.iconSize(), dpr, mode, QIcon::Off);
+    const QString which = QStringLiteral("%1 (%2)").arg(button.text(),
+                                                        mode == QIcon::Normal
+                                                            ? QStringLiteral("normal")
+                                                            : QStringLiteral("disabled"));
+    if (drawing.size() != device_icon) {
+        return QStringLiteral("%1 is %2 x %3 device px, not %4 x %5 at ratio %6")
+            .arg(which)
+            .arg(drawing.width())
+            .arg(drawing.height())
+            .arg(device_icon.width())
+            .arg(device_icon.height())
+            .arg(dpr);
+    }
+    if (drawing.deviceIndependentSize().toSize() != button.iconSize()) {
+        return which + QStringLiteral(" is not drawn 1:1 into its icon box");
+    }
+    const QImage image = drawing.toImage().convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (qAlpha(image.pixel(x, y)) > 0) {
+                return {};
+            }
+        }
+    }
+    return which + QStringLiteral(" draws nothing");
 }
 
 }  // namespace
@@ -2569,9 +2691,9 @@ void PartitionManagerPanelTests::ribbonButtonsUseIcons8SvgSources() {
         QVERIFY(iconBytes.contains("viewBox"));
         QCOMPARE(button->property("iconModes").toString(),
                  QStringLiteral("Normal,Disabled,Active,Selected"));
-        // UI review F15: the disabled pixmap is the greyed artwork, not the colour file again.
+        // UI review F15: the disabled pixmap is the grayed artwork, not the color file again.
         QVERIFY2(disabledIconIsGreyed(button->icon(), button->iconSize()),
-                 qPrintable(QStringLiteral("%1's disabled icon is as colourful as its normal one")
+                 qPrintable(QStringLiteral("%1's disabled icon is as colorful as its normal one")
                                 .arg(it.key())));
         const auto disabledIconSize =
             button->icon().actualSize(QSize(30, 30), QIcon::Disabled, QIcon::Off);
@@ -2598,7 +2720,7 @@ void PartitionManagerPanelTests::ribbonButtonsUseIcons8SvgSources() {
 // (#1565C0), all but vanished on its blue ribbon button: 1.04:1 on the gradient's middle stop
 // (1.00:1 on the light theme's bottom stop). Its solid ink stands 3:1 or more, WCAG's bar for a
 // graphic, from every stop of the button's gradient in both themes: over the ribbon's fill as the
-// panel makes it (the window colour, lighter), and over the page itself, which the theme's
+// panel makes it (the window color, lighter), and over the page itself, which the theme's
 // transparent QFrame rule may show through.
 void PartitionManagerPanelTests::theRefreshIconStandsOutOnItsBlueButton() {
     // Put back exactly what was there: the tests after this one draw the disk map with no theme
@@ -2635,6 +2757,58 @@ void PartitionManagerPanelTests::theRefreshIconStandsOutOnItsBlueButton() {
             }
         }
     }
+}
+
+// At scale 1.5 the ribbon's 30 px icons (45 device px) came from 68 px drawings: the shared
+// ButtonIconEngine (Scan Disks' white glyph) asked its drawing for the device size it was handed
+// with the application's ratio applied again, and Qt shrank the result to fit. Every ribbon
+// button's icon, asked for at the button's icon size and ratio, enabled and disabled, is a drawing
+// of exactly iconSize * devicePixelRatio device pixels, drawn 1:1 into the icon's box, with ink
+// in it. Run at 1.5 as test_partition_manager_panel_icons_scaled.
+void PartitionManagerPanelTests::ribbonIconsAreDrawnAtTheirDeviceSize() {
+    sak::PartitionManagerPanel panel;
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    const auto buttons = panel.findChildren<QToolButton*>(QStringLiteral("partitionRibbonButton"));
+    QVERIFY(!buttons.isEmpty());
+    QVERIFY2(refreshRibbonButton(panel) != nullptr, "Scan Disks (ButtonIconEngine) is missing");
+    QStringList wrong;
+    for (const QToolButton* button : buttons) {
+        for (const QIcon::Mode mode : {QIcon::Normal, QIcon::Disabled}) {
+            const QString problem = ribbonIconDrawingProblem(*button, mode);
+            if (!problem.isEmpty()) {
+                wrong << problem;
+            }
+        }
+    }
+    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("; "))));
+}
+
+// ThemedIconEngine (themedIcon: Partition Manager's ribbon, menus, table and disk map) is handed a
+// size already in device pixels by pixmap(), and asked its drawing for it through the QIcon
+// overload that applies the application's ratio again: at 150 % a direct caller asking for 45
+// device px got 68. Qt's own drawing goes through scaledPixmap, which was right. Both paths, at
+// an explicit ratio of 1.5: through QIcon (scaledPixmap), exactly round(30 * 1.5) device px at
+// ratio 1.5; straight from the engine at that device size, exactly that many px, with no ratio on
+// top. The direct call can only go wrong where the application's ratio is not 1, so it is also
+// run at scale 1.5 as test_partition_manager_panel_icons_scaled.
+void PartitionManagerPanelTests::themedIconPixmapIsTheDeviceSizeAskedFor() {
+    // The ribbon's icon size, at the ratio the bug was seen at; neither read from the platform.
+    constexpr int kLogicalIconPx = 30;
+    constexpr qreal kRatio = 1.5;
+    const QString path = QStringLiteral(":/icons/icons/icons8-pm-disk.svg");
+    const int device_px = qRound(kLogicalIconPx * kRatio);
+    const QSize device(device_px, device_px);
+
+    const QPixmap scaled = sak::themedIcon(path).pixmap(
+        QSize(kLogicalIconPx, kLogicalIconPx), kRatio, QIcon::Normal, QIcon::Off);
+    QCOMPARE(scaled.size(), device);
+    QCOMPARE(scaled.devicePixelRatio(), kRatio);
+
+    sak::ThemedIconEngine engine(path);
+    const QPixmap direct = engine.pixmap(device, QIcon::Normal, QIcon::Off);
+    QCOMPARE(direct.size(), device);
+    QCOMPARE(direct.devicePixelRatio(), sak::kThemedIconSourceDevicePixelRatio);
 }
 
 void PartitionManagerPanelTests::diskMapUsesCompactSpacing() {
@@ -2801,7 +2975,7 @@ sak::PartitionDiskInfo windowsSystemDiskFixture() {
     return disk;
 }
 
-/// Runs of segment colour along row @p y of @p bar, inset from its rounded ends; @p base between.
+/// Runs of segment color along row @p y of @p bar, inset from its rounded ends; @p base between.
 int segmentRunsAlong(const QImage& drawn, const QRect& bar, int y, const QColor& base) {
     int runs = 0;
     bool in_run = false;
@@ -2813,7 +2987,7 @@ int segmentRunsAlong(const QImage& drawn, const QRect& bar, int y, const QColor&
     return runs;
 }
 
-/// The colours along row @p y of @p bar, each run once, for a failure message.
+/// The colors along row @p y of @p bar, each run once, for a failure message.
 QString rowColours(const QImage& drawn, const QRect& bar, int y, const QColor& base) {
     QStringList runs;
     QRgb last = 0;
@@ -2907,8 +3081,8 @@ QImage contextMenuActionIcon(QWidget* target, const QString& text) {
 }  // namespace
 
 // Review 5 (RG5, Z7): the review bars named EFI, MSR and Recovery but drew them at a 24 px floor
-// that fitted only "EFI"; neighbouring partitions, one colour there, ran together with no divider
-// (EFI and MSR one block); and the free-space grey was #6a7685 in the bars and #707d8d on the map.
+// that fitted only "EFI"; neighboring partitions, one color there, ran together with no divider
+// (EFI and MSR one block); and the free-space gray was #6a7685 in the bars and #707d8d on the map.
 void PartitionManagerPanelTests::reviewBarsNameAndDivideEveryPartition() {
     const sak::PartitionDiskInfo disk = windowsSystemDiskFixture();
     constexpr int kBarWidth = 900;
@@ -2918,7 +3092,7 @@ void PartitionManagerPanelTests::reviewBarsNameAndDivideEveryPartition() {
                           QStringLiteral("C:"),
                           QStringLiteral("Recovery")}));
 
-    // Four partitions, four runs of colour along the source bar, a line of the colour under the
+    // Four partitions, four runs of color along the source bar, a line of the color under the
     // bar between each two. Read above the labels, which can be white.
     QRect source_bar;
     QRect target_bar;
@@ -2929,7 +3103,7 @@ void PartitionManagerPanelTests::reviewBarsNameAndDivideEveryPartition() {
     QVERIFY2(segmentRunsAlong(drawn, source_bar, y, base) == 4,
              qPrintable(rowColours(drawn, source_bar, y, base)));
 
-    // The target is twice the source: its last segment is free space, drawn in the map's grey.
+    // The target is twice the source: its last segment is free space, drawn in the map's gray.
     const QColor bar_free = drawn.pixelColor(target_bar.right() - 10, target_bar.top() + 2);
     sak::PartitionInventory inventory;
     inventory.disks = {withFreeSecondHalf(disk)};
@@ -3005,7 +3179,7 @@ void PartitionManagerPanelTests::theDiskDrawingFollowsTheTheme() {
     }
     // The disk map's tile paints its icon itself, with nothing to read it back by: no icon the
     // panel shows is built straight from a path, every one goes through themedIcon. (The ribbon's
-    // greyed Disabled drawing is made from a pixmap of its file; no ribbon icon has a dark one.)
+    // grayed Disabled drawing is made from a pixmap of its file; no ribbon icon has a dark one.)
     const QString source = readRepoSource(QStringLiteral("src/gui/partition_manager_panel.cpp"));
     static const QRegularExpression kPlainIcon(
         QStringLiteral(R"(\bQIcon\((k\w+|\w*icon_path)\)(?!\.pixmap))"));
@@ -3794,7 +3968,7 @@ void PartitionManagerPanelTests::applyPreviewPreservesTrailingFreeSpan() {
 
 // UI review F14, dark review DF5: the before/after bars drew partitions in a neon green no token
 // names and free space in a palette shade that went pale in dark, under labels in the palette's
-// text colour, which vanished on it. They use the disk map's colours, and labels that read.
+// text color, which vanished on it. They use the disk map's colors, and labels that read.
 void PartitionManagerPanelTests::applyPreviewUsesTheMapColoursAndReadableLabels() {
     sak::PartitionDiskInfo disk;
     disk.disk_number = sak::DiskNumber{0};
@@ -3806,7 +3980,7 @@ void PartitionManagerPanelTests::applyPreviewUsesTheMapColoursAndReadableLabels(
     data.size_bytes = 300;
     disk.partitions.append(data);
     disk.unallocated_regions.append({sak::DiskNumber{0}, 300, 700});
-    // A new partition is drawn in the full partition colour, the case where white read 3.3:1.
+    // A new partition is drawn in the full partition color, the case where white read 3.3:1.
     sak::PartitionOperation create;
     create.type = sak::PartitionOperationType::Create;
     create.target.kind = sak::PartitionTargetKind::Unallocated;
@@ -4867,7 +5041,7 @@ void PartitionManagerPanelTests::resizeSupportLineStaysWholeWhenItWraps() {
     QVERIFY2(cut.isEmpty(), qPrintable(cut.join(u'\n')));
 }
 
-// UI review F43: the wipe dialogs' acknowledgements started 60 px and 21 px from the edge.
+// UI review F43: the wipe dialogs' acknowledgments started 60 px and 21 px from the edge.
 void PartitionManagerPanelTests::wipeAcknowledgementsShareOneIndent() {
     const auto confirmIndent = [](int row, const QString& confirm_name) {
         sak::PartitionManagerPanel panel;
@@ -4899,7 +5073,7 @@ void PartitionManagerPanelTests::wipeAcknowledgementsShareOneIndent() {
 }
 
 // UI re-check R2: the darkened success and warning fills left the size preview's dark label at
-// 3.5:1. Over the fill the label takes the colour that reads on it.
+// 3.5:1. Over the fill the label takes the color that reads on it.
 void PartitionManagerPanelTests::sizePreviewLabelsReadOnTheirFill() {
     sak::PartitionManagerPanel panel;
     auto* table = panel.findChild<QTableWidget*>();
@@ -4929,7 +5103,7 @@ void PartitionManagerPanelTests::sizePreviewLabelsReadOnTheirFill() {
                     }
                 }
             }
-            // The text's own pixels: the most contrasting colour well inside the fill, away from
+            // The text's own pixels: the most contrasting color well inside the fill, away from
             // its edges and the drag handles at either end.
             constexpr int kAwayFromEdges = 12;
             const QRect inside = filled.adjusted(kAwayFromEdges, 2, -kAwayFromEdges, -2);
@@ -5095,9 +5269,9 @@ void PartitionManagerPanelTests::migrateWizardFinishWaitsForTheAcknowledgement()
 }
 
 // Review 6's first picture (Z7): in the real Copy Disk wizard the review bars had no line between
-// EFI and MSR, or MSR and C:. The line took the preview's own Base colour, which a wizard page's
+// EFI and MSR, or MSR and C:. The line took the preview's own Base color, which a wizard page's
 // style sheet makes transparent. In the wizard, under the theme, in both themes: a line of the
-// application's base colour between the two partitions of the source bar.
+// application's base color between the two partitions of the source bar.
 void PartitionManagerPanelTests::copyDiskReviewDividesItsPartitionsInTheWizard() {
     const auto light =
         qScopeGuard([] { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
@@ -5174,7 +5348,7 @@ void PartitionManagerPanelTests::recoveryWizardWriteBackWaitsForTheAcknowledgeme
         }
         auto* review = wizard->currentPage();
         QCOMPARE(box->parentWidget(), static_cast<QWidget*>(review));
-        // The scan alone writes nothing and needs no acknowledgement.
+        // The scan alone writes nothing and needs no acknowledgment.
         QVERIFY(review->isComplete());
         write_back->setChecked(true);
         QVERIFY2(!review->isComplete(), "Finish is on for a write-back nobody acknowledged");
@@ -5416,6 +5590,7 @@ void PartitionManagerPanelTests::createImageOverAnExistingFileCarriesTheDialogsA
         sak::PartitionManagerPanel panel;
         auto inventory = modalTargetBindingInventoryFixture();
         inventory.disks[0].is_offline = false;
+        moveFixtureVolumesOffDrive(inventory, destination.path());
         panel.setTestInventoryForReview(inventory);
         auto* table = panel.findChild<QTableWidget*>();
         QVERIFY(table != nullptr);
@@ -5433,11 +5608,20 @@ void PartitionManagerPanelTests::createImageOverAnExistingFileCarriesTheDialogsA
             auto* save = buttons->button(QDialogButtonBox::Save);
             QVERIFY(save != nullptr && save->isEnabled());
             inspected = true;
-            // Qt's own "already exists, replace it?" question, on a file that is there.
+            // Qt's own "already exists, replace it?" question, on a file that is there. Any other
+            // box (the panel refusing the destination, say) has no Yes: the test fails quoting it.
             QTimer::singleShot(0, []() {
-                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
-                    box->button(QMessageBox::Yes)->click();
+                auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if (box == nullptr) {
+                    return;
                 }
+                const auto reject_on_return = rejectDialogOnReturn(box);
+                if (auto* yes = box->button(QMessageBox::Yes)) {
+                    yes->click();
+                    return;
+                }
+                QFAIL(qPrintable(QStringLiteral("The box that opened has no Yes button: ") +
+                                 box->text() + QLatin1Char(' ') + box->informativeText()));
             });
             save->click();
         });
@@ -6129,7 +6313,7 @@ struct ResizeSizeLook {
     bool handle_enabled{false};
     QString adjacent_free;
     QString preview;               ///< the size preview's rows, as it tells a screen reader
-    int usable_colour_pixels{-1};  ///< pixels of the Max online bar's "can grow into" colour
+    int usable_colour_pixels{-1};  ///< pixels of the Max online bar's "can grow into" color
     QImage handle_image;           ///< the size handle as drawn
 };
 
@@ -6149,7 +6333,7 @@ int pixelsOfColour(QWidget* widget, const QColor& colour) {
     return pixelsOfColour(widget->grab().toImage(), colour);
 }
 
-/// Applies the theme a fix batch 5 (G) paint test row asks for, and returns the colour a disabled
+/// Applies the theme a fix batch 5 (G) paint test row asks for, and returns the color a disabled
 /// control is drawn in there.
 QColor applyThemeForRow(bool dark) {
     sak::ui::applyWindows11Theme(*qApp,
@@ -6267,11 +6451,11 @@ QString resizableSizeProblem(const ResizeSizeLook& look,
 }  // namespace
 
 // Fix batch 4 (B): the capture of d8c27a15 gave a FAT32 partition "Adjacent free after: 21.89 GB"
-// and a Max online bar of "2.00 GB current + 21.89 GB free" across its whole width, in the colour
+// and a Max online bar of "2.00 GB current + 21.89 GB free" across its whole width, in the color
 // of space it can grow into, with a size handle that looked live. Where the queue refuses every
 // size change (FAT32, exFAT, a file system S.A.K. does not resize or could not identify, and an
 // APFS partition, which only grows, with nothing after it), Max online is the current size in a
-// muted colour, the free space is said to be not usable for that file system, and the size controls
+// muted color, the free space is said to be not usable for that file system, and the size controls
 // are off. HFS+ offers no Resize at all. NTFS, ReFS, ext4 and an APFS partition with room after it
 // are as they were. Row 1 has 128 MB free after it; row 3, the disk's second partition, none.
 void PartitionManagerPanelTests::resizeShowsNoUsableFreeSpaceWhereTheSizeCannotChange() const {
@@ -6320,10 +6504,10 @@ void PartitionManagerPanelTests::aDisabledSizeHandleKnobIsDrawnDisabled_data() c
     QTest::newRow("dark") << true;
 }
 
-// Fix batch 5 (G): in Resize with a size that cannot change (FAT32), the size box was greyed and
+// Fix batch 5 (G): in Resize with a size that cannot change (FAT32), the size box was grayed and
 // the size handle's knob was still the enabled blue: the theme's handle rule had no disabled
-// state. A disabled slider's knob is drawn in the theme's disabled colour, the colour of the
-// greyed box's text; an enabled one (NTFS) keeps the accent.
+// state. A disabled slider's knob is drawn in the theme's disabled color, the color of the
+// grayed box's text; an enabled one (NTFS) keeps the accent.
 void PartitionManagerPanelTests::aDisabledSizeHandleKnobIsDrawnDisabled() const {
     QFETCH(bool, dark);
     const auto light =
@@ -6355,7 +6539,7 @@ void PartitionManagerPanelTests::aDisabledSizeBarDrawsItsHandlesDisabled_data() 
 
 // Fix batch 5 (G): the size bar draws its drag handles itself, in the palette's Highlight, which
 // was the accent blue in the disabled state too. Create Partition's bar, with a handle at each
-// end of the new partition, draws them in the theme's disabled colour when it is disabled.
+// end of the new partition, draws them in the theme's disabled color when it is disabled.
 void PartitionManagerPanelTests::aDisabledSizeBarDrawsItsHandlesDisabled() const {
     QFETCH(bool, dark);
     const auto light =
@@ -6401,7 +6585,7 @@ void PartitionManagerPanelTests::aDisabledLogSwitchIsDrawnDisabled_data() const 
 }
 
 // Fix batch 5 (G): the Log switch draws itself, and its track, switched on, was the accent blue
-// with the switch disabled as well. Disabled, it is drawn in the theme's disabled colour.
+// with the switch disabled as well. Disabled, it is drawn in the theme's disabled color.
 void PartitionManagerPanelTests::aDisabledLogSwitchIsDrawnDisabled() const {
     QFETCH(bool, dark);
     const auto light =
@@ -6966,6 +7150,127 @@ void PartitionManagerPanelTests::ssdSecureEraseShowsQueueDialog() {
     QVERIFY(inspected);
 }
 
+namespace {
+
+/// An NVMe disk with no volume mounted, as Sanitize Disk may be queued for it, offering @p methods.
+sak::PartitionInventory sanitizeInventoryFixture(const QStringList& methods) {
+    auto inventory = applyReviewInventoryFixture();
+    auto& disk = inventory.disks[0];
+    disk.model = QStringLiteral("Fixture NVMe");
+    disk.unique_id = QStringLiteral("panel-sanitize-disk");
+    disk.serial_number = QStringLiteral("SANITIZE-FIXTURE");
+    disk.bus_type = QStringLiteral("NVMe");
+    disk.media_type = QStringLiteral("SSD");
+    disk.nvme_sanitize_methods = methods;
+    disk.partitions[0].volume->drive_letter.clear();
+    return inventory;
+}
+
+}  // namespace
+
+// Sanitize Disk offers only the methods the drive itself reports and Windows can send, says that
+// the drive offers Overwrite when it does, and cannot be added to the queue while the scan knows
+// a reason it would be refused (here, a volume mounted at a drive letter).
+void PartitionManagerPanelTests::sanitizeDialogOffersOnlyWhatTheDriveReports() {
+    for (const bool mounted : {false, true}) {
+        sak::PartitionManagerPanel panel;
+        auto inventory =
+            sanitizeInventoryFixture({QStringLiteral("crypto-erase"), QStringLiteral("overwrite")});
+        if (mounted) {
+            inventory.disks[0].partitions[0].volume->drive_letter = QStringLiteral("T");
+        }
+        panel.setTestInventoryForReview(inventory);
+        panel.findChild<QTableWidget*>()->selectRow(0);
+        auto* button = findToolButtonByName(&panel,
+                                            QStringLiteral("Sanitize Disk (Firmware Erase)"));
+        QVERIFY(button != nullptr);
+        bool inspected = false;
+        const ScopedModalInspection inspection([&]() {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            const auto reject_on_return = rejectDialogOnReturn(dialog);
+            QVERIFY(dialog != nullptr);
+            QCOMPARE(dialog->objectName(), QStringLiteral("partitionSanitizeDialog"));
+            auto* method = dialog->findChild<QComboBox*>(QStringLiteral("partitionSanitizeMethod"));
+            QVERIFY(method != nullptr);
+            QCOMPARE(method->count(), 1);
+            QCOMPARE(method->itemText(0), QStringLiteral("Crypto Erase"));
+            QCOMPARE(method->itemData(0).toString(), QStringLiteral("crypto-erase"));
+            bool says_overwrite = false;
+            bool says_not_cancelled = false;
+            for (const auto* label : dialog->findChildren<QLabel*>()) {
+                says_overwrite = says_overwrite ||
+                                 label->text().contains(QStringLiteral("also offers Overwrite"));
+                says_not_cancelled = says_not_cancelled ||
+                                     label->text().contains(
+                                         QStringLiteral("cannot be canceled once it has started"));
+            }
+            QVERIFY(says_overwrite);
+            QVERIFY(says_not_cancelled);
+            auto* refusals =
+                dialog->findChild<QLabel*>(QStringLiteral("partitionSanitizeRefusals"));
+            QVERIFY(refusals != nullptr);
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(buttons != nullptr);
+            auto* add = buttons->button(QDialogButtonBox::Ok);
+            QVERIFY(add != nullptr);
+            QCOMPARE(add->isEnabled(), !mounted);
+            QCOMPARE(refusals->isVisibleTo(dialog), mounted);
+            if (mounted) {
+                QVERIFY2(refusals->text().contains(QStringLiteral("has mounted volumes (T:)")),
+                         qPrintable(refusals->text()));
+            }
+            inspected = true;
+            dialog->reject();
+        });
+        pressAction(button);
+        QVERIFY(inspected);
+        QVERIFY(panel.testQueuedOperationsForReview().isEmpty());
+    }
+}
+
+// Like Erase SSD, the erase of a whole drive is queued only once its sentence is typed: the wrong
+// one queues nothing, the right one queues Sanitize Disk with the method chosen.
+void PartitionManagerPanelTests::sanitizeQueuesOnlyAfterTheTypedConfirmation() {
+    for (const QString& typed :
+         {QStringLiteral("ERASE DISK 0"), QStringLiteral("sanitize disk 0")}) {
+        sak::PartitionManagerPanel panel;
+        panel.setTestInventoryForReview(sanitizeInventoryFixture({QStringLiteral("block-erase")}));
+        panel.findChild<QTableWidget*>()->selectRow(0);
+        QString prompt;
+        QTimer driver;
+        driver.setInterval(10);
+        QObject::connect(&driver, &QTimer::timeout, [&]() {
+            QWidget* modal = QApplication::activeModalWidget();
+            if (auto* input = qobject_cast<QInputDialog*>(modal)) {
+                prompt = input->labelText();
+                input->setTextValue(typed);
+                input->accept();
+            } else if (auto* dialog = qobject_cast<QDialog*>(modal);
+                       dialog != nullptr &&
+                       dialog->objectName() == QStringLiteral("partitionSanitizeDialog")) {
+                dialog->accept();
+            } else if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+                box->accept();
+            }
+        });
+        driver.start();
+        QVERIFY(QMetaObject::invokeMethod(&panel, "onSanitizeDisk", Qt::DirectConnection));
+        driver.stop();
+        QCOMPARE(prompt, QStringLiteral("Type SANITIZE DISK 0 to queue:"));
+        const auto queued = panel.testQueuedOperationsForReview();
+        if (typed.startsWith(QStringLiteral("ERASE"))) {
+            QVERIFY(queued.isEmpty());
+            continue;
+        }
+        QCOMPARE(queued.size(), 1);
+        QCOMPARE(queued.first().type, sak::PartitionOperationType::SanitizeDisk);
+        QCOMPARE(queued.first().payload.value(QStringLiteral("sanitize_method")).toString(),
+                 QStringLiteral("block-erase"));
+        QVERIFY(queued.first().payload.value(QStringLiteral("sanitize_confirmed")).toBool());
+        QCOMPARE(queued.first().target.kind, sak::PartitionTargetKind::Disk);
+    }
+}
+
 // A scan changes nothing on the disk, so "Check File System" and "Scan File Systems" run the
 // moment they are clicked. They used to land in the Apply queue and wait for Apply and its review
 // dialog like a destructive operation.
@@ -7424,7 +7729,7 @@ void PartitionManagerPanelTests::checkFileSystemSaysToWaitBeforeUnplugging() {
 
 namespace {
 
-// An apply that runs until it is cancelled, saying when it started and when it saw the cancel.
+// An apply that runs until it is canceled, saying when it started and when it saw the cancel.
 sak::PartitionManagerController::ApplyExecutor applyRunningUntilCancelled(
     std::atomic_bool* entered, std::atomic_bool* cancel_seen) {
     return [entered, cancel_seen](const QVector<sak::PartitionOperation>&,

@@ -208,7 +208,7 @@ void AiSubagentToolExecutorTests::deniesWhenCancelled() {
 
     QCOMPARE(recorder.calls, 0);
     QCOMPARE(parseOutput(output).value(QStringLiteral("error")).toString(),
-             QStringLiteral("Cancelled before tool dispatch"));
+             QStringLiteral("Canceled before tool dispatch"));
     QCOMPARE(output.call_id, QStringLiteral("call_1"));
     QCOMPARE(parseOutput(output).value(QStringLiteral("tool")).toString(),
              QStringLiteral("sak_package_manager"));

@@ -155,6 +155,13 @@ function Get-ValidatedState {
     $externalRows = @($Matrix.external_gates)
     $vhd = Get-ClaimEvidenceGroup $Status.vhd_data_disk @($vhdRows | ForEach-Object { [string]$_.id }) 'VHD'
     $external = Get-ClaimEvidenceGroup $Status.external_gates @($externalRows | ForEach-Object { [string]$_.id }) 'external'
+    # Supplementary rows (v0.9.4) widen the rig and bus the evidence covers; they are no part of the level.
+    $supplementaryProperty = $Matrix.PSObject.Properties['supplementary_gates']
+    $supplementaryRows = if ($null -ne $supplementaryProperty) { @($supplementaryProperty.Value) } else { @() }
+    $supplementary = $null
+    if ($supplementaryRows.Count -gt 0) {
+        $supplementary = Get-ClaimEvidenceGroup $Status.supplementary_gates @($supplementaryRows | ForEach-Object { [string]$_.id }) 'supplementary'
+    }
     $hasVhdGaps = @($vhd.incomplete_ids).Count -gt 0
     $hasExternalGaps = @($external.incomplete_ids).Count -gt 0
     $level = [string]$Status.claim_level
@@ -189,6 +196,8 @@ function Get-ValidatedState {
         external = $external
         vhd_rows = $vhdRows
         external_rows = $externalRows
+        supplementary = $supplementary
+        supplementary_rows = $supplementaryRows
         has_vhd_gaps = $hasVhdGaps
         has_external_gaps = $hasExternalGaps
     }
@@ -221,10 +230,10 @@ function Get-CaveatLines {
 }
 
 function Get-ScenarioTableLines {
-    param([object[]]$Rows, [string[]]$IncompleteIds, [string]$Kind, [hashtable]$RanOn)
+    param([object[]]$Rows, [string[]]$IncompleteIds, [string]$Kind, [hashtable]$RanOn, [string]$Missing = 'no')
     $lines = @("| $Kind | Name | Accepted on this evidence | Ran on |", '|---|---|---|---|')
     foreach ($row in $Rows) {
-        $accepted = if ($IncompleteIds -ccontains [string]$row.id) { 'no' } else { 'yes' }
+        $accepted = if ($IncompleteIds -ccontains [string]$row.id) { $Missing } else { 'yes' }
         $on = $RanOn[[string]$row.id]
         $where = if ($null -eq $on) { 'nothing yet' } else { "$($on.class): $($on.model), $($on.bus_type)" }
         $lines += ('| `{0}` | {1} | {2} | {3} |' -f $row.id, $row.name, $accepted, $where)
@@ -276,6 +285,14 @@ function Get-GeneratedBlock {
     $lines += ''
     $lines += Get-ScenarioTableLines $State.external_rows $State.external.incomplete_ids 'Gate' $State.ran_on
     $lines += ''
+    if ($null -ne $State.supplementary) {
+        $lines += ('Supplementary rows, which widen the rig and bus the evidence covers and are no part of the claim level ' +
+            "(same matrix): accepted $($State.supplementary.passed)/$($State.supplementary.required).")
+        $lines += ''
+        # A supplementary row not yet run is no gap in the level, so it does not read as a level row's "no".
+        $lines += Get-ScenarioTableLines $State.supplementary_rows $State.supplementary.incomplete_ids 'Row' $State.ran_on 'not on this evidence'
+        $lines += ''
+    }
     $lines += 'Apple filesystem driver capabilities (`certification/APPLE_FILESYSTEM_CAPABILITY_MATRIX.json`):'
     $lines += ''
     $lines += Get-AppleCapabilityLines $AppleMatrix

@@ -47,7 +47,7 @@ E validatedEnum(const int value, const E max_valid, const E fallback) {
     return (value >= 0 && value <= static_cast<int>(max_valid)) ? static_cast<E>(value) : fallback;
 }
 
-FileExplorerPaneState readPane(QSettings& settings, const QString& prefix) {
+FileExplorerPaneState readPane(const QSettings& settings, const QString& prefix) {
     FileExplorerPaneState pane;
     pane.location.target_id.value = settings.value(prefix + QStringLiteral("targetId")).toString();
     pane.location.path = settings.value(prefix + QStringLiteral("path")).toString();

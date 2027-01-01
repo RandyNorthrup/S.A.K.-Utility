@@ -4,18 +4,18 @@
     "scenario_id":  "vhd.empty-style-conversion",
     "status":  "Passed",
     "failure":  "",
-    "run_id":  "cf80b604-219d-4f40-91cc-136320fc171e",
-    "started_utc":  "2026-11-20T11:04:53.2903646Z",
-    "completed_utc":  "2026-11-20T11:05:55.0071159Z",
+    "run_id":  "fdadfebe-8ffa-4f67-872a-13636d871eb7",
+    "started_utc":  "2027-01-01T06:31:44.1787158Z",
+    "completed_utc":  "2027-01-01T06:33:22.5340888Z",
     "code":  {
-                 "digest":  "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
-                 "commit":  "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
+                 "digest":  "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
+                 "commit":  "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
                  "dirty":  false
              },
     "binaries":  {
-                     "client_sha256":  "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f",
-                     "helper_sha256":  "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-                     "app_sha256":  "60cbc9a27ed38103060ecd2b6740091805b06e3095a8ed021236b14f5584151e"
+                     "client_sha256":  "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614",
+                     "helper_sha256":  "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+                     "app_sha256":  "a0a17beba94570580e11441ab86a903e1f2b942965c73dd641014ee2d2ae7e0a"
                  },
     "rig":  {
                 "machine_manufacturer":  "innotek GmbH",
@@ -42,11 +42,11 @@
                       "expect":  "success",
                       "report":  "to_mbr.client.json",
                       "observed":  {
-                                       "client_pid":  6620,
+                                       "client_pid":  8940,
                                        "exit_code":  0,
                                        "client_token_elevated":  false,
-                                       "helper_pid":  7736,
-                                       "helper_sha256":  "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
+                                       "helper_pid":  2916,
+                                       "helper_sha256":  "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
                                        "helper_path":  "C:\\SAKCert\\stage\\sak_elevated_helper.exe",
                                        "helper_token_elevated":  true
                                    }
@@ -57,11 +57,11 @@
                       "expect":  "success",
                       "report":  "to_gpt.client.json",
                       "observed":  {
-                                       "client_pid":  4488,
+                                       "client_pid":  6528,
                                        "exit_code":  0,
                                        "client_token_elevated":  false,
-                                       "helper_pid":  3488,
-                                       "helper_sha256":  "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
+                                       "helper_pid":  7888,
+                                       "helper_sha256":  "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
                                        "helper_path":  "C:\\SAKCert\\stage\\sak_elevated_helper.exe",
                                        "helper_token_elevated":  true
                                    }
@@ -71,18 +71,18 @@
     "artifacts":  [
                       {
                           "path":  "independent.json",
-                          "sha256":  "f79328f985eca8756ea05accfdef888abd2dd3a7f8518cae6f62b6c86b985f7a",
+                          "sha256":  "1ca9568b19d85edb3c9fba3a637326165dbd6193121c4e52a850a9ad9fd30010",
                           "bytes":  78561
                       },
                       {
                           "path":  "to_mbr.client.json",
-                          "sha256":  "8b0f25c6fb029447886b2513a3e7d27bf297420d47a2c02a76442586bb555c0a",
-                          "bytes":  3352
+                          "sha256":  "65e62df5328a442992d8ef9860670c4fd570970ad46268f07ddc37ed4e6cd678",
+                          "bytes":  3391
                       },
                       {
                           "path":  "to_gpt.client.json",
-                          "sha256":  "4de2373f09238c65c83cdf156045b1fe07c4e64e48bdd70af19d5f09ea22c9a0",
-                          "bytes":  3352
+                          "sha256":  "45ecdb8148c859f1cddc1b998212bc4eeff671d13b2bbca6149bce6443923536",
+                          "bytes":  3391
                       }
                   ]
 }

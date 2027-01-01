@@ -1,0 +1,186 @@
+{
+ "schema": 1,
+ "name": "BSOD Investigation",
+ "group": "Diagnostics",
+ "icon": "crash",
+ "summary": "Collect crash, dump, driver, hardware, and event evidence to identify likely bugcheck causes and safe next diagnostics.",
+ "order": 0,
+ "requires": [
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:windows_repair_safety",
+  "instruction:evidence_policy",
+  "instruction:reporting_standard",
+  "skill:drive-health-diagnostics",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"bsod_investigation\". Changes: role and agents dropped; bugcheck_events: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_bugcheck_events: the read_only risk of a step that runs nothing was dropped; research_modules: the web_read_only risk of a step that runs nothing was dropped; research_modules: the condition driver_or_code_identified was never set by the old runner, so the step never ran; it is now the technician's choice.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Investigate recent blue screens. Collect evidence and recommend next diagnostics.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "bugcheck-events",
+   "kind": "step",
+   "title": "Bugcheck events",
+   "body": "Collect recent BugCheck, Kernel-Power, WHEA, disk, driver, and update events; minidump paths; signed-driver inventory; installed-update history; and storage SMART/reliability counters.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; Write-Output '== BugCheck/WHEA/Kernel events =='; Get-WinEvent -FilterHashtable @{LogName='System'; Id=41,1001,6008,18,19,47; StartTime=(Get-Date).AddDays(-30)} -MaxEvents 120 -ErrorAction SilentlyContinue | Select-Object TimeCreated,ProviderName,Id,LevelDisplayName,Message | Format-List; Write-Output '== Disk/driver/update related errors =='; Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2,3; StartTime=(Get-Date).AddDays(-30)} -MaxEvents 160 -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'disk|ntfs|stor|whea|display|nvlddmkm|amdkmdag|driver|windowsupdate' } | Select-Object TimeCreated,ProviderName,Id,LevelDisplayName,Message | Format-List; Write-Output '== Minidumps =='; Get-ChildItem $env:SystemRoot\\Minidump -Filter *.dmp -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 10 FullName,Length,LastWriteTime | Format-Table -AutoSize; Write-Output '== Signed drivers =='; Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object { $_.DeviceName } | Select-Object DeviceName,DriverVersion,DriverProviderName,DriverDate | Sort-Object DeviceName | Format-Table -AutoSize; Write-Output '== Recent installed updates =='; Get-HotFix -ErrorAction SilentlyContinue | Sort-Object InstalledOn -Descending | Select-Object -First 25 HotFixID,Description,InstalledOn | Format-Table -AutoSize; Write-Output '== Storage reliability (SMART) =='; Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object { $d=$_; $c=$d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; if ($null -eq $c) { Write-Output ('[warning] Storage reliability counters unavailable for ' + $d.FriendlyName + ' (Get-StorageReliabilityCounter needs elevation or is unsupported on this bus); reporting fallback health evidence instead'); [pscustomobject]@{FriendlyName=$d.FriendlyName; MediaType=$d.MediaType; HealthStatus=$d.HealthStatus; OperationalStatus=($d.OperationalStatus -join ','); Wear='unavailable (fallback: HealthStatus)'; Temperature='unavailable'; ReadErrorsTotal='unavailable'; WriteErrorsTotal='unavailable'} } else { [pscustomobject]@{FriendlyName=$d.FriendlyName; MediaType=$d.MediaType; HealthStatus=$d.HealthStatus; Wear=$c.Wear; Temperature=$c.Temperature; ReadErrorsTotal=$c.ReadErrorsTotal; WriteErrorsTotal=$c.WriteErrorsTotal} } } | Format-Table -AutoSize",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Recent crash evidence is captured.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "analyze-bugcheck-events",
+   "kind": "step",
+   "title": "Analyze bugcheck events",
+   "body": "Analyze collected BugCheck, Kernel-Power, WHEA, disk, driver, update, and minidump evidence. Identify likely cause categories and missing evidence.",
+   "evidence": "Recent crash evidence is gathered. Output: bsod_evidence.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "correlate",
+   "kind": "check",
+   "title": "Correlate",
+   "body": "Correlate crash times with updates, drivers, storage, memory, and thermal evidence.",
+   "evidence": "Likely cause categories are ranked.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "research-modules-gate",
+   "kind": "decision",
+   "title": "Driver or code identified?",
+   "decide": "technician",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "research-modules",
+   "kind": "step",
+   "title": "Research modules",
+   "body": "Research official guidance for identified stop code, driver, hardware, or vendor advisory.",
+   "evidence": "Official guidance is cited or unavailable. Output: official_guidance.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "next-tests",
+   "kind": "step",
+   "title": "Next tests",
+   "body": "Review whether recommended next tests are safe, relevant, and ordered by risk.",
+   "evidence": "Next tests have safety order. Output: test_review.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "report",
+   "kind": "check",
+   "title": "Report",
+   "body": "Create a technician-readable BSOD report with crash timeline, evidence, likely causes, actions/tools used, verification status, artifacts/logs, cleanup status, confidence, residual risk, and next diagnostic steps.",
+   "evidence": "User has a safe next-step plan.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Preserve crash evidence and reports; remove only temporary scratch files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Bugcheck evidence and timeline were collected.",
+    "Storage/hardware indicators were considered.",
+    "Driver advice uses official sources when possible.",
+    "No blind driver removal or reset is recommended."
+   ],
+   "x": 0,
+   "y": 900
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "bugcheck-events",
+   "type": "flow"
+  },
+  {
+   "from": "bugcheck-events",
+   "to": "analyze-bugcheck-events",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-bugcheck-events",
+   "to": "correlate",
+   "type": "flow"
+  },
+  {
+   "from": "correlate",
+   "to": "research-modules-gate",
+   "type": "flow"
+  },
+  {
+   "from": "research-modules-gate",
+   "to": "research-modules",
+   "type": "flow",
+   "label": "yes"
+  },
+  {
+   "from": "research-modules",
+   "to": "next-tests",
+   "type": "flow"
+  },
+  {
+   "from": "research-modules-gate",
+   "to": "next-tests",
+   "type": "flow",
+   "label": "no"
+  },
+  {
+   "from": "next-tests",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

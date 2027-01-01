@@ -76,7 +76,7 @@ Guides: [back up a profile](https://sakutility.com/wiki/back-up-user-profile), [
 - Format, inspect, and browse APFS, HFS+, and ext file systems without a driver
 - TRIM, wipe, disk benchmark, space analyzer, defrag, BitLocker status, and bootable media. SSD erase is TRIM plus overwrite, not an ATA or NVMe sanitize
 
-> **Testing:** On the v0.9.4 code, Partition Manager operations, including boot repair, MBR-to-GPT conversion and OS migration, ran through the app on disposable virtual machines and virtual disks. Some operations were also tested on one SAMSUNG MZVL2512HCJQ-00BH1 512 GB NVMe SSD and one Seagate Expansion Desk 8 TB USB disk. Internal SATA drives were not tested, and results on other devices may differ. SSD erase is TRIM plus overwrite, not an ATA or NVMe sanitize. Separately, on earlier code (June to August 2026), S.A.K.'s HFS+ and APFS write engine was validated with Apple's own tools. Back up before changing a disk.
+> **Testing:** On the v0.10.0 code, Partition Manager operations, including boot repair, MBR-to-GPT conversion and OS migration, ran through the app on disposable virtual machines and virtual disks. Some operations were also tested on one SAMSUNG MZVL2512HCJQ-00BH1 512 GB NVMe SSD and one Seagate Expansion Desk 8 TB USB disk. Internal SATA drives were not tested, and results on other devices may differ. SSD erase is TRIM plus overwrite, not an ATA or NVMe sanitize. Separately, on earlier code (June to August 2026), S.A.K.'s HFS+ and APFS write engine was validated with Apple's own tools. Back up before changing a disk.
 >
 > The full record is in [docs/PARTITION_MANAGER_CERTIFICATION.md](docs/PARTITION_MANAGER_CERTIFICATION.md).
 
@@ -109,8 +109,9 @@ Guides: [install apps in bulk](https://sakutility.com/wiki/bulk-install-apps), [
 <summary><b>Image Flasher</b>: make bootable USB drives</summary>
 
 - Writes ISO, IMG, WIC, and DSK files, and GZ, BZ2, and XZ compressed images
-- Builds Windows ISOs from Microsoft UUP files, x64 or ARM64, with edition and language options
-- Downloads Linux and recovery images: Ubuntu, Fedora, Debian, Arch, Linux Mint, Kali, SystemRescue, Clonezilla, GParted Live, ShredOS, and Ventoy LiveCD
+- Builds Windows ISOs from Microsoft UUP files, x64 or ARM64, at the build you choose (its updates installed and checked), with one or several editions and a language; this needs S.A.K. on an NTFS drive, and a copy on an exFAT or FAT32 stick is refused before anything is downloaded
+- Downloads 32 boot images, each the vendor's current release, checked against the vendor's signature or checksum: Linux desktops and servers (Ubuntu, Kubuntu, Fedora, Debian, Arch, Linux Mint, openSUSE, Pop!_OS, Zorin, Kali, Tails), recovery and disk tools (SystemRescue, Rescuezilla, Clonezilla, GParted Live, ShredOS, Hiren's BootCD PE, Dr.Web LiveDisk), tests (Memtest86+, FreeDOS), appliances (Proxmox VE and Backup Server, TrueNAS, OPNsense), Raspberry Pi OS, ChromeOS Flex, and Ventoy LiveCD
+- Adds an ISO to a Ventoy drive, making the drive a Ventoy drive first if it is not one
 - System-drive protection, full or quick verification, and several drives at once
 
 A Windows install USB is one FAT32 partition, which UEFI firmware reads. An install.wim of 4 GB or more is split by Windows' own DISM into parts that Windows Setup reads.
@@ -151,19 +152,30 @@ Guides: [open a PST without Outlook](https://sakutility.com/wiki/open-pst-withou
 </details>
 
 <details>
-<summary><b>AI Assistant</b>: guided repair jobs and service reports, with your own OpenAI API key</summary>
+<summary><b>AI Assistant</b>: guided repair jobs and service reports, with your own key or sign-in for the AI provider you choose, or a model running on your own PC</summary>
 
-The assistant is optional. It needs your own OpenAI API key, which OpenAI bills you for. You choose how much it may do:
+The assistant is optional. It needs your own key or sign-in for the AI provider you choose, or a model running on your own PC. A hosted provider bills you through your own account; a model on your own PC costs nothing. You choose how much it may do:
 
 | Access level | What it can do |
 |---|---|
 | Chat and Research | Runs nothing on the PC |
-| Assisted Full Access | Asks before each command |
-| Unattended Full Access | Asks you to confirm when you turn it on, then runs without asking each time, and offers a restore point for risky work. Catastrophic commands always ask |
+| Assisted | Asks before every command and every change |
+| Unattended | Asks you to confirm when you turn it on and offers a restore point, then works without asking. It refuses to erase disks, change partitions, edit boot settings, delete backups, run a command it cannot inspect, or control other apps and web pages: use Assisted for those |
 
-It can run PowerShell, cmd, and programs, take screenshots, download over HTTPS, search the web, use S.A.K.'s own tools, and control Chrome through a browser extension. Memory is kept per chat. Reports come out as HTML, Markdown, or plain text.
+It can run PowerShell, cmd, and programs, take screenshots, download over HTTPS, search the web (with providers that offer it), use S.A.K.'s own tools, and control Chrome through a browser extension. Memory is kept per chat. Reports come out as HTML, Markdown, or plain text.
 
-**The 25 built-in workflows:** Full PC Health Check, Drive Health Deep Check, Windows Update Repair, Network Connectivity Repair, BSOD Investigation, Printer Troubleshooting, Startup Performance Triage, Security Advisory Check, Low Disk Space Cleanup Triage, Browser Issue Cleanup, Driver and Device Troubleshooting, Laptop Battery Health, User Profile and Login Repair, Windows Search Index Repair, Audio Device Troubleshooting, Time Sync Repair, Malware and Virus Removal, PC Cleanup, Bloatware, and Adware Review, Approved Bloatware or Adware Removal, Clean Uninstall, Install App Now, Download Offline Installer, Build Offline Deployment Bundle, Technician Tool Assisted Task, and Technician Service Report.
+**The 35 built-in workflows** are under **Workflows** in the AI Assistant tab. Duplicate one to change it, or make your own.
+
+- **Diagnostics:** BSOD Investigation; Drive Health Deep Check; Driver and Device Troubleshooting; Full PC Health Check; Laptop Battery Health; Technician Tool Assisted Task; Check Windows activation
+- **Repair:** Audio Device Troubleshooting; Browser Issue Cleanup; Repair Windows system files; Time Sync Repair; User Profile and Login Repair; Windows Search Index Repair; Windows Update Repair
+- **Performance:** Diagnose a slow PC; Startup Performance Triage
+- **Cleanup:** Approved Bloatware or Adware Removal; Low Disk Space Cleanup Triage; PC Cleanup, Bloatware, and Adware Review
+- **Software:** Build Offline Deployment Bundle; Clean Uninstall; Download Offline Installer; Install App Now; Set up and hand over a new PC
+- **Data:** Move data from an old PC to a new one; Move email data; Rescue data from a failing drive; PC decommission wipe; Back up data before a repair
+- **Devices:** Printer Troubleshooting
+- **Network:** Network Connectivity Repair
+- **Security:** Malware and Virus Removal; Security Advisory Check
+- **Reporting:** Customer intake; Technician Service Report
 
 Guides: [set up the AI Assistant](https://sakutility.com/wiki/set-up-ai-assistant), [choose an access level](https://sakutility.com/wiki/ai-access-modes)
 </details>
@@ -183,12 +195,12 @@ The full list is on the [feature guide](https://sakutility.com/features).
 ## Good to know
 
 - **Signed releases.** Official downloads are on [GitHub Releases](https://github.com/RandyNorthrup/S.A.K.-Utility/releases), with a `SHA256SUMS.txt` to check against. To verify, right-click `sak_utility.exe`, then **Properties > Digital Signatures**. The publisher should read Randy Northrup. Windows SmartScreen can still warn about a new release until it builds a reputation.
-- **Your data stays local.** Settings, chats, and reports stay in the `data` folder. There is no telemetry. The AI Assistant sends what you give it to OpenAI, using your own key. Your API key is protected with Windows DPAPI, which ties it to your Windows account, so it does not travel with a USB drive.
+- **Your data stays local.** Settings, chats, and reports stay in the `data` folder. There is no telemetry. The AI Assistant sends what you give it to the AI provider you choose. With a model running on your own PC, your chats stay on the PC; only what you let it use, such as a command, a download, or browser control, reaches the internet. Saved keys and sign-ins are kept in the app folder's key vault, so they travel with the drive. By default the vault has no passphrase, so anyone with the drive can read the saved keys. When you upgrade from v0.9.3 or v0.9.4, the OpenAI key it saved moves into the vault the first time S.A.K. starts on the PC and Windows account that saved it, or, if the vault already has a passphrase, when you unlock the vault in AI Accounts there (anywhere else it is left as it is, until you save a new OpenAI key, which replaces it); without a passphrase, anyone with the drive can then read it. You can set a passphrase in **AI Accounts**: the vault is then encrypted with AES-256-CBC and HMAC-SHA256 under a key derived from the passphrase with PBKDF2 (600,000 iterations), and S.A.K. asks for it once a run. A forgotten passphrase cannot be recovered; Reset Vault deletes the saved keys. A key kept for this session only is never saved.
 - **Encryption.** Backups use AES-256-CBC with HMAC-SHA256 authentication and PBKDF2 key derivation. See the [security threat model](docs/SECURITY_THREAT_MODEL.md).
 
 ## Build from source
 
-You need Visual Studio 2022 with **Desktop development with C++**, CMake 3.28 or later, Qt 6.12 for MSVC 2022 x64, [vcpkg](https://vcpkg.io/), and Python 3 for the tests.
+You need Visual Studio 2022 with **Desktop development with C++**, CMake 3.28 or later, Qt 6.11.3 for MSVC 2022 x64 (msvc2022_64, the version CI builds and releases with; CMake requires 6.11), [vcpkg](https://vcpkg.io/), and Python 3 for the tests.
 
 ```powershell
 git clone https://github.com/RandyNorthrup/S.A.K.-Utility.git
@@ -196,7 +208,7 @@ cd S.A.K.-Utility
 
 # vcpkg installs zlib, bzip2, and liblzma into the build tree, at the versions in vcpkg.json.
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
-  -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/msvc2022_64" `
+  -DCMAKE_PREFIX_PATH="C:/Qt/6.11.3/msvc2022_64" `
   -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
   -DVCPKG_TARGET_TRIPLET=x64-windows `
   -DVCPKG_APPLOCAL_DEPS=OFF

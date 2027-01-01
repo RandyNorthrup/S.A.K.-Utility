@@ -7,6 +7,9 @@
 #include "sak/diagnostic_report_generator.h"
 #include "sak/diagnostic_types.h"
 
+#include "../support/junction_fixture.h"
+
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -27,10 +30,40 @@ private Q_SLOTS:
     void jsonContainsStructuredData();
     void csvContainsHeaders();
     void csvNeutralizesFormulaInjection();
+    // Owner ruling 2026-11-11: a junction where the report folder is never redirects a write.
+    void htmlReportIsNeverWrittenThroughAJunction();
+    void jsonReportIsNeverWrittenThroughAJunction();
+    void csvReportIsNeverWrittenThroughAJunction();
 
 private:
     DiagnosticReportData createSampleData();
 };
+
+namespace {
+
+const QString kCanaryName = QStringLiteral("canary.txt");
+const QByteArray kCanaryBytes = QByteArrayLiteral("the canary must survive");
+
+// A canary folder in @p root and a junction to it named "reports", where the report folder would
+// be. Returns the junction's path, or empty when it could not be made.
+QString junctionedReportFolder(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    const QString link = root.filePath(QStringLiteral("reports"));
+    if (!sak::test::createCanary(canary, kCanaryName, kCanaryBytes) ||
+        !sak::test::createJunction(link, canary)) {
+        return {};
+    }
+    return link;
+}
+
+// True when the canary behind the junction still holds only its own file, unchanged.
+bool canaryUntouched(const QTemporaryDir& root) {
+    const QString canary = root.filePath(QStringLiteral("canary"));
+    return sak::test::canaryIntact(canary, kCanaryName, kCanaryBytes) &&
+           QDir(canary).entryList(QDir::Files | QDir::Hidden).size() == 1;
+}
+
+}  // namespace
 
 DiagnosticReportData DiagnosticReportGeneratorTests::createSampleData() {
     DiagnosticReportData data;
@@ -237,6 +270,39 @@ void DiagnosticReportGeneratorTests::csvNeutralizesFormulaInjection() {
     // still lacks ,=HYPERLINK. The exact cell proves the apostrophe AND the quote-doubling.
     QVERIFY(content.contains(
         QStringLiteral("CPU,Name,\"'=HYPERLINK(\"\"http://evil\"\",\"\"x\"\")\"")));
+}
+
+void DiagnosticReportGeneratorTests::htmlReportIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedReportFolder(root);
+    QVERIFY(!link.isEmpty());
+    DiagnosticReportGenerator gen;
+    gen.setReportData(createSampleData());
+    QVERIFY(!gen.generateHtml(link + QStringLiteral("/report.html")));
+    QVERIFY(canaryUntouched(root));
+}
+
+void DiagnosticReportGeneratorTests::jsonReportIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedReportFolder(root);
+    QVERIFY(!link.isEmpty());
+    DiagnosticReportGenerator gen;
+    gen.setReportData(createSampleData());
+    QVERIFY(!gen.generateJson(link + QStringLiteral("/report.json")));
+    QVERIFY(canaryUntouched(root));
+}
+
+void DiagnosticReportGeneratorTests::csvReportIsNeverWrittenThroughAJunction() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString link = junctionedReportFolder(root);
+    QVERIFY(!link.isEmpty());
+    DiagnosticReportGenerator gen;
+    gen.setReportData(createSampleData());
+    QVERIFY(!gen.generateCsv(link + QStringLiteral("/report.csv")));
+    QVERIFY(canaryUntouched(root));
 }
 
 QTEST_MAIN(DiagnosticReportGeneratorTests)

@@ -1,0 +1,14 @@
+<RCC>
+    <qresource prefix="/web/flows">
+        <file alias="index.html">web/flows/index.html</file>
+        <file alias="flows.css">web/flows/flows.css</file>
+        <file alias="dom.js">web/flows/dom.js</file>
+        <file alias="bridge.js">web/flows/bridge.js</file>
+        <file alias="model.js">web/flows/model.js</file>
+        <file alias="board.js">web/flows/board.js</file>
+        <file alias="inspector.js">web/flows/inspector.js</file>
+        <file alias="run.js">web/flows/run.js</file>
+        <file alias="app.js">web/flows/app.js</file>
+        <file alias="manifest.json">web/flows/manifest.json</file>
+    </qresource>
+</RCC>

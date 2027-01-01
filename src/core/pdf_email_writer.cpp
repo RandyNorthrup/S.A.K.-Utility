@@ -6,25 +6,26 @@
 
 #include "sak/pdf_email_writer.h"
 
+#include "sak/app_paths.h"
 #include "sak/email_html_sanitizer.h"
 #include "sak/html_email_writer.h"
+#include "sak/no_follow_fs.h"
 #include "sak/report_style_constants.h"
 
+#include <QBuffer>
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
 #include <QMarginsF>
 #include <QPageLayout>
 #include <QPageSize>
 #include <QPdfWriter>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QTextDocument>
 #include <QUrl>
 #include <QVariant>
 
-#include <algorithm>
 #include <vector>
 
 #include <windows.h>
@@ -70,7 +71,7 @@ bool subfolderEscapes(const QString& output_dir, const QString& target_dir) {
 /// Compose the target directory under @p output_dir: the export root itself, or the root plus
 /// @p subfolder_path when folder preservation is on and a subfolder was given. Applies the lexical
 /// subfolderEscapes guard so a ".."/absolute/UNC subfolder fails closed before any directory is
-/// created. The deeper reparse-point containment check runs later, after mkpath.
+/// created. The deeper reparse-point containment check runs later, after the folder is created.
 std::expected<QString, error_code> composeTargetDir(const QString& output_dir,
                                                     const QString& subfolder_path,
                                                     bool preserve_folders) {
@@ -159,8 +160,9 @@ bool targetWithinRoot(const QString& output_dir, const QString& target_dir) {
            (existing_real + QLatin1Char('/')).startsWith(root_slash, Qt::CaseInsensitive);
 }
 
-/// Render the message HTML into an open QSaveFile via QPdfWriter/QTextDocument.
-void renderPdfDocument(QSaveFile& out_file, const QString& html, const PstItemDetail& item) {
+/// Render the message HTML into an open device via QPdfWriter/QTextDocument. The writer is gone
+/// when this returns, so the PDF is fully written to @p out_file.
+void renderPdfDocument(QIODevice& out_file, const QString& html, const PstItemDetail& item) {
     QPdfWriter writer(&out_file);
     const QPageLayout layout(QPageSize(QPageSize::Letter),
                              QPageLayout::Portrait,
@@ -178,22 +180,37 @@ void renderPdfDocument(QSaveFile& out_file, const QString& html, const PstItemDe
     doc.print(&writer);
 }
 
-/// A committed nonzero file is not proof of a valid PDF: a partial render can flush
-/// a truncated/corrupt file. Verify the %PDF- magic and the trailing %%EOF marker
+/// A nonzero render is not proof of a valid PDF: a partial render can produce a
+/// truncated/corrupt file. Verify the %PDF- magic and the trailing %%EOF marker
 /// so a structurally-broken PDF is reported failed rather than counted a success.
-bool pdfLooksValid(const QString& path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return false;
+bool pdfLooksValid(const QByteArray& pdf) {
+    constexpr qsizetype kTrailerScan = 1024;
+    return pdf.startsWith("%PDF-") && pdf.right(kTrailerScan).contains("%%EOF");
+}
+
+/// Render @p html as a PDF and check it is whole before anything reaches the disk, so a corrupt
+/// render is never left behind. It is then written through a file staged under a random name in
+/// the held folder (a link there is refused, never followed), so a locked or read-only
+/// destination fails loudly instead of leaving a stale file. resolveCollisionPath() chose a name
+/// that was free, but a concurrent writer could have created it since, so it is published without
+/// replacing a name that exists.
+std::expected<void, error_code> renderAndPublishPdf(const QString& path,
+                                                    const QString& html,
+                                                    const PstItemDetail& item) {
+    QBuffer pdf;
+    if (!pdf.open(QIODevice::WriteOnly)) {
+        return std::unexpected(error_code::write_error);
     }
-    constexpr qint64 kTrailerScan = 1024;
-    const QByteArray head = file.read(5);
-    if (!head.startsWith("%PDF-")) {
-        return false;
+    renderPdfDocument(pdf, html, item);
+    if (!pdfLooksValid(pdf.data())) {
+        return std::unexpected(error_code::write_error);
     }
-    const qint64 size = file.size();
-    file.seek(std::max<qint64>(0, size - kTrailerScan));
-    return file.readAll().contains("%%EOF");
+    if (!app_paths::saveFile(path, pdf.data(), no_follow::Publish::NoReplace)) {
+        return std::unexpected(no_follow::entryKind(path) != no_follow::EntryKind::Missing
+                                   ? error_code::file_already_exists
+                                   : error_code::write_error);
+    }
+    return {};
 }
 }  // namespace
 
@@ -227,33 +244,11 @@ std::expected<QString, error_code> PdfEmailWriter::writeMessage(
     // Build HTML content for the PDF
     const QString html_content = buildHtmlForPdf(item, attachment_data);
 
-    // Render via QPdfWriter into a QSaveFile so a locked/read-only destination
-    // fails loudly instead of leaving a stale file that exists()-based success
-    // would report as a fresh export.
-    QSaveFile out_file(full_path);
-    if (!out_file.open(QIODevice::WriteOnly)) {
-        return std::unexpected(error_code::write_error);
-    }
-    {
-        renderPdfDocument(out_file, html_content, item);
-    }  // writer destroyed here: PDF fully flushed to out_file before commit
-
-    // resolveCollisionPath() chose a name that was free, but a concurrent writer could
-    // have created it since. QSaveFile::commit() replaces an existing target, so fail
-    // closed rather than overwrite a raced-in file (narrows the inherent check-then-act
-    // window; it never widens it).
-    if (QFile::exists(full_path)) {
-        return std::unexpected(error_code::file_already_exists);
-    }
-
-    if (!out_file.commit()) {
-        return std::unexpected(error_code::write_error);
-    }
-
-    // Verify the committed file is a structurally-complete PDF, not just nonzero.
-    if (!pdfLooksValid(full_path)) {
-        QFile::remove(full_path);  // do not leave a corrupt .pdf behind
-        return std::unexpected(error_code::write_error);
+    // Render, verify the result is a structurally-complete PDF (not just nonzero), and only
+    // then publish it under its name.
+    const auto published = renderAndPublishPdf(full_path, html_content, item);
+    if (!published) {
+        return std::unexpected(published.error());
     }
 
     m_bytes_written += QFileInfo(full_path).size();
@@ -278,8 +273,8 @@ std::expected<QString, error_code> PdfEmailWriter::resolveTargetDirectory(
         return std::unexpected(target_dir.error());
     }
 
-    const QDir dir(*target_dir);
-    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+    // Each folder on the way is created and opened without following a link.
+    if (!app_paths::holdFolder(*target_dir, true)) {
         return std::unexpected(error_code::write_error);
     }
 
@@ -299,14 +294,15 @@ std::expected<QString, error_code> PdfEmailWriter::resolveTargetDirectory(
 QString PdfEmailWriter::resolveCollisionPath(const QString& target_dir, const QString& filename) {
     QString name = filename;
     QString full_path = target_dir + QStringLiteral("/") + name;
-    if (QFile::exists(full_path)) {
+    // A link at a name takes it too (QFile::exists follows a link, so a dangling one looked free).
+    if (no_follow::entryKind(full_path) != no_follow::EntryKind::Missing) {
         const QString base = QFileInfo(name).completeBaseName();
         int& counter = m_filename_counters[target_dir + QStringLiteral("/") + base];
         do {
             ++counter;
             name = base + QStringLiteral("_%1.pdf").arg(counter);
             full_path = target_dir + QStringLiteral("/") + name;
-        } while (QFile::exists(full_path));
+        } while (no_follow::entryKind(full_path) != no_follow::EntryKind::Missing);
     }
     return full_path;
 }

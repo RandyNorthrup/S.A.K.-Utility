@@ -1,0 +1,250 @@
+{
+ "schema": 1,
+ "name": "Full PC Health Check",
+ "group": "Diagnostics",
+ "icon": "health",
+ "summary": "Run a broad read-only PC health review across system, storage, security, performance, and event evidence before recommending fixes.",
+ "order": 10,
+ "requires": [
+  {
+   "id": "run_powershell",
+   "kind": "sak_tool",
+   "required": true,
+   "install": "built_in_only"
+  },
+  {
+   "id": "take_screenshot",
+   "kind": "sak_tool",
+   "required": false,
+   "install": "built_in_only"
+  }
+ ],
+ "guidance": [
+  "instruction:evidence_policy",
+  "instruction:windows_repair_safety",
+  "instruction:reporting_standard",
+  "skill:drive-health-diagnostics",
+  "skill:artifact-verification",
+  "skill:customer-handoff-report",
+  "skill:cleanup-after-job"
+ ],
+ "origin": "Converted from the workflow \"full_pc_health_check\". Changes: role and agents dropped; collect_system_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; collect_storage_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; collect_security_performance_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; collect_event_evidence: risk raised from read_only to system_change to match S.A.K.'s policy class; analyze_evidence: the read_only risk of a step that runs nothing was dropped.",
+ "nodes": [
+  {
+   "id": "start",
+   "kind": "start",
+   "title": "Start",
+   "body": "Perform a full PC health check. Start read-only and report findings before making changes.",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": "plan",
+   "kind": "check",
+   "title": "Plan",
+   "body": "Define read-only diagnostic scope and identify any missing context.",
+   "evidence": "Scope is clear and safe.",
+   "x": 0,
+   "y": 100
+  },
+  {
+   "id": "collect-system-evidence",
+   "kind": "step",
+   "title": "Collect system evidence",
+   "body": "Collect read-only OS build, uptime, and memory-pressure evidence. Treat any '[warning]' line as missing evidence that must be disclosed.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; function Section($n){ Write-Output ('== {0} ==' -f [string]$n) }; function TrySection($n,[scriptblock]$b){ Section $n; $Error.Clear(); try { & $b } catch { Write-Output ('[warning] {0} unavailable: {1}' -f [string]$n, [string]$_.Exception.Message) }; if($Error.Count -gt 0){ foreach($e in ($Error | Select-Object -First 5)){ Write-Output ('[warning] {0} error: {1}' -f [string]$n, [string]$e.Exception.Message) } }; $Error.Clear() }; TrySection 'System' { Get-ComputerInfo | Select-Object OsName,OsVersion,OsBuildNumber,WindowsVersion,CsManufacturer,CsModel,CsTotalPhysicalMemory | Format-List }; TrySection 'Uptime' { Get-CimInstance Win32_OperatingSystem | Select-Object LastBootUpTime,LocalDateTime | Format-List }; TrySection 'Memory' { Get-CimInstance Win32_OperatingSystem | Select-Object FreePhysicalMemory,TotalVisibleMemorySize | Format-List }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "System, uptime, and memory evidence is captured and any collection error is explicitly visible.",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": "collect-storage-evidence",
+   "kind": "step",
+   "title": "Collect storage evidence",
+   "body": "Collect read-only volume, physical-disk, storage-reliability, and fallback disk evidence. Treat any '[warning]' line as missing evidence that must be disclosed; never present denied reliability counters as healthy.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; function Section($n){ Write-Output ('== {0} ==' -f [string]$n) }; function TrySection($n,[scriptblock]$b){ Section $n; $Error.Clear(); try { & $b } catch { Write-Output ('[warning] {0} unavailable: {1}' -f [string]$n, [string]$_.Exception.Message) }; if($Error.Count -gt 0){ foreach($e in ($Error | Select-Object -First 5)){ Write-Output ('[warning] {0} error: {1}' -f [string]$n, [string]$e.Exception.Message) } }; $Error.Clear() }; TrySection 'Volumes' { Get-Volume | Select-Object DriveLetter,FileSystemLabel,FileSystem,HealthStatus,OperationalStatus,SizeRemaining,Size | Format-List }; TrySection 'Physical disks' { Get-PhysicalDisk | Select-Object FriendlyName,SerialNumber,MediaType,HealthStatus,OperationalStatus,Size | Format-List }; TrySection 'Storage reliability' { $pd=Get-PhysicalDisk -ErrorAction Stop; try { $counters=$pd | Get-StorageReliabilityCounter -ErrorAction Stop; if($counters){ $counters | Select-Object DeviceId,Temperature,ReadErrorsTotal,WriteErrorsTotal,ReadErrorsUncorrected,WriteErrorsUncorrected,Wear,PowerOnHours,PowerCycleCount | Format-List } else { Write-Output '[warning] No storage reliability counters returned.' } } catch { Write-Output ('[warning] Storage reliability counters unavailable without administrator/storage CIM access: {0}' -f [string]$_.Exception.Message); Write-Output 'Fallback: physical disk, Win32_DiskDrive, Get-Disk, and event-log evidence collected in the disk and event phases.' } }; TrySection 'Disk fallback status' { Get-CimInstance Win32_DiskDrive | Select-Object Model,SerialNumber,MediaType,Status,Size,InterfaceType | Format-List; Get-Disk -ErrorAction Stop | Select-Object Number,FriendlyName,HealthStatus,OperationalStatus,PartitionStyle,Size,IsBoot,IsSystem | Format-List }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Storage evidence is captured and any admin-only reliability gap is explicitly visible.",
+   "x": 0,
+   "y": 300
+  },
+  {
+   "id": "collect-security-performance-evidence",
+   "kind": "step",
+   "title": "Collect security performance evidence",
+   "body": "Collect read-only Defender protection state and a short live CPU/working-set process sample. Treat any '[warning]' line as missing evidence that must be disclosed.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; function Section($n){ Write-Output ('== {0} ==' -f [string]$n) }; function TrySection($n,[scriptblock]$b){ Section $n; $Error.Clear(); try { & $b } catch { Write-Output ('[warning] {0} unavailable: {1}' -f [string]$n, [string]$_.Exception.Message) }; if($Error.Count -gt 0){ foreach($e in ($Error | Select-Object -First 5)){ Write-Output ('[warning] {0} error: {1}' -f [string]$n, [string]$e.Exception.Message) } }; $Error.Clear() }; TrySection 'Defender' { Get-MpComputerStatus -ErrorAction Stop | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureLastUpdated | Format-List }; TrySection 'Top CPU live sample' { $s1=@{}; Get-Process | Where-Object { $null -ne $_.CPU } | ForEach-Object { $s1[$_.Id]=$_.CPU }; Start-Sleep -Milliseconds 1200; Get-Process | Where-Object { $null -ne $_.CPU -and $s1.ContainsKey($_.Id) } | ForEach-Object { [pscustomobject]@{ProcessName=$_.ProcessName;Id=$_.Id;CpuSecondsDelta=[math]::Round(($_.CPU-$s1[$_.Id]),3);WorkingSetMB=[math]::Round($_.WorkingSet64/1MB,1)} } | Sort-Object CpuSecondsDelta -Descending | Select-Object -First 10 | Format-Table -AutoSize }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Security state and a live (not lifetime) CPU sample are captured.",
+   "x": 0,
+   "y": 400
+  },
+  {
+   "id": "collect-event-evidence",
+   "kind": "step",
+   "title": "Collect event evidence",
+   "body": "Collect read-only critical/error system event evidence for the last 7 days. A failed query must be reported as a warning, never as a clean event log.",
+   "action": {
+    "tool": "run_powershell",
+    "operation": "diagnose",
+    "args": {
+     "command": "$ErrorActionPreference='Continue'; function Section($n){ Write-Output ('== {0} ==' -f [string]$n) }; function TrySection($n,[scriptblock]$b){ Section $n; $Error.Clear(); try { & $b } catch { Write-Output ('[warning] {0} unavailable: {1}' -f [string]$n, [string]$_.Exception.Message) }; if($Error.Count -gt 0){ foreach($e in ($Error | Select-Object -First 5)){ Write-Output ('[warning] {0} error: {1}' -f [string]$n, [string]$e.Exception.Message) } }; $Error.Clear() }; TrySection 'Critical event summary' { $evterr=$null; $events=Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 200 -ErrorAction SilentlyContinue -ErrorVariable evterr; $Error.Clear(); $evfailed=$false; if($evterr -and ($evterr[0].FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*')){ $evfailed=$true; Write-Output ('[warning] Critical event query failed, so the system event log is UNKNOWN, not clean: {0}' -f [string]$evterr[0].Exception.Message) }; if($events){ $events | Group-Object ProviderName,Id,LevelDisplayName | Sort-Object Count -Descending | Select-Object Count,Name | Format-Table -AutoSize; Write-Output '== Critical event details =='; $events | Select-Object -First 40 TimeCreated,ProviderName,Id,LevelDisplayName,Message | Format-List } elseif(-not $evfailed){ Write-Output 'No critical/error system events found in the last 7 days.' } }",
+     "max_output_bytes": 1048576,
+     "requires_admin": false,
+     "timeout_seconds": 180
+    }
+   },
+   "risk": "system_change",
+   "evidence": "Event evidence is captured, or the query failure is explicitly disclosed.",
+   "x": 0,
+   "y": 500
+  },
+  {
+   "id": "analyze-evidence",
+   "kind": "step",
+   "title": "Analyze evidence",
+   "body": "Analyze all four evidence phases (system, storage, security/performance, events): OS/build, uptime, disk health, storage reliability or fallback disk evidence, memory pressure, live CPU sample, Defender state, and critical event log evidence. Call out any evidence phase that is missing from your context, and any '[warning]' line, as missing evidence caused by permission limits or collection failure.",
+   "evidence": "Evidence is grouped by system area. Output: diagnostic_findings.",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": "analyze",
+   "kind": "check",
+   "title": "Analyze",
+   "body": "Prioritize findings by user impact, safety, and confidence. Distinguish current performance signals from lifetime counters.",
+   "evidence": "Findings have severity and recommended next steps.",
+   "x": 0,
+   "y": 700
+  },
+  {
+   "id": "critic",
+   "kind": "step",
+   "title": "Critic",
+   "body": "Check whether evidence supports the findings and whether any high-value read-only check is missing. Verify that permission-denied storage counters, failed event queries, and absent evidence phases are not presented as healthy evidence.",
+   "evidence": "Review passes or gaps are listed. Output: quality_review.",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": "report",
+   "kind": "step",
+   "title": "Report",
+   "body": "Create a technician and customer-ready health report with evidence, findings, actions/tools used, verification status, artifacts/logs, cleanup status, residual risk, and prioritized next actions. Include missing-evidence warnings when any command section reported '[warning]'.",
+   "evidence": "Report outline is ready. Output: report_outline.",
+   "x": 0,
+   "y": 900
+  },
+  {
+   "id": "cleanup",
+   "kind": "step",
+   "title": "Cleanup",
+   "body": "Keep logs and reports, remove only temp files created by this workflow.",
+   "evidence": "Cleanup status is recorded.",
+   "always": true,
+   "x": 0,
+   "y": 1000
+  },
+  {
+   "id": "finish",
+   "kind": "output",
+   "title": "Finish and report",
+   "checks": [
+    "Read-only diagnostics ran before any repair recommendation.",
+    "Disk, event log, security, performance, and reliability evidence were considered.",
+    "Any permission-denied or missing admin-only evidence is explicitly disclosed.",
+    "A failed event-log or reliability query is reported as unknown evidence, never as a clean result.",
+    "CPU/process findings use a live sample rather than lifetime CPU totals.",
+    "Findings include severity, confidence, evidence, and next step.",
+    "Final response states no changes were made unless the user approved them."
+   ],
+   "x": 0,
+   "y": 1100
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "to": "plan",
+   "type": "flow"
+  },
+  {
+   "from": "plan",
+   "to": "collect-system-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-system-evidence",
+   "to": "collect-storage-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-storage-evidence",
+   "to": "collect-security-performance-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-security-performance-evidence",
+   "to": "collect-event-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "collect-event-evidence",
+   "to": "analyze-evidence",
+   "type": "flow"
+  },
+  {
+   "from": "analyze-evidence",
+   "to": "analyze",
+   "type": "flow"
+  },
+  {
+   "from": "analyze",
+   "to": "critic",
+   "type": "flow"
+  },
+  {
+   "from": "critic",
+   "to": "report",
+   "type": "flow"
+  },
+  {
+   "from": "report",
+   "to": "cleanup",
+   "type": "flow"
+  },
+  {
+   "from": "cleanup",
+   "to": "finish",
+   "type": "flow"
+  }
+ ]
+}

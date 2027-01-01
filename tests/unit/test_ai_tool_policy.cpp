@@ -38,6 +38,11 @@ private Q_SLOTS:
     void obfuscatedShellCommandsForceCatastrophic_data();
     void obfuscatedShellCommandsForceCatastrophic();
     void elevatedHostMakesANonAdminCallRisky();  // B1-3 / H6
+    void startProcessIsIndirectionOnlyWhenComputed_data();
+    void startProcessIsIndirectionOnlyWhenComputed();
+    void literalStartProcessIsStillJudgedAsAChange();
+    void startWordThatIsNotACommandIsNotALaunch_data();
+    void startWordThatIsNotACommandIsNotALaunch();
 };
 
 void AiToolPolicyTests::readOnlyPolicyBlocksRiskyCommands() {
@@ -369,6 +374,14 @@ void AiToolPolicyTests::delegateSubagentAllowedUnderEveryPolicy() {
         QVERIFY2(!workflow_decision.requires_lease, label.constData());
         QCOMPARE(workflow_decision.reason,
                  QStringLiteral("Workflow launch allowed (per-phase gates apply)"));
+        sak::ai::AiToolCallRequest step_request;
+        step_request.tool_name = QStringLiteral("flow_step");
+        const auto step_decision = sak::ai::evaluateToolPolicy(policy, step_request);
+        QVERIFY2(step_decision.allowed, label.constData());
+        QVERIFY2(!step_decision.risky_change, label.constData());
+        QVERIFY2(!step_decision.requires_lease, label.constData());
+        QCOMPARE(step_decision.reason,
+                 QStringLiteral("Workflow step answer allowed (per-phase gates apply)"));
     }
 }
 
@@ -929,6 +942,104 @@ void AiToolPolicyTests::elevatedHostMakesANonAdminCallRisky() {
     const auto claimed_admin =
         sak::ai::evaluateToolPolicy(sak::ai::AiToolPolicy::MutatingRequiresLease, request);
     QVERIFY(claimed_admin.risky_change);
+}
+
+// Start-Process launches what its own text names. With a literal program (and literal
+// arguments) nothing is hidden: the risk and catastrophic regexes read it all, so it is not
+// indirection, and an offline or cached installer run is not "uninspectable" (a native confirm
+// in Assisted, a refusal in Unattended) for the wrong reason. Anything computed at run time --
+// a variable, a subexpression, a concatenation, a splat -- hides what runs, and is.
+void AiToolPolicyTests::startProcessIsIndirectionOnlyWhenComputed_data() {
+    QTest::addColumn<QString>("command");
+    QTest::addColumn<bool>("obfuscated");
+    QTest::newRow("literal-single-quoted")
+        << QStringLiteral("Start-Process 'C:/x/data/temp/chocolatey/pkg/1.0/setup.exe' -Wait")
+        << false;
+    QTest::newRow("literal-double-quoted")
+        << QStringLiteral(
+               "Start-Process -FilePath \"C:\\Tools\\setup.exe\" -ArgumentList '/S' -Wait")
+        << false;
+    QTest::newRow("literal-bare-name") << QStringLiteral("Start-Process notepad") << false;
+    QTest::newRow("literal-with-doubled-quote")
+        << QStringLiteral("Start-Process 'C:/Apps/it''s setup.exe' -Wait") << false;
+    QTest::newRow("literal-then-next-statement")
+        << QStringLiteral("Start-Process 'C:/x/setup.exe' -Wait; Get-Date") << false;
+    QTest::newRow("dollar-inside-single-quotes-is-literal")
+        << QStringLiteral("Start-Process 'C:/x/$notavar/setup.exe'") << false;
+    QTest::newRow("variable-program") << QStringLiteral("Start-Process $p") << true;
+    QTest::newRow("variable-filepath")
+        << QStringLiteral("Start-Process -FilePath $installer -Wait") << true;
+    QTest::newRow("concatenated-program")
+        << QStringLiteral("Start-Process ('set'+'up.exe')") << true;
+    QTest::newRow("expanding-double-quoted")
+        << QStringLiteral("Start-Process \"$env:TEMP\\setup.exe\"") << true;
+    QTest::newRow("computed-arguments")
+        << QStringLiteral("Start-Process 'C:/x/setup.exe' -ArgumentList $switches") << true;
+    QTest::newRow("splatted") << QStringLiteral("Start-Process @launch") << true;
+    QTest::newRow("subexpression-program")
+        << QStringLiteral("Start-Process (Join-Path $dir 'setup.exe')") << true;
+    QTest::newRow("second-statement-computed")
+        << QStringLiteral("Start-Process 'C:/x/a.exe'; Start-Process $b") << true;
+    // The aliases at command position launch exactly as Start-Process does, and Invoke-Item
+    // (ii) opens a computed path with its handler -- an .exe runs.
+    QTest::newRow("alias-start-computed") << QStringLiteral("start $p") << true;
+    QTest::newRow("alias-saps-computed") << QStringLiteral("saps -FilePath $p") << true;
+    QTest::newRow("alias-after-pipe") << QStringLiteral("Get-Date | START $p") << true;
+    QTest::newRow("alias-after-and") << QStringLiteral("cd C:/x && start $p") << true;
+    QTest::newRow("alias-in-script-block") << QStringLiteral("if ($true) { start $p }") << true;
+    QTest::newRow("alias-literal") << QStringLiteral("saps 'C:/x/a.exe'") << false;
+    QTest::newRow("invoke-item-computed") << QStringLiteral("Invoke-Item $path") << true;
+    QTest::newRow("alias-ii-computed") << QStringLiteral("ii (Join-Path $dir 'a.exe')") << true;
+    QTest::newRow("invoke-item-literal")
+        << QStringLiteral("Invoke-Item 'C:/x/report.html'") << false;
+}
+
+// "start" that is not a command: inside a quoted string, an argument, a longer cmdlet name, or a
+// word. None of these launches anything, so none is a launch (risky or computed).
+void AiToolPolicyTests::startWordThatIsNotACommandIsNotALaunch_data() {
+    QTest::addColumn<QString>("command");
+    QTest::newRow("quoted") << QStringLiteral("Write-Output 'start'");
+    QTest::newRow("argument") << QStringLiteral("Get-Service -Name start");
+    QTest::newRow("word") << QStringLiteral("Get-ChildItem C:/startup");
+    QTest::newRow("iis-word") << QStringLiteral("Get-Service iisadmin");
+}
+
+void AiToolPolicyTests::startWordThatIsNotACommandIsNotALaunch() {
+    QFETCH(QString, command);
+    QVERIFY2(!sak::ai::commandLooksObfuscated(command), qPrintable(command));
+    // Each is read-only: the word alone must not make it a change.
+    QVERIFY2(!sak::ai::commandLooksRiskyChange(command), qPrintable(command));
+}
+
+void AiToolPolicyTests::startProcessIsIndirectionOnlyWhenComputed() {
+    QFETCH(QString, command);
+    QFETCH(bool, obfuscated);
+    QCOMPARE(sak::ai::commandLooksObfuscated(command), obfuscated);
+    // Either way it launches a program: never a read-only command.
+    QVERIFY2(sak::ai::commandLooksRiskyChange(command), qPrintable(command));
+}
+
+// Narrowing the indirection rule must not leave an installer run unjudged: a literal
+// Start-Process is still a risky change that takes the lease (and, under a restore-point
+// policy, the restore point), just not a catastrophic or uninspectable one.
+void AiToolPolicyTests::literalStartProcessIsStillJudgedAsAChange() {
+    sak::ai::AiToolCallRequest request;
+    request.tool_name = QStringLiteral("run_powershell");
+    request.command_preview =
+        QStringLiteral("Start-Process 'C:/x/data/temp/chocolatey/pkg/1.0/setup.exe' -Wait");
+    const auto decision = sak::ai::evaluateToolPolicy(sak::ai::AiToolPolicy::MutatingRequiresLease,
+                                                      request);
+    QVERIFY(decision.allowed);
+    QVERIFY(decision.risky_change);
+    QVERIFY(decision.requires_lease);
+    QVERIFY(!decision.catastrophic_change);
+    QVERIFY(!decision.uninspectable);
+    // The read-only policy still refuses it as a change.
+    QVERIFY(!sak::ai::evaluateToolPolicy(sak::ai::AiToolPolicy::ReadOnlyPc, request).allowed);
+    // Computed, it is gated as catastrophic again (indirection hides what runs).
+    request.command_preview = QStringLiteral("Start-Process $p -Wait");
+    QVERIFY(sak::ai::evaluateToolPolicy(sak::ai::AiToolPolicy::MutatingRequiresLease, request)
+                .catastrophic_change);
 }
 
 QTEST_GUILESS_MAIN(AiToolPolicyTests)

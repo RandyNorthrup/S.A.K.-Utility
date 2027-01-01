@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -163,7 +164,7 @@ bool sendInputAll(QVector<INPUT>& seq) {
         // on the desktop. We still fail closed (return false) so the caller reports the injection
         // failure; surface the stranded-key detail on stderr since it has no other channel.
         const UINT released = SendInput(static_cast<UINT>(ups.size()), ups.data(), sizeof(INPUT));
-        if (released < static_cast<UINT>(ups.size())) {
+        if (std::cmp_less(released, ups.size())) {
             qWarning("win32_mcp: partial input release (%u/%u); modifiers/buttons may remain held.",
                      released,
                      static_cast<UINT>(ups.size()));
@@ -321,8 +322,8 @@ ToolResult toolMouseClick(const QJsonObject& args) {
     if (!point_err.isEmpty()) {
         return errorResult(point_err);
     }
-    unsigned long down_flags = 0;
-    unsigned long up_flags = 0;
+    DWORD down_flags = 0;
+    DWORD up_flags = 0;
     if (!mouseButtonFlags(args.value(QStringLiteral("button")).toString(), down_flags, up_flags)) {
         return errorResult(QStringLiteral("button must be left, right, or middle"));
     }
@@ -333,7 +334,7 @@ ToolResult toolMouseClick(const QJsonObject& args) {
         return errorResult(activate_err);
     }
     const int clicks = args.value(QStringLiteral("double")).toBool() ? 2 : 1;
-    if (!clickAt(x, y, static_cast<DWORD>(down_flags), static_cast<DWORD>(up_flags), clicks)) {
+    if (!clickAt(x, y, down_flags, up_flags, clicks)) {
         return errorResult(injectionBlockedError());
     }
     return jsonResult(QJsonObject{{QStringLiteral("ok"), true},

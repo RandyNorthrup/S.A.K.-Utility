@@ -33,7 +33,7 @@ void AiRecoveryPolicyTests::cancelledAborts() {
     // and both leave safe_to_continue false, so the action+flag pair cannot show which fired.
     // Pin the branch reason; an empty error_message means reasonWithCause appends no cause.
     QCOMPARE(decision.action, sak::ai::AiRecoveryAction::Abort);
-    QCOMPARE(decision.reason, QStringLiteral("User or parent run cancelled this work."));
+    QCOMPARE(decision.reason, QStringLiteral("User or parent run canceled this work."));
     QVERIFY(!decision.safe_to_continue);
     QVERIFY(!decision.requires_human);
     QVERIFY(!decision.retry_allowed);
@@ -45,7 +45,7 @@ void AiRecoveryPolicyTests::cancelledAborts() {
     const auto text_decision = sak::ai::AiRecoveryPolicy::classifyFailure(text_context);
     QCOMPARE(text_decision.action, sak::ai::AiRecoveryAction::Abort);
     QCOMPARE(text_decision.reason,
-             QStringLiteral("User or parent run cancelled this work. "
+             QStringLiteral("User or parent run canceled this work. "
                             "Underlying failure: Run cancelled by parent"));
     QVERIFY(!text_decision.safe_to_continue);
 
@@ -58,7 +58,7 @@ void AiRecoveryPolicyTests::cancelledAborts() {
     multiline_context.error_message = QStringLiteral("cancelled\r\nby operator");
     const auto multiline_decision = sak::ai::AiRecoveryPolicy::classifyFailure(multiline_context);
     QCOMPARE(multiline_decision.reason,
-             QStringLiteral("User or parent run cancelled this work. "
+             QStringLiteral("User or parent run canceled this work. "
                             "Underlying failure: cancelled  by operator"));
 
     sak::ai::AiFailureContext long_context;
@@ -66,7 +66,7 @@ void AiRecoveryPolicyTests::cancelledAborts() {
     long_context.error_message = QString(500, QChar::fromLatin1('x'));
     const auto long_decision = sak::ai::AiRecoveryPolicy::classifyFailure(long_context);
     QCOMPARE(long_decision.reason,
-             QStringLiteral("User or parent run cancelled this work. Underlying failure: ") +
+             QStringLiteral("User or parent run canceled this work. Underlying failure: ") +
                  QString(400, QChar::fromLatin1('x')) + QStringLiteral("..."));
 }
 

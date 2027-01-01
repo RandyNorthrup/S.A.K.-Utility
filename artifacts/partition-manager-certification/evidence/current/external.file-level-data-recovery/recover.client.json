@@ -4,13 +4,13 @@
         "elevated": true,
         "file_name": "sak_utility.exe",
         "helper_found": true,
-        "helper_sha256": "c21a908ed7f6c074957f33469c66cb507617d09604196ff9705ad9b0df1ee590",
-        "sha256": "5e112f4969225fea675a3ec3d03f094dd1a1e84e8742de13a953421dd515f87f"
+        "helper_sha256": "bd39a1b407569547e5ea6a4b7e7099f6dbbf59bd0678e841f44888bafdc05737",
+        "sha256": "a26fd2403377d197f14b484edec488a27a9b4f929f618702058f05b1e1528614"
     },
-    "code_commit": "46eeefa01fe52315ad0a3d0e167e56aaddfb5105",
-    "code_digest": "8d91925551ac28ca2372e06c8e39183e1f6be6451204c3bee1dc10ac9b7c784c",
+    "code_commit": "7356f6f323df545291bde8bef6eb0fad0eaf7e8c",
+    "code_digest": "e8df0aabf8602b11cf7092fe0f08226cc01f5880a14760cbd730143c29b634d8",
     "code_dirty": false,
-    "completed_utc": "2026-11-20T11:28:15.178Z",
+    "completed_utc": "2027-01-01T07:16:53.606Z",
     "execution_engine": "PartitionManagerController",
     "expect": "success",
     "expectation_met": true,
@@ -29,10 +29,10 @@
         ]
     },
     "route": "in-process",
-    "run_id": "0a61b562-0968-4e17-a101-beecdc9d23d3",
+    "run_id": "f7258ad3-f264-4510-8919-12fc0401c1fc",
     "scenario_id": "external.file-level-data-recovery",
     "schema_version": 1,
-    "started_utc": "2026-11-20T11:28:08.008Z",
+    "started_utc": "2027-01-01T07:16:45.341Z",
     "status": "Passed",
     "step": "recover",
     "tool": "partition-manager-scenario-step"

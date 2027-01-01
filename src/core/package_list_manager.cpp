@@ -6,6 +6,7 @@
 
 #include "sak/package_list_manager.h"
 
+#include "sak/app_paths.h"
 #include "sak/logger.h"
 #include "sak/offline_deployment_constants.h"
 
@@ -15,7 +16,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 
 #include <algorithm>
 
@@ -164,23 +164,27 @@ bool PackageListManager::saveToFile(const PackageList& list, const QString& file
     }
     root["packages"] = packages;
 
-    // QSaveFile: a plain WriteOnly open truncates the existing list to 0 before writing, so a
-    // failed/short write would destroy the prior good list. QSaveFile writes to a temp file and
-    // only atomically renames on commit(), leaving the previous file intact on any failure.
-    QSaveFile file(file_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        sak::logError("[PackageListManager] Cannot write: {}", file_path.toStdString());
+    // A plain WriteOnly open truncates the existing list to 0 before writing, so a failed/short
+    // write would destroy the prior good list. The list is staged under a random name in its held
+    // folder and published by name only when complete, leaving the previous file intact on any
+    // failure, and a link at the folder or the name is never written through.
+    auto file = app_paths::stageFile(file_path);
+    if (!file) {
+        sak::logError("[PackageListManager] Cannot write: {}: {}",
+                      file_path.toStdString(),
+                      file.error().toStdString());
         return false;
     }
 
     const QJsonDocument doc(root);
-    const QByteArray json_bytes = doc.toJson(QJsonDocument::Indented);
-    if (file.write(json_bytes) != json_bytes.size()) {
+    // CRLF line ends, as the text-mode write this replaced produced.
+    const QByteArray json_bytes =
+        doc.toJson(QJsonDocument::Indented).replace('\n', QByteArrayLiteral("\r\n"));
+    if (file->device().write(json_bytes) != json_bytes.size()) {
         sak::logError("[PackageListManager] Incomplete write: {}", file_path.toStdString());
-        file.cancelWriting();
-        return false;
+        return false;  // the staged file is discarded unpublished
     }
-    if (!file.commit()) {
+    if (!file->publish(no_follow::Publish::ReplaceName)) {
         sak::logError("[PackageListManager] Commit failed: {}", file_path.toStdString());
         return false;
     }

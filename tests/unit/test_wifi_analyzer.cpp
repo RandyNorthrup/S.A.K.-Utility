@@ -270,7 +270,7 @@ void TestWiFiAnalyzer::bssSecurity_emptyRsnPayloadNotSecure() {
 }
 
 // An RSN IE whose version field is not 1 (the only defined version) is garbage
-// and must not be labelled WPA2-secure.
+// and must not be labeled WPA2-secure.
 void TestWiFiAnalyzer::bssSecurity_rsnInvalidVersionNotSecure() {
     // RSN id, length 6, version=2 (invalid), then a zeroed group-cipher suite.
     const unsigned char ie[] = {48, 6, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00};

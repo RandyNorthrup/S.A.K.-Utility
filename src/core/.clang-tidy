@@ -3,10 +3,10 @@
 # =============================================================================
 # readability-identifier-naming stays disabled for ordinary full-config core analysis while its
 # measured debt is removed in focused, reviewed slices. clang-tidy's bulk rename fix is unsafe on
-# the multi-thousand-line lambda-heavy raw-filesystem engines, so remediation is manual. The naming
-# gate overrides this file with the root config for a healthy all-core measurement and requires
-# every TU in scripts/clang_tidy_core_naming_clean.txt to remain at zero. Every other check still
-# runs on core through this inherited config.
+# the multi-thousand-line lambda-heavy raw-filesystem engines, so remediation is manual. The
+# clang-tidy ratchet (scripts/clang_tidy_ratchet.py) analyzes core with the root config, naming
+# included, and holds every finding in scripts/clang_tidy_baseline.txt; this override goes when
+# core's naming reaches zero. Every other check still runs on core through this inherited config.
 InheritParentConfig: true
 Checks: >
   -readability-identifier-naming
