@@ -59,12 +59,14 @@ QString slugify(const QString& name) {
 }
 
 AppActionResult resultFromRun(const QuickAction::ExecutionResult& result) {
-    return appActionResultFromExecution({result.success,
-                                         result.message,
-                                         result.bytes_processed,
-                                         result.files_processed,
-                                         result.duration_ms,
-                                         result.output_path});
+    return appActionResultFromExecution({
+        .success = result.success,
+        .message = result.message,
+        .bytes = result.bytes_processed,
+        .files = result.files_processed,
+        .duration_ms = result.duration_ms,
+        .output_path = result.output_path,
+    });
 }
 
 // A fresh owner token per assistant call: the shared controller's signals are filtered by it,
@@ -79,9 +81,14 @@ QString nextAssistantRunOwner() {
 // reaches the elevated helper for an administrator action -- so it unwinds and reports itself.
 void requestRunCancel(QuickActionController* controller, const QString& owner) {
     QMetaObject::invokeMethod(
-        controller,
-        [controller, owner]() { controller->cancelRunsOf(owner); },
-        Qt::QueuedConnection);
+        controller, [controller, owner] { controller->cancelRunsOf(owner); }, Qt::QueuedConnection);
+}
+
+// Request @p run on @p controller's own thread. The assistant applied its own human-gate/restore
+// point before getting here; the run carries this call's output folder.
+void postRunRequest(QuickActionController* controller, const QuickActionRun& run) {
+    QMetaObject::invokeMethod(
+        controller, [controller, run] { controller->requestRun(run); }, Qt::QueuedConnection);
 }
 
 // Poll the caller's cancel route during runQuickActionSync. The first Stop cancels this call's
@@ -100,13 +107,13 @@ void watchForStop(QObject* context,
     QObject::connect(poll,
                      &QTimer::timeout,
                      context,
-                     [poll, context, should_cancel, request_cancel, settle, &done]() {
+                     [poll, context, should_cancel, request_cancel, settle, &done] {
                          if (done || !should_cancel()) {
                              return;
                          }
                          poll->stop();
                          request_cancel();
-                         QTimer::singleShot(kAppActionStopGraceMs, context, [settle]() {
+                         QTimer::singleShot(kAppActionStopGraceMs, context, [settle] {
                              settle(appActionCancelledResult());
                          });
                      });
@@ -157,7 +164,7 @@ void AsyncActionInvocation::onCancelPoll() {
     // reports itself canceled (or its real result, if it finished first), which is the truth;
     // only an op that does not answer within the grace gets the generic canceled result.
     m_request_stop();
-    QTimer::singleShot(m_stop_grace_ms, &m_ctx, [this]() { finish(appActionCancelledResult()); });
+    QTimer::singleShot(m_stop_grace_ms, &m_ctx, [this] { finish(appActionCancelledResult()); });
 }
 
 AppActionResult AsyncActionInvocation::run(const std::function<void()>& start) {
@@ -166,7 +173,7 @@ AppActionResult AsyncActionInvocation::run(const std::function<void()>& start) {
     // the stale prior result while the new op runs unobserved. Each operation needs its
     // own invocation -- reject rather than start() a duplicate nobody waits on.
     if (m_done) {
-        return {false, QStringLiteral("AsyncActionInvocation already used"), {}};
+        return appActionFailure(QStringLiteral("AsyncActionInvocation already used"));
     }
     // A Stop that arrived before the work started: never start it.
     if (m_should_cancel && m_should_cancel()) {
@@ -175,11 +182,11 @@ AppActionResult AsyncActionInvocation::run(const std::function<void()>& start) {
     }
     // Timer is owned by m_ctx (caller-thread affinity), so it fires on this thread
     // via the local loop even though the controller emits from a worker thread.
-    QTimer::singleShot(m_timeout_ms, &m_ctx, [this]() {
-        finish({false, QStringLiteral("Action timed out after %1 ms").arg(m_timeout_ms), {}});
+    QTimer::singleShot(m_timeout_ms, &m_ctx, [this] {
+        finish(appActionFailure(QStringLiteral("Action timed out after %1 ms").arg(m_timeout_ms)));
     });
     if (m_should_cancel) {
-        QObject::connect(&m_cancel_poll, &QTimer::timeout, &m_ctx, [this]() { onCancelPoll(); });
+        QObject::connect(&m_cancel_poll, &QTimer::timeout, &m_ctx, [this] { onCancelPoll(); });
         m_cancel_poll.start(kAppActionCancelPollMs);
     }
     if (start) {
@@ -196,20 +203,22 @@ AppActionResult AsyncActionInvocation::run(const std::function<void()>& start) {
 }
 
 void stopWorkerOnCancel(AsyncActionInvocation& invocation, ::WorkerBase& worker) {
-    invocation.setStopRequest([&worker]() { worker.requestStop(); });
-    QObject::connect(&worker, &::WorkerBase::cancelled, invocation.context(), [&invocation]() {
+    invocation.setStopRequest([&worker] { worker.requestStop(); });
+    QObject::connect(&worker, &::WorkerBase::cancelled, invocation.context(), [&invocation] {
         invocation.finish(appActionCancelledResult());
     });
 }
 
 AppActionResult appActionResultFromExecution(const AppActionExecutionFields& fields) {
-    QJsonObject data{{QStringLiteral("bytes_processed"), static_cast<double>(fields.bytes)},
-                     {QStringLiteral("files_processed"), static_cast<double>(fields.files)},
-                     {QStringLiteral("duration_ms"), static_cast<double>(fields.duration_ms)}};
+    QJsonObject data{
+        {QStringLiteral("bytes_processed"), static_cast<double>(fields.bytes)},
+        {QStringLiteral("files_processed"), static_cast<double>(fields.files)},
+        {QStringLiteral("duration_ms"), static_cast<double>(fields.duration_ms)},
+    };
     if (!fields.output_path.isEmpty()) {
         data.insert(QStringLiteral("output_path"), fields.output_path);
     }
-    return {fields.success, fields.message, data};
+    return {.success = fields.success, .message = fields.message, .data = data};
 }
 
 AppActionResult runQuickActionSync(QuickActionController* controller,
@@ -218,10 +227,10 @@ AppActionResult runQuickActionSync(QuickActionController* controller,
                                    const AppActionCancelCheck& should_cancel,
                                    const QString& output_folder) {
     if (controller == nullptr) {
-        return {false, QStringLiteral("No action controller"), {}};
+        return appActionFailure(QStringLiteral("No action controller"));
     }
     if (controller->getAction(action_name) == nullptr) {
-        return {false, QStringLiteral("Unknown action: %1").arg(action_name), {}};
+        return appActionFailure(QStringLiteral("Unknown action: %1").arg(action_name));
     }
     if (should_cancel && should_cancel()) {
         return appActionCancelledResult();  // a Stop before the action started: never start it
@@ -234,7 +243,7 @@ AppActionResult runQuickActionSync(QuickActionController* controller,
     // always quits the loop.
     QEventLoop loop;
     QObject ctx;  // caller-thread affinity: all lambdas run serially on this thread
-    AppActionResult out{false, QStringLiteral("Action did not complete"), {}};
+    AppActionResult out = appActionFailure(QStringLiteral("Action did not complete"));
     bool done = false;
     const auto settle = [&done, &out, &loop](const AppActionResult& result) {
         if (done) {
@@ -257,25 +266,26 @@ AppActionResult runQuickActionSync(QuickActionController* controller,
                              settle(resultFromRun(result));
                          }
                      });
-    const auto cancel_this_run = [controller, owner]() {
+    const auto cancel_this_run = [controller, owner] {
         requestRunCancel(controller, owner);
     };
     // On timeout, cancel the still-running (or still-queued) run before abandoning it: without
     // that a timed-out run leaves the controller busy and every later request queues behind it.
-    QTimer::singleShot(timeout_ms, &ctx, [&settle, &done, cancel_this_run, timeout_ms]() {
+    QTimer::singleShot(timeout_ms, &ctx, [&settle, &done, cancel_this_run, timeout_ms] {
         if (!done) {
             cancel_this_run();
-            settle({false, QStringLiteral("Action timed out after %1 ms").arg(timeout_ms), {}});
+            settle(
+                appActionFailure(QStringLiteral("Action timed out after %1 ms").arg(timeout_ms)));
         }
     });
     watchForStop(&ctx, should_cancel, cancel_this_run, settle, done);
 
-    // Request the run on the controller's own thread. The assistant applied its own
-    // human-gate/restore point before getting here; the run carries this call's output folder.
-    const QuickActionRun run{action_name, owner, output_folder};
-    QMetaObject::invokeMethod(
-        controller, [controller, run]() { controller->requestRun(run); }, Qt::QueuedConnection);
-
+    postRunRequest(controller,
+                   {
+                       .action_name = action_name,
+                       .owner = owner,
+                       .output_folder = output_folder,
+                   });
     loop.exec();
     return out;
 }

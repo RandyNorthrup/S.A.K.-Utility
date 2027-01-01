@@ -36,8 +36,8 @@ void writeFileBestEffort(const std::wstring& path, const void* bytes, DWORD size
 
 LONG WINAPI sakUnhandledExceptionFilter(EXCEPTION_POINTERS* info) {
     // A fault inside the writer must not recurse into the writer again.
-    static LONG in_handler = 0;
-    if (InterlockedExchange(&in_handler, 1) != 0) {
+    static std::atomic_flag in_handler;
+    if (in_handler.test_and_set()) {
         return EXCEPTION_EXECUTE_HANDLER;
     }
 

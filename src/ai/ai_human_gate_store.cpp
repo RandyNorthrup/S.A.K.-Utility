@@ -156,11 +156,11 @@ AiHumanGate AiHumanGateStore::latestPendingGate(QString& error_message) const {
             latest_by_id.insert(gate.gate_id, gate);
         }
     }
-    for (auto it = gates.crbegin(); it != gates.crend(); ++it) {
-        if (it->gate_id.isEmpty()) {
+    for (const auto& gate : std::views::reverse(gates)) {
+        if (gate.gate_id.isEmpty()) {
             continue;
         }
-        const AiHumanGate latest = latest_by_id.value(it->gate_id);
+        const AiHumanGate latest = latest_by_id.value(gate.gate_id);
         if (latest.isPending()) {
             return latest;
         }

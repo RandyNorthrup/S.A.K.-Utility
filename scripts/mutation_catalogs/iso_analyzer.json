@@ -39,8 +39,8 @@
     {
       "id": "filesystem-iso9660-label-guard-inverted",
       "file": "src/core/iso_analyzer.cpp",
-      "find": "if (!info.volume_label.isEmpty()) {",
-      "replace": "if (info.volume_label.isEmpty()) {",
+      "find": "if (info.filesystem.isEmpty() && !info.volume_label.isEmpty()) {",
+      "replace": "if (info.filesystem.isEmpty() && info.volume_label.isEmpty()) {",
       "expect": "killed",
       "why": "ISO 9660 is asserted only when a real PVD yielded a volume label; inverting makes a valid labelled ISO report an EMPTY filesystem (and would stamp label-less junk as ISO 9660). analyzeReadsPrimaryVolumeDescriptorFields asserts QCOMPARE(info.filesystem, QStringLiteral(\"ISO 9660\"))"
     },

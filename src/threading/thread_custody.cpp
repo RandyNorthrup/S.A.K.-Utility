@@ -120,10 +120,10 @@ void ThreadCustody::retain(QThread* thread, std::shared_ptr<void> state, const Q
         return;  // No event loop will ever reap it; process exit ends the thread.
     }
     QObject::connect(
-        thread, &QThread::finished, application, [id]() { reap(id); }, Qt::QueuedConnection);
+        thread, &QThread::finished, application, [id] { reap(id); }, Qt::QueuedConnection);
     // The thread may have finished between the caller's bounded wait and the connect above.
     if (thread->isFinished()) {
-        QMetaObject::invokeMethod(application, [id]() { reap(id); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(application, [id] { reap(id); }, Qt::QueuedConnection);
     }
 }
 

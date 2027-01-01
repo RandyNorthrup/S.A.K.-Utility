@@ -45,6 +45,7 @@
 #include <QWizardPage>
 
 #include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <utility>
 
@@ -130,7 +131,7 @@ inline QRect labelRectClearOfMarks(const QRect& track,
 ///        start at one left edge. For forms built row by row rather than with a QFormLayout.
 inline void alignLabelColumn(std::initializer_list<QLabel*> labels) {
     int width = 0;
-    for (QLabel* label : labels) {
+    for (const QLabel* label : labels) {
         width = std::max(width, label->sizeHint().width());
     }
     for (QLabel* label : labels) {
@@ -141,11 +142,11 @@ inline void alignLabelColumn(std::initializer_list<QLabel*> labels) {
 /// @brief A one-color glyph icon (the black icons8 glyphs) in the theme's body text color: drawn
 ///        as shipped they were black on the dark surfaces, 1.2:1.
 inline QIcon themedGlyphIcon(const QString& path) {
-    const QIcon source(path);
+    QIcon source(path);
     if (!ui::usingDarkUiTheme()) {
         return source;
     }
-    constexpr int kGlyphSizes[] = {16, 20, 24, 32, 48};
+    constexpr auto kGlyphSizes = std::to_array<int>({16, 20, 24, 32, 48});
     QIcon tinted;
     for (const int size : kGlyphSizes) {
         QPixmap pixmap = source.pixmap(size, size);
@@ -377,7 +378,7 @@ inline QIcon themedIcon(const QString& path) {
 inline QIcon tabIcon(const QString& path, int size) {
     QIcon icon;
     const QIcon drawn(themedIconPath(path));
-    constexpr int kTabIconScales[] = {1, 2};  // normal and high-DPI pixmaps
+    constexpr auto kTabIconScales = std::to_array<int>({1, 2});  // normal and high-DPI pixmaps
     for (const int scale : kTabIconScales) {
         const int side = size * scale;
         const QPixmap pixmap = drawn.pixmap(side, side);
@@ -448,7 +449,7 @@ protected:
 ///        whether it inherits "QVistaBackButton" is always false: the first hider matched nothing.
 ///        It is the one button QWizard parents to itself; every wizard button and a side widget
 ///        live in the wizard's inner frame.
-inline QAbstractButton* aeroBackArrowOf(QWizard* wizard) {
+inline QAbstractButton* aeroBackArrowOf(const QWizard* wizard) {
     for (QObject* child : wizard->children()) {
         auto* button = qobject_cast<QAbstractButton*>(child);
         if (button != nullptr && button->metaObject() == &QAbstractButton::staticMetaObject) {
@@ -645,7 +646,7 @@ public:
 ///        table's rows the height its cell widgets ask for.
 inline void placeCellWidgetsInWholeCells(QAbstractItemView* view) {
     view->setItemDelegate(new WholeCellWidgetDelegate(view));
-    if (auto* table = qobject_cast<QTableView*>(view)) {
+    if (const auto* table = qobject_cast<QTableView*>(view)) {
         // A row of the header's default height was a pixel or two shorter than a themed combo box
         // in Segoe UI, and the combo cut its descenders ("Morgan", "Merge": review 3, N2).
         table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -883,7 +884,7 @@ inline PanelHeaderWidgets createPanelHeaderImpl(QWidget* parent,
     auto* subtitle_label = createHeaderSubtitleLabel(parent, subtitle);
     titleLayout->addWidget(subtitle_label);
 
-    return {iconLabel, title_label, subtitle_label};
+    return {.iconLabel = iconLabel, .titleLabel = title_label, .subtitleLabel = subtitle_label};
 }
 
 }  // namespace detail
@@ -940,7 +941,7 @@ inline void updatePanelHeader(const PanelHeaderWidgets& hw,
                               const QString& iconPath,
                               const QString& title,
                               const QString& subtitle) {
-    if (hw.iconLabel) {
+    if (hw.iconLabel != nullptr) {
         // The refresher has no meta-object of its own, so it is found by its C++ type.
         ThemedIconLabelRefresher* refresher = nullptr;
         for (QObject* child : hw.iconLabel->children()) {
@@ -956,10 +957,10 @@ inline void updatePanelHeader(const PanelHeaderWidgets& hw,
         hw.iconLabel->setAccessibleName(title + QStringLiteral(" icon"));
         hw.iconLabel->setAccessibleDescription(QStringLiteral("The icon for ") + title);
     }
-    if (hw.titleLabel) {
+    if (hw.titleLabel != nullptr) {
         hw.titleLabel->setText(title);
     }
-    if (hw.subtitleLabel) {
+    if (hw.subtitleLabel != nullptr) {
         hw.subtitleLabel->setText(subtitle);
     }
 }
@@ -1029,7 +1030,13 @@ inline QString actionCardDescriptionStyle() {
     layout->addStretch();
     button->setParent(card);
     layout->addWidget(button);
-    return {card, logo, titleLabel, descLabel, button};
+    return {
+        .card = card,
+        .iconLabel = logo,
+        .titleLabel = titleLabel,
+        .descriptionLabel = descLabel,
+        .button = button,
+    };
 }
 
 // -- Untrusted Text Helpers --------------------------------------------------
@@ -1060,7 +1067,7 @@ inline QString actionCardDescriptionStyle() {
 /// @param name   Short accessible name (read by screen readers).
 /// @param description Optional longer description for context.
 inline void setAccessible(QWidget* widget, const QString& name, const QString& description = {}) {
-    if (!widget) {
+    if (widget == nullptr) {
         return;
     }
     widget->setAccessibleName(name);

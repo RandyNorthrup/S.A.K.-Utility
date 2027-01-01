@@ -169,11 +169,7 @@ AppActionResult AppActionRegistry::invoke(const QString& id,
             if (error != nullptr) {
                 *error = QStringLiteral("Unknown app action: %1").arg(id.trimmed());
             }
-            return {
-                .success = false,
-                .message = QStringLiteral("Unknown app action: %1").arg(id.trimmed()),
-                .data = {},
-            };
+            return appActionFailure(QStringLiteral("Unknown app action: %1").arg(id.trimmed()));
         }
         handler = it->invoke;  // copy the thunk so we can call it lock-free
     }

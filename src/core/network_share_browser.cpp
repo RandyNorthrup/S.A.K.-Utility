@@ -154,7 +154,7 @@ struct ShareServer {
 [[nodiscard]] bool shareRootIsEnumerable(const QString& unc_path) {
     const QString pattern = unc_path + QStringLiteral("\\*");
     WIN32_FIND_DATAW findData{};
-    const HANDLE handle = FindFirstFileW(reinterpret_cast<LPCWSTR>(pattern.utf16()), &findData);
+    auto* const handle = FindFirstFileW(reinterpret_cast<LPCWSTR>(pattern.utf16()), &findData);
     if (handle != INVALID_HANDLE_VALUE) {
         FindClose(handle);
         return true;

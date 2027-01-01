@@ -11,6 +11,7 @@
 #include <QByteArray>
 #include <QtEndian>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -102,15 +103,15 @@ bool browserInputClosed(NativeIpcHandle input) {
 }
 
 bool relayReadPipeFrame(HANDLE pipe, QJsonObject* out) {
-    char header[kNativeFrameHeaderBytes];
-    if (!pipeReadExact(pipe, header, kNativeFrameHeaderBytes)) {
+    std::array<char, kNativeFrameHeaderBytes> header{};
+    if (!pipeReadExact(pipe, header.data(), kNativeFrameHeaderBytes)) {
         return false;
     }
-    if (parseFrame(QByteArray(header, kNativeFrameHeaderBytes)).status ==
+    if (parseFrame(QByteArray(header.data(), kNativeFrameHeaderBytes)).status ==
         NativeFrame::Status::Error) {
         return false;
     }
-    const auto length = qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(header));
+    const auto length = qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(header.data()));
     return readFrameBody(
         [pipe](char* buffer, qsizetype size) {
             return pipeReadExact(pipe, buffer, static_cast<DWORD>(size));
@@ -155,13 +156,13 @@ HANDLE relayConnect(const QString& rendezvous_path,
     const std::wstring wide = record.pipe_name.toStdWString();
     // SECURITY_IDENTIFICATION: the server may identify us but never impersonate
     // us.
-    const HANDLE pipe = CreateFileW(wide.c_str(),
-                                    GENERIC_READ | GENERIC_WRITE,
-                                    0,
-                                    nullptr,
-                                    OPEN_EXISTING,
-                                    SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
-                                    nullptr);
+    auto* const pipe = CreateFileW(wide.c_str(),
+                                   GENERIC_READ | GENERIC_WRITE,
+                                   0,
+                                   nullptr,
+                                   OPEN_EXISTING,
+                                   SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                                   nullptr);
     if (pipe == INVALID_HANDLE_VALUE) {
         setError(error,
                  QStringLiteral("Cannot open the bridge pipe (err=%1).").arg(GetLastError()));

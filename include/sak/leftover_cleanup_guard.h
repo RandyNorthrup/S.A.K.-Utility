@@ -62,9 +62,11 @@ inline constexpr int kMaxCleanupPathLength = 4096;
 /// Registry hives CleanupWorker actually supports (deleteRegistryKey/Value refuse anything else).
 /// Returns true and fills @p subkeyOut (the remainder after the hive prefix) on a match.
 [[nodiscard]] inline bool cleanupRegistryHive(const QString& fullKeyPath, QString& subkeyOut) {
-    static const QStringList kHives = {QStringLiteral("HKLM\\"),
-                                       QStringLiteral("HKCU\\"),
-                                       QStringLiteral("HKCR\\")};
+    static const QStringList kHives = {
+        QStringLiteral("HKLM\\"),
+        QStringLiteral("HKCU\\"),
+        QStringLiteral("HKCR\\"),
+    };
     const auto hive = std::ranges::find_if(kHives, [&fullKeyPath](const QString& candidate) {
         return fullKeyPath.startsWith(candidate, Qt::CaseInsensitive);
     });
@@ -655,7 +657,7 @@ inline constexpr int kMaxCleanupPathLength = 4096;
 [[nodiscard]] inline QString filePathDeletionRefusal(const QString& rawPath,
                                                      bool allowLeafReparsePoint = false) {
     const QString path = rawPath.trimmed();
-    const QString string_refusal = cleanupFilePathStringRefusal(path, allowLeafReparsePoint);
+    QString string_refusal = cleanupFilePathStringRefusal(path, allowLeafReparsePoint);
     if (!string_refusal.isEmpty()) {
         return string_refusal;
     }

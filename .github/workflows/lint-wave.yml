@@ -1,0 +1,77 @@
+name: Lint wave (clang-tidy fixes, exported)
+
+# A burn-down wave's heavy half (docs/QUALITY_BURNDOWN.md): the full clang-tidy ratchet analysis of
+# every translation unit, in shards, with clang-tidy's fixes exported and never applied. It checks
+# nothing and fails nothing but itself: scripts/clang_tidy_wave.py merges the shards on a developer's
+# PC, where scripts/clang_tidy_ratchet.py compares the merged run with the baseline and lowers it, and
+# where the fixes are filtered, applied and reviewed. The toolchain and configuration are the
+# nightly's tidy-ratchet job's.
+
+on:
+  push:
+    branches:
+      - 'lane/lint-auto-fix*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tidy:
+    name: clang-tidy with exported fixes (shard ${{ matrix.shard }})
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
+      with:
+        llvm: 'true'
+
+    # The compile database mirrors this cache (scripts/generate_compile_commands.ps1).
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_WEB_HOST=ON `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        $configureExit = $LASTEXITCODE
+        "CONFIGURE EXIT: $configureExit"
+        exit $configureExit
+
+    - name: clang-tidy, fixes exported
+      shell: pwsh
+      env:
+        SHARD: ${{ matrix.shard }}
+        SHARDS: ${{ strategy.job-total }}
+      run: |
+        python scripts/clang_tidy_wave.py run --shard $env:SHARD --shards $env:SHARDS `
+          --vs-build-dir build --jobs $env:NUMBER_OF_PROCESSORS --out build-tidy-wave/out
+        $waveExit = $LASTEXITCODE
+        "WAVE EXIT: $waveExit"
+        exit $waveExit
+
+    - name: Upload the log and the fixes
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: lint-wave-${{ matrix.shard }}
+        path: build-tidy-wave/out/
+        retention-days: 7
+        if-no-files-found: error

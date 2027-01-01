@@ -33,11 +33,13 @@ constexpr qint64 kMaxPackageListFileBytes = 8LL * 1024 * 1024;
 // ============================================================================
 
 QStringList PackageListManager::presetNames() {
-    return {"Office PC",
-            "Developer Workstation",
-            "Kiosk / POS",
-            "Security / IT Admin",
-            "Education Lab"};
+    return {
+        "Office PC",
+        "Developer Workstation",
+        "Kiosk / POS",
+        "Security / IT Admin",
+        "Education Lab",
+    };
 }
 
 PackageList PackageListManager::preset(const QString& name) {
@@ -111,9 +113,10 @@ bool PackageListManager::addPackage(PackageList& list,
 }
 
 bool PackageListManager::removePackage(PackageList& list, const QString& package_id) {
-    auto iter = std::ranges::find_if(list.entries, [&package_id](const PackageListEntry& entry) {
-        return entry.package_id.compare(package_id, Qt::CaseInsensitive) == 0;
-    });
+    const auto iter =
+        std::ranges::find_if(list.entries, [&package_id](const PackageListEntry& entry) {
+            return entry.package_id.compare(package_id, Qt::CaseInsensitive) == 0;
+        });
 
     if (iter == list.entries.end()) {
         return false;

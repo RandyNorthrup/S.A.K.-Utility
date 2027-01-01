@@ -256,5 +256,5 @@ private:
     QString m_file_path;
     std::unique_ptr<sak::StreamingDecompressor> m_decompressor;
     sak::ImageMetadata m_metadata;
-    qint64 m_totalDecompressed;
+    qint64 m_total_decompressed{0};
 };

@@ -13,6 +13,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -42,55 +43,71 @@ constexpr int kInputEventsPerChar = 2;
 // -- result + schema helpers (module-local, mirroring win32_mcp_tools) -------
 
 ToolResult jsonResult(const QJsonObject& object) {
-    return {.text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
-            .is_error = false,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
+        .is_error = false,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 ToolResult errorResult(const QString& message) {
-    return {.text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
-                        .toJson(QJsonDocument::Compact),
-            .is_error = true,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
+                    .toJson(QJsonDocument::Compact),
+        .is_error = true,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 QJsonObject stringProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject intProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("integer")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject boolProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("boolean")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject toolSchema(const QJsonObject& properties, const QJsonArray& required) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"), required},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {QStringLiteral("required"), required},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject toolEntry(const QString& name, const QString& description, const QJsonObject& schema) {
-    return QJsonObject{{QStringLiteral("name"), name},
-                       {QStringLiteral("description"), description},
-                       {QStringLiteral("inputSchema"), schema}};
+    return QJsonObject{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("description"), description},
+        {QStringLiteral("inputSchema"), schema},
+    };
 }
 
 // -- SendInput primitives ----------------------------------------------------
 
 ScreenBox virtualScreen() {
-    return ScreenBox{.x = GetSystemMetrics(SM_XVIRTUALSCREEN),
-                     .y = GetSystemMetrics(SM_YVIRTUALSCREEN),
-                     .w = GetSystemMetrics(SM_CXVIRTUALSCREEN),
-                     .h = GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+    return ScreenBox{
+        .x = GetSystemMetrics(SM_XVIRTUALSCREEN),
+        .y = GetSystemMetrics(SM_YVIRTUALSCREEN),
+        .w = GetSystemMetrics(SM_CXVIRTUALSCREEN),
+        .h = GetSystemMetrics(SM_CYVIRTUALSCREEN),
+    };
 }
 
 INPUT mouseInput(DWORD flags, LONG nx, LONG ny) {
@@ -223,7 +240,7 @@ void activateWindow(HWND hwnd) {
     if (IsIconic(hwnd) != FALSE) {
         ShowWindow(hwnd, SW_RESTORE);
     }
-    const HWND fg = GetForegroundWindow();
+    auto* const fg = GetForegroundWindow();
     const DWORD this_tid = GetCurrentThreadId();
     const DWORD fg_tid = (fg != nullptr) ? GetWindowThreadProcessId(fg, nullptr) : 0;
     const bool attach = fg_tid != 0 && fg_tid != this_tid;
@@ -337,10 +354,12 @@ ToolResult toolMouseClick(const QJsonObject& args) {
     if (!clickAt(x, y, down_flags, up_flags, clicks)) {
         return errorResult(injectionBlockedError());
     }
-    return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
-                                  {QStringLiteral("x"), x},
-                                  {QStringLiteral("y"), y},
-                                  {QStringLiteral("clicks"), clicks}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("x"), x},
+        {QStringLiteral("y"), y},
+        {QStringLiteral("clicks"), clicks},
+    });
 }
 
 ToolResult toolClickText(const QJsonObject& args) {
@@ -364,11 +383,13 @@ ToolResult toolClickText(const QJsonObject& args) {
     if (!clickAt(cx, cy, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, clicks)) {
         return errorResult(injectionBlockedError());
     }
-    return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
-                                  {QStringLiteral("text"), text},
-                                  {QStringLiteral("x"), cx},
-                                  {QStringLiteral("y"), cy},
-                                  {QStringLiteral("clicks"), clicks}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("text"), text},
+        {QStringLiteral("x"), cx},
+        {QStringLiteral("y"), cy},
+        {QStringLiteral("clicks"), clicks},
+    });
 }
 
 ToolResult toolTypeText(const QJsonObject& args) {
@@ -398,8 +419,10 @@ ToolResult toolTypeText(const QJsonObject& args) {
     }
     // Each typed unit is a down+up pair; report units actually sent (excludes dropped CRs), not the
     // raw text length, so the count is honest.
-    return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
-                                  {QStringLiteral("typed"), strokes.size() / kInputEventsPerChar}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("typed"), strokes.size() / kInputEventsPerChar},
+    });
 }
 
 ToolResult toolSendKeys(const QJsonObject& args) {
@@ -442,78 +465,123 @@ ToolResult toolFocusWindow(const QJsonObject& args) {
     }
     activateWindow(static_cast<HWND>(wr.hwnd));
     Sleep(kWindowActivationSettleMs);
-    return jsonResult(
-        QJsonObject{{QStringLiteral("ok"), true},
-                    {QStringLiteral("window"), fg ? QStringLiteral("<foreground>") : title}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("window"), fg ? QStringLiteral("<foreground>") : title},
+    });
 }
 
 // -- catalog + dispatch ------------------------------------------------------
 
-void appendInputTools(QJsonArray& tools) {
+void appendMouseTools(QJsonArray& tools) {
     tools.append(toolEntry(
         QStringLiteral("mouse_click"),
         QStringLiteral("Move the physical mouse to virtual-screen (x, y) and click. button = "
                        "left (default) / right / middle; double = true for a double-click. Pass "
                        "window_title or foreground=true to raise that window before clicking."),
-        toolSchema(QJsonObject{{QStringLiteral("x"), intProperty(QStringLiteral("Screen X."))},
-                               {QStringLiteral("y"), intProperty(QStringLiteral("Screen Y."))},
-                               {QStringLiteral("button"),
-                                stringProperty(QStringLiteral("left / right / middle."))},
-                               {QStringLiteral("window_title"),
-                                stringProperty(QStringLiteral("Optional window to raise first."))},
-                               {QStringLiteral("foreground"),
-                                boolProperty(QStringLiteral("Raise the active window first."))},
-                               {QStringLiteral("double"),
-                                boolProperty(QStringLiteral("Double-click when true."))}},
-                   QJsonArray{QStringLiteral("x"), QStringLiteral("y")})));
-    tools.append(toolEntry(
-        QStringLiteral("click_text"),
-        QStringLiteral(
-            "Find on-screen text with OCR and click its center with the physical mouse. "
-            "Scope with window_title, or foreground=true to hit the active pop-up dialog "
-            "(which often has no title); the target window is raised first so the click "
-            "actuates. Matches whole words and prefers a standalone label (a button) "
-            "over the same word inside a sentence. Prefer uia_click_control when the "
-            "target has a ref."),
-        toolSchema(QJsonObject{{QStringLiteral("text"),
-                                stringProperty(QStringLiteral("Visible label to click (whole "
-                                                              "words, case-insensitive)."))},
-                               {QStringLiteral("window_title"),
-                                stringProperty(QStringLiteral("Optional window to scope to."))},
-                               {QStringLiteral("foreground"),
-                                boolProperty(QStringLiteral("Target the active window (title-less "
-                                                            "pop-ups). Overrides window_title."))},
-                               {QStringLiteral("contains"),
-                                boolProperty(QStringLiteral("Allow substring matches too. Default "
-                                                            "false (whole-word only)."))},
-                               {QStringLiteral("double"),
-                                boolProperty(QStringLiteral("Double-click when true."))}},
-                   QJsonArray{QStringLiteral("text")})));
+        toolSchema(
+            QJsonObject{
+                {QStringLiteral("x"), intProperty(QStringLiteral("Screen X."))},
+                {QStringLiteral("y"), intProperty(QStringLiteral("Screen Y."))},
+                {
+                    QStringLiteral("button"),
+                    stringProperty(QStringLiteral("left / right / middle.")),
+                },
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Optional window to raise first.")),
+                },
+                {
+                    QStringLiteral("foreground"),
+                    boolProperty(QStringLiteral("Raise the active window first.")),
+                },
+                {
+                    QStringLiteral("double"),
+                    boolProperty(QStringLiteral("Double-click when true.")),
+                },
+            },
+            QJsonArray{QStringLiteral("x"), QStringLiteral("y")})));
+    tools.append(
+        toolEntry(QStringLiteral("click_text"),
+                  QStringLiteral(
+                      "Find on-screen text with OCR and click its center with the physical mouse. "
+                      "Scope with window_title, or foreground=true to hit the active pop-up dialog "
+                      "(which often has no title); the target window is raised first so the click "
+                      "actuates. Matches whole words and prefers a standalone label (a button) "
+                      "over the same word inside a sentence. Prefer uia_click_control when the "
+                      "target has a ref."),
+                  toolSchema(
+                      QJsonObject{
+                          {
+                              QStringLiteral("text"),
+                              stringProperty(QStringLiteral("Visible label to click (whole "
+                                                            "words, case-insensitive).")),
+                          },
+                          {
+                              QStringLiteral("window_title"),
+                              stringProperty(QStringLiteral("Optional window to scope to.")),
+                          },
+                          {
+                              QStringLiteral("foreground"),
+                              boolProperty(QStringLiteral("Target the active window (title-less "
+                                                          "pop-ups). Overrides window_title.")),
+                          },
+                          {
+                              QStringLiteral("contains"),
+                              boolProperty(QStringLiteral("Allow substring matches too. Default "
+                                                          "false (whole-word only).")),
+                          },
+                          {
+                              QStringLiteral("double"),
+                              boolProperty(QStringLiteral("Double-click when true.")),
+                          },
+                      },
+                      QJsonArray{QStringLiteral("text")})));
+}
+
+void appendKeyboardTools(QJsonArray& tools) {
     tools.append(toolEntry(
         QStringLiteral("type_text"),
         QStringLiteral("Type Unicode text into the focused control via the keyboard (newlines "
                        "become Enter). Focus the target first (click it or uia_click_control)."),
-        toolSchema(QJsonObject{{QStringLiteral("text"),
-                                stringProperty(QStringLiteral("Text to type."))}},
-                   QJsonArray{QStringLiteral("text")})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("text"),
+                    stringProperty(QStringLiteral("Text to type.")),
+                },
+            },
+            QJsonArray{QStringLiteral("text")})));
     tools.append(toolEntry(
         QStringLiteral("send_keys"),
         QStringLiteral("Press a key or chord, e.g. 'Enter', 'Tab', 'F5', 'Ctrl+S', "
                        "'Ctrl+Shift+Escape'. Modifiers: Ctrl/Alt/Shift/Win. Goes to the focused "
                        "window -- focus_window first to aim it."),
-        toolSchema(QJsonObject{{QStringLiteral("keys"),
-                                stringProperty(QStringLiteral("A key or modifier+key chord."))}},
-                   QJsonArray{QStringLiteral("keys")})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("keys"),
+                    stringProperty(QStringLiteral("A key or modifier+key chord.")),
+                },
+            },
+            QJsonArray{QStringLiteral("keys")})));
     tools.append(toolEntry(
         QStringLiteral("focus_window"),
         QStringLiteral("Bring a window to the foreground so keyboard input (type_text / send_keys) "
                        "lands in it. Give window_title, or foreground=true to confirm the active "
                        "pop-up. Use before typing when no click precedes it."),
-        toolSchema(QJsonObject{{QStringLiteral("window_title"),
-                                stringProperty(QStringLiteral("Title substring to raise."))},
-                               {QStringLiteral("foreground"),
-                                boolProperty(QStringLiteral("Raise the active window instead."))}},
-                   QJsonArray{})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring to raise.")),
+                },
+                {
+                    QStringLiteral("foreground"),
+                    boolProperty(QStringLiteral("Raise the active window instead.")),
+                },
+            },
+            QJsonArray{})));
 }
 
 struct InputHandler {
@@ -521,19 +589,20 @@ struct InputHandler {
     ToolResult (*m_fn)(const QJsonObject&) = nullptr;
 };
 
-const InputHandler kInputHandlers[] = {
+constexpr auto kInputHandlers = std::to_array<InputHandler>({
     {.m_name = QLatin1String("mouse_click"), .m_fn = toolMouseClick},
     {.m_name = QLatin1String("click_text"), .m_fn = toolClickText},
     {.m_name = QLatin1String("type_text"), .m_fn = toolTypeText},
     {.m_name = QLatin1String("send_keys"), .m_fn = toolSendKeys},
     {.m_name = QLatin1String("focus_window"), .m_fn = toolFocusWindow},
-};
+});
 
 }  // namespace
 
 QJsonArray inputToolCatalog() {
     QJsonArray tools;
-    appendInputTools(tools);
+    appendMouseTools(tools);
+    appendKeyboardTools(tools);
     return tools;
 }
 

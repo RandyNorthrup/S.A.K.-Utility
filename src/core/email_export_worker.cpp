@@ -32,6 +32,7 @@
 #include <QSet>
 #include <QTextStream>
 
+#include <array>
 #include <functional>
 #include <memory>
 
@@ -111,7 +112,7 @@ struct ExportFormatName {
     const char* display_name;
 };
 
-constexpr ExportFormatName kExportFormatNames[] = {
+constexpr auto kExportFormatNames = std::to_array<ExportFormatName>({
     {.format = sak::ExportFormat::Eml, .display_name = "EML"},
     {.format = sak::ExportFormat::Html, .display_name = "HTML"},
     {.format = sak::ExportFormat::Text, .display_name = "TXT"},
@@ -125,7 +126,7 @@ constexpr ExportFormatName kExportFormatNames[] = {
     {.format = sak::ExportFormat::PlainTextNotes, .display_name = "TXT"},
     {.format = sak::ExportFormat::Attachments, .display_name = "Attachments"},
     {.format = sak::ExportFormat::CsvJournal, .display_name = "CSV (Journal)"},
-};
+});
 
 sak::ExportFormat messageFormatOrEml(sak::ExportFormat format) {
     return isMessageFileFormat(format) ? format : sak::ExportFormat::Eml;
@@ -273,7 +274,7 @@ QVector<int> collectMboxIndices(MboxParser* parser,
                                 const QVector<uint64_t>& item_ids,
                                 sak::EmailExportResult& result) {
     QVector<int> indices;
-    for (auto nid : item_ids) {
+    for (const auto nid : item_ids) {
         indices.append(static_cast<int>(nid));
     }
     if (!indices.isEmpty()) {
@@ -338,7 +339,7 @@ void appendTextHeader(QTextStream& stream, const QString& label, const QString& 
 /// Flush a text stream and confirm both the stream and its backing file report no
 /// error. A QTextStream swallows write failures, so without this a disk-full / I/O
 /// error would let a truncated CSV/TXT export return success (B7-B).
-bool textStreamOk(QTextStream& stream, QFileDevice& file) {
+bool textStreamOk(QTextStream& stream, const QFileDevice& file) {
     stream.flush();
     return stream.status() == QTextStream::Ok && file.error() == QFileDevice::NoError;
 }
@@ -533,14 +534,14 @@ QString validateCsvConfig(const QStringList& columns, QChar delimiter) {
     return {};
 }
 
-}  // namespace
-
 /// Append a vCard field line only if value is non-empty
-static void appendVcfField(QByteArray& vcf, const char* tag, const QString& value) {
+void appendVcfField(QByteArray& vcf, const char* tag, const QString& value) {
     if (!value.isEmpty()) {
         vcf += tag + escapeCalendarText(value).toUtf8() + "\r\n";
     }
 }
+
+}  // namespace
 
 // ============================================================================
 // Construction
@@ -659,11 +660,17 @@ void EmailExportWorker::exportPerItemFormats(PstParser* parser,
     std::unique_ptr<sak::HtmlEmailWriter> html_writer;
     std::unique_ptr<sak::PdfEmailWriter> pdf_writer;
     prepareMessageWriters(config.format, config, eml_writer, html_writer, pdf_writer);
-    const PerItemWriterSet writers{.eml = eml_writer.get(),
-                                   .html = html_writer.get(),
-                                   .pdf = pdf_writer.get()};
+    const PerItemWriterSet writers{
+        .eml = eml_writer.get(),
+        .html = html_writer.get(),
+        .pdf = pdf_writer.get(),
+    };
     const PstItemExportContext context{
-        .parser = parser, .config = config, .result = result, .writers = writers};
+        .parser = parser,
+        .config = config,
+        .result = result,
+        .writers = writers,
+    };
 
     for (int index = 0; index < item_ids.size(); ++index) {
         if (m_cancelled.load()) {
@@ -726,13 +733,16 @@ bool EmailExportWorker::writePstItemFormat(
         return writeHtml(
             *context.writers.html, detail, attachment_data, context.result.total_bytes);
     case sak::ExportFormat::Text:
-        return writePlainText({.item = detail,
-                               .output_dir = context.config.output_path,
-                               .index = index,
-                               .attachment_data = attachment_data,
-                               .save_attachments = context.config.save_attachments_with_messages,
-                               .flatten_attachments = context.config.flatten_attachments},
-                              context.result.total_bytes);
+        return writePlainText(
+            {
+                .item = detail,
+                .output_dir = context.config.output_path,
+                .index = index,
+                .attachment_data = attachment_data,
+                .save_attachments = context.config.save_attachments_with_messages,
+                .flatten_attachments = context.config.flatten_attachments,
+            },
+            context.result.total_bytes);
     case sak::ExportFormat::Pdf:
         return writePdf(*context.writers.pdf,
                         detail,
@@ -742,13 +752,16 @@ bool EmailExportWorker::writePstItemFormat(
     case sak::ExportFormat::Vcf:
         return writeVcf(detail, context.config.output_path, index);
     case sak::ExportFormat::PlainTextNotes:
-        return writePlainText({.item = detail,
-                               .output_dir = context.config.output_path,
-                               .index = index,
-                               .attachment_data = attachment_data,
-                               .save_attachments = false,
-                               .flatten_attachments = context.config.flatten_attachments},
-                              context.result.total_bytes);
+        return writePlainText(
+            {
+                .item = detail,
+                .output_dir = context.config.output_path,
+                .index = index,
+                .attachment_data = attachment_data,
+                .save_attachments = false,
+                .flatten_attachments = context.config.flatten_attachments,
+            },
+            context.result.total_bytes);
     case sak::ExportFormat::Attachments:
         return exportAttachments(
             context.parser, detail, context.config.output_path, context.config, context.result);
@@ -775,15 +788,15 @@ void EmailExportWorker::exportIcsFormat(PstParser* parser,
                                         const sak::EmailExportConfig& config,
                                         sak::EmailExportResult& result) {
     QVector<sak::PstItemDetail> events;
-    for (int index = 0; index < item_ids.size(); ++index) {
+    for (const uint64_t item_id : item_ids) {
         if (m_cancelled.load()) {
             break;
         }
-        auto detail = parser->readItemDetail(item_ids[index]);
+        auto detail = parser->readItemDetail(item_id);
         if (!detail.has_value()) {
             // A dropped item is a partial export: surface it and count it as failed
             // rather than silently reporting the remaining items as a clean run (B7-B).
-            result.errors.append(QStringLiteral("Failed to read item NID %1").arg(item_ids[index]));
+            result.errors.append(QStringLiteral("Failed to read item NID %1").arg(item_id));
             ++result.items_failed;
             continue;
         }
@@ -889,14 +902,18 @@ void EmailExportWorker::exportMboxItems(MboxParser* parser, const sak::EmailExpo
     std::unique_ptr<sak::HtmlEmailWriter> html_writer;
     std::unique_ptr<sak::PdfEmailWriter> pdf_writer;
     prepareMessageWriters(effective_format, config, eml_writer, html_writer, pdf_writer);
-    const PerItemWriterSet writers{.eml = eml_writer.get(),
-                                   .html = html_writer.get(),
-                                   .pdf = pdf_writer.get()};
-    const MboxItemExportContext context{.parser = parser,
-                                        .config = config,
-                                        .result = result,
-                                        .writers = writers,
-                                        .effective_format = effective_format};
+    const PerItemWriterSet writers{
+        .eml = eml_writer.get(),
+        .html = html_writer.get(),
+        .pdf = pdf_writer.get(),
+    };
+    const MboxItemExportContext context{
+        .parser = parser,
+        .config = config,
+        .result = result,
+        .writers = writers,
+        .effective_format = effective_format,
+    };
 
     for (int idx = 0; idx < indices.size(); ++idx) {
         if (m_cancelled.load()) {
@@ -939,19 +956,22 @@ bool EmailExportWorker::exportOneMboxItem(const MboxItemExportContext& context,
     }
     const auto& attachment_data = attachments.data;
 
-    const bool written = [&]() -> bool {
+    const bool written = [&] -> bool {
         switch (context.effective_format) {
         case sak::ExportFormat::Html:
             return writeHtml(
                 *context.writers.html, item, attachment_data, context.result.total_bytes);
         case sak::ExportFormat::Text:
-            return writePlainText({.item = item,
-                                   .output_dir = context.config.output_path,
-                                   .index = loop_index,
-                                   .attachment_data = attachment_data,
-                                   .save_attachments = false,
-                                   .flatten_attachments = context.config.flatten_attachments},
-                                  context.result.total_bytes);
+            return writePlainText(
+                {
+                    .item = item,
+                    .output_dir = context.config.output_path,
+                    .index = loop_index,
+                    .attachment_data = attachment_data,
+                    .save_attachments = false,
+                    .flatten_attachments = context.config.flatten_attachments,
+                },
+                context.result.total_bytes);
         case sak::ExportFormat::Pdf:
             return writePdf(*context.writers.pdf,
                             item,
@@ -999,7 +1019,7 @@ bool EmailExportWorker::writeEml(sak::EmlWriter& writer,
         clearEmlHeaderFields(stripped);
         source = &stripped;
     }
-    auto write_result = writer.writeMessage(*source, attachment_data, {});
+    const auto write_result = writer.writeMessage(*source, attachment_data, {});
     if (!write_result.has_value()) {
         return false;
     }
@@ -1012,7 +1032,7 @@ bool EmailExportWorker::writeHtml(sak::HtmlEmailWriter& writer,
                                   const QVector<QPair<QString, QByteArray>>& attachment_data,
                                   qint64& bytes_written) const {
     const qint64 before = writer.totalBytesWritten();
-    auto write_result = writer.writeMessage(item, attachment_data, {});
+    const auto write_result = writer.writeMessage(item, attachment_data, {});
     if (!write_result.has_value()) {
         return false;
     }
@@ -1084,10 +1104,12 @@ bool EmailExportWorker::writeVcf(const sak::PstItemDetail& contact,
     return true;
 }
 
+namespace {
+
 // FN is REQUIRED by RFC 6350; fall back to the (real) email address, and for a distribution list,
 // which has neither a person's name nor an address, to its own name. Empty if nothing identifies
 // it.
-static QString vcfFullName(const sak::PstItemDetail& contact) {
+QString vcfFullName(const sak::PstItemDetail& contact) {
     QString full_name = contact.given_name;
     if (!contact.surname.isEmpty()) {
         if (!full_name.isEmpty()) {
@@ -1105,7 +1127,7 @@ static QString vcfFullName(const sak::PstItemDetail& contact) {
 }
 
 // vCard 3.0 has no list of members, so they go in the one field every reader shows.
-static void appendVcfMembers(QByteArray& vcf, const sak::PstItemDetail& contact) {
+void appendVcfMembers(QByteArray& vcf, const sak::PstItemDetail& contact) {
     if (contact.distlist_members.isEmpty()) {
         return;
     }
@@ -1115,6 +1137,8 @@ static void appendVcfMembers(QByteArray& vcf, const sak::PstItemDetail& contact)
     }
     appendVcfField(vcf, "NOTE:", QStringLiteral("Members: ") + members.join(QStringLiteral("; ")));
 }
+
+}  // namespace
 
 QByteArray EmailExportWorker::buildVcfContent(const sak::PstItemDetail& contact) {
     QByteArray vcf;
@@ -1218,11 +1242,9 @@ bool EmailExportWorker::writeCsv(const QVector<sak::PstItemDetail>& items,
         stream << "\r\n";
     }
 
-    if (!textStreamOk(stream, staged->device()) ||
-        !publishExport(*staged, sak::no_follow::Publish::ReplaceName)) {
-        return false;  // A truncated/failed CSV write is not a successful export.
-    }
-    return true;
+    // A truncated or failed CSV write is not a successful export.
+    return textStreamOk(stream, staged->device()) &&
+           publishExport(*staged, sak::no_follow::Publish::ReplaceName);
 }
 
 // ============================================================================
@@ -1605,7 +1627,7 @@ bool EmailExportWorker::exportAttachments(PstParser* parser,
 
 QString EmailExportWorker::csvFieldValue(const sak::PstItemDetail& item, const QString& column) {
     const auto& map = csvFieldMap();
-    auto iter = map.find(column);
+    const auto iter = map.find(column);
     if (iter != map.end()) {
         return iter.value()(item);
     }
@@ -1619,44 +1641,54 @@ QString EmailExportWorker::csvFieldValue(const sak::PstItemDetail& item, const Q
 QStringList EmailExportWorker::defaultCsvColumns(sak::ExportFormat format) {
     switch (format) {
     case sak::ExportFormat::CsvEmails:
-        return {QStringLiteral("Subject"),
-                QStringLiteral("From"),
-                QStringLiteral("From Name"),
-                QStringLiteral("To"),
-                QStringLiteral("Cc"),
-                QStringLiteral("Date"),
-                QStringLiteral("Has Attachments"),
-                QStringLiteral("Importance"),
-                QStringLiteral("Body Preview")};
+        return {
+            QStringLiteral("Subject"),
+            QStringLiteral("From"),
+            QStringLiteral("From Name"),
+            QStringLiteral("To"),
+            QStringLiteral("Cc"),
+            QStringLiteral("Date"),
+            QStringLiteral("Has Attachments"),
+            QStringLiteral("Importance"),
+            QStringLiteral("Body Preview"),
+        };
     case sak::ExportFormat::CsvContacts:
-        return {QStringLiteral("First Name"),
-                QStringLiteral("Last Name"),
-                QStringLiteral("Email"),
-                QStringLiteral("Company"),
-                QStringLiteral("Job Title"),
-                QStringLiteral("Business Phone"),
-                QStringLiteral("Mobile Phone"),
-                QStringLiteral("Home Phone")};
+        return {
+            QStringLiteral("First Name"),
+            QStringLiteral("Last Name"),
+            QStringLiteral("Email"),
+            QStringLiteral("Company"),
+            QStringLiteral("Job Title"),
+            QStringLiteral("Business Phone"),
+            QStringLiteral("Mobile Phone"),
+            QStringLiteral("Home Phone"),
+        };
     case sak::ExportFormat::CsvCalendar:
-        return {QStringLiteral("Subject"),
-                QStringLiteral("Start"),
-                QStringLiteral("End"),
-                QStringLiteral("Location"),
-                QStringLiteral("All Day"),
-                QStringLiteral("Repeats"),
-                QStringLiteral("Attendees")};
+        return {
+            QStringLiteral("Subject"),
+            QStringLiteral("Start"),
+            QStringLiteral("End"),
+            QStringLiteral("Location"),
+            QStringLiteral("All Day"),
+            QStringLiteral("Repeats"),
+            QStringLiteral("Attendees"),
+        };
     case sak::ExportFormat::CsvTasks:
-        return {QStringLiteral("Subject"),
-                QStringLiteral("Due Date"),
-                QStringLiteral("Status"),
-                QStringLiteral("% Complete")};
+        return {
+            QStringLiteral("Subject"),
+            QStringLiteral("Due Date"),
+            QStringLiteral("Status"),
+            QStringLiteral("% Complete"),
+        };
     case sak::ExportFormat::CsvJournal:
-        return {QStringLiteral("Subject"),
-                QStringLiteral("Type"),
-                QStringLiteral("Start"),
-                QStringLiteral("End"),
-                QStringLiteral("Minutes"),
-                QStringLiteral("Notes")};
+        return {
+            QStringLiteral("Subject"),
+            QStringLiteral("Type"),
+            QStringLiteral("Start"),
+            QStringLiteral("End"),
+            QStringLiteral("Minutes"),
+            QStringLiteral("Notes"),
+        };
     default:
         return {};
     }

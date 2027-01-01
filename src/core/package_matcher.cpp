@@ -6,6 +6,8 @@
 #include <QLatin1String>
 #include <QRegularExpression>
 
+#include <array>
+
 namespace {
 
 constexpr double kCaseInsensitiveExactConfidence = 0.95;
@@ -22,7 +24,7 @@ struct KnownPackage {
 // Reviewed table of display names to package ids. Every id was confirmed on the community feed
 // with `choco search <id> --exact`. Keys are written as the installers write DisplayName, and go
 // through the same normalization as a scanned name when they are loaded.
-constexpr KnownPackage kKnownPackages[] = {
+constexpr auto kKnownPackages = std::to_array<KnownPackage>({
     // Browsers
     {.app_name = "Google Chrome", .choco_package = "googlechrome"},
     {.app_name = "Mozilla Firefox", .choco_package = "firefox"},
@@ -128,7 +130,7 @@ constexpr KnownPackage kKnownPackages[] = {
     {.app_name = "qBittorrent", .choco_package = "qbittorrent"},
     {.app_name = "Steam", .choco_package = "steam"},
     {.app_name = "Epic Games Launcher", .choco_package = "epicgameslauncher"},
-};
+});
 
 /// One trailing piece of a display name that identifies a build rather than the product. A
 /// bracket group ("(x64 en-US)", "(User)"), an architecture ("-x64", " amd64"), a version

@@ -88,7 +88,7 @@ bool isWindowsCompatibilityLink(const QString& path) {
     const QString extended = UserProfileBackupWorker::extendedLengthPath(
         QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()));
     WIN32_FIND_DATAW data{};
-    const HANDLE find = FindFirstFileW(extended.toStdWString().c_str(), &data);
+    auto* const find = FindFirstFileW(extended.toStdWString().c_str(), &data);
     if (find == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -151,7 +151,8 @@ bool isWindowsReservedDeviceName(const QString& component) {
         QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
         QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
         QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
-        QStringLiteral("LPT9")};
+        QStringLiteral("LPT9"),
+    };
     return kReserved.contains(base);
 }
 
@@ -532,7 +533,7 @@ void UserProfileBackupWorker::emitBackupSummary() {
             .arg(m_files_skipped)
             .arg(m_files_elevation_skipped)
             .arg(m_filesErrored)
-            .arg(sak::formatBytes(static_cast<qint64>(m_bytesCopied)));
+            .arg(sak::formatBytes(m_bytesCopied));
 
     // The outcome and the summary go to the wizard with backupComplete, and it logs them: logged
     // here as well, each appeared twice, and "=== Backup Complete ===" stood over a failed run.
@@ -815,7 +816,7 @@ bool UserProfileBackupWorker::fileIsSkipped(const QFileInfo& sourceInfo, qint64 
     if (!canReadPath(sourcePath)) {
         QString owner;
         if (!ElevationManager::isElevated()) {
-            owner = m_permissionManager->getOwner(sourcePath);
+            owner = sak::PermissionManager::getOwner(sourcePath);
         }
         Q_EMIT logMessage(tr("Skipping file (requires elevation): %1").arg(sourceInfo.fileName()),
                           true);
@@ -931,9 +932,8 @@ bool UserProfileBackupWorker::storeFile(const QString& sourcePath,
 
     // Cancellation is polled inside the codec too, so a multi-gigabyte file does not have
     // to finish before a Stop is noticed.
-    auto written = sak::writeBackupFile(sourcePath, destPath, m_codec, [this]() {
-        return m_cancelled.load();
-    });
+    auto written =
+        sak::writeBackupFile(sourcePath, destPath, m_codec, [this] { return m_cancelled.load(); });
     if (written.has_value()) {
         plainSha256 = written->plain_sha256;
         return true;

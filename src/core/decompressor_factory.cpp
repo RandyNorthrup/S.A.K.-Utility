@@ -12,6 +12,7 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <array>
 
 namespace sak {
 
@@ -74,16 +75,16 @@ QString DecompressorFactory::detectByExtension(const QString& filePath) {
     // stream -- advertising it here made isCompressed() return true while create()
     // returned nullptr, an inconsistency a guard-then-create caller would trip on
     // (B8-23).
-    static constexpr ExtEntry kExtensions[] = {
+    static constexpr auto kExtensions = std::to_array<ExtEntry>({
         {.ext = "gz", .format = "gzip"},
         {.ext = "gzip", .format = "gzip"},
         {.ext = "bz2", .format = "bzip2"},
         {.ext = "bzip2", .format = "bzip2"},
         {.ext = "xz", .format = "xz"},
         {.ext = "lzma", .format = "xz"},
-    };
+    });
 
-    const auto* it = std::ranges::find_if(kExtensions, [&suffix](const auto& entry) {
+    const auto it = std::ranges::find_if(kExtensions, [&suffix](const auto& entry) {
         return suffix == QLatin1String(entry.ext);
     });
     if (it != std::end(kExtensions)) {
@@ -92,15 +93,14 @@ QString DecompressorFactory::detectByExtension(const QString& filePath) {
 
     // Handle compound extensions like .tar.gz
     QString complete_suffix = fileInfo.completeSuffix().toLower();
-    static constexpr ExtEntry kCompound[] = {
+    static constexpr auto kCompound = std::to_array<ExtEntry>({
         {.ext = ".gz", .format = "gzip"},
         {.ext = ".bz2", .format = "bzip2"},
         {.ext = ".xz", .format = "xz"},
-    };
-    const auto* compound_it =
-        std::ranges::find_if(kCompound, [&complete_suffix](const auto& entry) {
-            return complete_suffix.endsWith(QLatin1String(entry.ext));
-        });
+    });
+    const auto compound_it = std::ranges::find_if(kCompound, [&complete_suffix](const auto& entry) {
+        return complete_suffix.endsWith(QLatin1String(entry.ext));
+    });
     if (compound_it != std::end(kCompound)) {
         return QLatin1String(compound_it->format);
     }
@@ -112,25 +112,25 @@ QString DecompressorFactory::detectByMagicNumber(const QString& filePath) {
     // readMagicNumber() cannot open an empty (or unreadable) path, so it returns a
     // negative count and this reports the empty "unknown format" result. The buffer is
     // zero-initialized so a signature is only ever matched against bytes actually read.
-    unsigned char magic[kMagicHeaderProbeBytes] = {};
-    const int bytes_read = readMagicNumber(filePath, magic, sizeof(magic));
+    std::array<unsigned char, kMagicHeaderProbeBytes> magic{};
+    const int bytes_read = readMagicNumber(filePath, magic.data(), sizeof(magic));
     if (bytes_read <= 0) {
         return {};
     }
 
     struct MagicEntry {
-        const unsigned char bytes[kMaxMagicSignatureBytes];
+        std::array<unsigned char, kMaxMagicSignatureBytes> bytes;
         int length;
         const char* format;
     };
     // No zip ("PK") entry: this factory only produces single-stream decompressors,
     // and create() cannot build one for a zip archive (B8-23).
-    static constexpr MagicEntry kMagicTable[] = {
+    static constexpr auto kMagicTable = std::to_array<MagicEntry>({
         {.bytes = {0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00}, .length = 6, .format = "xz"},
         {.bytes = {0x42, 0x5A, 0x68, 0, 0, 0}, .length = 3, .format = "bzip2"},
         {.bytes = {0x5D, 0x00, 0x00, 0, 0, 0}, .length = 3, .format = "xz"},
         {.bytes = {0x1F, 0x8B, 0, 0, 0, 0}, .length = 2, .format = "gzip"},
-    };
+    });
 
     for (const auto& entry : kMagicTable) {
         // Not enough bytes were read to confirm this signature; never let the
@@ -140,7 +140,7 @@ QString DecompressorFactory::detectByMagicNumber(const QString& filePath) {
         }
         bool match = true;
         for (int i = 0; i < entry.length; ++i) {
-            if (magic[i] != entry.bytes[i]) {
+            if (magic.at(i) != entry.bytes.at(i)) {
                 match = false;
                 break;
             }

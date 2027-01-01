@@ -77,7 +77,7 @@ public:
     bool initialize(const QString& choco_portable_path);
     [[nodiscard]] bool isInitialized() const;
     bool verifyIntegrity();
-    QString getChocoPath() const;
+    [[nodiscard]] QString getChocoPath() const;
     QString getChocoVersion();
 
     // Package operations
@@ -100,10 +100,10 @@ public:
 
     // Configuration
     void setDefaultTimeout(int seconds);
-    int getDefaultTimeout() const;
+    [[nodiscard]] int getDefaultTimeout() const;
 
     void setAutoConfirm(bool confirm);
-    bool getAutoConfirm() const;
+    [[nodiscard]] bool getAutoConfirm() const;
 
     /// @brief The `choco search` arguments. Results come most popular first: the default order is
     ///        alphabetical, so a page of 50 for "git" stops at names starting "dev" and never
@@ -170,8 +170,8 @@ private:
                         int timeout_ms = 0,
                         const sak::ProcessRunOptions& options = sak::ProcessRunOptions(),
                         const sak::CancelCheck& should_cancel = {});
-    QStringList buildInstallArgs(const InstallConfig& config) const;
-    bool parseExitCode(int exit_code) const;
+    [[nodiscard]] QStringList buildInstallArgs(const InstallConfig& config) const;
+    [[nodiscard]] bool parseExitCode(int exit_code) const;
     /// The Result for a finished run: @p exit_code read as Chocolatey means it, with its error.
     [[nodiscard]] Result resultOf(int exit_code, const QString& output) const;
 
@@ -184,23 +184,23 @@ private:
     // binary (valid Authenticode signature AND trusted signer) before executing
     // it. Re-verified immediately before every execution (no cached verdict) so a
     // file swapped on disk after an earlier check cannot ride a stale "authentic".
-    bool verifyChocoAuthenticity() const;
-    bool ensureChocoAuthentic() const;
+    [[nodiscard]] bool verifyChocoAuthenticity() const;
+    [[nodiscard]] bool ensureChocoAuthentic() const;
 
     // Output parsing
-    QString extractErrorMessage(const QString& output) const;
-    bool isNetworkError(const QString& output) const;
-    bool isDependencyError(const QString& output) const;
-    bool isPermissionError(const QString& output) const;
+    [[nodiscard]] QString extractErrorMessage(const QString& output) const;
+    [[nodiscard]] bool isNetworkError(const QString& output) const;
+    [[nodiscard]] bool isDependencyError(const QString& output) const;
+    [[nodiscard]] bool isPermissionError(const QString& output) const;
 
     // Validation (declared public+static below for headless testability)
 
     // Member variables
     QString m_choco_path;  // Path to choco.exe
     QString m_choco_dir;   // Root directory of portable Chocolatey
-    bool m_initialized;
+    bool m_initialized{false};
     int m_default_timeout_seconds;
-    bool m_auto_confirm;
+    bool m_auto_confirm{true};
 };
 
 }  // namespace sak

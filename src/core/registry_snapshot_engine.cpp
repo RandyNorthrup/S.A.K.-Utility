@@ -6,6 +6,7 @@
 
 #include "sak/registry_snapshot_engine.h"
 
+#include <array>
 #include <optional>
 
 namespace sak {
@@ -26,7 +27,7 @@ constexpr qsizetype kMaxNamedGaps = 10;
 const QStringList RegistrySnapshotEngine::kMonitoredPaths = {
     "HKLM\\SOFTWARE",
     "HKLM\\SOFTWARE\\WOW6432Node",
-    "HKLM\\SYSTEM\\CurrentControlSet\\Services",
+    R"(HKLM\SYSTEM\CurrentControlSet\Services)",
     "HKCU\\Software",
 };
 
@@ -71,10 +72,11 @@ QStringList readChildNames(HKEY key, QString& gap) {
         count = kMaxChildKeysPerKey;
     }
     QStringList names;
-    wchar_t name_buf[kRegistrySubkeyNameBufferChars];
+    std::array<wchar_t, kRegistrySubkeyNameBufferChars> name_buf{};
     for (DWORD i = 0; i < count; ++i) {
         DWORD len = kRegistrySubkeyNameBufferChars;
-        const LONG rc = RegEnumKeyExW(key, i, name_buf, &len, nullptr, nullptr, nullptr, nullptr);
+        const LONG rc =
+            RegEnumKeyExW(key, i, name_buf.data(), &len, nullptr, nullptr, nullptr, nullptr);
         if (rc != ERROR_SUCCESS) {
             // ERROR_NO_MORE_ITEMS before the counted end means the child set shrank
             // under us, so this snapshot is not the complete picture either.
@@ -84,12 +86,13 @@ QStringList readChildNames(HKEY key, QString& gap) {
             }
             continue;
         }
-        names.append(QString::fromWCharArray(name_buf, len));
+        names.append(QString::fromWCharArray(name_buf.data(), len));
     }
     // A child added after the count was sampled would be silently missed. Probe one past
     // the counted end so a key that grew mid-walk is reported, not ignored.
     DWORD probe_len = kRegistrySubkeyNameBufferChars;
-    if (RegEnumKeyExW(key, count, name_buf, &probe_len, nullptr, nullptr, nullptr, nullptr) ==
+    if (RegEnumKeyExW(
+            key, count, name_buf.data(), &probe_len, nullptr, nullptr, nullptr, nullptr) ==
             ERROR_SUCCESS &&
         gap.isEmpty()) {
         gap = QStringLiteral("its subkeys changed while they were read");

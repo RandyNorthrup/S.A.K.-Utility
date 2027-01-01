@@ -18,7 +18,7 @@ QByteArray encodeFrame(const QJsonObject& message) {
     const QByteArray body = QJsonDocument(message).toJson(QJsonDocument::Compact);
     QByteArray frame;
     frame.reserve(kLengthPrefixBytes + body.size());
-    const quint32 length = qToLittleEndian<quint32>(static_cast<quint32>(body.size()));
+    const auto length = qToLittleEndian<quint32>(static_cast<quint32>(body.size()));
     frame.append(reinterpret_cast<const char*>(&length), kLengthPrefixBytes);
     frame.append(body);
     return frame;
@@ -30,7 +30,7 @@ NativeFrame parseFrame(const QByteArray& buffer) {
         frame.status = NativeFrame::Status::NeedMore;
         return frame;
     }
-    const quint32 length =
+    const auto length =
         qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(buffer.constData()));
     if (length == 0) {
         frame.status = NativeFrame::Status::Error;

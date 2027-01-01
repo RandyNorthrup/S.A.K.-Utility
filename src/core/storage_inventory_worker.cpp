@@ -24,6 +24,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -40,16 +41,16 @@ namespace {
 // decides whether it formats ReFS. Empty when it cannot be read: then ReFS is not offered.
 QString windowsEditionId() {
     constexpr DWORD kEditionIdChars = 128;
-    wchar_t value[kEditionIdChars] = {};
+    std::array<wchar_t, kEditionIdChars> value{};
     DWORD bytes = sizeof(value);
     const LSTATUS status = RegGetValueW(HKEY_LOCAL_MACHINE,
                                         L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
                                         L"EditionID",
                                         RRF_RT_REG_SZ,
                                         nullptr,
-                                        value,
+                                        value.data(),
                                         &bytes);
-    return status == ERROR_SUCCESS ? QString::fromWCharArray(value) : QString();
+    return status == ERROR_SUCCESS ? QString::fromWCharArray(value.data()) : QString();
 }
 
 constexpr auto kHelperScanCancelPoll = std::chrono::milliseconds(200);
@@ -194,16 +195,20 @@ void appendUnallocatedRegions(PartitionDiskInfo* disk) {
     uint64_t cursor = 0;
     for (const auto& partition : disk->partitions) {
         if (partition.offset_bytes > cursor) {
-            disk->unallocated_regions.append({.disk_number = disk->disk_number,
-                                              .offset_bytes = cursor,
-                                              .size_bytes = partition.offset_bytes - cursor});
+            disk->unallocated_regions.append({
+                .disk_number = disk->disk_number,
+                .offset_bytes = cursor,
+                .size_bytes = partition.offset_bytes - cursor,
+            });
         }
         cursor = std::max(cursor, partition.offset_bytes + partition.size_bytes);
     }
     if (disk->size_bytes > cursor) {
-        disk->unallocated_regions.append({.disk_number = disk->disk_number,
-                                          .offset_bytes = cursor,
-                                          .size_bytes = disk->size_bytes - cursor});
+        disk->unallocated_regions.append({
+            .disk_number = disk->disk_number,
+            .offset_bytes = cursor,
+            .size_bytes = disk->size_bytes - cursor,
+        });
     }
 }
 
@@ -539,11 +544,13 @@ void applyRawFileSystemDetection(PartitionInventory* inventory,
             if (allow_elevation && !elevatedBroker && needsRawFileSystemDetection(partition)) {
                 elevatedBroker = ElevationBroker::sessionBroker();
             }
-            const RawProbeContext context{.broker = elevatedBroker.get(),
-                                          .elevated_probe_unavailable = &elevatedProbeUnavailable,
-                                          .inventory = inventory,
-                                          .should_cancel = should_cancel,
-                                          .refusal_is_expected = refusal_is_expected};
+            const RawProbeContext context{
+                .broker = elevatedBroker.get(),
+                .elevated_probe_unavailable = &elevatedProbeUnavailable,
+                .inventory = inventory,
+                .should_cancel = should_cancel,
+                .refusal_is_expected = refusal_is_expected,
+            };
             applyRawFileSystemDetectionToPartition(disk, &partition, context);
         }
     }
@@ -758,7 +765,7 @@ InventoryScanLiveness::InventoryScanLiveness(InventoryScanLimits limits,
     : m_limits(limits), m_on_progress(std::move(on_progress)) {}
 
 void InventoryScanLiveness::arm() {
-    std::lock_guard lock(m_mutex);
+    const std::scoped_lock lock(m_mutex);
     if (!m_armed) {
         m_armed = true;
         m_since_progress.start();
@@ -769,7 +776,7 @@ void InventoryScanLiveness::feed(const QString& stderr_chunk) {
     static const QRegularExpression disk_of(QStringLiteral("^disk (\\d+) of (\\d+)$"));
     std::optional<InventoryScanProgress> reached;
     {
-        std::lock_guard lock(m_mutex);
+        const std::scoped_lock lock(m_mutex);
         m_pending += stderr_chunk;
         for (qsizetype end = m_pending.indexOf(QLatin1Char('\n')); end >= 0;
              end = m_pending.indexOf(QLatin1Char('\n'))) {
@@ -784,8 +791,10 @@ void InventoryScanLiveness::feed(const QString& stderr_chunk) {
             m_quiet_reported_ms = 0;
             const auto match = disk_of.match(m_last_step);
             if (match.hasMatch()) {
-                reached = InventoryScanProgress{.disk = match.captured(kDiskGroup).toInt(),
-                                                .disks = match.captured(kDisksGroup).toInt()};
+                reached = InventoryScanProgress{
+                    .disk = match.captured(kDiskGroup).toInt(),
+                    .disks = match.captured(kDisksGroup).toInt(),
+                };
             }
         }
         if (m_pending.size() > kMaxPendingProgressChars) {
@@ -798,14 +807,14 @@ void InventoryScanLiveness::feed(const QString& stderr_chunk) {
 }
 
 bool InventoryScanLiveness::idleExpired() const {
-    std::lock_guard lock(m_mutex);
+    const std::scoped_lock lock(m_mutex);
     return m_armed && m_since_progress.elapsed() >= m_limits.idle_ms;
 }
 
 QString InventoryScanLiveness::reportQuiet() {
     QString line;
     {
-        std::lock_guard lock(m_mutex);
+        const std::scoped_lock lock(m_mutex);
         if (!m_armed || m_stopped || m_limits.quiet_log_ms <= 0) {
             return {};
         }
@@ -826,12 +835,12 @@ QString InventoryScanLiveness::reportQuiet() {
 }
 
 void InventoryScanLiveness::markStopped() {
-    std::lock_guard lock(m_mutex);
+    const std::scoped_lock lock(m_mutex);
     m_stopped = true;
 }
 
 void InventoryScanLiveness::settle(ProcessResult* result) const {
-    std::lock_guard lock(m_mutex);
+    const std::scoped_lock lock(m_mutex);
     result->std_err = withoutProgressLines(result->std_err);
     const QString last = m_last_step.isEmpty() ? QStringLiteral("none") : m_last_step;
     if (m_stopped && !result->succeeded()) {
@@ -861,8 +870,8 @@ QString InventoryScanLiveness::withoutProgressLines(const QString& text) {
 StorageInventoryWorker::StorageInventoryWorker(QObject* parent) : QObject(parent) {}
 
 PartitionInventory StorageInventoryWorker::scan() {
-    auto scan_result = scanCurrentSystemResult(true, [this]() { return m_cancelled.load(); });
-    auto& inventory = scan_result.inventory;
+    const auto scan_result = scanCurrentSystemResult(true, [this] { return m_cancelled.load(); });
+    const auto& inventory = scan_result.inventory;
     // Fail closed: an empty inventory OR a disk whose partition enumeration failed is not a
     // faithful picture of the machine's storage, so it is never published as a ready inventory.
     if (scan_result.cancelled || inventory.isEmpty() ||
@@ -924,7 +933,7 @@ std::expected<ProcessResult, QString> runInventoryScriptInHelper(
         },
         Qt::DirectConnection);
     std::atomic_bool finished{false};
-    std::jthread canceller([&finished, &broker, &should_cancel, &liveness]() {
+    const std::jthread canceller([&finished, &broker, &should_cancel, &liveness] {
         while (!finished.load()) {
             if (cancellationRequested(should_cancel)) {
                 broker->cancelCurrentTask();
@@ -993,7 +1002,7 @@ ProcessResult StorageInventoryWorker::runInventoryScript(
             liveness.feed(chunk);
         }
     };
-    request.should_cancel = [&liveness, &should_cancel]() {
+    request.should_cancel = [&liveness, &should_cancel] {
         if (cancellationRequested(should_cancel)) {
             return true;
         }
@@ -1032,20 +1041,22 @@ StorageInventoryScanResult StorageInventoryWorker::scanForApply(
     QStringList notes;
     const ProcessResult result = runPrivilegedInventoryScript(
         ElevationManager::isElevated(),
-        {.in_this_process =
-             [&should_cancel, &on_progress]() {
-                 // Here when this process is elevated, or when the helper was refused and the
-                 // list is read for the panel at what a standard user can read.
-                 return runInventoryScript(inventoryPowerShellScript(
-                                               ElevationManager::isElevated()),
-                                           {},
-                                           should_cancel,
-                                           on_progress);
-             },
-         .in_helper =
-             [&should_cancel, &on_progress]() {
-                 return runInventoryScriptInHelper(should_cancel, on_progress);
-             }},
+        {
+            .in_this_process =
+                [&should_cancel, &on_progress] {
+                    // Here when this process is elevated, or when the helper was refused and the
+                    // list is read for the panel at what a standard user can read.
+                    return runInventoryScript(inventoryPowerShellScript(
+                                                  ElevationManager::isElevated()),
+                                              {},
+                                              should_cancel,
+                                              on_progress);
+                },
+            .in_helper =
+                [&should_cancel, &on_progress] {
+                    return runInventoryScriptInHelper(should_cancel, on_progress);
+                },
+        },
         &notes);
     // With the helper refused, the list still comes back for the panel to show, and the note is the
     // one warning on it: that is what stops the preflight, and what the person is told.
@@ -1097,8 +1108,10 @@ StorageInventoryScanResult StorageInventoryWorker::finishScan(const ProcessResul
             inventory.warnings.append(
                 scanFailureWarning(result, QStringLiteral("Inventory scan failed")));
         }
-        return {.inventory = std::move(inventory),
-                .cancelled = result.cancelled || cancellationRequested(should_cancel)};
+        return {
+            .inventory = std::move(inventory),
+            .cancelled = result.cancelled || cancellationRequested(should_cancel),
+        };
     }
 
     auto inventory = parseInventory(result.std_out.toUtf8(), level, VolumeStateWarnings::Later);
@@ -1168,7 +1181,9 @@ PartitionInventory StorageInventoryWorker::parseInventory(const QByteArray& json
     return inventory;
 }
 
-static QString inventoryPowerShellHeaderScript() {
+namespace {
+
+QString inventoryPowerShellHeaderScript() {
     return QStringLiteral(R"PS(
 $ErrorActionPreference = 'Stop'
 # Progress records are not errors. Suppress this host-only stream so stdout remains one JSON
@@ -1227,7 +1242,7 @@ if ($sakReadAdministratorState) {
 )PS");
 }
 
-static QString inventoryPowerShellVolumeLookupScript() {
+QString inventoryPowerShellVolumeLookupScript() {
     return QStringLiteral(R"PS(
 # The physical disk behind a disk: by number, else by a serial no other disk shares. Never by model
 # name: every disk of one model has it, and the first one listed lent its media type to the rest.
@@ -1282,7 +1297,7 @@ function Get-SakVolumeForPartition {
 )PS");
 }
 
-static QString inventoryPowerShellDiskPrefixScript() {
+QString inventoryPowerShellDiskPrefixScript() {
     return QStringLiteral(R"PS(
 Write-SakScanProgress 'listing disks'
 $listed = Invoke-SakBoundedQuery -Step 'listing disks' -Start { Get-Disk -AsJob }
@@ -1328,7 +1343,7 @@ $disks = $sakDiskList | ForEach-Object {
 }
 
 // The same disk's rotation rate and partitions: split from the prefix only to keep each part short.
-static QString inventoryPowerShellDiskQueriesScript() {
+QString inventoryPowerShellDiskQueriesScript() {
     return QStringLiteral(R"PS(
   # A USB bridge can hide a drive's type from Windows, which then says Unspecified. That is the
   # only case that asks the drive, and asking it takes administrator rights.
@@ -1399,7 +1414,7 @@ static QString inventoryPowerShellDiskQueriesScript() {
 )PS");
 }
 
-static QString inventoryPowerShellPartitionProbeScript() {
+QString inventoryPowerShellPartitionProbeScript() {
     return QStringLiteral(R"PS(
     PartitionQueryFailed = [bool]$partitionQuery.Failed
     PartitionQueryError = "$($partitionQuery.Error)"
@@ -1448,7 +1463,7 @@ static QString inventoryPowerShellPartitionProbeScript() {
 )PS");
 }
 
-static QString inventoryPowerShellPartitionResultScript() {
+QString inventoryPowerShellPartitionResultScript() {
     return QStringLiteral(R"PS(
       if ($volume -and $volume.DriveLetter -and $sakReadAdministratorState) {
         $dirtyStep = "dirty bit of partition $($partition.PartitionNumber) of disk $sakDiskIndex"
@@ -1519,7 +1534,7 @@ static QString inventoryPowerShellPartitionResultScript() {
 )PS");
 }
 
-static QString inventoryPowerShellFooterScript() {
+QString inventoryPowerShellFooterScript() {
     return QStringLiteral(R"PS(
   }
 }
@@ -1532,7 +1547,7 @@ if ($script:sakCallsLeftWaiting -gt 0) { Stop-SakScanProcess -ExitCode 0 }
 // legitimately yields no objects (CmdletizationQuery_NotFound); EVERY other failure (access
 // denied, WMI/RPC error) is carried out as Failed/Error instead of being swallowed into an
 // empty partition list, which the parser would otherwise render as a fully unallocated disk.
-static QString inventoryPowerShellPartitionQueryScript() {
+QString inventoryPowerShellPartitionQueryScript() {
     return QStringLiteral(R"PS(
 function Get-SakPartitionsForDisk {
   param([Parameter(Mandatory = $true)]$DiskNumber)
@@ -1556,8 +1571,6 @@ function Get-SakPartitionsForDisk {
 }
 )PS");
 }
-
-namespace {
 
 // How a scan that cannot go on ends: by its step, and at once when a call is left waiting.
 QString boundedScanStopScript() {

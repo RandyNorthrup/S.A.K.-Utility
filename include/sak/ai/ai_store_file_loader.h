@@ -70,7 +70,7 @@ struct StoreChildFileLoadPolicy {
 enum class StoreChildFileLoadResult {
     Loaded,
     Missing,
-    Refused
+    Refused,
 };
 
 using StoreChildFileConsumer =
@@ -118,17 +118,20 @@ private:
     QString m_path;
     std::shared_ptr<const no_follow::HeldDirectory> m_directory;
 
-    friend StoreDirectoryPin pinOrCreateStoreDirectory(
-        const QString&, const QStringList&, int, const StoreFileLoadHooks&, QString*);
-    friend QString writePinnedStoreFile(const StoreDirectoryPin&,
-                                        const QString&,
-                                        const QByteArray&,
-                                        const StoreFileLoadHooks&,
-                                        QString*);
-    friend QString copyPinnedStoreFile(const StoreDirectoryPin&,
-                                       const QString&,
-                                       const QString&,
-                                       QString*);
+    friend StoreDirectoryPin pinOrCreateStoreDirectory(const QString& /*root_directory*/,
+                                                       const QStringList& /*components*/,
+                                                       int /*required_component_count*/,
+                                                       const StoreFileLoadHooks& /*hooks*/,
+                                                       QString* /*error_message*/);
+    friend QString writePinnedStoreFile(const StoreDirectoryPin& /*directory*/,
+                                        const QString& /*filename*/,
+                                        const QByteArray& /*bytes*/,
+                                        const StoreFileLoadHooks& /*hooks*/,
+                                        QString* /*error_message*/);
+    friend QString copyPinnedStoreFile(const StoreDirectoryPin& /*directory*/,
+                                       const QString& /*filename*/,
+                                       const QString& /*source_path*/,
+                                       QString* /*error_message*/);
 };
 
 /// @brief Hold @p root_directory with sak::app_paths::holdFolder (a missing root is refused, not

@@ -76,18 +76,18 @@ public:
      * the execute page copies real data instead of an unset "scannedUsers"
      * property, which always yielded an empty, dangling list.
      */
-    const QVector<UserProfile>& scannedUsers() const { return m_scannedUsers; }
+    [[nodiscard]] const QVector<UserProfile>& scannedUsers() const { return m_scannedUsers; }
 
     /**
      * @brief Get the smart filter configuration
      */
-    SmartFilter getSmartFilter() const { return m_smartFilter; }
+    [[nodiscard]] SmartFilter getSmartFilter() const { return m_smartFilter; }
 
     /**
      * @brief Get the permission mode chosen on the settings page.
      * @return the selected PermissionMode, or StripAll (safest) if unset/invalid.
      */
-    PermissionMode getPermissionMode() const;
+    [[nodiscard]] PermissionMode getPermissionMode() const;
 
     /**
      * @brief Per-file compression/encryption chosen on the settings page.
@@ -102,21 +102,21 @@ public:
     [[nodiscard]] bool verifyAfterBackup() const;
 
     /** @brief Get/set installed apps selected for backup */
-    QVector<InstalledAppInfo> installedApps() const { return m_installedApps; }
+    [[nodiscard]] QVector<InstalledAppInfo> installedApps() const { return m_installedApps; }
     void setInstalledApps(const QVector<InstalledAppInfo>& apps) { m_installedApps = apps; }
 
     /** @brief Get/set WiFi profiles selected for backup */
-    QVector<WifiProfileInfo> wifiProfiles() const { return m_wifiProfiles; }
+    [[nodiscard]] QVector<WifiProfileInfo> wifiProfiles() const { return m_wifiProfiles; }
     void setWifiProfiles(const QVector<WifiProfileInfo>& profiles) { m_wifiProfiles = profiles; }
 
     /** @brief Get/set ethernet configs selected for backup */
-    QVector<EthernetConfigInfo> ethernetConfigs() const { return m_ethernetConfigs; }
+    [[nodiscard]] QVector<EthernetConfigInfo> ethernetConfigs() const { return m_ethernetConfigs; }
     void setEthernetConfigs(const QVector<EthernetConfigInfo>& configs) {
         m_ethernetConfigs = configs;
     }
 
     /** @brief Get/set app data sources selected for backup */
-    QVector<AppDataSourceInfo> appDataSources() const { return m_appDataSources; }
+    [[nodiscard]] QVector<AppDataSourceInfo> appDataSources() const { return m_appDataSources; }
     void setAppDataSources(const QVector<AppDataSourceInfo>& sources) {
         m_appDataSources = sources;
     }
@@ -166,7 +166,7 @@ public:
     UserProfileBackupSelectUsersPage& operator=(UserProfileBackupSelectUsersPage&&) = delete;
 
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
 
 private Q_SLOTS:
     void onScanUsers();
@@ -207,7 +207,7 @@ public:
                                                 QWidget* parent = nullptr);
 
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
 
 private Q_SLOTS:
     void onCustomizeUser();
@@ -239,7 +239,7 @@ public:
     ~UserProfileBackupAppDataPage() override;
 
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
     void cleanupPage() override;
 
 private Q_SLOTS:
@@ -324,7 +324,7 @@ public:
     explicit UserProfileBackupKnownNetworksPage(QWidget* parent = nullptr);
 
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
     void cleanupPage() override;
 
 private Q_SLOTS:
@@ -365,7 +365,7 @@ public:
     explicit UserProfileBackupEthernetSettingsPage(QWidget* parent = nullptr);
 
     void initializePage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
     void cleanupPage() override;
 
 private Q_SLOTS:
@@ -484,7 +484,7 @@ public:
 
     void initializePage() override;
     void cleanupPage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
 
 private Q_SLOTS:
     void onStartBackup();
@@ -501,7 +501,7 @@ private:
 
     /// @brief Re-screen the destination this page was constructed with
     /// @return an empty string when the destination may be used, else the refusal reason
-    QString screenRunDestination() const;
+    [[nodiscard]] QString screenRunDestination() const;
 
     /// @brief Screen, then ensure the backup destination directory exists (create if needed)
     /// @param error Set to a user-facing reason when the destination is refused or cannot be made
@@ -568,7 +568,7 @@ public:
 
     void initializePage() override;
     void cleanupPage() override;
-    bool isComplete() const override;
+    [[nodiscard]] bool isComplete() const override;
 
 private Q_SLOTS:
     void onScanApps();

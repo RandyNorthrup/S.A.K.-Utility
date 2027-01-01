@@ -31,9 +31,7 @@ class ElevatedPipeServer : public QObject {
 public:
     /// @param pipe_name  Full pipe path (e.g. "\\\\.\\pipe\\SAK_Elevated_1234_...")
     /// @param parent_pid Expected parent process ID for validation
-    explicit ElevatedPipeServer(const QString& pipe_name,
-                                qint64 parent_pid,
-                                QObject* parent = nullptr);
+    explicit ElevatedPipeServer(QString pipe_name, qint64 parent_pid, QObject* parent = nullptr);
     ~ElevatedPipeServer() override;
 
     // Non-copyable

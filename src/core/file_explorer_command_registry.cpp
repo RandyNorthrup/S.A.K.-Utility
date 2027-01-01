@@ -113,7 +113,7 @@ QString joinedTargetBlockers(const FileManagementTarget& target) {
 }
 
 QString browseBlocker(const FileManagementTarget& target) {
-    const QString target_blocker = joinedTargetBlockers(target);
+    QString target_blocker = joinedTargetBlockers(target);
     if (!target_blocker.isEmpty()) {
         return target_blocker;
     }
@@ -121,7 +121,7 @@ QString browseBlocker(const FileManagementTarget& target) {
 }
 
 QString readBlocker(const FileManagementTarget& target) {
-    const QString target_blocker = joinedTargetBlockers(target);
+    QString target_blocker = joinedTargetBlockers(target);
     if (!target_blocker.isEmpty()) {
         return target_blocker;
     }
@@ -129,7 +129,7 @@ QString readBlocker(const FileManagementTarget& target) {
 }
 
 QString writeBlocker(const FileManagementTarget& target) {
-    const QString target_blocker = joinedTargetBlockers(target);
+    QString target_blocker = joinedTargetBlockers(target);
     if (!target_blocker.isEmpty()) {
         return target_blocker;
     }
@@ -868,7 +868,7 @@ FileExplorerCommandState FileExplorerCommandRegistry::state(
         // all-safety-flags-false entry and fall through the gates to "enabled".
         return disabledState(command(id), QStringLiteral("Unknown File Explorer command."));
     }
-    const FileExplorerCommand entry = *entry_it;
+    const FileExplorerCommand& entry = *entry_it;
     if (const auto availability = buildAvailabilityState(id, context, entry)) {
         return *availability;
     }

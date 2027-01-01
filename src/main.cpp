@@ -126,28 +126,32 @@ void writeStartupSmokePhase(bool startup_smoke_test, const char* phase) {
 
 QString findSplashPath() {
     const QString app_dir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {app_dir + "/sak_splash.png",
-                                    app_dir + "/resources/sak_splash.png",
-                                    app_dir + "/../resources/sak_splash.png",
-                                    app_dir + "/../sak_splash.png"};
+    const QStringList candidates = {
+        app_dir + "/sak_splash.png",
+        app_dir + "/resources/sak_splash.png",
+        app_dir + "/../resources/sak_splash.png",
+        app_dir + "/../sak_splash.png",
+    };
 
-    auto it = std::ranges::find_if(candidates,
-                                   [](const QString& p) { return QFileInfo::exists(p); });
+    const auto it = std::ranges::find_if(candidates,
+                                         [](const QString& p) { return QFileInfo::exists(p); });
     return it != candidates.end() ? *it : QString{};
 }
 
 QString findIconPath() {
     const QString app_dir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {app_dir + "/icon.ico",
-                                    app_dir + "/resources/icon.ico",
-                                    app_dir + "/../resources/icon.ico"};
+    const QStringList candidates = {
+        app_dir + "/icon.ico",
+        app_dir + "/resources/icon.ico",
+        app_dir + "/../resources/icon.ico",
+    };
 
-    auto it = std::ranges::find_if(candidates,
-                                   [](const QString& p) { return QFileInfo::exists(p); });
+    const auto it = std::ranges::find_if(candidates,
+                                         [](const QString& p) { return QFileInfo::exists(p); });
     return it != candidates.end() ? *it : QString{};
 }
 
-bool hasRawArgument(int argc, const char* const argv[], const char* name) noexcept {
+bool hasRawArgument(int argc, const char* const* argv, const char* name) noexcept {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], name) == 0) {
             return true;
@@ -156,7 +160,7 @@ bool hasRawArgument(int argc, const char* const argv[], const char* name) noexce
     return false;
 }
 
-QString rawArgumentValue(int argc, char* argv[], const char* prefix) {
+QString rawArgumentValue(int argc, const char* const* argv, const char* prefix) {
     const QString prefix_text = QString::fromLatin1(prefix);
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
@@ -290,7 +294,7 @@ void joinFontDatabaseWarmup() {
 }
 
 void startFontDatabaseWarmup() {
-    g_font_warmup_thread = std::thread([]() {
+    g_font_warmup_thread = std::thread([] {
         QElapsedTimer timer;
         timer.start();
         g_font_warmup.family_count.store(QFontDatabase::families().size(),
@@ -317,7 +321,7 @@ void waitForFontDatabaseWarmup() {
         QTimer heartbeat;
         QElapsedTimer gap;
         heartbeat.setInterval(kFontWarmupHeartbeatMs);
-        QObject::connect(&heartbeat, &QTimer::timeout, &loop, [&loop, &gap, &longest_gap_ms]() {
+        QObject::connect(&heartbeat, &QTimer::timeout, &loop, [&loop, &gap, &longest_gap_ms] {
             longest_gap_ms = std::max(longest_gap_ms, gap.restart());
             if (g_font_warmup.done.load(std::memory_order_acquire)) {
                 loop.quit();
@@ -340,10 +344,10 @@ void waitForFontDatabaseWarmup() {
 void initializeApp(QApplication& app, const RuntimeOptions& options) {
     startFontDatabaseWarmup();
     qAddPostRoutine(joinFontDatabaseWarmup);
-    app.setApplicationName(sak::get_product_name());
-    app.setApplicationVersion(sak::get_version());
-    app.setOrganizationName(SAK_ORGANIZATION_NAME);
-    app.setOrganizationDomain(SAK_ORGANIZATION_DOMAIN);
+    QApplication::setApplicationName(sak::get_product_name());
+    QApplication::setApplicationVersion(sak::get_version());
+    QApplication::setOrganizationName(SAK_ORGANIZATION_NAME);
+    QApplication::setOrganizationDomain(SAK_ORGANIZATION_DOMAIN);
     app.setProperty("sakAccessibilityAudit", options.accessibility_audit);
     app.setProperty("sakAccessibilityAuditOutput", options.accessibility_audit_output);
     app.setProperty("sakStartupSmokeTest", options.startup_smoke_test);
@@ -351,7 +355,7 @@ void initializeApp(QApplication& app, const RuntimeOptions& options) {
 
     const QString icon_path = findIconPath();
     if (!icon_path.isEmpty()) {
-        app.setWindowIcon(QIcon(icon_path));
+        QApplication::setWindowIcon(QIcon(icon_path));
     }
 
     sak::ui::installWheelPolicy(app);
@@ -401,7 +405,7 @@ QString programDirectoryFromModule() {
 
 /// Tell the instance that launched this elevated copy that the program files are now held here,
 /// so it can let go of its own hold and quit (ElevationManager::restartElevated).
-void signalElevatedReady(int argc, char* argv[]) {
+void signalElevatedReady(int argc, const char* const* argv) {
     const QString name =
         rawArgumentValue(argc, argv, sak::ElevationManager::kElevatedReadyArgument);
     if (name.isEmpty()) {
@@ -445,7 +449,7 @@ void moveChocolateyStateOutOfProgramFiles(const RuntimeOptions& options) {
 /// elevated, no DLL from PATH either, the current directory is System32, Qt looks for plugins only
 /// in the program's own folder, and every program file is verified and held for the whole run. A
 /// refused file is named and the run ends before Qt loads a plugin.
-bool hardenProcessStart(int argc, char* argv[], const RuntimeOptions& options) {
+bool hardenProcessStart(int argc, const char* const* argv, const RuntimeOptions& options) {
     SetDllDirectoryW(L"");
     sak::program_integrity::captureRunningImageIdentity();
     moveChocolateyStateOutOfProgramFiles(options);
@@ -554,7 +558,7 @@ bool configurePortableRuntimeDirs(const RuntimeOptions& options) {
         return false;
     }
     sak::app_paths::removeStaleSessionTempDirectories();
-    QObject::connect(qApp, &QCoreApplication::aboutToQuit, []() {
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, [] {
         sak::app_paths::removeSessionTempDirectory();
     });
     return true;
@@ -622,7 +626,7 @@ void scheduleStartupSmokeExitIfRequested(bool startup_smoke_test, QApplication& 
     QTimer::singleShot(sak::kTimerProgressPollMs, &app, &QCoreApplication::quit);
 }
 
-RuntimeOptions runtimeOptionsFromArgs(int argc, char* argv[]) {
+RuntimeOptions runtimeOptionsFromArgs(int argc, const char* const* argv) {
     RuntimeOptions options;
     options.accessibility_audit = hasRawArgument(argc, argv, "--accessibility-audit");
     options.accessibility_audit_output =
@@ -648,8 +652,8 @@ bool shouldShowSplash(const RuntimeOptions& options) {
     return !options.no_splash && !options.startup_smoke_test && !options.accessibility_audit;
 }
 
-int runMainEventLoop(QApplication& app, bool startup_smoke_test) {
-    int result = app.exec();
+int runMainEventLoop(const QApplication& app, bool startup_smoke_test) {
+    int result = QApplication::exec();
 
     if (startup_smoke_test && result == 0 && !app.property("sakStartupAllPanelsBuilt").toBool()) {
         sak::logError("Startup smoke exited before all tool panels were constructed");
@@ -667,19 +671,19 @@ int runMainEventLoop(QApplication& app, bool startup_smoke_test) {
 }
 
 int runAccessibilityAuditHeadless(QApplication& app, sak::MainWindow& main_window) {
-    const bool previous_quit_on_last_window_closed = app.quitOnLastWindowClosed();
-    app.setQuitOnLastWindowClosed(false);
+    const bool previous_quit_on_last_window_closed = QApplication::quitOnLastWindowClosed();
+    QApplication::setQuitOnLastWindowClosed(false);
     writeAccessibilityAuditStatus(QStringLiteral("starting-event-loop"));
-    QTimer::singleShot(sak::kTimerImmediateMs, &app, [&app, &main_window]() {
+    QTimer::singleShot(sak::kTimerImmediateMs, &app, [&main_window] {
         writeAccessibilityAuditStatus(QStringLiteral("running-widget-scan"));
         const int audit_result = runAccessibilityAudit(main_window);
         sak::logInfo("Accessibility audit completed with exit code: {}", audit_result);
         sak::logger::instance().flush();
-        app.exit(audit_result);
+        QApplication::exit(audit_result);
     });
 
-    const int result = app.exec();
-    app.setQuitOnLastWindowClosed(previous_quit_on_last_window_closed);
+    const int result = QApplication::exec();
+    QApplication::setQuitOnLastWindowClosed(previous_quit_on_last_window_closed);
     sak::logInfo("Accessibility audit shutting down with exit code: {}", result);
     sak::logger::instance().flush();
     return result;
@@ -743,7 +747,7 @@ int showMainWindow(QApplication& app,
         // splash stays up over the first panel's construction instead of
         // leaving a frozen, still-empty main window on screen.
         auto* splash_ptr = splash.release();
-        QTimer::singleShot(0, &app, [splash_ptr]() {
+        QTimer::singleShot(0, &app, [splash_ptr] {
             splash_ptr->finish();
             delete splash_ptr;
         });
@@ -777,7 +781,7 @@ bool startLoggingAndCrashReporting(const RuntimeOptions& options) {
     return true;
 }
 
-int runApplication(int argc, char* argv[]) {
+int runApplication(int argc, char** argv) {
     const RuntimeOptions options = runtimeOptionsFromArgs(argc, argv);
     if (!hardenProcessStart(argc, argv, options)) {
         return 1;
@@ -871,8 +875,8 @@ void reportFatalErrorTo(const char* detail,
     if (!interactive) {
         return;
     }
-    constexpr wchar_t kTitle[] = L"S.A.K. Utility -- Fatal Error";
-    constexpr wchar_t kNotice[] =
+    constexpr const wchar_t* kTitle = L"S.A.K. Utility -- Fatal Error";
+    constexpr const wchar_t* kNotice =
         L"S.A.K. Utility encountered a fatal error and cannot continue.\r\n\r\n"
         L"Include any available application log or terminal output when reporting this issue.";
     if (output.dialog(nullptr, kNotice, kTitle, MB_OK | MB_ICONERROR | MB_TASKMODAL) != 0) {
@@ -898,11 +902,11 @@ void reportFatalError(const char* detail, bool interactive) noexcept {
     reportFatalErrorTo(detail, interactive, FatalErrorOutput{});
 }
 
-using ApplicationRunner = int (*)(int, char*[]);
+using ApplicationRunner = int (*)(int, char**);
 using FatalReporter = void (*)(const char*, bool) noexcept;
 
 int runApplicationGuarded(int argc,
-                          char* argv[],
+                          char** argv,
                           ApplicationRunner runner = runApplication,
                           FatalReporter reporter = reportFatalError) noexcept {
     // Preserve noninteractive diagnostic modes even after Qt rewrites argv or

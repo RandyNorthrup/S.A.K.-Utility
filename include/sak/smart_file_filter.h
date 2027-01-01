@@ -23,23 +23,25 @@ namespace sak {
  */
 class SmartFileFilter {
 public:
-    explicit SmartFileFilter(const SmartFilter& rules = SmartFilter());
+    explicit SmartFileFilter(SmartFilter rules = SmartFilter());
 
     /**
      * @brief Check if a file should be excluded from backup
-     * @param fileInfo File to check
-     * @param profilePath User profile root path
+     * @param file_info File to check
+     * @param profile_path User profile root path
      * @return true if file should be EXCLUDED
      */
-    bool shouldExcludeFile(const QFileInfo& fileInfo, const QString& profilePath) const;
+    [[nodiscard]] bool shouldExcludeFile(const QFileInfo& file_info,
+                                         const QString& profile_path) const;
 
     /**
      * @brief Check if a folder should be excluded
-     * @param folderInfo Folder to check
-     * @param profilePath User profile root path
+     * @param folder_info Folder to check
+     * @param profile_path User profile root path
      * @return true if folder should be EXCLUDED
      */
-    bool shouldExcludeFolder(const QFileInfo& folderInfo, const QString& profilePath) const;
+    [[nodiscard]] bool shouldExcludeFolder(const QFileInfo& folder_info,
+                                           const QString& profile_path) const;
 
     /**
      * @brief Check if file exceeds size limit
@@ -50,10 +52,10 @@ public:
 
     /**
      * @brief Get human-readable reason for exclusion
-     * @param fileInfo File that was excluded
+     * @param file_info File that was excluded
      * @return Reason string
      */
-    QString getExclusionReason(const QFileInfo& fileInfo) const;
+    [[nodiscard]] QString getExclusionReason(const QFileInfo& file_info) const;
 
     /**
      * @brief Get the filter rules
@@ -73,7 +75,7 @@ public:
     /**
      * @brief Check if file is a dangerous system file
      */
-    bool isDangerousFile(const QString& fileName) const;
+    [[nodiscard]] bool isDangerousFile(const QString& file_name) const;
 
     /**
      * @brief Exclusion patterns that failed to compile as regular expressions.
@@ -97,8 +99,8 @@ public:
 
 private:
     void compileRegexPatterns();
-    bool matchesPattern(const QString& fileName) const;
-    bool isInExcludedFolder(const QString& relativePath) const;
+    [[nodiscard]] bool matchesPattern(const QString& file_name) const;
+    [[nodiscard]] bool isInExcludedFolder(const QString& relative_path) const;
 
     SmartFilter m_rules;
     QVector<QRegularExpression> m_compiled_patterns;

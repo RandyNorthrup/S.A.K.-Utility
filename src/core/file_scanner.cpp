@@ -12,7 +12,6 @@
 #include <QtGlobal>
 
 #include <algorithm>
-#include <utility>
 
 #include <windows.h>
 // Undefine Windows macros that conflict with Qt
@@ -24,7 +23,8 @@ namespace sak {
 
 auto file_scanner::scan(const std::filesystem::path& root_path,
                         const scan_options& options,
-                        std::stop_token stop_token) -> std::expected<scan_statistics, error_code> {
+                        const std::stop_token& stop_token)
+    -> std::expected<scan_statistics, error_code> {
     // Validate root path. An empty root_path never exists, so it is reported
     // here as file_not_found.
     if (!std::filesystem::exists(root_path)) {
@@ -94,7 +94,7 @@ auto file_scanner::scan(const std::filesystem::path& root_path,
 
 auto file_scanner::scanAndCollect(const std::filesystem::path& root_path,
                                   const scan_options& options,
-                                  std::stop_token stop_token)
+                                  const std::stop_token& stop_token)
     -> std::expected<std::vector<std::filesystem::path>, error_code> {
     std::vector<std::filesystem::path> collected_paths;
 
@@ -113,7 +113,7 @@ auto file_scanner::scanAndCollect(const std::filesystem::path& root_path,
         return true;
     };
 
-    auto result = scan(root_path, modified_options, std::move(stop_token));
+    auto result = scan(root_path, modified_options, stop_token);
 
     if (!result) {
         return std::unexpected(result.error());
@@ -323,10 +323,10 @@ auto file_scanner::recurseIntoDirectory(const std::filesystem::path& dir_path,
                                         const scan_options& options,
                                         scan_statistics& stats,
                                         std::size_t current_depth,
-                                        std::stop_token stop_token)
+                                        const std::stop_token& stop_token)
     -> std::expected<void, error_code> {
     auto recurse_result =
-        scanDirectoryRecursive(dir_path, options, stats, current_depth + 1, std::move(stop_token));
+        scanDirectoryRecursive(dir_path, options, stats, current_depth + 1, stop_token);
 
     if (!recurse_result && recurse_result.error() == error_code::operation_cancelled) {
         return recurse_result;
@@ -388,7 +388,7 @@ auto file_scanner::processScannedEntry(const std::filesystem::directory_entry& e
                                        const scan_options& options,
                                        scan_statistics& stats,
                                        std::size_t current_depth,
-                                       std::stop_token stop_token)
+                                       const std::stop_token& stop_token)
     -> std::expected<void, error_code> {
     const bool is_dir = entry.is_directory();
     const bool is_file = entry.is_regular_file();
@@ -411,8 +411,7 @@ auto file_scanner::processScannedEntry(const std::filesystem::directory_entry& e
 
     // Traversal is decided independently of the output type filter.
     if (is_dir && options.recursive && canDescendInto(entry, options, stats, current_depth)) {
-        return recurseIntoDirectory(
-            entry.path(), options, stats, current_depth, std::move(stop_token));
+        return recurseIntoDirectory(entry.path(), options, stats, current_depth, stop_token);
     }
 
     return {};
@@ -444,7 +443,7 @@ auto file_scanner::processEntryWithErrorHandling(const std::filesystem::director
                                                  const scan_options& options,
                                                  scan_statistics& stats,
                                                  std::size_t current_depth,
-                                                 std::stop_token stop_token)
+                                                 const std::stop_token& stop_token)
     -> std::expected<void, error_code> {
     try {
         // R2: a reparse-point (symlink/junction) entry is dropped BEFORE processScannedEntry runs
@@ -458,7 +457,7 @@ auto file_scanner::processEntryWithErrorHandling(const std::filesystem::director
             stats.skipped_by_filter++;
             return {};
         }
-        return processScannedEntry(entry, options, stats, current_depth, std::move(stop_token));
+        return processScannedEntry(entry, options, stats, current_depth, stop_token);
     } catch (const std::filesystem::filesystem_error& e) {
         logWarning("Error processing entry: {} - {}", pathAsUtf8(entry.path()), e.what());
         stats.errors_encountered++;
@@ -474,7 +473,7 @@ auto file_scanner::scanDirectoryRecursive(const std::filesystem::path& current_p
                                           const scan_options& options,
                                           scan_statistics& stats,
                                           std::size_t current_depth,
-                                          std::stop_token stop_token)
+                                          const std::stop_token& stop_token)
     -> std::expected<void, error_code> {
     // scan() rejects a root that does not exist (an empty path never does) before
     // the first call, and recurseIntoDirectory() passes directory_entry::path().

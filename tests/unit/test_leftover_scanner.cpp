@@ -30,17 +30,6 @@ using sak::ProgramInfo;
 using sak::ScanLevel;
 using sak::test::saveShellShortcut;
 
-// Free decision seams defined (external linkage) in leftover_scanner.cpp. Forward-declared here so
-// the security-critical parse/fail-closed logic can be exercised without netsh or a live registry.
-namespace sak {
-bool firewallDumpHeaderMissing(const QStringList& lines);
-void applyFirewallField(const QString& trimmed, LeftoverItem& item);
-QString parseFirstCsvField(const QString& line);
-bool growRunValueBuffers(std::vector<wchar_t>& name_buf,
-                         std::vector<BYTE>& data_buf,
-                         DWORD data_len);
-}  // namespace sak
-
 class LeftoverScannerTests : public QObject {
     Q_OBJECT
 

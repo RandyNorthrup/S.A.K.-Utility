@@ -126,7 +126,7 @@ bool parseReleaseComponents(const QString& release, QVector<qint64>& out) {
 ///        Returns nullopt if ANY identifier is empty (SemVer forbids that);
 ///        splitting with SkipEmptyParts would silently accept the garbled tag.
 std::optional<QStringList> splitPrerelease(const QString& prerelease) {
-    const QStringList ids = prerelease.split(QLatin1Char('.'), Qt::KeepEmptyParts);
+    QStringList ids = prerelease.split(QLatin1Char('.'), Qt::KeepEmptyParts);
     // Reject an empty identifier (a garbled ".."/leading-dot/trailing-dot) AND
     // any identifier bearing a byte outside [0-9A-Za-z-] (e.g. "alpha_1", "?").
     if (!std::ranges::all_of(ids, isValidVersionIdentifier)) {

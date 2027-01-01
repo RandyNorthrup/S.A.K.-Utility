@@ -49,7 +49,7 @@ bool isIpv4Octet(QStringView octet) {
     }
     // Deliberately ASCII-only: QChar::isDigit() also accepts non-ASCII decimal digits, which
     // QString::toInt would then convert, letting a non-ASCII spelling of an address through.
-    if (!std::all_of(octet.cbegin(), octet.cend(), [](const QChar ch) {
+    if (!std::ranges::all_of(octet, [](const QChar ch) {
             return ch >= QLatin1Char('0') && ch <= QLatin1Char('9');
         })) {
         return false;
@@ -72,7 +72,7 @@ bool isDottedIpv4(const QString& value) {
     if (octets.size() != kIpv4OctetCount) {
         return false;
     }
-    return std::all_of(octets.cbegin(), octets.cend(), isIpv4Octet);
+    return std::ranges::all_of(octets, isIpv4Octet);
 }
 
 bool isValidNewAdapterName(const QString& name) {
@@ -85,7 +85,7 @@ bool isValidNewAdapterName(const QString& name) {
     if (trimmed.startsWith(QLatin1Char('-')) || trimmed.startsWith(QLatin1Char('/'))) {
         return false;
     }
-    return std::none_of(trimmed.cbegin(), trimmed.cend(), [](const QChar ch) {
+    return std::ranges::none_of(trimmed, [](const QChar ch) {
         return ch.unicode() < kFirstPrintableAscii || ch.unicode() == kDeleteCodepoint ||
                ch == QLatin1Char('=') || ch == QLatin1Char('"');
     });
@@ -96,26 +96,30 @@ QString resolveAdapterName(const QStringList& available, const QString& requeste
     if (wanted.isEmpty()) {
         return {};
     }
-    const auto found = std::find_if(available.cbegin(), available.cend(), [&](const QString& name) {
+    const auto found = std::ranges::find_if(available, [&](const QString& name) {
         return name.compare(wanted, Qt::CaseInsensitive) == 0;
     });
     return found == available.cend() ? QString{} : *found;
 }
 
 QStringList adapterAdminStateArgs(const QString& adapter_name, bool enabled) {
-    return {QStringLiteral("interface"),
-            QStringLiteral("set"),
-            QStringLiteral("interface"),
-            adapter_name,
-            enabled ? QStringLiteral("admin=ENABLED") : QStringLiteral("admin=DISABLED")};
+    return {
+        QStringLiteral("interface"),
+        QStringLiteral("set"),
+        QStringLiteral("interface"),
+        adapter_name,
+        enabled ? QStringLiteral("admin=ENABLED") : QStringLiteral("admin=DISABLED"),
+    };
 }
 
 QStringList adapterRenameArgs(const QString& adapter_name, const QString& new_name) {
-    return {QStringLiteral("interface"),
-            QStringLiteral("set"),
-            QStringLiteral("interface"),
-            adapter_name,
-            QStringLiteral("newname=") + new_name};
+    return {
+        QStringLiteral("interface"),
+        QStringLiteral("set"),
+        QStringLiteral("interface"),
+        adapter_name,
+        QStringLiteral("newname=") + new_name,
+    };
 }
 
 namespace {
@@ -152,23 +156,32 @@ AdapterAdminOutcome runAdapterNetsh(const QStringList& args, const QString& succ
     const QString netsh_exe = sak::system32Path(QStringLiteral("netsh.exe"));
     if (netsh_exe.isEmpty()) {
         sak::logError("Cannot resolve the System32 netsh.exe path; adapter administration aborted");
-        return {false,
-                QStringLiteral("Cannot resolve the System32 netsh.exe path; refusing to run a "
-                               "privileged adapter command from an unverified location")};
+        return {
+            .succeeded = false,
+            .message = QStringLiteral(
+                "Cannot resolve the System32 netsh.exe path; refusing to run a "
+                "privileged adapter command from an unverified location"),
+        };
     }
 
     const ProcessResult result = sak::runProcess(netsh_exe, args, sak::kTimerNetshWaitMs);
     if (result.timed_out) {
-        return {false, QStringLiteral("The netsh adapter command timed out")};
+        return {
+            .succeeded = false,
+            .message = QStringLiteral("The netsh adapter command timed out"),
+        };
     }
     if (netshReportedFailure(result)) {
         const QString detail = netshDetail(result);
-        return {false,
-                QStringLiteral("netsh refused the adapter command (changing adapter state needs "
-                               "administrator rights; run S.A.K. elevated)%1")
-                    .arg(detail.isEmpty() ? QString() : QStringLiteral(": ") + detail)};
+        return {
+            .succeeded = false,
+            .message = QStringLiteral(
+                           "netsh refused the adapter command (changing adapter state needs "
+                           "administrator rights; run S.A.K. elevated)%1")
+                           .arg(detail.isEmpty() ? QString() : QStringLiteral(": ") + detail),
+        };
     }
-    return {true, success_message};
+    return {.succeeded = true, .message = success_message};
 }
 
 /// Run one ipconfig lease command. Same System32 anti-hijack rule as netsh.
@@ -179,20 +192,29 @@ AdapterAdminOutcome runLeaseIpconfig(const QStringList& args,
     const QString ipconfig_exe = sak::system32Path(QStringLiteral("ipconfig.exe"));
     if (ipconfig_exe.isEmpty()) {
         sak::logError("Cannot resolve the System32 ipconfig.exe path; DHCP lease command aborted");
-        return {false,
-                QStringLiteral("Cannot resolve the System32 ipconfig.exe path; refusing to run a "
-                               "lease command from an unverified location")};
+        return {
+            .succeeded = false,
+            .message = QStringLiteral(
+                "Cannot resolve the System32 ipconfig.exe path; refusing to run a "
+                "lease command from an unverified location"),
+        };
     }
     const ProcessResult result = sak::runProcess(ipconfig_exe, args, timeout_ms);
     if (result.timed_out) {
-        return {false, QStringLiteral("The ipconfig lease command timed out")};
+        return {
+            .succeeded = false,
+            .message = QStringLiteral("The ipconfig lease command timed out"),
+        };
     }
     if (!result.succeeded()) {
         const QString detail = netshDetail(result);
-        return {false,
-                failure_prefix + (detail.isEmpty() ? QString() : QStringLiteral(": ") + detail)};
+        return {
+            .succeeded = false,
+            .message = failure_prefix +
+                       (detail.isEmpty() ? QString() : QStringLiteral(": ") + detail),
+        };
     }
-    return {true, success_message};
+    return {.succeeded = true, .message = success_message};
 }
 
 }  // namespace
@@ -220,9 +242,8 @@ QString staticDnsProblem(const QStringList& servers) {
     }
     // The WHOLE list is checked before anything is applied. Validating lazily would let a bad
     // third entry stop the sequence after the primary had already replaced the adapter's resolver.
-    const auto invalid = std::find_if(servers.cbegin(), servers.cend(), [](const QString& server) {
-        return !isDottedIpv4(server);
-    });
+    const auto invalid =
+        std::ranges::find_if(servers, [](const QString& server) { return !isDottedIpv4(server); });
     return invalid == servers.cend()
                ? QString{}
                : QStringLiteral("'%1' is not a valid IPv4 DNS server address").arg(*invalid);
@@ -230,7 +251,7 @@ QString staticDnsProblem(const QStringList& servers) {
 
 AdapterAdminOutcome setAdapterEnabled(const QString& adapter_name, bool enabled) {
     if (adapter_name.trimmed().isEmpty()) {
-        return {false, QStringLiteral("No adapter name was supplied")};
+        return {.succeeded = false, .message = QStringLiteral("No adapter name was supplied")};
     }
     return runAdapterNetsh(adapterAdminStateArgs(adapter_name, enabled),
                            enabled ? QStringLiteral("Enabled adapter '%1'").arg(adapter_name)
@@ -239,21 +260,27 @@ AdapterAdminOutcome setAdapterEnabled(const QString& adapter_name, bool enabled)
 
 AdapterAdminOutcome renameAdapter(const QString& adapter_name, const QString& new_name) {
     if (adapter_name.trimmed().isEmpty()) {
-        return {false, QStringLiteral("No adapter name was supplied")};
+        return {.succeeded = false, .message = QStringLiteral("No adapter name was supplied")};
     }
     // Validate BEFORE building the argument vector, so a rejected name never reaches netsh at
     // all rather than being handed over and refused there.
     if (!isValidNewAdapterName(new_name)) {
-        return {false,
-                QStringLiteral("'%1' is not a usable adapter name: it must be 1-%2 characters, "
-                               "must not contain '=', a double quote or a control character, and "
-                               "must not begin with '-' or '/'")
-                    .arg(new_name)
-                    .arg(kMaxAdapterNameLength)};
+        return {
+            .succeeded = false,
+            .message = QStringLiteral(
+                           "'%1' is not a usable adapter name: it must be 1-%2 characters, "
+                           "must not contain '=', a double quote or a control character, and "
+                           "must not begin with '-' or '/'")
+                           .arg(new_name)
+                           .arg(kMaxAdapterNameLength),
+        };
     }
     const QString trimmed_new_name = new_name.trimmed();
     if (trimmed_new_name.compare(adapter_name, Qt::CaseInsensitive) == 0) {
-        return {false, QStringLiteral("Adapter '%1' already has that name").arg(adapter_name)};
+        return {
+            .succeeded = false,
+            .message = QStringLiteral("Adapter '%1' already has that name").arg(adapter_name),
+        };
     }
     return runAdapterNetsh(
         adapterRenameArgs(adapter_name, trimmed_new_name),
@@ -267,45 +294,53 @@ AdapterAdminOutcome renameAdapter(const QString& adapter_name, const QString& ne
 QStringList adapterStaticIpv4Args(const QString& adapter_name,
                                   const QString& address,
                                   const QString& mask) {
-    return {QStringLiteral("interface"),
-            QStringLiteral("ipv4"),
-            QStringLiteral("set"),
-            QStringLiteral("address"),
-            QStringLiteral("name=") + adapter_name,
-            QStringLiteral("source=static"),
-            QStringLiteral("address=") + address,
-            QStringLiteral("mask=") + mask,
-            QStringLiteral("gateway=none")};
+    return {
+        QStringLiteral("interface"),
+        QStringLiteral("ipv4"),
+        QStringLiteral("set"),
+        QStringLiteral("address"),
+        QStringLiteral("name=") + adapter_name,
+        QStringLiteral("source=static"),
+        QStringLiteral("address=") + address,
+        QStringLiteral("mask=") + mask,
+        QStringLiteral("gateway=none"),
+    };
 }
 
 QStringList adapterDhcpAddressArgs(const QString& adapter_name) {
-    return {QStringLiteral("interface"),
-            QStringLiteral("ipv4"),
-            QStringLiteral("set"),
-            QStringLiteral("address"),
-            QStringLiteral("name=") + adapter_name,
-            QStringLiteral("source=dhcp")};
+    return {
+        QStringLiteral("interface"),
+        QStringLiteral("ipv4"),
+        QStringLiteral("set"),
+        QStringLiteral("address"),
+        QStringLiteral("name=") + adapter_name,
+        QStringLiteral("source=dhcp"),
+    };
 }
 
 QStringList adapterDhcpDnsArgs(const QString& adapter_name) {
-    return {QStringLiteral("interface"),
-            QStringLiteral("ipv4"),
-            QStringLiteral("set"),
-            QStringLiteral("dnsservers"),
-            QStringLiteral("name=") + adapter_name,
-            QStringLiteral("source=dhcp")};
+    return {
+        QStringLiteral("interface"),
+        QStringLiteral("ipv4"),
+        QStringLiteral("set"),
+        QStringLiteral("dnsservers"),
+        QStringLiteral("name=") + adapter_name,
+        QStringLiteral("source=dhcp"),
+    };
 }
 
 QStringList adapterStaticPrimaryDnsArgs(const QString& adapter_name,
                                         const QString& address,
                                         DnsRegistration registration) {
-    QStringList args = {QStringLiteral("interface"),
-                        QStringLiteral("ipv4"),
-                        QStringLiteral("set"),
-                        QStringLiteral("dnsservers"),
-                        QStringLiteral("name=") + adapter_name,
-                        QStringLiteral("source=static"),
-                        QStringLiteral("address=") + address};
+    QStringList args = {
+        QStringLiteral("interface"),
+        QStringLiteral("ipv4"),
+        QStringLiteral("set"),
+        QStringLiteral("dnsservers"),
+        QStringLiteral("name=") + adapter_name,
+        QStringLiteral("source=static"),
+        QStringLiteral("address=") + address,
+    };
     if (registration == DnsRegistration::PrimarySuffixOnly) {
         args << QStringLiteral("register=primary");
     }
@@ -315,13 +350,15 @@ QStringList adapterStaticPrimaryDnsArgs(const QString& adapter_name,
 QStringList adapterAdditionalDnsArgs(const QString& adapter_name,
                                      const QString& address,
                                      int index) {
-    return {QStringLiteral("interface"),
-            QStringLiteral("ipv4"),
-            QStringLiteral("add"),
-            QStringLiteral("dnsservers"),
-            QStringLiteral("name=") + adapter_name,
-            QStringLiteral("address=") + address,
-            QStringLiteral("index=") + QString::number(index)};
+    return {
+        QStringLiteral("interface"),
+        QStringLiteral("ipv4"),
+        QStringLiteral("add"),
+        QStringLiteral("dnsservers"),
+        QStringLiteral("name=") + adapter_name,
+        QStringLiteral("address=") + address,
+        QStringLiteral("index=") + QString::number(index),
+    };
 }
 
 AdapterAdminOutcome setAdapterStaticIpv4(const QString& adapter_name,
@@ -332,26 +369,29 @@ AdapterAdminOutcome setAdapterStaticIpv4(const QString& adapter_name,
     // The dialect differs only in DNS registration now; the address and gateway are set one way.
     static_cast<void>(dialect);
     if (adapter_name.trimmed().isEmpty()) {
-        return {false, QStringLiteral("No adapter name was supplied")};
+        return {.succeeded = false, .message = QStringLiteral("No adapter name was supplied")};
     }
     const QString problem = staticIpv4ConfigurationProblem(address, mask, gateway);
     if (!problem.isEmpty()) {
-        return {false, problem};
+        return {.succeeded = false, .message = problem};
     }
-    const AdapterAdminOutcome set_address = runAdapterNetsh(
+    AdapterAdminOutcome set_address = runAdapterNetsh(
         adapterStaticIpv4Args(adapter_name, address, mask),
         QStringLiteral("Set a static IPv4 configuration on '%1'").arg(adapter_name));
     if (!set_address.succeeded || gateway.isEmpty()) {
         return set_address;
     }
-    const AdapterAdminOutcome add_gateway = runAdapterNetsh(
+    AdapterAdminOutcome add_gateway = runAdapterNetsh(
         adapterDefaultGatewayArgs(IpFamily::V4, adapter_name, gateway, std::nullopt),
         set_address.message);
     if (!add_gateway.succeeded) {
-        return {false,
-                QStringLiteral("Set the static address on '%1', but its gateway %2 could not be "
-                               "added. %3")
-                    .arg(adapter_name, gateway, add_gateway.message)};
+        return {
+            .succeeded = false,
+            .message = QStringLiteral(
+                           "Set the static address on '%1', but its gateway %2 could not be "
+                           "added. %3")
+                           .arg(adapter_name, gateway, add_gateway.message),
+        };
     }
     return add_gateway;
 }
@@ -407,21 +447,27 @@ DnsApplyOutcome setAdapterStaticDns(const QString& adapter_name,
                                     const QStringList& servers,
                                     DnsRegistration registration) {
     if (adapter_name.trimmed().isEmpty()) {
-        return {false, false, QStringLiteral("No adapter name was supplied")};
+        return {
+            .succeeded = false,
+            .primary_applied = false,
+            .message = QStringLiteral("No adapter name was supplied"),
+        };
     }
     const QString problem = staticDnsProblem(servers);
     if (!problem.isEmpty()) {
-        return {false, false, problem};
+        return {.succeeded = false, .primary_applied = false, .message = problem};
     }
 
     const AdapterAdminOutcome primary =
         runAdapterNetsh(adapterStaticPrimaryDnsArgs(adapter_name, servers.first(), registration),
                         QStringLiteral("Set DNS servers on '%1'").arg(adapter_name));
     if (!primary.succeeded) {
-        return {false,
-                false,
-                QStringLiteral("Failed to set the primary DNS server on '%1'. %2")
-                    .arg(adapter_name, primary.message)};
+        return {
+            .succeeded = false,
+            .primary_applied = false,
+            .message = QStringLiteral("Failed to set the primary DNS server on '%1'. %2")
+                           .arg(adapter_name, primary.message),
+        };
     }
 
     // The primary is LIVE from here on: the `set dnsservers source=static` above replaced the
@@ -431,14 +477,17 @@ DnsApplyOutcome setAdapterStaticDns(const QString& adapter_name,
         const AdapterAdminOutcome extra = runAdapterNetsh(
             adapterAdditionalDnsArgs(adapter_name, servers.at(i), kPrimaryDnsIndex + i), QString());
         if (!extra.succeeded) {
-            return {false,
-                    true,
-                    QStringLiteral("Partially configured DNS on '%1': primary %2 is live, but "
-                                   "adding %3 failed. %4")
-                        .arg(adapter_name, servers.first(), servers.at(i), extra.message)};
+            return {
+                .succeeded = false,
+                .primary_applied = true,
+                .message = QStringLiteral(
+                               "Partially configured DNS on '%1': primary %2 is live, but "
+                               "adding %3 failed. %4")
+                               .arg(adapter_name, servers.first(), servers.at(i), extra.message),
+            };
         }
     }
-    return {true, true, primary.message};
+    return {.succeeded = true, .primary_applied = true, .message = primary.message};
 }
 
 namespace {
@@ -619,36 +668,42 @@ QString defaultRoutePrefix(IpFamily family) {
 QStringList adapterAdditionalIpv4AddressArgs(const QString& adapter_name,
                                              const QString& address,
                                              const QString& mask) {
-    return {QStringLiteral("interface"),
-            QStringLiteral("ipv4"),
-            QStringLiteral("add"),
-            QStringLiteral("address"),
-            QStringLiteral("name=") + adapter_name,
-            QStringLiteral("address=") + address,
-            QStringLiteral("mask=") + mask};
+    return {
+        QStringLiteral("interface"),
+        QStringLiteral("ipv4"),
+        QStringLiteral("add"),
+        QStringLiteral("address"),
+        QStringLiteral("name=") + adapter_name,
+        QStringLiteral("address=") + address,
+        QStringLiteral("mask=") + mask,
+    };
 }
 
 QStringList adapterIpv6AddressArgs(const QString& adapter_name,
                                    const QString& address_with_prefix) {
-    return {QStringLiteral("interface"),
-            QStringLiteral("ipv6"),
-            QStringLiteral("add"),
-            QStringLiteral("address"),
-            QStringLiteral("interface=") + adapter_name,
-            QStringLiteral("address=") + address_with_prefix};
+    return {
+        QStringLiteral("interface"),
+        QStringLiteral("ipv6"),
+        QStringLiteral("add"),
+        QStringLiteral("address"),
+        QStringLiteral("interface=") + adapter_name,
+        QStringLiteral("address=") + address_with_prefix,
+    };
 }
 
 QStringList adapterDefaultGatewayArgs(IpFamily family,
                                       const QString& adapter_name,
                                       const QString& next_hop,
                                       std::optional<int> metric) {
-    QStringList args = {QStringLiteral("interface"),
-                        familyToken(family),
-                        QStringLiteral("add"),
-                        QStringLiteral("route"),
-                        QStringLiteral("prefix=") + defaultRoutePrefix(family),
-                        QStringLiteral("interface=") + adapter_name,
-                        QStringLiteral("nexthop=") + next_hop};
+    QStringList args = {
+        QStringLiteral("interface"),
+        familyToken(family),
+        QStringLiteral("add"),
+        QStringLiteral("route"),
+        QStringLiteral("prefix=") + defaultRoutePrefix(family),
+        QStringLiteral("interface=") + adapter_name,
+        QStringLiteral("nexthop=") + next_hop,
+    };
     if (metric.has_value()) {
         args << QStringLiteral("metric=") + QString::number(*metric);
     }
@@ -658,39 +713,43 @@ QStringList adapterDefaultGatewayArgs(IpFamily family,
 QStringList adapterFamilyPrimaryDnsArgs(IpFamily family,
                                         const QString& adapter_name,
                                         const QString& address) {
-    return {QStringLiteral("interface"),
-            familyToken(family),
-            QStringLiteral("set"),
-            QStringLiteral("dnsservers"),
-            QStringLiteral("name=") + adapter_name,
-            QStringLiteral("source=static"),
-            QStringLiteral("address=") + address};
+    return {
+        QStringLiteral("interface"),
+        familyToken(family),
+        QStringLiteral("set"),
+        QStringLiteral("dnsservers"),
+        QStringLiteral("name=") + adapter_name,
+        QStringLiteral("source=static"),
+        QStringLiteral("address=") + address,
+    };
 }
 
 QStringList adapterFamilyAdditionalDnsArgs(IpFamily family,
                                            const QString& adapter_name,
                                            const QString& address,
                                            int index) {
-    return {QStringLiteral("interface"),
-            familyToken(family),
-            QStringLiteral("add"),
-            QStringLiteral("dnsservers"),
-            QStringLiteral("name=") + adapter_name,
-            QStringLiteral("address=") + address,
-            QStringLiteral("index=") + QString::number(index)};
+    return {
+        QStringLiteral("interface"),
+        familyToken(family),
+        QStringLiteral("add"),
+        QStringLiteral("dnsservers"),
+        QStringLiteral("name=") + adapter_name,
+        QStringLiteral("address=") + address,
+        QStringLiteral("index=") + QString::number(index),
+    };
 }
 
 AdapterAdminOutcome runAdapterCommand(const QStringList& netsh_args,
                                       const QString& success_message) {
     if (netsh_args.isEmpty()) {
-        return {false, QStringLiteral("No adapter command was supplied")};
+        return {.succeeded = false, .message = QStringLiteral("No adapter command was supplied")};
     }
     return runAdapterNetsh(netsh_args, success_message);
 }
 
 AdapterAdminOutcome releaseAdapterDhcpLease(const QString& adapter_name) {
     if (adapter_name.trimmed().isEmpty()) {
-        return {false, QStringLiteral("No adapter name was supplied")};
+        return {.succeeded = false, .message = QStringLiteral("No adapter name was supplied")};
     }
     constexpr int kReleaseTimeoutMs = 10'000;
     return runLeaseIpconfig(
@@ -702,7 +761,7 @@ AdapterAdminOutcome releaseAdapterDhcpLease(const QString& adapter_name) {
 
 AdapterAdminOutcome renewAdapterDhcpLease(const QString& adapter_name) {
     if (adapter_name.trimmed().isEmpty()) {
-        return {false, QStringLiteral("No adapter name was supplied")};
+        return {.succeeded = false, .message = QStringLiteral("No adapter name was supplied")};
     }
     // A renew waits on a DHCP server round trip, so it gets a longer budget than a release.
     constexpr int kRenewTimeoutMs = 30'000;

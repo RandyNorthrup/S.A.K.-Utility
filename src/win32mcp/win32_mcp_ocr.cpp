@@ -14,6 +14,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -226,7 +227,7 @@ ToolResult runOcrCapture(CaptureRequest req, bool structured) {
     if (!engine) {
         return errorResult(noOcrLanguageText());
     }
-    req.max_edge = std::min<int>(static_cast<int>(engine.MaxImageDimension()), kOcrMaxEdgeCap);
+    req.max_edge = std::min<int>(static_cast<int>(OcrEngine::MaxImageDimension()), kOcrMaxEdgeCap);
     CaptureBits bits;
     QString err;
     if (!captureBgra(req, bits, err)) {
@@ -369,14 +370,14 @@ QString ocrCollect(CaptureRequest req, QVector<WordHit>& out) {
     if (!engine) {
         return noOcrLanguageText();
     }
-    req.max_edge = std::min<int>(static_cast<int>(engine.MaxImageDimension()), kOcrMaxEdgeCap);
+    req.max_edge = std::min<int>(static_cast<int>(OcrEngine::MaxImageDimension()), kOcrMaxEdgeCap);
     CaptureBits bits;
     QString err;
     if (!captureBgra(req, bits, err)) {
         return err;
     }
     OcrResult result{nullptr};
-    const QString ocr_err = recognize(engine, bits, result);
+    QString ocr_err = recognize(engine, bits, result);
     if (!ocr_err.isEmpty()) {
         return ocr_err;
     }
@@ -658,7 +659,7 @@ struct OcrHandler {
     ToolResult (*m_fn)(const QJsonObject&) = nullptr;
 };
 
-const OcrHandler kOcrHandlers[] = {
+constexpr auto kOcrHandlers = std::to_array<OcrHandler>({
     {.m_name = QLatin1String("ocr_window"), .m_fn = toolOcrWindow},
     {.m_name = QLatin1String("ocr_region"), .m_fn = toolOcrRegion},
     {.m_name = QLatin1String("ocr_region_structured"), .m_fn = toolOcrRegionStructured},
@@ -667,7 +668,7 @@ const OcrHandler kOcrHandlers[] = {
     {.m_name = QLatin1String("find_text_on_screen"), .m_fn = toolFindText},
     {.m_name = QLatin1String("assert_text_visible"), .m_fn = toolAssertText},
     {.m_name = QLatin1String("wait_for_text"), .m_fn = toolWaitForText},
-};
+});
 
 }  // namespace
 
@@ -702,7 +703,7 @@ QString ocrLocateText(const QJsonObject& args, int& center_x, int& center_y) {
         return err;
     }
     QVector<WordHit> hits;
-    const QString ocr_err = ocrCollect(req, hits);
+    QString ocr_err = ocrCollect(req, hits);
     if (!ocr_err.isEmpty()) {
         return ocr_err;
     }

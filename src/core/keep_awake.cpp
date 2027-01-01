@@ -22,7 +22,7 @@ namespace {
 HANDLE s_power_request = nullptr;
 
 // Reason string surfaced by `powercfg /requests` while a request is held.
-constexpr wchar_t kPowerRequestReason[] = L"SAK Utility operation in progress";
+constexpr const wchar_t* kPowerRequestReason = L"SAK Utility operation in progress";
 
 // Create the process power request if one is not already held. Fail closed: return false
 // (leaving s_power_request null) when the OS refuses so start() reports the real error.
@@ -35,7 +35,7 @@ bool ensurePowerRequest() {
     context.Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING;
     // SimpleReasonString is non-const in the SDK struct but the API never mutates it.
     context.Reason.SimpleReasonString = const_cast<wchar_t*>(kPowerRequestReason);
-    HANDLE const handle = PowerCreateRequest(&context);
+    auto* const handle = PowerCreateRequest(&context);
     if (handle == INVALID_HANDLE_VALUE) {
         return false;
     }

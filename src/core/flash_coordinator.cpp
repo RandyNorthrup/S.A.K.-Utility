@@ -72,7 +72,7 @@ constexpr double kMillisecondsPerSecond = 1000.0;
 enum class OsDiskCheck {
     NotSystem,
     IsSystem,
-    Undetermined
+    Undetermined,
 };
 
 // The flash run is "active" (busy) from the moment targets start validating
@@ -351,21 +351,20 @@ void FlashCoordinator::startImageMeasurement(const QString& imagePath,
                         QStringLiteral("Reading the compressed image to find its full size..."));
 
     m_measureWatcher = new QFutureWatcher<sak::CompressedImageMeasurement>(this);
-    connect(
-        m_measureWatcher, &QFutureWatcherBase::finished, this, [this, imagePath, targetDrives]() {
-            const sak::CompressedImageMeasurement outcome = m_measureWatcher->result();
-            m_measureWatcher->deleteLater();
-            m_measureWatcher = nullptr;
-            onImageMeasured(imagePath, targetDrives, outcome);
-        });
-    m_measureFuture = QtConcurrent::run([this, imagePath]() {
+    connect(m_measureWatcher, &QFutureWatcherBase::finished, this, [this, imagePath, targetDrives] {
+        const sak::CompressedImageMeasurement outcome = m_measureWatcher->result();
+        m_measureWatcher->deleteLater();
+        m_measureWatcher = nullptr;
+        onImageMeasured(imagePath, targetDrives, outcome);
+    });
+    m_measureFuture = QtConcurrent::run([this, imagePath] {
         return CompressedImageSource::measure(
             imagePath,
-            [this]() { return m_isCancelled.load(); },
+            [this] { return m_isCancelled.load(); },
             [this](qint64 compressedRead, qint64 compressedTotal) {
                 QMetaObject::invokeMethod(
                     this,
-                    [this, compressedRead, compressedTotal]() {
+                    [this, compressedRead, compressedTotal] {
                         publishMeasureProgress(compressedRead, compressedTotal);
                     },
                     Qt::QueuedConnection);
@@ -965,7 +964,7 @@ bool FlashCoordinator::ejectOnCompletion() const {
     return m_ejectOnCompletion;
 }
 
-void FlashCoordinator::onWorkerProgress(double, qint64) {
+void FlashCoordinator::onWorkerProgress(double /*unused*/, qint64 /*unused*/) {
     updateProgress();
 }
 
@@ -991,7 +990,7 @@ void FlashCoordinator::connectWorkerSignals(FlashWorker* worker) {
         onWorkerFailedFor(worker,
                           msg.isEmpty() ? QStringLiteral("Worker aborted unexpectedly") : msg);
     });
-    connect(worker, &WorkerBase::cancelled, this, [this, worker]() {
+    connect(worker, &WorkerBase::cancelled, this, [this, worker] {
         onWorkerFailedFor(worker, QStringLiteral("Worker canceled before completion"));
     });
 
@@ -1065,7 +1064,7 @@ QString FlashCoordinator::recordDriveCompletion(const QString& devicePath,
     if (m_result.sourceChecksum.isEmpty() && !reportedSource.isEmpty()) {
         m_result.sourceChecksum = reportedSource;
     }
-    return QString();
+    return {};
 }
 
 bool FlashCoordinator::finalizeRunIfLastDrive(sak::FlashState* terminalState,
@@ -1384,7 +1383,7 @@ QStringList FlashCoordinator::rollbackOfflinedDrives(const QStringList& offlined
     // Clear the persistent OFFLINE attribute on drives we already offlined this run,
     // so a mid-list unmount failure does not strand the earlier targets.
     if (offlinedPaths.isEmpty()) {
-        return QStringList();
+        return {};
     }
     sak::logInfo(QString("Rolling back %1 taken offline before the failure")
                      .arg(sak::countOf(
@@ -1427,7 +1426,7 @@ QString FlashCoordinator::firstDuplicateTarget(const QStringList& targetDrives) 
         }
         seen.insert(key);
     }
-    return QString();
+    return {};
 }
 
 QString FlashCoordinator::firstDuplicatePhysicalDrive(const QStringList& targetDrives) {
@@ -1445,7 +1444,7 @@ QString FlashCoordinator::firstDuplicatePhysicalDrive(const QStringList& targetD
         }
         seen.insert(driveNumber);
     }
-    return QString();
+    return {};
 }
 
 bool FlashCoordinator::validateTargets(const QStringList& targetDrives) {

@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 namespace sak {
 
@@ -188,7 +189,7 @@ QString encodedDisplayName(const QString& name) {
     if (hasNonAscii(name)) {
         return QString::fromLatin1(rfc2047Encode(name));
     }
-    const QString clean = sanitizeHeaderValue(name);
+    QString clean = sanitizeHeaderValue(name);
     if (!needsQuotedPhrase(clean)) {
         return clean;
     }
@@ -423,12 +424,10 @@ bool isMboxFromLine(const QByteArray& line) {
 // Construction / Destruction
 // ============================================================================
 
-MboxWriter::MboxWriter(const QString& output_dir,
-                       bool one_per_folder,
-                       const QString& combined_basename)
-    : m_output_dir(output_dir)
+MboxWriter::MboxWriter(QString output_dir, bool one_per_folder, QString combined_basename)
+    : m_output_dir(std::move(output_dir))
     , m_one_per_folder(one_per_folder)
-    , m_combined_basename(combined_basename) {}
+    , m_combined_basename(std::move(combined_basename)) {}
 
 MboxWriter::~MboxWriter() {
     finalize();

@@ -14,6 +14,7 @@
 #include "sak/no_follow_fs.h"
 #include "sak/nuget_version_range.h"
 #include "sak/offline_deployment_constants.h"
+#include "sak/script_rewriter.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -282,15 +283,17 @@ bool lineHasRawDownloadToken(const QString& lower) {
     // rewritten to LOCAL paths before this runs). curl/wget/iwr/irm are handled
     // by the command regex instead, so a rewritten local literal ('curl-8.zip')
     // or the word "confirm" (contains "irm") never substring-trips this.
-    static const QStringList kDownloadTokens = {QStringLiteral("invoke-webrequest"),
-                                                QStringLiteral("invoke-restmethod"),
-                                                QStringLiteral("start-bitstransfer"),
-                                                QStringLiteral("bitsadmin"),
-                                                QStringLiteral("downloadfile"),
-                                                QStringLiteral("downloadstring"),
-                                                QStringLiteral("downloaddata"),
-                                                QStringLiteral("webclient"),
-                                                QStringLiteral("net.http")};
+    static const QStringList kDownloadTokens = {
+        QStringLiteral("invoke-webrequest"),
+        QStringLiteral("invoke-restmethod"),
+        QStringLiteral("start-bitstransfer"),
+        QStringLiteral("bitsadmin"),
+        QStringLiteral("downloadfile"),
+        QStringLiteral("downloadstring"),
+        QStringLiteral("downloaddata"),
+        QStringLiteral("webclient"),
+        QStringLiteral("net.http"),
+    };
     return std::ranges::any_of(kDownloadTokens,
                                [&lower](const QString& token) { return lower.contains(token); });
 }
@@ -317,7 +320,7 @@ bool lineHasDownloadCommand(const QString& lower) {
 bool nupkgHasZipMagic(const QString& nupkg_path, QString& error_out) {
     // Validate the file starts with the ZIP magic bytes (PK\x03\x04).
     constexpr int kZipMagicSize = 4;
-    constexpr char kZipMagic[] = {'\x50', '\x4B', '\x03', '\x04'};
+    constexpr auto kZipMagic = std::to_array<char>({'\x50', '\x4B', '\x03', '\x04'});
     QFile nupkg_file(nupkg_path);
     if (!nupkg_file.open(QIODevice::ReadOnly)) {
         error_out = "Cannot open nupkg file: " + nupkg_path;
@@ -328,7 +331,7 @@ bool nupkgHasZipMagic(const QString& nupkg_path, QString& error_out) {
     const qint64 file_size = nupkg_file.size();
     nupkg_file.close();
     if (header.size() < kZipMagicSize ||
-        std::memcmp(header.constData(), kZipMagic, kZipMagicSize) != 0) {
+        std::memcmp(header.constData(), kZipMagic.data(), kZipMagicSize) != 0) {
         error_out = QString("Not a valid ZIP archive (%1 bytes)").arg(file_size);
         sak::logError("[InternalizationEngine] {}: {}",
                       error_out.toStdString(),
@@ -430,7 +433,7 @@ qint64 PackageInternalizationEngine::downloadWorkBytes(qint64 declared_bytes,
     if (declared_bytes < 0 || declared_bytes > room / copies) {
         return std::numeric_limits<qint64>::max();  // a size no drive holds: refused
     }
-    return declared_bytes * copies + offline::kWorkSpaceMarginBytes;
+    return (declared_bytes * copies) + offline::kWorkSpaceMarginBytes;
 }
 
 // ============================================================================
@@ -547,7 +550,8 @@ bool isReservedWindowsDeviceName(const QString& component) {
         QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
         QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
         QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
-        QStringLiteral("LPT9")};
+        QStringLiteral("LPT9"),
+    };
     const QString base = component.section(QLatin1Char('.'), 0, 0).trimmed().toUpper();
     return kReserved.contains(base);
 }
@@ -694,8 +698,8 @@ bool PackageInternalizationEngine::downloadAndRewriteInstallScript(
     }
 
     emitProgress(InternalizationStatus::RewritingScript, "Rewriting install script...");
-    auto rewrite_result =
-        m_rewriter.rewriteToFile(parsed, buildLocalFilenameMap(parsed), script_path);
+    const auto rewrite_result =
+        sak::ScriptRewriter::rewriteToFile(parsed, buildLocalFilenameMap(parsed), script_path);
     if (!rewrite_result.success) {
         finishWithError(result, "Script rewrite failed: " + rewrite_result.error_message);
         return false;
@@ -730,7 +734,7 @@ bool PackageInternalizationEngine::downloadNupkg(const QString& package_id,
     if (m_cancelled) {
         return false;
     }
-    const NupkgDownload download = downloadVerifiedNupkg(package_id, version, nupkg_path, [this]() {
+    const NupkgDownload download = downloadVerifiedNupkg(package_id, version, nupkg_path, [this] {
         return m_cancelled.load();
     });
     if (download.cancelled) {
@@ -964,7 +968,7 @@ PackageInternalizationEngine::NupkgDownload PackageInternalizationEngine::downlo
 QString PackageInternalizationEngine::resolveLatestVersion(const QString& package_id) {
     // A transport failure is retried (kApiMaxRetries attempts in all), as version resolution
     // always was; a malformed or truncated feed is not.
-    const FeedListing listing = fetchFeedVersions(package_id, offline::kApiMaxRetries, [this]() {
+    const FeedListing listing = fetchFeedVersions(package_id, offline::kApiMaxRetries, [this] {
         return m_cancelled.load();
     });
     if (!listing.ok()) {
@@ -1071,9 +1075,13 @@ PackageInternalizationEngine::installerDigest(const QString& expected_checksum,
         return std::nullopt;
     }
     return DownloadDigest{
-        .algorithm = *algo, .matches = [expected](const QByteArray& digest) {
-            return QString::fromLatin1(digest.toHex()).compare(expected, Qt::CaseInsensitive) == 0;
-        }};
+        .algorithm = *algo,
+        .matches =
+            [expected](const QByteArray& digest) {
+                return QString::fromLatin1(digest.toHex()).compare(expected, Qt::CaseInsensitive) ==
+                       0;
+            },
+    };
 }
 
 std::optional<PackageInternalizationEngine::DownloadDigest>
@@ -1087,9 +1095,13 @@ PackageInternalizationEngine::nupkgDigest(const QString& expected_base64,
     if (!algo) {
         return std::nullopt;  // unknown algorithm -> fail closed
     }
-    return DownloadDigest{.algorithm = *algo, .matches = [expected](const QByteArray& digest) {
-                              return QString::fromLatin1(digest.toBase64()) == expected;
-                          }};
+    return DownloadDigest{
+        .algorithm = *algo,
+        .matches =
+            [expected](const QByteArray& digest) {
+                return QString::fromLatin1(digest.toBase64()) == expected;
+            },
+    };
 }
 
 PackageInternalizationEngine::VerifiedDownload PackageInternalizationEngine::downloadVerifiedFile(
@@ -1281,7 +1293,7 @@ bool PackageInternalizationEngine::fetchVerifiedBinary(
         QUrl(url),
         output_path,
         *digest,
-        [this]() { return m_cancelled.load(); },
+        [this] { return m_cancelled.load(); },
         [this](qint64 received, qint64 total) {
             m_current_progress.bytes_downloaded = received;
             m_current_progress.bytes_total = total;

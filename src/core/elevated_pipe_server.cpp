@@ -13,6 +13,9 @@
 #include <QFileInfo>
 #include <QThread>
 
+#include <array>
+#include <utility>
+
 #include <windows.h>
 
 #include <sddl.h>
@@ -132,28 +135,28 @@ QString processImagePath(DWORD pid) {
         sak::logWarning("ElevatedPipeServer: OpenProcess({}) failed: {}", pid, GetLastError());
         return {};
     }
-    wchar_t buffer[MAX_PATH];
+    std::array<wchar_t, MAX_PATH> buffer{};
     DWORD size = MAX_PATH;
-    const BOOL ok = QueryFullProcessImageNameW(proc, 0, buffer, &size);
+    const BOOL ok = QueryFullProcessImageNameW(proc, 0, buffer.data(), &size);
     CloseHandle(proc);
     if (ok == 0) {
         sak::logWarning("ElevatedPipeServer: QueryFullProcessImageNameW failed: {}",
                         GetLastError());
         return {};
     }
-    return QString::fromWCharArray(buffer, static_cast<int>(size));
+    return QString::fromWCharArray(buffer.data(), static_cast<int>(size));
 }
 
 // The image path the client is REQUIRED to be: the main app executable colocated with
 // this helper (both ship in the same directory). Empty on failure so callers fail closed.
 QString expectedClientImagePath() {
-    wchar_t module[MAX_PATH];
-    const DWORD len = GetModuleFileNameW(nullptr, module, MAX_PATH);
+    std::array<wchar_t, MAX_PATH> module{};
+    const DWORD len = GetModuleFileNameW(nullptr, module.data(), MAX_PATH);
     if (len == 0 || len >= MAX_PATH) {
         sak::logWarning("ElevatedPipeServer: GetModuleFileNameW failed: {}", GetLastError());
         return {};
     }
-    const QString helper_path = QString::fromWCharArray(module, static_cast<int>(len));
+    const QString helper_path = QString::fromWCharArray(module.data(), static_cast<int>(len));
     const QString dir = QFileInfo(helper_path).absolutePath();
     return QDir(dir).absoluteFilePath(QStringLiteral("sak_utility.exe"));
 }
@@ -163,8 +166,8 @@ QString expectedClientImagePath() {
 // Construction / Destruction
 // ======================================================================
 
-ElevatedPipeServer::ElevatedPipeServer(const QString& pipe_name, qint64 parent_pid, QObject* parent)
-    : QObject(parent), m_pipe_name(pipe_name), m_parent_pid(parent_pid) {}
+ElevatedPipeServer::ElevatedPipeServer(QString pipe_name, qint64 parent_pid, QObject* parent)
+    : QObject(parent), m_pipe_name(std::move(pipe_name)), m_parent_pid(parent_pid) {}
 
 ElevatedPipeServer::~ElevatedPipeServer() {
     stop();
@@ -239,16 +242,16 @@ void ElevatedPipeServer::sendHeartbeat() {
 auto ElevatedPipeServer::readMessage() -> std::expected<PipeMessage, sak::error_code> {
     // The first byte may take the whole idle limit; once a frame has started, all of it must
     // arrive within one kPipeIoTimeoutMs (security brief item 5).
-    char header[kPipeHeaderSize];
-    if (!readExact(header, 1, QDeadlineTimer(kHelperTimeoutMs))) {
+    std::array<char, kPipeHeaderSize> header{};
+    if (!readExact(header.data(), 1, QDeadlineTimer(kHelperTimeoutMs))) {
         return std::unexpected(sak::error_code::helper_connection_failed);
     }
     const QDeadlineTimer frame_deadline(kPipeIoTimeoutMs);
-    if (!readExact(header + 1, kPipeHeaderSize - 1, frame_deadline)) {
+    if (!readExact(header.data() + 1, kPipeHeaderSize - 1, frame_deadline)) {
         return std::unexpected(sak::error_code::helper_connection_failed);
     }
 
-    const DecodedFrameHeader decoded = decodeFrameHeader(header);
+    const DecodedFrameHeader decoded = decodeFrameHeader(header.data());
     if (!decoded.length_within_cap) {
         sak::logError("ElevatedPipeServer: message too large: {}", decoded.payload_len);
         return std::unexpected(sak::error_code::helper_connection_failed);

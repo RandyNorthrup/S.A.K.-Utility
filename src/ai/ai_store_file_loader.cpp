@@ -212,12 +212,12 @@ std::optional<NativeStoreFiles> enumerateNativeStoreFiles(HANDLE directory_handl
     const QString pattern =
         QDir::toNativeSeparators(QDir(directory_path).filePath(extensionPattern(policy)));
     WIN32_FIND_DATAW data{};
-    const HANDLE raw_find = FindFirstFileExW(reinterpret_cast<LPCWSTR>(pattern.utf16()),
-                                             FindExInfoBasic,
-                                             &data,
-                                             FindExSearchNameMatch,
-                                             nullptr,
-                                             FIND_FIRST_EX_LARGE_FETCH);
+    auto* const raw_find = FindFirstFileExW(reinterpret_cast<LPCWSTR>(pattern.utf16()),
+                                            FindExInfoBasic,
+                                            &data,
+                                            FindExSearchNameMatch,
+                                            nullptr,
+                                            FIND_FIRST_EX_LARGE_FETCH);
     if (raw_find == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND) {
@@ -249,12 +249,10 @@ std::optional<NativeStoreFiles> enumerateNativeStoreFiles(HANDLE directory_handl
             break;
         }
     }
-    std::sort(result.names.begin(),
-              result.names.end(),
-              [](const QString& left, const QString& right) {
-                  const int folded = QString::compare(left, right, Qt::CaseInsensitive);
-                  return folded == 0 ? left < right : folded < 0;
-              });
+    std::ranges::sort(result.names, [](const QString& left, const QString& right) {
+        const int folded = QString::compare(left, right, Qt::CaseInsensitive);
+        return folded == 0 ? left < right : folded < 0;
+    });
     return result;
 }
 
@@ -432,7 +430,12 @@ bool loadNativeDirectory(const QString& directory,
         return false;
     }
     bool ok = true;
-    const StoreLoadContext context{policy, hooks, consume, errors};
+    const StoreLoadContext context{
+        .policy = policy,
+        .hooks = hooks,
+        .consume = consume,
+        .errors = errors,
+    };
     for (const QString& file_name : enumeration->names) {
         if (!loadNativeFile(directory_handle.get(), directory, file_name, context)) {
             ok = false;
@@ -502,7 +505,7 @@ OpenedChildDirectory childDirectoryOpenFailure(const ChildDirectoryOpenRequest& 
                                                const QString& path,
                                                DWORD error) {
     if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
-        return {StoreChildFileLoadResult::Missing, std::nullopt, path};
+        return {.result = StoreChildFileLoadResult::Missing, .handle = std::nullopt, .path = path};
     }
     appendError(request.errors,
                 win32Error(QStringLiteral("Cannot open %1 child directory").arg(request.store_name),
@@ -554,7 +557,11 @@ OpenedChildDirectory openPinnedChildDirectory(const ChildDirectoryOpenRequest& r
                         .arg(request.store_name, path));
         return {};
     }
-    return {StoreChildFileLoadResult::Loaded, std::move(child), opened_path};
+    return {
+        .result = StoreChildFileLoadResult::Loaded,
+        .handle = std::move(child),
+        .path = opened_path,
+    };
 }
 
 struct NativeChildDirectories {
@@ -646,12 +653,12 @@ std::optional<NativeChildDirectories> enumerateNativeChildDirectories(
     }
     const QString pattern = QDir::toNativeSeparators(QDir(root_path).filePath(QStringLiteral("*")));
     WIN32_FIND_DATAW data{};
-    const HANDLE raw_find = FindFirstFileExW(reinterpret_cast<LPCWSTR>(pattern.utf16()),
-                                             FindExInfoBasic,
-                                             &data,
-                                             FindExSearchNameMatch,
-                                             nullptr,
-                                             FIND_FIRST_EX_LARGE_FETCH);
+    auto* const raw_find = FindFirstFileExW(reinterpret_cast<LPCWSTR>(pattern.utf16()),
+                                            FindExInfoBasic,
+                                            &data,
+                                            FindExSearchNameMatch,
+                                            nullptr,
+                                            FIND_FIRST_EX_LARGE_FETCH);
     if (raw_find == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND) {
@@ -666,7 +673,11 @@ std::optional<NativeChildDirectories> enumerateNativeChildDirectories(
     const ScopedFindHandle find_handle(raw_find);
     NativeChildDirectories result;
     bool finished = false;
-    const ChildEnumerationContext context{root_path, policy, errors};
+    const ChildEnumerationContext context{
+        .root_path = root_path,
+        .policy = policy,
+        .errors = errors,
+    };
     while (!finished) {
         if (!collectChildDirectoryName(data, policy, &result)) {
             break;
@@ -718,7 +729,11 @@ StoreChildFileLoadResult loadPinnedChildFile(const PinnedChildFileRequest& reque
         return request.options.consume(request.child_name, request.display_child_path, bytes);
     };
     const StoreLoadContext context{
-        read_policy, request.options.hooks, wrapped_consumer, request.errors};
+        .policy = read_policy,
+        .hooks = request.options.hooks,
+        .consume = wrapped_consumer,
+        .errors = request.errors,
+    };
     return loadNativeFile(
                request.child_handle, request.display_child_path, policy.file_name, context)
                ? StoreChildFileLoadResult::Loaded
@@ -748,14 +763,14 @@ OpenedChildStoreRoot openChildStoreRoot(const QString& root_directory,
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         const DWORD error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
-            return {StoreChildFileLoadResult::Missing, std::nullopt};
+            return {.result = StoreChildFileLoadResult::Missing, .handle = std::nullopt};
         }
     }
     auto root = openPinnedRootDirectory(root_directory, options.policy.store_name, errors);
     if (!root) {
         return {};
     }
-    return {StoreChildFileLoadResult::Loaded, std::move(root)};
+    return {.result = StoreChildFileLoadResult::Loaded, .handle = std::move(root)};
 }
 
 struct ChildFileLoadContext {
@@ -768,11 +783,13 @@ struct ChildFileLoadContext {
 StoreChildFileLoadResult loadNamedChildFile(const ChildFileLoadContext& context,
                                             const QString& child_name) {
     const auto& policy = context.options.policy;
-    auto child = openPinnedChildDirectory({.parent_handle = context.root_handle,
-                                           .child_name = child_name,
-                                           .store_name = policy.store_name,
-                                           .hooks = context.options.hooks,
-                                           .errors = context.errors});
+    auto child = openPinnedChildDirectory({
+        .parent_handle = context.root_handle,
+        .child_name = child_name,
+        .store_name = policy.store_name,
+        .hooks = context.options.hooks,
+        .errors = context.errors,
+    });
     if (child.result != StoreChildFileLoadResult::Loaded || !child.handle) {
         return child.result;
     }
@@ -783,11 +800,13 @@ StoreChildFileLoadResult loadNamedChildFile(const ChildFileLoadContext& context,
     {
         // This one file only (nothing when no lock is given): released before the next child.
         const QMutexLocker file_lock(context.options.file_lock);
-        loaded = loadPinnedChildFile({.child_handle = child.handle->get(),
-                                      .display_child_path = display_child,
-                                      .child_name = child_name,
-                                      .options = context.options,
-                                      .errors = context.errors});
+        loaded = loadPinnedChildFile({
+            .child_handle = child.handle->get(),
+            .display_child_path = display_child,
+            .child_name = child_name,
+            .options = context.options,
+            .errors = context.errors,
+        });
     }
     if (loaded == StoreChildFileLoadResult::Refused && context.errors != nullptr &&
         context.errors->size() == prior_error_count) {
@@ -933,7 +952,7 @@ bool loadStoreChildDirectoryFiles(const QString& root_directory,
     }
     keepMostRecentlyWritten(&*children, options.policy.max_child_directories);
     QStringList names = children->names;
-    std::sort(names.begin(), names.end());
+    std::ranges::sort(names);
     const ChildFileLoadContext context{
         .root_handle = root.handle->handle(),
         .root_directory = root_directory,
@@ -1061,7 +1080,7 @@ QString copyPinnedStoreFile(const StoreDirectoryPin& directory,
                      .arg(source_path));
         return {};
     }
-    const QString target_path = displayPath(directory.m_directory->filePath(filename));
+    QString target_path = displayPath(directory.m_directory->filePath(filename));
     if (auto copied = sak::no_follow::copyFileInto(
             source_path, *directory.m_directory, filename, sak::no_follow::Publish::NoReplace);
         !copied) {

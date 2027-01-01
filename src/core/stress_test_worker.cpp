@@ -827,7 +827,7 @@ int StressTestWorker::writeDiskStressFile(void* file_handle,
 // ============================================================================
 
 // Compute shader HLSL: heavy ALU loop per thread
-static const char* kGpuShaderSource =
+constexpr const char* kGpuShaderSource =
     "RWBuffer<float> buf : register(u0);\n"
     "[numthreads(256, 1, 1)]\n"
     "void CSMain(uint3 id : SV_DispatchThreadID) {\n"

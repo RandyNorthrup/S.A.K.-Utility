@@ -61,7 +61,7 @@ public:
      * @param config Organization configuration
      * @param parent Parent QObject
      */
-    explicit OrganizerWorker(const Config& config, QObject* parent = nullptr);
+    explicit OrganizerWorker(Config config, QObject* parent = nullptr);
 
     // Join the worker thread while this class's members are still alive (the base
     // ~WorkerBase runs after they are destroyed). See WorkerBase::stopAndJoin.
@@ -153,7 +153,8 @@ private:
      * @param category Target category
      * @return Move operation details
      */
-    auto planMove(const std::filesystem::path& file_path, const QString& category) -> MoveOperation;
+    auto planMove(const std::filesystem::path& file_path, const QString& category) const
+        -> MoveOperation;
 
     /**
      * @brief Execute a single file move
@@ -175,7 +176,7 @@ private:
      * @param operation Move operation with collision
      * @return Modified destination path
      */
-    auto handleCollision(const MoveOperation& operation) -> std::filesystem::path;
+    auto handleCollision(const MoveOperation& operation) const -> std::filesystem::path;
 
     /**
      * @brief Generate preview summary text
@@ -189,7 +190,6 @@ private:
     QStringList m_failed_moves;
     std::optional<sak::no_follow::HeldDirectory> m_target_folder;         ///< held for an apply run
     std::map<QString, sak::no_follow::HeldDirectory> m_category_folders;  ///< held for the run
-    bool m_plan_truncated{
-        false,
-    };  ///< Preview hit max_preview_files (reported count is a lower bound)
+    /// Preview hit max_preview_files (reported count is a lower bound)
+    bool m_plan_truncated{false};
 };

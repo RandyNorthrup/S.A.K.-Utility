@@ -391,16 +391,16 @@ void EmailProfileManager::discoverProfiles() {
     m_discovery_reliable = true;
     m_profiles.clear();
 
-    auto outlook = discoverOutlookProfiles();
+    const auto outlook = discoverOutlookProfiles();
     m_profiles.append(outlook);
 
     if (!m_cancelled.load()) {
-        auto thunderbird = discoverThunderbirdProfiles();
+        const auto thunderbird = discoverThunderbirdProfiles();
         m_profiles.append(thunderbird);
     }
 
     if (!m_cancelled.load()) {
-        auto windows_mail = discoverWindowsMailProfiles();
+        const auto windows_mail = discoverWindowsMailProfiles();
         m_profiles.append(windows_mail);
     }
 
@@ -937,7 +937,7 @@ QVector<sak::EmailClientProfile> EmailProfileManager::discoverThunderbirdProfile
         }
 
         ini.beginGroup(group);
-        QString name = ini.value(QStringLiteral("Name"), QStringLiteral("Default")).toString();
+        const auto name = ini.value(QStringLiteral("Name"), QStringLiteral("Default")).toString();
         const QString path = ini.value(QStringLiteral("Path")).toString();
         bool is_relative_ok = false;
         const int is_relative_raw =
@@ -1287,7 +1287,7 @@ QString EmailProfileManager::thunderbirdProfileDir(const QString& tb_dir,
         // it is the user's own choice, not confined to the TB root.
         return path;
     }
-    const QString full = QDir(tb_dir).absoluteFilePath(path);
+    QString full = QDir(tb_dir).absoluteFilePath(path);
     // Confine a relative Path beneath the TB root so a tampered 'Path=../../..' cannot redirect the
     // scan/backup to an unrelated tree. destinationWithinRoot resolves '..' and reparse points.
     if (!destinationWithinRoot(tb_dir, full)) {

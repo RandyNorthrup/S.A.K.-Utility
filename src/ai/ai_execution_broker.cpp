@@ -355,7 +355,7 @@ ExecutionBroker::~ExecutionBroker() {
         if (m_process->state() != QProcess::NotRunning) {
             stopContainedProcess();
         }
-        m_process.reset();
+        m_process = nullptr;
     }
     if (!m_job) {
         return;
@@ -457,7 +457,7 @@ bool ExecutionBroker::runElevatedRequest(const AiCommandRequest& request) {
         AiCommandResult result;
         result.elevated = true;
         result.error_message = QStringLiteral("Elevated AI command execution is not connected");
-        emitDeferredFinish(std::move(result));
+        emitDeferredFinish(result);
         return false;
     }
     m_running = true;
@@ -498,7 +498,7 @@ bool ExecutionBroker::runElevatedRequest(const AiCommandRequest& request) {
     }
     capElevatedOutput(elevated_result, request.max_output_bytes);
     m_elevated_in_flight = false;
-    completeWith(std::move(elevated_result));
+    completeWith(elevated_result);
     return true;
 }
 
@@ -629,11 +629,11 @@ namespace {
 }  // namespace
 
 QString aiCommandPreconditionError(AiCommandTarget target, const AiCommandRequest& request) {
-    const QString empty_error = emptyRequestError(target, request);
+    QString empty_error = emptyRequestError(target, request);
     if (!empty_error.isEmpty()) {
         return empty_error;
     }
-    const QString elevation_error = elevationUnsupportedError(target, request);
+    QString elevation_error = elevationUnsupportedError(target, request);
     if (!elevation_error.isEmpty()) {
         return elevation_error;
     }
@@ -653,7 +653,7 @@ bool ExecutionBroker::startPowerShell(const AiCommandRequest& request, const QSt
     if (m_running) {
         AiCommandResult fail;
         fail.error_message = QStringLiteral("Broker is already running a command");
-        emitDeferredStandaloneFinish(command_id, std::move(fail));
+        emitDeferredStandaloneFinish(command_id, fail);
         return false;
     }
     ++m_request_generation;
@@ -663,7 +663,7 @@ bool ExecutionBroker::startPowerShell(const AiCommandRequest& request, const QSt
     if (!request.validation_error.isEmpty()) {
         AiCommandResult fail;
         fail.error_message = request.validation_error;
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     const QString precondition_error = aiCommandPreconditionError(AiCommandTarget::PowerShell,
@@ -671,7 +671,7 @@ bool ExecutionBroker::startPowerShell(const AiCommandRequest& request, const QSt
     if (!precondition_error.isEmpty()) {
         AiCommandResult fail;
         fail.error_message = precondition_error;
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     if (request.requires_admin) {
@@ -686,7 +686,7 @@ bool ExecutionBroker::startPowerShell(const AiCommandRequest& request, const QSt
         fail.error_message = QStringLiteral(
             "Cannot resolve the System32 PowerShell path; refusing to launch a bare "
             "powershell.exe");
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     QStringList args;
@@ -706,7 +706,7 @@ bool ExecutionBroker::startCmd(const AiCommandRequest& request, const QString& c
     if (m_running) {
         AiCommandResult fail;
         fail.error_message = QStringLiteral("Broker is already running a command");
-        emitDeferredStandaloneFinish(command_id, std::move(fail));
+        emitDeferredStandaloneFinish(command_id, fail);
         return false;
     }
     ++m_request_generation;
@@ -716,14 +716,14 @@ bool ExecutionBroker::startCmd(const AiCommandRequest& request, const QString& c
     if (!request.validation_error.isEmpty()) {
         AiCommandResult fail;
         fail.error_message = request.validation_error;
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     const QString precondition_error = aiCommandPreconditionError(AiCommandTarget::Cmd, request);
     if (!precondition_error.isEmpty()) {
         AiCommandResult fail;
         fail.error_message = precondition_error;
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     // System32-qualified shell, never a bare "cmd.exe" (same search-order hijack).
@@ -733,7 +733,7 @@ bool ExecutionBroker::startCmd(const AiCommandRequest& request, const QString& c
         fail.error_message = QStringLiteral(
             "Cannot resolve the System32 cmd.exe path; refusing to launch a bare "
             "cmd.exe");
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     QStringList args;
@@ -752,7 +752,7 @@ bool ExecutionBroker::startProcess(const AiCommandRequest& request, const QStrin
     if (m_running) {
         AiCommandResult fail;
         fail.error_message = QStringLiteral("Broker is already running a command");
-        emitDeferredStandaloneFinish(command_id, std::move(fail));
+        emitDeferredStandaloneFinish(command_id, fail);
         return false;
     }
     ++m_request_generation;
@@ -762,7 +762,7 @@ bool ExecutionBroker::startProcess(const AiCommandRequest& request, const QStrin
     if (!request.validation_error.isEmpty()) {
         AiCommandResult fail;
         fail.error_message = request.validation_error;
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     const QString precondition_error = aiCommandPreconditionError(AiCommandTarget::Process,
@@ -770,7 +770,7 @@ bool ExecutionBroker::startProcess(const AiCommandRequest& request, const QStrin
     if (!precondition_error.isEmpty()) {
         AiCommandResult fail;
         fail.error_message = precondition_error;
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     QString program = request.program.trimmed();
@@ -778,7 +778,7 @@ bool ExecutionBroker::startProcess(const AiCommandRequest& request, const QStrin
     if (!program_error.isEmpty()) {
         AiCommandResult fail;
         fail.error_message = program_error;
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
 
@@ -801,7 +801,7 @@ bool ExecutionBroker::startProcess(const AiCommandRequest& request, const QStrin
                     "Program '%1' is not the file that was approved; it was replaced, "
                     "moved, or became unreadable between approval and launch")
                     .arg(program);
-            emitDeferredFinish(std::move(fail));
+            emitDeferredFinish(fail);
             return false;
         }
     }
@@ -880,21 +880,21 @@ void ExecutionBroker::announceLaunch() {
     }
 }
 
-void ExecutionBroker::failLaunch(AiCommandResult result) {
+void ExecutionBroker::failLaunch(const AiCommandResult& result) {
     if (m_process) {
         m_process->disconnect(this);
         stopContainedProcess();
-        m_process.reset();
+        m_process = nullptr;
     }
     releaseJob();
-    emitDeferredFinish(std::move(result));
+    emitDeferredFinish(result);
 }
 
 bool ExecutionBroker::launchProcess(const ProcessLaunchRequest& request) {
     if (request.already_running_check && m_running) {
         AiCommandResult fail;
         fail.error_message = QStringLiteral("Broker is already running a command");
-        emitDeferredStandaloneFinish(request.command_id, std::move(fail));
+        emitDeferredStandaloneFinish(request.command_id, fail);
         return false;
     }
 
@@ -904,7 +904,7 @@ bool ExecutionBroker::launchProcess(const ProcessLaunchRequest& request) {
     if (!limits_error.isEmpty()) {
         AiCommandResult fail;
         fail.error_message = limits_error;
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
 
@@ -936,7 +936,7 @@ bool ExecutionBroker::prepareContainedProcess() {
         AiCommandResult fail;
         fail.error_message = QStringLiteral("Cannot contain the command in a kill-on-close Job: %1")
                                  .arg(job.error());
-        emitDeferredFinish(std::move(fail));
+        emitDeferredFinish(fail);
         return false;
     }
     m_job = std::move(*job);
@@ -949,7 +949,7 @@ bool ExecutionBroker::prepareContainedProcess() {
         AiCommandResult fail;
         fail.error_message = QStringLiteral("Cannot contain the command in a kill-on-close Job: %1")
                                  .arg(installed.error());
-        failLaunch(std::move(fail));
+        failLaunch(fail);
         return false;
     }
     return true;
@@ -968,7 +968,7 @@ bool ExecutionBroker::startContainedProcess(const ProcessLaunchRequest& request)
                                  "The command was not contained in its kill-on-close Job and was "
                                  "stopped: %1")
                                  .arg(completed.error());
-        failLaunch(std::move(fail));
+        failLaunch(fail);
         return false;
     }
     if (!started) {
@@ -977,7 +977,7 @@ bool ExecutionBroker::startContainedProcess(const ProcessLaunchRequest& request)
         AiCommandResult fail;
         fail.error_message =
             QStringLiteral("Process start error: %1").arg(m_process->errorString());
-        failLaunch(std::move(fail));
+        failLaunch(fail);
         return true;
     }
     announceLaunch();
@@ -1059,7 +1059,7 @@ void ExecutionBroker::onProcessFinished(int exit_code, int exit_status) {
     if (m_cancel_requested) {
         result.error_message = QStringLiteral("Command canceled");
     }
-    completeWith(std::move(result));
+    completeWith(result);
 }
 
 /// @brief Settle an expired run as a timeout: reap the tree, drain what the child managed to
@@ -1080,7 +1080,7 @@ void ExecutionBroker::completeAsTimedOut() {
     result.duration_ms = m_timer.elapsed();
     fillCappedOutput(result);
     result.error_message = QStringLiteral("Command timed out");
-    completeWith(std::move(result));
+    completeWith(result);
 }
 
 void ExecutionBroker::onDeadlineReached() {
@@ -1093,7 +1093,7 @@ void ExecutionBroker::onDeadlineReached() {
     completeAsTimedOut();
 }
 
-void ExecutionBroker::completeWith(AiCommandResult result) {
+void ExecutionBroker::completeWith(const AiCommandResult& result) {
     if (m_finished_emitted) {
         return;
     }
@@ -1106,13 +1106,13 @@ void ExecutionBroker::completeWith(AiCommandResult result) {
         if (m_process->state() != QProcess::NotRunning) {
             stopContainedProcess();
         }
-        m_process.reset();
+        m_process = nullptr;
     }
     releaseJob();
     Q_EMIT finished(id, result);
 }
 
-void ExecutionBroker::emitDeferredFinish(AiCommandResult result) {
+void ExecutionBroker::emitDeferredFinish(const AiCommandResult& result) {
     const QString id = m_command_id;
     const quint64 generation = m_request_generation;
     QTimer::singleShot(0, this, [this, id, generation, result] {
@@ -1133,7 +1133,7 @@ void ExecutionBroker::emitDeferredFinish(AiCommandResult result) {
 }
 
 void ExecutionBroker::emitDeferredStandaloneFinish(const QString& command_id,
-                                                   AiCommandResult result) {
+                                                   const AiCommandResult& result) {
     QTimer::singleShot(0, this, [this, command_id, result] {
         Q_EMIT this->finished(command_id, result);
     });

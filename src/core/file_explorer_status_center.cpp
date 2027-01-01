@@ -8,6 +8,7 @@
 #include <QDateTime>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 
 namespace sak {
@@ -65,34 +66,58 @@ constexpr int kBadgeStateCompletedWithError = 3;
 /// StatusCenter_* entries; Recycle reuses the Delete headers per
 /// StatusCenterHelper.AddCard_Recycle).
 struct CardPatterns {
-    const char* branches[kResultBranchCount];
+    std::array<const char*, kResultBranchCount> branches;
 };
 
 const CardPatterns& patternsFor(const FileExplorerOperationType operation) {
-    static const CardPatterns kCopyPatterns{{"Copying %1 to \"%2\"",
-                                             "Copied %1 to \"%2\"",
-                                             "Error copying %1 to \"%2\"",
-                                             "Canceled copying %1 to \"%2\""}};
-    static const CardPatterns kMovePatterns{{"Moving %1 to \"%2\"",
-                                             "Moved %1 to \"%2\"",
-                                             "Error moving %1 to \"%2\"",
-                                             "Canceled moving %1 to \"%2\""}};
-    static const CardPatterns kDeletePatterns{{"Deleting %1 from \"%2\"",
-                                               "Deleted %1 from \"%2\"",
-                                               "Error deleting %1 from \"%2\"",
-                                               "Canceled deleting %1 from \"%2\""}};
-    static const CardPatterns kCompressPatterns{{"Compressing %1 to \"%2\"",
-                                                 "Compressed %1 to \"%2\"",
-                                                 "Error compressing %1 to \"%2\"",
-                                                 "Canceled compressing %1 to \"%2\""}};
-    static const CardPatterns extract_patterns{{"Extracting \"%1\" to \"%2\"",
-                                                "Extracted \"%1\" to \"%2\"",
-                                                "Error extracting \"%1\" to \"%2\"",
-                                                "Canceled extracting \"%1\" to \"%2\""}};
-    static const CardPatterns kPreparePatterns{{"Preparing the operation...",
-                                                "Preparing the operation...",
-                                                "Preparing the operation...",
-                                                "Preparing the operation..."}};
+    static const CardPatterns kCopyPatterns{
+        {
+            "Copying %1 to \"%2\"",
+            "Copied %1 to \"%2\"",
+            "Error copying %1 to \"%2\"",
+            "Canceled copying %1 to \"%2\"",
+        },
+    };
+    static const CardPatterns kMovePatterns{
+        {
+            "Moving %1 to \"%2\"",
+            "Moved %1 to \"%2\"",
+            "Error moving %1 to \"%2\"",
+            "Canceled moving %1 to \"%2\"",
+        },
+    };
+    static const CardPatterns kDeletePatterns{
+        {
+            "Deleting %1 from \"%2\"",
+            "Deleted %1 from \"%2\"",
+            "Error deleting %1 from \"%2\"",
+            "Canceled deleting %1 from \"%2\"",
+        },
+    };
+    static const CardPatterns kCompressPatterns{
+        {
+            "Compressing %1 to \"%2\"",
+            "Compressed %1 to \"%2\"",
+            "Error compressing %1 to \"%2\"",
+            "Canceled compressing %1 to \"%2\"",
+        },
+    };
+    static const CardPatterns kExtractPatterns{
+        {
+            R"(Extracting "%1" to "%2")",
+            R"(Extracted "%1" to "%2")",
+            R"(Error extracting "%1" to "%2")",
+            R"(Canceled extracting "%1" to "%2")",
+        },
+    };
+    static const CardPatterns kPreparePatterns{
+        {
+            "Preparing the operation...",
+            "Preparing the operation...",
+            "Preparing the operation...",
+            "Preparing the operation...",
+        },
+    };
     switch (operation) {
     case FileExplorerOperationType::Move:
         return kMovePatterns;
@@ -102,7 +127,7 @@ const CardPatterns& patternsFor(const FileExplorerOperationType operation) {
     case FileExplorerOperationType::Compressed:
         return kCompressPatterns;
     case FileExplorerOperationType::Extract:
-        return extract_patterns;
+        return kExtractPatterns;
     case FileExplorerOperationType::Prepare:
         return kPreparePatterns;
     case FileExplorerOperationType::Copy:
@@ -193,7 +218,7 @@ bool operationHasDiscoveryHeader(const FileExplorerOperationType operation) {
 FileExplorerStatusProgressReporter::FileExplorerStatusProgressReporter(Sink sink, Clock clock)
     : m_sink(std::move(sink)), m_clock(std::move(clock)) {
     if (!m_clock) {
-        m_clock = []() {
+        m_clock = [] {
             return QDateTime::currentMSecsSinceEpoch();
         };
     }
@@ -430,7 +455,7 @@ void FileExplorerStatusCenterItem::appendGraphPoint(const double percent, const 
 
 void FileExplorerStatusCenterItem::updateCardStrings() {
     const int branch = branchForResult(m_return_result);
-    m_header = headerText(tr(patternsFor(m_operation).branches[branch]));
+    m_header = headerText(tr(patternsFor(m_operation).branches.at(branch)));
     if (m_discovering && m_total_items > 0 && m_in_progress &&
         operationHasDiscoveryHeader(m_operation)) {
         m_header = tr("Discovered %1").arg(itemsText(m_total_items));
@@ -469,18 +494,18 @@ QString FileExplorerStatusCenterItem::failedSubHeader() const {
     const QString source_path = m_source.isEmpty() ? QString() : m_source.first();
     const QString destination_path = m_destination.isEmpty() ? QString() : m_destination.first();
     if (m_operation == FileExplorerOperationType::Copy) {
-        return tr("Failed to copy %1 from \"%2\" to \"%3\"")
+        return tr(R"(Failed to copy %1 from "%2" to "%3")")
             .arg(itemsText(m_total_items), source_path, destination_path);
     }
     if (m_operation == FileExplorerOperationType::Move) {
-        return tr("Failed to move %1 from \"%2\" to \"%3\"")
+        return tr(R"(Failed to move %1 from "%2" to "%3")")
             .arg(itemsText(m_total_items), source_path, destination_path);
     }
     if (m_operation == FileExplorerOperationType::Delete ||
         m_operation == FileExplorerOperationType::Recycle) {
         return tr("Failed to delete %1").arg(itemsText(m_total_items));
     }
-    return QString();
+    return {};
 }
 
 void FileExplorerStatusCenterItem::requestCancel() {

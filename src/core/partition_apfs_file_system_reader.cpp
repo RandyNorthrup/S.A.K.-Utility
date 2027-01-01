@@ -343,15 +343,17 @@ QString entryTypeName(uint16_t directoryType, uint16_t mode) {
 
 QString safeExportName(QString name, const QString& fallbackId) {
     name = name.trimmed();
-    static const QSet<QChar> kInvalidNameChars{QLatin1Char('<'),
-                                               QLatin1Char('>'),
-                                               QLatin1Char(':'),
-                                               QLatin1Char('"'),
-                                               QLatin1Char('/'),
-                                               QLatin1Char('\\'),
-                                               QLatin1Char('|'),
-                                               QLatin1Char('?'),
-                                               QLatin1Char('*')};
+    static const QSet<QChar> kInvalidNameChars{
+        QLatin1Char('<'),
+        QLatin1Char('>'),
+        QLatin1Char(':'),
+        QLatin1Char('"'),
+        QLatin1Char('/'),
+        QLatin1Char('\\'),
+        QLatin1Char('|'),
+        QLatin1Char('?'),
+        QLatin1Char('*'),
+    };
     for (auto& ch : name) {
         if (kInvalidNameChars.contains(ch) || ch.category() == QChar::Other_Control) {
             ch = QLatin1Char('_');
@@ -399,10 +401,12 @@ struct ApfsObjectHeader {
 };
 
 ApfsObjectHeader objectHeader(const QByteArray& block) {
-    return {.oid = le64(block, kApfsObjectOidOffset),
-            .xid = le64(block, kApfsObjectXidOffset),
-            .type = le32(block, kApfsObjectTypeOffset),
-            .subtype = le32(block, kApfsObjectSubtypeOffset)};
+    return {
+        .oid = le64(block, kApfsObjectOidOffset),
+        .xid = le64(block, kApfsObjectXidOffset),
+        .type = le32(block, kApfsObjectTypeOffset),
+        .subtype = le32(block, kApfsObjectSubtypeOffset),
+    };
 }
 
 struct BtreeInfo {
@@ -1039,11 +1043,13 @@ private:
                 QStringLiteral("APFS file read truncated at %1 bytes").arg(bytesToRead));
             result->truncated = true;
         }
-        return FileReadTarget{.inode = inode,
-                              .bytes_to_read = bytesToRead,
-                              .compressed = true,
-                              .decmpfs_xattr = attribute,
-                              .resource_fork_obj_id = resourceForkObjIdByInode_.value(fileId, 0)};
+        return FileReadTarget{
+            .inode = inode,
+            .bytes_to_read = bytesToRead,
+            .compressed = true,
+            .decmpfs_xattr = attribute,
+            .resource_fork_obj_id = resourceForkObjIdByInode_.value(fileId, 0),
+        };
     }
 
     // Non-const: a DSTREAM-backed decmpfs attribute is assembled from its stream extents here.
@@ -1586,7 +1592,8 @@ private:
                     .size = le32(node, entry.value_offset + kApfsOmapValueSizeOffset),
                     .physical_address = le64(node, entry.value_offset + kApfsOmapValuePaddrOffset),
                     .xid = keyXid,
-                    .encrypted = (valueFlags & kApfsOmapValueEncrypted) != 0};
+                    .encrypted = (valueFlags & kApfsOmapValueEncrypted) != 0,
+                };
             }
         }
         return best;
@@ -1655,7 +1662,11 @@ private:
             return false;
         }
         FsTreeScanState state{
-            .info = btreeInfo(root), .seen_nodes = {}, .nodes_visited = 0, .records_visited = 0};
+            .info = btreeInfo(root),
+            .seen_nodes = {},
+            .nodes_visited = 0,
+            .records_visited = 0,
+        };
         if (!visitFileSystemTreeNode(rootTreeAddress_, rootTreeEncrypted_, 0, &state, result)) {
             return false;
         }
@@ -1998,7 +2009,7 @@ private:
                 return 0;
             }
             const qsizetype fieldOffset = entry.value_offset + fieldRelative;
-            const uint8_t type = static_cast<uint8_t>(node.at(fieldOffset));
+            const auto type = static_cast<uint8_t>(node.at(fieldOffset));
             const uint16_t size = le16(node, fieldOffset + kApfsXfieldSizeOffset);
             if (dataRelative + size > entry.value_length) {
                 return 0;
@@ -2311,12 +2322,14 @@ private:
 
     [[nodiscard]] BtreeInfo btreeInfo(const QByteArray& rootBlock) const {
         const qsizetype offset = static_cast<qsizetype>(blockSize_) - kApfsBtreeInfoBytes;
-        return {.flags = le32(rootBlock, offset),
-                .node_size = le32(rootBlock, offset + kApfsBtreeInfoNodeSizeOffset),
-                .key_size = le32(rootBlock, offset + kApfsBtreeInfoKeySizeOffset),
-                .value_size = le32(rootBlock, offset + kApfsBtreeInfoValueSizeOffset),
-                .key_count = le64(rootBlock, offset + kApfsBtreeInfoKeyCountOffset),
-                .node_count = le64(rootBlock, offset + kApfsBtreeInfoNodeCountOffset)};
+        return {
+            .flags = le32(rootBlock, offset),
+            .node_size = le32(rootBlock, offset + kApfsBtreeInfoNodeSizeOffset),
+            .key_size = le32(rootBlock, offset + kApfsBtreeInfoKeySizeOffset),
+            .value_size = le32(rootBlock, offset + kApfsBtreeInfoValueSizeOffset),
+            .key_count = le64(rootBlock, offset + kApfsBtreeInfoKeyCountOffset),
+            .node_count = le64(rootBlock, offset + kApfsBtreeInfoNodeCountOffset),
+        };
     }
 
     // wellFormed is set false when the node's table-of-contents or any entry is out of bounds.
@@ -2346,10 +2359,12 @@ private:
             return entries;
         }
         entries.reserve(static_cast<int>(std::min<uint32_t>(count, kApfsBtreeMaxEntryCount)));
-        const BtreeEntryContext context{.key_area_start = keyAreaStart,
-                                        .value_area_end = valueAreaEnd,
-                                        .level = level,
-                                        .info = info};
+        const BtreeEntryContext context{
+            .key_area_start = keyAreaStart,
+            .value_area_end = valueAreaEnd,
+            .level = level,
+            .info = info,
+        };
         for (uint32_t index = 0; index < count; ++index) {
             const qsizetype toc = tableStart + (static_cast<qsizetype>(index) * tocEntryBytes);
             const auto entry = fixed ? fixedBtreeEntry(node, toc, context)
@@ -2402,11 +2417,13 @@ private:
         const QByteArray& node, qsizetype toc, const BtreeEntryContext& context) {
         const uint16_t keyOffset = le16(node, toc);
         const uint16_t valueOffset = le16(node, toc + kApfsBtreeFixedTocValueOffset);
-        return BtreeEntryView{.key_offset = context.key_area_start + keyOffset,
-                              .key_length = context.info.key_size,
-                              .value_offset = context.value_area_end - valueOffset,
-                              .value_length = context.level > 0 ? kApfsBtreeChildPointerBytes
-                                                                : context.info.value_size};
+        return BtreeEntryView{
+            .key_offset = context.key_area_start + keyOffset,
+            .key_length = context.info.key_size,
+            .value_offset = context.value_area_end - valueOffset,
+            .value_length = context.level > 0 ? kApfsBtreeChildPointerBytes
+                                              : context.info.value_size,
+        };
     }
 
     [[nodiscard]] static std::optional<BtreeEntryView> variableBtreeEntry(
@@ -2415,10 +2432,12 @@ private:
         const uint16_t keyLength = le16(node, toc + kApfsBtreeVariableTocKeyLengthOffset);
         const uint16_t valueOffset = le16(node, toc + kApfsBtreeVariableTocValueOffset);
         const uint16_t valueLength = le16(node, toc + kApfsBtreeVariableTocValueLengthOffset);
-        return BtreeEntryView{.key_offset = context.key_area_start + keyOffset,
-                              .key_length = keyLength,
-                              .value_offset = context.value_area_end - valueOffset,
-                              .value_length = valueLength};
+        return BtreeEntryView{
+            .key_offset = context.key_area_start + keyOffset,
+            .key_length = keyLength,
+            .value_offset = context.value_area_end - valueOffset,
+            .value_length = valueLength,
+        };
     }
 
     [[nodiscard]] static bool btreeEntryInBounds(const QByteArray& node,
@@ -2619,9 +2638,11 @@ public:
 
     PartitionApfsDirectoryExportResult run(const QString& sourcePath,
                                            const QString& outputDirectory) {
-        pending_.append({.source_path = sourcePath.trimmed().isEmpty() ? QStringLiteral("/")
-                                                                       : sourcePath.trimmed(),
-                         .output_directory = outputDirectory});
+        pending_.append({
+            .source_path = sourcePath.trimmed().isEmpty() ? QStringLiteral("/")
+                                                          : sourcePath.trimmed(),
+            .output_directory = outputDirectory,
+        });
         while (!pending_.isEmpty()) {
             if (!processFrame(pending_.takeLast())) {
                 break;
@@ -2714,9 +2735,11 @@ private:
             return false;
         }
         ++result_.directories_exported;
-        pending_.append({.source_path = entry.path,
-                         .output_directory = targetPath,
-                         .object_id = entry.object_id});
+        pending_.append({
+            .source_path = entry.path,
+            .output_directory = targetPath,
+            .object_id = entry.object_id,
+        });
         return true;
     }
 

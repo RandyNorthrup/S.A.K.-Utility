@@ -161,19 +161,17 @@ std::optional<AppActionResult> exportItemIdsFromArgs(const QJsonObject& args,
     }
     const QJsonValue raw_val = args.value(QStringLiteral("item_ids"));
     if (!raw_val.isArray()) {
-        return AppActionResult{false,
-                               QStringLiteral("item_ids must be an array of message indices"),
-                               {}};
+        return appActionFailure(QStringLiteral("item_ids must be an array of message indices"));
     }
-    for (const QJsonValue& value : raw_val.toArray()) {
+    for (const QJsonValue value : raw_val.toArray()) {
         if (out.size() >= kMaxExportItems) {
             capped = true;
             break;
         }
         const double index = value.isDouble() ? value.toDouble() : -1.0;
         if (!(index >= 0.0) || std::isinf(index) || std::floor(index) != index) {
-            return AppActionResult{
-                false, QStringLiteral("item_ids entries must be non-negative whole numbers"), {}};
+            return appActionFailure(
+                QStringLiteral("item_ids entries must be non-negative whole numbers"));
         }
         out.append(static_cast<uint64_t>(index));
     }
@@ -185,13 +183,15 @@ QJsonObject serializeExportResult(const EmailExportResult& result, bool item_ids
     for (const QString& error : result.errors) {
         errors.append(error);
     }
-    return QJsonObject{{QStringLiteral("export_path"), result.export_path},
-                       {QStringLiteral("export_format"), result.export_format},
-                       {QStringLiteral("items_exported"), result.items_exported},
-                       {QStringLiteral("items_failed"), result.items_failed},
-                       {QStringLiteral("total_bytes"), static_cast<double>(result.total_bytes)},
-                       {QStringLiteral("item_ids_capped"), item_ids_capped},
-                       {QStringLiteral("errors"), errors}};
+    return QJsonObject{
+        {QStringLiteral("export_path"), result.export_path},
+        {QStringLiteral("export_format"), result.export_format},
+        {QStringLiteral("items_exported"), result.items_exported},
+        {QStringLiteral("items_failed"), result.items_failed},
+        {QStringLiteral("total_bytes"), static_cast<double>(result.total_bytes)},
+        {QStringLiteral("item_ids_capped"), item_ids_capped},
+        {QStringLiteral("errors"), errors},
+    };
 }
 
 // Validate the source/destination paths BEFORE opening anything. Returns an error result to
@@ -227,27 +227,21 @@ std::optional<AppActionResult> requireNewOrEmptyDir(const QString& output_path,
                                                     const QString& dest_field) {
     const QFileInfo out_info(output_path);
     if (pathReparseUnsafe(output_path)) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "%1 must not be a symlink or junction (or under one): %2")
-                                   .arg(dest_field, output_path),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("%1 must not be a symlink or junction (or under one): %2")
+                .arg(dest_field, output_path));
     }
     if (out_info.exists()) {
         if (!out_info.isDir()) {
-            return AppActionResult{
-                false,
-                QStringLiteral("%1 exists and is not a directory: %2").arg(dest_field, output_path),
-                {}};
+            return appActionFailure(QStringLiteral("%1 exists and is not a directory: %2")
+                                        .arg(dest_field, output_path));
         }
         if (!QDir(output_path).isEmpty()) {
-            return AppActionResult{
-                false,
+            return appActionFailure(
                 QStringLiteral(
                     "%1 must be a new or empty directory (refusing to write "
                     "into a non-empty directory to avoid overwriting existing files): %2")
-                    .arg(dest_field, output_path),
-                {}};
+                    .arg(dest_field, output_path));
         }
     }
     return std::nullopt;
@@ -258,39 +252,29 @@ std::optional<AppActionResult> validateExportPaths(const QString& path,
                                                    qint64 max_bytes,
                                                    const ExportPathLabels& labels) {
     if (path.isEmpty() || output_path.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("%1 requires '%2' and '%3'")
-                                   .arg(labels.op_name, labels.source_field, labels.dest_field),
-                               {}};
+        return appActionFailure(QStringLiteral("%1 requires '%2' and '%3'")
+                                    .arg(labels.op_name, labels.source_field, labels.dest_field));
     }
     if (isNetworkOrDevicePath(path) || isNetworkOrDevicePath(output_path)) {
-        return AppActionResult{
-            false,
-            QStringLiteral("%1 does not allow network/UNC or device paths").arg(labels.op_name),
-            {}};
+        return appActionFailure(
+            QStringLiteral("%1 does not allow network/UNC or device paths").arg(labels.op_name));
     }
     const QFileInfo info(path);
     if (pathReparseUnsafe(path)) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "%1 must not be a symlink or junction (or under one): "
-                                   "%2")
-                                   .arg(labels.source_field, path),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("%1 must not be a symlink or junction (or under one): "
+                           "%2")
+                .arg(labels.source_field, path));
     }
     if (!info.isFile()) {
-        return AppActionResult{false,
-                               QStringLiteral("No such %1 file: %2").arg(labels.file_kind, path),
-                               {}};
+        return appActionFailure(QStringLiteral("No such %1 file: %2").arg(labels.file_kind, path));
     }
     if (info.size() > max_bytes) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "%1 file is too large for a headless %2 (%3 bytes > %4 limit)")
-                                   .arg(labels.file_kind, labels.action_noun)
-                                   .arg(info.size())
-                                   .arg(max_bytes),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("%1 file is too large for a headless %2 (%3 bytes > %4 limit)")
+                .arg(labels.file_kind, labels.action_noun)
+                .arg(info.size())
+                .arg(max_bytes));
     }
     return requireNewOrEmptyDir(output_path, labels.dest_field);
 }
@@ -328,7 +312,11 @@ AppActionResult buildExportResult(const EmailExportResult& captured,
     } else {
         message = captured.errors.first();
     }
-    return {ok, message, serializeExportResult(captured, item_ids_capped)};
+    return {
+        .success = ok,
+        .message = message,
+        .data = serializeExportResult(captured, item_ids_capped),
+    };
 }
 
 // Enumerate the whole mailbox's message indices, capped at kMaxExportItems so a huge mailbox cannot
@@ -343,9 +331,7 @@ std::optional<AppActionResult> collectCappedMboxItemIds(MboxParser& parser,
     for (int offset = 0;; offset += email::kMaxItemsPerLoad) {
         const auto messages = parser.readMessages(offset, email::kMaxItemsPerLoad);
         if (!messages.has_value()) {
-            return AppActionResult{false,
-                                   QStringLiteral("MBOX read error at offset %1").arg(offset),
-                                   {}};
+            return appActionFailure(QStringLiteral("MBOX read error at offset %1").arg(offset));
         }
         const auto& page = messages.value();
         for (const auto& msg : page) {
@@ -378,18 +364,21 @@ std::optional<AppActionResult> resolveMboxExportIds(MboxParser& parser,
 AppActionResult exportMbox(const QJsonObject& args) {
     const QString path = args.value(QStringLiteral("path")).toString().trimmed();
     const QString output_path = args.value(QStringLiteral("output_path")).toString().trimmed();
-    if (const std::optional<AppActionResult> error = validateExportPaths(
-            path,
-            output_path,
-            kMaxMboxBytes,
-            ExportPathLabels{QStringLiteral("export_mbox"), QStringLiteral("MBOX")})) {
+    if (const std::optional<AppActionResult> error =
+            validateExportPaths(path,
+                                output_path,
+                                kMaxMboxBytes,
+                                ExportPathLabels{
+                                    .op_name = QStringLiteral("export_mbox"),
+                                    .file_kind = QStringLiteral("MBOX"),
+                                })) {
         return *error;
     }
 
     const std::optional<ExportFormat> format =
         exportFormatFromArg(args.value(QStringLiteral("format")).toString());
     if (!format) {
-        return {false, QStringLiteral("format must be one of eml/html/text/pdf"), {}};
+        return appActionFailure(QStringLiteral("format must be one of eml/html/text/pdf"));
     }
     bool item_ids_capped = false;
     QVector<uint64_t> item_ids;
@@ -403,7 +392,7 @@ AppActionResult exportMbox(const QJsonObject& args) {
     MboxParser parser;
     parser.open(path);
     if (!parser.isOpen()) {
-        return {false, QStringLiteral("Not a valid MBOX file: %1").arg(path), {}};
+        return appActionFailure(QStringLiteral("Not a valid MBOX file: %1").arg(path));
     }
 
     // item_ids omitted => whole mailbox, count-capped (resolveMboxExportIds).
@@ -436,45 +425,65 @@ AppActionResult exportMbox(const QJsonObject& args) {
     worker.exportMboxItems(&parser, config);
 
     if (!completed) {
-        return {false,
-                error_text.isEmpty() ? QStringLiteral("MBOX export did not complete") : error_text,
-                {}};
+        return appActionFailure(
+            error_text.isEmpty() ? QStringLiteral("MBOX export did not complete") : error_text);
     }
     return buildExportResult(
         captured, *format, output_path, item_ids_capped, QStringLiteral("MBOX"));
 }
 
 QJsonObject stringProp(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 // Shared JSON-Schema for the email export ops (export_mbox / export_pst). Only the source-path and
 // item_ids descriptions differ; the format enum + output_path + required set are identical.
 QJsonObject emailExportParamsSchema(const QString& path_desc, const QString& ids_desc) {
-    QJsonObject format_prop{{QStringLiteral("type"), QStringLiteral("string")},
-                            {QStringLiteral("enum"),
-                             QJsonArray{QStringLiteral("eml"),
-                                        QStringLiteral("html"),
-                                        QStringLiteral("text"),
-                                        QStringLiteral("pdf")}},
-                            {QStringLiteral("description"),
-                             QStringLiteral("Output format per message (default eml)")}};
-    QJsonObject ids_prop{{QStringLiteral("type"), QStringLiteral("array")},
-                         {QStringLiteral("items"),
-                          QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
-                         {QStringLiteral("description"), ids_desc}};
+    QJsonObject format_prop{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {
+            QStringLiteral("enum"),
+            QJsonArray{
+                QStringLiteral("eml"),
+                QStringLiteral("html"),
+                QStringLiteral("text"),
+                QStringLiteral("pdf"),
+            },
+        },
+        {
+            QStringLiteral("description"),
+            QStringLiteral("Output format per message (default eml)"),
+        },
+    };
+    QJsonObject ids_prop{
+        {QStringLiteral("type"), QStringLiteral("array")},
+        {
+            QStringLiteral("items"),
+            QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}},
+        },
+        {QStringLiteral("description"), ids_desc},
+    };
     QJsonObject properties{
         {QStringLiteral("path"), stringProp(path_desc)},
-        {QStringLiteral("output_path"),
-         stringProp(QStringLiteral("Directory to write exported message files into"))},
+        {
+            QStringLiteral("output_path"),
+            stringProp(QStringLiteral("Directory to write exported message files into")),
+        },
         {QStringLiteral("format"), format_prop},
-        {QStringLiteral("item_ids"), ids_prop}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("path"), QStringLiteral("output_path")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {QStringLiteral("item_ids"), ids_prop},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{QStringLiteral("path"), QStringLiteral("output_path")},
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject exportMboxParamsSchema() {
@@ -500,10 +509,10 @@ std::optional<AppActionResult> pstExportItemIdsFromArgs(const QJsonObject& args,
     }
     const QJsonValue raw_val = args.value(QStringLiteral("item_ids"));
     if (!raw_val.isArray()) {
-        return AppActionResult{
-            false, QStringLiteral("item_ids must be an array of message node IDs (NIDs)"), {}};
+        return appActionFailure(
+            QStringLiteral("item_ids must be an array of message node IDs (NIDs)"));
     }
-    for (const QJsonValue& value : raw_val.toArray()) {
+    for (const QJsonValue value : raw_val.toArray()) {
         if (out.size() >= kMaxExportItems) {
             capped = true;
             break;
@@ -514,10 +523,8 @@ std::optional<AppActionResult> pstExportItemIdsFromArgs(const QJsonObject& args,
         // store. NIDs are 32-bit whole numbers (0 .. 0xFFFFFFFF).
         if (!(raw_id >= 0.0) || raw_id > kMaxPstNodeId || std::isinf(raw_id) ||
             std::floor(raw_id) != raw_id) {
-            return AppActionResult{false,
-                                   QStringLiteral(
-                                       "item_ids entries must be whole node IDs in 0..4294967295"),
-                                   {}};
+            return appActionFailure(
+                QStringLiteral("item_ids entries must be whole node IDs in 0..4294967295"));
         }
         out.append(static_cast<uint64_t>(raw_id));
     }
@@ -575,10 +582,8 @@ std::optional<AppActionResult> collectCappedPstItemIds(PstParser& parser,
     collectPstFolderNodeIds(parser.folderTree(), folder_ids);
     for (const uint64_t folder_id : folder_ids) {
         if (!pageCappedPstFolderItems(parser, folder_id, out, capped)) {
-            return AppActionResult{
-                false,
-                QStringLiteral("Failed to read items from PST folder %1").arg(folder_id),
-                {}};
+            return appActionFailure(
+                QStringLiteral("Failed to read items from PST folder %1").arg(folder_id));
         }
         if (capped) {
             break;
@@ -618,18 +623,21 @@ QJsonObject exportPstParamsSchema() {
 AppActionResult exportPst(const QJsonObject& args) {
     const QString path = args.value(QStringLiteral("path")).toString().trimmed();
     const QString output_path = args.value(QStringLiteral("output_path")).toString().trimmed();
-    if (const std::optional<AppActionResult> error = validateExportPaths(
-            path,
-            output_path,
-            kMaxPstExportBytes,
-            ExportPathLabels{QStringLiteral("export_pst"), QStringLiteral("PST/OST")})) {
+    if (const std::optional<AppActionResult> error =
+            validateExportPaths(path,
+                                output_path,
+                                kMaxPstExportBytes,
+                                ExportPathLabels{
+                                    .op_name = QStringLiteral("export_pst"),
+                                    .file_kind = QStringLiteral("PST/OST"),
+                                })) {
         return *error;
     }
 
     const std::optional<ExportFormat> format =
         exportFormatFromArg(args.value(QStringLiteral("format")).toString());
     if (!format) {
-        return {false, QStringLiteral("format must be one of eml/html/text/pdf"), {}};
+        return appActionFailure(QStringLiteral("format must be one of eml/html/text/pdf"));
     }
     bool item_ids_capped = false;
     QVector<uint64_t> item_ids;
@@ -641,7 +649,7 @@ AppActionResult exportPst(const QJsonObject& args) {
     PstParser parser;
     parser.open(path);
     if (!parser.isOpen()) {
-        return {false, QStringLiteral("Not a valid PST/OST file: %1").arg(path), {}};
+        return appActionFailure(QStringLiteral("Not a valid PST/OST file: %1").arg(path));
     }
 
     // No explicit item_ids => export the WHOLE store, but bound the ITEM count (not only the byte
@@ -672,9 +680,8 @@ AppActionResult exportPst(const QJsonObject& args) {
     worker.exportItems(&parser, config);
 
     if (!completed) {
-        return {false,
-                error_text.isEmpty() ? QStringLiteral("PST export did not complete") : error_text,
-                {}};
+        return appActionFailure(error_text.isEmpty() ? QStringLiteral("PST export did not complete")
+                                                     : error_text);
     }
     return buildExportResult(
         captured, *format, output_path, item_ids_capped, QStringLiteral("PST"));
@@ -721,24 +728,18 @@ std::optional<AppActionResult> protectedSaveDirRefusal(const QString& output_dir
         return std::nullopt;
     }
     if (QDir(canonical).isRoot()) {
-        return AppActionResult{
-            false,
-            QStringLiteral("%1 must not be a drive/volume root: %2").arg(dir_field, canonical),
-            {}};
+        return appActionFailure(
+            QStringLiteral("%1 must not be a drive/volume root: %2").arg(dir_field, canonical));
     }
     if (const QString refusal = filePathDeletionRefusal(canonical); !refusal.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("%1 is a protected system location (%2): %3")
-                                   .arg(dir_field, refusal, canonical),
-                               {}};
+        return appActionFailure(QStringLiteral("%1 is a protected system location (%2): %3")
+                                    .arg(dir_field, refusal, canonical));
     }
     if (isLogonAutoRunDir(canonical)) {
-        return AppActionResult{
-            false,
+        return appActionFailure(
             QStringLiteral("%1 must not be a logon Startup folder (a new file there would run at "
                            "next sign-in): %2")
-                .arg(dir_field, canonical),
-            {}};
+                .arg(dir_field, canonical));
     }
     return std::nullopt;
 }
@@ -750,17 +751,13 @@ std::optional<AppActionResult> protectedSaveDirRefusal(const QString& output_dir
 std::optional<AppActionResult> validateSaveOutputDir(const QString& output_dir,
                                                      const QString& dir_field) {
     if (pathReparseUnsafe(output_dir)) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "%1 must not be a symlink or junction (or under one): %2")
-                                   .arg(dir_field, output_dir),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("%1 must not be a symlink or junction (or under one): %2")
+                .arg(dir_field, output_dir));
     }
     if (!QFileInfo(output_dir).isDir()) {
-        return AppActionResult{
-            false,
-            QStringLiteral("%1 must be an existing directory: %2").arg(dir_field, output_dir),
-            {}};
+        return appActionFailure(
+            QStringLiteral("%1 must be an existing directory: %2").arg(dir_field, output_dir));
     }
     if (std::optional<AppActionResult> refusal = protectedSaveDirRefusal(output_dir, dir_field)) {
         return refusal;
@@ -787,38 +784,28 @@ std::optional<AppActionResult> validateAttachmentSaveSource(const QString& path,
                                                             const QString& output_dir,
                                                             const SaveSourceSpec& spec) {
     if (path.isEmpty() || output_dir.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("%1 requires '%2' and '%3'")
-                                   .arg(spec.op_name, spec.src_field, spec.dir_field),
-                               {}};
+        return appActionFailure(QStringLiteral("%1 requires '%2' and '%3'")
+                                    .arg(spec.op_name, spec.src_field, spec.dir_field));
     }
     if (isNetworkOrDevicePath(path) || isNetworkOrDevicePath(output_dir)) {
-        return AppActionResult{
-            false,
-            QStringLiteral("%1 does not allow network/UNC or device paths").arg(spec.op_name),
-            {}};
+        return appActionFailure(
+            QStringLiteral("%1 does not allow network/UNC or device paths").arg(spec.op_name));
     }
     if (pathReparseUnsafe(path)) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "%1 file must not be a symlink or junction (or under one): %2")
-                                   .arg(spec.file_kind, path),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("%1 file must not be a symlink or junction (or under one): %2")
+                .arg(spec.file_kind, path));
     }
     const QFileInfo info(path);
     if (!info.isFile()) {
-        return AppActionResult{false,
-                               QStringLiteral("No such %1 file: %2").arg(spec.file_kind, path),
-                               {}};
+        return appActionFailure(QStringLiteral("No such %1 file: %2").arg(spec.file_kind, path));
     }
     if (info.size() > spec.max_bytes) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "%1 file is too large for a headless op (%2 bytes > %3 limit)")
-                                   .arg(spec.file_kind)
-                                   .arg(info.size())
-                                   .arg(spec.max_bytes),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("%1 file is too large for a headless op (%2 bytes > %3 limit)")
+                .arg(spec.file_kind)
+                .arg(info.size())
+                .arg(spec.max_bytes));
     }
     return validateSaveOutputDir(output_dir, spec.dir_field);
 }
@@ -828,16 +815,18 @@ std::optional<AppActionResult> validateMboxAttachmentSaveInputs(const QString& p
                                                                 const QString& output_dir,
                                                                 int message_index) {
     if (message_index < 0) {
-        return AppActionResult{
-            false, QStringLiteral("save_mbox_attachments requires a message_index >= 0"), {}};
+        return appActionFailure(
+            QStringLiteral("save_mbox_attachments requires a message_index >= 0"));
     }
     return validateAttachmentSaveSource(path,
                                         output_dir,
-                                        SaveSourceSpec{kMaxMboxBytes,
-                                                       QStringLiteral("save_mbox_attachments"),
-                                                       QStringLiteral("MBOX"),
-                                                       QStringLiteral("path"),
-                                                       QStringLiteral("output_dir")});
+                                        SaveSourceSpec{
+                                            .max_bytes = kMaxMboxBytes,
+                                            .op_name = QStringLiteral("save_mbox_attachments"),
+                                            .file_kind = QStringLiteral("MBOX"),
+                                            .src_field = QStringLiteral("path"),
+                                            .dir_field = QStringLiteral("output_dir"),
+                                        });
 }
 
 // One save-attachments run's parameters, bundled to keep the helper signatures within the argument
@@ -864,7 +853,7 @@ QVector<sak::AttachmentRef> attachmentRefsFor(const AttachmentSaveRequest& req) 
     QVector<sak::AttachmentRef> refs;
     refs.reserve(req.attempted);
     for (int i = 0; i < req.attempted; ++i) {
-        refs.append(sak::AttachmentRef{req.message_id, i});
+        refs.append(sak::AttachmentRef{.message_id = req.message_id, .index = i});
     }
     return refs;
 }
@@ -893,8 +882,10 @@ void runAttachmentSaves(const QVector<MboxAttachmentPayload>& payloads,
         return;
     }
     for (int i = 0; i < req.attempted; ++i) {
-        const sak::AttachmentSaveResult result = batch.recordOne(
-            sak::AttachmentRef{req.message_id, i}, payloads[i].filename, payloads[i].data);
+        const sak::AttachmentSaveResult result =
+            batch.recordOne(sak::AttachmentRef{.message_id = req.message_id, .index = i},
+                            payloads.at(i).filename,
+                            payloads.at(i).data);
         if (result.success) {
             tally.saved_paths.append(result.saved_path);
             ++tally.saved;
@@ -910,15 +901,17 @@ void runAttachmentSaves(const QVector<MboxAttachmentPayload>& payloads,
 // per-item errors in the payload, so a partial run is never reported as a full one.
 AppActionResult buildAttachmentSaveResult(const AttachmentSaveTally& tally,
                                           const AttachmentSaveRequest& req) {
-    const QJsonObject data{{QStringLiteral("output_dir"), req.output_dir},
-                           {req.id_key, req.id_value},
-                           {QStringLiteral("attachment_total"), req.total},
-                           {QStringLiteral("attachments_attempted"), req.attempted},
-                           {QStringLiteral("saved_count"), tally.saved},
-                           {QStringLiteral("failed_count"), tally.failed},
-                           {QStringLiteral("truncated"), req.truncated},
-                           {QStringLiteral("saved_paths"), tally.saved_paths},
-                           {QStringLiteral("errors"), tally.errors}};
+    const QJsonObject data{
+        {QStringLiteral("output_dir"), req.output_dir},
+        {req.id_key, req.id_value},
+        {QStringLiteral("attachment_total"), req.total},
+        {QStringLiteral("attachments_attempted"), req.attempted},
+        {QStringLiteral("saved_count"), tally.saved},
+        {QStringLiteral("failed_count"), tally.failed},
+        {QStringLiteral("truncated"), req.truncated},
+        {QStringLiteral("saved_paths"), tally.saved_paths},
+        {QStringLiteral("errors"), tally.errors},
+    };
     if (tally.failed == 0 && tally.saved == req.attempted) {
         QString msg = QStringLiteral("Saved %1 to %2")
                           .arg(countOf(tally.saved,
@@ -928,15 +921,18 @@ AppActionResult buildAttachmentSaveResult(const AttachmentSaveTally& tally,
         if (req.truncated) {
             msg += QStringLiteral(" (capped at %1 of %2)").arg(req.attempted).arg(req.total);
         }
-        return {true, msg, data};
+        return {.success = true, .message = msg, .data = data};
     }
-    return {false,
-            QStringLiteral("Saved %1 of %2; %3 failed")
-                .arg(tally.saved)
-                .arg(countOf(
-                    req.attempted, QStringLiteral("attachment"), QStringLiteral("attachments")))
-                .arg(tally.failed),
-            data};
+    return {
+        .success = false,
+        .message = QStringLiteral("Saved %1 of %2; %3 failed")
+                       .arg(tally.saved)
+                       .arg(countOf(req.attempted,
+                                    QStringLiteral("attachment"),
+                                    QStringLiteral("attachments")))
+                       .arg(tally.failed),
+        .data = data,
+    };
 }
 
 AppActionResult saveMboxAttachments(const QJsonObject& args) {
@@ -951,7 +947,7 @@ AppActionResult saveMboxAttachments(const QJsonObject& args) {
     MboxParser parser;
     parser.open(path);
     if (!parser.isOpen()) {
-        return {false, QStringLiteral("Not a valid MBOX file: %1").arg(path), {}};
+        return appActionFailure(QStringLiteral("Not a valid MBOX file: %1").arg(path));
     }
 
     // ONE recursive pass yields each attachment's name paired with its decoded bytes, so name and
@@ -960,14 +956,12 @@ AppActionResult saveMboxAttachments(const QJsonObject& args) {
     const std::expected<QVector<MboxAttachmentPayload>, sak::error_code> payloads =
         parser.readAllAttachments(message_index);
     if (!payloads) {
-        return {false,
-                QStringLiteral("Could not read message %1 from %2").arg(message_index).arg(path),
-                {}};
+        return appActionFailure(
+            QStringLiteral("Could not read message %1 from %2").arg(message_index).arg(path));
     }
     if (payloads->isEmpty()) {
-        return {false,
-                QStringLiteral("Message %1 has no attachments to save").arg(message_index),
-                {}};
+        return appActionFailure(
+            QStringLiteral("Message %1 has no attachments to save").arg(message_index));
     }
 
     AttachmentSaveRequest req;
@@ -987,21 +981,35 @@ AppActionResult saveMboxAttachments(const QJsonObject& args) {
 QJsonObject saveMboxAttachmentsParamsSchema() {
     QJsonObject idx_prop{
         {QStringLiteral("type"), QStringLiteral("integer")},
-        {QStringLiteral("description"),
-         QStringLiteral("0-based index of the message whose attachments to save")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("0-based index of the message whose attachments to save"),
+        },
+    };
     QJsonObject properties{
-        {QStringLiteral("path"),
-         stringProp(QStringLiteral("Absolute path to the source MBOX file"))},
+        {
+            QStringLiteral("path"),
+            stringProp(QStringLiteral("Absolute path to the source MBOX file")),
+        },
         {QStringLiteral("message_index"), idx_prop},
-        {QStringLiteral("output_dir"),
-         stringProp(QStringLiteral("Existing directory to save the attachments into"))}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("path"),
-                                   QStringLiteral("message_index"),
-                                   QStringLiteral("output_dir")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("output_dir"),
+            stringProp(QStringLiteral("Existing directory to save the attachments into")),
+        },
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{
+                QStringLiteral("path"),
+                QStringLiteral("message_index"),
+                QStringLiteral("output_dir"),
+            },
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -1048,15 +1056,15 @@ void runPstAttachmentSaves(PstParser& parser,
         const std::expected<QByteArray, sak::error_code> bytes =
             parser.readAttachmentData(req.message_id, i);
         if (!bytes) {
-            batch.recordError(sak::AttachmentRef{req.message_id, i});
+            batch.recordError(sak::AttachmentRef{.message_id = req.message_id, .index = i});
             tally.errors.append(QStringLiteral("attachment %1: could not read bytes").arg(i));
             ++tally.failed;
             continue;
         }
         const QString name = metas[i].long_filename.isEmpty() ? metas[i].filename
                                                               : metas[i].long_filename;
-        const sak::AttachmentSaveResult result =
-            batch.recordOne(sak::AttachmentRef{req.message_id, i}, name, *bytes);
+        const sak::AttachmentSaveResult result = batch.recordOne(
+            sak::AttachmentRef{.message_id = req.message_id, .index = i}, name, *bytes);
         if (result.success) {
             tally.saved_paths.append(result.saved_path);
             ++tally.saved;
@@ -1074,43 +1082,39 @@ AppActionResult savePstAttachments(const QJsonObject& args) {
     const quint64 node_id = parsePstNodeIdArg(args.value(QStringLiteral("message_node_id")),
                                               node_ok);
     if (!node_ok) {
-        return {false,
-                QStringLiteral(
-                    "save_pst_attachments requires a numeric message_node_id (a NID from "
-                    "email.read_pst)"),
-                {}};
+        return appActionFailure(
+            QStringLiteral("save_pst_attachments requires a numeric message_node_id (a NID from "
+                           "email.read_pst)"));
     }
     if (const std::optional<AppActionResult> error =
             validateAttachmentSaveSource(path,
                                          output_dir,
-                                         SaveSourceSpec{kMaxPstExportBytes,
-                                                        QStringLiteral("save_pst_attachments"),
-                                                        QStringLiteral("PST/OST"),
-                                                        QStringLiteral("path"),
-                                                        QStringLiteral("output_dir")})) {
+                                         SaveSourceSpec{
+                                             .max_bytes = kMaxPstExportBytes,
+                                             .op_name = QStringLiteral("save_pst_attachments"),
+                                             .file_kind = QStringLiteral("PST/OST"),
+                                             .src_field = QStringLiteral("path"),
+                                             .dir_field = QStringLiteral("output_dir"),
+                                         })) {
         return *error;
     }
 
     PstParser parser;
     parser.open(path);
     if (!parser.isOpen()) {
-        return {false, QStringLiteral("Not a valid PST/OST file: %1").arg(path), {}};
+        return appActionFailure(QStringLiteral("Not a valid PST/OST file: %1").arg(path));
     }
 
     const std::expected<QVector<sak::PstAttachmentInfo>, sak::error_code> metas =
         parser.readAttachments(node_id);
     if (!metas) {
-        return {false,
-                QStringLiteral("Could not read attachments for node 0x%1 in %2")
-                    .arg(node_id, 0, kHexBase)
-                    .arg(path),
-                {}};
+        return appActionFailure(QStringLiteral("Could not read attachments for node 0x%1 in %2")
+                                    .arg(node_id, 0, kHexBase)
+                                    .arg(path));
     }
     if (metas->isEmpty()) {
-        return {false,
-                QStringLiteral("Message node 0x%1 has no attachments to save")
-                    .arg(node_id, 0, kHexBase),
-                {}};
+        return appActionFailure(QStringLiteral("Message node 0x%1 has no attachments to save")
+                                    .arg(node_id, 0, kHexBase));
     }
 
     AttachmentSaveRequest req;
@@ -1130,21 +1134,35 @@ AppActionResult savePstAttachments(const QJsonObject& args) {
 QJsonObject savePstAttachmentsParamsSchema() {
     QJsonObject nid_prop{
         {QStringLiteral("type"), QStringLiteral("integer")},
-        {QStringLiteral("description"),
-         QStringLiteral("Message node id (NID, from email.read_pst) whose attachments to save")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("Message node id (NID, from email.read_pst) whose attachments to save"),
+        },
+    };
     QJsonObject properties{
-        {QStringLiteral("path"),
-         stringProp(QStringLiteral("Absolute path to the source PST or OST file"))},
+        {
+            QStringLiteral("path"),
+            stringProp(QStringLiteral("Absolute path to the source PST or OST file")),
+        },
         {QStringLiteral("message_node_id"), nid_prop},
-        {QStringLiteral("output_dir"),
-         stringProp(QStringLiteral("Existing directory to save the attachments into"))}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("path"),
-                                   QStringLiteral("message_node_id"),
-                                   QStringLiteral("output_dir")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("output_dir"),
+            stringProp(QStringLiteral("Existing directory to save the attachments into")),
+        },
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{
+                QStringLiteral("path"),
+                QStringLiteral("message_node_id"),
+                QStringLiteral("output_dir"),
+            },
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -1158,15 +1176,11 @@ QJsonObject savePstAttachmentsParamsSchema() {
 // directory. Returns an error result to short-circuit on, or nullopt when it is acceptable.
 std::optional<AppActionResult> validateOrganizeTarget(const QString& target) {
     if (target.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("organize_directory requires a 'target_directory'"),
-                               {}};
+        return appActionFailure(QStringLiteral("organize_directory requires a 'target_directory'"));
     }
     if (isNetworkOrDevicePath(target)) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "organize_directory does not allow network/UNC or device paths"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("organize_directory does not allow network/UNC or device paths"));
     }
     const QFileInfo info(target);
     // Screen the leaf AND ancestors for a reparse point before the following exists()/isDir() stat
@@ -1174,17 +1188,13 @@ std::optional<AppActionResult> validateOrganizeTarget(const QString& target) {
     // hash; and this op RELOCATES files, so following a link off the intended tree is doubly
     // wrong).
     if (pathReparseUnsafe(target)) {
-        return AppActionResult{
-            false,
+        return appActionFailure(
             QStringLiteral("target_directory must not be a symlink or junction (or under one): %1")
-                .arg(target),
-            {}};
+                .arg(target));
     }
     if (!info.exists() || !info.isDir()) {
-        return AppActionResult{
-            false,
-            QStringLiteral("target_directory is not an existing directory: %1").arg(target),
-            {}};
+        return appActionFailure(
+            QStringLiteral("target_directory is not an existing directory: %1").arg(target));
     }
     return std::nullopt;
 }
@@ -1195,19 +1205,15 @@ std::optional<AppActionResult> validateOrganizeTarget(const QString& target) {
 std::optional<AppActionResult> validateOrganizeCategories(
     const QString& target, const QMap<QString, QStringList>& mapping) {
     if (mapping.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "organize_directory requires a non-empty 'category_mapping' of "
-                                   "category -> file extensions"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("organize_directory requires a non-empty 'category_mapping' of "
+                           "category -> file extensions"));
     }
     if (const QString unsafe = firstUnsafeCategory(mapping); !unsafe.isEmpty()) {
-        return AppActionResult{
-            false,
+        return appActionFailure(
             QStringLiteral("category name '%1' is not a valid subfolder name (no path separators, "
                            "':', '.' or '..'): it must not escape the target directory")
-                .arg(unsafe),
-            {}};
+                .arg(unsafe));
     }
     // A safe category NAME (checked above) still names a directory that may ALREADY EXIST on disk
     // as a pre-planted junction/symlink: target\<category> -> \\host\share or C:\elsewhere. The
@@ -1222,12 +1228,10 @@ std::optional<AppActionResult> validateOrganizeCategories(
     for (auto it = mapping.begin(); it != mapping.end(); ++it) {
         const QString category_dir = target + QLatin1Char('/') + it.key();
         if (pathReparseUnsafe(category_dir)) {
-            return AppActionResult{
-                false,
+            return appActionFailure(
                 QStringLiteral("category folder must not be an existing symlink or junction (or "
                                "under one): %1")
-                    .arg(category_dir),
-                {}};
+                    .arg(category_dir));
         }
     }
     return std::nullopt;
@@ -1241,12 +1245,10 @@ std::optional<AppActionResult> validateOrganizeCollision(const QString& collisio
     // the destructive-but-recoverable classification stays honest.
     if (collision_strategy != QLatin1String("rename") &&
         collision_strategy != QLatin1String("skip")) {
-        return AppActionResult{
-            false,
+        return appActionFailure(
             QStringLiteral("collision_strategy must be 'rename' or 'skip' (got '%1'); 'overwrite' "
                            "is not allowed for a headless organize")
-                .arg(collision_strategy),
-            {}};
+                .arg(collision_strategy));
     }
     return std::nullopt;
 }
@@ -1268,13 +1270,77 @@ std::optional<AppActionResult> validateOrganizeInputs(const QString& target,
     return std::nullopt;
 }
 
+/// What to do with a file whose name is taken: rename it unless the call says otherwise.
+QString collisionStrategyFromArgs(const QJsonObject& args) {
+    const QString given = args.value(QStringLiteral("collision_strategy")).toString().trimmed();
+    return given.isEmpty() ? QStringLiteral("rename") : given.toLower();
+}
+
+/// The settings of a run that moves files: nothing is previewed.
+OrganizerWorker::Config organizeConfig(const QJsonObject& args,
+                                       const QString& target,
+                                       const QString& collision_strategy,
+                                       const QMap<QString, QStringList>& mapping) {
+    OrganizerWorker::Config config;
+    config.target_directory = target;
+    config.category_mapping = mapping;
+    config.preview_mode = false;
+    config.create_subdirectories = args.value(QStringLiteral("create_subdirectories")).toBool(true);
+    config.collision_strategy = collision_strategy;
+    return config;
+}
+
+/// Ends @p inv with what the run did: how many files it moved, also when it was canceled or failed.
+void connectOrganizeOutcome(OrganizerWorker& worker,
+                            AsyncActionInvocation& inv,
+                            const QString& target) {
+    QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv, &worker, target] {
+        const int moved = worker.movedCount();
+        inv.finish({
+            .success = false,
+            .message = QStringLiteral("Organize of %1 canceled after %2 moved")
+                           .arg(target, filesCount(moved)),
+            .data =
+                {
+                    {QStringLiteral("target_directory"), target},
+                    {QStringLiteral("files_moved"), moved},
+                    {QStringLiteral("cancelled"), true},
+                },
+        });
+    });
+    QObject::connect(&worker, &WorkerBase::finished, inv.context(), [&inv, &worker, target] {
+        const int moved = worker.movedCount();
+        const QJsonObject data{
+            {QStringLiteral("target_directory"), target},
+            {QStringLiteral("files_moved"), moved},
+        };
+        inv.finish({
+            .success = true,
+            .message = QStringLiteral("Organized %1 (%2 moved)").arg(target, filesCount(moved)),
+            .data = data,
+        });
+    });
+    QObject::connect(
+        &worker, &WorkerBase::failed, inv.context(), [&inv, &worker](int, const QString& error) {
+            inv.finish({
+                .success = false,
+                .message = error.isEmpty() ? QStringLiteral("Organize failed") : error,
+                .data =
+                    {
+                        {QStringLiteral("files_moved"), worker.movedCount()},
+                        {
+                            QStringLiteral("failed_moves"),
+                            QJsonArray::fromStringList(worker.failedMoves()),
+                        },
+                    },
+            });
+        });
+}
+
 AppActionResult organizeDirectory(const QJsonObject& args,
                                   const AppActionCancelCheck& should_cancel) {
     const QString target = args.value(QStringLiteral("target_directory")).toString().trimmed();
-    const QString collision_strategy =
-        args.value(QStringLiteral("collision_strategy")).toString().trimmed().isEmpty()
-            ? QStringLiteral("rename")
-            : args.value(QStringLiteral("collision_strategy")).toString().trimmed().toLower();
+    const QString collision_strategy = collisionStrategyFromArgs(args);
     const QMap<QString, QStringList> mapping =
         categoryMappingFromArgs(args.value(QStringLiteral("category_mapping")).toObject());
     if (const std::optional<AppActionResult> error =
@@ -1285,17 +1351,12 @@ AppActionResult organizeDirectory(const QJsonObject& args,
     // via toBool: a wrong-typed optional must fail closed, not silently pick a behavior.
     if (args.contains(QStringLiteral("create_subdirectories")) &&
         !args.value(QStringLiteral("create_subdirectories")).isBool()) {
-        return {false,
-                QStringLiteral("create_subdirectories must be a boolean (true or false)"),
-                {}};
+        return appActionFailure(
+            QStringLiteral("create_subdirectories must be a boolean (true or false)"));
     }
 
-    OrganizerWorker::Config config;
-    config.target_directory = target;
-    config.category_mapping = mapping;
-    config.preview_mode = false;
-    config.create_subdirectories = args.value(QStringLiteral("create_subdirectories")).toBool(true);
-    config.collision_strategy = collision_strategy;
+    const OrganizerWorker::Config config =
+        organizeConfig(args, target, collision_strategy, mapping);
 
     // Drive the worker (a QThread) directly through the async->sync bridge, like the
     // read-only search. Declared before the invocation so it is destroyed LAST: on a
@@ -1305,33 +1366,10 @@ AppActionResult organizeDirectory(const QJsonObject& args,
     OrganizerWorker& worker = *owned_worker;
     AsyncActionInvocation inv(kDefaultAsyncActionTimeoutMs, should_cancel);
     // A Stop leaves the files already moved where they are: say how many.
-    inv.setStopRequest([&worker]() { worker.requestStop(); });
-    QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv, &worker, target]() {
-        const int moved = worker.movedCount();
-        inv.finish({false,
-                    QStringLiteral("Organize of %1 canceled after %2 moved")
-                        .arg(target, filesCount(moved)),
-                    {{QStringLiteral("target_directory"), target},
-                     {QStringLiteral("files_moved"), moved},
-                     {QStringLiteral("cancelled"), true}}});
-    });
-    QObject::connect(&worker, &WorkerBase::finished, inv.context(), [&inv, &worker, target]() {
-        const int moved = worker.movedCount();
-        const QJsonObject data{{QStringLiteral("target_directory"), target},
-                               {QStringLiteral("files_moved"), moved}};
-        inv.finish(
-            {true, QStringLiteral("Organized %1 (%2 moved)").arg(target, filesCount(moved)), data});
-    });
-    QObject::connect(
-        &worker, &WorkerBase::failed, inv.context(), [&inv, &worker](int, const QString& error) {
-            inv.finish({false,
-                        error.isEmpty() ? QStringLiteral("Organize failed") : error,
-                        {{QStringLiteral("files_moved"), worker.movedCount()},
-                         {QStringLiteral("failed_moves"),
-                          QJsonArray::fromStringList(worker.failedMoves())}}});
-        });
+    inv.setStopRequest([&worker] { worker.requestStop(); });
+    connectOrganizeOutcome(worker, inv, target);
 
-    const AppActionResult result = inv.run([&worker]() { worker.start(); });
+    const AppActionResult result = inv.run([&worker] { worker.start(); });
     worker.requestStop();  // cooperative stop before teardown (no-op if already finished)
     return result;
 }
@@ -1339,36 +1377,60 @@ AppActionResult organizeDirectory(const QJsonObject& args,
 QJsonObject organizeParamsSchema() {
     QJsonObject mapping_prop{
         {QStringLiteral("type"), QStringLiteral("object")},
-        {QStringLiteral("additionalProperties"),
-         QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
-                     {QStringLiteral("items"),
-                      QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}}}},
-        {QStringLiteral("description"),
-         QStringLiteral("Map of category name -> list of file extensions (no dot); files are "
-                        "moved into a same-named subfolder of the target")}};
+        {
+            QStringLiteral("additionalProperties"),
+            QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("array")},
+                {
+                    QStringLiteral("items"),
+                    QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}},
+                },
+            },
+        },
+        {
+            QStringLiteral("description"),
+            QStringLiteral("Map of category name -> list of file extensions (no dot); files are "
+                           "moved into a same-named subfolder of the target"),
+        },
+    };
     QJsonObject collision_prop{
         {QStringLiteral("type"), QStringLiteral("string")},
         {QStringLiteral("enum"), QJsonArray{QStringLiteral("rename"), QStringLiteral("skip")}},
-        {QStringLiteral("description"),
-         QStringLiteral("On name collision: 'rename' (append a counter) or 'skip' (leave in "
-                        "place). Default rename. 'overwrite' is not allowed.")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("On name collision: 'rename' (append a counter) or 'skip' (leave in "
+                           "place). Default rename. 'overwrite' is not allowed."),
+        },
+    };
     QJsonObject subdirs_prop{
         {QStringLiteral("type"), QStringLiteral("boolean")},
-        {QStringLiteral("description"),
-         QStringLiteral("Create the category subfolders if missing (default true)")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("Create the category subfolders if missing (default true)"),
+        },
+    };
     QJsonObject properties{
-        {QStringLiteral("target_directory"),
-         stringProp(QStringLiteral("Absolute path to the directory whose top-level files to "
-                                   "organize (not recursive)"))},
+        {
+            QStringLiteral("target_directory"),
+            stringProp(QStringLiteral("Absolute path to the directory whose top-level files to "
+                                      "organize (not recursive)")),
+        },
         {QStringLiteral("category_mapping"), mapping_prop},
         {QStringLiteral("collision_strategy"), collision_prop},
-        {QStringLiteral("create_subdirectories"), subdirs_prop}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("target_directory"),
-                                   QStringLiteral("category_mapping")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {QStringLiteral("create_subdirectories"), subdirs_prop},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{
+                QStringLiteral("target_directory"),
+                QStringLiteral("category_mapping"),
+            },
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -1433,7 +1495,7 @@ QString unsafeFlashReason(const PartitionDiskInfo& disk, const QString& system_l
     if (diskHostsSystemVolume(disk, system_letter)) {
         return QStringLiteral("it hosts a system/boot/EFI partition or the running OS volume");
     }
-    return QString();
+    return {};
 }
 
 QJsonObject serializeFlashResult(const sak::FlashResult& result, const QString& device_path) {
@@ -1448,7 +1510,8 @@ QJsonObject serializeFlashResult(const sak::FlashResult& result, const QString& 
         {QStringLiteral("source_checksum"), result.sourceChecksum},
         {QStringLiteral("successful_drives"), QJsonArray::fromStringList(result.successfulDrives)},
         {QStringLiteral("failed_drives"), QJsonArray::fromStringList(result.failedDrives)},
-        {QStringLiteral("errors"), errors}};
+        {QStringLiteral("errors"), errors},
+    };
 }
 
 // Run the flash to completion synchronously via the async->sync bridge. The
@@ -1461,7 +1524,7 @@ AppActionResult runFlash(const QString& image_path,
     FlashCoordinator coordinator;
     AsyncActionInvocation inv(kFlashTimeoutMs, should_cancel);
     bool stop_requested = false;
-    inv.setStopRequest([&coordinator, &stop_requested]() {
+    inv.setStopRequest([&coordinator, &stop_requested] {
         stop_requested = true;
         coordinator.cancel();
     });
@@ -1476,19 +1539,23 @@ AppActionResult runFlash(const QString& image_path,
                              : stop_requested
                                  ? QStringLiteral("Flash to %1 was canceled").arg(device_path)
                                  : QStringLiteral("Flash to %1 failed").arg(device_path);
-                         inv.finish({ok, message, serializeFlashResult(result, device_path)});
+                         inv.finish({
+                             .success = ok,
+                             .message = message,
+                             .data = serializeFlashResult(result, device_path),
+                         });
                      });
     QObject::connect(&coordinator,
                      &FlashCoordinator::flashError,
                      inv.context(),
-                     [&inv](const QString& error) { inv.finish({false, error, {}}); });
+                     [&inv](const QString& error) { inv.finish(appActionFailure(error)); });
 
-    const AppActionResult result = inv.run([&coordinator, &inv, image_path, device_path]() {
+    const AppActionResult result = inv.run([&coordinator, &inv, image_path, device_path] {
         // startFlash emits flashError synchronously (same-thread, direct) on an early
         // failure, which finishes the invocation; only synthesize an error if it
         // returned false without doing so.
         if (!coordinator.startFlash(image_path, QStringList{device_path}) && !inv.isDone()) {
-            inv.finish({false, QStringLiteral("Flash failed to start"), {}});
+            inv.finish(appActionFailure(QStringLiteral("Flash failed to start")));
         }
     });
     coordinator.cancel();  // stop any in-flight write before teardown (no-op if done)
@@ -1498,24 +1565,23 @@ AppActionResult runFlash(const QString& image_path,
 AppActionResult flashImage(const QJsonObject& args, const AppActionCancelCheck& should_cancel) {
     const QString image_path = args.value(QStringLiteral("image_path")).toString().trimmed();
     if (image_path.isEmpty() || !args.value(QStringLiteral("disk_number")).isDouble()) {
-        return {false,
-                QStringLiteral("flash_image requires 'image_path' and a numeric 'disk_number'"),
-                {}};
+        return appActionFailure(
+            QStringLiteral("flash_image requires 'image_path' and a numeric 'disk_number'"));
     }
     if (isNetworkOrDevicePath(image_path)) {
-        return {false, QStringLiteral("flash_image does not allow a network/UNC image path"), {}};
+        return appActionFailure(
+            QStringLiteral("flash_image does not allow a network/UNC image path"));
     }
     const QFileInfo info(image_path);
     // Screen the leaf AND ancestors for a reparse point before the following isFile() stat (a
     // symlink/junction -- at the image OR any ancestor -- to a UNC image would leak the NTLM hash).
     if (pathReparseUnsafe(image_path)) {
-        return {false,
-                QStringLiteral("image_path must not be a symlink or junction (or under one): %1")
-                    .arg(image_path),
-                {}};
+        return appActionFailure(
+            QStringLiteral("image_path must not be a symlink or junction (or under one): %1")
+                .arg(image_path));
     }
     if (!info.isFile()) {
-        return {false, QStringLiteral("No such image file: %1").arg(image_path), {}};
+        return appActionFailure(QStringLiteral("No such image file: %1").arg(image_path));
     }
     // Before the inventory or any device: this action only writes raw, and the answer does not
     // depend on the target.
@@ -1524,7 +1590,7 @@ AppActionResult flashImage(const QJsonObject& args, const AppActionCancelCheck& 
             ? WindowsUSBCreator::InstallImageCheck::NotFound
             : WindowsUSBCreator::checkInstallImage(image_path);
     if (const QString refusal = flashImageRefusal(install_image); !refusal.isEmpty()) {
-        return {false, refusal, {}};
+        return appActionFailure(refusal);
     }
     const int disk_number = args.value(QStringLiteral("disk_number")).toInt(-1);
 
@@ -1542,18 +1608,28 @@ AppActionResult flashImage(const QJsonObject& args, const AppActionCancelCheck& 
 QJsonObject flashParamsSchema() {
     QJsonObject disk_prop{
         {QStringLiteral("type"), QStringLiteral("integer")},
-        {QStringLiteral("description"),
-         QStringLiteral("Physical disk number to OVERWRITE (from partition.list_inventory). The "
-                        "system/boot disk and read-only disks are always refused.")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("Physical disk number to OVERWRITE (from partition.list_inventory). The "
+                           "system/boot disk and read-only disks are always refused."),
+        },
+    };
     QJsonObject properties{
-        {QStringLiteral("image_path"),
-         stringProp(QStringLiteral("Absolute path to the local disk-image file to write"))},
-        {QStringLiteral("disk_number"), disk_prop}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("image_path"), QStringLiteral("disk_number")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("image_path"),
+            stringProp(QStringLiteral("Absolute path to the local disk-image file to write")),
+        },
+        {QStringLiteral("disk_number"), disk_prop},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{QStringLiteral("image_path"), QStringLiteral("disk_number")},
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -1606,7 +1682,8 @@ bool isExecutableOrAutoRunExtension(const QString& ext) {
         QStringLiteral("msi"), QStringLiteral("msp"), QStringLiteral("lnk"), QStringLiteral("url"),
         QStringLiteral("dll"), QStringLiteral("cpl"), QStringLiteral("hta"), QStringLiteral("reg"),
         QStringLiteral("msc"), QStringLiteral("scf"), QStringLiteral("pif"), QStringLiteral("sct"),
-        QStringLiteral("jar")};
+        QStringLiteral("jar"),
+    };
     return kBlocked.contains(ext.toLower());
 }
 
@@ -1623,11 +1700,9 @@ std::optional<AppActionResult> readCandidateExtent(const QJsonObject& obj,
     off = obj.value(QStringLiteral("offset_bytes")).toDouble(-1.0);
     size = obj.value(QStringLiteral("size_bytes")).toDouble(-1.0);
     if (!(off >= 0.0) || !(size > 0.0) || std::floor(off) != off || std::floor(size) != size) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "each candidate needs whole-number offset_bytes >= 0 and "
-                                   "size_bytes > 0"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("each candidate needs whole-number offset_bytes >= 0 and "
+                           "size_bytes > 0"));
     }
     return std::nullopt;
 }
@@ -1638,7 +1713,7 @@ std::optional<AppActionResult> parseRecoverCandidates(const QJsonArray& raw,
                                                       bool& truncated) {
     truncated = false;
     double total_size = 0.0;
-    for (const QJsonValue& value : raw) {
+    for (const QJsonValue value : raw) {
         if (out.size() >= kMaxRestoreCandidates) {
             truncated = true;
             break;
@@ -1651,15 +1726,12 @@ std::optional<AppActionResult> parseRecoverCandidates(const QJsonArray& raw,
             return *extent_error;
         }
         if (size > static_cast<double>(sak::kFileRecoveryDefaultMaxCandidateBytes)) {
-            return AppActionResult{
-                false,
-                QStringLiteral("a candidate size_bytes exceeds the per-file recovery limit"),
-                {}};
+            return appActionFailure(
+                QStringLiteral("a candidate size_bytes exceeds the per-file recovery limit"));
         }
         if (off + size > static_cast<double>(image_size)) {
-            return AppActionResult{false,
-                                   QStringLiteral("a candidate byte range falls outside the image"),
-                                   {}};
+            return appActionFailure(
+                QStringLiteral("a candidate byte range falls outside the image"));
         }
         // Bound the TOTAL bytes written, not just per-file + count: a real carve yields
         // non-overlapping candidates whose sizes sum to at most the image size. Capping the sum at
@@ -1667,11 +1739,10 @@ std::optional<AppActionResult> parseRecoverCandidates(const QJsonArray& raw,
         // disk-filling write (the sibling ops cap file COUNT for the same reason).
         total_size += size;
         if (total_size > static_cast<double>(image_size)) {
-            return AppActionResult{false,
-                                   QStringLiteral("the combined candidate size exceeds the image "
-                                                  "size (overlapping or duplicated ranges are not "
-                                                  "recoverable)"),
-                                   {}};
+            return appActionFailure(
+                QStringLiteral("the combined candidate size exceeds the image "
+                               "size (overlapping or duplicated ranges are not "
+                               "recoverable)"));
         }
         sak::FileRecoveryCandidate candidate;
         candidate.offset_bytes = static_cast<uint64_t>(off);
@@ -1679,19 +1750,17 @@ std::optional<AppActionResult> parseRecoverCandidates(const QJsonArray& raw,
         candidate.extension =
             sanitizeRecoverExtension(obj.value(QStringLiteral("extension")).toString());
         if (isExecutableOrAutoRunExtension(candidate.extension)) {
-            return AppActionResult{
-                false,
+            return appActionFailure(
                 QStringLiteral("a candidate extension '%1' is an executable/auto-run type and is "
                                "not allowed for a headless recovery")
-                    .arg(candidate.extension),
-                {}};
+                    .arg(candidate.extension));
         }
         candidate.id = recoveredBaseName(candidate.offset_bytes, candidate.extension);
         out.append(std::move(candidate));
     }
     if (out.isEmpty()) {
-        return AppActionResult{
-            false, QStringLiteral("restore_recoverable requires at least one candidate"), {}};
+        return appActionFailure(
+            QStringLiteral("restore_recoverable requires at least one candidate"));
     }
     return std::nullopt;
 }
@@ -1745,17 +1814,26 @@ AppActionResult buildRestoreResult(const sak::FileRecoveryRestoreResult& res,
         {QStringLiteral("source_opened_read_only"), res.source_opened_read_only},
         {QStringLiteral("source_not_mutated"), res.source_not_mutated},
         {QStringLiteral("source_hash_covered_whole"), res.source_hash_covered_whole},
-        {QStringLiteral("restored_paths"),
-         jsonStringArrayCapped(res.restored_paths, kMaxRestoreCandidates)},
-        {QStringLiteral("warnings"), jsonStringArrayCapped(res.warnings, kMaxReportedListEntries)}};
+        {
+            QStringLiteral("restored_paths"),
+            jsonStringArrayCapped(res.restored_paths, kMaxRestoreCandidates),
+        },
+        {QStringLiteral("warnings"), jsonStringArrayCapped(res.warnings, kMaxReportedListEntries)},
+    };
     if (restored > 0 && res.source_opened_read_only && res.source_not_mutated &&
         res.source_hash_covered_whole) {
-        return {true,
-                QStringLiteral("Recovered %1 of %2 to %3")
-                    .arg(QString::number(restored), filesCount(requested), destination),
-                data};
+        return {
+            .success = true,
+            .message = QStringLiteral("Recovered %1 of %2 to %3")
+                           .arg(QString::number(restored), filesCount(requested), destination),
+            .data = data,
+        };
     }
-    return {false, QStringLiteral("Recovery failed: %1").arg(restoreFailureReason(res)), data};
+    return {
+        .success = false,
+        .message = QStringLiteral("Recovery failed: %1").arg(restoreFailureReason(res)),
+        .data = data,
+    };
 }
 
 AppActionResult restoreRecoverable(const QJsonObject& args) {
@@ -1765,11 +1843,13 @@ AppActionResult restoreRecoverable(const QJsonObject& args) {
     if (const std::optional<AppActionResult> error =
             validateAttachmentSaveSource(image_path,
                                          destination,
-                                         SaveSourceSpec{kMaxRecoverImageBytes,
-                                                        QStringLiteral("restore_recoverable"),
-                                                        QStringLiteral("image"),
-                                                        QStringLiteral("image_path"),
-                                                        QStringLiteral("destination_directory")})) {
+                                         SaveSourceSpec{
+                                             .max_bytes = kMaxRecoverImageBytes,
+                                             .op_name = QStringLiteral("restore_recoverable"),
+                                             .file_kind = QStringLiteral("image"),
+                                             .src_field = QStringLiteral("image_path"),
+                                             .dir_field = QStringLiteral("destination_directory"),
+                                         })) {
         return *error;
     }
 
@@ -1801,35 +1881,58 @@ QJsonObject restoreRecoverableParamsSchema() {
     QJsonObject candidate_props{
         {QStringLiteral("offset_bytes"), int_prop},
         {QStringLiteral("size_bytes"), int_prop},
-        {QStringLiteral("extension"),
-         stringProp(QStringLiteral("Output file extension (letters/digits only; sanitized)"))}};
-    QJsonObject candidate_item{{QStringLiteral("type"), QStringLiteral("object")},
-                               {QStringLiteral("properties"), candidate_props},
-                               {QStringLiteral("required"),
-                                QJsonArray{QStringLiteral("offset_bytes"),
-                                           QStringLiteral("size_bytes")}},
-                               {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("extension"),
+            stringProp(QStringLiteral("Output file extension (letters/digits only; sanitized)")),
+        },
+    };
+    QJsonObject candidate_item{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), candidate_props},
+        {
+            QStringLiteral("required"),
+            QJsonArray{
+                QStringLiteral("offset_bytes"),
+                QStringLiteral("size_bytes"),
+            },
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
     QJsonObject candidates_prop{
         {QStringLiteral("type"), QStringLiteral("array")},
         {QStringLiteral("items"), candidate_item},
-        {QStringLiteral("description"),
-         QStringLiteral(
-             "Files to recover (from imaging.scan_recoverable): offset_bytes + size_bytes "
-             "locate each file's bytes in the image")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "Files to recover (from imaging.scan_recoverable): offset_bytes + size_bytes "
+                "locate each file's bytes in the image"),
+        },
+    };
     QJsonObject properties{
-        {QStringLiteral("image_path"),
-         stringProp(QStringLiteral(
-             "Absolute path to the offline disk-image FILE to recover from (opened read-only)"))},
-        {QStringLiteral("destination_directory"),
-         stringProp(QStringLiteral("Existing directory to write recovered files into"))},
-        {QStringLiteral("candidates"), candidates_prop}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("image_path"),
-                                   QStringLiteral("destination_directory"),
-                                   QStringLiteral("candidates")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("image_path"),
+            stringProp(QStringLiteral(
+                "Absolute path to the offline disk-image FILE to recover from (opened read-only)")),
+        },
+        {
+            QStringLiteral("destination_directory"),
+            stringProp(QStringLiteral("Existing directory to write recovered files into")),
+        },
+        {QStringLiteral("candidates"), candidates_prop},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{
+                QStringLiteral("image_path"),
+                QStringLiteral("destination_directory"),
+                QStringLiteral("candidates"),
+            },
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Base descriptor for a mutating op: read_only=false, mutating=true, and both
@@ -1866,9 +1969,11 @@ static_assert(kApplyTimeoutMs / sak::kMillisecondsPerSecond > kPartitionLongTask
               "the assistant must not cancel a job the executor still allows");
 
 QJsonObject serializeApplyStep(const PartitionExecutionStep& step) {
-    QJsonObject obj{{QStringLiteral("summary"), step.summary},
-                    {QStringLiteral("success"), step.success},
-                    {QStringLiteral("skipped"), step.skipped}};
+    QJsonObject obj{
+        {QStringLiteral("summary"), step.summary},
+        {QStringLiteral("success"), step.success},
+        {QStringLiteral("skipped"), step.skipped},
+    };
     if (!step.error_message.isEmpty()) {
         obj.insert(QStringLiteral("error"), step.error_message);
     }
@@ -1903,11 +2008,13 @@ QJsonObject serializeApplyResult(const PartitionExecutionResult& result) {
     for (const PartitionExecutionStep& step : result.steps) {
         steps.append(serializeApplyStep(step));
     }
-    return QJsonObject{{QStringLiteral("success"), result.success},
-                       {QStringLiteral("dry_run"), result.dry_run},
-                       {QStringLiteral("cancelled"), result.cancelled},
-                       {QStringLiteral("message"), result.message},
-                       {QStringLiteral("steps"), steps}};
+    return QJsonObject{
+        {QStringLiteral("success"), result.success},
+        {QStringLiteral("dry_run"), result.dry_run},
+        {QStringLiteral("cancelled"), result.cancelled},
+        {QStringLiteral("message"), result.message},
+        {QStringLiteral("steps"), steps},
+    };
 }
 
 // Validate the numeric args + require confirm_layout_hash. Returns an error result to
@@ -1924,14 +2031,12 @@ std::optional<AppActionResult> partitionByteFieldError(const QJsonObject& args, 
     }
     const QJsonValue value = args.value(name);
     if (!value.isDouble()) {
-        return AppActionResult{false, QStringLiteral("%1 must be a number of bytes").arg(name), {}};
+        return appActionFailure(QStringLiteral("%1 must be a number of bytes").arg(name));
     }
     const double bytes = value.toDouble();
     if (!(bytes >= 0.0) || std::isinf(bytes) || std::floor(bytes) != bytes) {
-        return AppActionResult{
-            false,
-            QStringLiteral("%1 must be a finite, non-negative, whole number of bytes").arg(name),
-            {}};
+        return appActionFailure(
+            QStringLiteral("%1 must be a finite, non-negative, whole number of bytes").arg(name));
     }
     return std::nullopt;
 }
@@ -1954,22 +2059,16 @@ std::optional<AppActionResult> nonNegativeByteArgsError(const QJsonObject& args)
 std::optional<AppActionResult> partitionApplyGateArgsError(const QJsonObject& args) {
     if (args.contains(QStringLiteral("payload")) &&
         !args.value(QStringLiteral("payload")).isObject()) {
-        return AppActionResult{false,
-                               QStringLiteral("payload must be an object of operation fields"),
-                               {}};
+        return appActionFailure(QStringLiteral("payload must be an object of operation fields"));
     }
     if (args.value(QStringLiteral("confirm_layout_hash")).toString().trimmed().isEmpty()) {
-        return AppActionResult{
-            false,
+        return appActionFailure(
             QStringLiteral("apply_operation requires 'confirm_layout_hash' (the layout_hash from a "
-                           "prior list_inventory/preview_operation, to detect layout drift)"),
-            {}};
+                           "prior list_inventory/preview_operation, to detect layout drift)"));
     }
     if (args.contains(QStringLiteral("dry_run")) &&
         !args.value(QStringLiteral("dry_run")).isBool()) {
-        return AppActionResult{false,
-                               QStringLiteral("dry_run must be a boolean (true or false)"),
-                               {}};
+        return appActionFailure(QStringLiteral("dry_run must be a boolean (true or false)"));
     }
     return std::nullopt;
 }
@@ -1984,13 +2083,9 @@ AppActionResult cancelledApplyResult(const PartitionExecutionResult& result) {
                    !step.stop_cleanup_not_removed.isEmpty();
         });
     if (!worth_reporting) {
-        return {
-            .success = false,
-            .message = QStringLiteral("Partition apply was canceled"),
-            .data = {},
-        };
+        return appActionFailure(QStringLiteral("Partition apply was canceled"));
     }
-    return {false, result.message, serializeApplyResult(result)};
+    return {.success = false, .message = result.message, .data = serializeApplyResult(result)};
 }
 
 AppActionResult applyResultFromExecution(const PartitionExecutionResult& result,
@@ -2008,7 +2103,7 @@ AppActionResult applyResultFromExecution(const PartitionExecutionResult& result,
                                 .arg(description)
                                 .arg(result.success ? QStringLiteral("OK")
                                                     : QStringLiteral("FAILED"));
-    return {result.success, message, serializeApplyResult(result)};
+    return {.success = result.success, .message = message, .data = serializeApplyResult(result)};
 }
 
 // Validate the op against the safety validator, then run it on a WORKER THREAD via the
@@ -2033,20 +2128,17 @@ AppActionResult runApplyOperation(const ParsedPartitionOp& parsed,
     const auto requested = assistantPartitionOperation(
         parsed.type, pt, args.value(QStringLiteral("payload")).toObject(), inventory);
     if (!requested) {
-        return {false, requested.error(), {}};
+        return appActionFailure(requested.error());
     }
     const PartitionOperation& op = *requested;
 
     // Independent of the OS-disk guard: refuse an op the safety validator blocks (the
     // same rules preview_operation reports), so a knowingly-invalid or
     // protected-partition op never reaches the executor.
-    const PartitionSafetyValidator validator;
-    const PartitionValidationResult validation = validator.validate(inventory, op);
+    const PartitionValidationResult validation = PartitionSafetyValidator::validate(inventory, op);
     if (!validation.allowed()) {
-        return {false,
-                QStringLiteral("Operation is blocked by the safety validator: %1")
-                    .arg(validation.blockers.join(QStringLiteral("; "))),
-                {}};
+        return appActionFailure(QStringLiteral("Operation is blocked by the safety validator: %1")
+                                    .arg(validation.blockers.join(QStringLiteral("; "))));
     }
 
     // worker declared BEFORE inv so it is destroyed AFTER inv: by the time the worker
@@ -2058,19 +2150,16 @@ AppActionResult runApplyOperation(const ParsedPartitionOp& parsed,
         QVector<PartitionOperation>{op}, dry_run, /*use_elevation=*/!dry_run);
     PartitionApplyWorker& worker = *owned_worker;
     AsyncActionInvocation inv(kApplyTimeoutMs, should_cancel);
-    inv.setStopRequest([&worker]() { worker.cancelExecution(); });
-    QObject::connect(&worker,
-                     &WorkerBase::finished,
-                     inv.context(),
-                     [&inv, &worker, type, description, dry_run]() {
-                         inv.finish(
-                             applyResultFromExecution(worker.result(), type, description, dry_run));
-                     });
+    inv.setStopRequest([&worker] { worker.cancelExecution(); });
+    QObject::connect(
+        &worker, &WorkerBase::finished, inv.context(), [&inv, &worker, type, description, dry_run] {
+            inv.finish(applyResultFromExecution(worker.result(), type, description, dry_run));
+        });
     QObject::connect(&worker,
                      &WorkerBase::failed,
                      inv.context(),
-                     [&inv](int, const QString& error) { inv.finish({false, error, {}}); });
-    QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv, &worker]() {
+                     [&inv](int, const QString& error) { inv.finish(appActionFailure(error)); });
+    QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv, &worker] {
         inv.finish(cancelledApplyResult(worker.result()));
     });
 
@@ -2078,7 +2167,7 @@ AppActionResult runApplyOperation(const ParsedPartitionOp& parsed,
     // and never runs execute(), so no signal fires and inv.run() falls back to its timeout.
     // Accepted (matches the organizer/search worker path): a launch failure needs thread
     // exhaustion and merely delays the failure result rather than misreporting it.
-    const AppActionResult result = inv.run([&worker]() { worker.start(); });
+    const AppActionResult result = inv.run([&worker] { worker.start(); });
     worker.cancelExecution();  // cooperative cancel on timeout/teardown before the release joins
     return result;
 }
@@ -2088,10 +2177,9 @@ AppActionResult applyPartitionOperation(const QJsonObject& args,
     const QString type_name = args.value(QStringLiteral("operation")).toString().trimmed();
     const std::optional<ParsedPartitionOp> parsed = parsePartitionOpType(type_name);
     if (!parsed) {
-        return {false,
-                QStringLiteral("Unsupported or missing operation '%1'. Supported: %2")
-                    .arg(type_name, supportedPartitionOpTypes()),
-                {}};
+        return appActionFailure(
+            QStringLiteral("Unsupported or missing operation '%1'. Supported: %2")
+                .arg(type_name, supportedPartitionOpTypes()));
     }
     if (const std::optional<AppActionResult> error = validatePartitionApplyArgs(args)) {
         return *error;
@@ -2114,45 +2202,72 @@ AppActionResult applyPartitionOperation(const QJsonObject& args,
 
 QJsonObject applyParamsSchema() {
     const auto intProp = [](const QString& description) {
-        return QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
-                           {QStringLiteral("description"), description}};
+        return QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("integer")},
+            {QStringLiteral("description"), description},
+        };
     };
-    QJsonObject payload_prop{{QStringLiteral("type"), QStringLiteral("object")},
-                             {QStringLiteral("description"),
-                              partitionOperationPayloadDescription()},
-                             {QStringLiteral("additionalProperties"), true}};
+    QJsonObject payload_prop{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("description"),
+            partitionOperationPayloadDescription(),
+        },
+        {QStringLiteral("additionalProperties"), true},
+    };
     QJsonObject dry_prop{
         {QStringLiteral("type"), QStringLiteral("boolean")},
-        {QStringLiteral("description"),
-         QStringLiteral("If true, return the exact script this operation WOULD run WITHOUT "
-                        "elevating or writing (plan only). If false (default), apply it for real "
-                        "(elevated, ERASES data) once the human confirm is granted.")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "If true, return the exact script this operation WOULD run WITHOUT "
+                "elevating or writing (plan only). If false (default), apply it for real "
+                "(elevated, ERASES data) once the human confirm is granted."),
+        },
+    };
     QJsonObject properties{
-        {QStringLiteral("operation"),
-         stringProp(QStringLiteral("Operation to apply (one of: ") + supportedPartitionOpTypes() +
-                    QStringLiteral(")"))},
-        {QStringLiteral("disk_number"),
-         intProp(
-             QStringLiteral("Target disk number (from list_inventory). The OS/system, "
-                            "dynamic/Storage-Spaces, and read-only disks are always refused."))},
-        {QStringLiteral("partition_number"),
-         intProp(QStringLiteral("Target partition number (1-based) for a partition-scoped op"))},
-        {QStringLiteral("offset_bytes"),
-         intProp(QStringLiteral("Byte offset of the unallocated region for a create"))},
+        {
+            QStringLiteral("operation"),
+            stringProp(QStringLiteral("Operation to apply (one of: ") +
+                       supportedPartitionOpTypes() + QStringLiteral(")")),
+        },
+        {
+            QStringLiteral("disk_number"),
+            intProp(
+                QStringLiteral("Target disk number (from list_inventory). The OS/system, "
+                               "dynamic/Storage-Spaces, and read-only disks are always refused.")),
+        },
+        {
+            QStringLiteral("partition_number"),
+            intProp(QStringLiteral("Target partition number (1-based) for a partition-scoped op")),
+        },
+        {
+            QStringLiteral("offset_bytes"),
+            intProp(QStringLiteral("Byte offset of the unallocated region for a create")),
+        },
         {QStringLiteral("size_bytes"), intProp(QStringLiteral("Size in bytes where applicable"))},
         {QStringLiteral("payload"), payload_prop},
-        {QStringLiteral("confirm_layout_hash"),
-         stringProp(QStringLiteral("The layout_hash observed from a prior list_inventory or "
-                                   "preview_operation; the apply is REFUSED if the disk layout "
-                                   "changed since (drift guard)"))},
-        {QStringLiteral("dry_run"), dry_prop}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("operation"),
-                                   QStringLiteral("disk_number"),
-                                   QStringLiteral("confirm_layout_hash")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("confirm_layout_hash"),
+            stringProp(QStringLiteral("The layout_hash observed from a prior list_inventory or "
+                                      "preview_operation; the apply is REFUSED if the disk layout "
+                                      "changed since (drift guard)")),
+        },
+        {QStringLiteral("dry_run"), dry_prop},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{
+                QStringLiteral("operation"),
+                QStringLiteral("disk_number"),
+                QStringLiteral("confirm_layout_hash"),
+            },
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -2167,13 +2282,19 @@ constexpr int kUwpUninstallTimeoutMs = 3 * 60 * 1000;
 constexpr int kWin32UninstallTimeoutMs = 22 * 60 * 1000;
 
 QJsonObject uninstallProgramParamsSchema(const QString& name_description) {
-    QJsonObject name_prop{{QStringLiteral("type"), QStringLiteral("string")},
-                          {QStringLiteral("description"), name_description}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"),
-                        QJsonObject{{QStringLiteral("program_name"), name_prop}}},
-                       {QStringLiteral("required"), QJsonArray{QStringLiteral("program_name")}},
-                       {QStringLiteral("additionalProperties"), false}};
+    QJsonObject name_prop{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), name_description},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("properties"),
+            QJsonObject{{QStringLiteral("program_name"), name_prop}},
+        },
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("program_name")}},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Drive a prepared UninstallWorker to completion with a hard timeout and a real cancel, then
@@ -2188,7 +2309,7 @@ AppActionResult driveUninstallWorker(UninstallWorker& worker,
                                      int timeout_ms,
                                      const AppActionCancelCheck& should_cancel) {
     AsyncActionInvocation inv(timeout_ms, should_cancel);
-    inv.setStopRequest([&worker]() { worker.requestStop(); });
+    inv.setStopRequest([&worker] { worker.requestStop(); });
     QObject::connect(&worker,
                      &UninstallWorker::uninstallComplete,
                      inv.context(),
@@ -2197,27 +2318,29 @@ AppActionResult driveUninstallWorker(UninstallWorker& worker,
                                          UninstallReport::UninstallResult::Success;
                          const QJsonObject data{
                              {QStringLiteral("program"), name},
-                             {QStringLiteral("result"),
-                              ok ? QStringLiteral("success") : QStringLiteral("failed")},
-                             {QStringLiteral("leftovers_found"), report.foundLeftovers.size()}};
-                         inv.finish({ok,
-                                     ok ? QStringLiteral("Uninstalled '%1'").arg(name)
-                                        : QStringLiteral("Uninstall of '%1' failed").arg(name),
-                                     data});
+                             {
+                                 QStringLiteral("result"),
+                                 ok ? QStringLiteral("success") : QStringLiteral("failed"),
+                             },
+                             {QStringLiteral("leftovers_found"), report.foundLeftovers.size()},
+                         };
+                         inv.finish({
+                             .success = ok,
+                             .message = ok ? QStringLiteral("Uninstalled '%1'").arg(name)
+                                           : QStringLiteral("Uninstall of '%1' failed").arg(name),
+                             .data = data,
+                         });
                      });
     QObject::connect(
         &worker, &WorkerBase::failed, inv.context(), [&inv, name](int, const QString& error) {
-            inv.finish(
-                {false,
-                 error.isEmpty() ? QStringLiteral("Uninstall of '%1' failed").arg(name) : error,
-                 {}});
+            inv.finish(appActionFailure(
+                error.isEmpty() ? QStringLiteral("Uninstall of '%1' failed").arg(name) : error));
         });
-    QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv]() {
-        inv.finish(
-            {.success = false, .message = QStringLiteral("Uninstall was canceled"), .data = {}});
+    QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv] {
+        inv.finish(appActionFailure(QStringLiteral("Uninstall was canceled")));
     });
 
-    const AppActionResult result = inv.run([&worker]() { worker.start(); });
+    const AppActionResult result = inv.run([&worker] { worker.start(); });
     worker.requestStop();
     return result;
 }
@@ -2231,10 +2354,9 @@ std::optional<AppActionResult> resolveUwpProgram(const QString& name, ProgramInf
     bool scan_ok = true;
     const QVector<ProgramInfo> packages = enumerator.enumerateUwpPackagesSync(scan_ok);
     if (!scan_ok) {
-        return AppActionResult{false,
-                               QStringLiteral("Could not enumerate installed Store/UWP apps "
-                                              "(package scan failed); refusing to uninstall"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("Could not enumerate installed Store/UWP apps "
+                           "(package scan failed); refusing to uninstall"));
     }
     QVector<ProgramInfo> matches;
     for (const ProgramInfo& program : packages) {
@@ -2243,26 +2365,21 @@ std::optional<AppActionResult> resolveUwpProgram(const QString& name, ProgramInf
         }
     }
     if (matches.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("No installed Store/UWP app named '%1' (for a Win32 "
-                                              "program use software.uninstall_program)")
-                                   .arg(name),
-                               {}};
+        return appActionFailure(QStringLiteral("No installed Store/UWP app named '%1' (for a Win32 "
+                                               "program use software.uninstall_program)")
+                                    .arg(name));
     }
     if (matches.size() > 1) {
-        return AppActionResult{false,
-                               QStringLiteral("'%1' matches %2 installed packages; use a more "
-                                              "specific name")
-                                   .arg(name)
-                                   .arg(matches.size()),
-                               {}};
+        return appActionFailure(QStringLiteral("'%1' matches %2 installed packages; use a more "
+                                               "specific name")
+                                    .arg(name)
+                                    .arg(matches.size()));
     }
     out = matches.first();
     if (!isSafePackageFullName(out.packageFullName)) {
-        return AppActionResult{false,
-                               QStringLiteral("The resolved package has no valid PackageFullName; "
-                                              "cannot uninstall it safely"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("The resolved package has no valid PackageFullName; "
+                           "cannot uninstall it safely"));
     }
     return std::nullopt;
 }
@@ -2318,7 +2435,8 @@ AppActionResult uninstallUwpApp(const QJsonObject& args,
                                 const AppActionCancelCheck& should_cancel) {
     const QString name = args.value(QStringLiteral("program_name")).toString().trimmed();
     if (name.isEmpty()) {
-        return {false, QStringLiteral("uninstall_uwp_app requires a 'program_name' argument"), {}};
+        return appActionFailure(
+            QStringLiteral("uninstall_uwp_app requires a 'program_name' argument"));
     }
     ProgramInfo program;
     if (const std::optional<AppActionResult> error = resolveUwpProgram(name, program)) {
@@ -2336,7 +2454,8 @@ AppActionResult uninstallWin32Program(const QJsonObject& args,
                                       const AppActionCancelCheck& should_cancel) {
     const QString name = args.value(QStringLiteral("program_name")).toString().trimmed();
     if (name.isEmpty()) {
-        return {false, QStringLiteral("uninstall_program requires a 'program_name' argument"), {}};
+        return appActionFailure(
+            QStringLiteral("uninstall_program requires a 'program_name' argument"));
     }
     ProgramInfo program;
     if (const std::optional<AppActionResult> error = resolveWin32Program(name, program)) {
@@ -2414,7 +2533,8 @@ std::optional<LeftoverItem::Type> leftoverTypeFromString(const QString& raw) {
         {QStringLiteral("scheduled_task"), LeftoverItem::Type::ScheduledTask},
         {QStringLiteral("firewall_rule"), LeftoverItem::Type::FirewallRule},
         {QStringLiteral("startup_entry"), LeftoverItem::Type::StartupEntry},
-        {QStringLiteral("shell_extension"), LeftoverItem::Type::ShellExtension}};
+        {QStringLiteral("shell_extension"), LeftoverItem::Type::ShellExtension},
+    };
     const auto it = kMap.constFind(raw.toLower());
     if (it == kMap.constEnd()) {
         return std::nullopt;
@@ -2492,8 +2612,10 @@ AppActionResult buildCleanupResult(int items_total, const CleanupTally& tally) {
         {QStringLiteral("error_count"), tally.errors.size()},
         {QStringLiteral("errors"), jsonStringArrayCapped(tally.errors, kMaxReportedListEntries)},
         {QStringLiteral("permanently_deleted_count"), tally.recycle_fallback_paths.size()},
-        {QStringLiteral("permanently_deleted"),
-         jsonStringArrayCapped(tally.recycle_fallback_paths, kMaxReportedListEntries)},
+        {
+            QStringLiteral("permanently_deleted"),
+            jsonStringArrayCapped(tally.recycle_fallback_paths, kMaxReportedListEntries),
+        },
         {QStringLiteral("items"), tally.per_item},
         {QStringLiteral("journal_id"), journalIdOf(tally.journal_file)},
         {QStringLiteral("footprint_verification"), tally.verification},
@@ -2513,7 +2635,7 @@ AppActionResult buildCleanupResult(int items_total, const CleanupTally& tally) {
             QStringLiteral(" (PERMANENTLY deleted %1 that could NOT be sent to the Recycle Bin)")
                 .arg(itemsCount(tally.recycle_fallback_paths.size()));
     }
-    return {ok, message, data};
+    return {.success = ok, .message = message, .data = data};
 }
 
 // The journal the run wrote, then -- on WorkerBase::finished, which fires after execute() returns,
@@ -2527,7 +2649,7 @@ void connectCleanupOutcome(CleanupWorker& worker,
                      &CleanupWorker::journalWritten,
                      inv.context(),
                      [&tally](const QString& file) { tally.journal_file = file; });
-    QObject::connect(&worker, &WorkerBase::finished, inv.context(), [&inv, &items, &tally]() {
+    QObject::connect(&worker, &WorkerBase::finished, inv.context(), [&inv, &items, &tally] {
         tally.verification = verifyCleanedFootprints(items);
         inv.finish(buildCleanupResult(static_cast<int>(items.size()), tally));
     });
@@ -2554,7 +2676,7 @@ AppActionResult runCleanupWorker(const QVector<LeftoverItem>& items,
     worker.setRequireRecoverable(use_recycle_bin);
     worker.setConfirmedAccounts(confirmed_accounts);
     AsyncActionInvocation inv(kCleanupTimeoutMs, should_cancel);
-    inv.setStopRequest([&worker]() { worker.requestStop(); });
+    inv.setStopRequest([&worker] { worker.requestStop(); });
     CleanupTally tally;
 
     QObject::connect(&worker,
@@ -2562,8 +2684,10 @@ AppActionResult runCleanupWorker(const QVector<LeftoverItem>& items,
                      inv.context(),
                      [&tally](const QString& path, bool ok) {
                          if (tally.per_item.size() < kMaxCleanupItems) {
-                             QJsonObject item{{QStringLiteral("path"), clampCleanupLine(path)},
-                                              {QStringLiteral("success"), ok}};
+                             QJsonObject item{
+                                 {QStringLiteral("path"), clampCleanupLine(path)},
+                                 {QStringLiteral("success"), ok},
+                             };
                              const QString error = tally.errors_by_path.value(path);
                              if (!error.isEmpty()) {
                                  item.insert(QStringLiteral("error"), clampCleanupLine(error));
@@ -2595,14 +2719,14 @@ AppActionResult runCleanupWorker(const QVector<LeftoverItem>& items,
     connectCleanupOutcome(worker, inv, items, tally);
     QObject::connect(
         &worker, &WorkerBase::failed, inv.context(), [&inv](int, const QString& error) {
-            inv.finish({false, error.isEmpty() ? QStringLiteral("Cleanup failed") : error, {}});
+            inv.finish(
+                appActionFailure(error.isEmpty() ? QStringLiteral("Cleanup failed") : error));
         });
-    QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv]() {
-        inv.finish(
-            {.success = false, .message = QStringLiteral("Cleanup was canceled"), .data = {}});
+    QObject::connect(&worker, &WorkerBase::cancelled, inv.context(), [&inv] {
+        inv.finish(appActionFailure(QStringLiteral("Cleanup was canceled")));
     });
 
-    const AppActionResult result = inv.run([&worker]() { worker.start(); });
+    const AppActionResult result = inv.run([&worker] { worker.start(); });
     worker.requestStop();
     return result;
 }
@@ -2647,7 +2771,9 @@ constexpr int kMaxRefusalListEntries = 20;
 
 // Result for a batch blocked because items were not produced by a prior scan (proof-of-scan gate).
 AppActionResult provenanceRefusalResult(const QStringList& unscanned, int total) {
-    return {false,
+    return {
+        .success = false,
+        .message =
             QStringLiteral(
                 "Refused: no prior software.scan_leftovers in this session produced %1 of %2; "
                 "run scan_leftovers for this program first (its output is the safe "
@@ -2655,10 +2781,18 @@ AppActionResult provenanceRefusalResult(const QStringList& unscanned, int total)
                 .arg(unscanned.size())
                 .arg(itemsCount(total))
                 .arg(unscanned.mid(0, kRefusalMessagePreviewCount).join(QStringLiteral("; "))),
-            QJsonObject{{QStringLiteral("unscanned"),
-                         jsonStringArrayCapped(unscanned, kMaxRefusalListEntries)},
-                        {QStringLiteral("hint"),
-                         QStringLiteral("call software.scan_leftovers for this program first")}}};
+        .data =
+            QJsonObject{
+                {
+                    QStringLiteral("unscanned"),
+                    jsonStringArrayCapped(unscanned, kMaxRefusalListEntries),
+                },
+                {
+                    QStringLiteral("hint"),
+                    QStringLiteral("call software.scan_leftovers for this program first"),
+                },
+            },
+    };
 }
 
 constexpr qsizetype kMaxEchoedSidChars = 80;  // how much of a bad confirm_accounts entry is echoed
@@ -2691,17 +2825,15 @@ std::expected<QStringList, QString> confirmedAccountsArg(const QJsonObject& args
 AppActionResult cleanLeftovers(const QJsonObject& args, const AppActionCancelCheck& should_cancel) {
     const QJsonValue items_val = args.value(QStringLiteral("items"));
     if (!items_val.isArray()) {
-        return {false, QStringLiteral("clean_leftovers requires an 'items' array"), {}};
+        return appActionFailure(QStringLiteral("clean_leftovers requires an 'items' array"));
     }
     const QJsonArray items_arr = items_val.toArray();
     if (items_arr.isEmpty()) {
-        return {false, QStringLiteral("clean_leftovers 'items' array is empty"), {}};
+        return appActionFailure(QStringLiteral("clean_leftovers 'items' array is empty"));
     }
     if (items_arr.size() > kMaxCleanupItems) {
-        return {false,
-                QStringLiteral("clean_leftovers accepts at most %1 items per call")
-                    .arg(kMaxCleanupItems),
-                {}};
+        return appActionFailure(QStringLiteral("clean_leftovers accepts at most %1 items per call")
+                                    .arg(kMaxCleanupItems));
     }
 
 
@@ -2715,14 +2847,22 @@ AppActionResult cleanLeftovers(const QJsonObject& args, const AppActionCancelChe
     // clears the fail-closed screen. The denylist (protected/invalid) takes priority over the
     // proof-of-scan gate.
     if (!refusals.isEmpty()) {
-        return {false,
+        return {
+            .success = false,
+            .message =
                 QStringLiteral("Refused: %1 of %2 would target protected/invalid resources; no "
                                "deletion performed. %3")
                     .arg(refusals.size())
                     .arg(itemsCount(items_arr.size()))
                     .arg(refusals.mid(0, kRefusalMessagePreviewCount).join(QStringLiteral("; "))),
-                QJsonObject{{QStringLiteral("refused"),
-                             jsonStringArrayCapped(refusals, kMaxRefusalListEntries)}}};
+            .data =
+                QJsonObject{
+                    {
+                        QStringLiteral("refused"),
+                        jsonStringArrayCapped(refusals, kMaxRefusalListEntries),
+                    },
+                },
+        };
     }
     if (!unscanned.isEmpty()) {
         return provenanceRefusalResult(unscanned, static_cast<int>(items_arr.size()));
@@ -2736,57 +2876,85 @@ AppActionResult cleanLeftovers(const QJsonObject& args, const AppActionCancelChe
     const bool use_recycle_bin = args.value(QStringLiteral("use_recycle_bin")).toBool(true);
     const auto accounts = confirmedAccountsArg(args);
     if (!accounts) {
-        return {.success = false, .message = accounts.error(), .data = {}};
+        return appActionFailure(accounts.error());
     }
     return runCleanupWorker(items, use_recycle_bin, *accounts, should_cancel);
 }
 
-QJsonObject cleanLeftoversParamsSchema() {
-    QJsonObject type_prop{{QStringLiteral("type"), QStringLiteral("string")},
-                          {QStringLiteral("enum"),
-                           QJsonArray{QStringLiteral("file"),
-                                      QStringLiteral("folder"),
-                                      QStringLiteral("registry_key"),
-                                      QStringLiteral("registry_value"),
-                                      QStringLiteral("service"),
-                                      QStringLiteral("scheduled_task"),
-                                      QStringLiteral("firewall_rule"),
-                                      QStringLiteral("startup_entry"),
-                                      QStringLiteral("shell_extension")}},
-                          {QStringLiteral("description"),
-                           QStringLiteral("Kind of leftover item to delete")}};
+/// One leftover item of software.clean_leftovers.
+QJsonObject leftoverItemSchema() {
+    QJsonObject type_prop{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {
+            QStringLiteral("enum"),
+            QJsonArray{
+                QStringLiteral("file"),
+                QStringLiteral("folder"),
+                QStringLiteral("registry_key"),
+                QStringLiteral("registry_value"),
+                QStringLiteral("service"),
+                QStringLiteral("scheduled_task"),
+                QStringLiteral("firewall_rule"),
+                QStringLiteral("startup_entry"),
+                QStringLiteral("shell_extension"),
+            },
+        },
+        {
+            QStringLiteral("description"),
+            QStringLiteral("Kind of leftover item to delete"),
+        },
+    };
     QJsonObject item_props{
         {QStringLiteral("type"), type_prop},
-        {QStringLiteral("path"),
-         stringProp(QStringLiteral(
-             "The item's path or name: an absolute filesystem path (file/folder), a full registry "
-             "key (registry_key/registry_value/startup_entry/shell_extension, e.g. "
-             "HKLM\\SOFTWARE\\Vendor\\App), a service name, a scheduled-task name, or a firewall "
-             "rule name"))},
-        {QStringLiteral("registry_value_name"),
-         stringProp(QStringLiteral("For registry_value (or a registry-backed startup_entry): the "
-                                   "value name to delete under 'path'"))}};
-    QJsonObject item_schema{{QStringLiteral("type"), QStringLiteral("object")},
-                            {QStringLiteral("properties"), item_props},
-                            {QStringLiteral("required"),
-                             QJsonArray{QStringLiteral("type"), QStringLiteral("path")}},
-                            {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("path"),
+            stringProp(QStringLiteral(
+                "The item's path or name: an absolute filesystem path (file/folder), a full "
+                "registry key (registry_key/registry_value/startup_entry/shell_extension, e.g. "
+                "HKLM\\SOFTWARE\\Vendor\\App), a service name, a scheduled-task name, or a "
+                "firewall rule name")),
+        },
+        {
+            QStringLiteral("registry_value_name"),
+            stringProp(QStringLiteral("For registry_value (or a registry-backed startup_entry): "
+                                      "the value name to delete under 'path'")),
+        },
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), item_props},
+        {
+            QStringLiteral("required"),
+            QJsonArray{QStringLiteral("type"), QStringLiteral("path")},
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
+}
+
+QJsonObject cleanLeftoversParamsSchema() {
     QJsonObject items_prop{
         {QStringLiteral("type"), QStringLiteral("array")},
-        {QStringLiteral("description"),
-         QStringLiteral("Leftover items to permanently delete (typically copied from "
-                        "software.scan_leftovers output). OS-critical targets (the Windows dir, "
-                        "SYSTEM/SAM/SECURITY and shared SOFTWARE registry roots, core services, "
-                        "\\Microsoft\\Windows tasks, firewall name=all, drive/Program Files/Users "
-                        "roots, UNC/symlink paths) are always refused; any refused item blocks the "
-                        "entire batch.")},
-        {QStringLiteral("items"), item_schema}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "Leftover items to permanently delete (typically copied from "
+                "software.scan_leftovers output). OS-critical targets (the Windows dir, "
+                "SYSTEM/SAM/SECURITY and shared SOFTWARE registry roots, core services, "
+                "\\Microsoft\\Windows tasks, firewall name=all, drive/Program Files/Users "
+                "roots, UNC/symlink paths) are always refused; any refused item blocks the "
+                "entire batch."),
+        },
+        {QStringLiteral("items"), leftoverItemSchema()},
+    };
     QJsonObject recycle_prop{
         {QStringLiteral("type"), QStringLiteral("boolean")},
-        {QStringLiteral("description"),
-         QStringLiteral("If true (default), deleted files/folders go to the Recycle Bin "
-                        "(recoverable); if false, permanent deletion. Registry keys/values, "
-                        "services, tasks, and firewall rules are always permanent.")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("If true (default), deleted files/folders go to the Recycle Bin "
+                           "(recoverable); if false, permanent deletion. Registry keys/values, "
+                           "services, tasks, and firewall rules are always permanent."),
+        },
+    };
     QJsonObject accounts_prop{
         {QStringLiteral("type"), QStringLiteral("array")},
         {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
@@ -2797,17 +2965,19 @@ QJsonObject cleanLeftoversParamsSchema() {
                            "item of any account not listed is left in place and reported."),
         },
     };
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {
-                           QStringLiteral("properties"),
-                           QJsonObject{
-                               {QStringLiteral("items"), items_prop},
-                               {QStringLiteral("use_recycle_bin"), recycle_prop},
-                               {QStringLiteral("confirm_accounts"), accounts_prop},
-                           },
-                       },
-                       {QStringLiteral("required"), QJsonArray{QStringLiteral("items")}},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("properties"),
+            QJsonObject{
+                {QStringLiteral("items"), items_prop},
+                {QStringLiteral("use_recycle_bin"), recycle_prop},
+                {QStringLiteral("confirm_accounts"), accounts_prop},
+            },
+        },
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("items")}},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -2835,31 +3005,26 @@ QJsonObject undoLeftoverCleanupParamsSchema() {
             },
         },
         {QStringLiteral("required"), QJsonArray{QStringLiteral("journal_id")}},
-        {QStringLiteral("additionalProperties"), false}};
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 AppActionResult undoLeftoverCleanup(const QJsonObject& args) {
     static const QRegularExpression kJournalId(QStringLiteral("^run-[0-9a-f]{32}$"));
     const QString id = args.value(QStringLiteral("journal_id")).toString().trimmed();
     if (!kJournalId.match(id).hasMatch()) {
-        return {false,
-                QStringLiteral("journal_id must be run-<32 hex digits>, as clean_leftovers "
-                               "gave it"),
-                {}};
+        return appActionFailure(
+            QStringLiteral("journal_id must be run-<32 hex digits>, as clean_leftovers "
+                           "gave it"));
     }
     auto folder = app_paths::openDataSubdirectory(QStringLiteral("uninstall-journal"));
     if (!folder) {
-        return {false,
-                QStringLiteral("The journal folder could not be opened: %1").arg(folder.error()),
-                {}};
+        return appActionFailure(
+            QStringLiteral("The journal folder could not be opened: %1").arg(folder.error()));
     }
     auto run = folder->child(id, false);
     if (!run) {
-        return {
-            .success = false,
-            .message = QStringLiteral("No journal %1: %2").arg(id, run.error()),
-            .data = {},
-        };
+        return appActionFailure(QStringLiteral("No journal %1: %2").arg(id, run.error()));
     }
     LiveSystemRecords records;
     LiveSystemChanges changes;
@@ -2990,7 +3155,8 @@ QJsonObject offlineInventoryParamsSchema() {
             },
         },
         {QStringLiteral("required"), QJsonArray{QStringLiteral("windows_root")}},
-        {QStringLiteral("additionalProperties"), false}};
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject offlineProgramJson(const OfflineProgram& program) {
@@ -3013,17 +3179,14 @@ QJsonObject offlineProgramJson(const OfflineProgram& program) {
 AppActionResult offlineInventory(const QJsonObject& args) {
     const QString root = args.value(QStringLiteral("windows_root")).toString().trimmed();
     if (root.isEmpty() || root.size() > kMaxOfflineRootChars) {
-        return {
-            .success = false,
-            .message = QStringLiteral("windows_root must name the offline Windows' drive"),
-            .data = {},
-        };
+        return appActionFailure(
+            QStringLiteral("windows_root must name the offline Windows' drive"));
     }
     const std::unique_ptr<OfflineWindowsHost> host = makeLiveOfflineHost();
     (void)sweepLeftoverLeases(host->loader());  // what a crashed run left loaded
     const auto inventory = inventoryOfflineWindows(root, *host);
     if (!inventory) {
-        return {.success = false, .message = inventory.error(), .data = {}};
+        return appActionFailure(inventory.error());
     }
     QJsonArray programs;
     for (const OfflineProgram& program : inventory->programs) {
@@ -3041,14 +3204,16 @@ AppActionResult offlineInventory(const QJsonObject& args) {
         {QStringLiteral("programs"), programs},
         {QStringLiteral("notes"), QJsonArray::fromStringList(inventory->notes)},
     };
-    return {true,
-            QStringLiteral(
-                "%1 programs on the offline Windows at %2 (%3 accounts read); nothing on "
-                "it was changed, and the copies of its registry were deleted")
-                .arg(inventory->programs.size())
-                .arg(inventory->windows_root)
-                .arg(inventory->accounts.size()),
-            data};
+    return {
+        .success = true,
+        .message = QStringLiteral(
+                       "%1 programs on the offline Windows at %2 (%3 accounts read); nothing on "
+                       "it was changed, and the copies of its registry were deleted")
+                       .arg(inventory->programs.size())
+                       .arg(inventory->windows_root)
+                       .arg(inventory->accounts.size()),
+        .data = data,
+    };
 }
 
 void registerOfflineInventoryOp(const AddMutatingActionFn& add) {
@@ -3089,15 +3254,23 @@ void registerUndoLeftoverCleanupOp(const AddMutatingActionFn& add) {
 QJsonObject setAdapterDhcpParamsSchema() {
     QJsonObject name_prop{
         {QStringLiteral("type"), QStringLiteral("string")},
-        {QStringLiteral("description"),
-         QStringLiteral("Exact name of the network adapter to reset to DHCP -- any dedicated "
-                        "adapter (Ethernet OR Wi-Fi), e.g. \"Ethernet\" or \"Wi-Fi\"; as shown by "
-                        "network.list_adapters. Briefly drops that adapter's connectivity.")}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"),
-                        QJsonObject{{QStringLiteral("adapter_name"), name_prop}}},
-                       {QStringLiteral("required"), QJsonArray{QStringLiteral("adapter_name")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "Exact name of the network adapter to reset to DHCP -- any dedicated "
+                "adapter (Ethernet OR Wi-Fi), e.g. \"Ethernet\" or \"Wi-Fi\"; as shown by "
+                "network.list_adapters. Briefly drops that adapter's connectivity."),
+        },
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("properties"),
+            QJsonObject{{QStringLiteral("adapter_name"), name_prop}},
+        },
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("adapter_name")}},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Resolve the model-supplied adapter name against the system's OWN adapter list (case-insensitive
@@ -3139,16 +3312,17 @@ AppActionResult dhcpActionResult(const QString& resolved, bool dns_applied) {
     // applies user-specified DNS (a real failure when it does not go live), this partial state is
     // fully and honestly surfaced in both the message and data.dns_automatic below.
     return {
-        true,
-        message,
-        QJsonObject{
-            {QStringLiteral("adapter_name"), resolved},
-            {QStringLiteral("dhcp_enabled"), true},
-            {QStringLiteral("dns_automatic"), dns_applied},
-            {QStringLiteral("lease_obtained"), lease.lease_obtained},
-            {QStringLiteral("ipv4"), lease.ipv4_address},
-            {QStringLiteral("ipv4_gateway"), lease.ipv4_gateway},
-        },
+        .success = true,
+        .message = message,
+        .data =
+            QJsonObject{
+                {QStringLiteral("adapter_name"), resolved},
+                {QStringLiteral("dhcp_enabled"), true},
+                {QStringLiteral("dns_automatic"), dns_applied},
+                {QStringLiteral("lease_obtained"), lease.lease_obtained},
+                {QStringLiteral("ipv4"), lease.ipv4_address},
+                {QStringLiteral("ipv4_gateway"), lease.ipv4_gateway},
+            },
     };
 }
 
@@ -3162,18 +3336,18 @@ AppActionResult dhcpActionResult(const QString& resolved, bool dns_applied) {
 AppActionResult setAdapterDhcp(const QJsonObject& args) {
     const QString adapter = args.value(QStringLiteral("adapter_name")).toString().trimmed();
     if (adapter.isEmpty()) {
-        return {false, QStringLiteral("set_adapter_dhcp requires an 'adapter_name' argument"), {}};
+        return appActionFailure(
+            QStringLiteral("set_adapter_dhcp requires an 'adapter_name' argument"));
     }
 
     EthernetConfigManager manager;
     const QString resolved = resolveEthernetAdapter(manager, adapter);
     if (resolved.isEmpty()) {
         const QStringList adapters = manager.listEthernetAdapters();
-        return {false,
-                QStringLiteral("No network adapter named '%1' (available: %2)")
-                    .arg(adapter,
-                         adapters.isEmpty() ? QStringLiteral("none found") : adapters.join(", ")),
-                {}};
+        return appActionFailure(
+            QStringLiteral("No network adapter named '%1' (available: %2)")
+                .arg(adapter,
+                     adapters.isEmpty() ? QStringLiteral("none found") : adapters.join(", ")));
     }
 
     QString error_text;
@@ -3196,13 +3370,12 @@ AppActionResult setAdapterDhcp(const QJsonObject& args) {
     snapshot.backupTimestamp = QDateTime::currentDateTime().toString(Qt::ISODate);
     bool dns_applied = false;
     if (!manager.restoreSettings(snapshot, resolved, &dns_applied)) {
-        return {false,
-                error_text.isEmpty()
-                    ? QStringLiteral("Failed to set adapter '%1' to DHCP (changing network config "
-                                     "needs administrator rights; run S.A.K. elevated)")
-                          .arg(resolved)
-                    : error_text,
-                {}};
+        return appActionFailure(
+            error_text.isEmpty()
+                ? QStringLiteral("Failed to set adapter '%1' to DHCP (changing network config "
+                                 "needs administrator rights; run S.A.K. elevated)")
+                      .arg(resolved)
+                : error_text);
     }
     return dhcpActionResult(resolved, dns_applied);
 }
@@ -3223,28 +3396,19 @@ std::optional<AppActionResult> validateStaticIpArgs(const QString& adapter,
                                                     const QString& mask,
                                                     const QString& gateway) {
     if (adapter.isEmpty() || ip.isEmpty() || mask.isEmpty()) {
-        return AppActionResult{
-            false,
-            QStringLiteral(
-                "set_adapter_static_ip requires 'adapter_name', 'ip_address', and 'subnet_mask'"),
-            {}};
+        return appActionFailure(QStringLiteral(
+            "set_adapter_static_ip requires 'adapter_name', 'ip_address', and 'subnet_mask'"));
     }
     if (!isDottedIpv4(ip)) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "ip_address must be a valid IPv4 address (e.g. 192.168.1.50)"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("ip_address must be a valid IPv4 address (e.g. 192.168.1.50)"));
     }
     if (!isDottedIpv4(mask)) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "subnet_mask must be a dotted IPv4 mask (e.g. 255.255.255.0)"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("subnet_mask must be a dotted IPv4 mask (e.g. 255.255.255.0)"));
     }
     if (!gateway.isEmpty() && !isDottedIpv4(gateway)) {
-        return AppActionResult{false,
-                               QStringLiteral("gateway, if given, must be a valid IPv4 address"),
-                               {}};
+        return appActionFailure(QStringLiteral("gateway, if given, must be a valid IPv4 address"));
     }
     return std::nullopt;
 }
@@ -3261,8 +3425,8 @@ std::optional<QJsonArray> dnsServersArray(const QJsonObject& args,
         return QJsonArray{};
     }
     if (!raw_val.isArray()) {
-        error = AppActionResult{
-            false, QStringLiteral("dns_servers must be an array of IPv4 address strings"), {}};
+        error = appActionFailure(
+            QStringLiteral("dns_servers must be an array of IPv4 address strings"));
         return std::nullopt;
     }
     return raw_val.toArray();
@@ -3287,10 +3451,10 @@ QStringList staticDnsFromArgs(const QJsonObject& args, std::optional<AppActionRe
     if (!raw) {
         return {};
     }
-    for (const QJsonValue& value : *raw) {
+    for (const QJsonValue value : *raw) {
         if (!value.isString()) {
-            error = AppActionResult{
-                false, QStringLiteral("each dns_servers entry must be a string IPv4 address"), {}};
+            error = appActionFailure(
+                QStringLiteral("each dns_servers entry must be a string IPv4 address"));
             return {};
         }
         const QString entry = value.toString().trimmed();
@@ -3298,10 +3462,8 @@ QStringList staticDnsFromArgs(const QJsonObject& args, std::optional<AppActionRe
             continue;
         }
         if (!isDottedIpv4(entry)) {
-            error = AppActionResult{
-                false,
-                QStringLiteral("dns_servers entry '%1' is not a valid IPv4 address").arg(entry),
-                {}};
+            error = appActionFailure(
+                QStringLiteral("dns_servers entry '%1' is not a valid IPv4 address").arg(entry));
             return {};
         }
         const QString& canonical = entry;
@@ -3319,33 +3481,54 @@ QStringList staticDnsFromArgs(const QJsonObject& args, std::optional<AppActionRe
 
 QJsonObject setAdapterStaticIpParamsSchema() {
     const auto strProp = [](const QString& description) {
-        return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                           {QStringLiteral("description"), description}};
+        return QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("string")},
+            {QStringLiteral("description"), description},
+        };
     };
     QJsonObject dns_prop{
         {QStringLiteral("type"), QStringLiteral("array")},
         {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
-        {QStringLiteral("description"),
-         QStringLiteral("Optional DNS server IPv4 addresses (first is primary); omit to leave DNS "
-                        "unchanged")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "Optional DNS server IPv4 addresses (first is primary); omit to leave DNS "
+                "unchanged"),
+        },
+    };
     QJsonObject properties{
-        {QStringLiteral("adapter_name"),
-         strProp(QStringLiteral("Exact name of the network adapter to configure (Ethernet OR "
-                                "Wi-Fi), as shown by network.list_adapters"))},
-        {QStringLiteral("ip_address"),
-         strProp(QStringLiteral("Static IPv4 address to assign, e.g. \"192.168.1.50\""))},
-        {QStringLiteral("subnet_mask"),
-         strProp(QStringLiteral("Dotted IPv4 subnet mask, e.g. \"255.255.255.0\""))},
-        {QStringLiteral("gateway"),
-         strProp(QStringLiteral("Optional default gateway IPv4 address, e.g. \"192.168.1.1\""))},
-        {QStringLiteral("dns_servers"), dns_prop}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("adapter_name"),
-                                   QStringLiteral("ip_address"),
-                                   QStringLiteral("subnet_mask")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("adapter_name"),
+            strProp(QStringLiteral("Exact name of the network adapter to configure (Ethernet OR "
+                                   "Wi-Fi), as shown by network.list_adapters")),
+        },
+        {
+            QStringLiteral("ip_address"),
+            strProp(QStringLiteral("Static IPv4 address to assign, e.g. \"192.168.1.50\"")),
+        },
+        {
+            QStringLiteral("subnet_mask"),
+            strProp(QStringLiteral("Dotted IPv4 subnet mask, e.g. \"255.255.255.0\"")),
+        },
+        {
+            QStringLiteral("gateway"),
+            strProp(QStringLiteral("Optional default gateway IPv4 address, e.g. \"192.168.1.1\"")),
+        },
+        {QStringLiteral("dns_servers"), dns_prop},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{
+                QStringLiteral("adapter_name"),
+                QStringLiteral("ip_address"),
+                QStringLiteral("subnet_mask"),
+            },
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Build the human-readable success message describing exactly what was applied.
@@ -3383,28 +3566,32 @@ AppActionResult staticIpFailureResult(const QString& adapter,
     const bool address_applied = !error_text.isEmpty() &&
                                  !error_text.contains(QStringLiteral("IP address"));
     if (address_applied) {
-        QJsonObject data{{QStringLiteral("adapter_name"), adapter},
-                         {QStringLiteral("ip_address"), ip},
-                         {QStringLiteral("subnet_mask"), mask},
-                         {QStringLiteral("address_applied"), true},
-                         {QStringLiteral("dns_applied"), false}};
+        QJsonObject data{
+            {QStringLiteral("adapter_name"), adapter},
+            {QStringLiteral("ip_address"), ip},
+            {QStringLiteral("subnet_mask"), mask},
+            {QStringLiteral("address_applied"), true},
+            {QStringLiteral("dns_applied"), false},
+        };
         if (!gateway.isEmpty()) {
             data.insert(QStringLiteral("gateway"), gateway);
         }
-        return {false,
-                QStringLiteral("Set adapter '%1' to static IPv4 %2 (mask %3), but configuring DNS "
-                               "failed (%4). The adapter is ALREADY on the new static IP -- revert "
-                               "with set_adapter_dhcp if this dropped connectivity.")
-                    .arg(adapter, ip, mask, error_text),
-                data};
+        return {
+            .success = false,
+            .message = QStringLiteral(
+                           "Set adapter '%1' to static IPv4 %2 (mask %3), but configuring DNS "
+                           "failed (%4). The adapter is ALREADY on the new static IP -- revert "
+                           "with set_adapter_dhcp if this dropped connectivity.")
+                           .arg(adapter, ip, mask, error_text),
+            .data = data,
+        };
     }
-    return {false,
-            error_text.isEmpty()
-                ? QStringLiteral("Failed to set adapter '%1' to static IP %2 (changing network "
-                                 "config needs administrator rights; run S.A.K. elevated)")
-                      .arg(adapter, ip)
-                : error_text,
-            {}};
+    return appActionFailure(
+        error_text.isEmpty()
+            ? QStringLiteral("Failed to set adapter '%1' to static IP %2 (changing network "
+                             "config needs administrator rights; run S.A.K. elevated)")
+                  .arg(adapter, ip)
+            : error_text);
 }
 
 // Assign a static IPv4 configuration (address + mask + optional gateway + optional DNS) to a named
@@ -3448,11 +3635,10 @@ AppActionResult setAdapterStaticIp(const QJsonObject& args) {
     const QString resolved = resolveEthernetAdapter(manager, adapter);
     if (resolved.isEmpty()) {
         const QStringList adapters = manager.listEthernetAdapters();
-        return {false,
-                QStringLiteral("No network adapter named '%1' (available: %2)")
-                    .arg(adapter,
-                         adapters.isEmpty() ? QStringLiteral("none found") : adapters.join(", ")),
-                {}};
+        return appActionFailure(
+            QStringLiteral("No network adapter named '%1' (available: %2)")
+                .arg(adapter,
+                     adapters.isEmpty() ? QStringLiteral("none found") : adapters.join(", ")));
     }
 
     QString error_text;
@@ -3482,9 +3668,11 @@ AppActionResult setAdapterStaticIp(const QJsonObject& args) {
     if (!manager.restoreSettings(snapshot, resolved)) {
         return staticIpFailureResult(resolved, ip, mask, gateway, error_text);
     }
-    QJsonObject data{{QStringLiteral("adapter_name"), resolved},
-                     {QStringLiteral("ip_address"), ip},
-                     {QStringLiteral("subnet_mask"), mask}};
+    QJsonObject data{
+        {QStringLiteral("adapter_name"), resolved},
+        {QStringLiteral("ip_address"), ip},
+        {QStringLiteral("subnet_mask"), mask},
+    };
     if (!gateway.isEmpty()) {
         data.insert(QStringLiteral("gateway"), gateway);
     }
@@ -3505,22 +3693,37 @@ AppActionResult setAdapterStaticIp(const QJsonObject& args) {
 QJsonObject setAdapterDnsParamsSchema() {
     QJsonObject name_prop{
         {QStringLiteral("type"), QStringLiteral("string")},
-        {QStringLiteral("description"),
-         QStringLiteral("Exact name of the network adapter (Ethernet OR Wi-Fi) whose DNS servers "
-                        "to set, as shown by network.list_adapters")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "Exact name of the network adapter (Ethernet OR Wi-Fi) whose DNS servers "
+                "to set, as shown by network.list_adapters"),
+        },
+    };
     QJsonObject dns_prop{
         {QStringLiteral("type"), QStringLiteral("array")},
         {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
-        {QStringLiteral("description"),
-         QStringLiteral("IPv4 DNS server addresses to set (first is primary); at least one "
-                        "required. Use set_adapter_dhcp to return DNS to automatic.")}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"),
-                        QJsonObject{{QStringLiteral("adapter_name"), name_prop},
-                                    {QStringLiteral("dns_servers"), dns_prop}}},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("adapter_name"), QStringLiteral("dns_servers")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("IPv4 DNS server addresses to set (first is primary); at least one "
+                           "required. Use set_adapter_dhcp to return DNS to automatic."),
+        },
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("properties"),
+            QJsonObject{
+                {QStringLiteral("adapter_name"), name_prop},
+                {QStringLiteral("dns_servers"), dns_prop},
+            },
+        },
+        {
+            QStringLiteral("required"),
+            QJsonArray{QStringLiteral("adapter_name"), QStringLiteral("dns_servers")},
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Map a FAILED setDnsServers into an honest result. A non-elevated run fails at the FIRST command
@@ -3533,7 +3736,9 @@ AppActionResult dnsFailureResult(const QString& adapter,
                                  bool primary_applied,
                                  const QString& error_text) {
     if (primary_applied) {
-        return {false,
+        return {
+            .success = false,
+            .message =
                 QStringLiteral("Set adapter '%1' primary DNS to %2, but adding a secondary DNS "
                                "server failed (%3). The adapter is ALREADY using the new DNS -- "
                                "revert with set_adapter_dhcp if this is wrong.")
@@ -3541,17 +3746,20 @@ AppActionResult dnsFailureResult(const QString& adapter,
                          primary_dns,
                          error_text.isEmpty() ? QStringLiteral("netsh returned no error detail")
                                               : error_text),
-                QJsonObject{{QStringLiteral("adapter_name"), adapter},
-                            {QStringLiteral("primary_dns_applied"), primary_dns},
-                            {QStringLiteral("dns_partially_applied"), true}}};
+            .data =
+                QJsonObject{
+                    {QStringLiteral("adapter_name"), adapter},
+                    {QStringLiteral("primary_dns_applied"), primary_dns},
+                    {QStringLiteral("dns_partially_applied"), true},
+                },
+        };
     }
-    return {false,
-            error_text.isEmpty()
-                ? QStringLiteral("Failed to set DNS on adapter '%1' (changing network config needs "
-                                 "administrator rights; run S.A.K. elevated)")
-                      .arg(adapter)
-                : error_text,
-            {}};
+    return appActionFailure(
+        error_text.isEmpty()
+            ? QStringLiteral("Failed to set DNS on adapter '%1' (changing network config needs "
+                             "administrator rights; run S.A.K. elevated)")
+                  .arg(adapter)
+            : error_text);
 }
 
 // Set a named adapter's IPv4 DNS servers to a static list via EthernetConfigManager (netsh
@@ -3566,7 +3774,8 @@ AppActionResult dnsFailureResult(const QString& adapter,
 AppActionResult setAdapterDns(const QJsonObject& args) {
     const QString adapter = args.value(QStringLiteral("adapter_name")).toString().trimmed();
     if (adapter.isEmpty()) {
-        return {false, QStringLiteral("set_adapter_dns requires an 'adapter_name' argument"), {}};
+        return appActionFailure(
+            QStringLiteral("set_adapter_dns requires an 'adapter_name' argument"));
     }
     std::optional<AppActionResult> dns_error;
     const QStringList dns = staticDnsFromArgs(args, dns_error);
@@ -3574,21 +3783,19 @@ AppActionResult setAdapterDns(const QJsonObject& args) {
         return *dns_error;
     }
     if (dns.isEmpty()) {
-        return {false,
-                QStringLiteral("set_adapter_dns requires at least one valid IPv4 address in "
-                               "'dns_servers' (use set_adapter_dhcp to return DNS to automatic)"),
-                {}};
+        return appActionFailure(
+            QStringLiteral("set_adapter_dns requires at least one valid IPv4 address in "
+                           "'dns_servers' (use set_adapter_dhcp to return DNS to automatic)"));
     }
 
     EthernetConfigManager manager;
     const QString resolved = resolveEthernetAdapter(manager, adapter);
     if (resolved.isEmpty()) {
         const QStringList adapters = manager.listEthernetAdapters();
-        return {false,
-                QStringLiteral("No network adapter named '%1' (available: %2)")
-                    .arg(adapter,
-                         adapters.isEmpty() ? QStringLiteral("none found") : adapters.join(", ")),
-                {}};
+        return appActionFailure(
+            QStringLiteral("No network adapter named '%1' (available: %2)")
+                .arg(adapter,
+                     adapters.isEmpty() ? QStringLiteral("none found") : adapters.join(", ")));
     }
 
     QString error_text;
@@ -3605,11 +3812,16 @@ AppActionResult setAdapterDns(const QJsonObject& args) {
     if (!manager.setDnsServers(resolved, dns, primary_applied)) {
         return dnsFailureResult(resolved, dns.first(), primary_applied, error_text);
     }
-    return {.success = true,
-            .message = QStringLiteral("Set adapter '%1' DNS to %2")
-                           .arg(resolved, dns.join(QStringLiteral(", "))),
-            .data = QJsonObject{{QStringLiteral("adapter_name"), resolved},
-                                {QStringLiteral("dns_servers"), QJsonArray::fromStringList(dns)}}};
+    return {
+        .success = true,
+        .message = QStringLiteral("Set adapter '%1' DNS to %2")
+                       .arg(resolved, dns.join(QStringLiteral(", "))),
+        .data =
+            QJsonObject{
+                {QStringLiteral("adapter_name"), resolved},
+                {QStringLiteral("dns_servers"), QJsonArray::fromStringList(dns)},
+            },
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -3622,13 +3834,19 @@ AppActionResult setAdapterDns(const QJsonObject& args) {
 // ---------------------------------------------------------------------------
 
 QJsonObject adapterNameOnlySchema(const QString& description) {
-    QJsonObject name_prop{{QStringLiteral("type"), QStringLiteral("string")},
-                          {QStringLiteral("description"), description}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"),
-                        QJsonObject{{QStringLiteral("adapter_name"), name_prop}}},
-                       {QStringLiteral("required"), QJsonArray{QStringLiteral("adapter_name")}},
-                       {QStringLiteral("additionalProperties"), false}};
+    QJsonObject name_prop{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), description},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("properties"),
+            QJsonObject{{QStringLiteral("adapter_name"), name_prop}},
+        },
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("adapter_name")}},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject enableAdapterParamsSchema() {
@@ -3647,20 +3865,35 @@ QJsonObject disableAdapterParamsSchema() {
 QJsonObject renameAdapterParamsSchema() {
     QJsonObject name_prop{
         {QStringLiteral("type"), QStringLiteral("string")},
-        {QStringLiteral("description"),
-         QStringLiteral("Exact CURRENT name of the adapter, as shown by network.list_adapters")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("Exact CURRENT name of the adapter, as shown by network.list_adapters"),
+        },
+    };
     QJsonObject new_name_prop{
         {QStringLiteral("type"), QStringLiteral("string")},
-        {QStringLiteral("description"),
-         QStringLiteral("The new adapter name. Must not contain '=', a double quote or a control "
-                        "character, and must not begin with '-' or '/'.")}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"),
-                        QJsonObject{{QStringLiteral("adapter_name"), name_prop},
-                                    {QStringLiteral("new_name"), new_name_prop}}},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("adapter_name"), QStringLiteral("new_name")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "The new adapter name. Must not contain '=', a double quote or a control "
+                "character, and must not begin with '-' or '/'."),
+        },
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {
+            QStringLiteral("properties"),
+            QJsonObject{
+                {QStringLiteral("adapter_name"), name_prop},
+                {QStringLiteral("new_name"), new_name_prop},
+            },
+        },
+        {
+            QStringLiteral("required"),
+            QJsonArray{QStringLiteral("adapter_name"), QStringLiteral("new_name")},
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Resolve the model-supplied adapter name against the system's own list, exactly as the DHCP and
@@ -3674,12 +3907,10 @@ std::optional<AppActionResult> resolveAdapterOrRefuse(EthernetConfigManager& man
         return std::nullopt;
     }
     const QStringList adapters = manager.listEthernetAdapters();
-    return AppActionResult{false,
-                           QStringLiteral("No network adapter named '%1' (available: %2)")
-                               .arg(requested,
-                                    adapters.isEmpty() ? QStringLiteral("none found")
-                                                       : adapters.join(", ")),
-                           {}};
+    return appActionFailure(
+        QStringLiteral("No network adapter named '%1' (available: %2)")
+            .arg(requested,
+                 adapters.isEmpty() ? QStringLiteral("none found") : adapters.join(", ")));
 }
 
 // Bring an adapter up or down. SYNC + bounded (one netsh call with its own process timeout,
@@ -3689,10 +3920,9 @@ std::optional<AppActionResult> resolveAdapterOrRefuse(EthernetConfigManager& man
 AppActionResult setAdapterAdminState(const QJsonObject& args, bool enabled) {
     const QString requested = args.value(QStringLiteral("adapter_name")).toString().trimmed();
     if (requested.isEmpty()) {
-        return {false,
-                enabled ? QStringLiteral("enable_adapter requires an 'adapter_name' argument")
-                        : QStringLiteral("disable_adapter requires an 'adapter_name' argument"),
-                {}};
+        return appActionFailure(
+            enabled ? QStringLiteral("enable_adapter requires an 'adapter_name' argument")
+                    : QStringLiteral("disable_adapter requires an 'adapter_name' argument"));
     }
 
     EthernetConfigManager manager;
@@ -3703,12 +3933,17 @@ AppActionResult setAdapterAdminState(const QJsonObject& args, bool enabled) {
 
     const AdapterAdminOutcome outcome = setAdapterEnabled(resolved, enabled);
     if (!outcome.succeeded) {
-        return {false, outcome.message, {}};
+        return appActionFailure(outcome.message);
     }
-    return {true,
-            outcome.message,
-            QJsonObject{{QStringLiteral("adapter_name"), resolved},
-                        {QStringLiteral("enabled"), enabled}}};
+    return {
+        .success = true,
+        .message = outcome.message,
+        .data =
+            QJsonObject{
+                {QStringLiteral("adapter_name"), resolved},
+                {QStringLiteral("enabled"), enabled},
+            },
+    };
 }
 
 AppActionResult enableAdapter(const QJsonObject& args) {
@@ -3726,9 +3961,8 @@ AppActionResult renameAdapterAction(const QJsonObject& args) {
     const QString requested = args.value(QStringLiteral("adapter_name")).toString().trimmed();
     const QString new_name = args.value(QStringLiteral("new_name")).toString();
     if (requested.isEmpty() || new_name.trimmed().isEmpty()) {
-        return {false,
-                QStringLiteral("rename_adapter requires 'adapter_name' and 'new_name' arguments"),
-                {}};
+        return appActionFailure(
+            QStringLiteral("rename_adapter requires 'adapter_name' and 'new_name' arguments"));
     }
 
     EthernetConfigManager manager;
@@ -3739,12 +3973,17 @@ AppActionResult renameAdapterAction(const QJsonObject& args) {
 
     const AdapterAdminOutcome outcome = sak::renameAdapter(resolved, new_name);
     if (!outcome.succeeded) {
-        return {false, outcome.message, {}};
+        return appActionFailure(outcome.message);
     }
-    return {true,
-            outcome.message,
-            QJsonObject{{QStringLiteral("adapter_name"), new_name.trimmed()},
-                        {QStringLiteral("previous_name"), resolved}}};
+    return {
+        .success = true,
+        .message = outcome.message,
+        .data =
+            QJsonObject{
+                {QStringLiteral("adapter_name"), new_name.trimmed()},
+                {QStringLiteral("previous_name"), resolved},
+            },
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -3752,9 +3991,11 @@ AppActionResult renameAdapterAction(const QJsonObject& args) {
 // ---------------------------------------------------------------------------
 
 QJsonObject flushDnsParamsSchema() {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), QJsonObject{}},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), QJsonObject{}},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Flush the local DNS resolver cache via DnsDiagnosticTool (the dnsapi DnsFlushResolverCache API --
@@ -3766,7 +4007,7 @@ QJsonObject flushDnsParamsSchema() {
 // flushDnsCache emits dnsCacheFlushed on BOTH paths and errorOccurred only on a REAL failure (the
 // API returned false), so success is inferred from the ABSENCE of an errorOccurred -- a failed
 // flush is reported as an honest failure, never a false success.
-AppActionResult flushDns(const QJsonObject&) {
+AppActionResult flushDns(const QJsonObject& /*unused*/) {
     DnsDiagnosticTool tool;
     bool flushed = false;
     QString error_text;
@@ -3776,17 +4017,21 @@ AppActionResult flushDns(const QJsonObject&) {
                 error_text = error;
             }
         });
-    QObject::connect(&tool, &DnsDiagnosticTool::dnsCacheFlushed, &tool, [&flushed]() {
+    QObject::connect(&tool, &DnsDiagnosticTool::dnsCacheFlushed, &tool, [&flushed] {
         flushed = true;
     });
     tool.flushDnsCache();
     if (!flushed) {
-        return {false, QStringLiteral("DNS cache flush did not complete"), {}};
+        return appActionFailure(QStringLiteral("DNS cache flush did not complete"));
     }
     if (!error_text.isEmpty()) {
-        return {false, error_text, {}};
+        return appActionFailure(error_text);
     }
-    return {true, QStringLiteral("Flushed the DNS resolver cache"), {}};
+    return {
+        .success = true,
+        .message = QStringLiteral("Flushed the DNS resolver cache"),
+        .data = {},
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -3805,31 +4050,27 @@ AppActionResult flushDns(const QJsonObject&) {
 // read-only generate_wifi_setup_script guard.
 std::optional<AppActionResult> wifiConnectArgsError(const QJsonObject& args) {
     if (args.contains(QStringLiteral("hidden")) && !args.value(QStringLiteral("hidden")).isBool()) {
-        return AppActionResult{false,
-                               QStringLiteral("hidden must be a boolean (true or false)"),
-                               {}};
+        return appActionFailure(QStringLiteral("hidden must be a boolean (true or false)"));
     }
     if (!args.contains(QStringLiteral("security"))) {
         return std::nullopt;
     }
     const QJsonValue sec = args.value(QStringLiteral("security"));
     if (!sec.isString()) {
-        return AppActionResult{false,
-                               QStringLiteral("security must be a string (wpa2, wep, or open)"),
-                               {}};
+        return appActionFailure(QStringLiteral("security must be a string (wpa2, wep, or open)"));
     }
     const QString v = sec.toString().trimmed().toLower();
     if (v.isEmpty() || v == QLatin1String("wpa2") || v == QLatin1String("wep") ||
         v == QLatin1String("open")) {
         return std::nullopt;
     }
-    return AppActionResult{false, QStringLiteral("security must be one of wpa2, wep, or open"), {}};
+    return appActionFailure(QStringLiteral("security must be one of wpa2, wep, or open"));
 }
 
 AppActionResult connectWifi(const QJsonObject& args) {
     const QString ssid = args.value(QStringLiteral("ssid")).toString();
     if (ssid.trimmed().isEmpty()) {
-        return {false, QStringLiteral("connect_wifi requires a non-empty 'ssid'"), {}};
+        return appActionFailure(QStringLiteral("connect_wifi requires a non-empty 'ssid'"));
     }
     if (const std::optional<AppActionResult> error = wifiConnectArgsError(args)) {
         return *error;
@@ -3839,14 +4080,24 @@ AppActionResult connectWifi(const QJsonObject& args) {
     const bool hidden = args.value(QStringLiteral("hidden")).toBool(false);
 
     const sak::WifiConnectResult res = sak::connectWifiWindows(ssid, password, security, hidden);
-    const QJsonObject data{{QStringLiteral("ssid"), ssid},
-                           {QStringLiteral("profile_added"), res.profile_added},
-                           {QStringLiteral("connect_issued"), res.connect_issued}};
+    const QJsonObject data{
+        {QStringLiteral("ssid"), ssid},
+        {QStringLiteral("profile_added"), res.profile_added},
+        {QStringLiteral("connect_issued"), res.connect_issued},
+    };
     if (!res.profile_added) {
-        return {false, QStringLiteral("Could not connect to '%1': %2").arg(ssid, res.error), data};
+        return {
+            .success = false,
+            .message = QStringLiteral("Could not connect to '%1': %2").arg(ssid, res.error),
+            .data = data,
+        };
     }
     if (res.connect_issued) {
-        return {true, QStringLiteral("Connected to '%1' (WLAN profile installed)").arg(ssid), data};
+        return {
+            .success = true,
+            .message = QStringLiteral("Connected to '%1' (WLAN profile installed)").arg(ssid),
+            .data = data,
+        };
     }
     return {
         .success = true,
@@ -3860,24 +4111,39 @@ AppActionResult connectWifi(const QJsonObject& args) {
 QJsonObject connectWifiParamsSchema() {
     QJsonObject security_prop{
         {QStringLiteral("type"), QStringLiteral("string")},
-        {QStringLiteral("enum"),
-         QJsonArray{QStringLiteral("wpa2"), QStringLiteral("wep"), QStringLiteral("open")}},
-        {QStringLiteral("description"),
-         QStringLiteral("Security type: wpa2 (the default when omitted), wep, or open. Any other "
-                        "value is refused rather than assumed.")}};
-    QJsonObject hidden_prop{{QStringLiteral("type"), QStringLiteral("boolean")},
-                            {QStringLiteral("description"),
-                             QStringLiteral("True if the network does not broadcast its SSID")}};
+        {
+            QStringLiteral("enum"),
+            QJsonArray{QStringLiteral("wpa2"), QStringLiteral("wep"), QStringLiteral("open")},
+        },
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "Security type: wpa2 (the default when omitted), wep, or open. Any other "
+                "value is refused rather than assumed."),
+        },
+    };
+    QJsonObject hidden_prop{
+        {QStringLiteral("type"), QStringLiteral("boolean")},
+        {
+            QStringLiteral("description"),
+            QStringLiteral("True if the network does not broadcast its SSID"),
+        },
+    };
     QJsonObject properties{
         {QStringLiteral("ssid"), stringProp(QStringLiteral("Network name (SSID) to connect to"))},
-        {QStringLiteral("password"),
-         stringProp(QStringLiteral("Wi-Fi passphrase (omit/empty for an open network)"))},
+        {
+            QStringLiteral("password"),
+            stringProp(QStringLiteral("Wi-Fi passphrase (omit/empty for an open network)")),
+        },
         {QStringLiteral("security"), security_prop},
-        {QStringLiteral("hidden"), hidden_prop}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"), QJsonArray{QStringLiteral("ssid")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {QStringLiteral("hidden"), hidden_prop},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("ssid")}},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Register the three adapter-administration ops (R5-IDX-19c). Kept in their own function so
@@ -4028,7 +4294,8 @@ AppActionResult buildConvertResult(const OstConversionResult& result,
         {QStringLiteral("folders_processed"), result.folders_processed},
         {QStringLiteral("bytes_written"), static_cast<double>(result.bytes_written)},
         {QStringLiteral("error_count"), static_cast<int>(result.errors.size())},
-        {QStringLiteral("errors"), jsonStringArrayCapped(result.errors, kMaxReportedListEntries)}};
+        {QStringLiteral("errors"), jsonStringArrayCapped(result.errors, kMaxReportedListEntries)},
+    };
     // Honest + export-aligned (buildExportResult): a run that WROTE files is a success even if some
     // non-fatal item errors were logged (a dropped attachment, one unreadable folder) -- those are
     // surfaced as warnings in the payload + message, NOT treated as total failure. Failure only
@@ -4043,7 +4310,7 @@ AppActionResult buildConvertResult(const OstConversionResult& result,
                            .arg(countOf(
                                error_count, QStringLiteral("warning"), QStringLiteral("warnings")));
         }
-        return {true, message, data};
+        return {.success = true, .message = message, .data = data};
     }
     // Nothing was written -> an honest failure (a source-open/writer-init failure, an all-failed
     // run, or an empty store): the caller must never mistake an empty output for a completed
@@ -4058,7 +4325,11 @@ AppActionResult buildConvertResult(const OstConversionResult& result,
     } else {
         reason = QStringLiteral("no items were converted");
     }
-    return {false, QStringLiteral("Conversion failed: %1").arg(reason), data};
+    return {
+        .success = false,
+        .message = QStringLiteral("Conversion failed: %1").arg(reason),
+        .data = data,
+    };
 }
 
 AppActionResult convertOst(const QJsonObject& args) {
@@ -4068,11 +4339,13 @@ AppActionResult convertOst(const QJsonObject& args) {
             validateExportPaths(path,
                                 output_dir,
                                 kMaxConvertSourceBytes,
-                                ExportPathLabels{QStringLiteral("convert_ost"),
-                                                 QStringLiteral("OST/PST"),
-                                                 QStringLiteral("path"),
-                                                 QStringLiteral("output_directory"),
-                                                 QStringLiteral("conversion")})) {
+                                ExportPathLabels{
+                                    .op_name = QStringLiteral("convert_ost"),
+                                    .file_kind = QStringLiteral("OST/PST"),
+                                    .source_field = QStringLiteral("path"),
+                                    .dest_field = QStringLiteral("output_directory"),
+                                    .action_noun = QStringLiteral("conversion"),
+                                })) {
         return *error;
     }
 
@@ -4081,17 +4354,17 @@ AppActionResult convertOst(const QJsonObject& args) {
     // description would otherwise ask for PDF, receive an MBOX mailbox, and be told the
     // conversion succeeded.
     if (args.contains(QStringLiteral("format"))) {
-        return {false,
-                QStringLiteral("convert_ost no longer takes a format: it produces an MBOX "
-                               "mailbox. For per-message files (eml/html/text/pdf/csv) use "
-                               "email.export_pst."),
-                {}};
+        return appActionFailure(
+            QStringLiteral("convert_ost no longer takes a format: it produces an MBOX "
+                           "mailbox. For per-message files (eml/html/text/pdf/csv) use "
+                           "email.export_pst."));
     }
     // Reject a present-but-non-bool recover_deleted rather than coercing it to false via toBool: a
     // wrong-typed optional must fail closed, not silently pick a behavior.
     if (args.contains(QStringLiteral("recover_deleted")) &&
         !args.value(QStringLiteral("recover_deleted")).isBool()) {
-        return {false, QStringLiteral("recover_deleted must be a boolean (true or false)"), {}};
+        return appActionFailure(
+            QStringLiteral("recover_deleted must be a boolean (true or false)"));
     }
 
     OstConversionConfig config;
@@ -4121,9 +4394,8 @@ AppActionResult convertOst(const QJsonObject& args) {
     worker.convert(path, config);
 
     if (!completed) {
-        return {false,
-                error_text.isEmpty() ? QStringLiteral("Conversion did not complete") : error_text,
-                {}};
+        return appActionFailure(error_text.isEmpty() ? QStringLiteral("Conversion did not complete")
+                                                     : error_text);
     }
     return buildConvertResult(captured, output_dir, error_text);
 }
@@ -4134,20 +4406,32 @@ QJsonObject convertOstParamsSchema() {
     // the op refuses is exactly what this action used to get wrong.
     QJsonObject recover_prop{
         {QStringLiteral("type"), QStringLiteral("boolean")},
-        {QStringLiteral("description"),
-         QStringLiteral(
-             "Also recover and convert deleted items found in the store (default false)")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "Also recover and convert deleted items found in the store (default false)"),
+        },
+    };
     QJsonObject properties{
-        {QStringLiteral("path"),
-         stringProp(QStringLiteral("Absolute path to the source OST or PST file"))},
-        {QStringLiteral("output_directory"),
-         stringProp(QStringLiteral("New or empty directory to write the MBOX mailbox into"))},
-        {QStringLiteral("recover_deleted"), recover_prop}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("path"), QStringLiteral("output_directory")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("path"),
+            stringProp(QStringLiteral("Absolute path to the source OST or PST file")),
+        },
+        {
+            QStringLiteral("output_directory"),
+            stringProp(QStringLiteral("New or empty directory to write the MBOX mailbox into")),
+        },
+        {QStringLiteral("recover_deleted"), recover_prop},
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{QStringLiteral("path"), QStringLiteral("output_directory")},
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 // Register the email export ops. Split out to keep registerMutatingAppActionsInto within the
@@ -4238,7 +4522,8 @@ AppActionResult buildArchiveResult(const FileExplorerArchiveResult& res, const Q
         {QStringLiteral("blocker_count"), static_cast<int>(res.blockers.size())},
         {QStringLiteral("warning_count"), static_cast<int>(res.warnings.size())},
         {QStringLiteral("blockers"), clampStringList(res.blockers, kMaxArchiveMessages)},
-        {QStringLiteral("warnings"), clampStringList(res.warnings, kMaxArchiveMessages)}};
+        {QStringLiteral("warnings"), clampStringList(res.warnings, kMaxArchiveMessages)},
+    };
     if (res.ok) {
         return {
             .success = true,
@@ -4251,7 +4536,11 @@ AppActionResult buildArchiveResult(const FileExplorerArchiveResult& res, const Q
     }
     const QString reason = res.blockers.isEmpty() ? QStringLiteral("no blocker detail was recorded")
                                                   : res.blockers.first();
-    return {false, QStringLiteral("%1 failed: %2").arg(verb, reason), data};
+    return {
+        .success = false,
+        .message = QStringLiteral("%1 failed: %2").arg(verb, reason),
+        .data = data,
+    };
 }
 
 // Read the compress `sources` array. Fails CLOSED (via @p error) on a present-but-non-array value
@@ -4263,16 +4552,14 @@ QStringList compressSourcesFromArgs(const QJsonObject& args,
     error = std::nullopt;
     const QJsonValue raw_val = args.value(QStringLiteral("sources"));
     if (!raw_val.isArray()) {
-        error = AppActionResult{
-            false, QStringLiteral("sources must be an array of absolute file/folder paths"), {}};
+        error = appActionFailure(
+            QStringLiteral("sources must be an array of absolute file/folder paths"));
         return {};
     }
     QStringList sources;
-    for (const QJsonValue& value : raw_val.toArray()) {
+    for (const QJsonValue value : raw_val.toArray()) {
         if (!value.isString()) {
-            error = AppActionResult{false,
-                                    QStringLiteral("each sources entry must be a string path"),
-                                    {}};
+            error = appActionFailure(QStringLiteral("each sources entry must be a string path"));
             return {};
         }
         const QString path = value.toString().trimmed();
@@ -4287,11 +4574,9 @@ QStringList compressSourcesFromArgs(const QJsonObject& args,
 std::optional<AppActionResult> validateCompressSources(const QStringList& sources) {
     for (const QString& source : sources) {
         if (isNetworkOrDevicePath(source)) {
-            return AppActionResult{
-                false,
+            return appActionFailure(
                 QStringLiteral("compress_zip does not allow network/UNC or device sources: %1")
-                    .arg(source),
-                {}};
+                    .arg(source));
         }
         // Screen the leaf AND ancestors for a reparse point BEFORE the target-following exists(): a
         // symlink/junction -- at the source OR any ancestor -- to a UNC share would otherwise leak
@@ -4299,14 +4584,12 @@ std::optional<AppActionResult> validateCompressSources(const QStringList& source
         // first).
         const QFileInfo info(source);
         if (pathReparseUnsafe(source)) {
-            return AppActionResult{false,
-                                   QStringLiteral("compress_zip does not allow a symlink/junction "
-                                                  "source (or one in its path): %1")
-                                       .arg(source),
-                                   {}};
+            return appActionFailure(QStringLiteral("compress_zip does not allow a symlink/junction "
+                                                   "source (or one in its path): %1")
+                                        .arg(source));
         }
         if (!info.exists()) {
-            return AppActionResult{false, QStringLiteral("No such source: %1").arg(source), {}};
+            return appActionFailure(QStringLiteral("No such source: %1").arg(source));
         }
     }
     return std::nullopt;
@@ -4319,38 +4602,31 @@ std::optional<AppActionResult> validateCompressSources(const QStringList& source
 std::optional<AppActionResult> validateCompressInputs(const QStringList& sources,
                                                       const QString& zip_path) {
     if (sources.isEmpty() || zip_path.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("compress_zip requires 'sources' and 'output_path'"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("compress_zip requires 'sources' and 'output_path'"));
     }
     if (sources.size() > kMaxCompressSources) {
-        return AppActionResult{
-            false,
-            QStringLiteral("compress_zip accepts at most %1 sources").arg(kMaxCompressSources),
-            {}};
+        return appActionFailure(
+            QStringLiteral("compress_zip accepts at most %1 sources").arg(kMaxCompressSources));
     }
     if (isNetworkOrDevicePath(zip_path)) {
-        return AppActionResult{
-            false, QStringLiteral("compress_zip does not allow network/UNC or device paths"), {}};
+        return appActionFailure(
+            QStringLiteral("compress_zip does not allow network/UNC or device paths"));
     }
     if (!FileExplorerArchiveService::isZipName(zip_path)) {
-        return AppActionResult{false, QStringLiteral("output_path must end in .zip"), {}};
+        return appActionFailure(QStringLiteral("output_path must end in .zip"));
     }
     const QFileInfo zip_info(zip_path);
     // Screen the leaf AND ancestors before exists() (which follows a symlink/junction target -- at
     // the leaf OR any ancestor -- off-box, leaking the NTLM hash).
     if (pathReparseUnsafe(zip_path)) {
-        return AppActionResult{
-            false,
+        return appActionFailure(
             QStringLiteral("output_path must not be a symlink or junction (or under one): %1")
-                .arg(zip_path),
-            {}};
+                .arg(zip_path));
     }
     if (zip_info.exists()) {
-        return AppActionResult{
-            false,
-            QStringLiteral("output_path already exists (refusing to overwrite): %1").arg(zip_path),
-            {}};
+        return appActionFailure(
+            QStringLiteral("output_path already exists (refusing to overwrite): %1").arg(zip_path));
     }
     // TOCTOU residual: this exists() check is pathname-based, so a co-located local attacker could
     // plant a file at zip_path in the window before compressToZip opens it (the writer clobbers,
@@ -4358,10 +4634,8 @@ std::optional<AppActionResult> validateCompressInputs(const QStringList& sources
     // QSaveFile) at the point of open inside FileExplorerArchiveService::compressToZip; the reparse
     // guard above plus the human gate bound the exposure until then.
     if (!QFileInfo(zip_info.absolutePath()).isDir()) {
-        return AppActionResult{
-            false,
-            QStringLiteral("output_path's parent directory does not exist: %1").arg(zip_path),
-            {}};
+        return appActionFailure(
+            QStringLiteral("output_path's parent directory does not exist: %1").arg(zip_path));
     }
     return validateCompressSources(sources);
 }
@@ -4395,11 +4669,13 @@ AppActionResult extractZip(const QJsonObject& args) {
     if (auto fail = validateExportPaths(archive_path,
                                         destination_dir,
                                         kMaxArchiveInputBytes,
-                                        ExportPathLabels{QStringLiteral("extract_zip"),
-                                                         QStringLiteral("archive"),
-                                                         QStringLiteral("archive_path"),
-                                                         QStringLiteral("destination_dir"),
-                                                         QStringLiteral("extraction")})) {
+                                        ExportPathLabels{
+                                            .op_name = QStringLiteral("extract_zip"),
+                                            .file_kind = QStringLiteral("archive"),
+                                            .source_field = QStringLiteral("archive_path"),
+                                            .dest_field = QStringLiteral("destination_dir"),
+                                            .action_noun = QStringLiteral("extraction"),
+                                        })) {
         return *fail;
     }
     return buildArchiveResult(FileExplorerArchiveService::extractZip(archive_path, destination_dir),
@@ -4409,40 +4685,65 @@ AppActionResult extractZip(const QJsonObject& args) {
 QJsonObject compressZipParamsSchema() {
     QJsonObject sources_prop{
         {QStringLiteral("type"), QStringLiteral("array")},
-        {QStringLiteral("description"),
-         QStringLiteral("Absolute paths of the files/folders to add (folders are recursed)")},
-        {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral("Absolute paths of the files/folders to add (folders are recursed)"),
+        },
+        {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+    };
     QJsonObject properties{
         {QStringLiteral("sources"), sources_prop},
-        {QStringLiteral("output_path"),
-         stringProp(QStringLiteral("Absolute path of the .zip to create (must not exist)"))}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("sources"), QStringLiteral("output_path")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("output_path"),
+            stringProp(QStringLiteral("Absolute path of the .zip to create (must not exist)")),
+        },
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{QStringLiteral("sources"), QStringLiteral("output_path")},
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject extractZipParamsSchema() {
     QJsonObject properties{
-        {QStringLiteral("archive_path"),
-         stringProp(QStringLiteral("Absolute path to the .zip archive to extract"))},
-        {QStringLiteral("destination_dir"),
-         stringProp(QStringLiteral("Absolute path of a NEW or EMPTY directory to extract "
-                                   "into"))}};
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"),
-                        QJsonArray{QStringLiteral("archive_path"),
-                                   QStringLiteral("destination_dir")}},
-                       {QStringLiteral("additionalProperties"), false}};
+        {
+            QStringLiteral("archive_path"),
+            stringProp(QStringLiteral("Absolute path to the .zip archive to extract")),
+        },
+        {
+            QStringLiteral("destination_dir"),
+            stringProp(QStringLiteral("Absolute path of a NEW or EMPTY directory to extract "
+                                      "into")),
+        },
+    };
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {
+            QStringLiteral("required"),
+            QJsonArray{
+                QStringLiteral("archive_path"),
+                QStringLiteral("destination_dir"),
+            },
+        },
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject deleteToRecycleBinParamsSchema() {
     QJsonObject properties{
-        {QStringLiteral("path"),
-         stringProp(QStringLiteral("Absolute path to the single file or directory to move to the "
-                                   "Recycle Bin (no wildcards)"))}};
+        {
+            QStringLiteral("path"),
+            stringProp(
+                QStringLiteral("Absolute path to the single file or directory to move to the "
+                               "Recycle Bin (no wildcards)")),
+        },
+    };
     return QJsonObject{
         {QStringLiteral("type"), QStringLiteral("object")},
         {QStringLiteral("properties"), properties},
@@ -4473,13 +4774,13 @@ QString recycleFinalPathByHandle(const QString& path) {
     constexpr int kFinalPathInitialChars = 1024;  // initial GetFinalPathNameByHandleW buffer
     constexpr int kExtendedUncPrefixLength = 8;   // length of the "\\?\UNC\" prefix
     constexpr int kExtendedPathPrefixLength = 4;  // length of the "\\?\" prefix
-    const HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()),
-                                      FILE_READ_ATTRIBUTES,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                      nullptr,
-                                      OPEN_EXISTING,
-                                      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
-                                      nullptr);
+    auto* const handle = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()),
+                                     FILE_READ_ATTRIBUTES,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr,
+                                     OPEN_EXISTING,
+                                     FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                     nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         return {};
     }
@@ -4517,9 +4818,8 @@ std::optional<AppActionResult> recycleHandleRedirectRefusal(const QString& canon
     const QString final_path = recycleFinalPathByHandle(canonical);
     const QString refusal = cleanupHandleRedirectRefusal(canonical, final_path);
     if (!refusal.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("Refusing to recycle %1: %2").arg(canonical, refusal),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("Refusing to recycle %1: %2").arg(canonical, refusal));
     }
     return std::nullopt;
 }
@@ -4532,59 +4832,43 @@ std::optional<AppActionResult> recycleHandleRedirectRefusal(const QString& canon
 // within the complexity budget.
 std::optional<AppActionResult> canonicalRecycleRefusal(const QString& canonical) {
     if (QDir(canonical).isRoot()) {
-        return AppActionResult{
-            false,
-            QStringLiteral("Refusing to recycle a drive/volume root: %1").arg(canonical),
-            {}};
+        return appActionFailure(
+            QStringLiteral("Refusing to recycle a drive/volume root: %1").arg(canonical));
     }
     const QString protectedRefusal = filePathDeletionRefusal(canonical);
     if (!protectedRefusal.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("Refusing to recycle a protected location (%1): %2")
-                                   .arg(protectedRefusal, canonical),
-                               {}};
+        return appActionFailure(QStringLiteral("Refusing to recycle a protected location (%1): %2")
+                                    .arg(protectedRefusal, canonical));
     }
     return std::nullopt;
 }
 
 std::optional<AppActionResult> validateRecycleTarget(const QString& path, QString& canonical_out) {
     if (path.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("delete_to_recycle_bin requires a 'path' argument"),
-                               {}};
+        return appActionFailure(QStringLiteral("delete_to_recycle_bin requires a 'path' argument"));
     }
     if (path.contains(QChar(QChar::Null))) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "delete_to_recycle_bin path must not contain a null character"),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("delete_to_recycle_bin path must not contain a null character"));
     }
     if (path.contains(QLatin1Char('*')) || path.contains(QLatin1Char('?'))) {
-        return AppActionResult{
-            false,
+        return appActionFailure(
             QStringLiteral("delete_to_recycle_bin does not allow wildcard paths ('*' or '?'); pass "
-                           "one exact file or directory"),
-            {}};
+                           "one exact file or directory"));
     }
     if (isNetworkOrDevicePath(path)) {
-        return AppActionResult{
-            false,
-            QStringLiteral("delete_to_recycle_bin does not allow network/UNC or device paths"),
-            {}};
+        return appActionFailure(
+            QStringLiteral("delete_to_recycle_bin does not allow network/UNC or device paths"));
     }
     const QFileInfo info(path);
     if (!info.isAbsolute()) {
-        return AppActionResult{false,
-                               QStringLiteral("path must be an absolute path: %1").arg(path),
-                               {}};
+        return appActionFailure(QStringLiteral("path must be an absolute path: %1").arg(path));
     }
     // Reparse screen BEFORE canonicalFilePath() (a following resolve): a symlink/junction to a UNC
     // target would leak the NTLM hash on the resolve.
     if (pathReparseUnsafe(path)) {
-        return AppActionResult{
-            false,
-            QStringLiteral("path must not be a symlink or junction (or under one): %1").arg(path),
-            {}};
+        return appActionFailure(
+            QStringLiteral("path must not be a symlink or junction (or under one): %1").arg(path));
     }
     // canonicalFilePath() returns the real on-disk path (trailing dots/spaces stripped, "."/".."
     // resolved) or empty if it does not exist -- this replaces the exists() check AND matches what
@@ -4592,9 +4876,7 @@ std::optional<AppActionResult> validateRecycleTarget(const QString& path, QStrin
     // evaded.
     const QString canonical = info.canonicalFilePath();
     if (canonical.isEmpty()) {
-        return AppActionResult{false,
-                               QStringLiteral("No such file or directory: %1").arg(path),
-                               {}};
+        return appActionFailure(QStringLiteral("No such file or directory: %1").arg(path));
     }
     if (const std::optional<AppActionResult> refused = canonicalRecycleRefusal(canonical)) {
         return refused;
@@ -4624,16 +4906,21 @@ AppActionResult deleteToRecycleBin(const QJsonObject& args) {
         return *redirected;
     }
     if (!sendPathToRecycleBin(canonical)) {
-        return {false,
-                QStringLiteral("Could not move %1 to the Recycle Bin (it may be in use, protected, "
-                               "or on a volume with no Recycle Bin)")
-                    .arg(name),
-                {}};
+        return appActionFailure(
+            QStringLiteral("Could not move %1 to the Recycle Bin (it may be in use, protected, "
+                           "or on a volume with no Recycle Bin)")
+                .arg(name));
     }
-    const QJsonObject data{{QStringLiteral("path"), canonical},
-                           {QStringLiteral("was_directory"), was_directory},
-                           {QStringLiteral("recycled"), true}};
-    return {true, QStringLiteral("Moved %1 to the Recycle Bin").arg(name), data};
+    const QJsonObject data{
+        {QStringLiteral("path"), canonical},
+        {QStringLiteral("was_directory"), was_directory},
+        {QStringLiteral("recycled"), true},
+    };
+    return {
+        .success = true,
+        .message = QStringLiteral("Moved %1 to the Recycle Bin").arg(name),
+        .data = data,
+    };
 }
 
 // Register the file-archive ops (zip compress/extract). Split out to keep
@@ -4683,40 +4970,34 @@ std::optional<AppActionResult> validatePartitionApplyArgs(const QJsonObject& arg
     // applies otherwise. A misspelled key ("dryrun", "dry-run") would otherwise be silently
     // ignored, dry_run would default to false, and the catastrophic confirm dialog would render
     // the bogus key while a REAL elevated, data-erasing apply runs. Fail closed on any unknown key.
-    static const QStringList kAllowedApplyArgs = {QStringLiteral("operation"),
-                                                  QStringLiteral("disk_number"),
-                                                  QStringLiteral("partition_number"),
-                                                  QStringLiteral("offset_bytes"),
-                                                  QStringLiteral("size_bytes"),
-                                                  QStringLiteral("payload"),
-                                                  QStringLiteral("confirm_layout_hash"),
-                                                  QStringLiteral("dry_run")};
+    static const QStringList kAllowedApplyArgs = {
+        QStringLiteral("operation"),
+        QStringLiteral("disk_number"),
+        QStringLiteral("partition_number"),
+        QStringLiteral("offset_bytes"),
+        QStringLiteral("size_bytes"),
+        QStringLiteral("payload"),
+        QStringLiteral("confirm_layout_hash"),
+        QStringLiteral("dry_run"),
+    };
     const QStringList argument_keys = args.keys();
     const auto unknown_key = std::ranges::find_if(argument_keys, [](const QString& key) {
         return !kAllowedApplyArgs.contains(key);
     });
     if (unknown_key != argument_keys.cend()) {
-        return AppActionResult{false,
-                               QStringLiteral(
-                                   "Unknown argument '%1' for apply_operation (allowed: %2)")
-                                   .arg(*unknown_key, kAllowedApplyArgs.join(QStringLiteral(", "))),
-                               {}};
+        return appActionFailure(
+            QStringLiteral("Unknown argument '%1' for apply_operation (allowed: %2)")
+                .arg(*unknown_key, kAllowedApplyArgs.join(QStringLiteral(", "))));
     }
     if (!args.value(QStringLiteral("disk_number")).isDouble()) {
-        return AppActionResult{false,
-                               QStringLiteral("apply_operation requires a numeric 'disk_number'"),
-                               {}};
+        return appActionFailure(QStringLiteral("apply_operation requires a numeric 'disk_number'"));
     }
     if (args.value(QStringLiteral("disk_number")).toInt(-1) < 0) {
-        return AppActionResult{false,
-                               QStringLiteral("disk_number must be a non-negative integer"),
-                               {}};
+        return appActionFailure(QStringLiteral("disk_number must be a non-negative integer"));
     }
     if (args.contains(QStringLiteral("partition_number")) &&
         args.value(QStringLiteral("partition_number")).toInt(-1) < 0) {
-        return AppActionResult{false,
-                               QStringLiteral("partition_number must be a non-negative integer"),
-                               {}};
+        return appActionFailure(QStringLiteral("partition_number must be a non-negative integer"));
     }
     if (std::optional<AppActionResult> byte_error = nonNegativeByteArgsError(args)) {
         return byte_error;
@@ -4746,7 +5027,7 @@ FlashTargetResolution resolveFlashTarget(const PartitionInventory& inventory, in
     const auto refuse = [](const QString& message) {
         FlashTargetResolution resolution;
         resolution.ok = false;
-        resolution.error = {false, message, {}};
+        resolution.error = appActionFailure(message);
         return resolution;
     };
     if (disk_number < 0) {
@@ -4803,12 +5084,10 @@ std::optional<AppActionResult> resolveWin32ProgramFromList(const QVector<Program
     if (summary.distinct_commands.size() > 1) {
         // Two genuinely different programs share this display name (e.g. an x86/x64 pair or two
         // "Updater"s): refuse rather than silently remove the wrong one.
-        return AppActionResult{false,
-                               QStringLiteral("'%1' matches %2 distinct installed programs; use a "
-                                              "more specific name or the GUI uninstall panel")
-                                   .arg(name)
-                                   .arg(summary.distinct_commands.size()),
-                               {}};
+        return appActionFailure(QStringLiteral("'%1' matches %2 distinct installed programs; use a "
+                                               "more specific name or the GUI uninstall panel")
+                                    .arg(name)
+                                    .arg(summary.distinct_commands.size()));
     }
     // No silently-uninstallable match. Distinguish the reasons for an actionable message.
     if (!summary.other_account.isEmpty()) {
@@ -4824,23 +5103,17 @@ std::optional<AppActionResult> resolveWin32ProgramFromList(const QVector<Program
         };
     }
     if (summary.saw_system_component) {
-        return AppActionResult{false,
-                               QStringLiteral("'%1' is a protected Windows system component; "
-                                              "uninstall it from the GUI panel, not headless")
-                                   .arg(name),
-                               {}};
+        return appActionFailure(QStringLiteral("'%1' is a protected Windows system component; "
+                                               "uninstall it from the GUI panel, not headless")
+                                    .arg(name));
     }
     if (!summary.saw_name) {
-        return AppActionResult{false,
-                               QStringLiteral("No installed Win32 program named '%1'").arg(name),
-                               {}};
+        return appActionFailure(QStringLiteral("No installed Win32 program named '%1'").arg(name));
     }
-    return AppActionResult{false,
-                           QStringLiteral("'%1' has no silent uninstall command (its uninstaller "
-                                          "is interactive and cannot run headless); use the GUI "
-                                          "uninstall panel")
-                               .arg(name),
-                           {}};
+    return appActionFailure(QStringLiteral("'%1' has no silent uninstall command (its uninstaller "
+                                           "is interactive and cannot run headless); use the GUI "
+                                           "uninstall panel")
+                                .arg(name));
 }
 
 PartitionApplyResolution resolvePartitionApplyTarget(const PartitionInventory& inventory,
@@ -4849,7 +5122,7 @@ PartitionApplyResolution resolvePartitionApplyTarget(const PartitionInventory& i
     const auto refuse = [](const QString& message) {
         PartitionApplyResolution resolution;
         resolution.ok = false;
-        resolution.error = {false, message, {}};
+        resolution.error = appActionFailure(message);
         return resolution;
     };
     if (disk_number < 0) {
@@ -4902,14 +5175,19 @@ PartitionApplyResolution resolvePartitionApplyTarget(const PartitionInventory& i
 // bound here (schema + op guard) so the op never reports a full description the engine shortened.
 constexpr int kMaxRestorePointDescriptionChars = 64;
 
-static QJsonObject createRestorePointParamsSchema() {
+namespace {
+
+QJsonObject createRestorePointParamsSchema() {
     QJsonObject desc_prop{
         {QStringLiteral("type"), QStringLiteral("string")},
         {QStringLiteral("minLength"), 1},
         {QStringLiteral("maxLength"), kMaxRestorePointDescriptionChars},
-        {QStringLiteral("description"),
-         QStringLiteral(
-             "Label for the restore point (1-64 chars), e.g. \"Before driver update\"")}};
+        {
+            QStringLiteral("description"),
+            QStringLiteral(
+                "Label for the restore point (1-64 chars), e.g. \"Before driver update\""),
+        },
+    };
     return QJsonObject{
         {QStringLiteral("type"), QStringLiteral("object")},
         {QStringLiteral("properties"), QJsonObject{{QStringLiteral("description"), desc_prop}}},
@@ -4928,30 +5206,22 @@ static QJsonObject createRestorePointParamsSchema() {
 // gate fires at the Assisted-confirm tier. Honesty: a disabled System Restore, a missing elevation,
 // the once-per-24h throttle, or any PowerShell failure are each reported as an honest failure via
 // the captured restorePointFailed signal, never a false success.
-static AppActionResult createRestorePoint(const QJsonObject& args) {
+AppActionResult createRestorePoint(const QJsonObject& args) {
     const QString description = args.value(QStringLiteral("description")).toString().trimmed();
     if (description.isEmpty()) {
-        return {false,
-                QStringLiteral("create_restore_point requires a non-empty 'description'"),
-                {}};
+        return appActionFailure(
+            QStringLiteral("create_restore_point requires a non-empty 'description'"));
     }
     if (description.size() > kMaxRestorePointDescriptionChars) {
-        return {
-            .success = false,
-            .message = QStringLiteral("'description' must be %1 characters or fewer")
-                           .arg(kMaxRestorePointDescriptionChars),
-            .data = {},
-        };
+        return appActionFailure(QStringLiteral("'description' must be %1 characters or fewer")
+                                    .arg(kMaxRestorePointDescriptionChars));
     }
 
     RestorePointManager manager;
     if (!manager.isSystemRestoreEnabled()) {
-        return {
-            .success = false,
-            .message = QStringLiteral("System Restore is disabled on this system; enable it before "
-                                      "creating a restore point"),
-            .data = {},
-        };
+        return appActionFailure(
+            QStringLiteral("System Restore is disabled on this system; enable it before "
+                           "creating a restore point"));
     }
 
     QString error_text;
@@ -4965,23 +5235,22 @@ static AppActionResult createRestorePoint(const QJsonObject& args) {
                      });
 
     if (!manager.createRestorePoint(description)) {
-        return {
-            .success = false,
-            .message = error_text.isEmpty()
-                           ? QStringLiteral("Failed to create restore point (creating one needs "
-                                            "administrator rights; run S.A.K. elevated)")
-                           : error_text,
-            .data = {},
-        };
+        return appActionFailure(
+            error_text.isEmpty()
+                ? QStringLiteral("Failed to create restore point (creating one needs "
+                                 "administrator rights; run S.A.K. elevated)")
+                : error_text);
     }
-    return {true,
-            QStringLiteral("Created system restore point '%1'").arg(description),
-            QJsonObject{{QStringLiteral("description"), description}}};
+    return {
+        .success = true,
+        .message = QStringLiteral("Created system restore point '%1'").arg(description),
+        .data = QJsonObject{{QStringLiteral("description"), description}},
+    };
 }
 
 // Register the diagnostics-mutating ops. Split out to keep registerMutatingAppActionsInto within
 // the length budget.
-static void registerDiagnosticsMutatingOps(const AddMutatingActionFn& add) {
+void registerDiagnosticsMutatingOps(const AddMutatingActionFn& add) {
     // diagnostics.create_restore_point: creates a System Restore checkpoint -> mutating +
     // requires_admin, but NOT destructive (it adds a recovery point, removes nothing) and not
     // catastrophic. The gate fires at the Assisted-confirm tier.
@@ -4999,7 +5268,7 @@ static void registerDiagnosticsMutatingOps(const AddMutatingActionFn& add) {
 
 // Register the imaging-mutating ops. Split out to keep registerMutatingAppActionsInto within the
 // length budget.
-static void registerImagingMutatingOps(const AddMutatingActionFn& add) {
+void registerImagingMutatingOps(const AddMutatingActionFn& add) {
     // imaging.flash_image: OVERWRITES an entire physical disk with a disk image ->
     // destructive + CATASTROPHIC (forces a human confirm even in Unattended) +
     // requires_admin (raw disk write). The system/boot disk and read-only disks are
@@ -5030,6 +5299,8 @@ static void registerImagingMutatingOps(const AddMutatingActionFn& add) {
     add(restore, restoreRecoverable);
 }
 
+}  // namespace
+
 int registerMutatingAppActionsInto(AppActionRegistry& registry) {
     int registered = 0;
     const AddMutatingActionFn add{
@@ -5044,7 +5315,8 @@ int registerMutatingAppActionsInto(AppActionRegistry& registry) {
                 if (registry.registerCancellableAction(descriptor, std::move(invoke))) {
                     ++registered;
                 }
-            }};
+            },
+    };
 
     registerEmailMutatingOps(add);
 

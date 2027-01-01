@@ -79,7 +79,7 @@ inline constexpr char16_t kFirstNonControlCodePoint = 0x20;
             return {};
         }
         QStringList extensions;
-        for (const QJsonValue& ext : it.value().toArray()) {
+        for (const QJsonValue ext : it.value().toArray()) {
             if (!ext.isString()) {
                 return {};
             }

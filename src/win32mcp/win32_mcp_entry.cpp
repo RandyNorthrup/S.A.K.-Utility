@@ -38,7 +38,7 @@ namespace sak::win32mcp {
 namespace {
 
 // The provider gateway sets this in the spawned server's environment (providers.json).
-constexpr char kWin32McpModeEnv[] = "SAK_WIN32_MCP_MODE";
+constexpr const char* kWin32McpModeEnv = "SAK_WIN32_MCP_MODE";
 constexpr const char* kWin32McpBrowserHostEnv = "SAK_WIN32_MCP_BROWSER_HOST";
 
 // A single MCP request is one compact JSON object on its own line; a legitimate one is small. Cap
@@ -49,7 +49,7 @@ constexpr std::size_t kMaxRequestLineBytes = 4u * 1024u * 1024u;
 enum class LineRead {
     Ok,
     Eof,
-    TooLong
+    TooLong,
 };
 
 // Read one newline-delimited line, failing closed (TooLong) once the ceiling is crossed instead of
@@ -75,7 +75,7 @@ LineRead readBoundedLine(std::istream& in, std::string& line) {
 // stops serving rather than silently continuing (and eventually exiting 0) with a dropped ack.
 bool writeResponse(const QJsonObject& response) {
     const QByteArray out = sak::ai::mcp::jsonLine(response);
-    const size_t want = static_cast<size_t>(out.size());
+    const auto want = static_cast<size_t>(out.size());
     return std::fwrite(out.constData(), 1, want, stdout) == want && std::fflush(stdout) == 0;
 }
 
@@ -118,7 +118,7 @@ bool serveRequests(BrowserControl* browser_ptr, const Win32McpServerPolicy& poli
 // (chrome-extension://<id>/) as an argument -- we never get to add our own flag to
 // the manifest's `path`, so OUR extension's origin is the signal to run as the browser-control
 // relay. The explicit --browser-relay flag is accepted too, for local testing.
-bool wantsRelayMode(int argc, char** argv) {
+bool wantsRelayMode(int argc, char* const* argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--browser-relay") == 0 || isOurExtensionOrigin(argv[i])) {
             return true;
@@ -146,16 +146,16 @@ bool wantsBrowserHost() {
 
 }  // namespace
 
-bool isWin32McpHelperInvocation(int argc, char** argv) {
+bool isWin32McpHelperInvocation(int argc, char* const* argv) {
     return wantsRelayMode(argc, argv) || wantsMcpServerMode();
 }
 
-int runWin32McpProcess(int argc, char** argv) {
+int runWin32McpProcess(int argc, char* const* argv) {
     // Per-monitor-v2 DPI awareness BEFORE any window/monitor query or input injection: without it
     // the OS virtualizes coordinates on scaled/multi-monitor hosts, so GetWindowRect bounds are
     // wrong and any future click/drag would land in the wrong place. Best-effort (older OSes lack
     // the API); the manifest is not used since this is a console child process.
-#if defined(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+#ifdef DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
     if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == FALSE) {
         // Best-effort: on a modern OS this succeeds; surface a failure so a virtualized-coordinate
         // session is diagnosable rather than silently wrong. (Older OSes lack the API entirely and

@@ -100,7 +100,7 @@ QVector<int> enumeratePhysicalDriveNumbers(bool& query_ok) {
 enum class VolumeDriveMatch {
     Yes,
     No,
-    Undetermined
+    Undetermined,
 };
 
 VolumeDriveMatch volumeDriveMatch(const wchar_t* volumeName, int driveNumber) {
@@ -248,7 +248,7 @@ void DriveScanner::scanDrives() {
     // Enumerate/query drives off the UI thread; each drive query issues blocking
     // Win32 IOCTLs, so doing this inline would freeze the interface. Shares the exact
     // one-shot enumeration used by the headless imaging.list_drives path.
-    m_scanWatcher.setFuture(QtConcurrent::run([]() {
+    m_scanWatcher.setFuture(QtConcurrent::run([] {
         sak::DriveScanResult result;
         result.drives = DriveScanner::enumerateDrivesOnce(result.enumeration_ok);
         return result;
@@ -373,7 +373,7 @@ sak::DriveInfo DriveScanner::queryDriveInfo(int driveNumber) {
         return info;
     }
 
-    info.devicePath = QString("\\\\.\\PhysicalDrive%1").arg(driveNumber);
+    info.devicePath = QString(R"(\\.\PhysicalDrive%1)").arg(driveNumber);
 
     // Try to open drive
     HANDLE hDrive = CreateFileW(reinterpret_cast<LPCWSTR>(info.devicePath.utf16()),
@@ -414,12 +414,12 @@ QString DriveScanner::descriptorString(const BYTE* buffer,
                                        DWORD bytes_returned,
                                        DWORD field_offset) {
     if (field_offset == 0) {
-        return QString();  // Field absent.
+        return {};  // Field absent.
     }
     // Never trust the driver's byte count past our own buffer.
     const DWORD limit = std::min(bytes_returned, buffer_size);
     if (field_offset >= limit) {
-        return QString();  // Offset points outside the returned data -- would be an OOB read.
+        return {};  // Offset points outside the returned data -- would be an OOB read.
     }
     const DWORD max_len = limit - field_offset;
     const char* field_start = reinterpret_cast<const char*>(buffer + field_offset);
@@ -857,7 +857,7 @@ QString DriveScanner::getVolumeLabel(const QString& mountPoint) {
         return QString::fromWCharArray(volumeLabel);
     }
 
-    return QString();
+    return {};
 }
 
 namespace {
@@ -984,7 +984,7 @@ LRESULT CALLBACK DriveScanner::deviceChangeWndProc(HWND hwnd,
         // form makes a non-invokable target a build error instead.
         auto* const scanner = DriveScanner::s_instance;
         QMetaObject::invokeMethod(
-            scanner, [scanner]() { scanner->scheduleRescan(); }, Qt::QueuedConnection);
+            scanner, [scanner] { scanner->scheduleRescan(); }, Qt::QueuedConnection);
     }
     return TRUE;
 }

@@ -273,10 +273,12 @@ public:
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
         const auto chunks =
             applyCatalogTreeMutation(plan->mutation,
-                                     HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
-                                                             kHfsEmptyFileCreateFileCountDelta,
-                                                             0,
-                                                             plan->file_id + 1},
+                                     HfsCatalogCounterUpdate{
+                                         .leaf_record_delta = plan->mutation.leaf_record_delta,
+                                         .file_count_delta = kHfsEmptyFileCreateFileCountDelta,
+                                         .folder_count_delta = 0,
+                                         .next_catalog_id = plan->file_id + 1,
+                                     },
                                      &result.blockers);
         if (!chunks.has_value()) {
             result.blockers.append(m_blockers);
@@ -433,10 +435,12 @@ public:
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
         const auto chunks =
             applyCatalogTreeMutation(plan->mutation,
-                                     HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
-                                                             plan->file_count_delta,
-                                                             plan->folder_count_delta,
-                                                             plan->next_catalog_id},
+                                     HfsCatalogCounterUpdate{
+                                         .leaf_record_delta = plan->mutation.leaf_record_delta,
+                                         .file_count_delta = plan->file_count_delta,
+                                         .folder_count_delta = plan->folder_count_delta,
+                                         .next_catalog_id = plan->next_catalog_id,
+                                     },
                                      &result.blockers);
         if (!chunks.has_value()) {
             result.blockers.append(m_blockers);
@@ -494,10 +498,12 @@ public:
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
         const auto catalog_chunks =
             applyCatalogTreeMutation(plan->mutation,
-                                     HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
-                                                             plan->file_count_delta,
-                                                             0,
-                                                             m_volume.next_catalog_id},
+                                     HfsCatalogCounterUpdate{
+                                         .leaf_record_delta = plan->mutation.leaf_record_delta,
+                                         .file_count_delta = plan->file_count_delta,
+                                         .folder_count_delta = 0,
+                                         .next_catalog_id = m_volume.next_catalog_id,
+                                     },
                                      &result.blockers);
         if (!catalog_chunks.has_value()) {
             result.blockers.append(m_blockers);
@@ -555,10 +561,12 @@ public:
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
         const auto chunks =
             applyCatalogTreeMutation(plan->mutation,
-                                     HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
-                                                             kHfsEmptyFileDeleteFileCountDelta,
-                                                             0,
-                                                             m_volume.next_catalog_id},
+                                     HfsCatalogCounterUpdate{
+                                         .leaf_record_delta = plan->mutation.leaf_record_delta,
+                                         .file_count_delta = kHfsEmptyFileDeleteFileCountDelta,
+                                         .folder_count_delta = 0,
+                                         .next_catalog_id = m_volume.next_catalog_id,
+                                     },
                                      &result.blockers);
         if (!chunks.has_value()) {
             result.blockers.append(m_blockers);
@@ -675,10 +683,12 @@ public:
         }
         const auto catalog_chunks =
             applyCatalogTreeMutation(plan->mutation,
-                                     HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
-                                                             -plan->removed_files,
-                                                             -plan->removed_folders,
-                                                             m_volume.next_catalog_id},
+                                     HfsCatalogCounterUpdate{
+                                         .leaf_record_delta = plan->mutation.leaf_record_delta,
+                                         .file_count_delta = -plan->removed_files,
+                                         .folder_count_delta = -plan->removed_folders,
+                                         .next_catalog_id = m_volume.next_catalog_id,
+                                     },
                                      &result.blockers);
         if (!catalog_chunks.has_value()) {
             result.blockers.append(m_blockers);
@@ -736,11 +746,15 @@ public:
         }
         result.catalog_id = plan->source_record.catalog_id;
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
-        const auto chunks = applyCatalogTreeMutation(
-            plan->mutation,
-            HfsCatalogCounterUpdate{
-                plan->mutation.leaf_record_delta, 0, 0, m_volume.next_catalog_id},
-            &result.blockers);
+        const auto chunks =
+            applyCatalogTreeMutation(plan->mutation,
+                                     HfsCatalogCounterUpdate{
+                                         .leaf_record_delta = plan->mutation.leaf_record_delta,
+                                         .file_count_delta = 0,
+                                         .folder_count_delta = 0,
+                                         .next_catalog_id = m_volume.next_catalog_id,
+                                     },
+                                     &result.blockers);
         if (!chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
@@ -776,13 +790,15 @@ public:
         }
         result.catalog_id = plan->file_id;
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
-        const auto chunks =
-            applyCatalogTreeMutation(plan->mutation,
-                                     HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
-                                                             0,
-                                                             kHfsEmptyFolderCreateFolderCountDelta,
-                                                             plan->file_id + 1},
-                                     &result.blockers);
+        const auto chunks = applyCatalogTreeMutation(
+            plan->mutation,
+            HfsCatalogCounterUpdate{
+                .leaf_record_delta = plan->mutation.leaf_record_delta,
+                .file_count_delta = 0,
+                .folder_count_delta = kHfsEmptyFolderCreateFolderCountDelta,
+                .next_catalog_id = plan->file_id + 1,
+            },
+            &result.blockers);
         if (!chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
@@ -817,13 +833,15 @@ public:
         }
         result.catalog_id = plan->record.catalog_id;
         result.before_sha256 = sha256Hex(plan->mutation.before_leaf_bytes);
-        const auto chunks =
-            applyCatalogTreeMutation(plan->mutation,
-                                     HfsCatalogCounterUpdate{plan->mutation.leaf_record_delta,
-                                                             0,
-                                                             kHfsEmptyFolderDeleteFolderCountDelta,
-                                                             m_volume.next_catalog_id},
-                                     &result.blockers);
+        const auto chunks = applyCatalogTreeMutation(
+            plan->mutation,
+            HfsCatalogCounterUpdate{
+                .leaf_record_delta = plan->mutation.leaf_record_delta,
+                .file_count_delta = 0,
+                .folder_count_delta = kHfsEmptyFolderDeleteFolderCountDelta,
+                .next_catalog_id = m_volume.next_catalog_id,
+            },
+            &result.blockers);
         if (!chunks.has_value()) {
             result.blockers.append(m_blockers);
             return result;
@@ -1003,8 +1021,10 @@ public:
             result->blockers.append(m_blockers);
             return std::nullopt;
         }
-        return HfsForkAttributeWriteSelection{.record = *record,
-                                              .all_records = attributes->parsed_records};
+        return HfsForkAttributeWriteSelection{
+            .record = *record,
+            .all_records = attributes->parsed_records,
+        };
     }
 
     [[nodiscard]] PartitionHfsAttributeWriteResult replaceForkAttributeValueFromSelection(
@@ -1116,7 +1136,7 @@ public:
 private:
     enum class HfsForkSelector {
         Data,
-        Resource
+        Resource,
     };
 
     struct HfsCatalogMutationTarget {
@@ -1450,12 +1470,16 @@ private:
         return HfsForkAttributeAllocationGrowthPlan{
             .record = *record,
             .all_records = attributes->parsed_records,
-            .new_fork = HfsForkData{.logical_size = static_cast<uint64_t>(data.size()),
-                                    .total_blocks = *requiredBlocks,
-                                    .extents = combinedExtents},
+            .new_fork =
+                HfsForkData{
+                    .logical_size = static_cast<uint64_t>(data.size()),
+                    .total_blocks = *requiredBlocks,
+                    .extents = combinedExtents,
+                },
             .allocation_bytes = *allocationBytes,
             .allocated_blocks = newBlocks,
-            .allocated_bytes = static_cast<uint64_t>(newBlocks) * m_volume.block_size};
+            .allocated_bytes = static_cast<uint64_t>(newBlocks) * m_volume.block_size,
+        };
     }
 
     void appendForkAttributeAllocationGrowthBlockers(const HfsAttributeRecord& record,
@@ -1725,10 +1749,11 @@ private:
             parts.size() == 1
                 ? QStringLiteral("/")
                 : QStringLiteral("/%1").arg(parts.mid(0, parts.size() - 1).join(QLatin1Char('/')));
-        return HfsCatalogMutationTarget{.path =
-                                            QStringLiteral("/%1").arg(parts.join(QLatin1Char('/'))),
-                                        .parent_path = parentPath,
-                                        .name = name};
+        return HfsCatalogMutationTarget{
+            .path = QStringLiteral("/%1").arg(parts.join(QLatin1Char('/'))),
+            .parent_path = parentPath,
+            .name = name,
+        };
     }
 
     struct HfsCatalogCreateContext {
@@ -1756,7 +1781,12 @@ private:
         if (!blockers->isEmpty()) {
             return std::nullopt;
         }
-        return HfsCatalogCreateContext{*target, std::move(*model), *parentId, newId};
+        return HfsCatalogCreateContext{
+            .target = *target,
+            .model = std::move(*model),
+            .parent_id = *parentId,
+            .new_id = newId,
+        };
     }
 
     [[nodiscard]] std::optional<HfsEmptyFileCreatePlan> prepareEmptyFileCreate(
@@ -1776,14 +1806,18 @@ private:
         HfsCatalogTreeEdit edit;
         appendEmptyFileCatalogRecords(
             &edit.insertions, context->parent_id, context->target.name, context->new_id);
-        edit.valence_updates.append({context->parent_id, 1});
+        edit.valence_updates.append({.folder_id = context->parent_id, .delta = 1});
         edit.read_back_parent_id = context->parent_id;
         edit.read_back_name = context->target.name;
         const auto mutation = finishCatalogTreeMutation(&context->model, edit, blockers, warnings);
         if (!mutation.has_value()) {
             return std::nullopt;
         }
-        return HfsEmptyFileCreatePlan{context->target, *mutation, context->new_id};
+        return HfsEmptyFileCreatePlan{
+            .target = context->target,
+            .mutation = *mutation,
+            .file_id = context->new_id,
+        };
     }
 
     [[nodiscard]] std::optional<HfsFileCreatePlan> prepareFileCreate(const QString& path,
@@ -1816,7 +1850,7 @@ private:
                                      context->target.name,
                                      context->new_id,
                                      allocation->data_fork);
-        edit.valence_updates.append({context->parent_id, 1});
+        edit.valence_updates.append({.folder_id = context->parent_id, .delta = 1});
         edit.read_back_parent_id = context->parent_id;
         edit.read_back_name = context->target.name;
         const auto mutation = finishCatalogTreeMutation(&context->model, edit, blockers, warnings);
@@ -1876,7 +1910,7 @@ private:
                                     context->target.name,
                                     context->new_id,
                                     allocation->data_fork);
-        edit.valence_updates.append({context->parent_id, 1});
+        edit.valence_updates.append({.folder_id = context->parent_id, .delta = 1});
         edit.read_back_parent_id = context->parent_id;
         edit.read_back_name = context->target.name;
         const auto mutation = finishCatalogTreeMutation(&context->model, edit, blockers, warnings);
@@ -1950,7 +1984,7 @@ private:
         name.reserve(name_length);
         for (uint16_t i = 0; i < name_length; ++i) {
             name.append(
-                QChar(be16(bytes, payload + kHfsCatalogThreadNameOffset + i * kUint16Size)));
+                QChar(be16(bytes, payload + kHfsCatalogThreadNameOffset + (i * kUint16Size))));
         }
         return QPair<uint32_t, QString>{parentId, name};
     }
@@ -1995,14 +2029,16 @@ private:
                 p.parent_id,
                 p.name,
                 hfsCatalogHardLinkAliasRecord(
-                    p.alias_id, p.inode_id, p.inode_mode, p.prev_link_id, p.next_link_id))});
+                    p.alias_id, p.inode_id, p.inode_mode, p.prev_link_id, p.next_link_id)),
+        });
         records->append(HfsRawCatalogRecord{
             .parent_id = p.alias_id,
             .name = QString(),
             .record_type = kHfsCatalogFileThreadRecord,
             .catalog_id = 0,
             .bytes = hfsCatalogRecordBytes(
-                p.alias_id, QString(), hfsCatalogFileThreadRecord(p.parent_id, p.name))});
+                p.alias_id, QString(), hfsCatalogFileThreadRecord(p.parent_id, p.name)),
+        });
     }
 
     // Set a be32 chain field (hl_prevLinkID @32 / hl_nextLinkID @36) of the file
@@ -2020,12 +2056,13 @@ private:
             return false;
         }
         writeBe32(&*payload, update.field_offset, update.value);
-        edit->replacements.append(
-            HfsRawCatalogRecord{.parent_id = key->first,
-                                .name = key->second,
-                                .record_type = kHfsCatalogFileRecord,
-                                .catalog_id = update.cnid,
-                                .bytes = hfsCatalogRecordBytes(key->first, key->second, *payload)});
+        edit->replacements.append(HfsRawCatalogRecord{
+            .parent_id = key->first,
+            .name = key->second,
+            .record_type = kHfsCatalogFileRecord,
+            .catalog_id = update.cnid,
+            .bytes = hfsCatalogRecordBytes(key->first, key->second, *payload),
+        });
         return true;
     }
 
@@ -2039,14 +2076,16 @@ private:
             .record_type = kHfsCatalogFolderRecord,
             .catalog_id = privDirCnid,
             .bytes = hfsCatalogRecordBytes(
-                kHfsRootFolderId, privName, hfsCatalogPrivateDirRecord(privDirCnid, valence))});
+                kHfsRootFolderId, privName, hfsCatalogPrivateDirRecord(privDirCnid, valence)),
+        });
         records->append(HfsRawCatalogRecord{
             .parent_id = privDirCnid,
             .name = QString(),
             .record_type = kHfsCatalogFolderThreadRecord,
             .catalog_id = 0,
             .bytes = hfsCatalogRecordBytes(
-                privDirCnid, QString(), hfsCatalogFolderThreadRecord(kHfsRootFolderId, privName))});
+                privDirCnid, QString(), hfsCatalogFolderThreadRecord(kHfsRootFolderId, privName)),
+        });
     }
 
     // First hard link to a regular file: keep its CNID but move it into the private
@@ -2140,16 +2179,27 @@ private:
             .name = inodeName,
             .record_type = kHfsCatalogFileRecord,
             .catalog_id = inodeCnid,
-            .bytes = hfsCatalogRecordBytes(privDirCnid, inodeName, *inodePayload)});
+            .bytes = hfsCatalogRecordBytes(privDirCnid, inodeName, *inodePayload),
+        });
         if (oldFirst != 0 &&
             !appendHardlinkChainFieldUpdate(
-                *ctx.model, {oldFirst, kHfsCatalogBsdOwnerIdOffset, newAlias}, &edit, blockers)) {
+                *ctx.model,
+                {.cnid = oldFirst, .field_offset = kHfsCatalogBsdOwnerIdOffset, .value = newAlias},
+                &edit,
+                blockers)) {
             return std::nullopt;
         }
-        appendHardLinkAliasRecords(
-            &edit.insertions,
-            {ctx.link_parent, ctx.link_name, newAlias, inodeCnid, inodeMode, 0, oldFirst});
-        edit.valence_updates.append({ctx.link_parent, 1});
+        appendHardLinkAliasRecords(&edit.insertions,
+                                   {
+                                       .parent_id = ctx.link_parent,
+                                       .name = ctx.link_name,
+                                       .alias_id = newAlias,
+                                       .inode_id = inodeCnid,
+                                       .inode_mode = inodeMode,
+                                       .prev_link_id = 0,
+                                       .next_link_id = oldFirst,
+                                   });
+        edit.valence_updates.append({.folder_id = ctx.link_parent, .delta = 1});
         edit.read_back_parent_id = ctx.link_parent;
         edit.read_back_name = ctx.link_name;
         const auto mutation = finishCatalogTreeMutation(ctx.model, edit, blockers, warnings);
@@ -2157,7 +2207,14 @@ private:
             return std::nullopt;
         }
         return HfsHardlinkPlan{
-            *mutation, 1, 0, ctx.base_id + 1, inodeCnid, oldCount + 1, HfsCatalogMutationTarget{}};
+            .mutation = *mutation,
+            .file_count_delta = 1,
+            .folder_count_delta = 0,
+            .next_catalog_id = ctx.base_id + 1,
+            .inode_cnid = inodeCnid,
+            .link_count = oldCount + 1,
+            .link_target = {.path = {}, .parent_path = {}, .name = {}},
+        };
     }
 
     [[nodiscard]] std::optional<HfsHardlinkCreateInputs> resolveHardlinkCreateInputs(
@@ -2184,7 +2241,11 @@ private:
             blockers->append(QStringLiteral("HFS+ hard-link destination already exists"));
             return std::nullopt;
         }
-        return HfsHardlinkCreateInputs{*existing, *linkTarget, *linkParent};
+        return HfsHardlinkCreateInputs{
+            .existing = *existing,
+            .link_target = *linkTarget,
+            .link_parent = *linkParent,
+        };
     }
 
     [[nodiscard]] std::optional<HfsHardlinkPlan> prepareHardlinkCreate(const QString& existingPath,
@@ -2225,7 +2286,11 @@ private:
             (be16(*payload, kHfsCatalogRecordFlagsOffset) & kHfsCatalogHasLinkChainMask) != 0 &&
             be32(*payload, kHfsCatalogFileTypeOffset) == kHfsHardLinkFileType;
         const HfsHardlinkBuildContext ctx{
-            &*model, inputs->link_parent, inputs->link_target.name, baseId};
+            .model = &*model,
+            .link_parent = inputs->link_parent,
+            .link_name = inputs->link_target.name,
+            .base_id = baseId,
+        };
         auto plan =
             is_alias
                 ? prepareHardlinkAddLink(ctx, *payload, blockers, warnings)
@@ -2305,8 +2370,11 @@ private:
             blockers->append(QStringLiteral("HFS+ hard-link delete target is not a hard link"));
             return std::nullopt;
         }
-        return buildHardlinkDeletePlan(
-            &*model, {*alias, *aliasPayload}, options, blockers, warnings);
+        return buildHardlinkDeletePlan(&*model,
+                                       {.alias = *alias, .alias_payload = *aliasPayload},
+                                       options,
+                                       blockers,
+                                       warnings);
     }
 
     [[nodiscard]] std::optional<HfsHardlinkDeletePlan> buildHardlinkDeletePlan(
@@ -2341,13 +2409,21 @@ private:
         HfsCatalogTreeEdit edit;
         edit.removals.append({source.alias.parent_id, source.alias.name});
         edit.optional_removals.append({source.alias.catalog_id, QString()});
-        edit.valence_updates.append({source.alias.parent_id, -1});
-        if (next != 0 && !appendHardlinkChainFieldUpdate(
-                             *model, {next, kHfsCatalogBsdOwnerIdOffset, prev}, &edit, blockers)) {
+        edit.valence_updates.append({.folder_id = source.alias.parent_id, .delta = -1});
+        if (next != 0 &&
+            !appendHardlinkChainFieldUpdate(
+                *model,
+                {.cnid = next, .field_offset = kHfsCatalogBsdOwnerIdOffset, .value = prev},
+                &edit,
+                blockers)) {
             return std::nullopt;
         }
-        if (prev != 0 && !appendHardlinkChainFieldUpdate(
-                             *model, {prev, kHfsCatalogBsdGroupIdOffset, next}, &edit, blockers)) {
+        if (prev != 0 &&
+            !appendHardlinkChainFieldUpdate(
+                *model,
+                {.cnid = prev, .field_offset = kHfsCatalogBsdGroupIdOffset, .value = next},
+                &edit,
+                blockers)) {
             return std::nullopt;
         }
         if (!appendHardlinkInodeDeleteStep(
@@ -2383,12 +2459,13 @@ private:
                 .name = step.inode_name,
                 .record_type = kHfsCatalogFileRecord,
                 .catalog_id = plan->inode_cnid,
-                .bytes = hfsCatalogRecordBytes(step.priv_dir_cnid, step.inode_name, ip)});
+                .bytes = hfsCatalogRecordBytes(step.priv_dir_cnid, step.inode_name, ip),
+            });
             return true;
         }
         edit->removals.append({step.priv_dir_cnid, step.inode_name});
         edit->optional_removals.append({plan->inode_cnid, QString()});
-        edit->valence_updates.append({step.priv_dir_cnid, -1});
+        edit->valence_updates.append({.folder_id = step.priv_dir_cnid, .delta = -1});
         plan->inode_removed = true;
         plan->file_count_delta = -2;
         HfsCatalogRecord inode_record;
@@ -2513,10 +2590,12 @@ private:
         }
         const auto catalog_chunks =
             applyCatalogTreeMutation(plan.mutation,
-                                     HfsCatalogCounterUpdate{plan.mutation.leaf_record_delta,
-                                                             kHfsEmptyFileCreateFileCountDelta,
-                                                             0,
-                                                             plan.file_id + 1},
+                                     HfsCatalogCounterUpdate{
+                                         .leaf_record_delta = plan.mutation.leaf_record_delta,
+                                         .file_count_delta = kHfsEmptyFileCreateFileCountDelta,
+                                         .folder_count_delta = 0,
+                                         .next_catalog_id = plan.file_id + 1,
+                                     },
                                      blockers);
         if (!catalog_chunks.has_value()) {
             blockers->append(m_blockers);
@@ -2613,14 +2692,16 @@ private:
             .record_type = kHfsCatalogFileRecord,
             .catalog_id = fileId,
             .bytes = hfsCatalogRecordBytes(
-                parentId, name, hfsCatalogFileRecordWithDataFork(fileId, dataFork))});
+                parentId, name, hfsCatalogFileRecordWithDataFork(fileId, dataFork)),
+        });
         records->append(HfsRawCatalogRecord{
             .parent_id = fileId,
             .name = QString(),
             .record_type = kHfsCatalogFileThreadRecord,
             .catalog_id = 0,
             .bytes = hfsCatalogRecordBytes(
-                fileId, QString(), hfsCatalogFileThreadRecord(parentId, name))});
+                fileId, QString(), hfsCatalogFileThreadRecord(parentId, name)),
+        });
     }
 
     // H5: symlink records -- a file record carrying the S_IFLNK/'slnk' bytes plus its
@@ -2630,20 +2711,22 @@ private:
                                             const QString& name,
                                             uint32_t fileId,
                                             const HfsForkData& dataFork) {
-        records->append(
-            HfsRawCatalogRecord{.parent_id = parentId,
-                                .name = name,
-                                .record_type = kHfsCatalogFileRecord,
-                                .catalog_id = fileId,
-                                .bytes = hfsCatalogRecordBytes(
-                                    parentId, name, hfsCatalogSymlinkRecord(fileId, dataFork))});
+        records->append(HfsRawCatalogRecord{
+            .parent_id = parentId,
+            .name = name,
+            .record_type = kHfsCatalogFileRecord,
+            .catalog_id = fileId,
+            .bytes =
+                hfsCatalogRecordBytes(parentId, name, hfsCatalogSymlinkRecord(fileId, dataFork)),
+        });
         records->append(HfsRawCatalogRecord{
             .parent_id = fileId,
             .name = QString(),
             .record_type = kHfsCatalogFileThreadRecord,
             .catalog_id = 0,
             .bytes = hfsCatalogRecordBytes(
-                fileId, QString(), hfsCatalogFileThreadRecord(parentId, name))});
+                fileId, QString(), hfsCatalogFileThreadRecord(parentId, name)),
+        });
     }
 
     static void appendEmptyFileCatalogRecords(QVector<HfsRawCatalogRecord>* records,
@@ -2655,14 +2738,16 @@ private:
             .name = name,
             .record_type = kHfsCatalogFileRecord,
             .catalog_id = fileId,
-            .bytes = hfsCatalogRecordBytes(parentId, name, hfsCatalogEmptyFileRecord(fileId))});
+            .bytes = hfsCatalogRecordBytes(parentId, name, hfsCatalogEmptyFileRecord(fileId)),
+        });
         records->append(HfsRawCatalogRecord{
             .parent_id = fileId,
             .name = QString(),
             .record_type = kHfsCatalogFileThreadRecord,
             .catalog_id = 0,
             .bytes = hfsCatalogRecordBytes(
-                fileId, QString(), hfsCatalogFileThreadRecord(parentId, name))});
+                fileId, QString(), hfsCatalogFileThreadRecord(parentId, name)),
+        });
     }
 
     bool appendEmptyFileCreateReadBack(const QString& path,
@@ -2697,14 +2782,18 @@ private:
         HfsCatalogTreeEdit edit;
         appendEmptyFolderCatalogRecords(
             &edit.insertions, context->parent_id, context->target.name, context->new_id);
-        edit.valence_updates.append({context->parent_id, 1});
+        edit.valence_updates.append({.folder_id = context->parent_id, .delta = 1});
         edit.read_back_parent_id = context->parent_id;
         edit.read_back_name = context->target.name;
         const auto mutation = finishCatalogTreeMutation(&context->model, edit, blockers, warnings);
         if (!mutation.has_value()) {
             return std::nullopt;
         }
-        return HfsEmptyFolderCreatePlan{context->target, *mutation, context->new_id};
+        return HfsEmptyFolderCreatePlan{
+            .target = context->target,
+            .mutation = *mutation,
+            .file_id = context->new_id,
+        };
     }
 
     static void appendEmptyFolderCatalogRecords(QVector<HfsRawCatalogRecord>* records,
@@ -2716,14 +2805,16 @@ private:
             .name = name,
             .record_type = kHfsCatalogFolderRecord,
             .catalog_id = folderId,
-            .bytes = hfsCatalogRecordBytes(parentId, name, hfsCatalogEmptyFolderRecord(folderId))});
+            .bytes = hfsCatalogRecordBytes(parentId, name, hfsCatalogEmptyFolderRecord(folderId)),
+        });
         records->append(HfsRawCatalogRecord{
             .parent_id = folderId,
             .name = QString(),
             .record_type = kHfsCatalogFolderThreadRecord,
             .catalog_id = 0,
             .bytes = hfsCatalogRecordBytes(
-                folderId, QString(), hfsCatalogFolderThreadRecord(parentId, name))});
+                folderId, QString(), hfsCatalogFolderThreadRecord(parentId, name)),
+        });
     }
 
     bool appendEmptyFolderCreateReadBack(const QString& path,
@@ -2748,7 +2839,7 @@ private:
         HfsCatalogTreeEdit edit;
         edit.removals.append({record.parent_id, record.name});
         edit.optional_removals.append({record.catalog_id, QString()});
-        edit.valence_updates.append({record.parent_id, -1});
+        edit.valence_updates.append({.folder_id = record.parent_id, .delta = -1});
         edit.read_back_parent_id = record.parent_id;
         edit.read_back_name = record.name;
         return edit;
@@ -2774,7 +2865,11 @@ private:
         if (!mutation.has_value()) {
             return std::nullopt;
         }
-        return HfsEmptyFileDeletePlan{*record, *mutation, mutation->removed_records};
+        return HfsEmptyFileDeletePlan{
+            .record = *record,
+            .mutation = *mutation,
+            .removed_records = mutation->removed_records,
+        };
     }
 
     struct HfsReleasableAllocation {
@@ -2802,7 +2897,12 @@ private:
         if (!allocationBytes.has_value()) {
             return std::nullopt;
         }
-        return HfsReleasableAllocation{*extents, *allocationBytes, releasedBlocks, *releasedBytes};
+        return HfsReleasableAllocation{
+            .extents = *extents,
+            .allocation_bytes = *allocationBytes,
+            .released_blocks = releasedBlocks,
+            .released_bytes = *releasedBytes,
+        };
     }
 
     [[nodiscard]] std::optional<HfsAllocatedFileDeletePlan> prepareAllocatedFileDelete(
@@ -2834,14 +2934,16 @@ private:
                 overflowRemovalsForFile(record->catalog_id), &extentsMutation, blockers)) {
             return std::nullopt;
         }
-        return HfsAllocatedFileDeletePlan{*record,
-                                          *mutation,
-                                          release->extents,
-                                          release->allocation_bytes,
-                                          release->released_blocks,
-                                          release->released_bytes,
-                                          mutation->removed_records,
-                                          extentsMutation};
+        return HfsAllocatedFileDeletePlan{
+            .record = *record,
+            .mutation = *mutation,
+            .released_extents = release->extents,
+            .allocation_bytes = release->allocation_bytes,
+            .released_blocks = release->released_blocks,
+            .released_bytes = release->released_bytes,
+            .removed_records = mutation->removed_records,
+            .extents_mutation = extentsMutation,
+        };
     }
 
     [[nodiscard]] bool prepareOverflowRemovalMutation(
@@ -2925,7 +3027,11 @@ private:
         if (!mutation.has_value()) {
             return std::nullopt;
         }
-        return HfsEmptyFolderDeletePlan{*record, *mutation, mutation->removed_records};
+        return HfsEmptyFolderDeletePlan{
+            .record = *record,
+            .mutation = *mutation,
+            .removed_records = mutation->removed_records,
+        };
     }
 
     [[nodiscard]] std::optional<HfsFolderTreeDeletePlan> prepareFolderTreeDelete(
@@ -2947,9 +3053,11 @@ private:
         if (!model.has_value()) {
             return std::nullopt;
         }
-        const HfsCatalogLeafMutation flattened{.node_number = 0,
-                                               .node = QByteArray(),
-                                               .records = flattenedCatalogModelRecords(*model)};
+        const HfsCatalogLeafMutation flattened{
+            .node_number = 0,
+            .node = QByteArray(),
+            .records = flattenedCatalogModelRecords(*model),
+        };
         const auto selection =
             folderTreeDeleteSelection(*record, flattened, options, blockers, warnings);
         if (!selection.has_value()) {
@@ -2961,7 +3069,7 @@ private:
         }
         HfsCatalogTreeEdit edit;
         edit.removal_tokens = selection->keys_to_remove;
-        edit.valence_updates.append({record->parent_id, -1});
+        edit.valence_updates.append({.folder_id = record->parent_id, .delta = -1});
         edit.read_back_parent_id = record->parent_id;
         edit.read_back_name = record->name;
         const auto mutation = finishCatalogTreeMutation(&*model, edit, blockers, warnings);
@@ -2973,16 +3081,18 @@ private:
                 folderTreeOverflowRemovals(selection->records), &extentsMutation, blockers)) {
             return std::nullopt;
         }
-        return HfsFolderTreeDeletePlan{*record,
-                                       *mutation,
-                                       selection->released_extents,
-                                       release->allocation_bytes,
-                                       release->released_blocks,
-                                       release->released_bytes,
-                                       mutation->removed_records,
-                                       selection->removed_files,
-                                       selection->removed_folders,
-                                       extentsMutation};
+        return HfsFolderTreeDeletePlan{
+            .record = *record,
+            .mutation = *mutation,
+            .released_extents = selection->released_extents,
+            .allocation_bytes = release->allocation_bytes,
+            .released_blocks = release->released_blocks,
+            .released_bytes = release->released_bytes,
+            .removed_records = mutation->removed_records,
+            .removed_files = selection->removed_files,
+            .removed_folders = selection->removed_folders,
+            .extents_mutation = extentsMutation,
+        };
     }
 
     [[nodiscard]] std::optional<HfsCatalogRenameMoveResolved> resolveCatalogRenameMoveTargets(
@@ -3019,7 +3129,11 @@ private:
             blockers->append(m_blockers);
             return std::nullopt;
         }
-        return HfsCatalogRenameMoveResolved{*sourceRecord, *destination, *destinationParentId};
+        return HfsCatalogRenameMoveResolved{
+            .source_record = *sourceRecord,
+            .destination = *destination,
+            .destination_parent_id = *destinationParentId,
+        };
     }
 
     [[nodiscard]] bool catalogRenameMoveLeafIsSafe(const HfsCatalogRecord& source,
@@ -3065,9 +3179,11 @@ private:
         if (!model.has_value()) {
             return std::nullopt;
         }
-        const HfsCatalogLeafMutation flattened{.node_number = 0,
-                                               .node = QByteArray(),
-                                               .records = flattenedCatalogModelRecords(*model)};
+        const HfsCatalogLeafMutation flattened{
+            .node_number = 0,
+            .node = QByteArray(),
+            .records = flattenedCatalogModelRecords(*model),
+        };
         if (!catalogRenameMoveLeafIsSafe(
                 resolved->source_record, resolved->destination_parent_id, flattened, blockers)) {
             return std::nullopt;
@@ -3096,12 +3212,13 @@ private:
         if (!mutation.has_value()) {
             return std::nullopt;
         }
-        return HfsCatalogRenameMovePlan{resolved->source_record,
-                                        resolved->destination,
-                                        *mutation,
-                                        resolved->destination_parent_id,
-                                        resolved->source_record.parent_id !=
-                                            resolved->destination_parent_id};
+        return HfsCatalogRenameMovePlan{
+            .source_record = resolved->source_record,
+            .destination = resolved->destination,
+            .mutation = *mutation,
+            .destination_parent_id = resolved->destination_parent_id,
+            .parent_changed = resolved->source_record.parent_id != resolved->destination_parent_id,
+        };
     }
 
     // Builds the catalog B-tree edit for a rename/move: drop the source key, insert the renamed
@@ -3117,14 +3234,14 @@ private:
 
         HfsCatalogTreeEdit edit;
         edit.removals.append({source.parent_id, source.name});
-        edit.insertions.append(
-            HfsRawCatalogRecord{.parent_id = resolved.destination_parent_id,
-                                .name = resolved.destination.name,
-                                .record_type = source.record_type,
-                                .catalog_id = source.catalog_id,
-                                .bytes = hfsCatalogRecordBytes(resolved.destination_parent_id,
-                                                               resolved.destination.name,
-                                                               mainPayload)});
+        edit.insertions.append(HfsRawCatalogRecord{
+            .parent_id = resolved.destination_parent_id,
+            .name = resolved.destination.name,
+            .record_type = source.record_type,
+            .catalog_id = source.catalog_id,
+            .bytes = hfsCatalogRecordBytes(
+                resolved.destination_parent_id, resolved.destination.name, mainPayload),
+        });
         edit.replacements.append(HfsRawCatalogRecord{
             .parent_id = source.catalog_id,
             .name = QString(),
@@ -3134,10 +3251,11 @@ private:
                                            QString(),
                                            hfsCatalogThreadRecord(thread_type,
                                                                   resolved.destination_parent_id,
-                                                                  resolved.destination.name))});
+                                                                  resolved.destination.name)),
+        });
         if (source.parent_id != resolved.destination_parent_id) {
-            edit.valence_updates.append({source.parent_id, -1});
-            edit.valence_updates.append({resolved.destination_parent_id, 1});
+            edit.valence_updates.append({.folder_id = source.parent_id, .delta = -1});
+            edit.valence_updates.append({.folder_id = resolved.destination_parent_id, .delta = 1});
         }
         edit.read_back_parent_id = resolved.destination_parent_id;
         edit.read_back_name = resolved.destination.name;
@@ -3251,7 +3369,11 @@ private:
         if (!allocationBytes.has_value()) {
             return std::nullopt;
         }
-        return HfsFolderTreeReleasePlan{*allocationBytes, releasedBlocks, *releasedBytes};
+        return HfsFolderTreeReleasePlan{
+            .allocation_bytes = *allocationBytes,
+            .released_blocks = releasedBlocks,
+            .released_bytes = *releasedBytes,
+        };
     }
 
     static void appendDeleteFolderTreeBlockers(const HfsCatalogRecord& record,
@@ -3284,7 +3406,13 @@ private:
         QSet<uint32_t> folderIds;
         folderIds.insert(root.catalog_id);
         if (!appendDescendantFolderTreeRecords(HfsFolderTreeSelectionContext{
-                leaf, options, &folderIds, &selection, blockers, warnings})) {
+                .leaf = leaf,
+                .options = options,
+                .folder_ids = &folderIds,
+                .selection = &selection,
+                .blockers = blockers,
+                .warnings = warnings,
+            })) {
             return std::nullopt;
         }
         if (!releaseExtentsAreSafe(selection.released_extents, blockers)) {
@@ -3591,7 +3719,13 @@ private:
         uint32_t coveredBlocks = appendInitialForkExtents(fork, &extents);
         if (coveredBlocks < fork.total_blocks &&
             !appendOverflowForkExtents(HfsOverflowForkExtentAppendContext{
-                fork, fileId, forkType, coveredBlocks, &extents, blockers})) {
+                .fork = fork,
+                .file_id = fileId,
+                .fork_type = forkType,
+                .covered_blocks = coveredBlocks,
+                .extents = &extents,
+                .blockers = blockers,
+            })) {
             return std::nullopt;
         }
         if (extentBlockSum(extents) != fork.total_blocks) {
@@ -3610,7 +3744,8 @@ private:
             }
             const uint32_t blockCount = std::min<uint32_t>(extent.block_count,
                                                            fork.total_blocks - coveredBlocks);
-            extents->append(HfsExtent{extent.start_block, blockCount});
+            extents->append(
+                HfsExtent{.start_block = extent.start_block, .block_count = blockCount});
             coveredBlocks += blockCount;
         }
         return coveredBlocks;
@@ -3634,7 +3769,8 @@ private:
                 }
                 const uint32_t blockCount = std::min<uint32_t>(extent.block_count,
                                                                context.fork.total_blocks - cursor);
-                context.extents->append(HfsExtent{extent.start_block, blockCount});
+                context.extents->append(
+                    HfsExtent{.start_block = extent.start_block, .block_count = blockCount});
                 cursor += blockCount;
             }
         }
@@ -3916,7 +4052,10 @@ private:
                 return std::nullopt;
             }
             bytes.append(HfsAllocationBitmapByte{
-                offset, static_cast<quint8>(byte->at(0)), static_cast<quint8>(byte->at(0))});
+                .fork_offset = offset,
+                .original_value = static_cast<quint8>(byte->at(0)),
+                .updated_value = static_cast<quint8>(byte->at(0)),
+            });
         }
         return bytes;
     }
@@ -3977,7 +4116,7 @@ private:
                                                       QVector<HfsAllocationBitmapByte>* bytes,
                                                       QStringList* blockers) {
         const uint64_t byte_offset = allocationBlock / 8U;
-        const quint8 mask = static_cast<quint8>(0x80U >> (allocationBlock % 8U));
+        const auto mask = static_cast<quint8>(0x80U >> (allocationBlock % 8U));
         auto* byte = allocationBitmapByte(bytes, byte_offset);
         if (!byte) {
             blockers->append(QStringLiteral("HFS+ allocation bitmap byte was not staged"));
@@ -4025,7 +4164,7 @@ private:
                 m_blockers.append(QStringLiteral("Unable to re-read HFS+ allocation bitmap byte"));
                 return std::nullopt;
             }
-            const quint8 current = static_cast<quint8>(liveByte->at(0));
+            const auto current = static_cast<quint8>(liveByte->at(0));
             const quint8 ownedMask = static_cast<quint8>(byte.original_value ^ byte.updated_value);
             if ((current & ownedMask) != (byte.original_value & ownedMask)) {
                 m_blockers.append(
@@ -4033,7 +4172,7 @@ private:
                                    "planning; refusing to write a stale value"));
                 return std::nullopt;
             }
-            const quint8 merged =
+            const auto merged =
                 static_cast<quint8>((current & ~ownedMask) | (byte.updated_value & ownedMask));
             if (merged == current) {
                 continue;
@@ -4090,11 +4229,13 @@ private:
                 m_blockers.append(QStringLiteral("Invalid HFS+ catalog record"));
                 return std::nullopt;
             }
-            records.append(HfsRawCatalogRecord{.parent_id = parsed->parent_id,
-                                               .name = parsed->name,
-                                               .record_type = parsed->record_type,
-                                               .catalog_id = parsed->catalog_id,
-                                               .bytes = node.mid(start, end - start)});
+            records.append(HfsRawCatalogRecord{
+                .parent_id = parsed->parent_id,
+                .name = parsed->name,
+                .record_type = parsed->record_type,
+                .catalog_id = parsed->catalog_id,
+                .bytes = node.mid(start, end - start),
+            });
         }
         return records;
     }
@@ -4112,10 +4253,12 @@ private:
             return std::nullopt;
         }
         const auto parsed = parseCatalogDataRecord(raw.bytes,
-                                                   HfsCatalogKeyInfo{.parent_id = raw.parent_id,
-                                                                     .name = raw.name,
-                                                                     .data_offset = dataOffset,
-                                                                     .catalog_data_offset = 0});
+                                                   HfsCatalogKeyInfo{
+                                                       .parent_id = raw.parent_id,
+                                                       .name = raw.name,
+                                                       .data_offset = dataOffset,
+                                                       .catalog_data_offset = 0,
+                                                   });
         if (!parsed.has_value()) {
             blockers->append(QStringLiteral("Unsupported HFS+ catalog record in folder tree"));
             return std::nullopt;
@@ -4224,7 +4367,11 @@ private:
             return std::nullopt;
         }
         return HfsBTreeHeaderNodeContext{
-            .node = node, .map_offset = mapOffset, .map_end = mapEnd, .map_nodes = {}};
+            .node = node,
+            .map_offset = mapOffset,
+            .map_end = mapEnd,
+            .map_nodes = {},
+        };
     }
 
     // Follow the header node's forward-link chain of continuation map nodes (arbitrary-width
@@ -4468,7 +4615,7 @@ private:
         }
         // Descriptor + every record's bytes + one record-offset slot per record
         // plus the trailing free-space offset slot.
-        return total + (records.size() + 1) * kUint16Size;
+        return total + ((records.size() + 1) * kUint16Size);
     }
 
     [[nodiscard]] bool catalogLeafRecordsFit(const QVector<HfsRawCatalogRecord>& records) const {
@@ -4809,20 +4956,22 @@ private:
                                                QStringList* warnings,
                                                QStringList* blockers) const {
         for (const auto& removal : edit.removals) {
-            if (!removeCatalogModelKey(model,
-                                       {removal.first, removal.second, true},
-                                       removed_count,
-                                       warnings,
-                                       blockers)) {
+            if (!removeCatalogModelKey(
+                    model,
+                    {.parent_id = removal.first, .name = removal.second, .required = true},
+                    removed_count,
+                    warnings,
+                    blockers)) {
                 return false;
             }
         }
         for (const auto& removal : edit.optional_removals) {
-            if (!removeCatalogModelKey(model,
-                                       {removal.first, removal.second, false},
-                                       removed_count,
-                                       warnings,
-                                       blockers)) {
+            if (!removeCatalogModelKey(
+                    model,
+                    {.parent_id = removal.first, .name = removal.second, .required = false},
+                    removed_count,
+                    warnings,
+                    blockers)) {
                 return false;
             }
         }
@@ -5005,9 +5154,11 @@ private:
             // Sibling links can change even on untouched leaves, so every leaf in
             // the working model is rewritten.
             if (leaf.is_new) {
-                mutation->orphan_writes.append(HfsBTreeNodeWrite{leaf.node_number, *bytes});
+                mutation->orphan_writes.append(
+                    HfsBTreeNodeWrite{.node_number = leaf.node_number, .bytes = *bytes});
             } else {
-                mutation->commit_writes.append(HfsBTreeNodeWrite{leaf.node_number, *bytes});
+                mutation->commit_writes.append(
+                    HfsBTreeNodeWrite{.node_number = leaf.node_number, .bytes = *bytes});
             }
         }
         return true;
@@ -5049,7 +5200,7 @@ private:
             if (!nodeNumber.has_value()) {
                 return std::nullopt;
             }
-            levelWrites.append(HfsBTreeNodeWrite{*nodeNumber, *indexBytes});
+            levelWrites.append(HfsBTreeNodeWrite{.node_number = *nodeNumber, .bytes = *indexBytes});
             parents.append({group.first().first, *nodeNumber});
             cursor += count;
         }
@@ -5097,7 +5248,10 @@ private:
                 return std::nullopt;
             }
             if (parents->size() == 1) {
-                return HfsCatalogTreeShape{parents->first().second, height};
+                return HfsCatalogTreeShape{
+                    .root_node = parents->first().second,
+                    .tree_depth = height,
+                };
             }
             entries = *parents;
             ++height;
@@ -5133,7 +5287,8 @@ private:
                   static_cast<uint32_t>(model.working_free_nodes));
         mutation->header_node = updatedHeader.node;
         appendDirtyMapNodeWrites(model.header, [&](uint32_t nodeNumber, const QByteArray& bytes) {
-            mutation->commit_writes.append(HfsBTreeNodeWrite{nodeNumber, bytes});
+            mutation->commit_writes.append(
+                HfsBTreeNodeWrite{.node_number = nodeNumber, .bytes = bytes});
         });
 
         mutation->updated_header = m_catalog;
@@ -5163,7 +5318,7 @@ private:
         if (!emitCatalogLeafWrites(model, &mutation, blockers)) {
             return std::nullopt;
         }
-        HfsCatalogTreeShape shape{model->leaves.first().node_number, 1};
+        HfsCatalogTreeShape shape{.root_node = model->leaves.first().node_number, .tree_depth = 1};
         if (model->leaves.size() > 1) {
             const auto index_shape = emitCatalogIndexLevels(model, &mutation, blockers);
             if (!index_shape.has_value()) {
@@ -5172,8 +5327,10 @@ private:
             shape = *index_shape;
         }
         for (const uint32_t freed : model->freed_nodes) {
-            mutation.post_commit_writes.append(
-                HfsBTreeNodeWrite{freed, QByteArray(m_catalog.node_size, '\0')});
+            mutation.post_commit_writes.append(HfsBTreeNodeWrite{
+                .node_number = freed,
+                .bytes = QByteArray(m_catalog.node_size, '\0'),
+            });
         }
         composeCatalogTreeHeader(*model, shape, &mutation);
 
@@ -5357,9 +5514,9 @@ private:
         }
         const uint64_t oldForkBytes = static_cast<uint64_t>(tree.fork->total_blocks) * blockSize;
         uint32_t addBlocks = static_cast<uint32_t>(
-            (static_cast<uint64_t>(minNewNodes) * nodeSize + blockSize - 1) / blockSize);
+            ((static_cast<uint64_t>(minNewNodes) * nodeSize) + blockSize - 1) / blockSize);
         addBlocks = std::max<uint32_t>(addBlocks, 1);
-        while (((oldForkBytes + static_cast<uint64_t>(addBlocks) * blockSize) % nodeSize) != 0) {
+        while (((oldForkBytes + (static_cast<uint64_t>(addBlocks) * blockSize)) % nodeSize) != 0) {
             ++addBlocks;
         }
         const uint64_t newForkBytes = oldForkBytes + static_cast<uint64_t>(addBlocks) * blockSize;
@@ -5468,20 +5625,24 @@ private:
     }
 
     [[nodiscard]] bool ensureCatalogFreeNodes(uint32_t needed, QStringList* blockers) {
-        const HfsSpecialTreeTarget tree{.header = &m_catalog,
-                                        .fork = &m_volume.catalog_fork,
-                                        .vh_fork_offset = kHfsCatalogForkOffset,
-                                        .file_id = kHfsCatalogFileId,
-                                        .label = QStringLiteral("catalog")};
+        const HfsSpecialTreeTarget tree{
+            .header = &m_catalog,
+            .fork = &m_volume.catalog_fork,
+            .vh_fork_offset = kHfsCatalogForkOffset,
+            .file_id = kHfsCatalogFileId,
+            .label = QStringLiteral("catalog"),
+        };
         return ensureSpecialTreeFreeNodes(tree, needed, blockers);
     }
 
     [[nodiscard]] bool ensureExtentsFreeNodes(uint32_t needed, QStringList* blockers) {
-        const HfsSpecialTreeTarget tree{.header = &m_extents,
-                                        .fork = &m_volume.extents_fork,
-                                        .vh_fork_offset = kHfsExtentsForkOffset,
-                                        .file_id = kHfsExtentsFileId,
-                                        .label = QStringLiteral("extents overflow")};
+        const HfsSpecialTreeTarget tree{
+            .header = &m_extents,
+            .fork = &m_volume.extents_fork,
+            .vh_fork_offset = kHfsExtentsForkOffset,
+            .file_id = kHfsExtentsFileId,
+            .label = QStringLiteral("extents overflow"),
+        };
         return ensureSpecialTreeFreeNodes(tree, needed, blockers);
     }
 
@@ -5495,11 +5656,13 @@ private:
             return true;
         }
         HfsBTreeHeader header = attributes;
-        const HfsSpecialTreeTarget tree{.header = &header,
-                                        .fork = &m_volume.attributes_fork,
-                                        .vh_fork_offset = kHfsAttributesForkOffset,
-                                        .file_id = kHfsAttributesFileId,
-                                        .label = QStringLiteral("attributes")};
+        const HfsSpecialTreeTarget tree{
+            .header = &header,
+            .fork = &m_volume.attributes_fork,
+            .vh_fork_offset = kHfsAttributesForkOffset,
+            .file_id = kHfsAttributesFileId,
+            .label = QStringLiteral("attributes"),
+        };
         return ensureSpecialTreeFreeNodes(tree, needed, blockers);
     }
 
@@ -5728,7 +5891,7 @@ private:
         }
         // Descriptor + every record's bytes + one record-offset slot per record
         // plus the trailing free-space offset slot.
-        return total + (records.size() + 1) * kUint16Size;
+        return total + ((records.size() + 1) * kUint16Size);
     }
 
     [[nodiscard]] bool extentsLeafRecordsFit(
@@ -6172,7 +6335,8 @@ private:
             if (!bytes.has_value()) {
                 return false;
             }
-            mutation->node_writes.append(HfsBTreeNodeWrite{leaf.node_number, *bytes});
+            mutation->node_writes.append(
+                HfsBTreeNodeWrite{.node_number = leaf.node_number, .bytes = *bytes});
         }
         return true;
     }
@@ -6208,7 +6372,7 @@ private:
             if (!nodeNumber.has_value()) {
                 return std::nullopt;
             }
-            levelWrites.append(HfsBTreeNodeWrite{*nodeNumber, *indexBytes});
+            levelWrites.append(HfsBTreeNodeWrite{.node_number = *nodeNumber, .bytes = *indexBytes});
             parents.append({group.first().first, *nodeNumber});
             cursor += count;
         }
@@ -6245,7 +6409,10 @@ private:
                 return std::nullopt;
             }
             if (parents->size() == 1) {
-                return HfsCatalogTreeShape{parents->first().second, height};
+                return HfsCatalogTreeShape{
+                    .root_node = parents->first().second,
+                    .tree_depth = height,
+                };
             }
             entries = *parents;
             ++height;
@@ -6273,7 +6440,8 @@ private:
                   static_cast<uint32_t>(model.working_free_nodes));
         mutation->header_node = updatedHeader.node;
         appendDirtyMapNodeWrites(model.header, [&](uint32_t nodeNumber, const QByteArray& bytes) {
-            mutation->node_writes.append(HfsBTreeNodeWrite{nodeNumber, bytes});
+            mutation->node_writes.append(
+                HfsBTreeNodeWrite{.node_number = nodeNumber, .bytes = bytes});
         });
         mutation->updated_header = m_extents;
         mutation->updated_header.tree_depth = treeDepth;
@@ -6299,8 +6467,10 @@ private:
             blockers->append(QStringLiteral("HFS+ extents overflow leaf rebuild failed"));
             return std::nullopt;
         }
-        HfsCatalogTreeShape shape{model->leaves.isEmpty() ? 0 : model->leaves.first().node_number,
-                                  1};
+        HfsCatalogTreeShape shape{
+            .root_node = model->leaves.isEmpty() ? 0 : model->leaves.first().node_number,
+            .tree_depth = 1,
+        };
         if (model->leaves.size() > 1) {
             const auto index_shape = emitExtentsIndexLevels(model, &mutation, blockers);
             if (!index_shape.has_value()) {
@@ -6309,8 +6479,10 @@ private:
             shape = *index_shape;
         }
         for (const uint32_t freed : model->freed_nodes) {
-            mutation.post_commit_writes.append(
-                HfsBTreeNodeWrite{freed, QByteArray(m_extents.node_size, '\0')});
+            mutation.post_commit_writes.append(HfsBTreeNodeWrite{
+                .node_number = freed,
+                .bytes = QByteArray(m_extents.node_size, '\0'),
+            });
         }
         composeExtentsTreeHeader(*model, shape, leafRecords, &mutation);
         return mutation;
@@ -6429,7 +6601,7 @@ private:
         for (const auto& record : records) {
             total += record.bytes.size();
         }
-        return total + (records.size() + 1) * kUint16Size;
+        return total + ((records.size() + 1) * kUint16Size);
     }
 
     [[nodiscard]] static bool attributesLeafRecordsFit(
@@ -6817,7 +6989,8 @@ private:
             if (!bytes.has_value()) {
                 return false;
             }
-            mutation->node_writes.append(HfsBTreeNodeWrite{leaf.node_number, *bytes});
+            mutation->node_writes.append(
+                HfsBTreeNodeWrite{.node_number = leaf.node_number, .bytes = *bytes});
         }
         return true;
     }
@@ -6853,7 +7026,7 @@ private:
             if (!nodeNumber.has_value()) {
                 return std::nullopt;
             }
-            levelWrites.append(HfsBTreeNodeWrite{*nodeNumber, *indexBytes});
+            levelWrites.append(HfsBTreeNodeWrite{.node_number = *nodeNumber, .bytes = *indexBytes});
             parents.append({group.first().first, *nodeNumber});
             cursor += count;
         }
@@ -6895,7 +7068,10 @@ private:
                 return std::nullopt;
             }
             if (parents->size() == 1) {
-                return HfsCatalogTreeShape{parents->first().second, height};
+                return HfsCatalogTreeShape{
+                    .root_node = parents->first().second,
+                    .tree_depth = height,
+                };
             }
             entries = *parents;
             ++height;
@@ -6923,7 +7099,8 @@ private:
                   static_cast<uint32_t>(model.working_free_nodes));
         mutation->header_node = updatedHeader.node;
         appendDirtyMapNodeWrites(model.header, [&](uint32_t nodeNumber, const QByteArray& bytes) {
-            mutation->node_writes.append(HfsBTreeNodeWrite{nodeNumber, bytes});
+            mutation->node_writes.append(
+                HfsBTreeNodeWrite{.node_number = nodeNumber, .bytes = bytes});
         });
         mutation->updated_header = model.tree;
         mutation->updated_header.tree_depth = treeDepth;
@@ -6948,8 +7125,10 @@ private:
             blockers->append(QStringLiteral("HFS+ attributes leaf rebuild failed"));
             return std::nullopt;
         }
-        HfsCatalogTreeShape shape{model->leaves.isEmpty() ? 0 : model->leaves.first().node_number,
-                                  1};
+        HfsCatalogTreeShape shape{
+            .root_node = model->leaves.isEmpty() ? 0 : model->leaves.first().node_number,
+            .tree_depth = 1,
+        };
         if (model->leaves.size() > 1) {
             const auto index_shape = emitAttributesIndexLevels(model, &mutation, blockers);
             if (!index_shape.has_value()) {
@@ -6958,8 +7137,10 @@ private:
             shape = *index_shape;
         }
         for (const uint32_t freed : model->freed_nodes) {
-            mutation.post_commit_writes.append(
-                HfsBTreeNodeWrite{freed, QByteArray(model->tree.node_size, '\0')});
+            mutation.post_commit_writes.append(HfsBTreeNodeWrite{
+                .node_number = freed,
+                .bytes = QByteArray(model->tree.node_size, '\0'),
+            });
         }
         // The delete drained the final leaf: the tree collapsed to no records and
         // the emptied leaf node was returned to the B-tree free-node pool. A delete
@@ -7046,7 +7227,7 @@ private:
                                                       const QString& name,
                                                       uint32_t startBlock = 0) {
         const auto key_length = static_cast<uint16_t>(kHfsAttributeKeyNameOffset - kUint16Size +
-                                                      name.size() * kUint16Size);
+                                                      (name.size() * kUint16Size));
         QByteArray key(kUint16Size + key_length, '\0');
         writeBe16(&key, 0, key_length);
         writeBe32(&key, kHfsAttributeKeyFileIdOffset, fileId);
@@ -7054,7 +7235,7 @@ private:
         writeBe16(&key, kHfsAttributeKeyNameLengthOffset, static_cast<uint16_t>(name.size()));
         for (qsizetype index = 0; index < name.size(); ++index) {
             writeBe16(&key,
-                      kHfsAttributeKeyNameOffset + index * kUint16Size,
+                      kHfsAttributeKeyNameOffset + (index * kUint16Size),
                       name.at(index).unicode());
         }
         return key;
@@ -7138,13 +7319,14 @@ private:
             for (uint16_t charIndex = 0; charIndex < nameLength; ++charIndex) {
                 name.append(QChar(be16(*node,
                                        start + kHfsAttributeKeyNameOffset +
-                                           static_cast<qsizetype>(charIndex) * kUint16Size)));
+                                           (static_cast<qsizetype>(charIndex) * kUint16Size))));
             }
             records.append(HfsAttributeRawRecord{
                 .file_id = be32(*node, start + kHfsAttributeKeyFileIdOffset),
                 .name = name,
                 .start_block = be32(*node, start + kHfsAttributeKeyStartBlockOffset),
-                .bytes = node->mid(start, end - start)});
+                .bytes = node->mid(start, end - start),
+            });
         }
         return records;
     }
@@ -7243,7 +7425,12 @@ private:
             return std::nullopt;
         }
         return applyCatalogTreeMutation(*mutation,
-                                        HfsCatalogCounterUpdate{0, 0, 0, m_volume.next_catalog_id},
+                                        HfsCatalogCounterUpdate{
+                                            .leaf_record_delta = 0,
+                                            .file_count_delta = 0,
+                                            .folder_count_delta = 0,
+                                            .next_catalog_id = m_volume.next_catalog_id,
+                                        },
                                         blockers);
     }
 
@@ -7354,7 +7541,8 @@ public:
         const HfsAttributeRawRecord insertion{
             .file_id = fileId,
             .name = result.attribute_name,
-            .bytes = inlineAttributeRecordBytes(fileId, result.attribute_name, data)};
+            .bytes = inlineAttributeRecordBytes(fileId, result.attribute_name, data),
+        };
         const auto mutation = prepareAttributesTreeInsert(tree, insertion, &result.blockers);
         if (!mutation.has_value()) {
             return result;
@@ -7427,7 +7615,7 @@ private:
         writeBe32(&payload, 0, kHfsAttributeExtentsRecord);
         const int count = std::min<int>(static_cast<int>(extents.size()), kHfsExtentCount);
         for (int index = 0; index < count; ++index) {
-            const qsizetype offset = kHfsAttributeForkDataOffset + index * kHfsExtentBytes;
+            const qsizetype offset = kHfsAttributeForkDataOffset + (index * kHfsExtentBytes);
             writeBe32(&payload, offset + kHfsExtentStartBlockOffset, extents.at(index).start_block);
             writeBe32(&payload, offset + kHfsExtentBlockCountOffset, extents.at(index).block_count);
         }
@@ -7448,10 +7636,13 @@ private:
             head.extents = head.extents.mid(0, kHfsExtentCount);
         }
         QVector<HfsAttributeRawRecord> records{
-            HfsAttributeRawRecord{.file_id = fileId,
-                                  .name = name,
-                                  .start_block = 0,
-                                  .bytes = forkAttributeRecordBytes(fileId, name, head)}};
+            HfsAttributeRawRecord{
+                .file_id = fileId,
+                .name = name,
+                .start_block = 0,
+                .bytes = forkAttributeRecordBytes(fileId, name, head),
+            },
+        };
         uint32_t covered = 0;
         QVector<HfsExtent> group;
         uint32_t groupStart = 0;
@@ -7469,7 +7660,8 @@ private:
                         .file_id = fileId,
                         .name = name,
                         .start_block = groupStart,
-                        .bytes = attributeExtentsRecordBytes(fileId, name, groupStart, group)});
+                        .bytes = attributeExtentsRecordBytes(fileId, name, groupStart, group),
+                    });
                 }
             }
             covered += fork.extents.at(index).block_count;
@@ -8152,7 +8344,7 @@ private:
         uint64_t consumed = state.blhdr_size;
         uint64_t data_position = journalAdvance(state.region, progress->position, state.blhdr_size);
         for (uint16_t index = 1; index < num_blocks; ++index) {
-            const qsizetype info = kHfsJournalBlockInfoOffset + index * kHfsJournalBlockInfoBytes;
+            const qsizetype info = kHfsJournalBlockInfoOffset + (index * kHfsJournalBlockInfoBytes);
             const uint64_t block_number = ju64(state, blhdr, info);
             const uint32_t blockSize = ju32(state, blhdr, info + kHfsJournalBlockInfoSizeField);
             if (blockSize == 0) {
@@ -9449,10 +9641,12 @@ private:
             if (index >= kHfsExtentCount) {
                 const int group_offset = (index - kHfsExtentCount) % kHfsExtentCount;
                 if (group_offset == 0) {
-                    records.append(HfsOverflowExtentRecord{.fork_type = forkType,
-                                                           .file_id = fileId,
-                                                           .start_block = coveredBlocks,
-                                                           .extents = {}});
+                    records.append(HfsOverflowExtentRecord{
+                        .fork_type = forkType,
+                        .file_id = fileId,
+                        .start_block = coveredBlocks,
+                        .extents = {},
+                    });
                 }
                 records.last().extents.append(combinedExtents.at(index));
             }
@@ -9491,21 +9685,26 @@ private:
         }
         HfsForkAllocationGrowthPlan plan{
             .record = record,
-            .new_fork = HfsForkData{.logical_size = static_cast<uint64_t>(data.size()),
-                                    .total_blocks = *required_blocks,
-                                    .extents = combinedExtents},
+            .new_fork =
+                HfsForkData{
+                    .logical_size = static_cast<uint64_t>(data.size()),
+                    .total_blocks = *required_blocks,
+                    .extents = combinedExtents,
+                },
             .allocated_extents = *newExtents,
             .allocation_bytes = *allocationBytes,
             .allocated_blocks = new_blocks,
             .allocated_bytes = static_cast<uint64_t>(new_blocks) * m_volume.block_size,
             .overflow_records = {},
-            .extents_mutation = std::nullopt};
+            .extents_mutation = std::nullopt,
+        };
         if (combinedExtents.size() > kHfsExtentCount) {
             plan.overflow_records = overflowRecordsForCombinedExtents(combinedExtents,
                                                                       record.catalog_id,
                                                                       catalogForkType(selector));
             const QVector<QPair<uint32_t, uint8_t>> removals{
-                {record.catalog_id, catalogForkType(selector)}};
+                {record.catalog_id, catalogForkType(selector)},
+            };
             const auto mutation =
                 prepareExtentsTreeMutation(removals, plan.overflow_records, blockers);
             if (!mutation.has_value()) {
@@ -9723,11 +9922,14 @@ private:
                 if (block >= m_volume.total_blocks) {
                     return;
                 }
-                const quint8 mask = static_cast<quint8>(0x80U >> bit);
+                const auto mask = static_cast<quint8>(0x80U >> bit);
                 if (block == 0 || (value & mask) != 0) {
                     continue;
                 }
-                const HfsExtent candidate{static_cast<uint32_t>(block), 1};
+                const HfsExtent candidate{
+                    .start_block = static_cast<uint32_t>(block),
+                    .block_count = 1,
+                };
                 if (!forkExtentLooksWritable(candidate, label, scan->blockers)) {
                     continue;
                 }
@@ -9799,7 +10001,7 @@ private:
                                                     QVector<HfsAllocationBitmapByte>* bytes,
                                                     QStringList* blockers) {
         const uint64_t byte_offset = allocationBlock / 8U;
-        const quint8 mask = static_cast<quint8>(0x80U >> (allocationBlock % 8U));
+        const auto mask = static_cast<quint8>(0x80U >> (allocationBlock % 8U));
         auto* byte = allocationBitmapByte(bytes, byte_offset);
         if (!byte) {
             blockers->append(QStringLiteral("HFS+ allocation bitmap byte was not staged"));
@@ -9869,7 +10071,7 @@ private:
         }
 
         int chunks = 0;
-        uint64_t remaining = static_cast<uint64_t>(data.size());
+        auto remaining = static_cast<uint64_t>(data.size());
         uint64_t cursor = offset;
         qsizetype dataOffset = 0;
         while (remaining > 0) {
@@ -11093,10 +11295,12 @@ private:
                 m_blockers.append(QStringLiteral("HFS+ attributes consistency record cap reached"));
                 return false;
             }
-            const HfsAttributeLeafContext context{.node = node,
-                                                  .offsets = *offsets,
-                                                  .node_size = nodeSize,
-                                                  .node_number = nodeNumber};
+            const HfsAttributeLeafContext context{
+                .node = node,
+                .offsets = *offsets,
+                .node_size = nodeSize,
+                .node_number = nodeNumber,
+            };
             scanAttributeRecord(context, index, summary);
             if (!m_blockers.isEmpty()) {
                 return false;
@@ -11114,12 +11318,13 @@ private:
             m_blockers.append(QStringLiteral("Invalid HFS+ attributes record length"));
             return;
         }
-        const auto record =
-            parseAttributeRecord(context.node,
-                                 HfsAttributeRecordBounds{.offset = start,
-                                                          .end = end,
-                                                          .node_size = context.node_size,
-                                                          .node_number = context.node_number});
+        const auto record = parseAttributeRecord(context.node,
+                                                 HfsAttributeRecordBounds{
+                                                     .offset = start,
+                                                     .end = end,
+                                                     .node_size = context.node_size,
+                                                     .node_number = context.node_number,
+                                                 });
         ++summary->records;
         if (!record.has_value()) {
             ++summary->other_records;
@@ -11288,7 +11493,7 @@ private:
         QString value;
         value.reserve(length);
         for (uint16_t index = 0; index < length; ++index) {
-            value.append(QChar(be16(node, offset + index * kUint16Size)));
+            value.append(QChar(be16(node, offset + (index * kUint16Size))));
         }
         return value;
     }
@@ -11568,8 +11773,10 @@ private:
             blockers->append(QStringLiteral("HFS+ fork attribute extent is out of range"));
             return false;
         }
-        const HfsExtent one_block{.start_block = static_cast<uint32_t>(physical_block),
-                                  .block_count = 1};
+        const HfsExtent one_block{
+            .start_block = static_cast<uint32_t>(physical_block),
+            .block_count = 1,
+        };
         if (extentOverlapsMetadata(one_block)) {
             blockers->append(QStringLiteral(
                 "HFS+ fork attribute write refuses extents that overlap metadata forks"));
@@ -11598,7 +11805,7 @@ private:
             blockers->append(m_blockers);
             return false;
         }
-        const quint8 mask = static_cast<quint8>(0x80U >> (physicalBlock % 8U));
+        const auto mask = static_cast<quint8>(0x80U >> (physicalBlock % 8U));
         if ((static_cast<quint8>(byte->at(0)) & mask) == 0) {
             blockers->append(
                 QStringLiteral("HFS+ allocation bitmap did not mark attribute block allocated"));
@@ -11622,7 +11829,7 @@ private:
         m_unflushed_file_data_writes = true;
 
         int chunks = 0;
-        uint64_t remaining = static_cast<uint64_t>(data.size());
+        auto remaining = static_cast<uint64_t>(data.size());
         uint64_t cursor = offset;
         qsizetype dataOffset = 0;
         while (remaining > 0) {
@@ -11973,7 +12180,7 @@ private:
         QString name;
         name.reserve(length);
         for (uint16_t index = 0; index < length; ++index) {
-            name.append(QChar(be16(node, nameOffset + index * kUint16Size)));
+            name.append(QChar(be16(node, nameOffset + (index * kUint16Size))));
         }
         // NUL and '/' are valid in an HFS+ on-disk catalog name: the kernel's POSIX
         // layer maps on-disk '/' to ':' and back, and the reserved hard-link metadata
@@ -12018,10 +12225,12 @@ private:
             !checkedAdd(node_base, static_cast<uint64_t>(dataOffset), &catalogDataOffset)) {
             return std::nullopt;
         }
-        return HfsCatalogKeyInfo{.parent_id = be32(node, offset + kHfsCatalogKeyParentIdOffset),
-                                 .name = *name,
-                                 .data_offset = dataOffset,
-                                 .catalog_data_offset = catalogDataOffset};
+        return HfsCatalogKeyInfo{
+            .parent_id = be32(node, offset + kHfsCatalogKeyParentIdOffset),
+            .name = *name,
+            .data_offset = dataOffset,
+            .catalog_data_offset = catalogDataOffset,
+        };
     }
 
     [[nodiscard]] static std::optional<HfsCatalogRecord> parseCatalogDataRecord(
@@ -12245,17 +12454,19 @@ private:
 
     [[nodiscard]] static PartitionHfsFileEntry entryFor(const HfsCatalogRecord& record,
                                                         const QString& parentPath) {
-        return {.path = makeEntryPath(parentPath, record.name),
-                .name = record.name,
-                .type = typeNameForRecord(record.record_type),
-                .catalog_id = record.catalog_id,
-                .size_bytes = record.data_size,
-                .resource_fork_size_bytes = record.resource_size,
-                .directory = record.directory(),
-                .regular_file = record.regularFile(),
-                .hard_link = record.hardLinkAlias(),
-                .symbolic_link = record.symlink(),
-                .link_target_id = record.hardLinkAlias() ? record.bsd_special : 0};
+        return {
+            .path = makeEntryPath(parentPath, record.name),
+            .name = record.name,
+            .type = typeNameForRecord(record.record_type),
+            .catalog_id = record.catalog_id,
+            .size_bytes = record.data_size,
+            .resource_fork_size_bytes = record.resource_size,
+            .directory = record.directory(),
+            .regular_file = record.regularFile(),
+            .hard_link = record.hardLinkAlias(),
+            .symbolic_link = record.symlink(),
+            .link_target_id = record.hardLinkAlias() ? record.bsd_special : 0,
+        };
     }
 
     // Fill a hard-link alias entry's size from its shared inode. A dangling alias

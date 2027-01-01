@@ -373,7 +373,7 @@ QString usageFieldError(const QJsonObject& payload) {
 }
 
 QString scalarFieldsError(const QJsonObject& payload) {
-    const QString confidence_error = confidenceFieldError(payload);
+    QString confidence_error = confidenceFieldError(payload);
     if (!confidence_error.isEmpty()) {
         return confidence_error;
     }

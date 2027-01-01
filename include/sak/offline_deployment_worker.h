@@ -42,7 +42,7 @@ namespace sak {
 /// (Provisional internal names; the user-facing labels are workshopped separately.)
 enum class PayloadMode {
     Bundle,
-    List
+    List,
 };
 
 /// @brief Manifest entry for a single package in a deployment bundle
@@ -411,7 +411,7 @@ private:
                                                const BuildBundleContext& ctx) const;
 
     /// @brief Execute bundle installation on a background thread
-    void executeInstallFromBundle(DeploymentManifest manifest,
+    void executeInstallFromBundle(const DeploymentManifest& manifest,
                                   QString choco_source_dir,
                                   bool packed_only);
 

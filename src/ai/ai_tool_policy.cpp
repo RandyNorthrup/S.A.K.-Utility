@@ -804,7 +804,9 @@ bool isMutatingPackageOperation(const QString& operation) {
            op == QLatin1String("install_bundle");
 }
 
-static QString shellEscapeStrippedPreview(const QString& preview) {
+namespace {
+
+QString shellEscapeStrippedPreview(const QString& preview) {
     // cmd.exe removes its escape character (U+005E) and PowerShell removes its own
     // (U+0060) before parsing. Both are written as hex escapes rather than literal
     // characters so the complexity gate's tokenizer does not mistake them for delimiters.
@@ -841,7 +843,7 @@ static QString shellEscapeStrippedPreview(const QString& preview) {
     return stripped;
 }
 
-static QString shellCommandNormalizedPreview(const QString& preview) {
+QString shellCommandNormalizedPreview(const QString& preview) {
     // Windows resolves "format.com", "cipher.exe" and "wbadmin.exe" to exactly the programs
     // the bare names name, but every whole-word pattern below is written for the bare name
     // and expects a space after it, so the suffixed spelling matched NOTHING: "format.com D:"
@@ -853,6 +855,8 @@ static QString shellCommandNormalizedPreview(const QString& preview) {
     normalized.remove(kExeSuffix);
     return normalized;
 }
+
+}  // namespace
 
 bool commandLooksObfuscated(const QString& preview) {
     // Encoded/indirection shapes that hide the real command from the risk regex.
@@ -931,6 +935,8 @@ bool commandLooksRiskyChange(const QString& preview) {
            kRisky.match(shellCommandNormalizedPreview(preview)).hasMatch() ||
            commandLooksObfuscated(preview) || commandLooksCatastrophic(preview);
 }
+
+namespace {
 
 // The tools whose mere invocation grants no capability, so they resolve the same way under
 // EVERY policy including read-only and no-local-execution. Returns nullopt when the request is
@@ -1014,6 +1020,8 @@ void escalateCatastrophicDecision(AiToolPolicyDecision& decision,
             "Catastrophic operation blocked: an explicit human confirmation is required");
     }
 }
+
+}  // namespace
 
 AiToolPolicyDecision evaluateToolPolicy(AiToolPolicy policy, const AiToolCallRequest& request) {
     if (!isKnownLocalTool(request.tool_name)) {

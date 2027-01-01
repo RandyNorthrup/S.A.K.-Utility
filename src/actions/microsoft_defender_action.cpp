@@ -25,8 +25,8 @@ namespace sak {
 
 namespace {
 
-constexpr wchar_t kDefenderRegistryKey[] = L"SOFTWARE\\Microsoft\\Windows Defender";
-constexpr wchar_t kInstallLocationValue[] = L"InstallLocation";
+constexpr const wchar_t* kDefenderRegistryKey = L"SOFTWARE\\Microsoft\\Windows Defender";
+constexpr const wchar_t* kInstallLocationValue = L"InstallLocation";
 constexpr auto kMpCmdRunFileName = "MpCmdRun.exe";
 // Model- and log-facing detail from MpCmdRun's own output, kept short: the full text is in the
 // result log, the message only needs enough to tell the failures apart.
@@ -103,8 +103,7 @@ constexpr int kMillisecondsPerMinute = sak::kMillisecondsPerSecond * sak::kSecon
                                                           const QString& label) {
     PWSTR raw = nullptr;
     const HRESULT hr = SHGetKnownFolderPath(folder_id, KF_FLAG_DEFAULT, nullptr, &raw);
-    const QString path = (SUCCEEDED(hr) && raw != nullptr) ? QString::fromWCharArray(raw)
-                                                           : QString();
+    QString path = (SUCCEEDED(hr) && raw != nullptr) ? QString::fromWCharArray(raw) : QString();
     CoTaskMemFree(raw);
     if (path.isEmpty()) {
         return std::unexpected(QStringLiteral("Cannot resolve the %1 folder (HRESULT 0x%2)")

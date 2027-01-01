@@ -24,6 +24,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -46,7 +47,7 @@ constexpr char16_t kAsciiControlLimit = 0x20;
 constexpr char16_t kAsciiDelete = 0x7F;
 
 constexpr auto kCredentialProvider = "dpapi-current-user-v1";
-constexpr char kDpapiEntropy[] = "SAK Utility/OpenAI API Key/v1";
+constexpr std::string_view kDpapiEntropy = "SAK Utility/OpenAI API Key/v1";
 // The credential file holds one Base64 DPAPI blob wrapping a single API key; a few KiB
 // at most. Cap the read so a corrupt/oversized file cannot be slurped whole into memory.
 constexpr qint64 kMaxCredentialFileBytes = 256LL * 1024LL;
@@ -210,11 +211,11 @@ QString decryptCredentialBytes(QByteArray encrypted, QString* error_message) {
     in_blob.pbData = reinterpret_cast<BYTE*>(encrypted.data());
     in_blob.cbData = static_cast<DWORD>(encrypted.size());
 
-    QByteArray entropy(kDpapiEntropy, static_cast<int>(sizeof(kDpapiEntropy) - 1));
+    QByteArray entropy(kDpapiEntropy.data(), static_cast<qsizetype>(kDpapiEntropy.size()));
     DATA_BLOB entropy_blob{};
     entropy_blob.pbData = reinterpret_cast<BYTE*>(entropy.data());
     entropy_blob.cbData = static_cast<DWORD>(entropy.size());
-    const auto wipe_inputs = qScopeGuard([&encrypted, &entropy]() {
+    const auto wipe_inputs = qScopeGuard([&encrypted, &entropy] {
         sak::secure_wiper::wipe(encrypted.data(), static_cast<std::size_t>(encrypted.size()));
         sak::secure_wiper::wipe(entropy.data(), static_cast<std::size_t>(entropy.size()));
 #ifdef SAK_AI_TEST_HOOKS
@@ -264,7 +265,7 @@ std::optional<QJsonObject> protectedCredentialRoot(const QString& api_key, QStri
     in_blob.pbData = reinterpret_cast<BYTE*>(bytes.data());
     in_blob.cbData = static_cast<DWORD>(bytes.size());
 
-    QByteArray entropy(kDpapiEntropy, static_cast<int>(sizeof(kDpapiEntropy) - 1));
+    QByteArray entropy(kDpapiEntropy.data(), static_cast<qsizetype>(kDpapiEntropy.size()));
     DATA_BLOB entropy_blob{};
     entropy_blob.pbData = reinterpret_cast<BYTE*>(entropy.data());
     entropy_blob.cbData = static_cast<DWORD>(entropy.size());
@@ -407,7 +408,7 @@ QString loadApiKeyFrom(const QString& path, QString* error_message) {
         return {};
     }
     QString decrypt_error;
-    const QString api_key = decryptCredentialBytes(std::move(*encrypted), &decrypt_error);
+    QString api_key = decryptCredentialBytes(std::move(*encrypted), &decrypt_error);
     if (!decrypt_error.isEmpty()) {
         setError(error_message, decrypt_error);
         return {};
@@ -559,7 +560,7 @@ std::expected<QByteArray, QString> CredentialStore::protectCurrentUserData(
         return std::unexpected(refused);
     }
     QByteArray plaintext_copy = plaintext;
-    const auto wipe_plaintext = qScopeGuard([&plaintext_copy]() {
+    const auto wipe_plaintext = qScopeGuard([&plaintext_copy] {
         sak::secure_wiper::wipe(plaintext_copy.data(),
                                 static_cast<std::size_t>(plaintext_copy.size()));
 #ifdef SAK_AI_TEST_HOOKS
@@ -569,10 +570,14 @@ std::expected<QByteArray, QString> CredentialStore::protectCurrentUserData(
 #endif  // SAK_AI_TEST_HOOKS
     });
     QByteArray purpose_copy = purpose;
-    DATA_BLOB input{static_cast<DWORD>(plaintext_copy.size()),
-                    reinterpret_cast<BYTE*>(plaintext_copy.data())};
-    DATA_BLOB entropy{static_cast<DWORD>(purpose_copy.size()),
-                      reinterpret_cast<BYTE*>(purpose_copy.data())};
+    DATA_BLOB input{
+        .cbData = static_cast<DWORD>(plaintext_copy.size()),
+        .pbData = reinterpret_cast<BYTE*>(plaintext_copy.data()),
+    };
+    DATA_BLOB entropy{
+        .cbData = static_cast<DWORD>(purpose_copy.size()),
+        .pbData = reinterpret_cast<BYTE*>(purpose_copy.data()),
+    };
     DATA_BLOB output{};
     const BOOL protected_ok = CryptProtectData(&input,
                                                L"SAK Utility authenticated local state",
@@ -585,7 +590,7 @@ std::expected<QByteArray, QString> CredentialStore::protectCurrentUserData(
         return std::unexpected(
             QStringLiteral("DPAPI protection failed: %1").arg(winErrorMessage(GetLastError())));
     }
-    const qsizetype output_size = static_cast<qsizetype>(output.cbData);
+    const auto output_size = static_cast<qsizetype>(output.cbData);
     if (output_size <= 0 || output_size > kMaxDpapiCiphertextBytes) {
         SecureZeroMemory(output.pbData, output.cbData);
         LocalFree(output.pbData);
@@ -608,10 +613,14 @@ std::expected<QByteArray, QString> CredentialStore::unprotectCurrentUserData(
     }
     QByteArray ciphertext_copy = ciphertext;
     QByteArray purpose_copy = purpose;
-    DATA_BLOB input{static_cast<DWORD>(ciphertext_copy.size()),
-                    reinterpret_cast<BYTE*>(ciphertext_copy.data())};
-    DATA_BLOB entropy{static_cast<DWORD>(purpose_copy.size()),
-                      reinterpret_cast<BYTE*>(purpose_copy.data())};
+    DATA_BLOB input{
+        .cbData = static_cast<DWORD>(ciphertext_copy.size()),
+        .pbData = reinterpret_cast<BYTE*>(ciphertext_copy.data()),
+    };
+    DATA_BLOB entropy{
+        .cbData = static_cast<DWORD>(purpose_copy.size()),
+        .pbData = reinterpret_cast<BYTE*>(purpose_copy.data()),
+    };
     DATA_BLOB output{};
     const BOOL unprotected_ok = CryptUnprotectData(
         &input, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output);
@@ -619,7 +628,7 @@ std::expected<QByteArray, QString> CredentialStore::unprotectCurrentUserData(
         return std::unexpected(
             QStringLiteral("DPAPI authentication failed: %1").arg(winErrorMessage(GetLastError())));
     }
-    const qsizetype output_size = static_cast<qsizetype>(output.cbData);
+    const auto output_size = static_cast<qsizetype>(output.cbData);
     if (output_size <= 0 || output_size > kMaxDpapiPayloadBytes) {
         SecureZeroMemory(output.pbData, output.cbData);
         LocalFree(output.pbData);

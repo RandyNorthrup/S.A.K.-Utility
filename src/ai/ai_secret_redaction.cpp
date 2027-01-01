@@ -440,7 +440,7 @@ QJsonValue redactJsonValue(const QJsonValue& value);
 
 QJsonArray redactJsonArray(const QJsonArray& array) {
     QJsonArray out;
-    for (const QJsonValue& element : array) {
+    for (const QJsonValue element : array) {
         out.append(redactJsonValue(element));
     }
     return out;

@@ -16,6 +16,9 @@
 #include <QJsonObject>
 #include <QTextStream>
 
+#include <array>
+#include <tuple>
+
 namespace sak {
 
 namespace {
@@ -624,36 +627,58 @@ void NetworkDiagnosticReportGenerator::appendHtmlSections(QString& html) const {
         Builder builder{};
         const char* name{};
     };
-    static const SectionBuilder kBuilders[] = {
-        {Section::AdapterConfig,
-         &NetworkDiagnosticReportGenerator::buildAdapterSection,
-         "Network Adapters"},
-        {Section::PingResults, &NetworkDiagnosticReportGenerator::buildPingSection, "Ping Results"},
-        {Section::TracerouteResults,
-         &NetworkDiagnosticReportGenerator::buildTracerouteSection,
-         "Traceroute"},
-        {Section::DnsResults,
-         &NetworkDiagnosticReportGenerator::buildDnsSection,
-         "DNS Query Results"},
-        {Section::PortScanResults,
-         &NetworkDiagnosticReportGenerator::buildPortScanSection,
-         "Port Scan Results"},
-        {Section::BandwidthResults,
-         &NetworkDiagnosticReportGenerator::buildBandwidthSection,
-         "Bandwidth Test Results"},
-        {Section::WiFiAnalysis,
-         &NetworkDiagnosticReportGenerator::buildWiFiSection,
-         "Wi-Fi Analysis"},
-        {Section::FirewallAudit,
-         &NetworkDiagnosticReportGenerator::buildFirewallSection,
-         "Firewall Audit"},
-        {Section::ActiveConnections,
-         &NetworkDiagnosticReportGenerator::buildConnectionSection,
-         "Active Connections"},
-        {Section::NetworkShares,
-         &NetworkDiagnosticReportGenerator::buildShareSection,
-         "Network Shares"},
-    };
+    static const auto kBuilders = std::to_array<SectionBuilder>({
+        {
+            .section = Section::AdapterConfig,
+            .builder = &NetworkDiagnosticReportGenerator::buildAdapterSection,
+            .name = "Network Adapters",
+        },
+        {
+            .section = Section::PingResults,
+            .builder = &NetworkDiagnosticReportGenerator::buildPingSection,
+            .name = "Ping Results",
+        },
+        {
+            .section = Section::TracerouteResults,
+            .builder = &NetworkDiagnosticReportGenerator::buildTracerouteSection,
+            .name = "Traceroute",
+        },
+        {
+            .section = Section::DnsResults,
+            .builder = &NetworkDiagnosticReportGenerator::buildDnsSection,
+            .name = "DNS Query Results",
+        },
+        {
+            .section = Section::PortScanResults,
+            .builder = &NetworkDiagnosticReportGenerator::buildPortScanSection,
+            .name = "Port Scan Results",
+        },
+        {
+            .section = Section::BandwidthResults,
+            .builder = &NetworkDiagnosticReportGenerator::buildBandwidthSection,
+            .name = "Bandwidth Test Results",
+        },
+        {
+            .section = Section::WiFiAnalysis,
+            .builder = &NetworkDiagnosticReportGenerator::buildWiFiSection,
+            .name = "Wi-Fi Analysis",
+        },
+        {
+            .section = Section::FirewallAudit,
+            .builder = &NetworkDiagnosticReportGenerator::buildFirewallSection,
+            .name = "Firewall Audit",
+        },
+        {
+            .section = Section::ActiveConnections,
+            .builder = &NetworkDiagnosticReportGenerator::buildConnectionSection,
+            .name = "Active Connections",
+        },
+        {
+            .section = Section::NetworkShares,
+            .builder = &NetworkDiagnosticReportGenerator::buildShareSection,
+            .name = "Network Shares",
+        },
+    });
 
     for (const auto& entry : kBuilders) {
         if (m_sections.contains(entry.section)) {
@@ -669,50 +694,26 @@ void NetworkDiagnosticReportGenerator::appendJsonSections(QJsonObject& root) con
     // `(QJsonObject&)` as a C-style cast to a reference and reports cstyleCast here. Deleting
     // it -- as a "drop unused parameter names" tidy-up would -- silently re-breaks the gate.
     using Appender = void (NetworkDiagnosticReportGenerator::*)(QJsonObject& root) const;
-    struct SectionAppender {
-        Section section{};
-        Appender appender{};
-        const char* name{};
-    };
-    static const SectionAppender kAppenders[] = {
-        {Section::AdapterConfig,
-         &NetworkDiagnosticReportGenerator::appendAdapterConfigJson,
-         "Network Adapters"},
-        {Section::PingResults,
-         &NetworkDiagnosticReportGenerator::appendPingResultsJson,
-         "Ping Results"},
-        {Section::TracerouteResults,
-         &NetworkDiagnosticReportGenerator::appendTracerouteResultsJson,
-         "Traceroute"},
-        {Section::DnsResults,
-         &NetworkDiagnosticReportGenerator::appendDnsResultsJson,
-         "DNS Query Results"},
-        {Section::PortScanResults,
-         &NetworkDiagnosticReportGenerator::appendPortScanResultsJson,
-         "Port Scan Results"},
-        {Section::BandwidthResults,
-         &NetworkDiagnosticReportGenerator::appendBandwidthResultsJson,
-         "Bandwidth Test Results"},
-        {Section::WiFiAnalysis,
-         &NetworkDiagnosticReportGenerator::appendWiFiAnalysisJson,
-         "Wi-Fi Analysis"},
-        {Section::FirewallAudit,
-         &NetworkDiagnosticReportGenerator::appendFirewallAuditJson,
-         "Firewall Audit"},
-        {Section::ActiveConnections,
-         &NetworkDiagnosticReportGenerator::appendActiveConnectionsJson,
-         "Active Connections"},
-        {Section::NetworkShares,
-         &NetworkDiagnosticReportGenerator::appendNetworkSharesJson,
-         "Network Shares"},
-    };
+    using Self = NetworkDiagnosticReportGenerator;
+    static constexpr auto kAppenders = std::to_array<std::tuple<Section, Appender, const char*>>({
+        {Section::AdapterConfig, &Self::appendAdapterConfigJson, "Network Adapters"},
+        {Section::PingResults, &Self::appendPingResultsJson, "Ping Results"},
+        {Section::TracerouteResults, &Self::appendTracerouteResultsJson, "Traceroute"},
+        {Section::DnsResults, &Self::appendDnsResultsJson, "DNS Query Results"},
+        {Section::PortScanResults, &Self::appendPortScanResultsJson, "Port Scan Results"},
+        {Section::BandwidthResults, &Self::appendBandwidthResultsJson, "Bandwidth Test Results"},
+        {Section::WiFiAnalysis, &Self::appendWiFiAnalysisJson, "Wi-Fi Analysis"},
+        {Section::FirewallAudit, &Self::appendFirewallAuditJson, "Firewall Audit"},
+        {Section::ActiveConnections, &Self::appendActiveConnectionsJson, "Active Connections"},
+        {Section::NetworkShares, &Self::appendNetworkSharesJson, "Network Shares"},
+    });
 
     QJsonArray notRun;
-    for (const auto& entry : kAppenders) {
-        if (m_sections.contains(entry.section)) {
-            (this->*entry.appender)(root);
-        } else if (m_notRunSections.contains(entry.section)) {
-            notRun.append(QString::fromLatin1(entry.name));
+    for (const auto& [section, appender, name] : kAppenders) {
+        if (m_sections.contains(section)) {
+            (this->*appender)(root);
+        } else if (m_notRunSections.contains(section)) {
+            notRun.append(QString::fromLatin1(name));
         }
     }
     if (!notRun.isEmpty()) {

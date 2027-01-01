@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace sak {
 
@@ -114,42 +115,56 @@ RegexPatternLibrary::RegexPatternLibrary(const QString& storage_file, QObject* p
 
 void RegexPatternLibrary::initBuiltinPatterns() {
     m_builtin_patterns = {
-        {.key = "emails",
-         .label = "Email addresses",
-         .pattern = R"(\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b)",
-         .enabled = false},
+        {
+            .key = "emails",
+            .label = "Email addresses",
+            .pattern = R"(\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b)",
+            .enabled = false,
+        },
 
-        {.key = "urls",
-         .label = "URLs (http/https)",
-         .pattern = R"(https?://[^\s]+)",
-         .enabled = false},
+        {
+            .key = "urls",
+            .label = "URLs (http/https)",
+            .pattern = R"(https?://[^\s]+)",
+            .enabled = false,
+        },
 
-        {.key = "ipv4",
-         .label = "IPv4 addresses",
-         .pattern = R"(\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b)",
-         .enabled = false},
+        {
+            .key = "ipv4",
+            .label = "IPv4 addresses",
+            .pattern = R"(\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b)",
+            .enabled = false,
+        },
 
-        {.key = "phone",
-         .label = "Phone numbers",
-         .pattern = R"(\b(?:\+?1[-.]?)?(?:\(?[0-9]{3}\)?[-.]?)?[0-9]{3}[-.]?[0-9]{4}\b)",
-         .enabled = false},
+        {
+            .key = "phone",
+            .label = "Phone numbers",
+            .pattern = R"(\b(?:\+?1[-.]?)?(?:\(?[0-9]{3}\)?[-.]?)?[0-9]{3}[-.]?[0-9]{4}\b)",
+            .enabled = false,
+        },
 
-        {.key = "dates",
-         .label = "Dates (various)",
-         .pattern = R"(\b\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\b)",
-         .enabled = false},
+        {
+            .key = "dates",
+            .label = "Dates (various)",
+            .pattern = R"(\b\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\b)",
+            .enabled = false,
+        },
 
         {.key = "numbers", .label = "Numbers", .pattern = R"(\b\d+\b)", .enabled = false},
 
-        {.key = "hex",
-         .label = "Hex values",
-         .pattern = R"(\b0x[0-9A-Fa-f]+\b|#[0-9A-Fa-f]{6}\b)",
-         .enabled = false},
+        {
+            .key = "hex",
+            .label = "Hex values",
+            .pattern = R"(\b0x[0-9A-Fa-f]+\b|#[0-9A-Fa-f]{6}\b)",
+            .enabled = false,
+        },
 
-        {.key = "words",
-         .label = "Words/identifiers",
-         .pattern = R"(\b[A-Za-z_]\w*\b)",
-         .enabled = false},
+        {
+            .key = "words",
+            .label = "Words/identifiers",
+            .pattern = R"(\b[A-Za-z_]\w*\b)",
+            .enabled = false,
+        },
     };
 }
 
@@ -270,17 +285,17 @@ void RegexPatternLibrary::updateCustomPattern(const QString& key,
         return;
     }
 
-    auto it = std::ranges::find_if(m_custom_patterns,
+    const auto it = std::ranges::find_if(m_custom_patterns,
 
-                                   [&key](const auto& p) { return p.key == key; });
+                                         [&key](const auto& p) { return p.key == key; });
     if (it != m_custom_patterns.end()) {
-        const RegexPatternInfo previous = *it;  // snapshot for rollback
+        RegexPatternInfo previous = *it;  // snapshot for rollback
         it->label = label;
         it->pattern = pattern;
         if (!saveCustomPatterns()) {
             // Do not leave the in-memory update unpersisted (it would revert on
             // restart); restore the prior value and report nothing changed.
-            *it = previous;
+            *it = std::move(previous);
             return;
         }
         Q_EMIT patternsChanged();
@@ -294,9 +309,9 @@ void RegexPatternLibrary::setPatternEnabled(const QString& key, bool enabled) {
     // No pattern carries an empty key, so an empty key takes the unknown-key path
     // below: both lookups miss and nothing is toggled.
     // Check built-in patterns first
-    auto builtin_it = std::ranges::find_if(m_builtin_patterns,
+    const auto builtin_it = std::ranges::find_if(m_builtin_patterns,
 
-                                           [&key](const auto& p) { return p.key == key; });
+                                                 [&key](const auto& p) { return p.key == key; });
     if (builtin_it != m_builtin_patterns.end()) {
         builtin_it->enabled = enabled;
         Q_EMIT patternsChanged();
@@ -304,9 +319,9 @@ void RegexPatternLibrary::setPatternEnabled(const QString& key, bool enabled) {
     }
 
     // Then check custom patterns
-    auto custom_it = std::ranges::find_if(m_custom_patterns,
+    const auto custom_it = std::ranges::find_if(m_custom_patterns,
 
-                                          [&key](const auto& p) { return p.key == key; });
+                                                [&key](const auto& p) { return p.key == key; });
     if (custom_it != m_custom_patterns.end()) {
         custom_it->enabled = enabled;
         Q_EMIT patternsChanged();

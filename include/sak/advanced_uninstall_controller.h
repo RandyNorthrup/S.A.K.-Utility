@@ -48,7 +48,7 @@ public:
         Enumerating,
         Uninstalling,
         LeftoverScanning,
-        Cleaning
+        Cleaning,
     };
 
     explicit AdvancedUninstallController(QObject* parent = nullptr);
@@ -275,7 +275,7 @@ private Q_SLOTS:
     // Enumerator slots. @p generation identifies the run: a completion whose generation does not
     // match the current one is stale (a canceled-then-restarted enumeration) and is dropped, so an
     // old run's result never overwrites the new one.
-    void onEnumerationFinished(int generation, QVector<sak::ProgramInfo> programs);
+    void onEnumerationFinished(int generation, const QVector<sak::ProgramInfo>& programs);
     void onEnumerationFailed(int generation, const QString& error);
     void onLeftoverScanStarted(sak::ScanLevel level);
 

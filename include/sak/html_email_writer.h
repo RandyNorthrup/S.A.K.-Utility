@@ -22,7 +22,7 @@ namespace sak {
 /// @brief Writes email items as standalone HTML pages
 class HtmlEmailWriter {
 public:
-    explicit HtmlEmailWriter(const QString& output_dir,
+    explicit HtmlEmailWriter(QString output_dir,
                              bool prefix_with_date = true,
                              bool preserve_folders = true);
 

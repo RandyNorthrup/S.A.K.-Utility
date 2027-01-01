@@ -152,7 +152,7 @@ std::expected<QStringList, QString> stringList(const QJsonValue& value, const QS
         return std::unexpected(QStringLiteral("%1 is not a list").arg(what));
     }
     QStringList items;
-    for (const QJsonValue& item : value.toArray()) {
+    for (const QJsonValue item : value.toArray()) {
         if (!item.isString()) {
             return std::unexpected(QStringLiteral("%1 holds a value that is not text").arg(what));
         }
@@ -184,7 +184,7 @@ std::expected<QList<StaticGateway>, QString> staticGateways(const QJsonValue& va
                                                             const QString& what) {
     QList<StaticGateway> gateways;
     const QJsonArray entries = value.isObject() ? QJsonArray{value} : value.toArray();
-    for (const QJsonValue& entry : entries) {
+    for (const QJsonValue entry : entries) {
         const QJsonObject obj = entry.toObject();
         const QString next_hop = obj.value(QStringLiteral("next_hop")).toString();
         const QJsonValue metric = obj.value(QStringLiteral("metric"));
@@ -192,8 +192,11 @@ std::expected<QList<StaticGateway>, QString> staticGateways(const QJsonValue& va
             return std::unexpected(
                 QStringLiteral("%1 holds a gateway that is not valid").arg(what));
         }
-        gateways.append(
-            {next_hop, metric.toInt(), obj.value(QStringLiteral("automatic")).toBool()});
+        gateways.append({
+            .next_hop = next_hop,
+            .metric = metric.toInt(),
+            .automatic = obj.value(QStringLiteral("automatic")).toBool(),
+        });
     }
     return gateways;
 }
@@ -273,18 +276,22 @@ QJsonArray toArray(const QStringList& items) {
 QJsonObject familyToJson(const IpFamilySettings& family) {
     QJsonArray gateways;
     for (const StaticGateway& gateway : family.static_gateways) {
-        gateways.append(QJsonObject{{QStringLiteral("next_hop"), gateway.next_hop},
-                                    {QStringLiteral("metric"), gateway.metric},
-                                    {QStringLiteral("automatic"), gateway.automatic}});
+        gateways.append(QJsonObject{
+            {QStringLiteral("next_hop"), gateway.next_hop},
+            {QStringLiteral("metric"), gateway.metric},
+            {QStringLiteral("automatic"), gateway.automatic},
+        });
     }
-    return {{QStringLiteral("present"), family.present},
-            {QStringLiteral("dhcp"), family.dhcp},
-            {QStringLiteral("addresses"), toArray(family.addresses)},
-            {QStringLiteral("static_addresses"), toArray(family.static_addresses)},
-            {QStringLiteral("gateways"), toArray(family.gateways)},
-            {QStringLiteral("static_gateways"), gateways},
-            {QStringLiteral("dns_servers"), toArray(family.dns_servers)},
-            {QStringLiteral("static_dns_servers"), toArray(family.static_dns_servers)}};
+    return {
+        {QStringLiteral("present"), family.present},
+        {QStringLiteral("dhcp"), family.dhcp},
+        {QStringLiteral("addresses"), toArray(family.addresses)},
+        {QStringLiteral("static_addresses"), toArray(family.static_addresses)},
+        {QStringLiteral("gateways"), toArray(family.gateways)},
+        {QStringLiteral("static_gateways"), gateways},
+        {QStringLiteral("dns_servers"), toArray(family.dns_servers)},
+        {QStringLiteral("static_dns_servers"), toArray(family.static_dns_servers)},
+    };
 }
 
 // -- Describing ---------------------------------------------------------------------------------
@@ -363,7 +370,7 @@ std::expected<NetworkSettingsCapture, QString> parseNetworkCapture(const QString
             QStringLiteral("The adapter settings scan did not finish (its marker is missing)"));
     }
     NetworkSettingsCapture capture;
-    for (const QJsonValue& entry : root.value(QStringLiteral("adapters")).toArray()) {
+    for (const QJsonValue entry : root.value(QStringLiteral("adapters")).toArray()) {
         auto adapter = parseAdapter(entry);
         if (!adapter) {
             return std::unexpected(adapter.error());
@@ -401,19 +408,25 @@ std::expected<NetworkSettingsCapture, QString> captureNetworkSettings(
 QJsonObject networkCaptureToJson(const NetworkSettingsCapture& capture) {
     QJsonArray adapters;
     for (const AdapterSettings& adapter : capture.adapters) {
-        adapters.append(QJsonObject{{QStringLiteral("name"), adapter.name},
-                                    {QStringLiteral("description"), adapter.description},
-                                    {QStringLiteral("status"), adapter.status},
-                                    {QStringLiteral("ipv4"), familyToJson(adapter.ipv4)},
-                                    {QStringLiteral("ipv6"), familyToJson(adapter.ipv6)}});
+        adapters.append(QJsonObject{
+            {QStringLiteral("name"), adapter.name},
+            {QStringLiteral("description"), adapter.description},
+            {QStringLiteral("status"), adapter.status},
+            {QStringLiteral("ipv4"), familyToJson(adapter.ipv4)},
+            {QStringLiteral("ipv6"), familyToJson(adapter.ipv6)},
+        });
     }
-    return {{QLatin1String(kCaptureMarkerKey), kCaptureMarkerValue},
-            {QStringLiteral("purpose"),
-             QStringLiteral("Every adapter's settings, recorded by S.A.K. Utility before Reset "
-                            "Network. static_* values were typed in by hand.")},
-            {QStringLiteral("captured_at"), capture.captured_at},
-            {QStringLiteral("computer_name"), capture.computer_name},
-            {QStringLiteral("adapters"), adapters}};
+    return {
+        {QLatin1String(kCaptureMarkerKey), kCaptureMarkerValue},
+        {
+            QStringLiteral("purpose"),
+            QStringLiteral("Every adapter's settings, recorded by S.A.K. Utility before Reset "
+                           "Network. static_* values were typed in by hand."),
+        },
+        {QStringLiteral("captured_at"), capture.captured_at},
+        {QStringLiteral("computer_name"), capture.computer_name},
+        {QStringLiteral("adapters"), adapters},
+    };
 }
 
 QString networkBackupDirectory() {

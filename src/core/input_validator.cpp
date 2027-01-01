@@ -387,7 +387,7 @@ validation_result input_validator::validatePathSyntax(const std::filesystem::pat
     if (path.native().length() > config.max_path_length) {
         return failure(error_code::path_too_long, "Path exceeds maximum allowed length");
     }
-    if (path_str.find('\0') != std::string::npos) {
+    if (path_str.contains('\0')) {
         return failure(error_code::invalid_path, "Path contains null bytes");
     }
     if (containsSuspiciousPatterns(path)) {
@@ -483,8 +483,8 @@ bool input_validator::containsTraversalSequences(const std::filesystem::path& pa
     }
 
     // Check for encoded traversal attempts
-    if (path_str.find("%2e%2e") != std::string::npos ||      // URL encoded ..
-        path_str.find("%252e%252e") != std::string::npos) {  // Double encoded
+    if (path_str.contains("%2e%2e") ||      // URL encoded ..
+        path_str.contains("%252e%252e")) {  // Double encoded
         return true;
     }
 
@@ -599,8 +599,7 @@ bool input_validator::containsSuspiciousPatterns(const std::filesystem::path& pa
     }
 
     // Unusual characters that might indicate injection
-    if (path_str.find('\0') != std::string::npos || path_str.find('\n') != std::string::npos ||
-        path_str.find('\r') != std::string::npos) {
+    if (path_str.contains('\0') || path_str.contains('\n') || path_str.contains('\r')) {
         return true;
     }
 
@@ -627,7 +626,7 @@ validation_result input_validator::validateString(std::string_view str,
 }
 
 bool input_validator::containsNullBytes(std::string_view str) noexcept {
-    return str.find('\0') != std::string_view::npos;
+    return str.contains('\0');
 }
 
 bool input_validator::containsControlChars(std::string_view str) noexcept {

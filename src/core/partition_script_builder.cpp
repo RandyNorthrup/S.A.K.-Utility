@@ -244,13 +244,15 @@ bool lineMutatesDiskNumber(const QString& line) {
     if (line.trimmed().startsWith(QStringLiteral("function "))) {
         return false;
     }
-    static const QStringList kMutationCommands = {QStringLiteral("Clear-Disk "),
-                                                  QStringLiteral("Initialize-Disk "),
-                                                  QStringLiteral("Set-Disk "),
-                                                  QStringLiteral("New-Partition "),
-                                                  QStringLiteral("Remove-Partition "),
-                                                  QStringLiteral("Resize-Partition "),
-                                                  QStringLiteral("Set-Partition ")};
+    static const QStringList kMutationCommands = {
+        QStringLiteral("Clear-Disk "),
+        QStringLiteral("Initialize-Disk "),
+        QStringLiteral("Set-Disk "),
+        QStringLiteral("New-Partition "),
+        QStringLiteral("Remove-Partition "),
+        QStringLiteral("Resize-Partition "),
+        QStringLiteral("Set-Partition "),
+    };
     const bool names_disk = line.contains(QStringLiteral("-DiskNumber")) ||
                             line.contains(QStringLiteral("-Number"));
     return names_disk && std::ranges::any_of(kMutationCommands, [&line](const QString& command) {
@@ -401,16 +403,25 @@ const QStringList& nonWindowsGptTypes() {
 
 std::optional<NonWindowsPartitionType> nonWindowsPartitionType(const QString& fileSystem) {
     if (isExtFileSystemToken(fileSystem)) {
-        return NonWindowsPartitionType{QString::fromLatin1(kGptLinuxFileSystem), kMbrTypeLinux};
+        return NonWindowsPartitionType{
+            .gpt = QString::fromLatin1(kGptLinuxFileSystem),
+            .mbr = kMbrTypeLinux,
+        };
     }
     if (isLinuxSwapFileSystemToken(fileSystem)) {
-        return NonWindowsPartitionType{QString::fromLatin1(kGptLinuxSwap), kMbrTypeLinuxSwap};
+        return NonWindowsPartitionType{
+            .gpt = QString::fromLatin1(kGptLinuxSwap),
+            .mbr = kMbrTypeLinuxSwap,
+        };
     }
     if (isHfsFileSystemToken(fileSystem)) {
-        return NonWindowsPartitionType{QString::fromLatin1(kGptAppleHfs), kMbrTypeApple};
+        return NonWindowsPartitionType{
+            .gpt = QString::fromLatin1(kGptAppleHfs),
+            .mbr = kMbrTypeApple,
+        };
     }
     if (isApfsFileSystemToken(fileSystem)) {
-        return NonWindowsPartitionType{QString::fromLatin1(kGptApfs), kMbrTypeApple};
+        return NonWindowsPartitionType{.gpt = QString::fromLatin1(kGptApfs), .mbr = kMbrTypeApple};
     }
     return std::nullopt;
 }
@@ -694,8 +705,10 @@ ApfsFormatEncryptionArg resolveApfsFormatEncryption(const PartitionOperation& op
     const QString recoveryKey = payloadString(operation,
                                               QString::fromLatin1(kApfsRecoveryKeyPayload));
     if (!recoveryKey.isEmpty()) {
-        out.credentials.append({.placeholder = QString::fromLatin1(kApfsRecoveryKeyPlaceholder),
-                                .secret = recoveryKey});
+        out.credentials.append({
+            .placeholder = QString::fromLatin1(kApfsRecoveryKeyPlaceholder),
+            .secret = recoveryKey,
+        });
         out.powershell_args += QStringLiteral(" -RecoveryKeyFile '%1'")
                                    .arg(QString::fromLatin1(kApfsRecoveryKeyPlaceholder));
     }
@@ -1006,104 +1019,146 @@ struct HfsFileMutationSpec {
 
 void appendHfsFileForkMutationSpecs(QHash<int, HfsFileMutationSpec>& specs) {
     specs.insert(static_cast<int>(PartitionOperationType::HfsOverwriteFile),
-                 {.command = QStringLiteral("overwrite-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-file-overwrite"),
-                  .verb = QStringLiteral("Overwrite")});
+                 {
+                     .command = QStringLiteral("overwrite-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-file-overwrite"),
+                     .verb = QStringLiteral("Overwrite"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsReplaceFile),
-                 {.command = QStringLiteral("replace-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-file-replace"),
-                  .verb = QStringLiteral("Replace")});
+                 {
+                     .command = QStringLiteral("replace-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-file-replace"),
+                     .verb = QStringLiteral("Replace"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsGrowFile),
-                 {.command = QStringLiteral("grow-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-file-allocation-growth"),
-                  .verb = QStringLiteral("Grow file")});
+                 {
+                     .command = QStringLiteral("grow-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-file-allocation-growth"),
+                     .verb = QStringLiteral("Grow file"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsTruncateFile),
-                 {.command = QStringLiteral("truncate-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-file-truncate"),
-                  .verb = QStringLiteral("Truncate")});
+                 {
+                     .command = QStringLiteral("truncate-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-file-truncate"),
+                     .verb = QStringLiteral("Truncate"),
+                 });
 }
 
 void appendHfsResourceForkMutationSpecs(QHash<int, HfsFileMutationSpec>& specs) {
     specs.insert(static_cast<int>(PartitionOperationType::HfsReplaceResourceFork),
-                 {.command = QStringLiteral("replace-resource-fork-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-resource-fork-replace"),
-                  .verb = QStringLiteral("Replace resource fork")});
+                 {
+                     .command = QStringLiteral("replace-resource-fork-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-resource-fork-replace"),
+                     .verb = QStringLiteral("Replace resource fork"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsGrowResourceFork),
-                 {.command = QStringLiteral("grow-resource-fork-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-resource-fork-allocation-growth"),
-                  .verb = QStringLiteral("Grow resource fork")});
+                 {
+                     .command = QStringLiteral("grow-resource-fork-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-resource-fork-allocation-growth"),
+                     .verb = QStringLiteral("Grow resource fork"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsTruncateResourceFork),
-                 {.command = QStringLiteral("truncate-resource-fork-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-resource-fork-truncate"),
-                  .verb = QStringLiteral("Truncate resource fork")});
+                 {
+                     .command = QStringLiteral("truncate-resource-fork-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-resource-fork-truncate"),
+                     .verb = QStringLiteral("Truncate resource fork"),
+                 });
 }
 
 void appendHfsFileLifecycleMutationSpecs(QHash<int, HfsFileMutationSpec>& specs) {
     specs.insert(static_cast<int>(PartitionOperationType::HfsCreateEmptyFile),
-                 {.command = QStringLiteral("create-empty-file-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-empty-file-create"),
-                  .verb = QStringLiteral("Create empty file")});
+                 {
+                     .command = QStringLiteral("create-empty-file-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-empty-file-create"),
+                     .verb = QStringLiteral("Create empty file"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsCreateFile),
-                 {.command = QStringLiteral("create-file-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-file-create"),
-                  .verb = QStringLiteral("Create file")});
+                 {
+                     .command = QStringLiteral("create-file-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-file-create"),
+                     .verb = QStringLiteral("Create file"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsDeleteEmptyFile),
-                 {.command = QStringLiteral("delete-empty-file-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-empty-file-delete"),
-                  .verb = QStringLiteral("Delete empty file")});
+                 {
+                     .command = QStringLiteral("delete-empty-file-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-empty-file-delete"),
+                     .verb = QStringLiteral("Delete empty file"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsDeleteFile),
-                 {.command = QStringLiteral("delete-file-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-file-delete"),
-                  .verb = QStringLiteral("Delete file")});
+                 {
+                     .command = QStringLiteral("delete-file-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-file-delete"),
+                     .verb = QStringLiteral("Delete file"),
+                 });
 }
 
 void appendHfsFolderMutationSpecs(QHash<int, HfsFileMutationSpec>& specs) {
     specs.insert(static_cast<int>(PartitionOperationType::HfsCreateEmptyFolder),
-                 {.command = QStringLiteral("create-empty-folder-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-empty-folder-create"),
-                  .verb = QStringLiteral("Create empty folder")});
+                 {
+                     .command = QStringLiteral("create-empty-folder-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-empty-folder-create"),
+                     .verb = QStringLiteral("Create empty folder"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsDeleteEmptyFolder),
-                 {.command = QStringLiteral("delete-empty-folder-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-empty-folder-delete"),
-                  .verb = QStringLiteral("Delete empty folder")});
+                 {
+                     .command = QStringLiteral("delete-empty-folder-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-empty-folder-delete"),
+                     .verb = QStringLiteral("Delete empty folder"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsDeleteFolderTree),
-                 {.command = QStringLiteral("delete-folder-tree-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-folder-tree-delete"),
-                  .verb = QStringLiteral("Delete folder tree")});
+                 {
+                     .command = QStringLiteral("delete-folder-tree-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-folder-tree-delete"),
+                     .verb = QStringLiteral("Delete folder tree"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsRenameMoveCatalogEntry),
-                 {.command = QStringLiteral("rename-catalog-entry-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-catalog-rename-move"),
-                  .verb = QStringLiteral("Rename/move catalog entry")});
+                 {
+                     .command = QStringLiteral("rename-catalog-entry-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-catalog-rename-move"),
+                     .verb = QStringLiteral("Rename/move catalog entry"),
+                 });
 }
 
 void appendHfsAttributeMutationSpecs(QHash<int, HfsFileMutationSpec>& specs) {
     specs.insert(static_cast<int>(PartitionOperationType::HfsReplaceInlineAttribute),
-                 {.command = QStringLiteral("replace-inline-attribute-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-inline-attribute-replace"),
-                  .verb = QStringLiteral("Replace inline attribute")});
+                 {
+                     .command = QStringLiteral("replace-inline-attribute-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-inline-attribute-replace"),
+                     .verb = QStringLiteral("Replace inline attribute"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsReplaceForkAttribute),
-                 {.command = QStringLiteral("replace-fork-attribute-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-fork-attribute-replace"),
-                  .verb = QStringLiteral("Replace fork attribute")});
+                 {
+                     .command = QStringLiteral("replace-fork-attribute-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-fork-attribute-replace"),
+                     .verb = QStringLiteral("Replace fork attribute"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsGrowForkAttribute),
-                 {.command = QStringLiteral("grow-fork-attribute-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-fork-attribute-allocation-growth"),
-                  .verb = QStringLiteral("Grow fork attribute")});
+                 {
+                     .command = QStringLiteral("grow-fork-attribute-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-fork-attribute-allocation-growth"),
+                     .verb = QStringLiteral("Grow fork attribute"),
+                 });
 }
 
 void appendHfsLinkMutationSpecs(QHash<int, HfsFileMutationSpec>& specs) {
     specs.insert(static_cast<int>(PartitionOperationType::HfsCreateSymlink),
-                 {.command = QStringLiteral("create-symlink-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-symlink-create"),
-                  .verb = QStringLiteral("Create symlink")});
+                 {
+                     .command = QStringLiteral("create-symlink-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-symlink-create"),
+                     .verb = QStringLiteral("Create symlink"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsCreateHardlink),
-                 {.command = QStringLiteral("create-hardlink-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-hardlink-create"),
-                  .verb = QStringLiteral("Create hardlink")});
+                 {
+                     .command = QStringLiteral("create-hardlink-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-hardlink-create"),
+                     .verb = QStringLiteral("Create hardlink"),
+                 });
     specs.insert(static_cast<int>(PartitionOperationType::HfsDeleteHardlink),
-                 {.command = QStringLiteral("delete-hardlink-image"),
-                  .evidence_id = QStringLiteral("ui.hfs.raw-hardlink-delete"),
-                  .verb = QStringLiteral("Delete hardlink")});
+                 {
+                     .command = QStringLiteral("delete-hardlink-image"),
+                     .evidence_id = QStringLiteral("ui.hfs.raw-hardlink-delete"),
+                     .verb = QStringLiteral("Delete hardlink"),
+                 });
 }
 
 const QHash<int, HfsFileMutationSpec>& hfsFileMutationSpecs() {
@@ -2063,12 +2118,13 @@ QString windowsFormatChoiceBlocker(const QString& file_system,
                                    uint64_t partition_bytes,
                                    uint64_t allocation_unit,
                                    const QString& label) {
-    return PartitionFileSystemRegistry::windowsFormatBlocker(
-        {.file_system = file_system,
-         .partition_bytes = partition_bytes,
-         .allocation_unit_bytes = allocation_unit,
-         .label = label,
-         .refs_available = true});
+    return PartitionFileSystemRegistry::windowsFormatBlocker({
+        .file_system = file_system,
+        .partition_bytes = partition_bytes,
+        .allocation_unit_bytes = allocation_unit,
+        .label = label,
+        .refs_available = true,
+    });
 }
 
 // The script's own check, just before it writes: the same rules on the partition as it is then,
@@ -2593,10 +2649,13 @@ bool isSupportedAllocationUnitSize(uint64_t value) {
 }
 
 bool isSupportedGptCreateType(const QString& value) {
-    return value.isEmpty() || QStringList{QStringLiteral("{EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}"),
-                                          QStringLiteral("{DE94BBA4-06D1-4D40-A16A-BFD50179D6AC}"),
-                                          QStringLiteral("{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}")}
-                                  .contains(value.toUpper());
+    return value.isEmpty() ||
+           QStringList{
+               QStringLiteral("{EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}"),
+               QStringLiteral("{DE94BBA4-06D1-4D40-A16A-BFD50179D6AC}"),
+               QStringLiteral("{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}"),
+           }
+               .contains(value.toUpper());
 }
 
 bool isSupportedMbrCreateType(const QString& value) {
@@ -3744,13 +3803,15 @@ struct ExternalFileSystemToolScriptRequest {
     PartitionFileSystemToolCommand command;
 };
 
+namespace {
+
 // Just before a resize, the partition is asked again what it holds, and the resize stops, with
 // nothing changed, unless it is the file system the resize was queued for. A Resize queued from a
 // scan that could not identify an ext4 partition reached Resize-Partition and cut the file system
 // in half (operation proof, 2026-11-11); the queue refuses that now, and this is the check that
 // does not depend on any scan.
-static QString windowsFileSystemCheckScript(const PartitionOperation& operation,
-                                            const QString& queued_file_system) {
+QString windowsFileSystemCheckScript(const PartitionOperation& operation,
+                                     const QString& queued_file_system) {
     return QStringLiteral(R"PS(
 function Assert-SakWindowsFileSystem([uint32]$Disk, [uint32]$Number, [string]$Queued) {
   $found = ''
@@ -3776,8 +3837,7 @@ Assert-SakWindowsFileSystem %1 %2 %3
 
 // The same check for an ext resize: the ext superblock's magic, read through the partition taken
 // as the tools take it (Sak.RawPartitionWrite), since Windows has no volume on a Linux partition.
-static QString extFileSystemCheckScript(const QString& target_path,
-                                        const QString& queued_file_system) {
+QString extFileSystemCheckScript(const QString& target_path, const QString& queued_file_system) {
     return PartitionScriptBuilder::scriptTypesLoaderScript() +
            QStringLiteral(R"PS(
 function Assert-SakExtFileSystem([string]$Path, [string]$Queued) {
@@ -3818,7 +3878,7 @@ Assert-SakExtFileSystem %1 %2
 // no path it did not have, and the new size.
 // The two steps it repeats: removing the access paths Windows gave the partition while it had the
 // data type, and setting its type with the attribute in the order Windows takes them.
-static QString resizeAsDataPartitionHelpersScript() {
+QString resizeAsDataPartitionHelpersScript() {
     return QStringLiteral(R"PS(
 function Remove-SakNewAccessPaths([uint32]$Disk, [uint32]$Number, [string[]]$Keep) {
   Update-HostStorageCache -ErrorAction Stop
@@ -3844,6 +3904,8 @@ function Set-SakPartitionType([uint32]$Disk, [uint32]$Number, [bool]$Gpt, $Type,
 }
 )PS");
 }
+
+}  // namespace
 
 QString PartitionScriptBuilder::resizeAsDataPartitionFunctionScript() {
     return resizeAsDataPartitionHelpersScript() + QStringLiteral(R"PS(
@@ -3902,9 +3964,11 @@ function Invoke-SakResizeAsDataPartition([uint32]$Disk, [uint32]$Number, [uint64
 )PS");
 }
 
+namespace {
+
 // The F7 check for an APFS grow: the container superblock's magic, "NXSB" 32 bytes into the
 // partition, read through the partition as the writer reads it, since Windows has no volume there.
-static QString apfsContainerCheckScript(const PartitionOperation& operation) {
+QString apfsContainerCheckScript(const PartitionOperation& operation) {
     return PartitionScriptBuilder::scriptTypesLoaderScript() +
            QStringLiteral(R"PS(
 function Assert-SakApfsContainer([string]$Path) {
@@ -3937,13 +4001,12 @@ Assert-SakApfsContainer %1
 // An APFS partition grows into the free space after it, as a data partition for the moment of the
 // resize, with its Apple type back afterwards. The container does not grow with it: APFS container
 // actions > Resize container to fill partition does that.
-static PartitionScript buildApfsGrowScript(const PartitionOperation& operation,
-                                           uint64_t targetSize) {
+PartitionScript buildApfsGrowScript(const PartitionOperation& operation, uint64_t target_size) {
     PartitionScript out;
     out.preview = QStringLiteral("Grow Disk %1 Partition %2 (APFS) to %3. %4")
                       .arg(operation.target.disk_number.value())
                       .arg(operation.target.partition_number.value())
-                      .arg(formatPartitionBytes(targetSize),
+                      .arg(formatPartitionBytes(target_size),
                            PartitionFileSystemRegistry::apfsGrowNote());
     out.script = commonHeader(out.preview) + requirePartitionIdentity(operation.target) +
                  apfsContainerCheckScript(operation) +
@@ -3954,16 +4017,16 @@ static PartitionScript buildApfsGrowScript(const PartitionOperation& operation,
                      "Write-Output %4\n")
                      .arg(operation.target.disk_number.value())
                      .arg(operation.target.partition_number.value())
-                     .arg(uintArg(targetSize),
+                     .arg(uintArg(target_size),
                           PartitionScriptBuilder::quotePowerShell(
                               PartitionFileSystemRegistry::apfsGrowNote()));
     out.timeout_seconds = kPartitionLongTaskTimeoutSeconds;
     return out;
 }
 
-static PartitionScript buildNativeResizeScript(const PartitionOperation& operation,
-                                               uint64_t target_size,
-                                               const QString& queued_file_system) {
+PartitionScript buildNativeResizeScript(const PartitionOperation& operation,
+                                        uint64_t target_size,
+                                        const QString& queued_file_system) {
     PartitionScript out;
     out.preview = QStringLiteral("Resize Disk %1 Partition %2 to %3")
                       .arg(operation.target.disk_number.value())
@@ -3995,10 +4058,10 @@ static PartitionScript buildNativeResizeScript(const PartitionOperation& operati
     return out;
 }
 
-static QString growExtResizePreToolScript(const PartitionOperation& operation,
-                                          const QString& fs,
-                                          const QString& target_path,
-                                          uint64_t targetSize) {
+QString growExtResizePreToolScript(const PartitionOperation& operation,
+                                   const QString& fs,
+                                   const QString& target_path,
+                                   uint64_t target_size) {
     return extFileSystemCheckScript(target_path, fs) +
            PartitionScriptBuilder::resizeAsDataPartitionFunctionScript() +
            QStringLiteral(
@@ -4008,15 +4071,15 @@ static QString growExtResizePreToolScript(const PartitionOperation& operation,
                "$p = Get-Partition -DiskNumber %2 -PartitionNumber %3 -ErrorAction Stop\n"
                "if ([uint64]$p.Size -ne $targetSizeBytes) { throw 'Partition resize did not reach "
                "target size' }\n")
-               .arg(uintArg(targetSize))
+               .arg(uintArg(target_size))
                .arg(operation.target.disk_number.value())
                .arg(operation.target.partition_number.value());
 }
 
-static ExternalFileSystemToolScriptRequest growExtResizeRequest(const PartitionOperation& operation,
-                                                                const QString& fs,
-                                                                const QString& targetPath,
-                                                                uint64_t targetSize) {
+ExternalFileSystemToolScriptRequest growExtResizeRequest(const PartitionOperation& operation,
+                                                         const QString& fs,
+                                                         const QString& targetPath,
+                                                         uint64_t target_size) {
     ExternalFileSystemToolScriptRequest request;
     request.operation_name = PartitionFileSystemToolRunner::resizeOperation();
     request.preview =
@@ -4025,17 +4088,21 @@ static ExternalFileSystemToolScriptRequest growExtResizeRequest(const PartitionO
             .arg(operation.target.partition_number.value())
             .arg(fs.toLower());
     request.accepted_exit_codes = {QStringLiteral("0")};
-    request.pre_tool_script = growExtResizePreToolScript(operation, fs, targetPath, targetSize);
+    request.pre_tool_script = growExtResizePreToolScript(operation, fs, targetPath, target_size);
     request.command = PartitionFileSystemToolRunner::buildResizeCommand(
         fs, targetPath, payloadBool(operation, QString::fromLatin1(kTargetWipeConfirmedPayload)));
     return request;
 }
 
+}  // namespace
+
 static QString extShrinkPreToolScript(uint64_t targetSize) {
     return QStringLiteral("$targetSizeBytes = [uint64]%1\n").arg(uintArg(targetSize));
 }
 
-static QString extShrinkPartitionScript(const PartitionOperation& operation) {
+namespace {
+
+QString extShrinkPartitionScript(const PartitionOperation& operation) {
     // Always a shrink: defragsvc moves the data and finishes even if this script is killed.
     return (windowsContinuedLine(WindowsContinuedWork::PartitionShrink,
                                  uintArg(operation.target.size_bytes),
@@ -4051,11 +4118,11 @@ static QString extShrinkPartitionScript(const PartitionOperation& operation) {
         .arg(operation.target.partition_number.value());
 }
 
-static PartitionScript buildExtShrinkResizeScript(const PartitionOperation& operation,
-                                                  const QString& fs,
-                                                  const QString& targetPath,
-                                                  uint64_t targetSize) {
-    if (targetSize < kMinimumExtShrinkTargetBytes) {
+PartitionScript buildExtShrinkResizeScript(const PartitionOperation& operation,
+                                           const QString& fs,
+                                           const QString& targetPath,
+                                           uint64_t target_size) {
+    if (target_size < kMinimumExtShrinkTargetBytes) {
         return invalidPartitionScript(QStringLiteral("Ext shrink target is too small"));
     }
     const QString manifestPath = runtimeFilesystemManifestPath();
@@ -4079,7 +4146,8 @@ static PartitionScript buildExtShrinkResizeScript(const PartitionOperation& oper
         return invalidPartitionScript(resize2fs.blockers.join(QStringLiteral("; ")));
     }
 
-    const QString resizeSizeArg = QStringLiteral("%1K").arg(uintArg(targetSize / kKilobyteBytes));
+    const QString resize_size_arg =
+        QStringLiteral("%1K").arg(uintArg(target_size / kKilobyteBytes));
     PartitionScript out;
     out.preview =
         QStringLiteral("Shrink Disk %1 Partition %2 %3 file system with bundled resize2fs")
@@ -4088,14 +4156,14 @@ static PartitionScript buildExtShrinkResizeScript(const PartitionOperation& oper
             .arg(fs.toLower());
     out.script = commonHeader(out.preview) + requirePartitionIdentity(operation.target) +
                  extFileSystemCheckScript(targetPath, fs) + filesystemToolFunctionScript() +
-                 extShrinkPreToolScript(targetSize) + takeSelectedPartitionScript(false) +
+                 extShrinkPreToolScript(target_size) + takeSelectedPartitionScript(false) +
                  filesystemToolCallScript(QStringLiteral("e2fsck pre-shrink repair"),
                                           e2fsck,
                                           {QStringLiteral("-p"), QStringLiteral("-f"), targetPath},
                                           e2fsckRepairExitCodes()) +
                  filesystemToolCallScript(QStringLiteral("resize2fs shrink"),
                                           resize2fs,
-                                          {QStringLiteral("-p"), targetPath, resizeSizeArg},
+                                          {QStringLiteral("-p"), targetPath, resize_size_arg},
                                           {QStringLiteral("0")}) +
                  PartitionScriptBuilder::resizeAsDataPartitionFunctionScript() +
                  extShrinkPartitionScript(operation) +
@@ -4108,12 +4176,12 @@ static PartitionScript buildExtShrinkResizeScript(const PartitionOperation& oper
         out.preview + QStringLiteral("\n") +
         PartitionScriptBuilder::quotePowerShell(QDir::toNativeSeparators(resize2fs.tool_path)) +
         QStringLiteral(" -p ") + PartitionScriptBuilder::quotePowerShell(targetPath) +
-        QStringLiteral(" ") + PartitionScriptBuilder::quotePowerShell(resizeSizeArg);
+        QStringLiteral(" ") + PartitionScriptBuilder::quotePowerShell(resize_size_arg);
     out.timeout_seconds = kPartitionLongTaskTimeoutSeconds;
     return out;
 }
 
-static QString robocopyManifestFunctionsScript() {
+QString robocopyManifestFunctionsScript() {
     return sakShadowBackupFunctionScript() + backupCopyFunctionsScript() +
            fileManifestFunctionScript();
 }
@@ -4128,7 +4196,7 @@ struct AllocateFreeSpacePayload {
     QString backup_directory;
 };
 
-static AllocateFreeSpacePayload allocateFreeSpacePayload(const PartitionOperation& operation) {
+AllocateFreeSpacePayload allocateFreeSpacePayload(const PartitionOperation& operation) {
     AllocateFreeSpacePayload payload;
     payload.source_partition =
         static_cast<uint32_t>(payloadUInt64(operation, QStringLiteral("source_partition_number")));
@@ -4147,8 +4215,8 @@ static AllocateFreeSpacePayload allocateFreeSpacePayload(const PartitionOperatio
     return payload;
 }
 
-static QString allocateFreeSpacePayloadError(const AllocateFreeSpacePayload& payload,
-                                             const PartitionOperation& operation) {
+QString allocateFreeSpacePayloadError(const AllocateFreeSpacePayload& payload,
+                                      const PartitionOperation& operation) {
     if (payload.source_partition == 0 || payload.source_size == 0 ||
         payload.bytes_to_allocate == 0) {
         return QStringLiteral("Allocate Free Space requires source partition, size, and bytes");
@@ -4171,10 +4239,10 @@ static QString allocateFreeSpacePayloadError(const AllocateFreeSpacePayload& pay
     return {};
 }
 
-static QString allocateSetupScript(const PartitionOperation& operation,
-                                   const AllocateFreeSpacePayload& payload,
-                                   uint64_t targetSize,
-                                   uint64_t donorRemainingBytes) {
+QString allocateSetupScript(const PartitionOperation& operation,
+                            const AllocateFreeSpacePayload& payload,
+                            uint64_t targetSize,
+                            uint64_t donorRemainingBytes) {
     return QStringLiteral(
                "$target = $p\n"
                "$source = Get-Partition -DiskNumber %1 -PartitionNumber %2 -ErrorAction Stop\n"
@@ -4226,8 +4294,8 @@ static QString allocateSetupScript(const PartitionOperation& operation,
                  QDir::toNativeSeparators(payload.backup_directory)));
 }
 
-static QString allocateExecutionScript(const PartitionOperation& operation,
-                                       const AllocateFreeSpacePayload& payload) {
+QString allocateExecutionScript(const PartitionOperation& operation,
+                                const AllocateFreeSpacePayload& payload) {
     return (QStringLiteral(
                 "Write-Output ('Backing up donor {0} to {1}' -f $sourceRoot, $backupPath)\n"
                 "Invoke-SakBackupViaShadow $sourceRoot $backupPath\n"
@@ -4266,7 +4334,7 @@ struct ClusterSizePayload {
     QString backup_directory;
 };
 
-static ClusterSizePayload clusterSizePayload(const PartitionOperation& operation) {
+ClusterSizePayload clusterSizePayload(const PartitionOperation& operation) {
     ClusterSizePayload payload;
     payload.drive = validatedDriveLetter(operation).left(1);
     payload.file_system =
@@ -4280,8 +4348,8 @@ static ClusterSizePayload clusterSizePayload(const PartitionOperation& operation
     return payload;
 }
 
-static QString clusterSizePayloadError(const ClusterSizePayload& payload,
-                                       const PartitionOperation& operation) {
+QString clusterSizePayloadError(const ClusterSizePayload& payload,
+                                const PartitionOperation& operation) {
     if (!PartitionScriptBuilder::isValidDriveLetter(payload.drive)) {
         return QStringLiteral("Cluster-size change requires a drive letter");
     }
@@ -4302,7 +4370,7 @@ static QString clusterSizePayloadError(const ClusterSizePayload& payload,
     return {};
 }
 
-static QString clusterSetupScript(const ClusterSizePayload& payload) {
+QString clusterSetupScript(const ClusterSizePayload& payload) {
     return QStringLiteral(
                "$drive = %1\n"
                "$fileSystem = %2\n"
@@ -4336,7 +4404,7 @@ static QString clusterSetupScript(const ClusterSizePayload& payload) {
                  QDir::toNativeSeparators(payload.backup_directory)));
 }
 
-static QString clusterExecutionScript() {
+QString clusterExecutionScript() {
     return QStringLiteral(
                "Write-Output ('Backing up {0} to {1}' -f $targetRoot, $backupPath)\n"
                "Invoke-SakBackupViaShadow $targetRoot $backupPath\n"
@@ -4356,18 +4424,22 @@ static QString clusterExecutionScript() {
                "if ($fileSystem -eq 'NTFS') { fsutil.exe fsinfo ntfsinfo $targetDrive }\n");
 }
 
-static bool isNativeRawDevicePath(const QString& path) {
+bool isNativeRawDevicePath(const QString& path) {
     const QString trimmed = path.trimmed();
     return trimmed.startsWith(QStringLiteral("\\\\?\\")) ||
            trimmed.startsWith(QStringLiteral("\\\\.\\"));
 }
+
+}  // namespace
 
 static bool isHfsToolFileSystem(const QString& fileSystem) {
     return fileSystem.compare(QStringLiteral("hfs+"), Qt::CaseInsensitive) == 0 ||
            fileSystem.compare(QStringLiteral("hfsx"), Qt::CaseInsensitive) == 0;
 }
 
-static QString hfsCheckedToolFunctionScript() {
+namespace {
+
+QString hfsCheckedToolFunctionScript() {
     return QStringLiteral(
         "function Invoke-SakCheckedHfsTool {\n"
         "  param([string]$Name, [string]$FilePath, [string]$ExpectedHash, "
@@ -4396,7 +4468,7 @@ static QString hfsCheckedToolFunctionScript() {
         "}\n");
 }
 
-static QString hfsSparseFileFunctionsScript() {
+QString hfsSparseFileFunctionsScript() {
     return QStringLiteral(
         // The image lives in the program's own data folder (owner ruling 2026-11-11: nothing on
         // the PC), and only NTFS and ReFS hold a sparse file: on a FAT32 or exFAT program drive,
@@ -4464,7 +4536,7 @@ static QString hfsSparseFileFunctionsScript() {
         "}\n");
 }
 
-static QString hfsVolumeEndianFunctionScript() {
+QString hfsVolumeEndianFunctionScript() {
     return QStringLiteral(
         "function Read-SakBigEndianUInt16 {\n"
         "  param([byte[]]$Buffer, [int]$Offset)\n"
@@ -4484,7 +4556,7 @@ static QString hfsVolumeEndianFunctionScript() {
         "}\n");
 }
 
-static QString hfsVolumeHeaderStagingFunctionScript() {
+QString hfsVolumeHeaderStagingFunctionScript() {
     return QStringLiteral(
         "function Get-SakHfsStagingSizeFromHeader {\n"
         "  param([System.IO.FileStream]$Stream, [uint64]$HeaderOffset, "
@@ -4522,7 +4594,7 @@ static QString hfsVolumeHeaderStagingFunctionScript() {
         "}\n");
 }
 
-static QString hfsVolumeStagingResolverFunctionScript() {
+QString hfsVolumeStagingResolverFunctionScript() {
     return QStringLiteral(
         "function Get-SakHfsVolumeStagingSizeBytes {\n"
         "  param([string]$RawTarget, [uint64]$PartitionSizeBytes)\n"
@@ -4588,12 +4660,12 @@ static QString hfsVolumeStagingResolverFunctionScript() {
         "}\n");
 }
 
-static QString hfsVolumeStagingSizeFunctionScript() {
+QString hfsVolumeStagingSizeFunctionScript() {
     return hfsVolumeEndianFunctionScript() + hfsVolumeHeaderStagingFunctionScript() +
            hfsVolumeStagingResolverFunctionScript();
 }
 
-static QString hfsRangeCopyFunctionsScript() {
+QString hfsRangeCopyFunctionsScript() {
     return QStringLiteral(
                "function Test-SakZeroBuffer {\n"
                "  param([byte[]]$Buffer, [int]$Count)\n"
@@ -4661,8 +4733,6 @@ static QString hfsRangeCopyFunctionsScript() {
                "}\n")
         .arg(uintArg(kHfsStagedCopyBufferBytes));
 }
-
-namespace {
 
 // Issue #9 (power-cut safety): the HFS+ volume header and its alternate point at everything
 // else on the volume (catalog, extents, allocation file, journal). The write-back copies every
@@ -4788,14 +4858,12 @@ QString hfsSparseImageWritebackFinishScript() {
         "}\n");
 }
 
-}  // namespace
-
-static QString hfsSparseImageWritebackFunctionScript() {
+QString hfsSparseImageWritebackFunctionScript() {
     return hfsHeaderWindowFunctionsScript() + hfsSparseImageWritebackCopyScript() +
            hfsSparseImageWritebackFinishScript();
 }
 
-static QString hfsRawTargetStagingFunctionScript() {
+QString hfsRawTargetStagingFunctionScript() {
     return QStringLiteral(
                "function Copy-SakRawTargetToImage {\n"
                "  param([string]$RawTarget, [string]$ImagePath, [uint64]$SizeBytes)\n"
@@ -4832,7 +4900,7 @@ static QString hfsRawTargetStagingFunctionScript() {
         .arg(uintArg(kHfsStagedCopyBufferBytes));
 }
 
-static QString hfsRepairFunctionScript() {
+QString hfsRepairFunctionScript() {
     return QStringLiteral(
         "function Invoke-SakHfsRepairUntilClean {\n"
         "  param([string]$FsckPath, [string]$ExpectedHash, [string]$ImagePath, "
@@ -4864,7 +4932,7 @@ static QString hfsRepairFunctionScript() {
         "}\n");
 }
 
-static QString hfsStagedFunctionsScript() {
+QString hfsStagedFunctionsScript() {
     // The write-back opens the partition with [Sak.RawPartitionWrite], from the program's DLL.
     return PartitionScriptBuilder::scriptTypesLoaderScript() +
            temporaryPathCleanupFunctionScript() + hfsCheckedToolFunctionScript() +
@@ -4873,7 +4941,7 @@ static QString hfsStagedFunctionsScript() {
            hfsRawTargetStagingFunctionScript() + hfsRepairFunctionScript();
 }
 
-static QString hfsStagedImagePathScript(const QString& prefix) {
+QString hfsStagedImagePathScript(const QString& prefix) {
     return QStringLiteral(
                "$stagedImagePath = Join-Path ([System.IO.Path]::GetTempPath()) "
                "('%1-' + [guid]::NewGuid().ToString('N') + '.img')\n"
@@ -4881,7 +4949,7 @@ static QString hfsStagedImagePathScript(const QString& prefix) {
         .arg(prefix);
 }
 
-static PartitionScript buildStagedHfsFormatScript(
+PartitionScript buildStagedHfsFormatScript(
     const PartitionOperation& operation,
     const ExternalFileSystemToolScriptRequest& request,
     const PartitionFileSystemToolResolution& formatResolution,
@@ -4931,11 +4999,10 @@ static PartitionScript buildStagedHfsFormatScript(
     return out;
 }
 
-static PartitionScript buildStagedHfsRepairScript(
-    const PartitionOperation& operation,
-    const ExternalFileSystemToolScriptRequest& request,
-    const PartitionFileSystemToolResolution& fsckResolution,
-    const QString& rawTargetPath) {
+PartitionScript buildStagedHfsRepairScript(const PartitionOperation& operation,
+                                           const ExternalFileSystemToolScriptRequest& request,
+                                           const PartitionFileSystemToolResolution& fsckResolution,
+                                           const QString& rawTargetPath) {
     PartitionScript out;
     out.preview = request.preview + QStringLiteral(" using sparse staging");
     out.script =
@@ -4975,17 +5042,17 @@ static PartitionScript buildStagedHfsRepairScript(
     return out;
 }
 
-static bool isHfsFormatRequest(const ExternalFileSystemToolScriptRequest& request) {
+bool isHfsFormatRequest(const ExternalFileSystemToolScriptRequest& request) {
     return request.operation_name == PartitionFileSystemToolRunner::formatOperation() &&
            request.command.tool_id == QStringLiteral("newfs_hfs");
 }
 
-static bool isHfsRepairRequest(const ExternalFileSystemToolScriptRequest& request) {
+bool isHfsRepairRequest(const ExternalFileSystemToolScriptRequest& request) {
     return request.operation_name == PartitionFileSystemToolRunner::repairOperation() &&
            request.command.tool_id == QStringLiteral("fsck_hfs");
 }
 
-static bool isHfsReadOnlyCheckRequest(const ExternalFileSystemToolScriptRequest& request) {
+bool isHfsReadOnlyCheckRequest(const ExternalFileSystemToolScriptRequest& request) {
     return request.operation_name == PartitionFileSystemToolRunner::readOnlyCheckOperation() &&
            request.command.tool_id == QStringLiteral("fsck_hfs");
 }
@@ -4996,7 +5063,7 @@ static bool isHfsReadOnlyCheckRequest(const ExternalFileSystemToolScriptRequest&
 // into a sparse image, as the repair does, checks the image with fsck_hfs -n -f, and writes
 // nothing back. The image is in the run folder (TEMP, which S.A.K. sets to it), and a run folder
 // on a FAT32 or exFAT drive is refused before anything is read (Assert-SakStagingVolume).
-static PartitionScript buildStagedHfsReadOnlyCheckScript(
+PartitionScript buildStagedHfsReadOnlyCheckScript(
     const PartitionOperation& operation,
     const ExternalFileSystemToolScriptRequest& request,
     const PartitionFileSystemToolResolution& fsck_resolution,
@@ -5039,6 +5106,8 @@ static PartitionScript buildStagedHfsReadOnlyCheckScript(
     return out;
 }
 
+}  // namespace
+
 static PartitionFileSystemToolResolution resolveFsckHfsTool(const QString& manifestPath,
                                                             const QString& toolsRoot,
                                                             const QString& fileSystem) {
@@ -5050,6 +5119,8 @@ static PartitionFileSystemToolResolution resolveFsckHfsTool(const QString& manif
         fileSystem);
 }
 
+namespace {
+
 struct StagedRawHfsScriptRequest {
     const PartitionOperation* operation{nullptr};
     const ExternalFileSystemToolScriptRequest* request{nullptr};
@@ -5059,7 +5130,7 @@ struct StagedRawHfsScriptRequest {
     QString raw_target_path;
 };
 
-static std::optional<PartitionScript> maybeBuildStagedRawHfsScript(
+std::optional<PartitionScript> maybeBuildStagedRawHfsScript(
     const StagedRawHfsScriptRequest& input) {
     const auto& request = *input.request;
     if (!isNativeRawDevicePath(input.raw_target_path) ||
@@ -5092,10 +5163,9 @@ struct ExternalToolPostScript {
     QStringList blockers{};
 };
 
-static ExternalToolPostScript hfsPostFormatRepairScript(
-    const ExternalFileSystemToolScriptRequest& request,
-    const QString& manifestPath,
-    const QString& toolsRoot) {
+ExternalToolPostScript hfsPostFormatRepairScript(const ExternalFileSystemToolScriptRequest& request,
+                                                 const QString& manifestPath,
+                                                 const QString& toolsRoot) {
     if (!isHfsFormatRequest(request) || request.command.arguments.isEmpty()) {
         return {};
     }
@@ -5134,17 +5204,20 @@ static ExternalToolPostScript hfsPostFormatRepairScript(
                          QDir::toNativeSeparators(repairResolution.tool_path)),
                      PartitionScriptBuilder::quotePowerShell(
                          repairResolution.tool.binary_sha256.toLower()),
-                     powerShellArrayLiteral(repairArguments))};
+                     powerShellArrayLiteral(repairArguments)),
+    };
 }
 
-static QString newPartitionCommandScript(const PartitionOperation& operation,
-                                         const CreateScriptSpec& spec,
-                                         const QString& driveArg) {
+QString newPartitionCommandScript(const PartitionOperation& operation,
+                                  const CreateScriptSpec& spec,
+                                  const QString& driveArg) {
     return QStringLiteral("$p = New-Partition -DiskNumber %1 -Size %2%3%4%5\n")
         .arg(operation.target.disk_number.value())
         .arg(uintArg(spec.size))
         .arg(driveArg, partitionTypeArg(operation), createOffsetArg(operation));
 }
+
+}  // namespace
 
 QHash<int, PartitionScriptBuilder::Builder> PartitionScriptBuilder::buildOperationDispatchTable() {
     QHash<int, Builder> builders;
@@ -5202,10 +5275,12 @@ void PartitionScriptBuilder::appendLayoutBuilders(QHash<int, Builder>* builders)
 void PartitionScriptBuilder::appendCloneAndMaintenanceBuilders(QHash<int, Builder>* builders) {
     builders->insert(static_cast<int>(PartitionOperationType::MigrateOs),
                      &PartitionScriptBuilder::buildOsMigrationScript);
-    for (const auto type : {PartitionOperationType::CloneDisk,
-                            PartitionOperationType::ClonePartition,
-                            PartitionOperationType::CreateImage,
-                            PartitionOperationType::RestoreImage}) {
+    for (const auto type : {
+             PartitionOperationType::CloneDisk,
+             PartitionOperationType::ClonePartition,
+             PartitionOperationType::CreateImage,
+             PartitionOperationType::RestoreImage,
+         }) {
         builders->insert(static_cast<int>(type), &PartitionScriptBuilder::buildCloneOrImageScript);
     }
     builders->insert(static_cast<int>(PartitionOperationType::RepairBoot),
@@ -5699,13 +5774,16 @@ PartitionScript PartitionScriptBuilder::buildSetPartitionLabelScript(
     return out;
 }
 
+namespace {
+
 // The read-only check of a non-Windows file system, run in the elevated helper: only an
 // administrator can open \\?\GLOBALROOT\Device\HarddiskN\PartitionM, and e2fsck run in the
 // standard-user app reported that refusal as an unreadable superblock (operation proof,
 // 2026-11-12, F25). It changes nothing: e2fsck -n, fsck_hfs -n, xfs_repair -n, btrfs check
 // --readonly, and only exit code 0 passes.
-static ExternalFileSystemToolScriptRequest readOnlyToolCheckRequest(
-    const PartitionOperation& operation, const QString& fs, const QString& target_path) {
+ExternalFileSystemToolScriptRequest readOnlyToolCheckRequest(const PartitionOperation& operation,
+                                                             const QString& fs,
+                                                             const QString& target_path) {
     ExternalFileSystemToolScriptRequest request;
     request.operation_name = PartitionFileSystemToolRunner::readOnlyCheckOperation();
     request.command = PartitionFileSystemToolRunner::buildReadOnlyCheckCommand(fs, target_path);
@@ -5718,6 +5796,8 @@ static ExternalFileSystemToolScriptRequest readOnlyToolCheckRequest(
     request.accepted_exit_codes = {QStringLiteral("0")};
     return request;
 }
+
+}  // namespace
 
 PartitionScript PartitionScriptBuilder::buildCheckFileSystemScript(
     const PartitionOperation& operation) const {
@@ -6221,13 +6301,16 @@ RecoveredPartitionType recoveredPartitionType(const PartitionOperation& operatio
         return {
             .new_partition_argument =
                 QStringLiteral("-GptType %1").arg(PartitionScriptBuilder::quotePowerShell(type_id)),
-            .set_mbr_type = {}};
+            .set_mbr_type = {},
+        };
     }
-    return {.new_partition_argument = {},
-            .set_mbr_type =
-                QStringLiteral("Set-Partition -DiskNumber %1 -PartitionNumber "
-                               "$sakNew.PartitionNumber -MbrType %2 -ErrorAction Stop\n")
-                    .arg(uintArg(operation.target.disk_number.value()), mbrTypeLiteral(type_id))};
+    return {
+        .new_partition_argument = {},
+        .set_mbr_type = QStringLiteral("Set-Partition -DiskNumber %1 -PartitionNumber "
+                                       "$sakNew.PartitionNumber -MbrType %2 -ErrorAction Stop\n")
+                            .arg(uintArg(operation.target.disk_number.value()),
+                                 mbrTypeLiteral(type_id)),
+    };
 }
 
 QString mbrTypeLiteral(const QString& typed) {
@@ -6541,13 +6624,15 @@ PartitionScript PartitionScriptBuilder::buildConvertStyleScript(
     return out;
 }
 
+namespace {
+
 // target_folder is a bare folder name created directly under the target volume root.
 // quotePowerShell only escapes quotes, so a value containing '..' or a path separator would let
 // the merged data escape the intended folder. An empty / whitespace / "." / ".." value is worse
 // still: it resolves $destination to the target volume ROOT, so robocopy /E overwrites the
 // surviving volume's own tree before the source partition is deleted. Return the rejection message
 // for anything that is not a plain name, or an empty string when 'folder' is acceptable.
-static QString mergeFolderRejectReason(const QString& folder) {
+QString mergeFolderRejectReason(const QString& folder) {
     bool bare = !folder.isEmpty() && folder != QStringLiteral(".") &&
                 folder != QStringLiteral("..") && !folder.contains(QStringLiteral(".."));
     for (const QChar reserved : QStringLiteral("/\\:<>\"|?*")) {
@@ -6556,13 +6641,15 @@ static QString mergeFolderRejectReason(const QString& folder) {
         }
     }
     if (bare) {
-        return QString();
+        return {};
     }
     return QStringLiteral(
         "Merge target_folder must be a bare folder name (no path separators, '..', drive "
         "qualifier, reserved characters, or an empty/'.'/'..' value that resolves to the "
         "volume root)");
 }
+
+}  // namespace
 
 PartitionScript PartitionScriptBuilder::buildMergeScript(
     const PartitionOperation& operation) const {
@@ -7007,9 +7094,10 @@ PartitionScript PartitionScriptBuilder::buildBitLockerScript(
         // line: the executor materializes it to a locked temp file, the script reads it into
         // a variable, and the in-process Unlock-BitLocker cmdlet consumes it (unlike
         // manage-bde.exe -RecoveryPassword, which exposes the value as a child-process argv).
-        out.credential_files.append(
-            {.placeholder = QString::fromLatin1(kBitLockerRecoveryPlaceholder),
-             .secret = recoveryPassword});
+        out.credential_files.append({
+            .placeholder = QString::fromLatin1(kBitLockerRecoveryPlaceholder),
+            .secret = recoveryPassword,
+        });
         out.script += QStringLiteral(
                           "$recoveryPassword = (Get-Content -Raw -LiteralPath '%1').Trim()\n"
                           "Unlock-BitLocker -MountPoint $mountPoint "
@@ -7035,10 +7123,12 @@ PartitionScript PartitionScriptBuilder::buildBitLockerScript(
     return out;
 }
 
+namespace {
+
 // Removes a folder tree without following a link: a junction or symbolic link inside it, or the
 // folder itself being one, is removed as the link, never what it points to. Windows PowerShell
 // 5.1's Remove-Item -Recurse goes through a junction and deletes what is behind it.
-static QString noFollowTreeRemovalFunctionScript() {
+QString noFollowTreeRemovalFunctionScript() {
     return QStringLiteral(
         "function Remove-SakTreeNoFollow([string]$Path) {\n"
         "  $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop\n"
@@ -7062,7 +7152,7 @@ static QString noFollowTreeRemovalFunctionScript() {
 // cipher /w fills the free space through files in an EFSTMPWP folder at the volume's root and
 // removes them as it finishes; a killed cipher leaves them. The marker claims the folder for the
 // application's cleanup only when it was not there before cipher started.
-static QString wipeFreeSpaceCommandScript(const QString& letter) {
+QString wipeFreeSpaceCommandScript(const QString& letter) {
     const QString drive = PartitionScriptBuilder::quotePowerShell(letter);
     // cipher finished and the free space was wiped, yet its EFSTMPWP folder stayed at the root
     // (testpc2, merged build 9170b149, F32): one this run made goes once cipher has exited 0,
@@ -7088,7 +7178,7 @@ static QString wipeFreeSpaceCommandScript(const QString& letter) {
 
 // The SSD ReTrim that goes before a Wipe Disk's clear, for every lettered volume on the disk. A
 // disk with no partition table has no volumes, and is not asked for its partitions.
-static QString wipeDiskSsdPreludeScript(uint32_t disk_number) {
+QString wipeDiskSsdPreludeScript(uint32_t disk_number) {
     return optionalDiskPartitionsFunctionScript() + optionalPartitionVolumeFunctionScript() +
            QStringLiteral(
                "$trimPartitions = @(if (\"$($sakWipeDisk.PartitionStyle)\" -ne 'RAW') { "
@@ -7110,7 +7200,7 @@ static QString wipeDiskSsdPreludeScript(uint32_t disk_number) {
 // drive has no partition table: Clear-Disk refuses it ("The disk has not been initialized"), and
 // there is nothing on it to clear, so the first clear is skipped for it and the wipe goes on
 // from Initialize-Disk.
-static QString wipeDiskCommandScript(const PartitionOperation& operation) {
+QString wipeDiskCommandScript(const PartitionOperation& operation) {
     const uint32_t disk_number = operation.target.disk_number.value();
     return QStringLiteral("$sakWipeDisk = Get-Disk -Number %1 -ErrorAction Stop\n")
                .arg(disk_number) +
@@ -7132,6 +7222,8 @@ static QString wipeDiskCommandScript(const PartitionOperation& operation) {
                            "Clear-Disk -Number %1 -RemoveData -RemoveOEM -Confirm:$false\n"))
                .arg(disk_number);
 }
+
+}  // namespace
 
 PartitionScript PartitionScriptBuilder::buildWipeScript(const PartitionOperation& operation) const {
     PartitionScript out;

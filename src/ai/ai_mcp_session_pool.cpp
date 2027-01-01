@@ -35,7 +35,7 @@ std::unique_lock<QMutex> lockBeforeDeadline(QMutex& mutex, const QDeadlineTimer&
     if (!mutex.tryLock(static_cast<int>(remaining))) {
         return {};
     }
-    return std::unique_lock<QMutex>(mutex, std::adopt_lock);
+    return {mutex, std::adopt_lock};
 }
 
 // The cache key must isolate launch environments: a server started read-only must
@@ -384,7 +384,7 @@ std::expected<QJsonObject, QString> AiMcpSessionPool::callTool(
     const std::shared_ptr<Entry>& entry = *entry_result;
     const QMutexLocker call_lock(&entry->mutex);
     const auto mark_used =
-        qScopeGuard([&entry]() { entry->last_used = std::chrono::steady_clock::now(); });
+        qScopeGuard([&entry] { entry->last_used = std::chrono::steady_clock::now(); });
 
     const auto open_result = ensureSessionOpen(*entry, request);
     if (!open_result) {
@@ -419,7 +419,7 @@ std::expected<QVector<AiMcpToolDescriptor>, QString> AiMcpSessionPool::listTools
     const std::shared_ptr<Entry>& entry = *entry_result;
     const QMutexLocker call_lock(&entry->mutex);
     const auto mark_used =
-        qScopeGuard([&entry]() { entry->last_used = std::chrono::steady_clock::now(); });
+        qScopeGuard([&entry] { entry->last_used = std::chrono::steady_clock::now(); });
 
     const auto open_result = ensureSessionOpen(*entry, request);
     if (!open_result) {

@@ -116,7 +116,7 @@ struct ComPtr {
 };
 
 struct VariantHolder {
-    VARIANT var;
+    VARIANT var{};
     VariantHolder() { VariantInit(&var); }
     ~VariantHolder() { VariantClear(&var); }
     void reset() {
@@ -678,7 +678,9 @@ QVector<FirewallRule> FirewallRuleAuditor::enumerateViaCOM() {
     return rules;
 }
 
-static bool protocolsOverlap(FirewallRule::Protocol proto_a, FirewallRule::Protocol proto_b) {
+namespace {
+
+bool protocolsOverlap(FirewallRule::Protocol proto_a, FirewallRule::Protocol proto_b) {
     // Two Other==Other rules (e.g. GRE vs ESP) may be different unmodeled protocols
     // yet compare equal, producing a phantom conflict. This is a conservative
     // OVER-report that never HIDES a real conflict, so it stays fail-safe. Proving
@@ -691,7 +693,7 @@ static bool protocolsOverlap(FirewallRule::Protocol proto_a, FirewallRule::Proto
     return proto_a == FirewallRule::Protocol::Any || proto_b == FirewallRule::Protocol::Any;
 }
 
-static bool profilesOverlap(int profiles_a, int profiles_b) {
+bool profilesOverlap(int profiles_a, int profiles_b) {
     // 0 means the profile mask was not read; treat as "overlaps everything" (conservative -- never
     // hide a real conflict). Two disjoint masks (e.g. Domain=1 vs Public=4) never apply together.
     if (profiles_a == 0 || profiles_b == 0) {
@@ -700,7 +702,7 @@ static bool profilesOverlap(int profiles_a, int profiles_b) {
     return (profiles_a & profiles_b) != 0;
 }
 
-static bool applicationPathsMatch(const QString& path_a, const QString& path_b) {
+bool applicationPathsMatch(const QString& path_a, const QString& path_b) {
     if (path_a.isEmpty() || path_b.isEmpty()) {
         return true;
     }
@@ -709,12 +711,14 @@ static bool applicationPathsMatch(const QString& path_a, const QString& path_b) 
 
 // Two rules bound to DIFFERENT non-empty services do not apply to the same
 // traffic, so they cannot conflict. An empty service means "any" and matches.
-static bool servicesMatch(const QString& svc_a, const QString& svc_b) {
+bool servicesMatch(const QString& svc_a, const QString& svc_b) {
     if (svc_a.isEmpty() || svc_b.isEmpty()) {
         return true;
     }
     return svc_a.compare(svc_b, Qt::CaseInsensitive) == 0;
 }
+
+}  // namespace
 
 bool FirewallRuleAuditor::rulesConflict(const FirewallRule& a, const FirewallRule& b) {
     if (!a.enabled || !b.enabled) {
@@ -740,7 +744,9 @@ bool FirewallRuleAuditor::rulesConflict(const FirewallRule& a, const FirewallRul
            servicesMatch(a.serviceName, b.serviceName);
 }
 
-static FirewallConflict buildConflict(const FirewallRule& a, const FirewallRule& b) {
+namespace {
+
+FirewallConflict buildConflict(const FirewallRule& a, const FirewallRule& b) {
     FirewallConflict conflict;
     conflict.ruleA = a;
     conflict.ruleB = b;
@@ -765,6 +771,8 @@ static FirewallConflict buildConflict(const FirewallRule& a, const FirewallRule&
 
     return conflict;
 }
+
+}  // namespace
 
 QVector<FirewallConflict> FirewallRuleAuditor::findConflicts(
     const QVector<FirewallRule>& rules) const {

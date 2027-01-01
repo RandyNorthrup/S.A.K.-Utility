@@ -37,9 +37,9 @@ public:
     /// @param combined_basename When not writing one-mbox-per-folder, names the single output file
     ///        (<combined_basename>.mbox) so distinct source files/jobs sharing one output directory
     ///        do not truncate each other's mailbox. Empty falls back to the legacy "mailbox.mbox".
-    explicit MboxWriter(const QString& output_dir,
+    explicit MboxWriter(QString output_dir,
                         bool one_per_folder,
-                        const QString& combined_basename = QString());
+                        QString combined_basename = QString());
     ~MboxWriter();
 
     MboxWriter(const MboxWriter&) = delete;

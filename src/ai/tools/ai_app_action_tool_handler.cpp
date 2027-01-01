@@ -548,11 +548,7 @@ AppActionResult AiAppActionToolHandler::invokeWithStaging(const AiToolCallContex
     if (m_services.service != nullptr && artifacts) {
         staging.emplace();
         if (!staging->isValid()) {
-            return {
-                .success = false,
-                .message = QStringLiteral("Could not create secure app-action staging"),
-                .data = {},
-            };
+            return appActionFailure(QStringLiteral("Could not create secure app-action staging"));
         }
         staging->setAutoRemove(false);
     }

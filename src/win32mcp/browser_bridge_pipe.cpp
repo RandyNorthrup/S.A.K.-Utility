@@ -12,6 +12,7 @@
 #include <QHash>
 #include <QtEndian>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <utility>
@@ -137,9 +138,9 @@ struct PipeTransfer {
 // failed).
 int awaitPendingIo(
     HANDLE pipe, OVERLAPPED& overlapped, DWORD* moved, const IoDeadline& deadline, ReadEnd* why) {
-    const HANDLE waits[2] = {overlapped.hEvent, deadline.m_cancel_event};
+    const std::array waits{overlapped.hEvent, deadline.m_cancel_event};
     const DWORD count = deadline.m_cancel_event != nullptr ? 2 : 1;
-    const DWORD which = WaitForMultipleObjects(count, waits, FALSE, deadline.remainingMs());
+    const DWORD which = WaitForMultipleObjects(count, waits.data(), FALSE, deadline.remainingMs());
     if (which == WAIT_OBJECT_0 && GetOverlappedResult(pipe, &overlapped, moved, FALSE) != FALSE) {
         return static_cast<int>(*moved);
     }
@@ -230,18 +231,19 @@ bool readFrame(HANDLE pipe,
         }
         return false;
     };
-    char header[kFrameHeaderBytes];
-    if (!pipeReadExact(pipe, header, kFrameHeaderBytes, deadline, end)) {
+    std::array<char, kFrameHeaderBytes> header{};
+    if (!pipeReadExact(pipe, header.data(), kFrameHeaderBytes, deadline, end)) {
         return false;
     }
-    if (parseFrame(QByteArray(header, kFrameHeaderBytes)).status == NativeFrame::Status::Error) {
+    if (parseFrame(QByteArray(header.data(), kFrameHeaderBytes)).status ==
+        NativeFrame::Status::Error) {
         return malformed();  // zero / over-cap length prefix
     }
-    const DWORD length = qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(header));
+    const DWORD length = qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(header.data()));
     if (length > max_body_bytes) {
         return malformed();
     }
-    QByteArray frame(header, kFrameHeaderBytes);
+    QByteArray frame(header.data(), kFrameHeaderBytes);
     QByteArray body(static_cast<int>(length), Qt::Uninitialized);
     if (!pipeReadExact(pipe, body.data(), length, deadline, end)) {
         return false;
@@ -292,7 +294,7 @@ bool writeFrame(HANDLE pipe, const QJsonObject& message, IoDeadline deadline) {
 enum class ConnectResult {
     Connected,
     Shutdown,
-    Error
+    Error,
 };
 
 // Overlapped ConnectNamedPipe that also wakes on the shutdown event.
@@ -311,8 +313,8 @@ ConnectResult waitForConnection(HANDLE pipe, HANDLE shutdown_event) {
     } else if (GetLastError() == ERROR_PIPE_CONNECTED) {
         result = ConnectResult::Connected;  // a client connected before we armed
     } else if (GetLastError() == ERROR_IO_PENDING) {
-        const HANDLE waits[2] = {overlapped.hEvent, shutdown_event};
-        const DWORD which = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+        const std::array waits{overlapped.hEvent, shutdown_event};
+        const DWORD which = WaitForMultipleObjects(2, waits.data(), FALSE, INFINITE);
         if (which == WAIT_OBJECT_0) {
             result = ConnectResult::Connected;
         } else {
@@ -351,7 +353,7 @@ IdlePeer idlePeerState(HANDLE pipe) {
 // or msedge.exe), returning its pid or 0. Toolhelp parent pids can be
 // stale/reused, so this is defense in depth, not a hard boundary.
 DWORD browserAncestor(DWORD pid, int max_depth) {
-    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    auto* const snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) {
         return 0;
     }
@@ -446,7 +448,11 @@ bool BrowserBridgePipeServer::createPipeResources(QString* error) {
     m_shutdown_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     token_ = generateBridgeToken();
     const RendezvousRecord record{
-        pipe_name_, token_, options_.protocol, static_cast<qint64>(GetCurrentProcessId())};
+        .pipe_name = pipe_name_,
+        .token = token_,
+        .protocol = options_.protocol,
+        .app_pid = static_cast<qint64>(GetCurrentProcessId()),
+    };
     // Fail closed (and leak nothing) if the shutdown event could not be created
     // or the rendezvous record could not be written -- the I/O threads must have
     // a valid abort event, and the relay must be able to discover the pipe.
@@ -466,7 +472,7 @@ bool BrowserBridgePipeServer::createPipeResources(QString* error) {
 }
 
 bool BrowserBridgePipeServer::start(QString* error) {
-    const std::lock_guard<std::mutex> lifecycle(lifecycle_mutex_);
+    const std::scoped_lock lifecycle(lifecycle_mutex_);
     // Refuse a second start while a session is live: move-assigning a std::thread
     // onto a still joinable thread_ would call std::terminate. A prior stopped
     // cycle left thread_ joined (not joinable); join any leftover defensively
@@ -495,13 +501,13 @@ void BrowserBridgePipeServer::stop() {
     // no double-join or double-close. Unlike the old std::once_flag, stop_done_
     // is re-armed by start(), so a later start/stop cycle tears down again
     // instead of being permanently disabled.
-    const std::lock_guard<std::mutex> lifecycle(lifecycle_mutex_);
+    const std::scoped_lock lifecycle(lifecycle_mutex_);
     if (stop_done_) {
         return;  // already torn down this cycle (or never started)
     }
     stop_done_ = true;
     {
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::scoped_lock lock(mutex_);
         running_ = false;
     }
     if (m_shutdown_event != nullptr) {
@@ -515,7 +521,7 @@ void BrowserBridgePipeServer::stop() {
     // shutdown event, closes its own instance, and ends.
     std::vector<ConnectionPtr> remaining;
     {
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::scoped_lock lock(mutex_);
         remaining.swap(m_connections);
     }
     for (const ConnectionPtr& connection : remaining) {
@@ -545,7 +551,7 @@ void BrowserBridgePipeServer::stop() {
 void BrowserBridgePipeServer::run() {
     while (true) {
         {
-            const std::lock_guard<std::mutex> lock(mutex_);
+            const std::scoped_lock lock(mutex_);
             if (!running_) {
                 return;
             }
@@ -581,7 +587,7 @@ void BrowserBridgePipeServer::run() {
         connection->handle = m_pipe;
         m_pipe = createPipeInstance(pipe_name_, false, nullptr);
         {
-            const std::lock_guard<std::mutex> lock(mutex_);
+            const std::scoped_lock lock(mutex_);
             connection->id = ++m_next_connection_id;
             m_connections.push_back(connection);
             connection->thread = std::thread([this, connection] { serveConnection(connection); });
@@ -594,14 +600,14 @@ void BrowserBridgePipeServer::serveConnection(const ConnectionPtr& connection) {
         serveConnected(*connection);
     }
     {
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::scoped_lock lock(mutex_);
         connection->live = false;
     }
     cv_.notify_all();  // wake a sender waiting on this connection: it has ended
     DisconnectNamedPipe(connection->handle);
     CloseHandle(connection->handle);
     connection->handle = INVALID_HANDLE_VALUE;
-    const std::lock_guard<std::mutex> lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     connection->finished = true;
 }
 

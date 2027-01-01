@@ -85,9 +85,9 @@ private:
     // GetExtendedTcpTable/GetExtendedUdpTable result DWORD) so refreshNow can surface the real
     // error instead of silently publishing a stale/empty snapshot. Caller pre-initializes to 0.
     [[nodiscard]] QVector<ConnectionInfo> enumerateTcpConnections(
-        const QHash<uint32_t, QString>& process_names, quint32& read_error);
+        const QHash<uint32_t, QString>& process_names, quint32& read_error) const;
     [[nodiscard]] QVector<ConnectionInfo> enumerateUdpListeners(
-        const QHash<uint32_t, QString>& process_names, quint32& read_error);
+        const QHash<uint32_t, QString>& process_names, quint32& read_error) const;
     [[nodiscard]] static QString lookupProcessName(uint32_t pid,
                                                    const QHash<uint32_t, QString>& process_names);
     [[nodiscard]] static QString getProcessPath(uint32_t pid);

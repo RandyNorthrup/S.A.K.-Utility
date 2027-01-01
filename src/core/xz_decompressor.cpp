@@ -50,7 +50,7 @@ void XzDecompressor::cleanupStream() {
 }
 
 void XzDecompressor::setInputFromBuffer(size_t bytes) {
-    m_lzma_stream.next_in = m_inputBuffer;
+    m_lzma_stream.next_in = m_input_buffer.data();
     m_lzma_stream.avail_in = bytes;
 }
 

@@ -94,14 +94,17 @@ OfflineReadinessInfo readinessInfo(OfflineReadiness readiness) {
     case OfflineReadiness::Internalized:
         return {.ready = true, .note = QStringLiteral("installer binaries internalized")};
     case OfflineReadiness::SelfContained:
-        return {.ready = true,
-                .note = QStringLiteral("self-contained (no external download needed)")};
+        return {
+            .ready = true,
+            .note = QStringLiteral("self-contained (no external download needed)"),
+        };
     case OfflineReadiness::RequiresNetwork:
         break;
     }
-    return {.ready = false,
-            .note =
-                QStringLiteral("requires internet at install time (installer not internalized)")};
+    return {
+        .ready = false,
+        .note = QStringLiteral("requires internet at install time (installer not internalized)"),
+    };
 }
 
 /// @brief Honest one-line summary of a completed bundle build.
@@ -163,8 +166,10 @@ DeploymentManifest makeManifestHeader(const QString& output_dir,
 constexpr int kPackageFamilyWaitMs = 5 * 60 * 1000;
 
 ProcessRunOptions packageFamilyOptions() {
-    return {.child_policy = ChildProcessPolicy::WaitForJobEmpty,
-            .job_wait_ms = kPackageFamilyWaitMs};
+    return {
+        .child_policy = ChildProcessPolicy::WaitForJobEmpty,
+        .job_wait_ms = kPackageFamilyWaitMs,
+    };
 }
 
 /// Runs one choco install from @p held, choco.exe held since its check, by the real path the hold
@@ -267,9 +272,11 @@ bool OfflineDeploymentWorker::isSafeInstallToken(const QString& token) {
     });
 }
 
+namespace {
+
 /// @brief Parse .nuspec in extract_dir for the first dependency package ID.
 /// Prefers dependencies ending in ".install" (e.g. 7zip -> 7zip.install).
-static QString findNuspecDependencyId(const QString& extract_dir) {
+QString findNuspecDependencyId(const QString& extract_dir) {
     QDirIterator iter(extract_dir, {"*.nuspec"}, QDir::Files);
     if (!iter.hasNext()) {
         return {};
@@ -303,6 +310,8 @@ static QString findNuspecDependencyId(const QString& extract_dir) {
 
     return preferred.isEmpty() ? first : preferred;
 }
+
+}  // namespace
 
 // ============================================================================
 // Path-safety seams (pure; unit-tested)
@@ -375,7 +384,7 @@ QString OfflineDeploymentWorker::safeInstallerFilename(const QString& raw_name,
                                                        const QString& fallback) {
     // Reduce to a single path segment: QUrl::fileName() decodes percent-encoding,
     // so a crafted URL (e.g. ..%2F..%2Fx) can arrive bearing separators or "..".
-    const QString base = QFileInfo(raw_name).fileName();
+    QString base = QFileInfo(raw_name).fileName();
     if (base.isEmpty() || base == QStringLiteral(".") || base == QStringLiteral("..") ||
         base.contains(QLatin1Char('/')) || base.contains(QLatin1Char('\\')) ||
         hasWindowsFilenameHazard(base)) {
@@ -385,7 +394,7 @@ QString OfflineDeploymentWorker::safeInstallerFilename(const QString& raw_name,
 }
 
 QString OfflineDeploymentWorker::sanitizeManifestFilename(const QString& raw_name) {
-    const QString base = QFileInfo(raw_name).fileName();
+    QString base = QFileInfo(raw_name).fileName();
     if (base.isEmpty() || base == QStringLiteral(".") || base == QStringLiteral("..") ||
         base.contains(QLatin1Char('/')) || base.contains(QLatin1Char('\\')) ||
         hasWindowsFilenameHazard(base)) {
@@ -526,13 +535,12 @@ void OfflineDeploymentWorker::buildDeploymentBundle(
                           .arg(packagesCount(packages.size())));
 
     if (mode == PayloadMode::List) {
-        m_operation_future = QtConcurrent::run([this, output_dir, description]() {
-            executeBuildListManifest(output_dir, description);
-        });
+        m_operation_future = QtConcurrent::run(
+            [this, output_dir, description] { executeBuildListManifest(output_dir, description); });
         return;
     }
     m_operation_future = QtConcurrent::run(
-        [this, output_dir, description]() { executeBuildBundle(output_dir, description); });
+        [this, output_dir, description] { executeBuildBundle(output_dir, description); });
 }
 
 void OfflineDeploymentWorker::executeBuildBundle(const QString& output_dir,
@@ -637,7 +645,7 @@ void OfflineDeploymentWorker::executeBuildListManifest(const QString& output_dir
         m_running = false;
         QMetaObject::invokeMethod(
             this,
-            [this]() { Q_EMIT operationError("Failed to write the List payload manifest"); },
+            [this] { Q_EMIT operationError("Failed to write the List payload manifest"); },
             Qt::QueuedConnection);
         return;
     }
@@ -651,7 +659,7 @@ void OfflineDeploymentWorker::executeBuildListManifest(const QString& output_dir
     m_running = false;
     QMetaObject::invokeMethod(
         this,
-        [this, stats, output_dir]() {
+        [this, stats, output_dir] {
             Q_EMIT manifestWritten(output_dir + "/" + offline::kManifestFilename);
             Q_EMIT logMessage(QString("Thin Bundle written: %1, fetched at install")
                                   .arg(packagesCount(stats.total)));
@@ -669,7 +677,7 @@ QVector<FeedPackageVersion> OfflineDeploymentWorker::fetchFeedVersions(const QSt
     // The one NuGet feed client: every page, same-origin continuations only, a well-formed
     // body required, no retry (a failed dependency fetch is recorded and the build goes on).
     const PackageInternalizationEngine::FeedListing listing =
-        PackageInternalizationEngine::fetchFeedVersions(package_id, 1, [this]() {
+        PackageInternalizationEngine::fetchFeedVersions(package_id, 1, [this] {
             return m_cancelled.load();
         });
     ok = listing.ok();
@@ -824,7 +832,7 @@ void OfflineDeploymentWorker::emitInternalizationStarted(const BuildBundleContex
                                                          const QString& pkg_id) {
     QMetaObject::invokeMethod(
         this,
-        [this, completed_count = ctx.completed_count, total_jobs = ctx.total_jobs, pkg_id]() {
+        [this, completed_count = ctx.completed_count, total_jobs = ctx.total_jobs, pkg_id] {
             Q_EMIT batchProgress(completed_count, total_jobs, pkg_id);
             Q_EMIT logMessage(QString("Internalizing: %1").arg(pkg_id));
         },
@@ -850,7 +858,7 @@ InternalizationResult OfflineDeploymentWorker::runInternalizationJob(
             [this, pkg_id = job.package_id](const InternalizationProgress& progress) {
                 QMetaObject::invokeMethod(
                     this,
-                    [this, pkg_id, progress]() {
+                    [this, pkg_id, progress] {
                         Q_EMIT logMessage(QString("[%1] %2").arg(pkg_id, progress.status_message));
                     },
                     Qt::QueuedConnection);
@@ -915,7 +923,7 @@ void OfflineDeploymentWorker::emitInternalizationResult(const QString& pkg_id,
                                                         const InternalizationResult& result) {
     QMetaObject::invokeMethod(
         this,
-        [this, pkg_id, result]() {
+        [this, pkg_id, result] {
             Q_EMIT packageProgress(pkg_id,
                                    result.success,
                                    result.success ? "Complete" : result.error_message);
@@ -950,7 +958,7 @@ void OfflineDeploymentWorker::finalizeBundle(const DeploymentManifest& manifest,
         m_running = false;
         QMetaObject::invokeMethod(
             this,
-            [this]() {
+            [this] {
                 Q_EMIT operationError("No packages could be internalized; nothing to bundle");
             },
             Qt::QueuedConnection);
@@ -964,7 +972,7 @@ void OfflineDeploymentWorker::finalizeBundle(const DeploymentManifest& manifest,
         m_running = false;
         QMetaObject::invokeMethod(
             this,
-            [this, dir = ctx.output_dir]() {
+            [this, dir = ctx.output_dir] {
                 Q_EMIT operationError(
                     QString::fromUtf8(kErrorForms.at(kManifestNotWritten).message).arg(dir));
             },
@@ -974,7 +982,7 @@ void OfflineDeploymentWorker::finalizeBundle(const DeploymentManifest& manifest,
     writeReadme(manifest, ctx.output_dir);
     QMetaObject::invokeMethod(
         this,
-        [this, output_dir = ctx.output_dir]() {
+        [this, output_dir = ctx.output_dir] {
             Q_EMIT manifestWritten(output_dir + "/" + offline::kManifestFilename);
         },
         Qt::QueuedConnection);
@@ -987,7 +995,7 @@ void OfflineDeploymentWorker::finalizeBundle(const DeploymentManifest& manifest,
 
     QMetaObject::invokeMethod(
         this,
-        [this, stats]() {
+        [this, stats] {
             Q_EMIT logMessage(bundleCompletionMessage(stats));
             Q_EMIT operationCompleted(stats);
         },
@@ -1039,13 +1047,15 @@ OfflineDeploymentWorker::InstallDisposition OfflineDeploymentWorker::installDisp
     return InstallDisposition::Install;
 }
 
+namespace {
+
 // Fill the dependency edges among @p packages: enables[d] gets each package that
 // depends on d, and in_degree[i] counts i's dependencies that are present in the
 // set. Only intra-set edges count (a dependency not in the payload is ignored).
-static void buildInstallEdges(const QVector<DeploymentManifestEntry>& packages,
-                              const QHash<QString, int>& index_by_id,
-                              QVector<QVector<int>>& enables,
-                              QVector<int>& in_degree) {
+void buildInstallEdges(const QVector<DeploymentManifestEntry>& packages,
+                       const QHash<QString, int>& index_by_id,
+                       QVector<QVector<int>>& enables,
+                       QVector<int>& in_degree) {
     for (int i = 0; i < packages.size(); ++i) {
         for (const QString& dep : packages[i].dependencies) {
             const auto it = index_by_id.constFind(dep.toLower());
@@ -1056,6 +1066,8 @@ static void buildInstallEdges(const QVector<DeploymentManifestEntry>& packages,
         }
     }
 }
+
+}  // namespace
 
 QVector<DeploymentManifestEntry> OfflineDeploymentWorker::topologicalInstallOrder(
     const QVector<DeploymentManifestEntry>& packages, QStringList* cyclic_ids) {
@@ -1104,17 +1116,21 @@ BundleInstallContext OfflineDeploymentWorker::installContextForMode(
     if (mode == PayloadMode::List) {
         // Metadata-only payload: install straight from the Chocolatey feed and let
         // choco resolve + download dependencies. No local .nupkg to verify.
-        return {.source = offline::kNuGetBaseUrl,
-                /*ignore_dependencies=*/.ignore_dependencies = false,
-                /*verify_local=*/.verify_local = false};
+        return {
+            .source = offline::kNuGetBaseUrl,
+            /*ignore_dependencies=*/.ignore_dependencies = false,
+            /*verify_local=*/.verify_local = false,
+        };
     }
     // Self-contained bundle: install from the local packages dir. We install every
     // closure member ourselves (in topological order), so choco must NOT re-resolve
     // dependencies -- otherwise it would demand the excluded 'chocolatey' framework
     // from a local-only source and fail. Verify each local .nupkg first.
-    return {.source = local_source_dir,
-            /*ignore_dependencies=*/.ignore_dependencies = true,
-            /*verify_local=*/.verify_local = true};
+    return {
+        .source = local_source_dir,
+        /*ignore_dependencies=*/.ignore_dependencies = true,
+        /*verify_local=*/.verify_local = true,
+    };
 }
 
 std::optional<QString> OfflineDeploymentWorker::bundleLocalSource(const QString& manifest_path,
@@ -1129,7 +1145,7 @@ std::optional<QString> OfflineDeploymentWorker::bundleLocalSource(const QString&
     if (manifest.payload_mode == PayloadMode::List) {
         return QString();
     }
-    const QString packages_dir =
+    QString packages_dir =
         QFileInfo(manifest_path).dir().absoluteFilePath(QLatin1String(offline::kPackagesSubdir));
     if (!QDir(packages_dir).exists()) {
         *refusal = tr("The 'packages' directory was not found alongside the manifest.");
@@ -1146,7 +1162,7 @@ void OfflineDeploymentWorker::installFromBundle(const QString& manifest_path,
         return;
     }
 
-    auto manifest = readManifest(manifest_path);
+    const auto manifest = readManifest(manifest_path);
     if (manifest.packages.isEmpty()) {
         Q_EMIT operationError("Manifest is empty or unreadable");
         return;
@@ -1163,7 +1179,7 @@ void OfflineDeploymentWorker::installFromBundle(const QString& manifest_path,
             .arg(packagesCount(manifest.packages.size()))
             .arg(packed_only && !is_list ? QStringLiteral(" (air-gap: packed only)") : QString()));
 
-    m_operation_future = QtConcurrent::run([this, manifest, choco_source_dir, packed_only]() {
+    m_operation_future = QtConcurrent::run([this, manifest, choco_source_dir, packed_only] {
         executeInstallFromBundle(manifest, choco_source_dir, packed_only);
     });
 }
@@ -1200,7 +1216,7 @@ bool OfflineDeploymentWorker::installOneManifestEntry(const DeploymentManifestEn
     return m_cancelled.load();
 }
 
-void OfflineDeploymentWorker::executeInstallFromBundle(DeploymentManifest manifest,
+void OfflineDeploymentWorker::executeInstallFromBundle(const DeploymentManifest& manifest,
                                                        QString choco_source_dir,
                                                        bool packed_only) {
     const BundleInstallContext install_ctx = installContextForMode(manifest.payload_mode,
@@ -1239,7 +1255,7 @@ void OfflineDeploymentWorker::executeInstallFromBundle(DeploymentManifest manife
     m_running = false;
     QMetaObject::invokeMethod(
         this,
-        [this, stats]() {
+        [this, stats] {
             Q_EMIT logMessage(installCompletionMessage(stats));
             Q_EMIT operationCompleted(stats);
         },
@@ -1262,16 +1278,16 @@ QString OfflineDeploymentWorker::resolveChocoExecutable() {
     // closed rather than silently borrow the host's tooling.
     const auto& tools = BundledToolsManager::instance();
     if (!tools.toolExists(QStringLiteral("chocolatey"), QStringLiteral("choco.exe"))) {
-        return QString();
+        return {};
     }
-    const QString path = tools.toolPath(QStringLiteral("chocolatey"), QStringLiteral("choco.exe"));
+    QString path = tools.toolPath(QStringLiteral("chocolatey"), QStringLiteral("choco.exe"));
     // Existence alone is the weakest check: confirm choco.exe is a real regular file
     // (not a planted symlink/junction) whose real path, every link resolved through a
     // handle, stays under the bundled-tools root, so a junctioned ancestor cannot
     // substitute an attacker binary that would then run with install-time privileges.
     // (QFileInfo::canonicalFilePath, used here before, does not resolve a junction.)
     if (!BundledToolsManager::isTrustedToolFile(path, tools.toolsPath())) {
-        return QString();
+        return {};
     }
     return path;
 }
@@ -1327,18 +1343,20 @@ void OfflineDeploymentWorker::emitPackageOutcome(const DeploymentManifestEntry& 
                                                  const QString& message) {
     QMetaObject::invokeMethod(
         this,
-        [this, entry, success, message]() {
+        [this, entry, success, message] {
             Q_EMIT packageProgress(entry.package_id, success, message);
         },
         Qt::QueuedConnection);
 }
 
+namespace {
+
 // Build the choco install argv for a manifest entry. A Bundle passes
 // --ignore-dependencies (we install every closure member ourselves in dependency
 // order), so choco does not re-resolve and demand the excluded 'chocolatey'
 // framework from a local-only source.
-static QStringList chocoInstallArgs(const DeploymentManifestEntry& entry,
-                                    const BundleInstallContext& install_ctx) {
+QStringList chocoInstallArgs(const DeploymentManifestEntry& entry,
+                             const BundleInstallContext& install_ctx) {
     QStringList args{QStringLiteral("install"), entry.package_id};
     // A pinned version is requested exactly. An unpinned (empty) version omits
     // --version so choco fetches the latest from the feed -- the normal case for a
@@ -1355,13 +1373,15 @@ static QStringList chocoInstallArgs(const DeploymentManifestEntry& entry,
     return args;
 }
 
+}  // namespace
+
 bool OfflineDeploymentWorker::installBundlePackage(const DeploymentManifestEntry& entry,
                                                    int completed,
                                                    int total,
                                                    const BundleInstallContext& install_ctx) {
     QMetaObject::invokeMethod(
         this,
-        [this, completed, total, entry]() {
+        [this, completed, total, entry] {
             Q_EMIT batchProgress(completed, total, entry.package_id);
             Q_EMIT logMessage(QString("Installing: %1 v%2").arg(entry.package_id, entry.version));
         },
@@ -1450,7 +1470,7 @@ void OfflineDeploymentWorker::directDownload(const QVector<QPair<QString, QStrin
     Q_EMIT logMessage(QString("Direct download: %1").arg(packagesCount(packages.size())));
 
     m_operation_future = QtConcurrent::run(
-        [this, packages, output_dir]() { executeDirectDownload(packages, output_dir); });
+        [this, packages, output_dir] { executeDirectDownload(packages, output_dir); });
 }
 
 void OfflineDeploymentWorker::executeDirectDownload(
@@ -1482,7 +1502,7 @@ void OfflineDeploymentWorker::executeDirectDownload(
                 sak::logError("[DirectDownload] Version resolve failed: {}", pkg_id.toStdString());
                 QMetaObject::invokeMethod(
                     this,
-                    [this, pkg_id]() {
+                    [this, pkg_id] {
                         Q_EMIT packageProgress(pkg_id, false, "Version resolution failed");
                     },
                     Qt::QueuedConnection);
@@ -1492,14 +1512,15 @@ void OfflineDeploymentWorker::executeDirectDownload(
 
         QMetaObject::invokeMethod(
             this,
-            [this, completed, total, pkg_id, resolved_version]() {
+            [this, completed, total, pkg_id, resolved_version] {
                 Q_EMIT batchProgress(completed, total, pkg_id);
                 Q_EMIT logMessage(
                     QString("Downloading installers: %1 v%2").arg(pkg_id, resolved_version));
             },
             Qt::QueuedConnection);
 
-        int files = downloadOnePackageInstallers(pkg_id, resolved_version, output_dir, used_names);
+        const int files =
+            downloadOnePackageInstallers(pkg_id, resolved_version, output_dir, used_names);
 
         // Harvesting feature (installers for manual use, nothing installed): any file
         // harvested is success and the exact count is surfaced (partial set = honest).
@@ -1514,7 +1535,7 @@ void OfflineDeploymentWorker::executeDirectDownload(
                                : QString("No installers found");
         QMetaObject::invokeMethod(
             this,
-            [this, pkg_id, ok, msg]() { Q_EMIT packageProgress(pkg_id, ok, msg); },
+            [this, pkg_id, ok, msg] { Q_EMIT packageProgress(pkg_id, ok, msg); },
             Qt::QueuedConnection);
     }
     finishDirectDownload(total, completed, failed);
@@ -1528,7 +1549,7 @@ void OfflineDeploymentWorker::finishDirectDownload(int total, int completed, int
     m_running = false;
 
     QMetaObject::invokeMethod(
-        this, [this, stats]() { Q_EMIT operationCompleted(stats); }, Qt::QueuedConnection);
+        this, [this, stats] { Q_EMIT operationCompleted(stats); }, Qt::QueuedConnection);
 }
 
 bool OfflineDeploymentWorker::workCanStartIn(const QString& work_dir, bool owned_folder) {
@@ -1542,7 +1563,7 @@ bool OfflineDeploymentWorker::workCanStartIn(const QString& work_dir, bool owned
     emitLog(QStringLiteral("S.A.K.'s work folder: %1").arg(QDir::toNativeSeparators(work_dir)));
     m_running = false;
     QMetaObject::invokeMethod(
-        this, [this, refusal]() { Q_EMIT operationError(refusal); }, Qt::QueuedConnection);
+        this, [this, refusal] { Q_EMIT operationError(refusal); }, Qt::QueuedConnection);
     return false;
 }
 
@@ -1552,7 +1573,7 @@ bool OfflineDeploymentWorker::workCanStartIn(const QString& work_dir, bool owned
 
 void OfflineDeploymentWorker::emitLog(const QString& message) {
     QMetaObject::invokeMethod(
-        this, [this, message]() { Q_EMIT logMessage(message); }, Qt::QueuedConnection);
+        this, [this, message] { Q_EMIT logMessage(message); }, Qt::QueuedConnection);
 }
 
 int OfflineDeploymentWorker::downloadOnePackageInstallers(const QString& pkg_id,
@@ -1761,7 +1782,7 @@ QVector<InstallerDownload> OfflineDeploymentWorker::collectInstallerDownloads(
     // would ship an incomplete set that then fails at install time.
     QVector<InstallerDownload> downloads;
     QSet<QString> seen;
-    auto add = [&](const QString& url, const QString& sum, const QString& type) {
+    const auto add = [&](const QString& url, const QString& sum, const QString& type) {
         if (url.isEmpty() || seen.contains(url)) {
             return;
         }
@@ -1815,7 +1836,7 @@ bool OfflineDeploymentWorker::downloadVerifiedNupkg(const QString& pkg_id,
                                                     const QString& version,
                                                     const QString& output_path) {
     const PackageInternalizationEngine::NupkgDownload download =
-        PackageInternalizationEngine::downloadVerifiedNupkg(pkg_id, version, output_path, [this]() {
+        PackageInternalizationEngine::downloadVerifiedNupkg(pkg_id, version, output_path, [this] {
             return m_cancelled.load();
         });
     if (!download.ok && !download.cancelled) {
@@ -1852,7 +1873,7 @@ bool OfflineDeploymentWorker::downloadFileFromUrl(const QString& url,
         return false;
     }
     const auto download = PackageInternalizationEngine::downloadVerifiedFile(
-        QUrl(url), output_path, *digest, [this]() { return m_cancelled.load(); });
+        QUrl(url), output_path, *digest, [this] { return m_cancelled.load(); });
     if (download.mismatch) {
         sak::logError("[DirectDownload] Checksum mismatch for {}", url.toStdString());
         return false;
@@ -1971,11 +1992,11 @@ bool OfflineDeploymentWorker::writeManifest(const DeploymentManifest& manifest,
     return true;
 }
 
+namespace {
+
 // Write the per-package section of a payload README. Bundle entries are tagged
 // FULLY PACKED / WILL FETCH; a List has no such tag (everything downloads).
-static void writeReadmePackageList(QTextStream& stream,
-                                   const DeploymentManifest& manifest,
-                                   bool is_list) {
+void writeReadmePackageList(QTextStream& stream, const DeploymentManifest& manifest, bool is_list) {
     stream << "Included Packages:\n";
     for (const auto& entry : manifest.packages) {
         stream << "  - " << entry.package_id << " v" << entry.version;
@@ -1988,6 +2009,8 @@ static void writeReadmePackageList(QTextStream& stream,
         stream << "\n";
     }
 }
+
+}  // namespace
 
 void OfflineDeploymentWorker::writeReadme(const DeploymentManifest& manifest,
                                           const QString& output_dir) const {
@@ -2037,18 +2060,20 @@ void OfflineDeploymentWorker::writeReadme(const DeploymentManifest& manifest,
     file.close();
 }
 
+namespace {
+
 // Accept only a manifest whose declared format we understand: an empty version
 // (a pre-versioning bundle -- the same backward-compat contract payload_mode
 // relies on) or major version 1. A present-but-incompatible major fails closed so
 // a future/tampered format is never parsed with 1.x assumptions.
-static bool manifestVersionSupported(const QString& manifest_version) {
+bool manifestVersionSupported(const QString& manifest_version) {
     if (manifest_version.isEmpty()) {
         return true;
     }
     return manifest_version.section(QLatin1Char('.'), 0, 0) == QLatin1String("1");
 }
 
-static DeploymentManifestEntry parseManifestEntry(const QJsonObject& pkg) {
+DeploymentManifestEntry parseManifestEntry(const QJsonObject& pkg) {
     DeploymentManifestEntry entry;
     entry.package_id = pkg["package_id"].toString();
     entry.version = pkg["version"].toString();
@@ -2075,7 +2100,7 @@ static DeploymentManifestEntry parseManifestEntry(const QJsonObject& pkg) {
 // but unrecognized/mistyped value is NOT coerced to a default: it returns nullopt so
 // the caller can fail closed rather than silently selecting an install strategy from
 // a tampered/corrupt manifest.
-static std::optional<PayloadMode> parsePayloadMode(const QJsonObject& root) {
+std::optional<PayloadMode> parsePayloadMode(const QJsonObject& root) {
     if (!root.contains(QStringLiteral("payload_mode"))) {
         return PayloadMode::Bundle;
     }
@@ -2088,6 +2113,8 @@ static std::optional<PayloadMode> parsePayloadMode(const QJsonObject& root) {
     }
     return std::nullopt;
 }
+
+}  // namespace
 
 DeploymentManifest OfflineDeploymentWorker::readManifest(const QString& path) const {
     DeploymentManifest manifest;

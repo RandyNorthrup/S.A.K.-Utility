@@ -15,6 +15,7 @@
 #include <QLatin1String>
 #include <QString>
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -32,50 +33,89 @@ struct ParsedPartitionOp {
     PartitionTargetKind kind;
 };
 
+namespace partition_op_names {
+
+struct Name {
+    const char* name;
+    PartitionOperationType type;
+    PartitionTargetKind kind;
+};
+
+inline constexpr PartitionTargetKind kDisk = PartitionTargetKind::Disk;
+inline constexpr PartitionTargetKind kPart = PartitionTargetKind::Partition;
+inline constexpr PartitionTargetKind kFree = PartitionTargetKind::Unallocated;
+
 // Canonical snake_case name -> (operation type, required target kind). Deliberately
 // a CURATED subset of PartitionOperationType: the disk/partition layout ops a
 // technician assistant reasons about. The APFS/HFS foreign-file-surgery, imaging,
 // and BitLocker/defrag types are a different domain and are omitted -- these ops
 // preview/apply "a partition-layout change", nothing else.
+inline constexpr auto kNames = std::to_array<Name>({
+    // Unallocated-scoped (the only op the validator accepts for free space).
+    {.name = "create", .type = PartitionOperationType::Create, .kind = kFree},
+    // Partition-scoped.
+    {.name = "delete", .type = PartitionOperationType::Delete, .kind = kPart},
+    {.name = "format", .type = PartitionOperationType::Format, .kind = kPart},
+    {.name = "resize", .type = PartitionOperationType::Resize, .kind = kPart},
+    {
+        .name = "allocate_free_space",
+        .type = PartitionOperationType::AllocateFreeSpace,
+        .kind = kPart,
+    },
+    {.name = "set_drive_letter", .type = PartitionOperationType::SetDriveLetter, .kind = kPart},
+    {
+        .name = "set_partition_label",
+        .type = PartitionOperationType::SetPartitionLabel,
+        .kind = kPart,
+    },
+    {
+        .name = "set_partition_active",
+        .type = PartitionOperationType::SetPartitionActive,
+        .kind = kPart,
+    },
+    {
+        .name = "set_partition_hidden",
+        .type = PartitionOperationType::SetPartitionHidden,
+        .kind = kPart,
+    },
+    {
+        .name = "set_partition_type_id",
+        .type = PartitionOperationType::SetPartitionTypeId,
+        .kind = kPart,
+    },
+    {
+        .name = "check_file_system",
+        .type = PartitionOperationType::CheckFileSystem,
+        .kind = kPart,
+    },
+    {.name = "merge", .type = PartitionOperationType::Merge, .kind = kPart},
+    {.name = "split", .type = PartitionOperationType::Split, .kind = kPart},
+    {.name = "move_partition", .type = PartitionOperationType::MovePartition, .kind = kPart},
+    {.name = "clone_partition", .type = PartitionOperationType::ClonePartition, .kind = kPart},
+    {.name = "wipe_partition", .type = PartitionOperationType::WipePartition, .kind = kPart},
+    {.name = "wipe_free_space", .type = PartitionOperationType::WipeFreeSpace, .kind = kPart},
+    // Disk-scoped.
+    {
+        .name = "convert_partition_style",
+        .type = PartitionOperationType::ConvertPartitionStyle,
+        .kind = kDisk,
+    },
+    {.name = "initialize_disk", .type = PartitionOperationType::InitializeDisk, .kind = kDisk},
+    {
+        .name = "delete_all_partitions",
+        .type = PartitionOperationType::DeleteAllPartitions,
+        .kind = kDisk,
+    },
+    {.name = "clone_disk", .type = PartitionOperationType::CloneDisk, .kind = kDisk},
+    {.name = "wipe_disk", .type = PartitionOperationType::WipeDisk, .kind = kDisk},
+});
+
+}  // namespace partition_op_names
+
 [[nodiscard]] inline std::optional<ParsedPartitionOp> parsePartitionOpType(const QString& name) {
-    struct Entry {
-        const char* name;
-        PartitionOperationType type;
-        PartitionTargetKind kind;
-    };
-    constexpr PartitionTargetKind kDisk = PartitionTargetKind::Disk;
-    constexpr PartitionTargetKind kPart = PartitionTargetKind::Partition;
-    constexpr PartitionTargetKind kFree = PartitionTargetKind::Unallocated;
-    static constexpr Entry kMap[] = {
-        // Unallocated-scoped (the only op the validator accepts for free space).
-        {"create", PartitionOperationType::Create, kFree},
-        // Partition-scoped.
-        {"delete", PartitionOperationType::Delete, kPart},
-        {"format", PartitionOperationType::Format, kPart},
-        {"resize", PartitionOperationType::Resize, kPart},
-        {"allocate_free_space", PartitionOperationType::AllocateFreeSpace, kPart},
-        {"set_drive_letter", PartitionOperationType::SetDriveLetter, kPart},
-        {"set_partition_label", PartitionOperationType::SetPartitionLabel, kPart},
-        {"set_partition_active", PartitionOperationType::SetPartitionActive, kPart},
-        {"set_partition_hidden", PartitionOperationType::SetPartitionHidden, kPart},
-        {"set_partition_type_id", PartitionOperationType::SetPartitionTypeId, kPart},
-        {"check_file_system", PartitionOperationType::CheckFileSystem, kPart},
-        {"merge", PartitionOperationType::Merge, kPart},
-        {"split", PartitionOperationType::Split, kPart},
-        {"move_partition", PartitionOperationType::MovePartition, kPart},
-        {"clone_partition", PartitionOperationType::ClonePartition, kPart},
-        {"wipe_partition", PartitionOperationType::WipePartition, kPart},
-        {"wipe_free_space", PartitionOperationType::WipeFreeSpace, kPart},
-        // Disk-scoped.
-        {"convert_partition_style", PartitionOperationType::ConvertPartitionStyle, kDisk},
-        {"initialize_disk", PartitionOperationType::InitializeDisk, kDisk},
-        {"delete_all_partitions", PartitionOperationType::DeleteAllPartitions, kDisk},
-        {"clone_disk", PartitionOperationType::CloneDisk, kDisk},
-        {"wipe_disk", PartitionOperationType::WipeDisk, kDisk},
-    };
-    for (const Entry& entry : kMap) {
+    for (const partition_op_names::Name& entry : partition_op_names::kNames) {
         if (name == QLatin1String(entry.name)) {
-            return ParsedPartitionOp{entry.type, entry.kind};
+            return ParsedPartitionOp{.type = entry.type, .kind = entry.kind};
         }
     }
     return std::nullopt;

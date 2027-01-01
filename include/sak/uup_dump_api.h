@@ -74,7 +74,7 @@ public:
         ReleasePreview,  ///< Release Preview channel
         Beta,            ///< Beta channel
         Dev,             ///< Dev channel
-        Canary           ///< Canary channel (most experimental)
+        Canary,          ///< Canary channel (most experimental)
     };
 
     explicit UupDumpApi(QObject* parent = nullptr);
@@ -242,7 +242,7 @@ private:
     bool checkApiError(const QJsonObject& response, const QString& context);
     bool parseApiResponse(const QByteArray& data, const QString& context, QJsonObject& response);
     [[nodiscard]] QStringList parseEditionList(const QJsonValue& edListVal) const;
-    QString buildSearchQuery(const QString& arch, ReleaseChannel channel) const;
+    [[nodiscard]] QString buildSearchQuery(const QString& arch, ReleaseChannel channel) const;
 
     /// @brief Parse and validate a single build entry from the API response.
     /// @return BuildInfo if usable, std::nullopt if the entry carries no uuid (a

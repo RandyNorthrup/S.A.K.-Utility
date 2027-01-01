@@ -149,6 +149,7 @@ bool recordCleanupSuccess(UninstallReport& report, LeftoverItem::Type type) {
 AdvancedUninstallController::AdvancedUninstallController(QObject* parent)
     : QObject(parent)
     , m_enumerator(std::make_unique<ProgramEnumerator>())
+    , m_enumThread(new QThread(this))
     , m_batchRestorePointMaker([](const QString& description) {
         RestorePointManager manager;  // created on the pool thread that blocks on it
         return manager.ensureRestorePoint(description);
@@ -162,7 +163,7 @@ AdvancedUninstallController::AdvancedUninstallController(QObject* parent)
     qRegisterMetaType<QVector<sak::LeftoverItem>>("QVector<sak::LeftoverItem>");
 
     // Wire enumerator signals
-    connect(m_enumerator.get(), &ProgramEnumerator::enumerationStarted, this, [this]() {
+    connect(m_enumerator.get(), &ProgramEnumerator::enumerationStarted, this, [this] {
         if (m_state == State::Enumerating) {
             Q_EMIT enumerationStarted();
         }
@@ -194,7 +195,7 @@ AdvancedUninstallController::AdvancedUninstallController(QObject* parent)
     // thread for the controller lifetime, so a Refresh only re-invokes enumerateAll via a queued
     // call -- avoiding the per-Refresh moveToThread churn whose move-back ran on the main thread
     // (the wrong thread) rather than the worker thread that owned the object.
-    m_enumThread = new QThread(this);
+
     m_enumThread->setObjectName(QStringLiteral("sak-enum"));
     m_enumerator->moveToThread(m_enumThread);
     m_enumThread->start();
@@ -245,13 +246,15 @@ void AdvancedUninstallController::refreshPrograms() {
     const int generation = ++m_enumGeneration;
     QMetaObject::invokeMethod(
         m_enumerator.get(),
-        [enumerator = m_enumerator.get(), generation]() { enumerator->enumerateAll(generation); },
+        [enumerator = m_enumerator.get(), generation] { enumerator->enumerateAll(generation); },
         Qt::QueuedConnection);
 }
 
 QVector<ProgramInfo> AdvancedUninstallController::programs() const {
     return m_programs;
 }
+
+namespace {
 
 bool sameQueuedProgram(const ProgramInfo& lhs, const ProgramInfo& rhs) {
     if (lhs.source != rhs.source) {
@@ -271,9 +274,12 @@ bool sameQueuedProgram(const ProgramInfo& lhs, const ProgramInfo& rhs) {
         lhs.displayVersion.compare(rhs.displayVersion, Qt::CaseInsensitive) == 0,
         lhs.installLocation.compare(rhs.installLocation, Qt::CaseInsensitive) == 0,
         lhs.uninstallString.compare(rhs.uninstallString, Qt::CaseInsensitive) == 0,
-        lhs.quietUninstallString.compare(rhs.quietUninstallString, Qt::CaseInsensitive) == 0};
+        lhs.quietUninstallString.compare(rhs.quietUninstallString, Qt::CaseInsensitive) == 0,
+    };
     return std::ranges::all_of(same_fallback_identity, [](bool same) { return same; });
 }
+
+}  // namespace
 
 bool AdvancedUninstallController::refuseWhileEnumerationStopping(const QString& operation) {
     if (!m_enumerationStopping) {
@@ -421,7 +427,7 @@ AdvancedUninstallController::CleanupScreenResult AdvancedUninstallController::sc
         if (refusal.isEmpty()) {
             result.allowed.append(item);
         } else {
-            result.refused.append({item, refusal});
+            result.refused.append({.item = item, .reason = refusal});
             Q_EMIT statusMessage(QString("Cleanup refused item %1: %2").arg(item.path, refusal),
                                  kStatusTimeoutShortMs);
         }
@@ -718,7 +724,7 @@ void AdvancedUninstallController::connectCleanupWorkerSignals(CleanupWorker* wor
 void AdvancedUninstallController::connectCleanupItemSignals(CleanupWorker* worker,
                                                             const QVector<LeftoverItem>& items,
                                                             int generation) {
-    auto outcome_state = std::make_shared<CleanupOutcomeState>();
+    const auto outcome_state = std::make_shared<CleanupOutcomeState>();
     outcome_state->items = items;
     connectCleanupErrorSignal(worker, outcome_state, generation);
     connectCleanupOutcomeSignal(worker, outcome_state, generation);
@@ -799,7 +805,7 @@ void AdvancedUninstallController::connectCleanupTerminalSignals(CleanupWorker* w
                     onCleanupWorkerFailed(error_code, message);
                 }
             });
-    connect(worker, &CleanupWorker::cancelled, this, [this, generation]() {
+    connect(worker, &CleanupWorker::cancelled, this, [this, generation] {
         if (generation == m_cleanupGeneration) {
             ++m_cleanupGeneration;
             onCleanupWorkerCancelled();
@@ -962,13 +968,13 @@ bool AdvancedUninstallController::startBatchUninstall(bool create_restore_point)
     connect(watcher,
             &QFutureWatcher<RestorePointManager::Outcome>::finished,
             this,
-            [this, watcher, desc]() {
+            [this, watcher, desc] {
                 const RestorePointManager::Outcome outcome = watcher->result();
                 watcher->deleteLater();
                 continueBatchAfterRestorePoint(outcome, desc);
             });
     watcher->setFuture(
-        QtConcurrent::run([maker = m_batchRestorePointMaker, desc]() { return maker(desc); }));
+        QtConcurrent::run([maker = m_batchRestorePointMaker, desc] { return maker(desc); }));
     return true;
 }
 
@@ -1004,11 +1010,11 @@ void AdvancedUninstallController::continueBatchAfterRestorePoint(
 // -- Settings ----------------------------------------------------------------
 
 void AdvancedUninstallController::deferSettingsError(const QString& error) {
-    QTimer::singleShot(0, this, [this, error]() { Q_EMIT settingsError(error); });
+    QTimer::singleShot(0, this, [this, error] { Q_EMIT settingsError(error); });
 }
 
 bool AdvancedUninstallController::loadSettings() {
-    auto& cfg = ConfigManager::instance();
+    const auto& cfg = ConfigManager::instance();
 
     if (!cfg.isHealthy()) {
         m_defaultScanLevel = ScanLevel::Moderate;
@@ -1054,7 +1060,13 @@ bool AdvancedUninstallController::loadSettings() {
     m_selectAllByDefault =
         loadBoolSetting("advuninstall/select_all_by_default", false, false, select_valid);
     const std::array validity = {
-        scan_valid, restore_valid, clean_valid, system_valid, recycle_valid, select_valid};
+        scan_valid,
+        restore_valid,
+        clean_valid,
+        system_valid,
+        recycle_valid,
+        select_valid,
+    };
     const bool valid = std::ranges::all_of(validity, [](bool item) { return item; });
     if (!valid) {
         const QString error = QStringLiteral(
@@ -1154,7 +1166,7 @@ void AdvancedUninstallController::onLeftoverScanStarted(ScanLevel level) {
 }
 
 void AdvancedUninstallController::onEnumerationFinished(int generation,
-                                                        QVector<ProgramInfo> programs) {
+                                                        const QVector<ProgramInfo>& programs) {
     if (generation == m_enumGeneration && m_enumerationStopping) {
         m_enumerationStopping = false;
         setState(State::Idle);
@@ -1355,7 +1367,7 @@ void AdvancedUninstallController::stopEnumThread() {
     m_enumerator->requestCancel();
     m_enumThread->quit();
     if (!m_enumThread->wait(kThreadWaitMs)) {
-        ProgramEnumerator* stale_enumerator = m_enumerator.release();
+        const ProgramEnumerator* stale_enumerator = m_enumerator.release();
         QThread* stale_thread = m_enumThread;
         m_enumThread = nullptr;
         stale_thread->setParent(nullptr);
@@ -1469,7 +1481,7 @@ void AdvancedUninstallController::connectUninstallTerminalSignals(int generation
                     onUninstallWorkerFailed(error_code, message);
                 }
             });
-    connect(m_uninstallWorker.get(), &UninstallWorker::cancelled, this, [this, generation]() {
+    connect(m_uninstallWorker.get(), &UninstallWorker::cancelled, this, [this, generation] {
         if (generation == m_uninstallGeneration) {
             ++m_uninstallGeneration;
             onUninstallWorkerCancelled();

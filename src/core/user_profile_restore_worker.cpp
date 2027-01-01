@@ -110,16 +110,16 @@ bool buildSafePath(const QString& basePath, const QString& relativePath, QString
         return false;
     }
     const QString combined = QDir(basePath).filePath(relativePath);
-    auto nativeCombined = QDir::toNativeSeparators(combined);
-    auto nativeBase = QDir::toNativeSeparators(basePath);
+    const auto native_combined = QDir::toNativeSeparators(combined);
+    const auto native_base = QDir::toNativeSeparators(basePath);
 
     // Build the filesystem paths from UTF-16, not a lossy narrow (system-ANSI)
     // std::string: toStdString() would mangle any non-ASCII path component and
     // could make the containment check compare corrupted bytes.
-    const std::filesystem::path destPath(nativeCombined.toStdU16String());
-    const std::filesystem::path base(nativeBase.toStdU16String());
+    const std::filesystem::path dest_path(native_combined.toStdU16String());
+    const std::filesystem::path base(native_base.toStdU16String());
 
-    auto safe = path_utils::isSafePath(destPath, base);
+    auto safe = path_utils::isSafePath(dest_path, base);
     if (!safe || !(*safe)) {
         return false;
     }
@@ -440,7 +440,7 @@ void UserProfileRestoreWorker::emitRestoreSummary() {
                           .arg(m_files_restored)
                           .arg(m_files_skipped)
                           .arg(m_filesErrored)
-                          .arg(sak::formatBytes(static_cast<qint64>(m_bytesRestored)));
+                          .arg(sak::formatBytes(m_bytesRestored));
     // Each step says how it went: a network setting that was not applied is not a file error.
     const auto network_selected = m_network_applied + m_networkNotApplied.size();
     if (network_selected > 0) {
@@ -759,11 +759,9 @@ bool UserProfileRestoreWorker::restoreFolder(const FolderSelection& folder,
 
     // Create destination directory
     const QDir destDir(destPath);
-    if (!destDir.exists()) {
-        if (!QDir().mkpath(destPath)) {
-            Q_EMIT logMessage(tr("Failed to create directory: %1").arg(destPath), true);
-            return false;
-        }
+    if (!destDir.exists() && !QDir().mkpath(destPath)) {
+        Q_EMIT logMessage(tr("Failed to create directory: %1").arg(destPath), true);
+        return false;
     }
 
     // Recursively copy directory contents. The folder's own relative_path seeds the
@@ -874,10 +872,8 @@ bool UserProfileRestoreWorker::copyFileWithConflictResolution(const QString& sou
     QString final_dest_path = dest;
 
     // Check if destination file exists and resolve conflict
-    if (destInfo.exists()) {
-        if (!resolveFileConflict(source, destInfo, size, final_dest_path)) {
-            return true;  // File was skipped per conflict resolution strategy
-        }
+    if (destInfo.exists() && !resolveFileConflict(source, destInfo, size, final_dest_path)) {
+        return true;  // File was skipped per conflict resolution strategy
     }
 
     // Ensure destination directory exists
@@ -1372,11 +1368,10 @@ bool UserProfileRestoreWorker::isAppDataPathExcluded(const QString& profile_rela
         // it. The most specific (longest) matching source decides, so an unchecked
         // "AppData/Local/Google/Chrome" excludes without affecting a checked
         // sibling under "AppData/Local/Google".
-        if (norm == base || norm.startsWith(base + QLatin1Char('/'))) {
-            if (base.length() > best_len) {
-                best_len = static_cast<int>(base.length());
-                excluded = !src.selected;
-            }
+        const bool covers = norm == base || norm.startsWith(base + QLatin1Char('/'));
+        if (covers && base.length() > best_len) {
+            best_len = static_cast<int>(base.length());
+            excluded = !src.selected;
         }
     }
     return excluded;
@@ -1414,11 +1409,13 @@ bool UserProfileRestoreWorker::restoreWifiProfile(const WifiProfileInfo& profile
 
     const QString xml_path = QDir::toNativeSeparators(staged->second);
     const ProcessResult result = runProcess(netsh,
-                                            {QStringLiteral("wlan"),
-                                             QStringLiteral("add"),
-                                             QStringLiteral("profile"),
-                                             QStringLiteral("filename=") + xml_path,
-                                             QStringLiteral("user=all")},
+                                            {
+                                                QStringLiteral("wlan"),
+                                                QStringLiteral("add"),
+                                                QStringLiteral("profile"),
+                                                QStringLiteral("filename=") + xml_path,
+                                                QStringLiteral("user=all"),
+                                            },
                                             kNetshTimeoutMs,
                                             [this] { return m_cancelled.load(); });
     if (!result.completedSuccessfully()) {
@@ -1457,12 +1454,14 @@ bool UserProfileRestoreWorker::restoreEthernetDhcp(const QString& adapter, const
     const std::optional<bool> already_dhcp = adapterDhcpEnabled(adapter);
     if (!(already_dhcp.has_value() && *already_dhcp)) {
         addr_ok = runNetshLogged(netsh,
-                                 {QStringLiteral("interface"),
-                                  QStringLiteral("ip"),
-                                  QStringLiteral("set"),
-                                  QStringLiteral("address"),
-                                  QStringLiteral("name=") + adapter,
-                                  QStringLiteral("source=dhcp")},
+                                 {
+                                     QStringLiteral("interface"),
+                                     QStringLiteral("ip"),
+                                     QStringLiteral("set"),
+                                     QStringLiteral("address"),
+                                     QStringLiteral("name=") + adapter,
+                                     QStringLiteral("source=dhcp"),
+                                 },
                                  adapter);
         if (!addr_ok) {
             const std::optional<bool> now_dhcp = adapterDhcpEnabled(adapter);
@@ -1470,12 +1469,14 @@ bool UserProfileRestoreWorker::restoreEthernetDhcp(const QString& adapter, const
         }
     }
     const bool dns_ok = runNetshLogged(netsh,
-                                       {QStringLiteral("interface"),
-                                        QStringLiteral("ip"),
-                                        QStringLiteral("set"),
-                                        QStringLiteral("dnsservers"),
-                                        QStringLiteral("name=") + adapter,
-                                        QStringLiteral("source=dhcp")},
+                                       {
+                                           QStringLiteral("interface"),
+                                           QStringLiteral("ip"),
+                                           QStringLiteral("set"),
+                                           QStringLiteral("dnsservers"),
+                                           QStringLiteral("name=") + adapter,
+                                           QStringLiteral("source=dhcp"),
+                                       },
                                        adapter);
     return addr_ok && dns_ok;
 }
@@ -1492,14 +1493,16 @@ bool UserProfileRestoreWorker::restoreEthernetStatic(const EthernetConfigInfo& c
         return false;
     }
 
-    QStringList address_args{QStringLiteral("interface"),
-                             QStringLiteral("ip"),
-                             QStringLiteral("set"),
-                             QStringLiteral("address"),
-                             QStringLiteral("name=") + name,
-                             QStringLiteral("static"),
-                             config.ip_address,
-                             config.subnet_mask};
+    QStringList address_args{
+        QStringLiteral("interface"),
+        QStringLiteral("ip"),
+        QStringLiteral("set"),
+        QStringLiteral("address"),
+        QStringLiteral("name=") + name,
+        QStringLiteral("static"),
+        config.ip_address,
+        config.subnet_mask,
+    };
     if (!config.default_gateway.isEmpty()) {
         address_args << config.default_gateway;
     }
@@ -1509,25 +1512,29 @@ bool UserProfileRestoreWorker::restoreEthernetStatic(const EthernetConfigInfo& c
         return ok;
     }
     ok = runNetshLogged(netsh,
-                        {QStringLiteral("interface"),
-                         QStringLiteral("ip"),
-                         QStringLiteral("set"),
-                         QStringLiteral("dnsservers"),
-                         QStringLiteral("name=") + name,
-                         QStringLiteral("static"),
-                         config.dns_primary,
-                         QStringLiteral("primary")},
+                        {
+                            QStringLiteral("interface"),
+                            QStringLiteral("ip"),
+                            QStringLiteral("set"),
+                            QStringLiteral("dnsservers"),
+                            QStringLiteral("name=") + name,
+                            QStringLiteral("static"),
+                            config.dns_primary,
+                            QStringLiteral("primary"),
+                        },
                         name) &&
          ok;
     if (!config.dns_secondary.isEmpty()) {
         ok = runNetshLogged(netsh,
-                            {QStringLiteral("interface"),
-                             QStringLiteral("ip"),
-                             QStringLiteral("add"),
-                             QStringLiteral("dnsservers"),
-                             QStringLiteral("name=") + name,
-                             config.dns_secondary,
-                             QStringLiteral("index=2")},
+                            {
+                                QStringLiteral("interface"),
+                                QStringLiteral("ip"),
+                                QStringLiteral("add"),
+                                QStringLiteral("dnsservers"),
+                                QStringLiteral("name=") + name,
+                                config.dns_secondary,
+                                QStringLiteral("index=2"),
+                            },
                             name) &&
              ok;
     }

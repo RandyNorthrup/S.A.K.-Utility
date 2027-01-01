@@ -216,7 +216,7 @@ void DiagnosticController::connectStressTest() {
                 advanceSuiteStep(SuiteState::StressTest);
             }
         });
-    connect(m_stress_test.get(), &WorkerBase::cancelled, this, [this]() {
+    connect(m_stress_test.get(), &WorkerBase::cancelled, this, [this] {
         // A user skip/cancel of the stress step emits cancelled(). Treat as
         // completion so the suite advances (state-matched, so a stale cancel
         // after the suite already moved on is ignored).
@@ -279,8 +279,7 @@ void DiagnosticController::runHardwareScan() {
     }
     logInfo("Starting hardware inventory scan");
     // Run on a background thread to avoid blocking the UI
-    m_hw_scan_future =
-        QtConcurrent::run([scanner = m_hardware_scanner.get()]() { scanner->scan(); });
+    m_hw_scan_future = QtConcurrent::run([scanner = m_hardware_scanner.get()] { scanner->scan(); });
 }
 
 void DiagnosticController::runSmartAnalysis() {
@@ -292,7 +291,7 @@ void DiagnosticController::runSmartAnalysis() {
     logInfo("Starting SMART disk analysis");
     // Run on a background thread to avoid blocking the UI
     m_smart_analysis_future =
-        QtConcurrent::run([analyzer = m_smart_analyzer.get()]() { analyzer->analyzeAll(); });
+        QtConcurrent::run([analyzer = m_smart_analyzer.get()] { analyzer->analyzeAll(); });
 }
 
 void DiagnosticController::runCpuBenchmark() {
@@ -544,7 +543,7 @@ void DiagnosticController::skipCurrentStep() {
     // and no-ops (no double-advance).
     const SuiteState skipped_step = m_suite_state;
     QMetaObject::invokeMethod(
-        this, [this, skipped_step]() { advanceSuiteStep(skipped_step); }, Qt::QueuedConnection);
+        this, [this, skipped_step] { advanceSuiteStep(skipped_step); }, Qt::QueuedConnection);
 }
 
 // ============================================================================
@@ -568,9 +567,11 @@ QStringList DiagnosticController::requestedReportFormats(const QString& formats)
     // ("xhtml" -> html, "notjson" -> json) and silently dropped unsupported tokens
     // ("html,pdf" -> html); an unknown token now fails closed (empty result) so
     // generateReport refuses rather than reporting a partial/coerced success.
-    static const QStringList known{QStringLiteral("html"),
-                                   QStringLiteral("json"),
-                                   QStringLiteral("csv")};
+    static const QStringList kKnown{
+        QStringLiteral("html"),
+        QStringLiteral("json"),
+        QStringLiteral("csv"),
+    };
     QStringList requested;
     const QStringList tokens = formats.split(QLatin1Char(','), Qt::SkipEmptyParts);
     for (const QString& raw : tokens) {
@@ -578,7 +579,7 @@ QStringList DiagnosticController::requestedReportFormats(const QString& formats)
         if (token.isEmpty()) {
             continue;
         }
-        if (!known.contains(token)) {
+        if (!kKnown.contains(token)) {
             return {};
         }
         if (!requested.contains(token)) {

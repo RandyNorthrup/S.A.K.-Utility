@@ -74,7 +74,7 @@ struct ProgramInfo {
 enum class ScanLevel {
     Safe,      ///< Only obvious leftovers in known locations (fast)
     Moderate,  ///< Extended scanning with pattern matching (recommended)
-    Advanced   ///< Deep scan including services, tasks, firewall rules, startup entries
+    Advanced,  ///< Deep scan including services, tasks, firewall rules, startup entries
 };
 
 // -- LeftoverItem ------------------------------------------------------------
@@ -90,13 +90,13 @@ struct LeftoverItem {
         ScheduledTask,
         FirewallRule,
         StartupEntry,
-        ShellExtension
+        ShellExtension,
     };
 
     enum class RiskLevel {
         Safe,    ///< Green -- clearly belongs to the uninstalled app
         Review,  ///< Yellow -- likely belongs, but shared component possible
-        Risky    ///< Red -- may be shared or system-related
+        Risky,   ///< Red -- may be shared or system-related
     };
 
     Type type = Type::File;
@@ -158,7 +158,7 @@ struct UninstallReport {
         Success,
         Failed,
         Cancelled,
-        Skipped  ///< Forced uninstall -- no native uninstaller run
+        Skipped,  ///< Forced uninstall -- no native uninstaller run
     };
     UninstallResult uninstallResult = UninstallResult::Success;
     int nativeExitCode = 0;
@@ -205,7 +205,7 @@ struct UninstallQueueItem {
         InProgress,
         Completed,
         Failed,
-        Cancelled
+        Cancelled,
     };
     Status status = Status::Queued;
     UninstallReport report;
@@ -221,7 +221,7 @@ enum class ViewFilter {
     Win32Only,
     UwpOnly,
     BloatwareOnly,
-    OrphanedOnly
+    OrphanedOnly,
 };
 
 // -- Compile-Time Invariants -------------------------------------------------

@@ -678,16 +678,20 @@ ToolResult BrowserControl::fanOut(const QString& name, const QJsonObject& argume
         addFanOutReply(replies, payload, profile);
     }
     if (replies.profiles.isEmpty() && !replies.failed.isEmpty()) {
-        return {.text = replies.failed.first().toObject().value(QStringLiteral("error")).toString(),
-                .is_error = true,
-                .image_base64 = {},
-                .image_mime = {}};
+        return {
+            .text = replies.failed.first().toObject().value(QStringLiteral("error")).toString(),
+            .is_error = true,
+            .image_base64 = {},
+            .image_mime = {},
+        };
     }
     const QJsonObject merged = mergedFanOutReply(name, replies);
-    return {.text = QString::fromUtf8(QJsonDocument(merged).toJson(QJsonDocument::Compact)),
-            .is_error = false,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QString::fromUtf8(QJsonDocument(merged).toJson(QJsonDocument::Compact)),
+        .is_error = false,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 ToolResult BrowserControl::dispatch(const QString& name, const QJsonObject& arguments) {
@@ -818,10 +822,12 @@ ToolResult BrowserControl::exchange(quint64 id,
     if (incoming.is_error) {
         return {.text = incoming.error, .is_error = true, .image_base64 = {}, .image_mime = {}};
     }
-    return {.text = incoming.text,
-            .is_error = false,
-            .image_base64 = incoming.image_base64,
-            .image_mime = incoming.image_mime};
+    return {
+        .text = incoming.text,
+        .is_error = false,
+        .image_base64 = incoming.image_base64,
+        .image_mime = incoming.image_mime,
+    };
 }
 
 ToolResult BrowserControl::invokeWithFiles(quint64 id,

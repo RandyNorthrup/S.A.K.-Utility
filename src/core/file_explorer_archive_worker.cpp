@@ -116,7 +116,7 @@ void FileExplorerArchiveWorker::runCompress() {
 // host sources than were requested -- compressing that subset would ship an
 // archive silently missing a requested item as a success (B8-21).
 QStringList FileExplorerArchiveWorker::collectValidatedSources(const QString& staging_dir) {
-    const QStringList host_sources = collectCompressSources(staging_dir);
+    QStringList host_sources = collectCompressSources(staging_dir);
     if (checkStop() || host_sources.size() == m_request.sources.size()) {
         return host_sources;
     }

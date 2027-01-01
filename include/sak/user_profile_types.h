@@ -89,16 +89,16 @@ struct InstalledAppInfo {
  * @brief Selection of a folder to backup with filters
  */
 struct FolderSelection {
-    FolderType type;
+    FolderType type{FolderType::Documents};
     QString display_name;          // "Documents", "Desktop", etc.
     QString relative_path;         // Relative to profile root
-    bool selected;                 // Include in backup?
+    bool selected{true};           // Include in backup?
     QStringList include_patterns;  // ["*"] or specific files
     QStringList exclude_patterns;  // Filters to exclude
-    qint64 size_bytes;             // Calculated size
-    int file_count;                // Number of files
+    qint64 size_bytes{0};          // Calculated size
+    int file_count{0};             // Number of files
 
-    FolderSelection() : type(FolderType::Documents), selected(true), size_bytes(0), file_count(0) {}
+    FolderSelection() = default;
 
     [[nodiscard]] QJsonObject toJson() const;
     static FolderSelection fromJson(const QJsonObject& json);
@@ -109,14 +109,14 @@ struct FolderSelection {
  */
 struct UserProfile {
     QString username;
-    QString sid;           // Security Identifier
-    QString profile_path;  // C:\Users\Username
-    bool is_current_user;
-    bool is_selected;      // Selected for backup (UI state)
-    qint64 total_size_estimated;
+    QString sid;              // Security Identifier
+    QString profile_path;     // C:\Users\Username
+    bool is_current_user{false};
+    bool is_selected{false};  // Selected for backup (UI state)
+    qint64 total_size_estimated{0};
     QVector<FolderSelection> folder_selections;
 
-    UserProfile() : is_current_user(false), is_selected(false), total_size_estimated(0) {}
+    UserProfile() = default;
 
     [[nodiscard]] QJsonObject toJson() const;
     static UserProfile fromJson(const QJsonObject& json);
@@ -127,10 +127,12 @@ struct UserProfile {
  */
 struct SmartFilter {
     // Size limits
-    bool enable_file_size_limit;        // Enable file size checking
-    bool enable_folder_size_limit;      // Enable folder size checking
-    qint64 max_single_file_size_bytes;  // Skip files larger than this
-    qint64 max_folder_size_bytes;       // Warn if folder exceeds
+    bool enable_file_size_limit{false};    // Enable file size checking (optional by default)
+    bool enable_folder_size_limit{false};  // Enable folder size checking (optional by default)
+    // Skip files larger than this
+    qint64 max_single_file_size_bytes{kDefaultMaxSingleFileSizeBytes};
+    // Warn if folder exceeds
+    qint64 max_folder_size_bytes{kDefaultMaxFolderSizeBytes};
 
     // Pattern exclusions (regex-compatible)
     QStringList exclude_patterns;
@@ -140,13 +142,7 @@ struct SmartFilter {
     /// JSON only when off, so a manifest from before this existed still matches its checksum.
     bool exclude_cache_paths{true};
 
-    SmartFilter()
-        : enable_file_size_limit(false)    // Optional by default
-        , enable_folder_size_limit(false)  // Optional by default
-        , max_single_file_size_bytes(kDefaultMaxSingleFileSizeBytes)
-        , max_folder_size_bytes(kDefaultMaxFolderSizeBytes) {
-        initializeDefaults();
-    }
+    SmartFilter() { initializeDefaults(); }
 
     void initializeDefaults();
 
@@ -180,13 +176,12 @@ struct BackupUserData {
     QString sid;
     QString profile_path;
     QVector<FolderSelection> backed_up_folders;
-    PermissionMode permissions_mode;
-    bool encrypted;
+    PermissionMode permissions_mode{PermissionMode::StripAll};
+    bool encrypted{false};
     QString compression;  // "zip", "7z", "none"
     QString checksum_sha256;
 
-    BackupUserData()
-        : permissions_mode(PermissionMode::StripAll), encrypted(false), compression("zip") {}
+    BackupUserData() : compression("zip") {}
 
     [[nodiscard]] QJsonObject toJson() const;
     static BackupUserData fromJson(const QJsonObject& json);
@@ -314,7 +309,7 @@ struct BackupManifest {
     QVector<WifiProfileInfo> wifi_profiles;
     QVector<EthernetConfigInfo> ethernet_configs;
     QVector<AppDataSourceInfo> app_data_sources;
-    qint64 total_backup_size_bytes;
+    qint64 total_backup_size_bytes{0};
     QString manifest_checksum;
 
     /// How the payload files were written. Restore needs these to know that a file is a
@@ -323,7 +318,7 @@ struct BackupManifest {
     bool compressed{false};
     bool encrypted{false};
 
-    BackupManifest() : version("1.0"), backup_type("user_profiles"), total_backup_size_bytes(0) {}
+    BackupManifest() : version("1.0"), backup_type("user_profiles") {}
 
     [[nodiscard]] QJsonObject toJson() const;
     static BackupManifest fromJson(const QJsonObject& json);
@@ -368,33 +363,28 @@ struct UserMapping {
     QString source_sid;
     QString destination_username;
     QString destination_sid;  // Empty if creating new user
-    MergeMode mode;
-    bool selected;            // Include in restore?
+    MergeMode mode{MergeMode::MergeIntoDestination};
+    bool selected{true};      // Include in restore?
 
-    UserMapping() : mode(MergeMode::MergeIntoDestination), selected(true) {}
+    UserMapping() = default;
 };
 
 /**
  * @brief Result of a backup or restore operation
  */
 struct OperationResult {
-    bool success;
+    bool success{false};
     QString message;
-    int files_processed;
-    int files_skipped;
-    int files_failed;
-    qint64 bytes_processed;
+    int files_processed{0};
+    int files_skipped{0};
+    int files_failed{0};
+    qint64 bytes_processed{0};
     QStringList errors;
     QStringList warnings;
     QDateTime started;
     QDateTime completed;
 
-    OperationResult()
-        : success(false)
-        , files_processed(0)
-        , files_skipped(0)
-        , files_failed(0)
-        , bytes_processed(0) {}
+    OperationResult() = default;
 
     [[nodiscard]] QString getSummary() const;
 };

@@ -117,7 +117,7 @@ QJsonArray redactArray(const QJsonArray& array, const QString& key, int depth) {
 }
 
 QString redactString(QString text) {
-    text = CredentialStore::redactSecrets(std::move(text));
+    text = CredentialStore::redactSecrets(text);
     if (text.size() > kMaxMetadataStringChars) {
         text = text.left(kMaxMetadataStringChars) + QStringLiteral("...[truncated]");
     }
@@ -276,7 +276,7 @@ QVector<Event> loadJsonlError(QString* error_message, const QString& message) {
 enum class JsonlOpenResult {
     Missing,
     Ready,
-    Failed
+    Failed,
 };
 
 JsonlOpenResult openJsonlForLoad(QFile* file,
@@ -308,7 +308,7 @@ JsonlOpenResult openJsonlForLoad(QFile* file,
     return JsonlOpenResult::Ready;
 }
 
-QString validateJsonlLine(QFile* file,
+QString validateJsonlLine(const QFile* file,
                           const QByteArray& raw_line,
                           const QString& label,
                           qint64 line_number,
@@ -339,7 +339,7 @@ QString validateJsonlLine(QFile* file,
     return {};
 }
 
-QString validateJsonlCompletion(QFile* file,
+QString validateJsonlCompletion(const QFile* file,
                                 const QString& label,
                                 qint64 line_number,
                                 qint64 loaded_bytes,

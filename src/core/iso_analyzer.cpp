@@ -29,16 +29,16 @@ constexpr uint8_t kVdTypePrimary = 1;
 constexpr uint8_t kVdTypeTerminator = 255;
 
 // Standard identifier in all volume descriptors
-constexpr char kIso9660Magic[] = "CD001";
+constexpr const char* kIso9660Magic = "CD001";
 constexpr int kIso9660MagicLength = 5;
 
 // El Torito boot record identifier
-constexpr char kElToritoId[] = "EL TORITO SPECIFICATION";
+constexpr const char* kElToritoId = "EL TORITO SPECIFICATION";
 
 // UDF identifiers
-constexpr char kUdfBea[] = "BEA01";
-constexpr char kUdfNsr02[] = "NSR02";
-constexpr char kUdfNsr03[] = "NSR03";
+constexpr const char* kUdfBea = "BEA01";
+constexpr const char* kUdfNsr02 = "NSR02";
+constexpr const char* kUdfNsr03 = "NSR03";
 
 // Primary Volume Descriptor field offsets (within the 2048-byte sector)
 constexpr int kPvdVolumeIdOffset = 40;
@@ -76,7 +76,7 @@ struct DistroPattern {
     const char* distro_name;
 };
 
-constexpr DistroPattern kLinuxDistroPatterns[] = {
+constexpr auto kLinuxDistroPatterns = std::to_array<DistroPattern>({
     {.volume_prefix = "Ubuntu", .distro_name = "Ubuntu"},
     {.volume_prefix = "UBUNTU", .distro_name = "Ubuntu"},
     {.volume_prefix = "Kubuntu", .distro_name = "Kubuntu"},
@@ -151,10 +151,7 @@ constexpr DistroPattern kLinuxDistroPatterns[] = {
     {.volume_prefix = "FreeBSD", .distro_name = "FreeBSD"},
     {.volume_prefix = "OpenBSD", .distro_name = "OpenBSD"},
     {.volume_prefix = "NetBSD", .distro_name = "NetBSD"},
-};
-
-constexpr int kLinuxDistroPatternCount =
-    static_cast<int>(sizeof(kLinuxDistroPatterns) / sizeof(kLinuxDistroPatterns[0]));
+});
 
 constexpr auto kVersionPattern = R"((\d{1,4}(?:\.\d{1,3}){0,2}))";
 
@@ -353,8 +350,7 @@ void applyLinuxDistroMatch(sak::IsoInfo& info,
 bool tryMatchLinuxDistro(sak::IsoInfo& info,
                          const QString& search_text,
                          const QString& label_upper) {
-    for (int idx = 0; idx < kLinuxDistroPatternCount; ++idx) {
-        const auto& pattern = kLinuxDistroPatterns[idx];
+    for (const auto& pattern : kLinuxDistroPatterns) {
         if (!search_text.contains(QString::fromLatin1(pattern.volume_prefix),
                                   Qt::CaseInsensitive)) {
             continue;
@@ -446,10 +442,8 @@ IsoInfo IsoAnalyzer::analyzeDevice(QIODevice& device) {
     detectUdf(device, info);
 
     // Set filesystem type based on what we found
-    if (info.filesystem.isEmpty()) {
-        if (!info.volume_label.isEmpty()) {
-            info.filesystem = QStringLiteral("ISO 9660");
-        }
+    if (info.filesystem.isEmpty() && !info.volume_label.isEmpty()) {
+        info.filesystem = QStringLiteral("ISO 9660");
     }
 
     // Identify OS
@@ -496,7 +490,7 @@ void IsoAnalyzer::readPrimaryVolumeDescriptor(QIODevice& device, IsoInfo& info) 
             return;  // Not an ISO 9660 volume descriptor
         }
 
-        auto descriptor_type = static_cast<uint8_t>(sector[0]);
+        const auto descriptor_type = static_cast<uint8_t>(sector.at(0));
 
         if (descriptor_type == kVdTypeTerminator) {
             return;  // End of volume descriptor set
@@ -551,7 +545,7 @@ void IsoAnalyzer::readElToritoBootRecord(QIODevice& device, IsoInfo& info) {
         if (std::memcmp(sector.data() + 1, kIso9660Magic, kIso9660MagicLength) != 0) {
             return;  // not an ISO 9660 volume descriptor
         }
-        const auto descriptor_type = static_cast<uint8_t>(sector[0]);
+        const auto descriptor_type = static_cast<uint8_t>(sector.at(0));
         if (descriptor_type == kVdTypeTerminator) {
             return;  // end of the descriptor set: no boot record
         }

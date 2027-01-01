@@ -14,22 +14,22 @@
 namespace sak {
 
 namespace quick_action_elevation {
-constexpr char kVerifySystemFilesName[] = "Verify System Files";
-constexpr char kVerifySystemFilesTaskId[] = "Verify System Files";
-constexpr char kCheckDiskErrorsName[] = "Check Disk Errors";
-constexpr char kCheckDiskErrorsTaskId[] = "Check Disk Errors";
-constexpr char kResetNetworkName[] = "Reset Network Settings";
-constexpr char kResetNetworkTaskId[] = "Reset Network";
-constexpr char kBackupBitLockerKeysName[] = "BitLocker Key Backup";
-constexpr char kBackupBitLockerKeysTaskId[] = "Backup BitLocker Keys";
+constexpr const char* kVerifySystemFilesName = "Verify System Files";
+constexpr const char* kVerifySystemFilesTaskId = "Verify System Files";
+constexpr const char* kCheckDiskErrorsName = "Check Disk Errors";
+constexpr const char* kCheckDiskErrorsTaskId = "Check Disk Errors";
+constexpr const char* kResetNetworkName = "Reset Network Settings";
+constexpr const char* kResetNetworkTaskId = "Reset Network";
+constexpr const char* kBackupBitLockerKeysName = "BitLocker Key Backup";
+constexpr const char* kBackupBitLockerKeysTaskId = "Backup BitLocker Keys";
 /// In a helper task's payload: a person agreed to the action's output folder warning.
-constexpr char kOutputFolderWarningAcceptedKey[] = "output_folder_warning_accepted";
-constexpr char kDefenderQuickScanName[] = "Microsoft Defender Quick Scan";
-constexpr char kDefenderQuickScanTaskId[] = "Defender Quick Scan";
-constexpr char kDefenderFullScanName[] = "Microsoft Defender Full Scan";
-constexpr char kDefenderFullScanTaskId[] = "Defender Full Scan";
-constexpr char kDefenderSignatureUpdateName[] = "Microsoft Defender Signature Update";
-constexpr char kDefenderSignatureUpdateTaskId[] = "Defender Signature Update";
+constexpr const char* kOutputFolderWarningAcceptedKey = "output_folder_warning_accepted";
+constexpr const char* kDefenderQuickScanName = "Microsoft Defender Quick Scan";
+constexpr const char* kDefenderQuickScanTaskId = "Defender Quick Scan";
+constexpr const char* kDefenderFullScanName = "Microsoft Defender Full Scan";
+constexpr const char* kDefenderFullScanTaskId = "Defender Full Scan";
+constexpr const char* kDefenderSignatureUpdateName = "Microsoft Defender Signature Update";
+constexpr const char* kDefenderSignatureUpdateTaskId = "Defender Signature Update";
 }  // namespace quick_action_elevation
 
 // ============================================================================

@@ -72,26 +72,39 @@ bool resolveRedactSensitiveOutput(const QString& raw) {
 }
 
 QJsonObject resultResponse(const QJsonValue& id, const QJsonObject& result) {
-    return QJsonObject{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
-                       {QStringLiteral("id"), id},
-                       {QStringLiteral("result"), result}};
+    return QJsonObject{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("result"), result},
+    };
 }
 
 QJsonObject errorResponse(const QJsonValue& id, int code, const QString& message) {
-    return QJsonObject{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
-                       {QStringLiteral("id"), id},
-                       {QStringLiteral("error"),
-                        QJsonObject{{QStringLiteral("code"), code},
-                                    {QStringLiteral("message"), message}}}};
+    return QJsonObject{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("id"), id},
+        {
+            QStringLiteral("error"),
+            QJsonObject{
+                {QStringLiteral("code"), code},
+                {QStringLiteral("message"), message},
+            },
+        },
+    };
 }
 
 QJsonObject initializeResult() {
     return QJsonObject{
         {QStringLiteral("protocolVersion"), QString::fromLatin1(ai::mcp::kProtocolVersion)},
         {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
-        {QStringLiteral("serverInfo"),
-         QJsonObject{{QStringLiteral("name"), serverName()},
-                     {QStringLiteral("version"), serverVersion()}}}};
+        {
+            QStringLiteral("serverInfo"),
+            QJsonObject{
+                {QStringLiteral("name"), serverName()},
+                {QStringLiteral("version"), serverVersion()},
+            },
+        },
+    };
 }
 
 // The full tool catalog: the built-in win32 tools plus, when browser control is live,
@@ -100,8 +113,8 @@ QJsonObject initializeResult() {
 QJsonArray fullToolCatalog(const BrowserControl* browser, const Win32McpServerPolicy& policy) {
     QJsonArray tools = toolCatalog();
     if (browser != nullptr) {
-        const QJsonArray browser_tools = browser->toolCatalog();
-        for (const QJsonValue& tool : browser_tools) {
+        const QJsonArray browser_tools = sak::win32mcp::BrowserControl::toolCatalog();
+        for (const QJsonValue tool : browser_tools) {
             tools.append(tool);
         }
     }
@@ -109,7 +122,7 @@ QJsonArray fullToolCatalog(const BrowserControl* browser, const Win32McpServerPo
         return tools;
     }
     QJsonArray read_only_tools;
-    for (const QJsonValue& tool : tools) {
+    for (const QJsonValue tool : tools) {
         if (win32McpToolIsReadOnly(tool.toObject().value(QStringLiteral("name")).toString())) {
             read_only_tools.append(tool);
         }
@@ -186,18 +199,18 @@ bool win32McpJsonMatchesType(const QString& type, const QJsonValue& value) {
 
 QString schemaRequiredError(const QJsonObject& schema, const QJsonObject& args) {
     const QJsonArray required = schema.value(QStringLiteral("required")).toArray();
-    for (const QJsonValue& r : required) {
+    for (const QJsonValue r : required) {
         const QString key = r.toString();
         if (!args.contains(key)) {
             return QStringLiteral("Missing required argument '%1'").arg(key);
         }
     }
-    return QString();
+    return {};
 }
 
 QString schemaUnknownKeyError(const QJsonObject& schema, const QJsonObject& args) {
     if (schema.value(QStringLiteral("additionalProperties")).toBool(true)) {
-        return QString();  // schema permits extra keys
+        return {};  // schema permits extra keys
     }
     const QJsonObject props = schema.value(QStringLiteral("properties")).toObject();
     for (auto it = args.constBegin(); it != args.constEnd(); ++it) {
@@ -205,7 +218,7 @@ QString schemaUnknownKeyError(const QJsonObject& schema, const QJsonObject& args
             return QStringLiteral("Unknown argument '%1'").arg(it.key());
         }
     }
-    return QString();
+    return {};
 }
 
 QString schemaTypeError(const QJsonObject& schema, const QJsonObject& args) {
@@ -219,14 +232,14 @@ QString schemaTypeError(const QJsonObject& schema, const QJsonObject& args) {
             return QStringLiteral("Argument '%1' must be of type %2").arg(it.key(), type);
         }
     }
-    return QString();
+    return {};
 }
 
 // The advertised inputSchema for a NATIVE (non-browser) tool, or nullopt if the tool is not in
 // the native catalog. Browser tools validate their own args downstream, so they are not looked
 // up here.
 std::optional<QJsonObject> nativeToolInputSchema(const QString& name) {
-    for (const QJsonValue& tool : toolCatalog()) {
+    for (const QJsonValue tool : toolCatalog()) {
         const QJsonObject entry = tool.toObject();
         if (entry.value(QStringLiteral("name")).toString() == name) {
             return entry.value(QStringLiteral("inputSchema")).toObject();
@@ -292,7 +305,7 @@ std::optional<QJsonObject> handleToolsCall(const QJsonValue& id,
                              QStringLiteral("tools/call arguments must be an object"));
     }
     const QJsonObject arguments = arguments_value.toObject();
-    if (browser != nullptr && browser->handles(name)) {
+    if (browser != nullptr && sak::win32mcp::BrowserControl::handles(name)) {
         const ToolResult result = browser->invoke(name, arguments);
         return resultResponse(
             id, redactToolCallResult(toolCallResult(result, browser->takeVersionNotice()), policy));
@@ -421,15 +434,19 @@ QJsonObject toolCallResult(const ToolResult& result, const QString& notice) {
     if (!result.image_base64.isEmpty()) {
         const QString mime = result.image_mime.isEmpty() ? QStringLiteral("image/png")
                                                          : result.image_mime;
-        content.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("image")},
-                                   {QStringLiteral("data"), result.image_base64},
-                                   {QStringLiteral("mimeType"), mime}});
+        content.append(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("image")},
+            {QStringLiteral("data"), result.image_base64},
+            {QStringLiteral("mimeType"), mime},
+        });
     }
     // Keep a text block whenever there is text, or when there is nothing else, so the
     // content array is never empty (a bare screenshot still carries its summary text).
     if (!result.text.isEmpty() || content.isEmpty()) {
-        content.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
-                                   {QStringLiteral("text"), result.text}});
+        content.append(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("text")},
+            {QStringLiteral("text"), result.text},
+        });
     }
     // A note for the agent about this connection (a version disagreement), in a block of its
     // own so it never runs into the tool's own text.
@@ -439,8 +456,10 @@ QJsonObject toolCallResult(const ToolResult& result, const QString& notice) {
             {QStringLiteral("text"), notice},
         });
     }
-    return QJsonObject{{QStringLiteral("content"), content},
-                       {QStringLiteral("isError"), result.is_error}};
+    return QJsonObject{
+        {QStringLiteral("content"), content},
+        {QStringLiteral("isError"), result.is_error},
+    };
 }
 
 std::optional<QJsonObject> handleRequest(const QJsonObject& request,

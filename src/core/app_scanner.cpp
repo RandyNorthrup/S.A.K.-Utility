@@ -20,6 +20,7 @@
 #include <QProcessEnvironment>
 
 #include <algorithm>
+#include <array>
 
 #include <windows.h>
 
@@ -51,18 +52,18 @@ QString hiveDisplayPrefix(HKEY hive) {
     }
     return QStringLiteral("HKEY");
 }
-}  // namespace
 
 // Registry paths for installed applications
-static const wchar_t* REGISTRY_UNINSTALL_HKLM =
+constexpr const wchar_t* kRegistryUninstallHklm =
     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
-static const wchar_t* REGISTRY_UNINSTALL_HKCU =
+constexpr const wchar_t* kRegistryUninstallHkcu =
     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
-static const wchar_t* REGISTRY_UNINSTALL_WOW64 =
+constexpr const wchar_t* kRegistryUninstallWow64 =
     L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
 
+}  // namespace
+
 AppScanner::AppScanner() = default;
-AppScanner::~AppScanner() = default;
 
 std::vector<AppScanner::AppInfo> AppScanner::scanAll(bool* scanOk) {
     std::vector<AppInfo> all_apps;
@@ -102,19 +103,19 @@ std::vector<AppScanner::AppInfo> AppScanner::scanRegistry(bool* scanOk) {
 
     // Scan HKEY_LOCAL_MACHINE (system-wide apps)
     auto hklm_apps = scanRegistryHive(HKEY_LOCAL_MACHINE,
-                                      QString::fromWCharArray(REGISTRY_UNINSTALL_HKLM),
+                                      QString::fromWCharArray(kRegistryUninstallHklm),
                                       scanOk);
     apps.insert(apps.end(), hklm_apps.begin(), hklm_apps.end());
 
     // Scan HKEY_LOCAL_MACHINE WOW6432Node (32-bit apps on 64-bit Windows)
     auto wow64_apps = scanRegistryHive(HKEY_LOCAL_MACHINE,
-                                       QString::fromWCharArray(REGISTRY_UNINSTALL_WOW64),
+                                       QString::fromWCharArray(kRegistryUninstallWow64),
                                        scanOk);
     apps.insert(apps.end(), wow64_apps.begin(), wow64_apps.end());
 
     // Scan HKEY_CURRENT_USER (user-specific apps)
     auto hkcu_apps = scanRegistryHive(HKEY_CURRENT_USER,
-                                      QString::fromWCharArray(REGISTRY_UNINSTALL_HKCU),
+                                      QString::fromWCharArray(kRegistryUninstallHkcu),
                                       scanOk);
     apps.insert(apps.end(), hkcu_apps.begin(), hkcu_apps.end());
 
@@ -125,14 +126,14 @@ std::vector<AppScanner::AppInfo> AppScanner::scanRegistryHive(void* hive,
                                                               const QString& subkey,
                                                               bool* scanOk) {
     // scanRegistry is the only caller; it passes a predefined HKEY root and one of the
-    // REGISTRY_UNINSTALL_* string constants.
+    // kRegistryUninstall* string constants.
     Q_ASSERT(hive);
     Q_ASSERT(!subkey.isEmpty());
     std::vector<AppInfo> apps;
 
-    HKEY hKey;
-    LONG const result =
-        RegOpenKeyExW(static_cast<HKEY>(hive), subkey.toStdWString().c_str(), 0, KEY_READ, &hKey);
+    HKEY hive_key = nullptr;
+    LONG const result = RegOpenKeyExW(
+        static_cast<HKEY>(hive), subkey.toStdWString().c_str(), 0, KEY_READ, &hive_key);
 
     if (result != ERROR_SUCCESS) {
         sak::logWarning("AppScanner: Failed to open registry key: {}", subkey.toStdString());
@@ -140,27 +141,33 @@ std::vector<AppScanner::AppInfo> AppScanner::scanRegistryHive(void* hive,
         return apps;
     }
 
-    enumerateHiveApps(hKey, hive, subkey, apps, scanOk);
+    enumerateHiveApps(hive_key, hive, subkey, apps, scanOk);
 
-    RegCloseKey(hKey);
+    RegCloseKey(hive_key);
     return apps;
 }
 
 void AppScanner::enumerateHiveApps(
     void* openKey, void* hive, const QString& subkey, std::vector<AppInfo>& apps, bool* scanOk) {
-    HKEY const hKey = static_cast<HKEY>(openKey);
+    auto* const hive_key = static_cast<HKEY>(openKey);
     // Enumerate subkeys (each represents an app). Classify the return code
     // explicitly: an ERROR_MORE_DATA (a single over-long subkey name) or a
     // transient error must SKIP that one entry, not silently halt the entire
     // enumeration -- the old "while(... == ERROR_SUCCESS)" stopped on the first
     // non-success and dropped every remaining app.
     DWORD index = 0;
-    wchar_t subKeyName[kRegistrySubKeyNameChars];
+    std::array<wchar_t, kRegistrySubKeyNameChars> sub_key_name{};
 
     while (true) {
         DWORD sub_key_name_size = kRegistrySubKeyNameChars;
-        const LONG enum_result = RegEnumKeyExW(
-            hKey, index, subKeyName, &sub_key_name_size, nullptr, nullptr, nullptr, nullptr);
+        const LONG enum_result = RegEnumKeyExW(hive_key,
+                                               index,
+                                               sub_key_name.data(),
+                                               &sub_key_name_size,
+                                               nullptr,
+                                               nullptr,
+                                               nullptr,
+                                               nullptr);
         if (enum_result == ERROR_NO_MORE_ITEMS) {
             break;  // enumeration complete
         }
@@ -174,8 +181,8 @@ void AppScanner::enumerateHiveApps(
         }
 
         // Open this application's registry key
-        HKEY appKey;
-        if (RegOpenKeyExW(hKey, subKeyName, 0, KEY_READ, &appKey) != ERROR_SUCCESS) {
+        HKEY app_key = nullptr;
+        if (RegOpenKeyExW(hive_key, sub_key_name.data(), 0, KEY_READ, &app_key) != ERROR_SUCCESS) {
             markSourceIncomplete(scanOk);
             continue;
         }
@@ -183,22 +190,22 @@ void AppScanner::enumerateHiveApps(
         AppInfo app;
         app.source = AppInfo::Source::Registry;
         app.registry_key = hiveDisplayPrefix(static_cast<HKEY>(hive)) + "\\" + subkey + "\\" +
-                           QString::fromWCharArray(subKeyName);
+                           QString::fromWCharArray(sub_key_name.data());
 
         // Read application details
-        app.name = readRegistryValue(appKey, "DisplayName");
-        app.version = readRegistryValue(appKey, "DisplayVersion");
-        app.publisher = readRegistryValue(appKey, "Publisher");
-        app.install_date = readRegistryValue(appKey, "InstallDate");
-        app.install_location = readRegistryValue(appKey, "InstallLocation");
-        app.uninstall_string = readRegistryValue(appKey, "UninstallString");
+        app.name = readRegistryValue(app_key, "DisplayName");
+        app.version = readRegistryValue(app_key, "DisplayVersion");
+        app.publisher = readRegistryValue(app_key, "Publisher");
+        app.install_date = readRegistryValue(app_key, "InstallDate");
+        app.install_location = readRegistryValue(app_key, "InstallLocation");
+        app.uninstall_string = readRegistryValue(app_key, "UninstallString");
 
         // Only add if we have a display name and not a system component
         if (!app.name.isEmpty() && !isSystemComponent(app.name)) {
             apps.push_back(app);
         }
 
-        RegCloseKey(appKey);
+        RegCloseKey(app_key);
     }
 }
 
@@ -207,20 +214,20 @@ QString AppScanner::readRegistryValue(void* key, const QString& value_name) {
     // ERROR_SUCCESS and a literal value name.
     Q_ASSERT(key);
     Q_ASSERT(!value_name.isEmpty());
-    HKEY hKey = static_cast<HKEY>(key);
-    wchar_t buffer[kRegistryValueBufferChars];
+    HKEY hive_key = static_cast<HKEY>(key);
+    std::array<wchar_t, kRegistryValueBufferChars> buffer{};
     DWORD bufferSize = sizeof(buffer);
-    DWORD type;
+    DWORD type = 0;
 
-    LONG const result = RegQueryValueExW(hKey,
+    LONG const result = RegQueryValueExW(hive_key,
                                          value_name.toStdWString().c_str(),
                                          nullptr,
                                          &type,
-                                         reinterpret_cast<LPBYTE>(buffer),
+                                         reinterpret_cast<LPBYTE>(buffer.data()),
                                          &bufferSize);
 
     if (result == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
-        return registryStringFromBuffer(buffer, bufferSize, kRegistryValueBufferChars);
+        return registryStringFromBuffer(buffer.data(), bufferSize, kRegistryValueBufferChars);
     }
 
     return {};
@@ -244,7 +251,7 @@ QString AppScanner::registryStringFromBuffer(const wchar_t* data,
 bool AppScanner::isSystemComponent(const QString& name) {
     // The only call site short-circuits on !app.name.isEmpty() before calling.
     Q_ASSERT(!name.isEmpty());
-    static constexpr const char* kPrefixes[] = {
+    static constexpr auto kPrefixes = std::to_array<const char*>({
         "KB",
         "Security Update",
         "Update for",
@@ -252,14 +259,14 @@ bool AppScanner::isSystemComponent(const QString& name) {
         "vs_",
         "Microsoft DCF",
         "Microsoft Help",
-    };
+    });
     for (const auto* prefix : kPrefixes) {
         if (name.startsWith(QLatin1String(prefix))) {
             return true;
         }
     }
 
-    static constexpr const char* kContains[] = {
+    static constexpr auto kContains = std::to_array<const char*>({
         "(KB",
         "Redistributable",
         "Microsoft .NET",
@@ -267,7 +274,7 @@ bool AppScanner::isSystemComponent(const QString& name) {
         "Windows Driver Kit",
         "Windows Assessment",
         "Microsoft Visual C++",
-    };
+    });
     for (const auto* substr : kContains) {
         if (name.contains(QLatin1String(substr))) {
             return true;
@@ -278,12 +285,12 @@ bool AppScanner::isSystemComponent(const QString& name) {
 }
 
 QString AppScanner::authoritativeWindowsRoot() {
-    wchar_t buffer[MAX_PATH];
-    const UINT len = GetWindowsDirectoryW(buffer, MAX_PATH);
+    std::array<wchar_t, MAX_PATH> buffer{};
+    const UINT len = GetWindowsDirectoryW(buffer.data(), MAX_PATH);
     if (len == 0 || len >= MAX_PATH) {
         return {};  // fail closed: cannot trust an unresolved Windows root
     }
-    return QString::fromWCharArray(buffer, static_cast<int>(len));
+    return QString::fromWCharArray(buffer.data(), static_cast<int>(len));
 }
 
 QString AppScanner::composePowerShellPath(const QString& system_root) {

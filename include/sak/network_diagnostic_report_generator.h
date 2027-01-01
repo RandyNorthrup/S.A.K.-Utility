@@ -37,7 +37,7 @@ public:
         WiFiAnalysis,
         FirewallAudit,
         ActiveConnections,
-        NetworkShares
+        NetworkShares,
     };
 
     explicit NetworkDiagnosticReportGenerator(QObject* parent = nullptr);

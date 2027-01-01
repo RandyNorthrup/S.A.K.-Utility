@@ -554,7 +554,7 @@ QString topLevelSegment(const QString& entry_name) {
 
 // Like topLevelSegment, but empty for the "." / ".." noise entries Files skips.
 QString meaningfulTopLevelSegment(const QString& entry_name) {
-    const QString segment = topLevelSegment(entry_name);
+    QString segment = topLevelSegment(entry_name);
     if (segment == QStringLiteral(".") || segment == QStringLiteral("..")) {
         return {};
     }

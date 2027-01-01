@@ -69,8 +69,10 @@ constexpr int kConverterHeuristicApplyImageProgress = 45;
 constexpr int kConverterDoneLineMaxChars = 30;
 constexpr int kConverterErrorPreviewChars = 2000;
 
+namespace {
+
 /// Convert a human-readable aria2 speed value+unit to MB/s.
-static double convertHrSpeedToMBps(double value, const QString& unit) {
+double convertHrSpeedToMBps(double value, const QString& unit) {
     if (unit == QLatin1String("KiB")) {
         return value / sak::kBytesPerKBf;
     }
@@ -83,12 +85,12 @@ static double convertHrSpeedToMBps(double value, const QString& unit) {
 // aria2 control-file fields are attacker-influenced (uupdump API). A newline in
 // url/sha1/fileName injects arbitrary aria2 directives; an absolute, drive-qualified,
 // or ".."-bearing out= value escapes the UUPs download directory. Reject fail-closed.
-static bool isSafeAria2Field(const QString& value) {
+bool isSafeAria2Field(const QString& value) {
     return !value.contains(QLatin1Char('\n')) && !value.contains(QLatin1Char('\r'));
 }
 
 
-static bool isSafeAria2OutName(const QString& name) {
+bool isSafeAria2OutName(const QString& name) {
     // The name is a JSON object key from the API, so it can legitimately arrive empty;
     // an empty out= value names no file at all, so refuse it like any other unsafe name.
     if (name.isEmpty() || !isSafeAria2Field(name) || name.startsWith(QLatin1Char('/')) ||
@@ -110,16 +112,18 @@ static bool isSafeAria2OutName(const QString& name) {
 // handle (BundledToolsManager::isTrustedToolFile): canonicalFilePath, used here
 // before, does not resolve a junctioned ancestor in Qt 6, so a planted junction that
 // redirected the elevated converter/downloader outside the bundle still passed.
-static bool isTrustedBundledExe(const QString& path, const QString& rootDir) {
-    return sak::BundledToolsManager::isTrustedToolFile(path, rootDir);
+bool isTrustedBundledExe(const QString& path, const QString& root_dir) {
+    return sak::BundledToolsManager::isTrustedToolFile(path, root_dir);
 }
+
+}  // namespace
 
 // ============================================================================
 // Construction / Destruction
 // ============================================================================
 
-UupIsoBuilder::UupIsoBuilder(QObject* parent) : QObject(parent) {
-    m_progressPollTimer = new QTimer(this);
+UupIsoBuilder::UupIsoBuilder(QObject* parent)
+    : QObject(parent), m_progressPollTimer(new QTimer(this)) {
     m_progressPollTimer->setInterval(sak::kTimerProgressPollMs);
     connect(m_progressPollTimer, &QTimer::timeout, this, &UupIsoBuilder::onProgressPollTimer);
 }
@@ -290,8 +294,8 @@ void UupIsoBuilder::cancel() {
 // ============================================================================
 
 QString UupIsoBuilder::findAria2Path() const {
-    auto& tools = sak::BundledToolsManager::instance();
-    const QString path = tools.toolPath("uup", "aria2c.exe");
+    const auto& tools = sak::BundledToolsManager::instance();
+    QString path = tools.toolPath("uup", "aria2c.exe");
     if (isTrustedBundledExe(path, tools.toolsPath())) {
         return path;
     }
@@ -301,8 +305,8 @@ QString UupIsoBuilder::findAria2Path() const {
 }
 
 QString UupIsoBuilder::findUupMediaConverterPath() const {
-    auto& tools = sak::BundledToolsManager::instance();
-    const QString path = tools.toolPath("uup/uupmc", "UUPMediaConverter.exe");
+    const auto& tools = sak::BundledToolsManager::instance();
+    QString path = tools.toolPath("uup/uupmc", "UUPMediaConverter.exe");
     if (isTrustedBundledExe(path, tools.toolsPath())) {
         return path;
     }
@@ -644,7 +648,7 @@ void UupIsoBuilder::executeDownload() {
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this,
             &UupIsoBuilder::onAria2Finished);
-    connect(m_aria2Process.get(), &QProcess::started, this, [this]() {
+    connect(m_aria2Process.get(), &QProcess::started, this, [this] {
         if (!m_cancelled && m_phase == Phase::DownloadingFiles) {
             m_progressPollTimer->start();
         }
@@ -692,42 +696,44 @@ void UupIsoBuilder::startContained(QProcess& process,
 
 QStringList UupIsoBuilder::buildAria2Arguments(const QString& inputFile,
                                                const QString& downloadDir) const {
-    return {"--input-file=" + inputFile,
-            "--dir=" + downloadDir,
-            // -- User-Agent (critical: Microsoft CDN may block aria2c UA) --
-            QStringLiteral("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                           "AppleWebKit/537.36 (KHTML, like Gecko) "
-                           "Chrome/131.0.0.0 Safari/537.36"),
-            // -- Parallelism --
-            "--max-connection-per-server=" + QString::number(sak::kAria2MaxConnsPerServer),
-            "--split=" + QString::number(sak::kAria2Split),
-            "--min-split-size=1M",
-            "--max-concurrent-downloads=" + QString::number(sak::kMaxConcurrentScrape),
-            // -- Resumability & integrity --
-            "--continue=true",
-            "--check-integrity=true",
-            "--auto-file-renaming=false",
-            "--allow-overwrite=true",
-            // -- Performance tuning --
-            "--file-allocation=none",
-            "--disk-cache=64M",
-            "--optimize-concurrent-downloads=true",
-            "--stream-piece-selector=inorder",
-            "--piece-length=1M",
-            // -- Stall & retry handling --
-            "--lowest-speed-limit=50K",
-            "--max-tries=" + QString::number(sak::kAria2MaxTries),
-            "--retry-wait=" + QString::number(sak::kAria2RetryWaitSec),
-            "--connect-timeout=" + QString::number(sak::kAria2ConnectTimeoutSec),
-            "--timeout=" + QString::number(sak::kAria2TimeoutSec),
-            "--max-file-not-found=3",
-            // -- Security --
-            "--check-certificate=true",
-            // -- Output formatting --
-            "--summary-interval=1",
-            "--human-readable=false",
-            "--enable-color=false",
-            "--console-log-level=notice"};
+    return {
+        "--input-file=" + inputFile,
+        "--dir=" + downloadDir,
+        // -- User-Agent (critical: Microsoft CDN may block aria2c UA) --
+        QStringLiteral("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                       "AppleWebKit/537.36 (KHTML, like Gecko) "
+                       "Chrome/131.0.0.0 Safari/537.36"),
+        // -- Parallelism --
+        "--max-connection-per-server=" + QString::number(sak::kAria2MaxConnsPerServer),
+        "--split=" + QString::number(sak::kAria2Split),
+        "--min-split-size=1M",
+        "--max-concurrent-downloads=" + QString::number(sak::kMaxConcurrentScrape),
+        // -- Resumability & integrity --
+        "--continue=true",
+        "--check-integrity=true",
+        "--auto-file-renaming=false",
+        "--allow-overwrite=true",
+        // -- Performance tuning --
+        "--file-allocation=none",
+        "--disk-cache=64M",
+        "--optimize-concurrent-downloads=true",
+        "--stream-piece-selector=inorder",
+        "--piece-length=1M",
+        // -- Stall & retry handling --
+        "--lowest-speed-limit=50K",
+        "--max-tries=" + QString::number(sak::kAria2MaxTries),
+        "--retry-wait=" + QString::number(sak::kAria2RetryWaitSec),
+        "--connect-timeout=" + QString::number(sak::kAria2ConnectTimeoutSec),
+        "--timeout=" + QString::number(sak::kAria2TimeoutSec),
+        "--max-file-not-found=3",
+        // -- Security --
+        "--check-certificate=true",
+        // -- Output formatting --
+        "--summary-interval=1",
+        "--human-readable=false",
+        "--enable-color=false",
+        "--console-log-level=notice",
+    };
 }
 
 void UupIsoBuilder::onAria2ReadyRead() {
@@ -1050,7 +1056,7 @@ void UupIsoBuilder::connectConverterSignals() {
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this,
             &UupIsoBuilder::onConverterFinished);
-    connect(m_converterProcess.get(), &QProcess::started, this, [this]() {
+    connect(m_converterProcess.get(), &QProcess::started, this, [this] {
         sak::logInfo("UUPMediaConverter process started");
         Q_EMIT progressUpdated(PHASE_PREPARE_WEIGHT + PHASE_DOWNLOAD_WEIGHT +
                                    kConverterStartedProgressDelta,
@@ -1112,20 +1118,23 @@ void UupIsoBuilder::executeConversion() {
     m_phaseTimer.start();
     m_conversionPercent = 0;
 
-    QString uupsDir, nativeConversionTempDir, outputIsoPath, uupMediaConverter;
+    QString uups_dir;
+    QString native_conversion_temp_dir;
+    QString output_iso_path;
+    QString uup_media_converter;
     if (!prepareConversionEnvironment(
-            uupsDir, nativeConversionTempDir, outputIsoPath, uupMediaConverter)) {
+            uups_dir, native_conversion_temp_dir, output_iso_path, uup_media_converter)) {
         return;
     }
     // Held until this function returns, after the converter has started (see executeDownload).
     auto converter_hold = sak::no_follow::holdFileWithinRoot(
-        uupMediaConverter, sak::BundledToolsManager::instance().toolsPath());
+        uup_media_converter, sak::BundledToolsManager::instance().toolsPath());
     if (!converter_hold) {
         m_phase = Phase::Failed;
         Q_EMIT buildError("UUPMediaConverter.exe refused: " + converter_hold.error());
         return;
     }
-    uupMediaConverter = converter_hold->path;
+    uup_media_converter = converter_hold->path;
 
     m_converterProcess = std::make_unique<QProcess>(this);
     m_converterProcess->setProcessChannelMode(QProcess::MergedChannels);
@@ -1140,8 +1149,8 @@ void UupIsoBuilder::executeConversion() {
     // UUPMediaConverter desktop-convert -u <UUPs> -i <ISO> -l <lang> -e <edition>
     QStringList args;
     args << "desktop-convert"
-         << "-u" << uupsDir << "-i" << outputIsoPath << "-l" << m_lang << "-t"
-         << nativeConversionTempDir << "--no-key-prompt";
+         << "-u" << uups_dir << "-i" << output_iso_path << "-l" << m_lang << "-t"
+         << native_conversion_temp_dir << "--no-key-prompt";
     // One edition: the converter builds only it. Several (joined with ';'): it builds every edition
     // it can, and servicing keeps only the chosen ones (windows_image::imagesToRemove).
     if (!m_edition.isEmpty() && !m_edition.contains(QLatin1Char(';'))) {
@@ -1157,11 +1166,13 @@ void UupIsoBuilder::executeConversion() {
     }
     m_conversion_record = workspace_name;
 
-    sak::logInfo("Starting UUPMediaConverter: " + uupMediaConverter.toStdString() +
-                 " desktop-convert -u \"" + uupsDir.toStdString() + "\" -i \"" +
-                 outputIsoPath.toStdString() + "\" -l " + m_lang.toStdString());
-    startContained(
-        *m_converterProcess, uupMediaConverter, args, QFileInfo(uupMediaConverter).absolutePath());
+    sak::logInfo("Starting UUPMediaConverter: " + uup_media_converter.toStdString() +
+                 " desktop-convert -u \"" + uups_dir.toStdString() + "\" -i \"" +
+                 output_iso_path.toStdString() + "\" -l " + m_lang.toStdString());
+    startContained(*m_converterProcess,
+                   uup_media_converter,
+                   args,
+                   QFileInfo(uup_media_converter).absolutePath());
 }
 
 void UupIsoBuilder::onConverterReadyRead() {
@@ -1347,18 +1358,22 @@ QStringList UupIsoBuilder::missingFiles(const QList<UupDumpApi::FileInfo>& expec
     return missing;
 }
 
+namespace {
+
 /// Whether the two ends of the promotion are both real regular files. A link or junction at
 /// either end would rename the REDIRECTION instead of the image, publishing an attacker-chosen
 /// target as the finished ISO. An absent destination is fine; anything else present is not.
-static bool isoPromotionEndsAreRegularFiles(const QString& tempPath, const QString& finalPath) {
-    const QFileInfo tempInfo(tempPath);
-    if (!tempInfo.isFile() || tempInfo.isSymLink() || tempInfo.isJunction()) {
+bool isoPromotionEndsAreRegularFiles(const QString& temp_path, const QString& final_path) {
+    const QFileInfo temp_info(temp_path);
+    if (!temp_info.isFile() || temp_info.isSymLink() || temp_info.isJunction()) {
         return false;
     }
-    const QFileInfo finalInfo(finalPath);
-    return !finalInfo.exists() ||
-           (finalInfo.isFile() && !finalInfo.isSymLink() && !finalInfo.isJunction());
+    const QFileInfo final_info(final_path);
+    return !final_info.exists() ||
+           (final_info.isFile() && !final_info.isSymLink() && !final_info.isJunction());
 }
+
+}  // namespace
 
 std::expected<void, QString> UupIsoBuilder::replaceFinalIso(const QString& temp_path,
                                                             const QString& final_path) {
@@ -1870,28 +1885,40 @@ struct ConverterFailureRule {
 
 const QVector<ConverterFailureRule>& converterFailureRules() {
     static const QVector<ConverterFailureRule> kRules = {
-        {{QStringLiteral("edition plan"), QStringLiteral("edition")},
-         QStringLiteral("The converter could not process the selected Windows edition. "
-                        "The downloaded UUP files may not contain the edition you chose, "
-                        "or the edition name was not recognized by the converter.\n\n"
-                        "Try selecting a different edition, or leave the edition field "
-                        "blank to let the converter auto-detect available editions.\n\n"
-                        "Detected errors:\n%1")},
-        {{QStringLiteral("dism"), QStringLiteral("deployment image")},
-         QStringLiteral("The converter encountered a DISM (Deployment Image Servicing) "
-                        "error. This typically requires Administrator privileges and a "
-                        "clean host environment.\n\n"
-                        "Make sure S.A.K. Utility is running as Administrator and that "
-                        "no other DISM operations are in progress.\n\n"
-                        "Detected errors:\n%1")},
-        {{QStringLiteral("disk space"),
-          QStringLiteral("not enough"),
-          QStringLiteral("insufficient")},
-         QStringLiteral("The converter ran out of disk space. UUP-to-ISO conversion "
-                        "requires significant temporary space (typically 10-20 GB).\n\n"
-                        "Free disk space on the system drive and the output drive, then "
-                        "retry.\n\n"
-                        "Detected errors:\n%1")},
+        {
+            .keywords = {QStringLiteral("edition plan"), QStringLiteral("edition")},
+            .guidance = QStringLiteral(
+                "The converter could not process the selected Windows edition. "
+                "The downloaded UUP files may not contain the edition you chose, "
+                "or the edition name was not recognized by the converter.\n\n"
+                "Try selecting a different edition, or leave the edition field "
+                "blank to let the converter auto-detect available editions.\n\n"
+                "Detected errors:\n%1"),
+        },
+        {
+            .keywords = {QStringLiteral("dism"), QStringLiteral("deployment image")},
+            .guidance = QStringLiteral(
+                "The converter encountered a DISM (Deployment Image Servicing) "
+                "error. This typically requires Administrator privileges and a "
+                "clean host environment.\n\n"
+                "Make sure S.A.K. Utility is running as Administrator and that "
+                "no other DISM operations are in progress.\n\n"
+                "Detected errors:\n%1"),
+        },
+        {
+            .keywords =
+                {
+                    QStringLiteral("disk space"),
+                    QStringLiteral("not enough"),
+                    QStringLiteral("insufficient"),
+                },
+            .guidance = QStringLiteral(
+                "The converter ran out of disk space. UUP-to-ISO conversion "
+                "requires significant temporary space (typically 10-20 GB).\n\n"
+                "Free disk space on the system drive and the output drive, then "
+                "retry.\n\n"
+                "Detected errors:\n%1"),
+        },
     };
     return kRules;
 }

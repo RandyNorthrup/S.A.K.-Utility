@@ -20,7 +20,7 @@ namespace sak {
 /// @brief Renders email items as PDF documents
 class PdfEmailWriter {
 public:
-    explicit PdfEmailWriter(const QString& output_dir,
+    explicit PdfEmailWriter(QString output_dir,
                             bool prefix_with_date = true,
                             bool preserve_folders = true);
 

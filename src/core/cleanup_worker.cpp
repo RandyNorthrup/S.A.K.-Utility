@@ -697,9 +697,11 @@ CleanupWorker::RecycleOutcome CleanupWorker::attemptRecycle(const QString& path,
     return decideRecycle(path,
                          m_useRecycleBin,
                          m_requireRecoverable,
-                         RecycleProbes{[&] { return recoverableRecycleAllowed(path); },
-                                       [&] { return deleteTimeRedirectSafe(path); },
-                                       [&] { return sendPathToRecycleBin(path); }},
+                         RecycleProbes{
+                             .recoverableAllowed = [&] { return recoverableRecycleAllowed(path); },
+                             .redirectSafe = [&] { return deleteTimeRedirectSafe(path); },
+                             .doRecycle = [&] { return sendPathToRecycleBin(path); },
+                         },
                          recycleFallback);
 }
 
@@ -813,7 +815,7 @@ bool CleanupWorker::deleteFolder(const QString& path) {
         return deletePathByVerifiedHandle(path, VerifiedDeleteKind::ReparsePoint);
     }
 
-    QDir dir(path);
+    const QDir dir(path);
     if (!dir.exists()) {
         return true;
     }
@@ -1090,11 +1092,13 @@ bool CleanupWorker::removeFirewallRule(const LeftoverItem& item) {
         sak::logWarning("Refusing firewall-rule removal: cannot resolve System32 netsh.exe");
         return false;
     }
-    QStringList args{QStringLiteral("advfirewall"),
-                     QStringLiteral("firewall"),
-                     QStringLiteral("delete"),
-                     QStringLiteral("rule"),
-                     QStringLiteral("name=%1").arg(item.path)};
+    QStringList args{
+        QStringLiteral("advfirewall"),
+        QStringLiteral("firewall"),
+        QStringLiteral("delete"),
+        QStringLiteral("rule"),
+        QStringLiteral("name=%1").arg(item.path),
+    };
     appendFirewallDeleteFilters(args, item);
     const auto result = sak::runProcess(netsh, args, kCleanupCommandTimeoutMs);
     return result.succeeded();

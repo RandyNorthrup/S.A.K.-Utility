@@ -20,6 +20,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <array>
 
 #include <Windows.h>
 
@@ -41,7 +42,7 @@ struct SmartThreshold {
 };
 
 /// Key SATA attributes monitored for health assessment
-constexpr SmartThreshold kSataThresholds[] = {
+constexpr auto kSataThresholds = std::to_array<SmartThreshold>({
     {.id = 5, .warning_raw = 1},     // Reallocated_Sector_Ct
     {.id = 10, .warning_raw = 1},    // Spin_Retry_Count
     {.id = 187, .warning_raw = 1},   // Reported_Uncorrect
@@ -50,7 +51,7 @@ constexpr SmartThreshold kSataThresholds[] = {
     {.id = 197, .warning_raw = 1},   // Current_Pending_Sector
     {.id = 198, .warning_raw = 1},   // Offline_Uncorrectable
     {.id = 199, .warning_raw = 10},  // UDMA_CRC_Error_Count
-};
+});
 
 /// @brief NVMe percentage_used threshold values
 constexpr uint8_t kNvmeWearWarningPercent = 80;
@@ -276,7 +277,7 @@ QString SmartDiskAnalyzer::smartctlFailureReason(const QByteArray& json) {
                                     .value(QStringLiteral("messages"))
                                     .toArray();
     QString said;
-    for (const QJsonValue& message : messages) {
+    for (const QJsonValue message : messages) {
         said = message.toObject().value(QStringLiteral("string")).toString();
         if (said.contains(QStringLiteral("Error=5"))) {
             return QStringLiteral(

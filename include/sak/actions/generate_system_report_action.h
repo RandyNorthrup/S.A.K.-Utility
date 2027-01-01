@@ -40,7 +40,7 @@ public:
     QString description() const override {
         return "Collect a live system inventory into a text report";
     }
-    QIcon icon() const override { return QIcon(); }
+    QIcon icon() const override { return {}; }
     ActionCategory category() const override { return ActionCategory::Troubleshooting; }
     bool requiresAdmin() const override { return false; }
     // Reads inventory and writes only its own report file: no system change to approve.

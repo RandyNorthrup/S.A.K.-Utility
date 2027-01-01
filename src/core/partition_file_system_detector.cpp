@@ -506,11 +506,13 @@ std::optional<HfsWrapperInfo> hfsWrapperInfo(const QByteArray& bytes) {
         *embedded_offset > static_cast<uint64_t>(std::numeric_limits<qsizetype>::max())) {
         return std::nullopt;
     }
-    return HfsWrapperInfo{.embedded_offset_bytes = *embedded_offset,
-                          .extent_start_block = extentStartBlock,
-                          .extent_block_count = extentBlockCount,
-                          .allocation_block_size = allocationBlockSize,
-                          .allocation_block_start_sector = allocationStartSector};
+    return HfsWrapperInfo{
+        .embedded_offset_bytes = *embedded_offset,
+        .extent_start_block = extentStartBlock,
+        .extent_block_count = extentBlockCount,
+        .allocation_block_size = allocationBlockSize,
+        .allocation_block_start_sector = allocationStartSector,
+    };
 }
 
 bool hasExtMagic(const QByteArray& bytes) {
@@ -613,10 +615,11 @@ std::optional<PartitionFileSystemDetection> detectExtFamily(const QByteArray& by
     const uint32_t compat = littleEndian32(bytes, superblock + kExtFeatureCompatOffset);
     const uint32_t incompat = littleEndian32(bytes, superblock + kExtFeatureIncompatOffset);
     const uint32_t roCompat = littleEndian32(bytes, superblock + kExtFeatureRoCompatOffset);
-    PartitionFileSystemDetection detection{.file_system = extFamilyName(compat, incompat, roCompat),
-                                           .source =
-                                               PartitionFileSystemDetector::rawSignatureSource(),
-                                           .details = {}};
+    PartitionFileSystemDetection detection{
+        .file_system = extFamilyName(compat, incompat, roCompat),
+        .source = PartitionFileSystemDetector::rawSignatureSource(),
+        .details = {},
+    };
     appendExtSuperblockDetails(&detection, bytes, compat, incompat, roCompat);
     return detection;
 }
@@ -650,10 +653,11 @@ std::optional<PartitionFileSystemDetection> detectHfsHeaderAt(
         return std::nullopt;
     }
 
-    PartitionFileSystemDetection detection{.file_system = family_name,
-                                           .source =
-                                               PartitionFileSystemDetector::rawSignatureSource(),
-                                           .details = {}};
+    PartitionFileSystemDetection detection{
+        .file_system = family_name,
+        .source = PartitionFileSystemDetector::rawSignatureSource(),
+        .details = {},
+    };
     const uint16_t version = bigEndian16(bytes, headerOffset + kHfsVersionOffset);
     const uint32_t attributes = bigEndian32(bytes, headerOffset + kHfsAttributesOffset);
     const uint32_t fileCount = bigEndian32(bytes, headerOffset + kHfsFileCountOffset);
@@ -717,12 +721,16 @@ std::optional<SwapSignatureInfo> swapSignatureInfo(const QByteArray& bytes,
         }
         const qsizetype offset = pageSize - kSwapSignatureSize;
         if (matchesBytes(bytes, offset, "SWAPSPACE2", kSwapSignatureSize)) {
-            return SwapSignatureInfo{.page_size = pageSize,
-                                     .signature = QStringLiteral("SWAPSPACE2")};
+            return SwapSignatureInfo{
+                .page_size = pageSize,
+                .signature = QStringLiteral("SWAPSPACE2"),
+            };
         }
         if (matchesBytes(bytes, offset, "SWAP-SPACE", kSwapSignatureSize)) {
-            return SwapSignatureInfo{.page_size = pageSize,
-                                     .signature = QStringLiteral("SWAP-SPACE")};
+            return SwapSignatureInfo{
+                .page_size = pageSize,
+                .signature = QStringLiteral("SWAP-SPACE"),
+            };
         }
     }
     return std::nullopt;
@@ -845,10 +853,11 @@ std::optional<PartitionFileSystemDetection> detectXfsFamily(const QByteArray& by
         return std::nullopt;
     }
 
-    PartitionFileSystemDetection detection{.file_system = QStringLiteral("XFS"),
-                                           .source =
-                                               PartitionFileSystemDetector::rawSignatureSource(),
-                                           .details = {}};
+    PartitionFileSystemDetection detection{
+        .file_system = QStringLiteral("XFS"),
+        .source = PartitionFileSystemDetector::rawSignatureSource(),
+        .details = {},
+    };
     const uint32_t blockSize = bigEndian32(bytes, kXfsBlockSizeOffset);
     const uint64_t dataBlocks = bigEndian64(bytes, kXfsDataBlocksOffset);
     const uint64_t free_data_blocks = bigEndian64(bytes, kXfsFreeDataBlocksOffset);
@@ -897,10 +906,11 @@ std::optional<PartitionFileSystemDetection> detectBtrfsFamily(const QByteArray& 
         return std::nullopt;
     }
 
-    PartitionFileSystemDetection detection{.file_system = QStringLiteral("Btrfs"),
-                                           .source =
-                                               PartitionFileSystemDetector::rawSignatureSource(),
-                                           .details = {}};
+    PartitionFileSystemDetection detection{
+        .file_system = QStringLiteral("Btrfs"),
+        .source = PartitionFileSystemDetector::rawSignatureSource(),
+        .details = {},
+    };
     const qsizetype superblock = kBtrfsSuperblockOffset;
     const BtrfsSuperblockValues values{
         .total_bytes = littleEndian64(bytes, superblock + kBtrfsTotalBytesOffset),
@@ -908,7 +918,8 @@ std::optional<PartitionFileSystemDetection> detectBtrfsFamily(const QByteArray& 
         .devices = littleEndian64(bytes, superblock + kBtrfsNumDevicesOffset),
         .sector_size = littleEndian32(bytes, superblock + kBtrfsSectorSizeOffset),
         .node_size = littleEndian32(bytes, superblock + kBtrfsNodeSizeOffset),
-        .leaf_size = littleEndian32(bytes, superblock + kBtrfsLeafSizeOffset)};
+        .leaf_size = littleEndian32(bytes, superblock + kBtrfsLeafSizeOffset),
+    };
     if (values.total_bytes > 0 && values.bytes_used <= values.total_bytes) {
         detection.total_bytes = values.total_bytes;
         detection.free_bytes = values.total_bytes - values.bytes_used;
@@ -982,7 +993,8 @@ ApfsCheckpointValues apfsCheckpointValues(const QByteArray& bytes) {
         .descriptor_index = littleEndian32(bytes, kApfsCheckpointDescriptorIndexOffset),
         .descriptor_length = littleEndian32(bytes, kApfsCheckpointDescriptorLengthOffset),
         .data_index = littleEndian32(bytes, kApfsCheckpointDataIndexOffset),
-        .data_length = littleEndian32(bytes, kApfsCheckpointDataLengthOffset)};
+        .data_length = littleEndian32(bytes, kApfsCheckpointDataLengthOffset),
+    };
 }
 
 bool apfsCheckpointRangeExceedsContainer(uint64_t base_block,
@@ -1134,7 +1146,7 @@ std::vector<ApfsObjectReference> apfsObjectReferences(const QByteArray& bytes,
         return references;
     }
 
-    const qsizetype step = static_cast<qsizetype>(blockSize);
+    const auto step = static_cast<qsizetype>(blockSize);
     for (qsizetype block_offset = step; block_offset + kApfsVolumeMinimumBytes <= bytes.size();
          block_offset += step) {
         if (matchesBytes(
@@ -1347,7 +1359,7 @@ std::optional<ApfsSpaceManagerCandidate> apfsSpaceManagerCandidateAt(const QByte
 std::optional<ApfsSpaceManagerCandidate> findApfsSpaceManagerCandidate(const QByteArray& bytes,
                                                                        uint32_t blockSize) {
     const uint64_t expected_oid = littleEndian64(bytes, kApfsSpacemanOidOffset);
-    const qsizetype step = static_cast<qsizetype>(blockSize);
+    const auto step = static_cast<qsizetype>(blockSize);
     for (qsizetype block_offset = 0; block_offset + kApfsSpacemanMinimumBytes <= bytes.size();
          block_offset += step) {
         const auto candidate =
@@ -1373,8 +1385,10 @@ bool appendApfsSpaceManagerDetails(PartitionFileSystemDetection* detection,
         return false;
     }
 
-    const ApfsSpaceManagerContext context{.container_block_size = blockSize,
-                                          .containerBlockCount = blockCount};
+    const ApfsSpaceManagerContext context{
+        .container_block_size = blockSize,
+        .containerBlockCount = blockCount,
+    };
     const QStringList warnings = apfsSpaceManagerWarnings(context, *candidate);
     if (!warnings.isEmpty()) {
         detection->details.append(QStringLiteral("APFS space manager block %1 ignored")
@@ -1532,13 +1546,15 @@ std::optional<ApfsSupplementalReadContext> apfsSupplementalReadContext(
         return std::nullopt;
     }
 
-    return ApfsSupplementalReadContext{.device = device,
-                                       .partitionOffsetBytes = partitionOffsetBytes,
-                                       .partitionSizeBytes = partitionSizeBytes,
-                                       .blockSize = blockSize,
-                                       .blockCount = blockCount,
-                                       .expected_oid = expected_oid,
-                                       .checkpoint = checkpoint};
+    return ApfsSupplementalReadContext{
+        .device = device,
+        .partitionOffsetBytes = partitionOffsetBytes,
+        .partitionSizeBytes = partitionSizeBytes,
+        .blockSize = blockSize,
+        .blockCount = blockCount,
+        .expected_oid = expected_oid,
+        .checkpoint = checkpoint,
+    };
 }
 
 void setFirstSupplementalError(QString* target, const QString& error) {
@@ -1550,8 +1566,10 @@ void setFirstSupplementalError(QString* target, const QString& error) {
 bool appendApfsSupplementalCandidate(PartitionFileSystemDetection* detection,
                                      const ApfsSupplementalReadContext& context,
                                      const ApfsSpaceManagerCandidate& candidate) {
-    const ApfsSpaceManagerContext space_context{.container_block_size = context.blockSize,
-                                                .containerBlockCount = context.blockCount};
+    const ApfsSpaceManagerContext space_context{
+        .container_block_size = context.blockSize,
+        .containerBlockCount = context.blockCount,
+    };
     const QStringList warnings = apfsSpaceManagerWarnings(space_context, candidate);
     if (!warnings.isEmpty()) {
         detection->details.append(
@@ -1641,7 +1659,7 @@ void appendApfsVisibleObjectMapTreeReferences(std::vector<ApfsObjectReference>* 
         return;
     }
 
-    const qsizetype step = static_cast<qsizetype>(blockSize);
+    const auto step = static_cast<qsizetype>(blockSize);
     for (qsizetype block_offset = 0; block_offset + kApfsOmapMinimumBytes <= bytes.size();
          block_offset += step) {
         const uint64_t oid = littleEndian64(bytes, block_offset + kApfsObjectOidOffset);
@@ -1787,7 +1805,7 @@ void appendApfsBtreeNodeDetails(PartitionFileSystemDetection* detection,
     }
 
     QStringList summaries;
-    const qsizetype step = static_cast<qsizetype>(blockSize);
+    const auto step = static_cast<qsizetype>(blockSize);
     for (qsizetype block_offset = 0; block_offset + kApfsBtreeNodeMinimumBytes <= bytes.size();
          block_offset += step) {
         const uint64_t oid = littleEndian64(bytes, block_offset + kApfsObjectOidOffset);
@@ -1812,7 +1830,7 @@ void collectApfsReferencedObjectHeaderDetails(QStringList* summaries,
                                               const QByteArray& bytes,
                                               uint32_t blockSize,
                                               const std::vector<ApfsObjectReference>& references) {
-    const qsizetype step = static_cast<qsizetype>(blockSize);
+    const auto step = static_cast<qsizetype>(blockSize);
     for (qsizetype block_offset = 0;
          block_offset + kApfsObjectSubtypeOffset + kUint32Size <= bytes.size();
          block_offset += step) {
@@ -1975,7 +1993,7 @@ void appendApfsVolumeCandidateDetails(PartitionFileSystemDetection* detection,
         return;
     }
 
-    const qsizetype step = static_cast<qsizetype>(blockSize);
+    const auto step = static_cast<qsizetype>(blockSize);
     int candidate_count = 0;
     QStringList candidate_summaries;
     QStringList formatters;
@@ -2013,10 +2031,11 @@ std::optional<PartitionFileSystemDetection> detectApfsFamily(const QByteArray& b
         return std::nullopt;
     }
 
-    PartitionFileSystemDetection detection{.file_system = QStringLiteral("APFS"),
-                                           .source =
-                                               PartitionFileSystemDetector::rawSignatureSource(),
-                                           .details = {}};
+    PartitionFileSystemDetection detection{
+        .file_system = QStringLiteral("APFS"),
+        .source = PartitionFileSystemDetector::rawSignatureSource(),
+        .details = {},
+    };
     const uint32_t blockSize = littleEndian32(bytes, kApfsBlockSizeOffset);
     const uint64_t blockCount = littleEndian64(bytes, kApfsBlockCountOffset);
     const ApfsCheckpointValues checkpoint = apfsCheckpointValues(bytes);
@@ -2064,9 +2083,11 @@ std::optional<PartitionFileSystemDetection> rawDetection(const QString& fileSyst
     if (fileSystem.isEmpty()) {
         return std::nullopt;
     }
-    return PartitionFileSystemDetection{.file_system = fileSystem,
-                                        .source = PartitionFileSystemDetector::rawSignatureSource(),
-                                        .details = {}};
+    return PartitionFileSystemDetection{
+        .file_system = fileSystem,
+        .source = PartitionFileSystemDetector::rawSignatureSource(),
+        .details = {},
+    };
 }
 
 std::optional<PartitionFileSystemDetection> detectSwapFamily(const QByteArray& bytes,
@@ -2280,10 +2301,12 @@ std::optional<PartitionFileSystemDetection> PartitionFileSystemDetector::detectF
         setProbeError(error_message, QStringLiteral("No filesystem signature detected"));
         return std::nullopt;
     }
-    const ApfsSupplementalInput supplemental_input{.probe_bytes = &*bytes,
-                                                   .device = device,
-                                                   .partitionOffsetBytes = partition_offset_bytes,
-                                                   .partitionSizeBytes = partition_size_bytes};
+    const ApfsSupplementalInput supplemental_input{
+        .probe_bytes = &*bytes,
+        .device = device,
+        .partitionOffsetBytes = partition_offset_bytes,
+        .partitionSizeBytes = partition_size_bytes,
+    };
     appendApfsSupplementalSpaceManagerDetails(&*detection, supplemental_input, error_message);
     if (error_message != nullptr) {
         error_message->clear();

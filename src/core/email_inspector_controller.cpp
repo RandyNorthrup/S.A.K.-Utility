@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <climits>
 #include <optional>
+#include <utility>
 
 namespace {
 bool writeReportFile(const QString& path, const QByteArray& content, const char* label) {
@@ -835,7 +836,7 @@ void EmailInspectorController::connectPstSignals() {
             this,
             [this](uint64_t fid, QVector<sak::PstItemSummary> items, int total) {
                 m_folder_request_pending = false;
-                Q_EMIT folderItemsLoaded(fid, items, total);
+                Q_EMIT folderItemsLoaded(fid, std::move(items), total);
                 setState(State::Idle);
             });
 
@@ -852,7 +853,7 @@ void EmailInspectorController::connectPstSignals() {
             &PstParser::itemPropertiesLoaded,
             this,
             [this](uint64_t id, QVector<sak::MapiProperty> props) {
-                Q_EMIT itemPropertiesLoaded(id, props);
+                Q_EMIT itemPropertiesLoaded(id, std::move(props));
                 setState(State::Idle);
             });
 
@@ -888,7 +889,7 @@ void EmailInspectorController::connectMboxSignals() {
     connect(m_mbox_parser.get(), &MboxParser::fileOpened, this, [this](const QString& path) {
         m_cached_file_info = {};
         m_cached_file_info.file_path = path;
-        runTracked([this]() { m_mbox_parser->indexMessages(); });
+        runTracked([this] { m_mbox_parser->indexMessages(); });
     });
 
     connect(m_mbox_parser.get(), &MboxParser::indexingComplete, this, [this](int count) {
@@ -914,7 +915,7 @@ void EmailInspectorController::connectMboxSignals() {
             this,
             [this](QVector<sak::MboxMessage> msgs, int total) {
                 m_folder_request_pending = false;
-                Q_EMIT mboxMessagesLoaded(msgs, total);
+                Q_EMIT mboxMessagesLoaded(std::move(msgs), total);
                 setState(State::Idle);
             });
 
@@ -923,7 +924,7 @@ void EmailInspectorController::connectMboxSignals() {
             this,
             [this](sak::MboxMessageDetail detail) {
                 m_detail_request_pending = false;
-                Q_EMIT mboxMessageDetailLoaded(detail);
+                Q_EMIT mboxMessageDetailLoaded(std::move(detail));
                 setState(State::Idle);
             });
 
@@ -1007,7 +1008,7 @@ void EmailInspectorController::connectExportSignals() {
     connect(m_export_worker.get(),
             &EmailExportWorker::exportComplete,
             this,
-            [this](sak::EmailExportResult result) {
+            [this](const sak::EmailExportResult& result) {
                 m_cached_exports.append(result);
                 Q_EMIT exportComplete(result);
                 // EmailExportWorker delivers outright failures, cancellations and partial exports
@@ -1047,7 +1048,7 @@ void EmailInspectorController::connectProfileSignals() {
     connect(m_profile_manager.get(),
             &EmailProfileManager::profilesDiscovered,
             this,
-            [this](QVector<sak::EmailClientProfile> profiles) {
+            [this](const QVector<sak::EmailClientProfile>& profiles) {
                 m_cached_profiles = profiles;
                 Q_EMIT profilesDiscovered(profiles);
                 Q_EMIT logOutput(QStringLiteral("Found %1 email profiles").arg(profiles.size()));

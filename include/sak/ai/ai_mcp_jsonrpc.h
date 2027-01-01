@@ -19,7 +19,7 @@ namespace sak::ai::mcp {
 
 /// MCP protocol revision this client speaks. Bump in lock-step with server
 /// support; clients and servers must advertise the same value.
-inline constexpr char kProtocolVersion[] = "2024-11-05";
+inline constexpr const char* kProtocolVersion = "2024-11-05";
 
 /// Hard ceiling on a single newline-delimited JSON-RPC message. The stdio transports
 /// already bound their own reads, but this fails closed for every caller: a line larger
@@ -32,21 +32,29 @@ inline constexpr int kMaxJsonRpcMessageBytes = 16 * 1024 * 1024;
         {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
         {QStringLiteral("id"), id},
         {QStringLiteral("method"), QStringLiteral("initialize")},
-        {QStringLiteral("params"),
-         QJsonObject{
-             {QStringLiteral("protocolVersion"), QString::fromLatin1(kProtocolVersion)},
-             {QStringLiteral("capabilities"), QJsonObject{}},
-             {QStringLiteral("clientInfo"),
-              QJsonObject{{QStringLiteral("name"), QStringLiteral("sak-utility")},
-                          {QStringLiteral("version"), QStringLiteral("1")}}},
-         }},
+        {
+            QStringLiteral("params"),
+            QJsonObject{
+                {QStringLiteral("protocolVersion"), QString::fromLatin1(kProtocolVersion)},
+                {QStringLiteral("capabilities"), QJsonObject{}},
+                {
+                    QStringLiteral("clientInfo"),
+                    QJsonObject{
+                        {QStringLiteral("name"), QStringLiteral("sak-utility")},
+                        {QStringLiteral("version"), QStringLiteral("1")},
+                    },
+                },
+            },
+        },
     };
 }
 
 [[nodiscard]] inline QJsonObject initializedNotification() {
-    return QJsonObject{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
-                       {QStringLiteral("method"), QStringLiteral("notifications/initialized")},
-                       {QStringLiteral("params"), QJsonObject{}}};
+    return QJsonObject{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("method"), QStringLiteral("notifications/initialized")},
+        {QStringLiteral("params"), QJsonObject{}},
+    };
 }
 
 [[nodiscard]] inline QJsonObject toolsListPayload(int id, const QString& cursor = {}) {
@@ -54,10 +62,12 @@ inline constexpr int kMaxJsonRpcMessageBytes = 16 * 1024 * 1024;
     if (!cursor.isEmpty()) {
         params[QStringLiteral("cursor")] = cursor;
     }
-    return QJsonObject{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
-                       {QStringLiteral("id"), id},
-                       {QStringLiteral("method"), QStringLiteral("tools/list")},
-                       {QStringLiteral("params"), params}};
+    return QJsonObject{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("method"), QStringLiteral("tools/list")},
+        {QStringLiteral("params"), params},
+    };
 }
 
 [[nodiscard]] inline QJsonObject toolCallPayload(int id,
@@ -67,9 +77,13 @@ inline constexpr int kMaxJsonRpcMessageBytes = 16 * 1024 * 1024;
         {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
         {QStringLiteral("id"), id},
         {QStringLiteral("method"), QStringLiteral("tools/call")},
-        {QStringLiteral("params"),
-         QJsonObject{{QStringLiteral("name"), tool_name},
-                     {QStringLiteral("arguments"), arguments}}},
+        {
+            QStringLiteral("params"),
+            QJsonObject{
+                {QStringLiteral("name"), tool_name},
+                {QStringLiteral("arguments"), arguments},
+            },
+        },
     };
 }
 
@@ -116,7 +130,7 @@ inline constexpr int kMaxJsonRpcMessageBytes = 16 * 1024 * 1024;
         return std::unexpected(
             QStringLiteral("Invalid MCP stdio JSON response: %1").arg(parse_error.errorString()));
     }
-    const QJsonObject object = doc.object();
+    QJsonObject object = doc.object();
     // JSON-RPC 2.0 mandates the version tag on every request, response, and notification.
     // Reject a message that omits or misstates it rather than passing an unvalidated object
     // onward as success -- an arbitrary syntactically-valid object is not a JSON-RPC message.

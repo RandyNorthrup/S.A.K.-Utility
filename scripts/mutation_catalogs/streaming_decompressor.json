@@ -79,8 +79,8 @@
     {
       "id": "truncation-detector-progress-test-inverted",
       "file": "src/core/streaming_decompressor.cpp",
-      "find": "if (!(m_input_exhausted && inputEmpty() && outputRemaining() == output_before)) {",
-      "replace": "if (!(m_input_exhausted && inputEmpty() && outputRemaining() != output_before)) {",
+      "find": "if (!m_input_exhausted || !inputEmpty() || outputRemaining() != output_before) {",
+      "replace": "if (!m_input_exhausted || !inputEmpty() || outputRemaining() == output_before) {",
       "expect": "killed",
       "why": "NOT equivalent -- the backstop is the SOLE guard for a truncated bzip2 stream. For gzip zlib self-reports Z_BUF_ERROR and for xz liblzma self-reports LZMA_BUF_ERROR on the second consecutive no-progress lzma_code call, so for those two the decoder's own error path (StepResult::error) fires before/independently of this backstop -- truly doubly guarded. bzip2 has no such guard: BZ2_bzDecompress keeps returning BZ_OK waiting for the rest of the block, never an error, so ONLY this no-progress check turns a truncated .bz2 into read()==-1. truncatedBzip2_reportsError builds a real .bz2, chops it in half, and asserts QCOMPARE(readFully(*decomp), -1) plus !atEnd() and a non-empty lastError(); flipping == to != disables the backstop and the pump loop spins forever on the stalled bzip2 decoder (input exhausted, BZ_OK, no output) instead of failing closed, so the -1 assertion no longer holds. HOLE CLOSED"
     }

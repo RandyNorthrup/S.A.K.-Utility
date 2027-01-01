@@ -47,7 +47,7 @@ namespace sak::mbox {
     QString current_name;
     QString current_value;
 
-    auto flushHeader = [&]() {
+    const auto flush_header = [&] {
         // Normalize BEFORE the guard, not after. Guarding on the raw name let a name that is
         // non-empty but consists only of whitespace through, and it was then inserted under a key
         // that trimmed to empty -- breaking the output contract above ("an empty name is never
@@ -80,14 +80,14 @@ namespace sak::mbox {
         }
 
         // New header.
-        flushHeader();
+        flush_header();
         const int colon = static_cast<int>(line.indexOf(':'));
         if (colon > 0) {
             current_name = QString::fromUtf8(line.left(colon));
             current_value = QString::fromUtf8(line.mid(colon + 1)).trimmed();
         }
     }
-    flushHeader();
+    flush_header();
 
     return headers;
 }

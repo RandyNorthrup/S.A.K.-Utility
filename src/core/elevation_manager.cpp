@@ -119,8 +119,8 @@ bool ElevationManager::isElevated() noexcept {
 }
 
 auto ElevationManager::get_executable_path() -> std::expected<std::wstring, sak::error_code> {
-    wchar_t path[MAX_PATH];
-    DWORD const result = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::array<wchar_t, MAX_PATH> path{};
+    DWORD const result = GetModuleFileNameW(nullptr, path.data(), MAX_PATH);
 
     if (result == 0 || result == MAX_PATH) {
         DWORD const error = GetLastError();
@@ -128,7 +128,7 @@ auto ElevationManager::get_executable_path() -> std::expected<std::wstring, sak:
         return std::unexpected(sak::error_code::execution_failed);
     }
 
-    return std::wstring(path);
+    return std::wstring(path.data());
 }
 
 auto ElevationManager::get_command_line_args() -> std::expected<std::wstring, sak::error_code> {

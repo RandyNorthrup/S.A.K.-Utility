@@ -67,7 +67,7 @@ public:
         DownloadingFiles,   ///< Downloading UUP files via aria2c
         ConvertingToISO,    ///< Converting downloaded UUP files to ISO
         Completed,          ///< ISO successfully created
-        Failed              ///< An error occurred
+        Failed,             ///< An error occurred
     };
     Q_ENUM(Phase)
 

@@ -122,7 +122,7 @@ enum class EntryKind : uint8_t {
     File,       ///< an ordinary file
     Directory,  ///< an ordinary directory
     Link,       ///< a junction or symbolic link (to a file or a directory)
-    Other       ///< present but unreadable
+    Other,      ///< present but unreadable
 };
 
 /// What the name @p path itself is. Never follows a link at the last component; Windows still

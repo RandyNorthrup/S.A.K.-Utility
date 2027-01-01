@@ -17,6 +17,7 @@
 #include <QJsonValue>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 
 #include <winsock2.h>
@@ -111,7 +112,7 @@ WORD mapRecordType(const QString& recordType) {
         const char* name{};
         WORD type{};
     };
-    static constexpr TypeMapping kTypes[] = {
+    static constexpr auto kTypes = std::to_array<TypeMapping>({
         {.name = "AAAA", .type = DNS_TYPE_AAAA},
         {.name = "MX", .type = DNS_TYPE_MX},
         {.name = "CNAME", .type = DNS_TYPE_CNAME},
@@ -120,7 +121,7 @@ WORD mapRecordType(const QString& recordType) {
         {.name = "NS", .type = DNS_TYPE_NS},
         {.name = "SRV", .type = DNS_TYPE_SRV},
         {.name = "PTR", .type = DNS_TYPE_PTR},
-    };
+    });
     // isSupportedRecordType() accepts a type case-insensitively, so normalize here before the
     // (case-sensitive) name compare -- otherwise "aaaa"/"mx" would fall through and silently query
     // an A record instead of the type the caller asked for.
@@ -153,15 +154,15 @@ void extractDnsAnswer(DNS_RECORD* rec, sak::DnsQueryResult& result) {
     case DNS_TYPE_A: {
         IN_ADDR addr;
         addr.S_un.S_addr = rec->Data.A.IpAddress;
-        char ipBuf[INET_ADDRSTRLEN] = {};
-        inet_ntop(AF_INET, &addr, ipBuf, sizeof(ipBuf));
-        result.answers.append(QString::fromLatin1(ipBuf));
+        std::array<char, INET_ADDRSTRLEN> ip_buf{};
+        inet_ntop(AF_INET, &addr, ip_buf.data(), sizeof(ip_buf));
+        result.answers.append(QString::fromLatin1(ip_buf.data()));
         break;
     }
     case DNS_TYPE_AAAA: {
-        char ipBuf[INET6_ADDRSTRLEN] = {};
-        inet_ntop(AF_INET6, &rec->Data.AAAA.Ip6Address, ipBuf, sizeof(ipBuf));
-        result.answers.append(QString::fromLatin1(ipBuf));
+        std::array<char, INET6_ADDRSTRLEN> ip_buf{};
+        inet_ntop(AF_INET6, &rec->Data.AAAA.Ip6Address, ip_buf.data(), sizeof(ip_buf));
+        result.answers.append(QString::fromLatin1(ip_buf.data()));
         break;
     }
     case DNS_TYPE_MX: {
@@ -466,7 +467,7 @@ QVector<QPair<QString, QString>> DnsDiagnosticTool::parseDnsClientCacheJson(cons
         return entries;
     }
 
-    for (const QJsonValue& value : records) {
+    for (const QJsonValue value : records) {
         if (!value.isObject()) {
             continue;
         }

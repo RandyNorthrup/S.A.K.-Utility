@@ -197,7 +197,7 @@ public:
     /// to just this scan's items (the most recent scan is the relevant one). Each call bumps the
     /// scan generation.
     void record(const QVector<LeftoverItem>& items) {
-        QMutexLocker lock(&m_mutex);
+        const QMutexLocker lock(&m_mutex);
         ++m_generation;
         if (m_entries.size() + items.size() > kMaxKeys) {
             m_entries.clear();
@@ -207,7 +207,10 @@ public:
                 break;
             }
             m_entries.insert(leftoverProvenanceKey(item),
-                             Entry{fsIdentityFingerprint(item), m_generation});
+                             Entry{
+                                 .fingerprint = fsIdentityFingerprint(item),
+                                 .generation = m_generation,
+                             });
         }
     }
 
@@ -217,7 +220,7 @@ public:
     /// matches -- fail closed. Non-filesystem items (registry/service/task) carry an empty
     /// fingerprint at both record and check time, so their behavior is unchanged (text identity).
     [[nodiscard]] bool contains(const LeftoverItem& item) const {
-        QMutexLocker lock(&m_mutex);
+        const QMutexLocker lock(&m_mutex);
         const auto it = m_entries.constFind(leftoverProvenanceKey(item));
         if (it == m_entries.constEnd()) {
             return false;
@@ -227,20 +230,20 @@ public:
 
     /// True if no scan has been recorded yet this session.
     [[nodiscard]] bool isEmpty() const {
-        QMutexLocker lock(&m_mutex);
+        const QMutexLocker lock(&m_mutex);
         return m_entries.isEmpty();
     }
 
     /// Monotonic count of record() calls this session (each scan bumps it). Exposed for tests and
     /// observability; the freshness binding itself is carried by the per-item fingerprint.
     [[nodiscard]] quint64 generation() const {
-        QMutexLocker lock(&m_mutex);
+        const QMutexLocker lock(&m_mutex);
         return m_generation;
     }
 
     /// Clear the session set (used by tests; also allows an explicit reset).
     void clear() {
-        QMutexLocker lock(&m_mutex);
+        const QMutexLocker lock(&m_mutex);
         m_entries.clear();
     }
 

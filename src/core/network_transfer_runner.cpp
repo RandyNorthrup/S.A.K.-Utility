@@ -44,10 +44,10 @@ constexpr qint64 kDefaultMaxResponseBytes = 512LL * 1024 * 1024;  // 512 MiB
 constexpr int kHttpSuccessStatusMin = 200;
 constexpr int kHttpSuccessStatusEnd = 300;
 
-constexpr char kMetadataTimedOutProperty[] = "sak_metadata_timed_out";
-constexpr char kMetadataOversizeProperty[] = "sak_metadata_oversize";
-constexpr char kMetadataMaxBytesProperty[] = "sak_metadata_max_bytes";
-constexpr char kMetadataInjectedErrorProperty[] = "sak_metadata_injected_error";
+constexpr const char* kMetadataTimedOutProperty = "sak_metadata_timed_out";
+constexpr const char* kMetadataOversizeProperty = "sak_metadata_oversize";
+constexpr const char* kMetadataMaxBytesProperty = "sak_metadata_max_bytes";
+constexpr const char* kMetadataInjectedErrorProperty = "sak_metadata_injected_error";
 
 thread_local NetworkMetadataFaultInjector g_network_metadata_fault_injector;
 
@@ -79,7 +79,7 @@ public:
                          : result.error_message);
         }
         open(QIODevice::ReadOnly);
-        QTimer::singleShot(0, this, [this]() { finish(); });
+        QTimer::singleShot(0, this, [this] { finish(); });
     }
 
     void abort() override {
@@ -167,14 +167,14 @@ bool isSuccessfulHttpStatus(int status) {
     return status >= kHttpSuccessStatusMin && status < kHttpSuccessStatusEnd;
 }
 
-bool metadataReplyWasCancelled(QNetworkReply* reply,
+bool metadataReplyWasCancelled(const QNetworkReply* reply,
                                const NetworkTransferResult& result,
                                bool oversized) {
     return reply->error() == QNetworkReply::OperationCanceledError && !result.timed_out &&
            !oversized;
 }
 
-bool recordMetadataReplyFailure(QNetworkReply* reply, NetworkTransferResult* result) {
+bool recordMetadataReplyFailure(const QNetworkReply* reply, NetworkTransferResult* result) {
     result->http_status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     result->timed_out = reply->property(kMetadataTimedOutProperty).toBool() ||
                         reply->error() == QNetworkReply::TimeoutError;
@@ -230,7 +230,7 @@ public:
         if (m_request.body_sink) {
             m_chunk.resize(kStreamChunkBytes);
             reply->setReadBufferSize(kStreamReadBufferBytes);
-            QObject::connect(reply, &QNetworkReply::readyRead, this, [this, reply]() {
+            QObject::connect(reply, &QNetworkReply::readyRead, this, [this, reply] {
                 drainToSink(reply);
             });
         } else {
@@ -241,17 +241,18 @@ public:
         auto* cancel_timer = createCancelTimer(reply);
         connectProgress(reply);
         if (m_request.on_size_declared) {
-            QObject::connect(reply, &QNetworkReply::metaDataChanged, this, [this, reply]() {
+            QObject::connect(reply, &QNetworkReply::metaDataChanged, this, [this, reply] {
                 checkDeclaredSize(reply);
             });
         }
-        QObject::connect(reply, &QNetworkReply::finished, this, [=, this]() {
-            finish(reply, timeout_timer, cancel_timer);
-        });
+        QObject::connect(
+            reply, &QNetworkReply::finished, this, [reply, timeout_timer, cancel_timer, this] {
+                finish(reply, timeout_timer, cancel_timer);
+            });
     }
 
 private:
-    QNetworkRequest networkRequest() const {
+    [[nodiscard]] QNetworkRequest networkRequest() const {
         QNetworkRequest network_request(m_request.url);
         network_request.setTransferTimeout(m_request.timeout_ms);
         for (const auto& [name, value] : m_request.raw_headers) {
@@ -276,7 +277,7 @@ private:
     QTimer* createTimeoutTimer(QNetworkReply* reply) {
         auto* timeout_timer = new QTimer(this);
         timeout_timer->setSingleShot(true);
-        QObject::connect(timeout_timer, &QTimer::timeout, this, [this, reply]() {
+        QObject::connect(timeout_timer, &QTimer::timeout, this, [this, reply] {
             m_sinks.result->timed_out = true;
             m_sinks.result->error_message = QStringLiteral("Network transfer timed out");
             reply->abort();
@@ -290,7 +291,7 @@ private:
     QTimer* createCancelTimer(QNetworkReply* reply) {
         auto* cancel_timer = new QTimer(this);
         cancel_timer->setInterval(kCancellationPollIntervalMs);
-        QObject::connect(cancel_timer, &QTimer::timeout, this, [this, reply]() {
+        QObject::connect(cancel_timer, &QTimer::timeout, this, [this, reply] {
             if (callerCancelled()) {
                 m_sinks.result->cancelled = true;
                 m_sinks.result->error_message = QStringLiteral("Network transfer canceled");
@@ -359,7 +360,7 @@ private:
         return cancelled;
     }
 
-    void takeWholeBody(QNetworkReply* reply) {
+    void takeWholeBody(QNetworkReply* reply) const {
         QByteArray body = reply->readAll();
         const qint64 limit = m_request.max_response_bytes;
         if (limit > 0 && body.size() > limit) {
@@ -485,7 +486,7 @@ QNetworkReply* startNetworkMetadataGet(QNetworkAccessManager& manager,
                                  : request.max_response_bytes);
     auto* deadline = new QTimer(reply);
     deadline->setSingleShot(true);
-    QObject::connect(deadline, &QTimer::timeout, reply, [reply]() {
+    QObject::connect(deadline, &QTimer::timeout, reply, [reply] {
         reply->setProperty(kMetadataTimedOutProperty, true);
         reply->abort();
     });

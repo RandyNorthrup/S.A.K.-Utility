@@ -23,6 +23,7 @@
 #include <optional>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <windows.h>
 
@@ -222,8 +223,8 @@ private:
     /// How a leftover's name was tied to the program.
     enum class NameMatch {
         None,
-        Exact,    ///< one of m_exactNames
-        NameOnly  ///< only m_nameOnlyName: reported Risky, never pre-selected or auto-cleaned
+        Exact,     ///< one of m_exactNames
+        NameOnly,  ///< only m_nameOnlyName: reported Risky, never pre-selected or auto-cleaned
     };
     /// @brief Outcome of screening the registry-supplied InstallLocation.
     struct ScreenedInstallLocation {
@@ -308,11 +309,12 @@ private:
     QVector<LeftoverItem> scanInstallLocation(const std::atomic<bool>& stopRequested);
 
     // Phase 2: Known application directories
-    QVector<LeftoverItem> scanKnownPaths(const std::atomic<bool>& stopRequested) const;
-    QVector<LeftoverItem> scanStandardDirs(const QString& basePath,
-                                           const std::atomic<bool>& stopRequested) const;
-    QVector<LeftoverItem> scanStandardFiles(const QString& basePath,
-                                            const std::atomic<bool>& stopRequested) const;
+    [[nodiscard]] QVector<LeftoverItem> scanKnownPaths(
+        const std::atomic<bool>& stop_requested) const;
+    [[nodiscard]] QVector<LeftoverItem> scanStandardDirs(
+        const QString& base_path, const std::atomic<bool>& stop_requested) const;
+    [[nodiscard]] QVector<LeftoverItem> scanStandardFiles(
+        const QString& base_path, const std::atomic<bool>& stop_requested) const;
     [[nodiscard]] LeftoverItem folderLeftover(const QFileInfo& folder,
                                               const QString& description,
                                               NameMatch match,
@@ -368,8 +370,9 @@ private:
                            QVector<LeftoverItem>& items) const;
 
     // Classification and matching
-    LeftoverItem::RiskLevel classifyRisk(const QString& path, LeftoverItem::Type type) const;
-    LeftoverItem::RiskLevel classifyFileRisk(const QString& path_lower) const;
+    [[nodiscard]] LeftoverItem::RiskLevel classifyRisk(const QString& path,
+                                                       LeftoverItem::Type type) const;
+    [[nodiscard]] LeftoverItem::RiskLevel classifyFileRisk(const QString& path_lower) const;
     static LeftoverItem::RiskLevel classifyTypeRisk(LeftoverItem::Type type);
     void extractInstallDirNames();
 
@@ -405,6 +408,15 @@ private:
     const QVector<QPair<QString, QString>>& services,
     const std::function<bool(const QString&)>& matches,
     const std::atomic<bool>& stop_requested);
+
+// The parse and fail-closed decisions of the scan, declared here so tests reach them without
+// schtasks, netsh or a live registry. Each is described where leftover_scanner.cpp defines it.
+[[nodiscard]] QString parseFirstCsvField(const QString& line);
+[[nodiscard]] bool firewallDumpHeaderMissing(const QStringList& lines);
+void applyFirewallField(const QString& trimmed, LeftoverItem& item);
+[[nodiscard]] bool growRunValueBuffers(std::vector<wchar_t>& name_buf,
+                                       std::vector<BYTE>& data_buf,
+                                       DWORD data_len);
 
 // -- Compile-Time Invariants -------------------------------------------------
 

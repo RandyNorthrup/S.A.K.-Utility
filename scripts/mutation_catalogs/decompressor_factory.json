@@ -55,8 +55,8 @@
     {
       "id": "magic-byte-compare-operator-inverted",
       "file": "src/core/decompressor_factory.cpp",
-      "find": "if (magic[i] != entry.bytes[i]) {",
-      "replace": "if (magic[i] == entry.bytes[i]) {",
+      "find": "if (magic.at(i) != entry.bytes.at(i)) {",
+      "replace": "if (magic.at(i) == entry.bytes.at(i)) {",
       "expect": "killed",
       "why": "the per-byte compare must clear the match on a MISMATCH; flipping != to == clears it on equality, so a real 1F 8B stream stops matching gzip and instead falls through to a spurious match (its zero tail matches the bzip2 row's non-prefix positions). detectFormat_gzipMagic asserts QCOMPARE(fmt, QString(\"gzip\")) which no longer holds"
     },

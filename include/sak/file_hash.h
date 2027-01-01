@@ -59,7 +59,7 @@ public:
     /// @return Expected containing hash string or error code
     [[nodiscard]] auto calculateHash(const std::filesystem::path& file_path,
                                      hash_progress_callback progress = nullptr,
-                                     std::stop_token stop_token = {}) const
+                                     const std::stop_token& stop_token = {}) const
         -> std::expected<std::string, error_code>;
 
     /// @brief Calculate hash of a buffer
@@ -75,7 +75,7 @@ public:
     /// @return Expected containing true if match, false if mismatch, or error code
     [[nodiscard]] auto verifyHash(const std::filesystem::path& file_path,
                                   std::string_view expected_hash,
-                                  std::stop_token stop_token = {}) const
+                                  const std::stop_token& stop_token = {}) const
         -> std::expected<bool, error_code>;
 
     /// @brief Get current hash algorithm
@@ -97,7 +97,7 @@ private:
     /// @return Expected containing hash string or error code
     [[nodiscard]] auto calculateMd5(const std::filesystem::path& file_path,
                                     hash_progress_callback& progress,
-                                    std::stop_token stop_token) const
+                                    const std::stop_token& stop_token) const
         -> std::expected<std::string, error_code>;
 
     /// @brief Calculate SHA-256 hash of file
@@ -107,7 +107,7 @@ private:
     /// @return Expected containing hash string or error code
     [[nodiscard]] auto calculateSha256(const std::filesystem::path& file_path,
                                        hash_progress_callback& progress,
-                                       std::stop_token stop_token) const
+                                       const std::stop_token& stop_token) const
         -> std::expected<std::string, error_code>;
 
     /// @brief Calculate MD5 hash of buffer

@@ -249,11 +249,11 @@ QString boundedMemorySection(const QString& body, qint64 max_bytes) {
     // the first is one of these, so this is how a cut lands on a character boundary.
     constexpr unsigned char kUtf8ContinuationMask = 0xC0;
     constexpr unsigned char kUtf8ContinuationMarker = 0x80;
-    QByteArray encoded = body.toUtf8();
+    const QByteArray encoded = body.toUtf8();
     if (encoded.size() <= max_bytes) {
         return body;
     }
-    qsizetype cut = static_cast<qsizetype>(encoded.size() - max_bytes);
+    auto cut = static_cast<qsizetype>(encoded.size() - max_bytes);
     // Advance to the start of a UTF-8 sequence: continuation bytes are 10xxxxxx.
     while (cut < encoded.size() && (static_cast<unsigned char>(encoded.at(cut)) &
                                     kUtf8ContinuationMask) == kUtf8ContinuationMarker) {
@@ -353,7 +353,7 @@ std::optional<QStringList> artifactSubdirComponents(const QString& subdir, QStri
         setError(error_message, refusal);
         return std::nullopt;
     }
-    const QStringList nested = clean.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QStringList nested = clean.split(QLatin1Char('/'), Qt::SkipEmptyParts);
     if (nested.isEmpty() || std::ranges::any_of(nested, [](const QString& component) {
             return component == QLatin1String(".") || component == QLatin1String("..") ||
                    component.contains(QLatin1Char(':'));
@@ -365,12 +365,14 @@ std::optional<QStringList> artifactSubdirComponents(const QString& subdir, QStri
 }
 
 detail::StoreChildFileLoadPolicy manifestLoadPolicy() {
-    return {.store_name = QStringLiteral("AI session"),
-            .child_type_name = QStringLiteral("session"),
-            .file_name = QString::fromLatin1(kManifestFile),
-            .max_file_bytes = kMaxManifestBytes,
-            .max_child_directories = kAiSessionListLimit,
-            .max_enumerated_child_directories = kMaxEnumeratedSessionDirectories};
+    return {
+        .store_name = QStringLiteral("AI session"),
+        .child_type_name = QStringLiteral("session"),
+        .file_name = QString::fromLatin1(kManifestFile),
+        .max_file_bytes = kMaxManifestBytes,
+        .max_child_directories = kAiSessionListLimit,
+        .max_enumerated_child_directories = kMaxEnumeratedSessionDirectories,
+    };
 }
 
 struct ParsedManifest {
@@ -834,16 +836,19 @@ QDateTime objectTimestamp(const QJsonObject& object) {
 std::optional<int> transcriptUserPromptCount(const QString& session_path, QString* error) {
     int count = 0;
     const QString path = QDir(session_path).filePath(QString::fromLatin1(kTranscriptFile));
-    const bool loaded = detail::visitSessionRecords({.path = path,
-                                                     .label = QStringLiteral("Transcript"),
-                                                     .file_cap = kMaxTranscriptJsonlBytes,
-                                                     .error_message = error,
-                                                     .aggregate_bytes = nullptr},
-                                                    [&count](const QJsonObject& object) {
-                                                        if (transcriptLineIsUserPrompt(object)) {
-                                                            ++count;
-                                                        }
-                                                    });
+    const bool loaded = detail::visitSessionRecords(
+        {
+            .path = path,
+            .label = QStringLiteral("Transcript"),
+            .file_cap = kMaxTranscriptJsonlBytes,
+            .error_message = error,
+            .aggregate_bytes = nullptr,
+        },
+        [&count](const QJsonObject& object) {
+            if (transcriptLineIsUserPrompt(object)) {
+                ++count;
+            }
+        });
     if (!loaded) {
         return std::nullopt;
     }
@@ -918,32 +923,39 @@ bool searchSessionFiles(const AiSessionInfo& session,
                         QString* error_message) {
     const QString transcript_path =
         QDir(session.path).filePath(QString::fromLatin1(kTranscriptFile));
-    if (!detail::visitSessionRecords({.path = transcript_path,
-                                      .label = QStringLiteral("Transcript"),
-                                      .file_cap = kMaxTranscriptJsonlBytes,
-                                      .error_message = error_message,
-                                      .aggregate_bytes = aggregate_bytes},
-                                     [&](const QJsonObject& object) {
-                                         const QString text = QStringLiteral("%1 %2").arg(
-                                             object.value(QStringLiteral("role")).toString(),
-                                             object.value(QStringLiteral("text")).toString());
-                                         appendSearchHit(results,
-                                                         session,
-                                                         {.m_source = QStringLiteral("transcript"),
-                                                          .m_text = text,
-                                                          .m_query = query,
-                                                          .m_timestamp = objectTimestamp(object)});
-                                     })) {
+    if (!detail::visitSessionRecords(
+            {
+                .path = transcript_path,
+                .label = QStringLiteral("Transcript"),
+                .file_cap = kMaxTranscriptJsonlBytes,
+                .error_message = error_message,
+                .aggregate_bytes = aggregate_bytes,
+            },
+            [&](const QJsonObject& object) {
+                const QString text =
+                    QStringLiteral("%1 %2").arg(object.value(QStringLiteral("role")).toString(),
+                                                object.value(QStringLiteral("text")).toString());
+                appendSearchHit(results,
+                                session,
+                                {
+                                    .m_source = QStringLiteral("transcript"),
+                                    .m_text = text,
+                                    .m_query = query,
+                                    .m_timestamp = objectTimestamp(object),
+                                });
+            })) {
         return false;
     }
 
     const QString commands_path = QDir(session.path).filePath(QString::fromLatin1(kCommandsFile));
     return detail::visitSessionRecords(
-        {.path = commands_path,
-         .label = QStringLiteral("Command log"),
-         .file_cap = kMaxCommandsJsonlBytes,
-         .error_message = error_message,
-         .aggregate_bytes = aggregate_bytes},
+        {
+            .path = commands_path,
+            .label = QStringLiteral("Command log"),
+            .file_cap = kMaxCommandsJsonlBytes,
+            .error_message = error_message,
+            .aggregate_bytes = aggregate_bytes,
+        },
         [&](const QJsonObject& object) {
             const QString result_text =
                 QString::fromUtf8(QJsonDocument(object.value(QStringLiteral("result")).toObject())
@@ -952,10 +964,12 @@ bool searchSessionFiles(const AiSessionInfo& session,
                 object.value(QStringLiteral("command")).toString(), result_text);
             appendSearchHit(results,
                             session,
-                            {.m_source = QStringLiteral("command"),
-                             .m_text = text,
-                             .m_query = query,
-                             .m_timestamp = objectTimestamp(object)});
+                            {
+                                .m_source = QStringLiteral("command"),
+                                .m_text = text,
+                                .m_query = query,
+                                .m_timestamp = objectTimestamp(object),
+                            });
         });
 }
 
@@ -1258,17 +1272,20 @@ QStringList ConversationStore::loadTranscriptLines(const QString& session_id,
         return lines;
     }
     const QString path = QDir(session_path).filePath(QString::fromLatin1(kTranscriptFile));
-    if (!detail::visitSessionRecords({.path = path,
-                                      .label = QStringLiteral("Transcript"),
-                                      .file_cap = kMaxTranscriptJsonlBytes,
-                                      .error_message = error_message,
-                                      .aggregate_bytes = nullptr},
-                                     [&lines](const QJsonObject& object) {
-                                         const auto line = transcriptDisplayLine(object);
-                                         if (line.has_value()) {
-                                             lines.append(*line);
-                                         }
-                                     })) {
+    if (!detail::visitSessionRecords(
+            {
+                .path = path,
+                .label = QStringLiteral("Transcript"),
+                .file_cap = kMaxTranscriptJsonlBytes,
+                .error_message = error_message,
+                .aggregate_bytes = nullptr,
+            },
+            [&lines](const QJsonObject& object) {
+                const auto line = transcriptDisplayLine(object);
+                if (line.has_value()) {
+                    lines.append(*line);
+                }
+            })) {
         lines.clear();
     }
     return lines;
@@ -1286,11 +1303,13 @@ QString ConversationStore::latestAssistantResponseId(const QString& session_id,
     }
     const QString path = QDir(session_path).filePath(QString::fromLatin1(kTranscriptFile));
     if (!detail::visitSessionRecords(
-            {.path = path,
-             .label = QStringLiteral("Transcript"),
-             .file_cap = kMaxTranscriptJsonlBytes,
-             .error_message = error_message,
-             .aggregate_bytes = nullptr},
+            {
+                .path = path,
+                .label = QStringLiteral("Transcript"),
+                .file_cap = kMaxTranscriptJsonlBytes,
+                .error_message = error_message,
+                .aggregate_bytes = nullptr,
+            },
             [&latest](const QJsonObject& object) {
                 const QString role =
                     object.value(QStringLiteral("role")).toString().trimmed().toLower();
@@ -1334,10 +1353,12 @@ QVector<AiSessionSearchResult> ConversationStore::searchSessions(const QString& 
         const auto& session = sessions.at(i);
         appendSearchHit(&results,
                         session,
-                        {.m_source = QStringLiteral("manifest"),
-                         .m_text = session.title,
-                         .m_query = term,
-                         .m_timestamp = session.updated_at});
+                        {
+                            .m_source = QStringLiteral("manifest"),
+                            .m_text = session.title,
+                            .m_query = term,
+                            .m_timestamp = session.updated_at,
+                        });
         if (!searchSessionFiles(session, term, &results, &aggregate_bytes, error_message)) {
             results.clear();
             return results;
@@ -1681,7 +1702,7 @@ ConversationStore::ArtifactRenameOutcome ConversationStore::renameArtifactDirect
     if (old_name == new_name || !QDir(artifacts_root).exists()) {
         return ArtifactRenameOutcome::NoChange;
     }
-    QDir root_dir(artifacts_root);
+    const QDir root_dir(artifacts_root);
     const QString old_path = root_dir.filePath(old_name);
     const QString new_path = root_dir.filePath(new_name);
     // A case-only rename ("Foo" -> "foo") produces different names but the same
@@ -1891,10 +1912,11 @@ QString ConversationStore::artifactRootDirectory(QString* error_message) const {
 
 detail::StoreDirectoryPin ConversationStore::pinnedArtifactDirectoryPin(
     const QString& subdir, QString* error_message) const {
-    QStringList components{m_current_session.id,
-                           QStringLiteral("artifacts"),
-                           safeArtifactDirectoryName(m_current_session.title,
-                                                     m_current_session.id)};
+    QStringList components{
+        m_current_session.id,
+        QStringLiteral("artifacts"),
+        safeArtifactDirectoryName(m_current_session.title, m_current_session.id),
+    };
     if (!subdir.isEmpty()) {
         const auto nested = artifactSubdirComponents(subdir, error_message);
         if (!nested) {
@@ -1943,7 +1965,7 @@ QString ConversationStore::artifactPath(const QString& subdir,
     // returns an absolute path verbatim and does not resolve "..", so without this
     // an artifact write could overwrite an arbitrary file.
     const QString base = QDir::cleanPath(dir);
-    const QString resolved = QDir::cleanPath(QDir(dir).filePath(filename));
+    QString resolved = QDir::cleanPath(QDir(dir).filePath(filename));
     // An empty or dot-only filename resolves to the DIRECTORY itself, which the containment
     // check below then accepts (resolved == base) and returns as a successful FILE path. The
     // caller opens it, and a write to a directory fails at a point where the error no longer
@@ -2115,7 +2137,7 @@ QString ConversationStore::sessionPath(const QString& session_id) const {
     // root. Fail closed with an empty path so downstream file ops simply find nothing
     // rather than reading/writing outside the session tree.
     const QString base = QDir::cleanPath(m_root_dir);
-    const QString resolved = QDir::cleanPath(QDir(m_root_dir).filePath(session_id));
+    QString resolved = QDir::cleanPath(QDir(m_root_dir).filePath(session_id));
     if (resolved == base || !resolved.startsWith(base + QLatin1Char('/'))) {
         return {};
     }

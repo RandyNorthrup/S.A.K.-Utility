@@ -15,6 +15,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -39,18 +40,22 @@ namespace {
 // -- result + schema helpers (module-local, mirroring win32_mcp_tools) -------
 
 ToolResult jsonResult(const QJsonObject& object) {
-    return {.text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
-            .is_error = false,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
+        .is_error = false,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 ToolResult errorResult(const QString& message) {
-    return {.text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
-                        .toJson(QJsonDocument::Compact),
-            .is_error = true,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
+                    .toJson(QJsonDocument::Compact),
+        .is_error = true,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 ToolResult imageResult(const QString& base64, const QString& summary) {
@@ -63,31 +68,41 @@ ToolResult imageResult(const QString& base64, const QString& summary) {
 }
 
 QJsonObject stringProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject typedProperty(const QString& type, const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), type},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), type},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject boolProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("boolean")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject toolSchema(const QJsonObject& properties, const QJsonArray& required) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"), required},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {QStringLiteral("required"), required},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject toolEntry(const QString& name, const QString& description, const QJsonObject& schema) {
-    return QJsonObject{{QStringLiteral("name"), name},
-                       {QStringLiteral("description"), description},
-                       {QStringLiteral("inputSchema"), schema}};
+    return QJsonObject{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("description"), description},
+        {QStringLiteral("inputSchema"), schema},
+    };
 }
 
 // -- window lookup -----------------------------------------------------------
@@ -210,16 +225,18 @@ QString encodePng(const uchar* bits, int width, int height) {
 // grab primitive. Returns empty and sets *err on failure or an over-cap result.
 QString captureToBase64(void* hwnd, const RECT& rect, QString* err) {
     CaptureBits bits;
-    const CaptureRequest req{.hwnd = hwnd,
-                             .left = rect.left,
-                             .top = rect.top,
-                             .right = rect.right,
-                             .bottom = rect.bottom,
-                             .max_edge = kCaptureFullEdge};
+    const CaptureRequest req{
+        .hwnd = hwnd,
+        .left = rect.left,
+        .top = rect.top,
+        .right = rect.right,
+        .bottom = rect.bottom,
+        .max_edge = kCaptureFullEdge,
+    };
     if (!captureBgra(req, bits, *err)) {
         return {};
     }
-    const QString base64 =
+    QString base64 =
         encodePng(reinterpret_cast<const uchar*>(bits.bgra.constData()), bits.width, bits.height);
     if (base64.isEmpty()) {
         *err = QStringLiteral("Failed to encode the capture as PNG.");
@@ -259,7 +276,7 @@ ToolResult toolCaptureWindow(const QJsonObject& args) {
                            .arg(windowTitleOf(hwnd)));
 }
 
-ToolResult toolCaptureScreen(const QJsonObject&) {
+ToolResult toolCaptureScreen(const QJsonObject& /*unused*/) {
     const int x = GetSystemMetrics(SM_XVIRTUALSCREEN);
     const int y = GetSystemMetrics(SM_YVIRTUALSCREEN);
     const int w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
@@ -274,7 +291,10 @@ ToolResult toolCaptureScreen(const QJsonObject&) {
         b64, QStringLiteral("Captured a %1x%2 PNG of the full virtual screen.").arg(w).arg(h));
 }
 
-BOOL CALLBACK collectMonitorRectProc(HMONITOR monitor, HDC, LPRECT, LPARAM param) {
+BOOL CALLBACK collectMonitorRectProc(HMONITOR monitor,
+                                     HDC /*unused*/,
+                                     LPRECT /*unused*/,
+                                     LPARAM param) {
     auto* rects = reinterpret_cast<QVector<RECT>*>(param);
     MONITORINFO info{};
     info.cbSize = sizeof(info);
@@ -384,7 +404,7 @@ const char* controlTypeName(CONTROLTYPEID id) {
         int m_id;
         const char* m_name;
     };
-    static const Row kRows[] = {
+    static const auto kRows = std::to_array<Row>({
         {.m_id = UIA_ButtonControlTypeId, .m_name = "button"},
         {.m_id = UIA_CheckBoxControlTypeId, .m_name = "checkbox"},
         {.m_id = UIA_ComboBoxControlTypeId, .m_name = "combobox"},
@@ -421,7 +441,7 @@ const char* controlTypeName(CONTROLTYPEID id) {
         {.m_id = UIA_TableControlTypeId, .m_name = "table"},
         {.m_id = UIA_TitleBarControlTypeId, .m_name = "titlebar"},
         {.m_id = UIA_SeparatorControlTypeId, .m_name = "separator"},
-    };
+    });
     for (const auto& row : kRows) {
         if (row.m_id == id) {
             return row.m_name;
@@ -475,7 +495,7 @@ QString readToggleState(IUIAutomationElement* element) {
 // A control's most useful single value: its editable/selected text if any, else its toggle
 // state. Empty when the control carries neither (a plain button, label, or group).
 QString readElementValue(IUIAutomationElement* element) {
-    const QString value = readValuePattern(element);
+    QString value = readValuePattern(element);
     if (!value.isEmpty()) {
         return value;
     }
@@ -586,11 +606,13 @@ QString inspectHwnd(HWND hwnd,
     if (FAILED(automation->get_ControlViewWalker(&walker)) || (walker == nullptr)) {
         return QStringLiteral("The UI Automation control view is unavailable.");
     }
-    WalkState state{.m_nodes = &out,
-                    .m_walker = walker.Get(),
-                    .m_max_depth = max_depth,
-                    .m_truncated = false,
-                    .m_elements = elements};
+    WalkState state{
+        .m_nodes = &out,
+        .m_walker = walker.Get(),
+        .m_max_depth = max_depth,
+        .m_truncated = false,
+        .m_elements = elements,
+    };
     walkElement(state, root.Get(), 0);
     truncated = state.m_truncated;
     return {};
@@ -657,7 +679,11 @@ QVector<UiaRefNode> toRefNodes(const QVector<UiaNode>& nodes) {
     out.reserve(nodes.size());
     for (const UiaNode& node : nodes) {
         out.append(UiaRefNode{
-            .role = node.m_role, .name = node.m_name, .left = node.m_left, .top = node.m_top});
+            .role = node.m_role,
+            .name = node.m_name,
+            .left = node.m_left,
+            .top = node.m_top,
+        });
     }
     return out;
 }
@@ -677,13 +703,18 @@ ToolResult toolUiaInspectWindow(const QJsonObject& args) {
         return errorResult(err);
     }
     g_uia_snapshot = UiaSnapshot{
-        .m_hwnd = hwnd, .m_title = windowTitleOf(hwnd), .m_nodes = nodes, .m_depth = depth};
-    return jsonResult(
-        QJsonObject{{QStringLiteral("window"), windowTitleOf(hwnd)},
-                    {QStringLiteral("hwnd"), QString::number(reinterpret_cast<quintptr>(hwnd))},
-                    {QStringLiteral("count"), nodes.size()},
-                    {QStringLiteral("truncated"), truncated},
-                    {QStringLiteral("outline"), buildOutline(nodes)}});
+        .m_hwnd = hwnd,
+        .m_title = windowTitleOf(hwnd),
+        .m_nodes = nodes,
+        .m_depth = depth,
+    };
+    return jsonResult(QJsonObject{
+        {QStringLiteral("window"), windowTitleOf(hwnd)},
+        {QStringLiteral("hwnd"), QString::number(reinterpret_cast<quintptr>(hwnd))},
+        {QStringLiteral("count"), nodes.size()},
+        {QStringLiteral("truncated"), truncated},
+        {QStringLiteral("outline"), buildOutline(nodes)},
+    });
 }
 
 ToolResult toolUiaFindControl(const QJsonObject& args) {
@@ -716,16 +747,20 @@ ToolResult toolUiaFindControl(const QJsonObject& args) {
         if (!type_filter.isEmpty() && node.m_role != type_filter) {
             continue;
         }
-        matches.append(QJsonObject{{QStringLiteral("ref"), i},
-                                   {QStringLiteral("role"), node.m_role},
-                                   {QStringLiteral("name"), node.m_name},
-                                   {QStringLiteral("value"), node.m_value},
-                                   {QStringLiteral("enabled"), node.m_enabled}});
+        matches.append(QJsonObject{
+            {QStringLiteral("ref"), i},
+            {QStringLiteral("role"), node.m_role},
+            {QStringLiteral("name"), node.m_name},
+            {QStringLiteral("value"), node.m_value},
+            {QStringLiteral("enabled"), node.m_enabled},
+        });
     }
-    return jsonResult(QJsonObject{{QStringLiteral("window"), windowTitleOf(hwnd)},
-                                  {QStringLiteral("count"), matches.size()},
-                                  {QStringLiteral("matches"), matches},
-                                  {QStringLiteral("tree_truncated"), truncated}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("window"), windowTitleOf(hwnd)},
+        {QStringLiteral("count"), matches.size()},
+        {QStringLiteral("matches"), matches},
+        {QStringLiteral("tree_truncated"), truncated},
+    });
 }
 
 // Guard the stored snapshot before a ref lookup: it must exist and still describe a live
@@ -775,12 +810,14 @@ ToolResult toolUiaGetControlValue(const QJsonObject& args) {
     }
     const UiaNode& node = nodes[ref];
     g_uia_snapshot.m_nodes = nodes;  // keep the stored tree aligned with what we just read
-    return jsonResult(QJsonObject{{QStringLiteral("ref"), ref},
-                                  {QStringLiteral("role"), node.m_role},
-                                  {QStringLiteral("name"), node.m_name},
-                                  {QStringLiteral("value"), node.m_value},
-                                  {QStringLiteral("enabled"), node.m_enabled},
-                                  {QStringLiteral("offscreen"), node.m_offscreen}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ref"), ref},
+        {QStringLiteral("role"), node.m_role},
+        {QStringLiteral("name"), node.m_name},
+        {QStringLiteral("value"), node.m_value},
+        {QStringLiteral("enabled"), node.m_enabled},
+        {QStringLiteral("offscreen"), node.m_offscreen},
+    });
 }
 
 // Programmatic activation via UI Automation patterns (no cursor movement): Invoke a button/menu
@@ -791,7 +828,7 @@ ToolResult toolUiaGetControlValue(const QJsonObject& args) {
 enum class PatternResult {
     Absent,
     Done,
-    Failed
+    Failed,
 };
 
 PatternResult tryInvoke(IUIAutomationElement* element, HRESULT& hr) {
@@ -908,11 +945,13 @@ ToolResult toolUiaClickControl(const QJsonObject& args) {
     }
     g_uia_snapshot.m_nodes = nodes;
     const UiaNode& node = nodes[ref];
-    return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
-                                  {QStringLiteral("ref"), ref},
-                                  {QStringLiteral("action"), action},
-                                  {QStringLiteral("role"), node.m_role},
-                                  {QStringLiteral("name"), node.m_name}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("ref"), ref},
+        {QStringLiteral("action"), action},
+        {QStringLiteral("role"), node.m_role},
+        {QStringLiteral("name"), node.m_name},
+    });
 }
 
 QString focusedWindowTitle(IUIAutomationElement* element) {
@@ -924,7 +963,7 @@ QString focusedWindowTitle(IUIAutomationElement* element) {
     return windowTitleOf(root != nullptr ? root : static_cast<HWND>(native));
 }
 
-ToolResult toolUiaGetFocused(const QJsonObject&) {
+ToolResult toolUiaGetFocused(const QJsonObject& /*unused*/) {
     const ComApartment com;
     ComPtr<IUIAutomation> automation;
     if (FAILED(CoCreateInstance(
@@ -937,11 +976,13 @@ ToolResult toolUiaGetFocused(const QJsonObject&) {
         return errorResult(QStringLiteral("No UI element currently has focus."));
     }
     const UiaNode node = describeElement(element.Get(), 0);
-    return jsonResult(QJsonObject{{QStringLiteral("role"), node.m_role},
-                                  {QStringLiteral("name"), node.m_name},
-                                  {QStringLiteral("value"), node.m_value},
-                                  {QStringLiteral("enabled"), node.m_enabled},
-                                  {QStringLiteral("window"), focusedWindowTitle(element.Get())}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("role"), node.m_role},
+        {QStringLiteral("name"), node.m_name},
+        {QStringLiteral("value"), node.m_value},
+        {QStringLiteral("enabled"), node.m_enabled},
+        {QStringLiteral("window"), focusedWindowTitle(element.Get())},
+    });
 }
 
 // -- dialog dismissal --------------------------------------------------------
@@ -960,10 +1001,12 @@ QVector<DialogButton> buttonsFromNodes(const QVector<UiaNode>& nodes) {
     QVector<ButtonNode> views;
     views.reserve(nodes.size());
     for (const UiaNode& node : nodes) {
-        views.append(ButtonNode{.role = node.m_role,
-                                .name = node.m_name,
-                                .enabled = node.m_enabled,
-                                .offscreen = node.m_offscreen});
+        views.append(ButtonNode{
+            .role = node.m_role,
+            .name = node.m_name,
+            .enabled = node.m_enabled,
+            .offscreen = node.m_offscreen,
+        });
     }
     return collectButtons(views);
 }
@@ -1003,10 +1046,12 @@ ToolResult toolDismissDialog(const QJsonObject& args) {
     if (!invoke_err.isEmpty()) {
         return errorResult(invoke_err);
     }
-    return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
-                                  {QStringLiteral("action"), action},
-                                  {QStringLiteral("button"), nodes[index].m_name},
-                                  {QStringLiteral("window"), windowTitleOf(hwnd)}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("action"), action},
+        {QStringLiteral("button"), nodes[index].m_name},
+        {QStringLiteral("window"), windowTitleOf(hwnd)},
+    });
 }
 
 void appendUiaTools(QJsonArray& tools) {
@@ -1019,13 +1064,20 @@ void appendUiaTools(QJsonArray& tools) {
             "window by title substring, or set foreground=true to inspect the active pop-up."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("window_title"),
-                 stringProperty(QStringLiteral("Title substring of the target window."))},
-                {QStringLiteral("foreground"),
-                 boolProperty(QStringLiteral("Inspect the active window (title-less pop-ups)."))},
-                {QStringLiteral("max_depth"),
-                 typedProperty(QStringLiteral("integer"),
-                               QStringLiteral("Optional tree depth cap (default/max 40)."))}},
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring of the target window.")),
+                },
+                {
+                    QStringLiteral("foreground"),
+                    boolProperty(QStringLiteral("Inspect the active window (title-less pop-ups).")),
+                },
+                {
+                    QStringLiteral("max_depth"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Optional tree depth cap (default/max 40).")),
+                },
+            },
             QJsonArray{})));
     tools.append(toolEntry(
         QStringLiteral("uia_find_control"),
@@ -1034,24 +1086,41 @@ void appendUiaTools(QJsonArray& tools) {
             "(case-insensitive), optionally filtered by control_type (button, checkbox, "
             "edit, menuitem, tabitem, ...). Returns matching refs with role/name/value."),
         toolSchema(
-            QJsonObject{{QStringLiteral("window_title"),
-                         stringProperty(QStringLiteral("Title substring of the target window."))},
-                        {QStringLiteral("foreground"),
-                         boolProperty(QStringLiteral("Search the active window instead."))},
-                        {QStringLiteral("name"),
-                         stringProperty(QStringLiteral("Accessible-name substring to match."))},
-                        {QStringLiteral("control_type"),
-                         stringProperty(QStringLiteral("Optional control-type name to require."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring of the target window.")),
+                },
+                {
+                    QStringLiteral("foreground"),
+                    boolProperty(QStringLiteral("Search the active window instead.")),
+                },
+                {
+                    QStringLiteral("name"),
+                    stringProperty(QStringLiteral("Accessible-name substring to match.")),
+                },
+                {
+                    QStringLiteral("control_type"),
+                    stringProperty(QStringLiteral("Optional control-type name to require.")),
+                },
+            },
             QJsonArray{QStringLiteral("name")})));
+}
+
+void appendUiaControlTools(QJsonArray& tools) {
     tools.append(toolEntry(
         QStringLiteral("uia_get_control_value"),
         QStringLiteral("Read one control's current value/name/enabled/toggle state by its ref from "
                        "the most recent uia_inspect_window. Re-reads the live control and refuses "
                        "if the tree changed since inspection."),
         toolSchema(
-            QJsonObject{{QStringLiteral("ref"),
-                         typedProperty(QStringLiteral("integer"),
-                                       QStringLiteral("Ref index from uia_inspect_window."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("ref"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Ref index from uia_inspect_window.")),
+                },
+            },
             QJsonArray{QStringLiteral("ref")})));
     tools.append(toolEntry(
         QStringLiteral("uia_get_focused"),
@@ -1066,9 +1135,13 @@ void appendUiaTools(QJsonArray& tools) {
                        "Re-checks the tree and refuses if the ref drifted. Preferred over "
                        "click_text/mouse_click when the target has a ref."),
         toolSchema(
-            QJsonObject{{QStringLiteral("ref"),
-                         typedProperty(QStringLiteral("integer"),
-                                       QStringLiteral("Ref index from uia_inspect_window."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("ref"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Ref index from uia_inspect_window.")),
+                },
+            },
             QJsonArray{QStringLiteral("ref")})));
 }
 
@@ -1084,13 +1157,20 @@ void appendDialogTools(QJsonArray& tools) {
             "specific caption. Never presses Cancel/No/Quit unless you name it in 'button'."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("foreground"),
-                 boolProperty(QStringLiteral("Target the active window (title-less pop-ups)."))},
-                {QStringLiteral("window_title"),
-                 stringProperty(QStringLiteral("Title substring of the target window."))},
-                {QStringLiteral("button"),
-                 stringProperty(QStringLiteral(
-                     "Optional caption substring to invoke instead of the auto affirmative."))}},
+                {
+                    QStringLiteral("foreground"),
+                    boolProperty(QStringLiteral("Target the active window (title-less pop-ups).")),
+                },
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring of the target window.")),
+                },
+                {
+                    QStringLiteral("button"),
+                    stringProperty(QStringLiteral(
+                        "Optional caption substring to invoke instead of the auto affirmative.")),
+                },
+            },
             QJsonArray{})));
 }
 
@@ -1104,10 +1184,16 @@ void appendCaptureTools(QJsonArray& tools) {
                        "foreground=true to grab the active pop-up (which often has no title). "
                        "Fails if the window is minimized."),
         toolSchema(
-            QJsonObject{{QStringLiteral("window_title"),
-                         stringProperty(QStringLiteral("Title substring to match."))},
-                        {QStringLiteral("foreground"),
-                         boolProperty(QStringLiteral("Capture the active window instead."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring to match.")),
+                },
+                {
+                    QStringLiteral("foreground"),
+                    boolProperty(QStringLiteral("Capture the active window instead.")),
+                },
+            },
             QJsonArray{})));
     tools.append(toolEntry(
         QStringLiteral("capture_screen"),
@@ -1117,9 +1203,13 @@ void appendCaptureTools(QJsonArray& tools) {
         QStringLiteral("capture_monitor"),
         QStringLiteral("Capture a PNG screenshot of one monitor by its index from list_monitors."),
         toolSchema(
-            QJsonObject{{QStringLiteral("index"),
-                         typedProperty(QStringLiteral("integer"),
-                                       QStringLiteral("Monitor index from list_monitors."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("index"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Monitor index from list_monitors.")),
+                },
+            },
             QJsonArray{QStringLiteral("index")})));
 }
 
@@ -1128,7 +1218,7 @@ struct DesktopHandler {
     ToolResult (*m_fn)(const QJsonObject&) = nullptr;
 };
 
-const DesktopHandler kDesktopHandlers[] = {
+constexpr auto kDesktopHandlers = std::to_array<DesktopHandler>({
     {.m_name = QLatin1String("capture_window"), .m_fn = toolCaptureWindow},
     {.m_name = QLatin1String("capture_screen"), .m_fn = toolCaptureScreen},
     {.m_name = QLatin1String("capture_monitor"), .m_fn = toolCaptureMonitor},
@@ -1138,7 +1228,7 @@ const DesktopHandler kDesktopHandlers[] = {
     {.m_name = QLatin1String("uia_get_focused"), .m_fn = toolUiaGetFocused},
     {.m_name = QLatin1String("uia_click_control"), .m_fn = toolUiaClickControl},
     {.m_name = QLatin1String("dismiss_dialog"), .m_fn = toolDismissDialog},
-};
+});
 
 }  // namespace
 
@@ -1146,6 +1236,7 @@ QJsonArray desktopToolCatalog() {
     QJsonArray tools;
     appendCaptureTools(tools);
     appendUiaTools(tools);
+    appendUiaControlTools(tools);
     appendDialogTools(tools);
     return tools;
 }

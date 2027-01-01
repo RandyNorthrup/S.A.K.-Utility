@@ -22,6 +22,7 @@
 #include <QRegularExpression>
 #include <QTextStream>
 
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -42,7 +43,7 @@ QString contentIdForAttachmentName(const PstItemDetail& item, const QString& nam
             return att.content_id;
         }
     }
-    return QString();
+    return {};
 }
 
 /// Escape HTML special characters
@@ -211,10 +212,8 @@ QVector<QPair<QString, QByteArray>> attachmentsNotInBody(
 // Construction
 // ============================================================================
 
-HtmlEmailWriter::HtmlEmailWriter(const QString& output_dir,
-                                 bool prefix_with_date,
-                                 bool preserve_folders)
-    : m_output_dir(output_dir)
+HtmlEmailWriter::HtmlEmailWriter(QString output_dir, bool prefix_with_date, bool preserve_folders)
+    : m_output_dir(std::move(output_dir))
     , m_prefix_with_date(prefix_with_date)
     , m_preserve_folders(preserve_folders) {}
 
@@ -270,7 +269,7 @@ std::expected<QString, error_code> HtmlEmailWriter::writeMessage(
     if (!dir_result) {
         return std::unexpected(dir_result.error());
     }
-    const QString dir_path = *dir_result;
+    const QString& dir_path = *dir_result;
 
     QString filename = sanitizeFilename(item.subject, item.date);
 

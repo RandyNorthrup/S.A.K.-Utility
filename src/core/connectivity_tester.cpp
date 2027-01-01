@@ -21,9 +21,11 @@
 #include <QVariant>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <numeric>
+#include <vector>
 
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
@@ -40,7 +42,7 @@ constexpr WORD kWinsockMinorVersion = 2;
 // Dynamic-property key holding a non-zero WSAStartup error code. Stored as a per-instance dynamic
 // property (the header is not modified) so the destructor can skip an unbalanced WSACleanup and
 // operations can fail closed with the real Winsock error instead of a misleading resolve failure.
-constexpr char kWsaInitErrorProperty[] = "sak_wsaInitError";
+constexpr const char* kWsaInitErrorProperty = "sak_wsaInitError";
 
 void updateHopStats(sak::MtrHopStats& stats,
                     const sak::PingReply& reply,
@@ -101,9 +103,9 @@ void computePingStats(PingResult& result, const QVector<double>& rtts) {
 QString ipv4AddressToString(IPAddr address) {
     IN_ADDR reply_addr;
     reply_addr.S_un.S_addr = address;
-    char ipBuf[INET_ADDRSTRLEN] = {};
-    inet_ntop(AF_INET, &reply_addr, ipBuf, sizeof(ipBuf));
-    return QString::fromLatin1(ipBuf);
+    std::array<char, INET_ADDRSTRLEN> ip_buf{};
+    inet_ntop(AF_INET, &reply_addr, ip_buf.data(), sizeof(ip_buf));
+    return QString::fromLatin1(ip_buf.data());
 }
 
 bool isTtlExpiredStatus(ULONG status) {
@@ -124,31 +126,34 @@ void applyTtlExpiredEcho(PingReply& reply, const ICMP_ECHO_REPLY& echo_reply) {
     reply.errorMessage = QStringLiteral("TTL expired");
 }
 
-// Translate a completed IcmpSendEcho into a PingReply. A zero numReplies is ambiguous -- a real
-// timeout or a local API failure -- so the already-captured sendError, not the zero itself,
+// Translate a completed IcmpSendEcho into a PingReply. A zero num_replies is ambiguous -- a real
+// timeout or a local API failure -- so the already-captured send_error, not the zero itself,
 // decides which is reported.
-void settleEchoOutcome(
-    PingReply& reply, char* replyBuffer, DWORD numReplies, DWORD sendError, double elapsedMs) {
-    if (numReplies > 0) {
-        auto* echoReply = reinterpret_cast<PICMP_ECHO_REPLY>(replyBuffer);
+void settleEchoOutcome(PingReply& reply,
+                       const char* reply_buffer,
+                       DWORD num_replies,
+                       DWORD send_error,
+                       double elapsed_ms) {
+    if (num_replies > 0) {
+        const auto* echo_reply = reinterpret_cast<const ICMP_ECHO_REPLY*>(reply_buffer);
 
-        if (echoReply->Status == IP_SUCCESS) {
-            applySuccessfulEcho(reply, *echoReply);
-        } else if (isTtlExpiredStatus(echoReply->Status)) {
-            applyTtlExpiredEcho(reply, *echoReply);
+        if (echo_reply->Status == IP_SUCCESS) {
+            applySuccessfulEcho(reply, *echo_reply);
+        } else if (isTtlExpiredStatus(echo_reply->Status)) {
+            applyTtlExpiredEcho(reply, *echo_reply);
         } else {
             reply.success = false;
-            reply.errorMessage = QStringLiteral("ICMP error status %1").arg(echoReply->Status);
+            reply.errorMessage = QStringLiteral("ICMP error status %1").arg(echo_reply->Status);
         }
     } else {
         reply.success = false;
-        reply.rttMs = elapsedMs;
+        reply.rttMs = elapsed_ms;
         // A genuine timeout keeps its "Request timed out" label (probeHop/updateHopStats do not
         // key on it, only on "TTL expired"); any other zero-return is a real API failure and is
         // surfaced as such instead of being falsified as a timeout.
-        reply.errorMessage = (sendError == IP_REQ_TIMED_OUT || sendError == 0)
+        reply.errorMessage = (send_error == IP_REQ_TIMED_OUT || send_error == 0)
                                  ? QStringLiteral("Request timed out")
-                                 : QStringLiteral("ICMP echo failed (error %1)").arg(sendError);
+                                 : QStringLiteral("ICMP echo failed (error %1)").arg(send_error);
     }
 }
 
@@ -232,7 +237,7 @@ QString ConnectivityTester::resolveTargetIpOrEmitError(const QString& target,
         return {};
     }
 
-    const QString trimmed = target.trimmed();
+    QString trimmed = target.trimmed();
     if (trimmed.isEmpty()) {
         Q_EMIT errorOccurred(QStringLiteral("%1 target cannot be empty").arg(operation));
         return {};
@@ -308,9 +313,9 @@ QString ConnectivityTester::resolveHostname(const QString& hostname) {
     QString ip;
     if (result != nullptr) {
         auto* sa = reinterpret_cast<sockaddr_in*>(result->ai_addr);
-        char ipBuf[INET_ADDRSTRLEN] = {};
-        inet_ntop(AF_INET, &sa->sin_addr, ipBuf, sizeof(ipBuf));
-        ip = QString::fromLatin1(ipBuf);
+        std::array<char, INET_ADDRSTRLEN> ip_buf{};
+        inet_ntop(AF_INET, &sa->sin_addr, ip_buf.data(), sizeof(ip_buf));
+        ip = QString::fromLatin1(ip_buf.data());
     }
     freeaddrinfo(result);
     return ip;
@@ -321,10 +326,15 @@ QString ConnectivityTester::reverseResolve(const QString& ip) {
     sa.sin_family = AF_INET;
     inet_pton(AF_INET, ip.toLatin1().constData(), &sa.sin_addr);
 
-    char host[NI_MAXHOST] = {};
-    if (getnameinfo(
-            reinterpret_cast<sockaddr*>(&sa), sizeof(sa), host, sizeof(host), nullptr, 0, 0) == 0) {
-        QString result = QString::fromUtf8(host);
+    std::array<char, NI_MAXHOST> host{};
+    if (getnameinfo(reinterpret_cast<sockaddr*>(&sa),
+                    sizeof(sa),
+                    host.data(),
+                    sizeof(host),
+                    nullptr,
+                    0,
+                    0) == 0) {
+        QString result = QString::fromUtf8(host.data());
         if (result != ip) {
             return result;
         }
@@ -362,22 +372,21 @@ PingReply ConnectivityTester::sendIcmpEcho(const QString& target_ip,
 
     // Send buffer
     const auto sendSize = static_cast<size_t>(std::max(packetSize, 1));
-    auto sendData = std::make_unique<char[]>(sendSize);
-    std::fill_n(sendData.get(), sendSize, static_cast<char>(kFillByte));
+    std::vector<char> send_data(sendSize, static_cast<char>(kFillByte));
 
     // Reply buffer
     const DWORD replySize = static_cast<DWORD>(sizeof(ICMP_ECHO_REPLY)) +
                             static_cast<DWORD>(sendSize) + kReplyExtraSize;
-    auto replyBuffer = std::make_unique<char[]>(replySize);
+    std::vector<char> reply_buffer(replySize);
 
     const auto start = std::chrono::high_resolution_clock::now();
 
     const DWORD num_replies = IcmpSendEcho(h_icmp,
                                            dest_addr.S_un.S_addr,
-                                           sendData.get(),
+                                           send_data.data(),
                                            static_cast<WORD>(sendSize),
                                            &options,
-                                           replyBuffer.get(),
+                                           reply_buffer.data(),
                                            replySize,
                                            static_cast<DWORD>(timeoutMs));
 
@@ -391,7 +400,7 @@ PingReply ConnectivityTester::sendIcmpEcho(const QString& target_ip,
     IcmpCloseHandle(h_icmp);
 
     const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
-    settleEchoOutcome(reply, replyBuffer.get(), num_replies, send_error, elapsed_ms);
+    settleEchoOutcome(reply, reply_buffer.data(), num_replies, send_error, elapsed_ms);
 
     return reply;
 }
@@ -499,8 +508,8 @@ TracerouteHop ConnectivityTester::probeHop(
     QVector<double> rtts;
     QString hop_ip;
 
-    double* rtt_slots[] = {&hop.rtt1Ms, &hop.rtt2Ms, &hop.rtt3Ms};
-    constexpr int kMaxRttSlots = 3;
+    const std::array rtt_slots{&hop.rtt1Ms, &hop.rtt2Ms, &hop.rtt3Ms};
+    const auto slot_count = static_cast<int>(rtt_slots.size());
 
     for (int probe_idx = 0; probe_idx < probes; ++probe_idx) {
         const PingReply reply =
@@ -514,9 +523,9 @@ TracerouteHop ConnectivityTester::probeHop(
             rtts.append(reply.rttMs);
         }
 
-        if (probe_idx < kMaxRttSlots) {
+        if (probe_idx < slot_count) {
             const bool has_ip = reply.success || !reply.replyFrom.isEmpty();
-            *rtt_slots[probe_idx] = has_ip ? reply.rttMs : -1.0;
+            *rtt_slots.at(probe_idx) = has_ip ? reply.rttMs : -1.0;
         }
     }
 

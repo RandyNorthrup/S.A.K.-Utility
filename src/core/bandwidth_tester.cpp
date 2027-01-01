@@ -116,7 +116,7 @@ IperfProcessResult runIperfClientProcess(const QString& program,
     std::atomic_bool done{false};
     std::atomic_bool started{false};
 
-    std::thread progress_thread([tester, durationSec, &done, &started]() {
+    std::thread progress_thread([tester, durationSec, &done, &started] {
         qint64 elapsed_ms = 0;
         while (!done.load()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(kIperfProgressPollMs));
@@ -126,7 +126,7 @@ IperfProcessResult runIperfClientProcess(const QString& program,
             elapsed_ms += kIperfProgressPollMs;
             QMetaObject::invokeMethod(
                 tester,
-                [tester, durationSec, elapsed_ms]() {
+                [tester, durationSec, elapsed_ms] {
                     Q_EMIT tester->testProgress(0.0,
                                                 static_cast<double>(elapsed_ms) /
                                                     kMillisecondsPerSecondF,
@@ -136,13 +136,14 @@ IperfProcessResult runIperfClientProcess(const QString& program,
         }
     });
 
-    const ProcessResult process =
-        runProcessStreaming({.program = program,
-                             .args = args,
-                             .timeout_ms = kProcessTimeout,
-                             .on_output = {},
-                             .on_started = [&](qint64) { started = true; },
-                             .should_cancel = [&cancelled]() { return cancelled.load(); }});
+    const ProcessResult process = runProcessStreaming({
+        .program = program,
+        .args = args,
+        .timeout_ms = kProcessTimeout,
+        .on_output = {},
+        .on_started = [&](qint64) { started = true; },
+        .should_cancel = [&cancelled] { return cancelled.load(); },
+    });
 
     done = true;
     if (progress_thread.joinable()) {
@@ -516,7 +517,7 @@ void BandwidthTester::connectServerProcessSignals(const QString& ruleName, uint1
                 Q_EMIT serverStopped();
             });
 
-    connect(m_serverProcess, &QProcess::started, this, [this, port]() {
+    connect(m_serverProcess, &QProcess::started, this, [this, port] {
         Q_EMIT serverStarted(port);
     });
 
@@ -552,7 +553,7 @@ void BandwidthTester::stopIperfServer() {
 
     if (m_serverProcess->state() == QProcess::Running) {
         m_serverProcess->terminate();
-        QTimer::singleShot(kServerStartTimeout, m_serverProcess, [process = m_serverProcess]() {
+        QTimer::singleShot(kServerStartTimeout, m_serverProcess, [process = m_serverProcess] {
             if (process->state() != QProcess::NotRunning) {
                 process->kill();
             }
@@ -564,10 +565,12 @@ void BandwidthTester::stopIperfServer() {
     m_serverProcess = nullptr;
 }
 
+namespace {
+
 // Return a copy of @p config with duration/streams/UDP-bandwidth clamped to sane bands. The
 // caller-supplied values reach both the iperf3 argv and the reported result metadata, so a
 // negative, zero, or absurd value must be corrected here rather than passed through.
-static BandwidthTester::IperfConfig clampIperfConfig(const BandwidthTester::IperfConfig& config) {
+BandwidthTester::IperfConfig clampIperfConfig(const BandwidthTester::IperfConfig& config) {
     BandwidthTester::IperfConfig clamped = config;
     clamped.durationSec =
         std::clamp(config.durationSec, kMinIperfDurationSec, kMaxIperfDurationSec);
@@ -578,7 +581,7 @@ static BandwidthTester::IperfConfig clampIperfConfig(const BandwidthTester::Iper
     return clamped;
 }
 
-static QStringList buildIperfClientArgs(const BandwidthTester::IperfConfig& config) {
+QStringList buildIperfClientArgs(const BandwidthTester::IperfConfig& config) {
     QStringList args = {
         QStringLiteral("-c"),
         config.serverAddress,
@@ -600,6 +603,8 @@ static QStringList buildIperfClientArgs(const BandwidthTester::IperfConfig& conf
     }
     return args;
 }
+
+}  // namespace
 
 void BandwidthTester::runIperfTest(const IperfConfig& requested) {
     m_cancelled.store(false);
@@ -820,27 +825,27 @@ void BandwidthTester::runHttpSpeedTest() {
     }
 
     constexpr int kSampleCount = 2;
-    auto downloadMbps = measureTransferMbps(kSampleCount, [&]() -> std::pair<double, double> {
-        auto sample = downloadHttpSample(downloadUrl, kDownloadResponseCap);
+    auto download_mbps = measureTransferMbps(kSampleCount, [&] -> std::pair<double, double> {
+        const auto sample = downloadHttpSample(downloadUrl, kDownloadResponseCap);
         return {sample.bytes, sample.timeMs};
     });
-    if (!downloadMbps.has_value()) {
+    if (!download_mbps.has_value()) {
         Q_EMIT httpSpeedTestComplete(0.0, 0.0, 0.0);
         return;
     }
 
-    Q_EMIT httpSpeedTestProgress(*downloadMbps, 0.0);
+    Q_EMIT httpSpeedTestProgress(*download_mbps, 0.0);
 
     if (m_cancelled.load()) {
         Q_EMIT httpSpeedTestComplete(0.0, 0.0, 0.0);
         return;
     }
 
-    auto uploadMbps = measureTransferMbps(kSampleCount, [&]() -> std::pair<double, double> {
-        auto sample = uploadHttpSample(uploadUrl, kUploadBytes);
+    auto upload_mbps = measureTransferMbps(kSampleCount, [&] -> std::pair<double, double> {
+        const auto sample = uploadHttpSample(uploadUrl, kUploadBytes);
         return {sample.bytes, sample.timeMs};
     });
-    if (!uploadMbps.has_value()) {
+    if (!upload_mbps.has_value()) {
         Q_EMIT httpSpeedTestComplete(0.0, 0.0, 0.0);
         return;
     }
@@ -849,8 +854,8 @@ void BandwidthTester::runHttpSpeedTest() {
     // failed sums to 0 bytes / 0 time -> 0.0 Mbps here, indistinguishable from a real zero,
     // so reporting the run "complete" with one leg at 0.0 would present a failed measurement
     // as a result. Only a two-legged success is surfaced as a completed test.
-    if (*downloadMbps > 0.0 && *uploadMbps > 0.0) {
-        Q_EMIT httpSpeedTestComplete(*downloadMbps, *uploadMbps, latencyMs);
+    if (*download_mbps > 0.0 && *upload_mbps > 0.0) {
+        Q_EMIT httpSpeedTestComplete(*download_mbps, *upload_mbps, latencyMs);
     } else {
         Q_EMIT errorOccurred(
             QStringLiteral("HTTP speed test failed: download or upload reported no throughput"));
@@ -895,7 +900,7 @@ bool isLiveSakProcess(qint64 pid) {
         return false;
     }
     std::array<wchar_t, MAX_PATH> image{};
-    DWORD length = static_cast<DWORD>(image.size());
+    auto length = static_cast<DWORD>(image.size());
     DWORD exit_code = 0;
     const bool running = ::GetExitCodeProcess(process, &exit_code) != 0 &&
                          exit_code == STILL_ACTIVE &&
@@ -941,12 +946,14 @@ void BandwidthTester::removeStaleFirewallRules() {
         }
     });
     lister->start(powershell,
-                  {QStringLiteral("-NoProfile"),
-                   QStringLiteral("-NonInteractive"),
-                   QStringLiteral("-Command"),
-                   // A wildcard that matches nothing is not an error: an empty list, exit 0.
-                   QStringLiteral("Get-NetFirewallRule -DisplayName 'SAK_Utility_iPerf3_*' | "
-                                  "ForEach-Object DisplayName")});
+                  {
+                      QStringLiteral("-NoProfile"),
+                      QStringLiteral("-NonInteractive"),
+                      QStringLiteral("-Command"),
+                      // A wildcard that matches nothing is not an error: an empty list, exit 0.
+                      QStringLiteral("Get-NetFirewallRule -DisplayName 'SAK_Utility_iPerf3_*' | "
+                                     "ForEach-Object DisplayName"),
+                  });
 }
 
 QString BandwidthTester::composeNetshPath(const QString& systemRoot) {
@@ -983,7 +990,7 @@ QString netshProcessFailure(QProcess* proc, int exit_code, QProcess::ExitStatus 
 void BandwidthTester::createFirewallRule(const QString& ruleName,
                                          uint16_t port,
                                          const QHostAddress& bind_address,
-                                         FirewallRuleDone done) {
+                                         const FirewallRuleDone& done) {
     const QString netsh = resolveNetshPath();
     if (netsh.isEmpty()) {
         sak::logWarning("Cannot resolve netsh.exe path; no inbound rule for port {}", port);
@@ -1032,19 +1039,21 @@ void BandwidthTester::createFirewallRule(const QString& ruleName,
     // remote peers on the local subnet only, the address the server is bound to, and only
     // the bundled iperf3 binary.
     proc->start(netsh,
-                {QStringLiteral("advfirewall"),
-                 QStringLiteral("firewall"),
-                 QStringLiteral("add"),
-                 QStringLiteral("rule"),
-                 QStringLiteral("name=%1").arg(ruleName),
-                 QStringLiteral("dir=in"),
-                 QStringLiteral("action=allow"),
-                 QStringLiteral("protocol=tcp"),
-                 QStringLiteral("localip=%1").arg(bind_address.toString()),
-                 QStringLiteral("localport=%1").arg(port),
-                 QStringLiteral("profile=private"),
-                 QStringLiteral("remoteip=LocalSubnet"),
-                 QStringLiteral("program=%1").arg(QDir::toNativeSeparators(m_iperf3Path))});
+                {
+                    QStringLiteral("advfirewall"),
+                    QStringLiteral("firewall"),
+                    QStringLiteral("add"),
+                    QStringLiteral("rule"),
+                    QStringLiteral("name=%1").arg(ruleName),
+                    QStringLiteral("dir=in"),
+                    QStringLiteral("action=allow"),
+                    QStringLiteral("protocol=tcp"),
+                    QStringLiteral("localip=%1").arg(bind_address.toString()),
+                    QStringLiteral("localport=%1").arg(port),
+                    QStringLiteral("profile=private"),
+                    QStringLiteral("remoteip=LocalSubnet"),
+                    QStringLiteral("program=%1").arg(QDir::toNativeSeparators(m_iperf3Path)),
+                });
 }
 
 void BandwidthTester::removeFirewallRule(const QString& ruleName) {
@@ -1098,11 +1107,13 @@ void BandwidthTester::executeFirewallDelete(const QString& ruleName) {
                 proc->deleteLater();
             });
     proc->start(netsh,
-                {QStringLiteral("advfirewall"),
-                 QStringLiteral("firewall"),
-                 QStringLiteral("delete"),
-                 QStringLiteral("rule"),
-                 QStringLiteral("name=%1").arg(ruleName)});
+                {
+                    QStringLiteral("advfirewall"),
+                    QStringLiteral("firewall"),
+                    QStringLiteral("delete"),
+                    QStringLiteral("rule"),
+                    QStringLiteral("name=%1").arg(ruleName),
+                });
 }
 
 }  // namespace sak

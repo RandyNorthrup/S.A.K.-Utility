@@ -14,6 +14,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <array>
 #include <expected>
 #include <iterator>
 #include <limits>
@@ -38,10 +39,10 @@ constexpr qint64 kMaxHostManifestBytes = qint64{64} * 1024;
 // QCoreApplication is up) and in the headless MCP helper process (which has none), so on
 // Windows it resolves the path from the OS directly rather than via QCoreApplication.
 QString currentExeFilePath() {
-    wchar_t buf[MAX_PATH * kExePathBufferMultiplier];
-    const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
-    if (n > 0 && n < std::size(buf)) {
-        return QString::fromWCharArray(buf, static_cast<int>(n));
+    std::array<wchar_t, MAX_PATH * kExePathBufferMultiplier> buf{};
+    const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    if (n > 0 && n < buf.size()) {
+        return QString::fromWCharArray(buf.data(), static_cast<int>(n));
     }
     return {};  // no guessed location: every path derived from this fails closed
 }
@@ -236,7 +237,7 @@ public:
     }
     RegKey(const RegKey&) = delete;
     RegKey& operator=(const RegKey&) = delete;
-    HKEY get() const { return m_h; }
+    [[nodiscard]] HKEY get() const { return m_h; }
     HKEY* addr() { return &m_h; }
     explicit operator bool() const { return m_h != nullptr; }
 
@@ -271,7 +272,7 @@ bool setString(HKEY key, const wchar_t* name, const QString& value) {
     // Bound the size before the DWORD narrowing RegSetValueExW requires: a value whose byte
     // length exceeds DWORD would wrap and register a truncated string. Our own config strings
     // are tiny, so this can only trip on a corrupt input -- fail closed instead of truncating.
-    if (bytes > (std::numeric_limits<DWORD>::max)()) {
+    if (bytes > std::numeric_limits<DWORD>::max()) {
         return false;
     }
     return RegSetValueExW(key,
@@ -325,12 +326,12 @@ std::vector<RegValue> enumStringValues(HKEY key, bool* ok) {
     *ok = true;
     DWORD index = 0;
     for (;;) {
-        wchar_t name_buf[kRegValueNameBufferChars];
-        DWORD name_len = static_cast<DWORD>(std::size(name_buf));
+        std::array<wchar_t, kRegValueNameBufferChars> name_buf{};
+        auto name_len = static_cast<DWORD>(name_buf.size());
         DWORD type = 0;
         DWORD data_bytes = 0;
-        LSTATUS const s =
-            RegEnumValueW(key, index, name_buf, &name_len, nullptr, &type, nullptr, &data_bytes);
+        LSTATUS const s = RegEnumValueW(
+            key, index, name_buf.data(), &name_len, nullptr, &type, nullptr, &data_bytes);
         if (s == ERROR_NO_MORE_ITEMS) {
             break;
         }
@@ -339,7 +340,7 @@ std::vector<RegValue> enumStringValues(HKEY key, bool* ok) {
             break;
         }
         RegValue v;
-        v.m_name = QString::fromWCharArray(name_buf, static_cast<int>(name_len));
+        v.m_name = QString::fromWCharArray(name_buf.data(), static_cast<int>(name_len));
         if (type == REG_SZ || type == REG_EXPAND_SZ) {
             QString data;
             if (!readString(key, v.m_name.isEmpty() ? nullptr : toW(v.m_name).c_str(), data)) {

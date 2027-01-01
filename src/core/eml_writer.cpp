@@ -22,6 +22,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -419,8 +420,8 @@ std::expected<QString, error_code> resolveTargetDir(const QString& output_dir,
 // Construction
 // ============================================================================
 
-EmlWriter::EmlWriter(const QString& output_dir, bool prefix_with_date, bool preserve_folders)
-    : m_output_dir(output_dir)
+EmlWriter::EmlWriter(QString output_dir, bool prefix_with_date, bool preserve_folders)
+    : m_output_dir(std::move(output_dir))
     , m_prefix_with_date(prefix_with_date)
     , m_preserve_folders(preserve_folders) {}
 
@@ -439,7 +440,7 @@ std::expected<QString, error_code> EmlWriter::writeMessage(
     const QString& target_dir = target.value();
 
     const QString filename = sanitizeFilename(item.subject, item.date);
-    const QString full_path = resolveCollisionPath(target_dir, filename);
+    QString full_path = resolveCollisionPath(target_dir, filename);
 
     auto content = buildEmlContent(item, attachment_data);
     if (!content.has_value()) {

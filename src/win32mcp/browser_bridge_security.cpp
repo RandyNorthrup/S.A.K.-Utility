@@ -246,10 +246,12 @@ bool writeBridgeFile(const QString& path, const QByteArray& bytes, QString* erro
 }  // namespace
 
 bool writeRendezvousRecord(const QString& path, const RendezvousRecord& record, QString* error) {
-    const QJsonObject object{{QStringLiteral("pipe_name"), record.pipe_name},
-                             {QStringLiteral("token"), record.token},
-                             {QStringLiteral("protocol"), record.protocol},
-                             {QStringLiteral("app_pid"), record.app_pid}};
+    const QJsonObject object{
+        {QStringLiteral("pipe_name"), record.pipe_name},
+        {QStringLiteral("token"), record.token},
+        {QStringLiteral("protocol"), record.protocol},
+        {QStringLiteral("app_pid"), record.app_pid},
+    };
     return writeBridgeFile(path, QJsonDocument(object).toJson(QJsonDocument::Compact), error);
 }
 

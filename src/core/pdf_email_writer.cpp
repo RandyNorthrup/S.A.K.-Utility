@@ -26,6 +26,7 @@
 #include <QUrl>
 #include <QVariant>
 
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -78,7 +79,7 @@ std::expected<QString, error_code> composeTargetDir(const QString& output_dir,
     if (!preserve_folders || subfolder_path.isEmpty()) {
         return output_dir;
     }
-    const QString target_dir = output_dir + QStringLiteral("/") + subfolder_path;
+    QString target_dir = output_dir + QStringLiteral("/") + subfolder_path;
     if (subfolderEscapes(output_dir, target_dir)) {
         return std::unexpected(error_code::path_traversal_attempt);
     }
@@ -218,10 +219,8 @@ std::expected<void, error_code> renderAndPublishPdf(const QString& path,
 // Construction
 // ======================================================================
 
-PdfEmailWriter::PdfEmailWriter(const QString& output_dir,
-                               bool prefix_with_date,
-                               bool preserve_folders)
-    : m_output_dir(output_dir)
+PdfEmailWriter::PdfEmailWriter(QString output_dir, bool prefix_with_date, bool preserve_folders)
+    : m_output_dir(std::move(output_dir))
     , m_prefix_with_date(prefix_with_date)
     , m_preserve_folders(preserve_folders) {}
 
@@ -239,7 +238,7 @@ std::expected<QString, error_code> PdfEmailWriter::writeMessage(
     }
 
     const QString filename = sanitizeFilename(item.subject, item.date);
-    const QString full_path = resolveCollisionPath(*target_dir, filename);
+    QString full_path = resolveCollisionPath(*target_dir, filename);
 
     // Build HTML content for the PDF
     const QString html_content = buildHtmlForPdf(item, attachment_data);
@@ -317,7 +316,7 @@ QString PdfEmailWriter::buildHtmlForPdf(const PstItemDetail& item,
     // Header table
     html += QStringLiteral("<table class='hdr'>");
 
-    auto add_row = [&](const QString& label, const QString& value) {
+    const auto add_row = [&](const QString& label, const QString& value) {
         if (!value.isEmpty()) {
             html += QStringLiteral("<tr><td class='lbl'>") + label.toHtmlEscaped() +
                     QStringLiteral(":</td><td>") + value.toHtmlEscaped() +

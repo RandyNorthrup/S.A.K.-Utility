@@ -56,10 +56,14 @@ param(
     # under Ninja compiles every library that target links. The clang-tidy ratchet uses it.
     ,[switch]$GeneratedInputsOnly
     ,[switch]$AllowAnalyzerFindings
+    # Write each translation unit's fixes as YAML into this folder instead of applying them
+    # (scripts/clang_tidy_wave.py filters and applies them).
+    ,[string]$ExportFixes = ""
     ,[ValidateRange(-1, 255)] [int]$AnalyzerExitCodeForTesting = -1
 )
 
 $ErrorActionPreference = "Stop"
+if ($Fix -and $ExportFixes) { throw "-Fix applies the fixes and -ExportFixes only writes them: pass one." }
 
 function Remove-AnalysisIncompatibleDriverFlags {
     param([Parameter(Mandatory = $true)] [object]$Entry)
@@ -256,6 +260,12 @@ try {
     if ($Checks) { $tidyArgs += " -checks=`"-*,$Checks`"" }
     if ($ConfigFile) { $tidyArgs += " -config-file=`"$ConfigFile`"" }
     if ($Fix) { $tidyArgs += " -fix -clang-apply-replacements-binary `"$applyBin`"" }
+    if ($ExportFixes) {
+        # run-clang-tidy writes one file per translation unit into a folder that exists; a path that
+        # does not exist is taken for a single merged file.
+        New-Item -ItemType Directory -Force -Path $ExportFixes | Out-Null
+        $tidyArgs += " -export-fixes `"$ExportFixes`""
+    }
 
     # A trailing positional regex restricts run-clang-tidy to matching source paths, so a
     # large check (e.g. readability-identifier-naming) can be applied one directory at a time.

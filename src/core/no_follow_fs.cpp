@@ -161,7 +161,7 @@ QString anchoredExpectedPath(const QString& full) {
     if (!root_handle.valid()) {
         return {};
     }
-    const QString resolved_root = finalPathOfHandle(root_handle.get());
+    QString resolved_root = finalPathOfHandle(root_handle.get());
     if (resolved_root.isEmpty()) {
         return {};
     }
@@ -240,7 +240,7 @@ std::expected<void, QString> renameByHandle(HANDLE file,
                                             HANDLE directory,
                                             const QString& name,
                                             Publish mode) {
-    const NtSetInformationFileFn set_information = ntSetInformationFile();
+    auto* const set_information = ntSetInformationFile();
     if (set_information == nullptr) {
         return std::unexpected(QStringLiteral("Cannot rename into %1").arg(name));
     }
@@ -406,7 +406,7 @@ QString finalPathOfHandle(void* handle) {
         return {};
     }
     buffer.resize(got);
-    const QString path = QString::fromStdWString(buffer);
+    QString path = QString::fromStdWString(buffer);
     if (path.startsWith(kExtendedUncPrefix, Qt::CaseInsensitive)) {
         return kUncPrefix + path.mid(kExtendedUncPrefix.size());
     }
@@ -617,7 +617,7 @@ std::expected<HeldDirectory, QString> HeldDirectory::open(const QString& path) {
     if (auto where = requireResolvesTo(handle.get(), anchoredExpectedPath(full), full); !where) {
         return std::unexpected(where.error());
     }
-    QString real = finalPathOfHandle(handle.get());
+    const QString real = finalPathOfHandle(handle.get());
     return HeldDirectory(std::move(handle), withoutTrailingSeparator(real));
 }
 
@@ -637,7 +637,7 @@ std::expected<HeldDirectory, QString> HeldDirectory::openAnchor(const QString& p
         return std::unexpected(
             QStringLiteral("Cannot open %1: %2").arg(full, lastErrorText(GetLastError())));
     }
-    QString real = finalPathOfHandle(handle.get());
+    const QString real = finalPathOfHandle(handle.get());
     if (real.isEmpty()) {
         return std::unexpected(QStringLiteral("Cannot tell where %1 really is").arg(full));
     }
@@ -673,7 +673,7 @@ std::expected<HeldDirectory, QString> HeldDirectory::child(const QString& name, 
     if (auto where = requireResolvesTo(handle.get(), full, full); !where) {
         return std::unexpected(where.error());
     }
-    QString real = finalPathOfHandle(handle.get());
+    const QString real = finalPathOfHandle(handle.get());
     return HeldDirectory(std::move(handle), withoutTrailingSeparator(real));
 }
 
@@ -801,9 +801,11 @@ std::expected<HeldDirectory, QString> HeldDirectory::createUniqueChild(
                        sddl.toStdWString().c_str(), SDDL_REVISION_1, &descriptor, nullptr) == 0) {
         return std::unexpected(QStringLiteral("Invalid folder permissions: %1").arg(sddl));
     }
-    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(SECURITY_ATTRIBUTES),
-                                   .lpSecurityDescriptor = descriptor,
-                                   .bInheritHandle = FALSE};
+    SECURITY_ATTRIBUTES attributes{
+        .nLength = sizeof(SECURITY_ATTRIBUTES),
+        .lpSecurityDescriptor = descriptor,
+        .bInheritHandle = FALSE,
+    };
     QString created;
     DWORD error = ERROR_ALREADY_EXISTS;
     for (int attempt = 0; attempt < kUniqueNameAttempts && created.isEmpty(); ++attempt) {

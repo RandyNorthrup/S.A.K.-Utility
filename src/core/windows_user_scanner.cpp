@@ -10,6 +10,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 
+#include <array>
 #include <limits>
 
 #include <windows.h>
@@ -194,12 +195,12 @@ bool WindowsUserScanner::enumerateWindowsUsers(QVector<UserProfile>& profiles, b
 }
 
 QString WindowsUserScanner::getCurrentUsername() {
-    wchar_t username[kWindowsAccountBufferChars];
+    std::array<wchar_t, kWindowsAccountBufferChars> username{};
     DWORD size = kWindowsAccountBufferChars;
-    if (GetUserNameW(username, &size) != 0) {
-        return QString::fromWCharArray(username);
+    if (GetUserNameW(username.data(), &size) != 0) {
+        return QString::fromWCharArray(username.data());
     }
-    return QString();
+    return {};
 }
 
 QString WindowsUserScanner::getUserSID(const QString& username) {
@@ -213,32 +214,34 @@ QString WindowsUserScanner::getUserSID(const QString& username) {
     const auto* usernameW = reinterpret_cast<const wchar_t*>(username.utf16());
     PSID sid = nullptr;
     DWORD sidSize = 0;
-    wchar_t domain[kWindowsAccountBufferChars];
+    std::array<wchar_t, kWindowsAccountBufferChars> domain{};
     DWORD domainSize = kWindowsAccountBufferChars;
-    SID_NAME_USE sidType;
+    SID_NAME_USE sid_type = SidTypeUnknown;
 
     // First call to get required buffer size
-    LookupAccountNameW(nullptr, usernameW, nullptr, &sidSize, domain, &domainSize, &sidType);
+    LookupAccountNameW(
+        nullptr, usernameW, nullptr, &sidSize, domain.data(), &domainSize, &sid_type);
 
     if (sidSize == 0) {
-        return QString();
+        return {};
     }
 
     sid = static_cast<PSID>(LocalAlloc(LPTR, sidSize));
     if (sid == nullptr) {
-        return QString();
+        return {};
     }
     domainSize = kWindowsAccountBufferChars;
 
-    if (LookupAccountNameW(nullptr, usernameW, sid, &sidSize, domain, &domainSize, &sidType) == 0) {
+    if (LookupAccountNameW(
+            nullptr, usernameW, sid, &sidSize, domain.data(), &domainSize, &sid_type) == 0) {
         LocalFree(sid);
-        return QString();
+        return {};
     }
 
     LPWSTR sidString = nullptr;
     if (ConvertSidToStringSidW(sid, &sidString) == 0) {
         LocalFree(sid);
-        return QString();
+        return {};
     }
 
     QString result = QString::fromWCharArray(sidString);
@@ -250,16 +253,17 @@ QString WindowsUserScanner::getUserSID(const QString& username) {
 namespace {
 
 /// @brief Expand a registry path value, handling REG_EXPAND_SZ environment variables
-QString expandRegistryPath(const wchar_t* profileDir, DWORD valueType) {
+QString expandRegistryPath(const wchar_t* profile_dir, DWORD value_type) {
     // lookupRegistryProfilePath is the only caller and passes its own stack buffer.
-    Q_ASSERT(profileDir);
-    if (valueType != REG_EXPAND_SZ) {
-        return QString::fromWCharArray(profileDir);
+    Q_ASSERT(profile_dir);
+    if (value_type != REG_EXPAND_SZ) {
+        return QString::fromWCharArray(profile_dir);
     }
-    wchar_t expandedPath[MAX_PATH] = {};
-    DWORD const expandedLen = ExpandEnvironmentStringsW(profileDir, expandedPath, MAX_PATH);
-    if (expandedLen > 0 && expandedLen <= MAX_PATH) {
-        return QString::fromWCharArray(expandedPath);
+    std::array<wchar_t, MAX_PATH> expanded_path{};
+    DWORD const expanded_len =
+        ExpandEnvironmentStringsW(profile_dir, expanded_path.data(), MAX_PATH);
+    if (expanded_len > 0 && expanded_len <= MAX_PATH) {
+        return QString::fromWCharArray(expanded_path.data());
     }
     // Fail closed: a failed or overflowing expansion must NOT fall back to the raw,
     // unexpanded %VAR% text -- that would let malformed registry data become a profile path.
@@ -271,7 +275,7 @@ QString lookupRegistryProfilePath(const QString& sid) {
     // getProfilePath is the only caller and returns early on an empty SID.
     Q_ASSERT(!sid.isEmpty());
     const QString regPath =
-        QString("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\%1").arg(sid);
+        QString(R"(SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\%1)").arg(sid);
     HKEY hKey = nullptr;
     LONG result = RegOpenKeyExW(
         HKEY_LOCAL_MACHINE, reinterpret_cast<LPCWSTR>(regPath.utf16()), 0, KEY_READ, &hKey);
@@ -280,41 +284,42 @@ QString lookupRegistryProfilePath(const QString& sid) {
         return {};
     }
 
-    wchar_t profileDir[MAX_PATH] = {};
-    DWORD bufferSize = sizeof(profileDir);
-    DWORD valueType = 0;
+    std::array<wchar_t, MAX_PATH> profile_dir{};
+    DWORD buffer_size = sizeof(profile_dir);
+    DWORD value_type = 0;
 
     result = RegQueryValueExW(hKey,
                               L"ProfileImagePath",
                               nullptr,
-                              &valueType,
-                              reinterpret_cast<LPBYTE>(profileDir),
-                              &bufferSize);
+                              &value_type,
+                              reinterpret_cast<LPBYTE>(profile_dir.data()),
+                              &buffer_size);
 
     RegCloseKey(hKey);
 
     if (result != ERROR_SUCCESS) {
         return {};
     }
-    if (valueType != REG_SZ && valueType != REG_EXPAND_SZ) {
+    if (value_type != REG_SZ && value_type != REG_EXPAND_SZ) {
         return {};
     }
     // RegQueryValueExW does NOT guarantee the returned string is NUL-terminated and can fill
     // the whole buffer; bound the read by the returned byte count and force a terminator so
     // expandRegistryPath / ExpandEnvironmentStringsW / fromWCharArray never read past
-    // profileDir. Reject a malformed length or one that left no room to terminate.
-    if (bufferSize == 0 || (bufferSize % sizeof(wchar_t)) != 0 || bufferSize > sizeof(profileDir)) {
+    // profile_dir. Reject a malformed length or one that left no room to terminate.
+    if (buffer_size == 0 || (buffer_size % sizeof(wchar_t)) != 0 ||
+        buffer_size > sizeof(profile_dir)) {
         return {};
     }
-    const DWORD charCount = bufferSize / sizeof(wchar_t);
-    if (charCount >= MAX_PATH) {
+    const DWORD char_count = buffer_size / sizeof(wchar_t);
+    if (char_count >= MAX_PATH) {
         return {};  // no slot left to terminate safely -> treat as hostile/malformed
     }
-    profileDir[charCount] = L'\0';
+    profile_dir.at(char_count) = L'\0';
 
-    QString registryPath = expandRegistryPath(profileDir, valueType);
-    if (QDir(registryPath).exists()) {
-        return registryPath;
+    QString registry_path = expandRegistryPath(profile_dir.data(), value_type);
+    if (QDir(registry_path).exists()) {
+        return registry_path;
     }
     return {};
 }
@@ -336,9 +341,9 @@ QString WindowsUserScanner::getProfilePath(const QString& username) {
     // names does not exist, so a stale registry entry falls through to the standard location.
     const QString sid = getUserSID(username);
     if (!sid.isEmpty()) {
-        const QString registryPath = lookupRegistryProfilePath(sid);
-        if (!registryPath.isEmpty()) {
-            return registryPath;
+        const QString registry_path = lookupRegistryProfilePath(sid);
+        if (!registry_path.isEmpty()) {
+            return registry_path;
         }
     }
 
@@ -383,7 +388,13 @@ qint64 WindowsUserScanner::estimateProfileSize(const QString& profile_path,
 
     // Quick estimate by scanning main folders (non-recursive)
     const QStringList mainFolders = {
-        "Documents", "Desktop", "Pictures", "Videos", "Music", "Downloads"};
+        "Documents",
+        "Desktop",
+        "Pictures",
+        "Videos",
+        "Music",
+        "Downloads",
+    };
 
     for (const QString& folder : mainFolders) {
         const QString folder_path = profile_path + "/" + folder;
@@ -418,10 +429,10 @@ QVector<FolderSelection> WindowsUserScanner::getDefaultFolderSelections(
     const QString& profile_path, const std::function<bool()>& cancelled) {
     QVector<FolderSelection> selections;
 
-    auto createSelection = [&](FolderType type,
-                               const QString& displayName,
-                               const QString& relativePath,
-                               bool selected) {
+    const auto create_selection = [&](FolderType type,
+                                      const QString& displayName,
+                                      const QString& relativePath,
+                                      bool selected) {
         FolderSelection sel;
         sel.type = type;
         sel.display_name = displayName;
@@ -450,19 +461,19 @@ QVector<FolderSelection> WindowsUserScanner::getDefaultFolderSelections(
     };
 
     // Standard folders (selected by default)
-    createSelection(FolderType::Documents, "Documents", "Documents", true);
-    createSelection(FolderType::Desktop, "Desktop", "Desktop", true);
-    createSelection(FolderType::Pictures, "Pictures", "Pictures", true);
-    createSelection(FolderType::Downloads, "Downloads", "Downloads", true);
+    create_selection(FolderType::Documents, "Documents", "Documents", true);
+    create_selection(FolderType::Desktop, "Desktop", "Desktop", true);
+    create_selection(FolderType::Pictures, "Pictures", "Pictures", true);
+    create_selection(FolderType::Downloads, "Downloads", "Downloads", true);
 
     // Optional folders (not selected by default)
-    createSelection(FolderType::Videos, "Videos", "Videos", false);
-    createSelection(FolderType::Music, "Music", "Music", false);
-    createSelection(FolderType::Favorites, "Favorites", "Favorites", false);
+    create_selection(FolderType::Videos, "Videos", "Videos", false);
+    create_selection(FolderType::Music, "Music", "Music", false);
+    create_selection(FolderType::Favorites, "Favorites", "Favorites", false);
 
     // AppData (selective, not selected by default)
-    createSelection(FolderType::AppData_Roaming, "AppData (Roaming)", "AppData\\Roaming", false);
-    createSelection(FolderType::AppData_Local, "AppData (Local)", "AppData\\Local", false);
+    create_selection(FolderType::AppData_Roaming, "AppData (Roaming)", "AppData\\Roaming", false);
+    create_selection(FolderType::AppData_Local, "AppData (Local)", "AppData\\Local", false);
 
     return selections;
 }

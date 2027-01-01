@@ -17,6 +17,13 @@ on:
       - dev
       - main
   workflow_dispatch:
+    inputs:
+      tidy-base:
+        description: >
+          What the clang-tidy ratchet compares this ref with: a branch or a commit. Empty is where
+          the ref left main, which for a long-lived line is most of the tree.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -213,15 +220,24 @@ jobs:
         fetch-depth: 0
 
     # The base is the pull request's base, or the commit this push moved the branch from. A new
-    # branch (an all-zero "before") or a manual run compares with where it left main. A push that
-    # changes no C or C++ source and nothing the ratchet reads has nothing to check.
+    # branch (an all-zero "before") or a manual run compares with where it left main, unless the
+    # manual run names its base (tidy-base). A push that changes no C or C++ source and nothing the
+    # ratchet reads has nothing to check.
     - name: What this push changes
       id: scope
       shell: pwsh
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        TIDY_BASE: ${{ inputs.tidy-base }}
       run: |
         $base = $env:BASE_SHA
+        if ($env:TIDY_BASE) {
+          foreach ($name in @("origin/$env:TIDY_BASE", $env:TIDY_BASE)) {
+            $base = git rev-parse --verify --quiet --end-of-options "$name^{commit}"
+            if ($LASTEXITCODE -eq 0) { break }
+          }
+          if ($LASTEXITCODE -ne 0) { throw "tidy-base '$env:TIDY_BASE' names no branch or commit" }
+        }
         if (-not $base -or $base -match '^0+$') { $base = (git merge-base HEAD origin/main).Trim() }
         git cat-file -e "$base^{commit}"
         if ($LASTEXITCODE -ne 0) { throw "base commit $base is not in this clone" }
