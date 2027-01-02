@@ -6,11 +6,15 @@
 ///        of a dropped transfer, a corrupt mirror discarded, every mirror named when all fail,
 ///        bounded attempts with growing waits, the vendor's signature over the image, no partial
 ///        file ever at the destination, the free-space check, cancel, and zipped images (stored,
-///        deflated and ZIP64). Then aria2c's arguments, readouts and exit codes.
+///        deflated and ZIP64). Then aria2c's arguments, readouts and exit codes, and one download
+///        from a loopback server by the aria2c that ships.
 
 #include "sak/image_download_pipeline.h"
 #include "sak/process_runner.h"
 #include "sak/zip_member_extractor.h"
+
+#include "../support/bundled_aria2c.h"
+#include "../support/loopback_http_server.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -268,6 +272,8 @@ private Q_SLOTS:
     void aria2cReadoutsAreRead();
     void aria2cExitCodesAreSaidInWords();
     void aria2cTransferReportsAFailedRun();
+    void theBundledAria2cTakesTheseArgumentsAndSpeaksHttpOnly();
+    void theBundledAria2cSavesTheFileWhateverTheUsersConfigSays();
 };
 
 void TestImageDownloadPipeline::aVerifiedImageIsPlacedAndTheWorkFolderRemoved() {
@@ -561,6 +567,7 @@ void TestImageDownloadPipeline::aria2cResumesChecksTheCertificateAndBoundsItsTri
         aria2cArguments({"https://releases.ubuntu.com/x.iso", "C:/w", "x.iso", {}});
     for (const char* expected : {"--continue=true",
                                  "--check-certificate=true",
+                                 "--no-conf=true",
                                  "--user-agent=SAK-Utility/1.0",
                                  "--max-tries=5",
                                  "--retry-wait=3",
@@ -606,6 +613,42 @@ void TestImageDownloadPipeline::aria2cTransferReportsAFailedRun() {
     const TransferOutcome outcome = transfer({"https://a.test/x.iso", "C:/w", "x.iso", {}}, {});
     QVERIFY(!outcome.ok);
     QVERIFY2(outcome.error.contains("404"), qPrintable(outcome.error));
+}
+
+// aria2c ends with nothing downloaded when it does not know an argument, so each list the app makes
+// is read by the program that ships. What it can do is a closed list: BitTorrent, Metalink, SFTP,
+// XML-RPC and a browser's cookie database are not built in, and no argument has to turn them off.
+void TestImageDownloadPipeline::theBundledAria2cTakesTheseArgumentsAndSpeaksHttpOnly() {
+    for (const char* url : {"https://releases.ubuntu.com/x.iso",
+                            "https://downloads.sourceforge.net/project/gparted/x.iso"}) {
+        const QStringList args = aria2cArguments({QString::fromLatin1(url), "C:/w", "x.iso", {}});
+        const QString refused = sak::test::bundledAria2cRefuses(args);
+        QVERIFY2(refused.isEmpty(), qPrintable(refused));
+    }
+    QCOMPARE(sak::test::bundledAria2cFeatures(),
+             QStringList({"Async DNS", "GZip", "HTTPS", "Message Digest"}));
+}
+
+// The server calls the image a Metalink, which names a second file: only the image is saved. The
+// user's aria2.conf would stop the download.
+void TestImageDownloadPipeline::theBundledAria2cSavesTheFileWhateverTheUsersConfigSays() {
+    const sak::test::PlantedAria2Config planted;
+    QVERIFY(planted.ready());
+    const sak::test::ScriptedLoopbackHttpServer server([](quint16 port) {
+        const auto reply = sak::test::metalinkReply(sak::test::metalinkNamingAnotherFile(port));
+        return std::vector<sak::test::LoopbackHttpReply>{reply, reply};
+    });
+    QVERIFY(server.listening());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Transfer transfer = aria2cTransfer(sak::test::bundledAria2cPath());
+    const TransferOutcome outcome =
+        transfer({server.url("/x.iso").toString(), dir.path(), "x.iso", {}}, {});
+    QVERIFY2(outcome.ok, qPrintable(outcome.error));
+    QCOMPARE(QDir(dir.path()).entryList(QDir::Files), QStringList{"x.iso"});
+    QFile saved(dir.filePath("x.iso"));
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), sak::test::metalinkNamingAnotherFile(server.port()));
 }
 
 QTEST_GUILESS_MAIN(TestImageDownloadPipeline)

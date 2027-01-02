@@ -212,6 +212,11 @@ public:
     void aria2FinishedForTesting(int exit_code, QProcess::ExitStatus exit_status) {
         onAria2Finished(exit_code, exit_status);
     }
+    /// Test-only: the arguments aria2c is started with.
+    [[nodiscard]] QStringList aria2ArgumentsForTesting(const QString& input_file,
+                                                       const QString& download_dir) const {
+        return buildAria2Arguments(input_file, download_dir);
+    }
 #endif  // SAK_CORE_TEST_HOOKS
 
 Q_SIGNALS:

@@ -462,7 +462,7 @@ sak::FlowWebCanvasHost fakeCanvasHost(CanvasHostRecord* record, bool loads) {
     host.create_view = [record](sak::WebHostViewSinks sinks,
                                 QWidget* parent) -> std::unique_ptr<sak::IWebHostView> {
         ++record->views_made;
-        record->sinks = sinks;
+        record->sinks = std::move(sinks);
         record->sinks_of = record->views_made;
         return std::make_unique<FakeWebHostView>(record, parent);
     };

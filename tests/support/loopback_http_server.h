@@ -24,6 +24,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -246,7 +247,7 @@ private:
     static constexpr int kSleepStepMs = 10;
     static constexpr long kSelectStepUs = 50'000;  // how often the stop flag is looked at
     static constexpr size_t kHeadEndBytes = 4;     // the blank line: CR LF CR LF
-    static constexpr char kLengthField[] = "\r\ncontent-length:";
+    static constexpr std::string_view kLengthField = "\r\ncontent-length:";
     static constexpr int kDecimal = 10;
 
     /// The request's head and as much body as its Content-Length names.
@@ -281,7 +282,7 @@ private:
             return 0;
         }
         return static_cast<size_t>(
-            std::strtoull(lower.c_str() + at + sizeof(kLengthField) - 1, nullptr, kDecimal));
+            std::strtoull(lower.c_str() + at + kLengthField.size(), nullptr, kDecimal));
     }
 
     void sleepFor(int milliseconds) const {

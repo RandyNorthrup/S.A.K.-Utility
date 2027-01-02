@@ -218,5 +218,9 @@ try {
     }
 }
 
+# Chocolatey's own 7-Zip is older than the one S.A.K. ships (the script says why).
+Write-Host ""
+& (Join-Path $PSScriptRoot "bundle_7zip.ps1") -Install -ChocolateyDir $DestinationPath
+
 Write-Host ""
 Write-Host "=== Bundle Complete ===" -ForegroundColor Cyan

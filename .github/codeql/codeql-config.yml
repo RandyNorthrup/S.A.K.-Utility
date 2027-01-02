@@ -1,0 +1,26 @@
+# What every CodeQL job in .github/workflows/codeql.yml reads.
+name: S.A.K. Utility
+
+# The security queries, those with a lower severity or precision, and the reliability and
+# maintainability ones.
+queries:
+  - uses: security-and-quality
+
+# Two C# rules are off. Each reports every declaration or call of a Windows API function, and the C#
+# here (src/core/partition_scripts) exists to call them: volume locks, device control codes and
+# snapshots, none of which .NET has a managed form of. There is nothing to change in the code.
+query-filters:
+  - exclude:
+      id: cs/call-to-unmanaged-code
+  - exclude:
+      id: cs/unmanaged-code
+
+# Left out: the chat page's bundle, built and minified by its own repository and compiled in byte for
+# byte (resources/web/chat/manifest.json pins each file's SHA-256, and scripts/run_lizard.py leaves it
+# out for the same reason). Nothing else vendored is left out. browser/shared-extension is pinned the
+# same way, but it ships as readable source and drives a person's browser, so it is scanned here.
+#
+# A path filter does not reach C++ that is built under CodeQL. The third-party C and C++ the program
+# compiles in (src/third_party, third_party) is scanned with the rest of it.
+paths-ignore:
+  - resources/web/chat

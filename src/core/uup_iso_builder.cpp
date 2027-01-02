@@ -723,6 +723,8 @@ QStringList UupIsoBuilder::buildAria2Arguments(const QString& inputFile,
             "--max-file-not-found=3",
             // -- Security --
             "--check-certificate=true",
+            // The user's aria2.conf can name programs for aria2c to start, and this runs elevated.
+            "--no-conf=true",
             // -- Output formatting --
             "--summary-interval=1",
             "--human-readable=false",

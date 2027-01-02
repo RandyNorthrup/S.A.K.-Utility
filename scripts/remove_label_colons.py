@@ -234,16 +234,15 @@ def _identifier_chain_start(text: str, pos: int) -> int:
         i = _skip_space_back(text, opening - 1)
     start = -1
     while i >= 0 and (text[i].isalnum() or text[i] == "_"):
-        word_end = i
         while i >= 0 and (text[i].isalnum() or text[i] == "_"):
             i -= 1
-        if text[i + 1].isdigit() or i + 1 > word_end:
+        if text[i + 1].isdigit():
             break
         start = i + 1
         j = _skip_space_back(text, i)
         if j >= 1 and text[j - 1:j + 1] in ("::", "->"):
             i = _skip_space_back(text, j - 2)
-        elif j >= 0 and text[j] == "." and not (j >= 1 and text[j - 1].isdigit()):
+        elif j >= 0 and text[j] == "." and not text[max(j - 1, 0)].isdigit():
             i = _skip_space_back(text, j - 1)
         else:
             break

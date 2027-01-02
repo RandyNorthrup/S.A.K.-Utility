@@ -1,0 +1,31 @@
+name: Dependency review
+
+# Fails a pull request that adds or moves to a package version with a known vulnerability: the Python
+# packages of requirements-gates.txt and requirements-qt.txt, and the actions of the workflows. What the
+# program itself ships is looked up by supply-chain.yml.
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    name: No known vulnerability added
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Review the changed dependencies
+      uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+      with:
+        fail-on-severity: low
+        fail-on-scopes: runtime, development, unknown

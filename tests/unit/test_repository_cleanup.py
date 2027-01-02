@@ -9,9 +9,9 @@ import re
 import sys
 import tempfile
 import unittest
+import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest import mock
 
 
 # No cached bytecode of the module under test: a .pyc is trusted while the source keeps its size

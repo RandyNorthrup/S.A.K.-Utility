@@ -4,7 +4,7 @@
 # llvm: 23.1.3
 # config-sha256: 31618faf3b29352f89d6f17be6416bc44cf7bc67f0ac118394db7108cc46ef5b
 # identity: 2
-# total: 16076
+# total: 16075
 include/sak/action_constants.h	cppcoreguidelines-avoid-c-arrays	0c964462797672be	1
 include/sak/action_constants.h	cppcoreguidelines-avoid-c-arrays	1f48783522a0094a	1
 include/sak/action_constants.h	cppcoreguidelines-avoid-c-arrays	378fd154bb1878c4	1
@@ -10322,7 +10322,6 @@ src/core/storage_inventory_worker.cpp	readability-trailing-comma	c9a9a095344db59
 src/core/storage_inventory_worker.cpp	readability-trailing-comma	d5c407321ac8ceda	1
 src/core/storage_inventory_worker.cpp	readability-trailing-comma	d8299126ff551ff7	1
 src/core/storage_inventory_worker.cpp	readability-trailing-comma	e1201daf8dd7d833	1
-src/core/streaming_decompressor.cpp	clang-analyzer-cplusplus.PureVirtualCall	cfbe6063d8c0e2d0	1
 src/core/streaming_decompressor.cpp	readability-identifier-naming	1ac1b00945a58aa1	1
 src/core/streaming_decompressor.cpp	readability-identifier-naming	2d8c74a1966f4772	1
 src/core/streaming_decompressor.cpp	readability-identifier-naming	9746fb26bc47260b	1

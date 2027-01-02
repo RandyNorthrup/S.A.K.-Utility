@@ -975,6 +975,7 @@ class MutationRunnerTests(unittest.TestCase):
             if build_calls < 3:
                 return True
             RUNNER._run(["probe"], 5, self.root / "restoration-timeout.log")
+            raise AssertionError("the probe's time-out must end the restoration build")
 
         with patch.object(sys, "argv", ["runner", str(path)]), \
                 patch.object(RUNNER, "_build", side_effect=build_result), \

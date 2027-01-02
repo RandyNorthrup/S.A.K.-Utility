@@ -163,6 +163,22 @@ IperfProcessResult runIperfClientProcess(const QString& program,
     return result;
 }
 
+/// Why iPerf3 failed, in its own words. With -J it writes the reason into the JSON on standard
+/// output and nothing on standard error, so that is read first.
+QString iperfFailureReason(const IperfProcessResult& process) {
+    QString reason = process.std_out.size() > kMaxIperfJsonBytes
+                         ? QString()
+                         : QJsonDocument::fromJson(process.std_out)
+                               .object()
+                               .value(QStringLiteral("error"))
+                               .toString()
+                               .simplified();
+    if (reason.isEmpty()) {
+        reason = QString::fromUtf8(process.std_err).simplified();
+    }
+    return reason.isEmpty() ? QStringLiteral("iPerf3 gave no reason") : reason;
+}
+
 HttpSample downloadHttpSample(const QString& url, qint64 maxResponseBytes) {
     // Sole caller runHttpSpeedTest() passes a literal URL and the compile-time
     // kDownloadResponseCap (kDownloadBytes + 1 MiB).
@@ -646,7 +662,7 @@ void BandwidthTester::runIperfTest(const IperfConfig& requested) {
     if (process.exit_code != 0) {
         Q_EMIT errorOccurred(QStringLiteral("iPerf3 failed (exit %1): %2")
                                  .arg(process.exit_code)
-                                 .arg(QString::fromUtf8(process.std_err)));
+                                 .arg(iperfFailureReason(process)));
         Q_EMIT testComplete({});
         return;
     }

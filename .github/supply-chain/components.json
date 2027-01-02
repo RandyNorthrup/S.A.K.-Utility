@@ -1,0 +1,284 @@
+{
+  "about": [
+    "Every third-party library, tool and runtime a S.A.K. release ships, for supply_chain.py.",
+    "version: where this repository records it, so it is never written twice. file + pattern (one group) reads a text file,",
+    "program reads a Windows program's FileVersion, vcpkg reads the port's version at the builtin-baseline of vcpkg.json,",
+    "fixed is for a copy that records none. osv: the project's repository and release tag (or commit, or package), asked at",
+    "osv.dev. cpe: vendor:product, asked at NVD, where osv.dev does not hold the project's advisories. github_tags: report",
+    "a newer patch release too. not_affected: an advisory that does not concern what S.A.K. ships, with the reason.",
+    "section: the heading of THIRD_PARTY_LICENSES.md the entry belongs to; by_hand and no_code name the sections without",
+    "an entry, so a component cannot be added to that file and be forgotten here."
+  ],
+  "components": [
+    {
+      "name": "Qt, with Qt WebEngine",
+      "section": "Qt 6.11",
+      "purl": "pkg:generic/qt",
+      "version": {
+        "file": ".github/actions/windows-build-env/action.yml",
+        "pattern": "description: Qt version[^\\n]*\\n\\s*default: '([\\d.]+)'"
+      },
+      "cpe": "qt:qt",
+      "github_tags": "qt/qtbase"
+    },
+    {
+      "name": "zlib",
+      "section": "zlib",
+      "purl": "pkg:generic/zlib",
+      "version": {
+        "vcpkg": "zlib"
+      },
+      "osv": {
+        "repo": "https://github.com/madler/zlib",
+        "tag": "v{version}"
+      },
+      "not_affected": {
+        "CVE-2026-85091": "The overflow is in gzwrite(). The program never writes through the gz* functions: it inflates and deflates with the stream functions."
+      }
+    },
+    {
+      "name": "bzip2",
+      "section": "bzip2",
+      "purl": "pkg:generic/bzip2",
+      "version": {
+        "vcpkg": "bzip2"
+      },
+      "cpe": "bzip:bzip2"
+    },
+    {
+      "name": "XZ Utils (liblzma)",
+      "section": "XZ Utils (liblzma)",
+      "purl": "pkg:generic/xz",
+      "version": {
+        "vcpkg": "liblzma"
+      },
+      "osv": {
+        "repo": "https://github.com/tukaani-project/xz",
+        "tag": "v{version}"
+      }
+    },
+    {
+      "name": "Monocypher",
+      "section": "Monocypher",
+      "purl": "pkg:generic/monocypher",
+      "version": {
+        "file": "CMakeLists.txt",
+        "pattern": "Vendored Monocypher ([\\d.]+)"
+      },
+      "osv": {
+        "repo": "https://github.com/LoupVaillant/Monocypher",
+        "tag": "{version}"
+      }
+    },
+    {
+      "name": "lzfse",
+      "section": "lzfse / lzvn (Apple reference implementation)",
+      "purl": "pkg:generic/lzfse",
+      "version": {
+        "fixed": "1.0",
+        "file": "THIRD_PARTY_LICENSES.md"
+      },
+      "osv": {
+        "repo": "https://github.com/lzfse/lzfse",
+        "tag": "lzfse-{version}"
+      }
+    },
+    {
+      "name": "QR Code generator library",
+      "section": "qrcodegen",
+      "purl": "pkg:generic/qrcodegen",
+      "version": {
+        "file": "THIRD_PARTY_LICENSES.md",
+        "pattern": "upstream commit `(8329a[0-9a-f]{35})`"
+      },
+      "osv": {
+        "repo": "https://github.com/nayuki/QR-Code-generator",
+        "commit": true
+      }
+    },
+    {
+      "name": "iPerf3",
+      "section": "iPerf3",
+      "purl": "pkg:generic/iperf3",
+      "version": {
+        "file": "scripts/bundle_iperf3.ps1",
+        "pattern": "\\$Version = \"([\\d.]+)\""
+      },
+      "osv": {
+        "repo": "https://github.com/esnet/iperf",
+        "tag": "{version}"
+      }
+    },
+    {
+      "name": "Cygwin runtime (cygwin1.dll)",
+      "section": "iPerf3",
+      "purl": "pkg:generic/cygwin",
+      "version": {
+        "program": "tools/iperf3/cygwin1.dll"
+      },
+      "cpe": "cygwin:cygwin"
+    },
+    {
+      "name": "smartmontools",
+      "section": "smartmontools",
+      "purl": "pkg:generic/smartmontools",
+      "version": {
+        "file": "scripts/bundle_smartmontools.ps1",
+        "pattern": "\\$Version = \"([\\d.]+)\""
+      },
+      "cpe": "smartmontools:smartmontools"
+    },
+    {
+      "name": "Chocolatey",
+      "section": "Chocolatey",
+      "purl": "pkg:nuget/chocolatey",
+      "version": {
+        "file": "THIRD_PARTY_LICENSES.md",
+        "pattern": "## Chocolatey\\n(?:(?!\\n## )[\\s\\S])*?\\*\\*Version:\\*\\* ([\\d.]+)"
+      },
+      "cpe": "chocolatey:chocolatey"
+    },
+    {
+      "name": "MSYS2 runtime (msys-2.0.dll)",
+      "section": "Partition filesystem tools",
+      "purl": "pkg:generic/msys2-runtime",
+      "version": {
+        "program": "tools/filesystem/hfsprogs/msys-2.0.dll"
+      },
+      "cpe": "cygwin:cygwin"
+    },
+    {
+      "name": "7-Zip (in Chocolatey)",
+      "section": "7-Zip",
+      "purl": "pkg:generic/7-zip",
+      "version": {
+        "program": "tools/chocolatey/tools/7z.dll"
+      },
+      "cpe": "7-zip:7-zip",
+      "osv": {
+        "repo": "https://github.com/ip7z/7zip",
+        "tag": "{version}"
+      }
+    },
+    {
+      "name": "aria2",
+      "section": "aria2",
+      "purl": "pkg:generic/aria2",
+      "version": {
+        "file": "scripts/build_aria2.ps1",
+        "pattern": "\"aria2-([\\d.]+)\\.tar\\.xz\""
+      },
+      "osv": {
+        "repo": "https://github.com/aria2/aria2",
+        "tag": "release-{version}"
+      },
+      "not_affected": {
+        "CVE-2026-71832": "The fault is in aria2's BitTorrent code. aria2c.exe is built without it (tools/uup/aria2/build_aria2.sh), and the unit tests hold what the program reports it can do."
+      }
+    },
+    {
+      "name": "zlib (in aria2c.exe)",
+      "section": "aria2",
+      "purl": "pkg:generic/zlib",
+      "version": {
+        "file": "scripts/build_aria2.ps1",
+        "pattern": "\"zlib-([\\d.]+)\\.tar\\.xz\""
+      },
+      "osv": {
+        "repo": "https://github.com/madler/zlib",
+        "tag": "v{version}"
+      }
+    },
+    {
+      "name": "c-ares (in aria2c.exe)",
+      "section": "aria2",
+      "purl": "pkg:generic/c-ares",
+      "version": {
+        "file": "scripts/build_aria2.ps1",
+        "pattern": "\"c-ares-([\\d.]+)\\.tar\\.gz\""
+      },
+      "osv": {
+        "repo": "https://github.com/c-ares/c-ares",
+        "tag": "v{version}"
+      }
+    },
+    {
+      "name": "UUPMediaCreator",
+      "section": "UUPMediaCreator",
+      "purl": "pkg:github/OSTooling/UUPMediaCreator",
+      "version": {
+        "file": "scripts/build_uup_media_converter.ps1",
+        "pattern": "\\$UpstreamCommit = \"([0-9a-f]{40})\""
+      },
+      "osv": {
+        "repo": "https://github.com/OSTooling/UUPMediaCreator",
+        "commit": true
+      }
+    },
+    {
+      "name": "wimlib",
+      "section": "wimlib / libwim",
+      "purl": "pkg:generic/wimlib",
+      "version": {
+        "file": "scripts/bundle_uup_tools.ps1",
+        "pattern": "wimlib/wimlib-([\\d.]+)\\.tar\\.gz\""
+      },
+      "osv": {
+        "repo": "https://github.com/ebiggers/wimlib",
+        "tag": "v{version}"
+      }
+    },
+    {
+      "name": "e2fsprogs",
+      "section": "Partition filesystem tools",
+      "purl": "pkg:generic/e2fsprogs",
+      "version": {
+        "file": "tools/filesystem/manifest.json",
+        "pattern": "\"version\": \"(1\\.47[\\d.]*)\""
+      },
+      "osv": {
+        "repo": "https://github.com/tytso/e2fsprogs",
+        "tag": "v{version}"
+      }
+    },
+    {
+      "name": "hfsprogs",
+      "section": "Partition filesystem tools",
+      "purl": "pkg:deb/debian/hfsprogs",
+      "version": {
+        "file": "tools/filesystem/manifest.json",
+        "pattern": "\"version\": \"([\\d.]+linux3-\\d+)"
+      },
+      "osv": {
+        "ecosystem": "Debian",
+        "package": "hfsprogs"
+      }
+    }
+  ],
+  "nuget_pins": {
+    "file": "scripts/build_uup_media_converter.ps1",
+    "shipped_in": "tools/uup/uupmc/UUPMediaConverter.exe"
+  },
+  "npm_packages": {
+    "file": ".github/supply-chain/chat-bundle-packages.json",
+    "bundle_script": "scripts/bundle_chat_ui.ps1",
+    "section": "Chat UI bundle components"
+  },
+  "by_hand": {
+    "Qt WebEngine (Chromium)": "Chromium's fixes arrive in a newer Qt patch release, which is reported above when there is one.",
+    "Microsoft Visual C++ runtime": "Taken from the Visual Studio 2022 toolset of each build; this repository pins no version.",
+    "Microsoft cdimage.exe": "CDIMAGE 2.53m, the copy the UUPMediaCreator repository carries."
+  },
+  "no_code": [
+    "Files Community Icons",
+    "Context7 MCP",
+    "WinAppMigrator",
+    "Microsoft Learn MCP",
+    "Apple HFS+ case-folding table",
+    "CMake",
+    "vcpkg",
+    "models.dev catalog",
+    "Icons8",
+    "Fira Mono (test fixture only)"
+  ]
+}

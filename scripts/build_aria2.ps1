@@ -44,11 +44,8 @@ $ErrorActionPreference = "Stop"
 # BUILD-NOTES.md beside them.
 $SourcePins = [ordered]@{
     "aria2-1.37.0.tar.xz"            = "60A420AD7085EB616CB6E2BDF0A7206D68FF3D37FB5A956DC44242EB2F79B66B"
-    "zlib-1.3.2.tar.xz"              = "D7A0654783A4DA529D1BB793B7AD9C3318020AF77667BCAE35F95D0E42A792F3"
+    "zlib-1.4.tar.xz"                = "4F11C512053D7BAB8D9E9B89BDE3575ADD3E4C50A383B42EF6CB837035FC5A7C"
     "c-ares-1.34.9.tar.gz"           = "9364B70A12EB59A06830FB488D9357F90100DFF0D98B23EA3593A183D43E6F2F"
-    "expat-2.9.0.tar.xz"             = "1E6371862CC31999B368C3B89B49994F0677E1BAB5F1B2B85AE3741F5D803051"
-    "sqlite-autoconf-3540100.tar.gz" = "926EF8D3EAB93FBF6E06011901273EEC076B25594A4E1CDADD50C987F4F6D64E"
-    "libssh2-1.11.1.tar.xz"          = "9954CB54C4F548198A7CBEBAD248BDC87DD64BD26185708A294B2B50771E3769"
 }
 # S.A.K. patches applied to the aria2 tree, if any. Every aria2-*-sak-*.patch present must be
 # pinned here, so a stray patch file cannot change the build unnoticed.
@@ -66,7 +63,7 @@ $ToolchainPins = [ordered]@{
 }
 
 # SHA-256 of the aria2c.exe this script produced for the commit that pinned it.
-$ExpectedExeSha256 = "0094FC1C68AE8BFB009B955874BB590A9CDCC4449A80A94DC3912AE2E5350A80"
+$ExpectedExeSha256 = "0ABB19F36C09B7AC44621810D45B8583F6559520EFBA2A440100EADF99784822"
 
 # Windows DLLs aria2c.exe may import. Anything else would have to ship beside it.
 $AllowedImports = @(

@@ -48,6 +48,7 @@ private Q_SLOTS:
     void childProcesses_startInTheChildWorkingDirectoryNotOurs();
     void iperfServerArguments_bindOneAddressAndDropIdlePeers();
     void iperfServer_listensOnlyOnTheChosenAddress();
+    void iperfClient_saysWhyItFailed();
     void iperfServer_startsOnlyWithItsFirewallRule();
     void iperfServer_withoutAdministratorRefusesBeforeAnythingRuns();
     void iperfServer_needsAdministratorOnlyForARule();
@@ -466,6 +467,24 @@ void TestBandwidthTester::iperfServer_listensOnlyOnTheChosenAddress() {
     tester.stopIperfServer();
     QTRY_VERIFY_WITH_TIMEOUT(!tester.isServerRunning(), kServerWaitMs);
     QCOMPARE(listeners, QStringList{QStringLiteral("127.0.0.1:%1").arg(port)});
+}
+
+// iPerf3 run with -J writes its error into the JSON and leaves standard error empty, so a failed
+// test read "iPerf3 failed (exit 1): " and stopped there. Nothing listens on this port.
+void TestBandwidthTester::iperfClient_saysWhyItFailed() {
+    const quint16 port = freeLoopbackPort();
+    QVERIFY(port != 0);
+    BandwidthTester tester;
+    QVERIFY(tester.isIperf3Available());
+    QSignalSpy errors(&tester, &BandwidthTester::errorOccurred);
+    BandwidthTester::IperfConfig config;
+    config.serverAddress = QStringLiteral("127.0.0.1");
+    config.port = port;
+    config.durationSec = 1;
+    tester.runIperfTest(config);
+    QCOMPARE(errors.count(), 1);
+    const QString message = errors.first().first().toString();
+    QVERIFY2(message.contains(QStringLiteral("unable to connect to server")), qPrintable(message));
 }
 
 // A server other PCs can reach starts only once its inbound firewall rule is in place. Without

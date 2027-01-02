@@ -330,7 +330,11 @@ add_test(NAME test_image_release_resolver COMMAND test_image_release_resolver
          -o "${TEST_OUTPUT_DIR}/test_image_release_resolver.txt,txt" -o -,txt
          WORKING_DIRECTORY "${TEST_OUTPUT_DIR}")
 
-add_executable(test_image_download_pipeline unit/test_image_download_pipeline.cpp)
+add_executable(test_image_download_pipeline
+    unit/test_image_download_pipeline.cpp
+    support/bundled_aria2c.h
+    support/loopback_http_server.h
+)
 set_target_properties(test_image_download_pipeline PROPERTIES
     AUTOMOC ON
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${SAK_MAIN_OUTPUT_DIR}"
@@ -342,6 +346,7 @@ target_link_libraries(test_image_download_pipeline PRIVATE
 target_include_directories(test_image_download_pipeline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 target_compile_definitions(test_image_download_pipeline PRIVATE
     SAK_IMAGE_CATALOG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/image_catalog"
+    SAK_ARIA2C_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../tools/uup/aria2c.exe"
 )
 add_test(NAME test_image_download_pipeline COMMAND test_image_download_pipeline
          -o "${TEST_OUTPUT_DIR}/test_image_download_pipeline.txt,txt" -o -,txt
@@ -8782,6 +8787,8 @@ message(STATUS "Added unit test: test_uup_dump_api")
 # test_uup_iso_builder - phase defaults, cancel, weight constants
 add_executable(test_uup_iso_builder
     unit/test_uup_iso_builder.cpp
+    support/bundled_aria2c.h
+    support/loopback_http_server.h
 )
 set_target_properties(test_uup_iso_builder PROPERTIES
     AUTOMOC ON
@@ -8794,11 +8801,15 @@ target_link_libraries(test_uup_iso_builder PRIVATE
 target_include_directories(test_uup_iso_builder PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-# With SAK_CORE_TEST_HOOKS: the builder's four test-only members (inline, in the header) hand it
+# With SAK_CORE_TEST_HOOKS: the builder's test-only members (inline, in the header) hand it
 # aria2c's and the converter's output as its process readers would, and each tool's exit as its
 # finished() signal would, so the suite reads progress, failures and the finished-ISO checks with
-# no process started.
-target_compile_definitions(test_uup_iso_builder PRIVATE SAK_CORE_TEST_HOOKS)
+# no process started. The aria2c that ships is started with the builder's own arguments against a
+# loopback server.
+target_compile_definitions(test_uup_iso_builder PRIVATE
+    SAK_CORE_TEST_HOOKS
+    SAK_ARIA2C_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../tools/uup/aria2c.exe"
+)
 add_test(NAME test_uup_iso_builder COMMAND test_uup_iso_builder
          -o "${TEST_OUTPUT_DIR}/test_uup_iso_builder.txt,txt" -o -,txt
          WORKING_DIRECTORY "${TEST_OUTPUT_DIR}")
@@ -11713,6 +11724,13 @@ add_test(NAME test_bundle_smartmontools_rebundle
 set_tests_properties(test_bundle_smartmontools PROPERTIES TIMEOUT 60)
 set_tests_properties(test_bundle_smartmontools_rebundle PROPERTIES TIMEOUT 300)
 
+# The 7-Zip in the Chocolatey bundle is the pinned release, newer than the copy in Chocolatey's package:
+# an update of the bundle that brings the package's own back fails here. Nothing is downloaded.
+add_test(NAME test_bundle_7zip
+         COMMAND "${SAK_PWSH_EXECUTABLE}" -NoProfile -NonInteractive
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/bundle_7zip.ps1")
+set_tests_properties(test_bundle_7zip PROPERTIES TIMEOUT 60)
+
 # bundle_chat_ui.ps1 refuses a chat UI bundle zip that is not the pinned one, by its name first
 # (the real zip is not in the repository; planted zips are refused before anything is unpacked).
 add_test(NAME test_bundle_chat_ui
@@ -11924,6 +11942,13 @@ add_test(NAME test_user_text_spelling
          COMMAND "${SAK_PYTHON_EXECUTABLE}"
                  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_user_text_spelling.py")
 set_tests_properties(test_user_text_spelling PROPERTIES TIMEOUT 60)
+
+# What a release ships from other projects: the list .github/workflows/supply-chain.yml sends to
+# GitHub and looks up for advisories. Offline: every answer of a service is a fixture.
+add_test(NAME test_supply_chain
+         COMMAND "${SAK_PYTHON_EXECUTABLE}"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_supply_chain.py")
+set_tests_properties(test_supply_chain PROPERTIES TIMEOUT 60)
 
 add_test(NAME test_run_clang_tidy
          COMMAND "${SAK_PYTHON_EXECUTABLE}"
@@ -12734,7 +12759,7 @@ set(_sak_labels_tooling
     test_pinned_download test_run_lizard_js_baseline
     test_cppcheck_qt_slot_classifier
     test_dialog_buttons_deferred
-    test_moc_raw_strings
+    test_moc_raw_strings test_supply_chain
     test_web_host_test_labels
     test_temp_folders_accepted test_temp_folders_unlisted_refused
     test_temp_folders_subdirectory_refused test_temp_folders_wrong_marker_refused
@@ -12747,7 +12772,7 @@ set(_sak_labels_tooling
     test_developer_environment test_developer_environment_windows_powershell
     test_vcpkg_visual_studio test_scan_secrets_temp
     test_powershell_syntax_gate test_powershell_syntax_gate_windows_powershell
-    test_bundle_smartmontools test_defender_clean_status
+    test_bundle_smartmontools test_bundle_7zip test_defender_clean_status
     test_bundle_chat_ui test_check_vendor_source_patch
     test_check_no_raw_hardware_identifiers test_check_no_raw_hardware_identifiers_windows_powershell
     test_check_child_working_directory test_check_child_working_directory_windows_powershell

@@ -5,6 +5,7 @@
 /// @brief Unit tests for StreamingDecompressor and DecompressorFactory lifecycle
 
 #include "sak/decompressor_factory.h"
+#include "sak/logger.h"
 #include "sak/streaming_decompressor.h"
 #include "sak/xz_decompressor.h"
 
@@ -14,9 +15,57 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+
 #include <bzlib.h>
 #include <lzma.h>
 #include <zlib.h>
+
+namespace {
+
+/// A decoder whose class does not call close() in its destructor, as a new subclass might forget.
+class ForgetfulDecompressor : public sak::StreamingDecompressor {
+public:
+    explicit ForgetfulDecompressor(int& cleanups) : m_cleanups(cleanups) {}
+
+    [[nodiscard]] qint64 uncompressedSize() const override { return -1; }
+    [[nodiscard]] QString formatName() const override { return QStringLiteral("forgetful"); }
+
+protected:
+    bool initStream() override { return true; }
+    void cleanupStream() override { ++m_cleanups; }
+    void setInputFromBuffer(size_t /*bytes*/) override {}
+    void setOutput(char* /*data*/, size_t /*max_size*/) override {}
+    [[nodiscard]] size_t outputRemaining() const override { return 0; }
+    [[nodiscard]] bool inputEmpty() const override { return true; }
+    StepResult decompressStep() override { return StepResult::stream_end; }
+    bool resetStreamForNextMember() override { return true; }
+
+private:
+    int& m_cleanups;
+};
+
+/// Keeps what the logger writes. The logger owns the sink, so the text lives outside it.
+class CapturingSink : public sak::LogSink {
+public:
+    explicit CapturingSink(std::shared_ptr<std::string> text) : m_text(std::move(text)) {}
+
+    [[nodiscard]] bool write(std::string_view entry) override {
+        m_text->append(entry);
+        return true;
+    }
+    [[nodiscard]] bool rotate() override { return true; }
+    [[nodiscard]] std::filesystem::path location() const override { return "captured"; }
+
+private:
+    std::shared_ptr<std::string> m_text;
+};
+
+}  // namespace
 
 class StreamingDecompressorTests : public QObject {
     Q_OBJECT
@@ -69,6 +118,10 @@ private Q_SLOTS:
     void concatenatedGzipMembersDecodeFully();
     void concatenatedXzMembersDecodeFully();
     void trailingGarbageAfterMemberFailsClosed();
+
+    // A subclass that forgets close() in its destructor: no call into the destroyed subclass (a
+    // pure virtual call ends the process), the file let go, and the mistake in the log.
+    void destroyedWhileOpen_closesTheFileAndSaysSo();
 
 private:
     QTemporaryDir m_tempDir;
@@ -501,6 +554,39 @@ void StreamingDecompressorTests::trailingGarbageAfterMemberFailsClosed() {
     // re-entering the decoder on the non-member trailing bytes fails the gzip header
     // check -> Z_DATA_ERROR (the compile-time constant -3), formatted as the "(%2)" tail.
     QVERIFY(decomp->lastError().endsWith(QStringLiteral("(-3)")));
+}
+
+void StreamingDecompressorTests::destroyedWhileOpen_closesTheFileAndSaysSo() {
+    writeFile("forgotten.bin", QByteArray(64, 'x'));
+    const auto logged = std::make_shared<std::string>();
+    QVERIFY(
+        sak::logger::instance().initialize(std::make_unique<CapturingSink>(logged)).has_value());
+
+    int cleanups = 0;
+    {
+        ForgetfulDecompressor decomp(cleanups);
+        QVERIFY(decomp.open(filePath("forgotten.bin")));
+        QVERIFY(decomp.isOpen());
+    }
+
+    QCOMPARE(cleanups, 0);
+    // Windows refuses to delete a file that is still open.
+    QVERIFY(QFile::remove(filePath("forgotten.bin")));
+    sak::logger::instance().flush();
+    QVERIFY2(logged->find("A decompressor was destroyed while open") != std::string::npos,
+             logged->c_str());
+
+    // One that is closed first leaves nothing to say.
+    logged->clear();
+    writeFile("closed.bin", QByteArray(64, 'x'));
+    {
+        ForgetfulDecompressor decomp(cleanups);
+        QVERIFY(decomp.open(filePath("closed.bin")));
+        decomp.close();
+    }
+    QCOMPARE(cleanups, 1);
+    sak::logger::instance().flush();
+    QVERIFY2(logged->find("destroyed while open") == std::string::npos, logged->c_str());
 }
 
 QTEST_GUILESS_MAIN(StreamingDecompressorTests)

@@ -4,9 +4,12 @@
 #include "sak/uup_iso_builder.h"
 #include "sak/windows_image_servicer.h"
 
+#include "../support/bundled_aria2c.h"
 #include "../support/junction_fixture.h"
+#include "../support/loopback_http_server.h"
 #include "../support/temp_dir_check.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -72,6 +75,10 @@ private Q_SLOTS:
     void aConverterThatCrashedOrFailedEndsTheBuildOnce();
     void aria2cThatCrashedOrFailedEndsTheBuild();
     void aZeroExitIsNotTakenOnTrust();
+
+    // -- The aria2c that ships, from a loopback server -------
+    void theBundledAria2cDownloadsTheListWhateverTheUsersConfigSays();
+    void theBundledAria2cRefusesAFileWithAnotherChecksum();
 
 private:
     /// The workspace tests' folders: removed as a standard user after each test.
@@ -890,6 +897,75 @@ void TestUupIsoBuilder::aZeroExitIsNotTakenOnTrust() {
                  qPrintable(QString::fromLatin1(one.name) + ": " + said));
         QCOMPARE(builder.currentPhase(), UupIsoBuilder::Phase::Failed);
     }
+}
+
+// ============================================================================
+// The aria2c that ships
+// ============================================================================
+
+namespace {
+
+/// One entry of the download list, as UupIsoBuilder writes it.
+QByteArray listEntry(const QUrl& url, const QString& name, const QByteArray& content) {
+    return url.toEncoded() + "\n  out=" + name.toLatin1() + "\n  checksum=sha-256=" +
+           QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex() + "\n\n";
+}
+
+}  // namespace
+
+// The builder's own arguments and a list of three files with checksums. The server calls each one a
+// Metalink, which names a fourth file: aria2c used to follow it and put that file, which no list
+// names and nothing checks, beside the others. The user's aria2.conf would stop every download.
+void TestUupIsoBuilder::theBundledAria2cDownloadsTheListWhateverTheUsersConfigSays() {
+    const sak::test::PlantedAria2Config planted;
+    QVERIFY(planted.ready());
+    const sak::test::ScriptedLoopbackHttpServer server([](quint16 port) {
+        const auto reply = sak::test::metalinkReply(sak::test::metalinkNamingAnotherFile(port));
+        return std::vector<sak::test::LoopbackHttpReply>(6, reply);
+    });
+    QVERIFY(server.listening());
+    const QByteArray content = sak::test::metalinkNamingAnotherFile(server.port());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QStringList names{"core_en-us.esd", "professional_en-us.esd", "update.cab"};
+    QByteArray list;
+    for (const QString& name : names) {
+        list += listEntry(server.url("/" + name), name, content);
+    }
+    writeFile(dir.filePath("list.txt"), list);
+    const QStringList args = UupIsoBuilder().aria2ArgumentsForTesting(dir.filePath("list.txt"),
+                                                                      dir.filePath("UUPs"));
+    QVERIFY(args.contains("--no-conf=true"));
+    QVERIFY(args.contains("--check-certificate=true"));
+    const QString refused = sak::test::bundledAria2cRefuses(args);
+    QVERIFY2(refused.isEmpty(), qPrintable(refused));
+
+    const sak::ProcessResult run =
+        sak::runProcess(sak::test::bundledAria2cPath(), args, sak::test::kAria2cCheckTimeoutMs);
+    QVERIFY2(run.exit_code == 0, qPrintable(run.std_out + run.std_err));
+    const QDir saved(dir.filePath("UUPs"));
+    QCOMPARE(saved.entryList(QDir::Files, QDir::Name), names);
+    for (const QString& name : names) {
+        QFile file(saved.filePath(name));
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(name));
+        QCOMPARE(file.readAll(), content);
+    }
+}
+
+void TestUupIsoBuilder::theBundledAria2cRefusesAFileWithAnotherChecksum() {
+    constexpr int kChecksumExitCode = 32;
+    const QByteArray content(300'000, 'u');
+    const sak::test::ScriptedLoopbackHttpServer server(
+        std::vector<sak::test::LoopbackHttpReply>{sak::test::metalinkReply(content)});
+    QVERIFY(server.listening());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    writeFile(dir.filePath("list.txt"), listEntry(server.url("/a.esd"), "a.esd", content + 'x'));
+    const sak::ProcessResult run = sak::runProcess(
+        sak::test::bundledAria2cPath(),
+        UupIsoBuilder().aria2ArgumentsForTesting(dir.filePath("list.txt"), dir.filePath("UUPs")),
+        sak::test::kAria2cCheckTimeoutMs);
+    QVERIFY2(run.exit_code == kChecksumExitCode, qPrintable(run.std_out + run.std_err));
 }
 
 QTEST_MAIN(TestUupIsoBuilder)

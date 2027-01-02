@@ -390,11 +390,11 @@ def _chat_hits(path: str, text: str) -> list[Hit]:
 
 def _html_hits(path: str, text: str) -> list[Hit]:
     hits: list[Hit] = []
-    text_only = re.sub(r"<!--.*?-->", _blank, text, flags=re.S)
-    for script in re.finditer(r"(<script\b[^>]*>)(.*?)</script>", text_only, re.S | re.I):
+    text_only = re.sub(r"<!--.*?--!?>", _blank, text, flags=re.S)
+    for script in re.finditer(r"(<script\b[^>]*>)(.*?)</script\b[^>]*>", text_only, re.S | re.I):
         hits += [h._replace(line=h.line + _line_of(text, script.start(2)) - 1)
                  for h in _js_hits(path, script.group(2))]
-    text_only = re.sub(r"<(script|style)\b.*?</\1>", _blank, text_only, flags=re.S | re.I)
+    text_only = re.sub(r"<(script|style)\b.*?</\1\b[^>]*>", _blank, text_only, flags=re.S | re.I)
     for tag in re.finditer(r"<[^>]*>", text_only):
         for value in re.finditer(r'"([^"]*)"|\'([^\']*)\'', tag.group(0)):
             content = value.group(1) if value.group(1) is not None else value.group(2)
@@ -636,6 +636,16 @@ class UsEnglishTextTests(unittest.TestCase):
                          ["resources/web/flows/index.html:2:colour",
                           "resources/web/flows/index.html:2:colour",
                           "resources/web/flows/run.js:2:cancelled"])
+
+    def test_an_end_tag_with_a_space_still_ends_its_script(self) -> None:
+        # A browser ends the element at "</script >" and a comment at "--!>" too.
+        page = ("<!-- a > grey --!>\n"
+                "<script>const colour = 1; show('Run cancelled');</script >\n"
+                "<style>.colour { color: red }</style\t>\n"
+                "<p>Centre</p>\n")
+        self.assertEqual(self.words({"resources/web/flows/index.html": page}),
+                         ["resources/web/flows/index.html:2:cancelled",
+                          "resources/web/flows/index.html:4:centre"])
 
     def test_a_chat_catalog_value_is_named_and_its_keys_and_the_code_are_not(self) -> None:
         tips = ",".join(f'tip{n}:"Tip {n}"' for n in range(CATALOG_MIN_STRINGS))

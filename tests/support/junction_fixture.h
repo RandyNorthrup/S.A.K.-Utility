@@ -49,8 +49,9 @@ inline bool createJunction(const QString& link, const QString& target) {
     // lengths, then both names, each followed by a NUL.
     constexpr std::size_t kHeaderBytes = 8;
     constexpr std::size_t kMountPointFieldsBytes = 8;
-    const std::size_t path_buffer_bytes = substitute_bytes + sizeof(wchar_t) + print_bytes +
-                                          sizeof(wchar_t);
+    // The print name starts after the substitute name and its NUL.
+    const std::size_t print_offset = substitute_bytes + sizeof(wchar_t);
+    const std::size_t path_buffer_bytes = print_offset + print_bytes + sizeof(wchar_t);
     std::vector<std::byte> buffer(kHeaderBytes + kMountPointFieldsBytes + path_buffer_bytes);
     auto put16 = [&buffer](std::size_t offset, std::size_t value) {
         const auto narrow = static_cast<unsigned short>(value);
@@ -58,16 +59,14 @@ inline bool createJunction(const QString& link, const QString& target) {
     };
     const DWORD tag = IO_REPARSE_TAG_MOUNT_POINT;
     std::memcpy(buffer.data(), &tag, sizeof(tag));
-    put16(4, kMountPointFieldsBytes + path_buffer_bytes);         // ReparseDataLength
-    put16(kHeaderBytes, 0);                                       // SubstituteNameOffset
-    put16(kHeaderBytes + 2, substitute_bytes);                    // SubstituteNameLength
-    put16(kHeaderBytes + 4, substitute_bytes + sizeof(wchar_t));  // PrintNameOffset
-    put16(kHeaderBytes + 6, print_bytes);                         // PrintNameLength
+    put16(4, kMountPointFieldsBytes + path_buffer_bytes);  // ReparseDataLength
+    put16(kHeaderBytes, 0);                                // SubstituteNameOffset
+    put16(kHeaderBytes + 2, substitute_bytes);             // SubstituteNameLength
+    put16(kHeaderBytes + 4, print_offset);                 // PrintNameOffset
+    put16(kHeaderBytes + 6, print_bytes);                  // PrintNameLength
     std::byte* names = buffer.data() + kHeaderBytes + kMountPointFieldsBytes;
     std::memcpy(names, substitute.c_str(), substitute_bytes + sizeof(wchar_t));
-    std::memcpy(names + substitute_bytes + sizeof(wchar_t),
-                print.c_str(),
-                print_bytes + sizeof(wchar_t));
+    std::memcpy(names + print_offset, print.c_str(), print_bytes + sizeof(wchar_t));
     DWORD returned = 0;
     const BOOL ok = DeviceIoControl(handle,
                                     FSCTL_SET_REPARSE_POINT,

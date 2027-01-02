@@ -74,20 +74,17 @@ public sealed class MediaReadStream : Stream {
     public MediaReadStream(string path, bool isDisk) {
         disk = isDisk;
         handle = CreateFileW(path, GenericRead, ShareRead, IntPtr.Zero, OpenExisting, NoBuffering | SequentialScan, IntPtr.Zero);
-        if (handle.IsInvalid) throw new IOException("Could not open " + path + " to verify it: Windows error " + Marshal.GetLastWin32Error());
-        long size;
-        int returned;
-        if (!(disk ? DeviceIoControl(handle, DiskGetLengthInfo, IntPtr.Zero, 0, out size, 8, out returned, IntPtr.Zero) : GetFileSizeEx(handle, out size))) {
-            int error = Marshal.GetLastWin32Error();
-            handle.Dispose();
-            throw new IOException("Could not read the size of " + path + " to verify it: Windows error " + error);
-        }
-        length = size;
-        chunk = VirtualAlloc(IntPtr.Zero, (UIntPtr)ChunkBytes, MemCommitReserve, PageReadWrite);
-        if (chunk == IntPtr.Zero) {
-            handle.Dispose();
-            throw new IOException("No memory to verify " + path);
-        }
+        try {
+            if (handle.IsInvalid) throw new IOException("Could not open " + path + " to verify it: Windows error " + Marshal.GetLastWin32Error());
+            long size;
+            int returned;
+            if (!(disk ? DeviceIoControl(handle, DiskGetLengthInfo, IntPtr.Zero, 0, out size, 8, out returned, IntPtr.Zero) : GetFileSizeEx(handle, out size))) {
+                throw new IOException("Could not read the size of " + path + " to verify it: Windows error " + Marshal.GetLastWin32Error());
+            }
+            length = size;
+            chunk = VirtualAlloc(IntPtr.Zero, (UIntPtr)ChunkBytes, MemCommitReserve, PageReadWrite);
+            if (chunk == IntPtr.Zero) throw new IOException("No memory to verify " + path);
+        } catch { handle.Dispose(); throw; }
     }
     public override bool CanRead { get { return true; } }
     public override bool CanSeek { get { return true; } }
@@ -295,26 +292,31 @@ public static class ScanVolumeLock {
 // Copy Partition holds its source volume with the same lock as Create Image, and says so in its own
 // words. The script used to compile a renamed copy of ImageVolumeLock with Add-Type.
 public static class CopyVolumeLock {
-    static Exception Reworded(Exception e) {
-        string message = e.Message.Replace("Create Image", "Copy Partition");
-        Win32Exception win32 = e as Win32Exception;
-        if (win32 != null) return new Win32Exception(win32.NativeErrorCode, message);
-        return new InvalidOperationException(message, e);
+    static string Reworded(Exception e) { return e.Message.Replace("Create Image", "Copy Partition"); }
+    // The two kinds of exception ImageVolumeLock throws; any other names no operation.
+    static T InOwnWords<T>(Func<T> step) {
+        try {
+            return step();
+        } catch (Win32Exception e) {
+            throw new Win32Exception(e.NativeErrorCode, Reworded(e));
+        } catch (InvalidOperationException e) {
+            throw new InvalidOperationException(Reworded(e), e);
+        }
     }
     public static SafeFileHandle OpenDiskControl(string path, uint disk) {
-        try { return ImageVolumeLock.OpenDiskControl(path, disk); } catch (Exception e) { throw Reworded(e); }
+        return InOwnWords(() => ImageVolumeLock.OpenDiskControl(path, disk));
     }
     public static ulong ReadDiskAttributes(SafeFileHandle handle) {
-        try { return ImageVolumeLock.ReadDiskAttributes(handle); } catch (Exception e) { throw Reworded(e); }
+        return InOwnWords(() => ImageVolumeLock.ReadDiskAttributes(handle));
     }
     public static SafeFileHandle Acquire(string path) {
-        try { return ImageVolumeLock.Acquire(path); } catch (Exception e) { throw Reworded(e); }
+        return InOwnWords(() => ImageVolumeLock.Acquire(path));
     }
     public static void Verify(SafeFileHandle handle, uint disk, uint partition, bool checkPartition) {
-        try { ImageVolumeLock.Verify(handle, disk, partition, checkPartition); } catch (Exception e) { throw Reworded(e); }
+        InOwnWords(() => { ImageVolumeLock.Verify(handle, disk, partition, checkPartition); return true; });
     }
     public static void AllowExtendedRead(SafeFileHandle handle) {
-        try { ImageVolumeLock.AllowExtendedRead(handle); } catch (Exception e) { throw Reworded(e); }
+        InOwnWords(() => { ImageVolumeLock.AllowExtendedRead(handle); return true; });
     }
 }
 
@@ -369,8 +371,7 @@ public static class RawPartitionWrite {
             handle = CreateFile(path, GenericReadWrite, ShareRead, IntPtr.Zero, OpenExisting,
                 WriteThrough, IntPtr.Zero);
             if (!handle.IsInvalid) break;
-            openError = Marshal.GetLastWin32Error();
-            handle.Dispose();
+            using (handle) { openError = Marshal.GetLastWin32Error(); }
             handle = null;
             if (openError != SharingViolation) break;
         }
@@ -409,7 +410,7 @@ public static class RawPartitionWrite {
     // itself: proves nothing else has it open and makes Windows let go of its file system now.
     // Replaces Dismount-Volume, which Windows PowerShell 5.1 does not have.
     public static void Release(string path) {
-        using (SafeFileHandle handle = Take(path)) { }
+        using (Take(path)) { }
     }
     // Before a format by a bundled tool: Windows mounts the file system it knows again when the
     // tool opens the partition, and through it the tool could not write. The first and the last
@@ -541,12 +542,11 @@ public static class SparseFiles {
     static SafeFileHandle OpenFile(string path, uint access) {
         SafeFileHandle handle = CreateFile(path, access, ShareRead | ShareWrite, IntPtr.Zero,
             OpenExisting, 0, IntPtr.Zero);
-        if (handle.IsInvalid) {
-            int error = Marshal.GetLastWin32Error();
-            handle.Dispose();
-            throw new Win32Exception(error, "Cannot open the staged image: " + path);
-        }
-        return handle;
+        try {
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(),
+                "Cannot open the staged image: " + path);
+            return handle;
+        } catch { handle.Dispose(); throw; }
     }
     public static void SetSparse(string path) {
         using (SafeFileHandle handle = OpenFile(path, GenericRead | GenericWrite)) {
@@ -1000,16 +1000,18 @@ public static class NvmeSanitize {
         SafeFileHandle handle = Open(disk, GenericRead | GenericWrite);
         var run = new Run();
         run.Thread = new System.Threading.Thread(() => {
+            // Done is set last: the disk is closed by then.
             try {
-                int returned;
-                if (!DeviceIoControl(handle, IoctlStorageReinitializeMedia, request, request.Length,
-                        null, 0, out returned, IntPtr.Zero)) {
-                    run.Error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+                using (handle) {
+                    int returned;
+                    if (!DeviceIoControl(handle, IoctlStorageReinitializeMedia, request,
+                            request.Length, null, 0, out returned, IntPtr.Zero)) {
+                        run.Error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+                    }
                 }
             } catch (Exception e) {
                 run.Error = e.Message;
             } finally {
-                handle.Dispose();
                 run.Done = true;
             }
         });

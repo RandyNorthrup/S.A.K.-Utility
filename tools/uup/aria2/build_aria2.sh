@@ -11,8 +11,9 @@
 # aria2 uses Windows' own TLS stack and certificate store (WinTLS, built without OpenSSL and
 # GnuTLS, as the official aria2 Windows build is). Every library is built from source and
 # linked statically together with the GCC runtime, so aria2c.exe imports only Windows DLLs.
-# libssh2 uses its Windows CNG crypto backend. BitTorrent's Diffie-Hellman and ARC4 use
-# aria2's internal implementations (the official build links GMP for that instead).
+# S.A.K. downloads over HTTP and HTTPS only, so everything else that reads data from the network
+# is left out: BitTorrent, Metalink, SFTP (libssh2), XML-RPC (Expat), WebSocket RPC (wslay) and
+# reading a browser's cookie database (SQLite).
 #
 # Usage: build_aria2.sh <source-dir> <work-dir> <jobs>
 
@@ -33,11 +34,8 @@ if [ "${MSYSTEM:-}" != "UCRT64" ]; then
 fi
 
 ARIA2_VER=1.37.0
-ZLIB_VER=1.3.2
+ZLIB_VER=1.4
 CARES_VER=1.34.9
-EXPAT_VER=2.9.0
-SQLITE_VER=3540100
-LIBSSH2_VER=1.11.1
 
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR"
@@ -51,8 +49,8 @@ export PKG_CONFIG_LIBDIR=$PREFIX/lib/pkgconfig
 export PKG_CONFIG_PATH=
 # Build paths must not reach the binaries, the PE header carries no link timestamp, and
 # __DATE__/__TIME__ (aria2c --version prints them) come from SOURCE_DATE_EPOCH, so the same
-# sources and toolchain give the same bytes. 1793404800 is 2026-10-31T00:00:00Z.
-export SOURCE_DATE_EPOCH=1793404800
+# sources and toolchain give the same bytes. 1798761600 is 2027-01-01T00:00:00Z.
+export SOURCE_DATE_EPOCH=1798761600
 export CFLAGS="-O2 -g0 -ffile-prefix-map=$WORK_DIR=."
 export CXXFLAGS="$CFLAGS"
 export CPPFLAGS="-I$PREFIX/include"
@@ -81,31 +79,6 @@ cd "$WORK_DIR/c-ares-$CARES_VER"
 make -j"$JOBS"
 make install
 
-step "expat $EXPAT_VER"
-unpack "expat-$EXPAT_VER.tar.xz"
-cd "$WORK_DIR/expat-$EXPAT_VER"
-./configure --prefix="$PREFIX" --disable-shared --enable-static \
-    --without-docbook --without-examples --without-tests --without-xmlwf
-make -j"$JOBS"
-make install
-
-step "SQLite $SQLITE_VER"
-unpack "sqlite-autoconf-$SQLITE_VER.tar.gz"
-cd "$WORK_DIR/sqlite-autoconf-$SQLITE_VER"
-./configure --prefix="$PREFIX" --disable-shared --enable-static \
-    --disable-readline --disable-editline
-make -j"$JOBS"
-make install
-
-step "libssh2 $LIBSSH2_VER (WinCNG)"
-unpack "libssh2-$LIBSSH2_VER.tar.xz"
-cd "$WORK_DIR/libssh2-$LIBSSH2_VER"
-./configure --prefix="$PREFIX" --disable-shared --enable-static \
-    --with-crypto=wincng --with-libz --with-libz-prefix="$PREFIX" \
-    --disable-examples-build --disable-docker-tests --disable-sshd-tests
-make -j"$JOBS"
-make install
-
 step "aria2 $ARIA2_VER"
 unpack "aria2-$ARIA2_VER.tar.xz"
 cd "$WORK_DIR/aria2-$ARIA2_VER"
@@ -127,14 +100,15 @@ done
     --without-libgmp \
     --with-libcares \
     --with-libz \
-    --with-libexpat \
+    --disable-bittorrent \
+    --disable-metalink \
+    --disable-websocket \
+    --without-libexpat \
     --without-libxml2 \
-    --with-sqlite3 \
-    --with-libssh2 \
+    --without-sqlite3 \
+    --without-libssh2 \
     --disable-libaria2 \
     ARIA2_STATIC=yes
-# deps/ holds aria2's bundled wslay (WebSocket for RPC), which aria2c links.
-make -j"$JOBS" -C deps
 make -j"$JOBS" -C src aria2c.exe
 strip -o "$WORK_DIR/aria2c.exe" src/aria2c.exe
 

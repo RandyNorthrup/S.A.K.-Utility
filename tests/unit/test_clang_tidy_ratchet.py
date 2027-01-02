@@ -8,9 +8,9 @@ import re
 import sys
 import tempfile
 import unittest
+import unittest.mock as mock
 from collections import Counter
 from pathlib import Path
-from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATH = PROJECT_ROOT / "scripts" / "clang_tidy_ratchet.py"

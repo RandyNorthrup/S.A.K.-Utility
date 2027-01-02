@@ -55,13 +55,11 @@ constexpr int kTimerBroadcastMs = 2000;             ///< Peer discovery broadcas
 constexpr int kTimerServiceDelayMs = 2000;          ///< Service restart delay
 constexpr int kTimerStatusMessageMs = 3000;         ///< Status bar message display
 constexpr int kTimerStatusWarnMs = 4000;            ///< Status bar warning display
-constexpr int kTimerHeartbeatMs = 5000;             ///< Connection heartbeat
 constexpr int kTimerRefreshMs = 5000;               ///< Drive/device refresh
 constexpr int kTimerStatusDefaultMs = 5000;         ///< Default status bar timeout
 constexpr int kTimerStatusLongMs = 6000;            ///< Long status bar display
 constexpr int kTimerStatusExtendedMs = 7000;        ///< Extended status bar display
 constexpr int kTimerNetshWaitMs = 8000;             ///< netsh command timeout
-constexpr int kTimerStoreRepairMs = 8000;           ///< Windows Store repair wait
 constexpr int kTimerHealthPollMs = 10'000;          ///< Migration health check
 
 // ============================================================================
@@ -73,26 +71,16 @@ constexpr int kTimeoutProcessShortMs = 5000;       ///< Quick process finish
 constexpr int kTimeoutProcessMediumMs = 10'000;    ///< Medium process (aria2c start, app scan)
 constexpr int kTimeoutProcessLongMs = 30'000;      ///< Long process (diskpart, bcdboot)
 constexpr int kTimeoutProcessVeryLongMs = 60'000;  ///< Very long process (format, listISO)
-constexpr int kTimeoutProcessResetMs = 20'000;     ///< WSReset / audio reset
 constexpr int kTimeoutProcessTerminateMs = 5000;   ///< Grace period after process termination
-constexpr int kTimeoutStoreReinstallMs = 45'000;   ///< Windows Store reinstall
-constexpr int kTimeoutRestorePointMs = 90'000;     ///< System restore point creation
 constexpr int kTimeoutDismCheckMs = 120'000;       ///< DISM CheckHealth / update install
-constexpr int kTimeoutBrowserCacheMs = 180'000;    ///< Browser cache cleanup
-constexpr int kTimeoutArchiveMs = 300'000;         ///< Archive compression (5 min)
 constexpr int kTimeoutDismScanMs = 1'800'000;      ///< DISM ScanHealth (30 min: a slow disk)
-constexpr int kTimeoutMalwareScanMs = 900'000;     ///< Malware scan (15 min)
 constexpr int kTimeoutSystemRepairMs = 1'800'000;  ///< SFC / DISM RestoreHealth (30 min)
-constexpr int kTimeoutDefragMs = 3'600'000;        ///< Disk defragmentation (60 min)
 constexpr int kTimeoutNetworkReadMs = 15'000;      ///< Network read timeout
 constexpr int kTimeoutSystemInfoMs = 60'000;       ///< System report OS/hardware collector
 constexpr int kTimeoutAclScriptMs = 15'000;        ///< PowerShell Set-Acl permission script
 constexpr int kTimeoutThermalQueryMs = 10'000;     ///< Combined thermal sensor query
 constexpr int kTimeoutSmartQueryMs = 5000;         ///< SMART disk query
-constexpr int kTimeoutWifiProfileMs = 1000;        ///< Individual netsh profile query
-constexpr int kTimeoutChocoDefaultSec = 300;       ///< Default Chocolatey timeout (seconds)
 constexpr int kTimeoutThreadShutdownMs = 15'000;   ///< Worker thread graceful shutdown
-constexpr int kTimeoutWorkerResetMs = 3000;        ///< Worker thread reset (resetWorker)
 
 // ============================================================================
 // Dialog / window sizes (pixels)
@@ -129,14 +117,12 @@ constexpr int kIsoDialogHeightLin = 680;  ///< Linux ISO dialog
 constexpr int kDialogWindowFrameAllowance = 40;
 
 // Common widget dimensions
-constexpr int kIconSize = 64;             ///< Application icon
-constexpr int kButtonHeightTall = 48;     ///< Tall action buttons
-constexpr int kButtonHeightStd = 40;      ///< Standard button height
-constexpr int kButtonHeightCompact = 36;  ///< Compact transfer buttons
-constexpr int kButtonWidthSmall = 100;    ///< Small button min width
-constexpr int kButtonWidthMedium = 120;   ///< Medium button min width
-constexpr int kButtonWidthLarge = 140;    ///< Large button min width
-constexpr int kButtonWidthXLarge = 160;   ///< Extra-large button width
+constexpr int kIconSize = 64;            ///< Application icon
+constexpr int kButtonHeightTall = 48;    ///< Tall action buttons
+constexpr int kButtonWidthSmall = 100;   ///< Small button min width
+constexpr int kButtonWidthMedium = 120;  ///< Medium button min width
+constexpr int kButtonWidthLarge = 140;   ///< Large button min width
+constexpr int kButtonWidthXLarge = 160;  ///< Extra-large button width
 
 // Progress bar
 constexpr int kProgressBarMaxW = 250;  ///< Main window progress bar max width
@@ -166,10 +152,6 @@ constexpr int kTooltipMaxW = 280;    ///< Info tooltip max width
 
 // Eye button (password toggle)
 constexpr int kEyeButtonSize = 22;
-
-// Table columns
-constexpr int kCheckboxColumnW = 30;  ///< Checkbox column width
-constexpr int kSelectColumnW = 36;    ///< Select column width
 
 // QR code
 constexpr int kQrImageSize = 180;  ///< QR code image display size

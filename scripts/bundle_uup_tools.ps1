@@ -31,23 +31,20 @@ $ErrorActionPreference = "Stop"
 
 # Path relative to tools/uup -> SHA-256 of the exact bytes that ship.
 $Pins = [ordered]@{
-    # aria2 1.37.0 built from source with WinTLS (aria2/BUILD-NOTES.md), with the source tarballs of
+    # aria2 1.37.0 built from source for HTTP and HTTPS only (aria2/BUILD-NOTES.md), with the source tarballs of
     # aria2 and every library linked into it, the build recipe, and the license texts.
-    "aria2c.exe"                                    = "0094FC1C68AE8BFB009B955874BB590A9CDCC4449A80A94DC3912AE2E5350A80"
+    "aria2c.exe"                                    = "0ABB19F36C09B7AC44621810D45B8583F6559520EFBA2A440100EADF99784822"
     "aria2/aria2-1.37.0.tar.xz"                     = "60A420AD7085EB616CB6E2BDF0A7206D68FF3D37FB5A956DC44242EB2F79B66B"
-    "aria2/zlib-1.3.2.tar.xz"                       = "D7A0654783A4DA529D1BB793B7AD9C3318020AF77667BCAE35F95D0E42A792F3"
+    "aria2/zlib-1.4.tar.xz"                         = "4F11C512053D7BAB8D9E9B89BDE3575ADD3E4C50A383B42EF6CB837035FC5A7C"
     "aria2/c-ares-1.34.9.tar.gz"                    = "9364B70A12EB59A06830FB488D9357F90100DFF0D98B23EA3593A183D43E6F2F"
-    "aria2/expat-2.9.0.tar.xz"                      = "1E6371862CC31999B368C3B89B49994F0677E1BAB5F1B2B85AE3741F5D803051"
-    "aria2/sqlite-autoconf-3540100.tar.gz"          = "926EF8D3EAB93FBF6E06011901273EEC076B25594A4E1CDADD50C987F4F6D64E"
-    "aria2/libssh2-1.11.1.tar.xz"                   = "9954CB54C4F548198A7CBEBAD248BDC87DD64BD26185708A294B2B50771E3769"
-    "aria2/build_aria2.sh"                          = "B8F4F19312F959DC04D83CA3E0AEB09DEF36758E948A5780DD36B1ECC0F86F3C"
-    "aria2/NOTICE"                                  = "5130D6F6EF287F03A6F3020104D02FCB052CFCFBF43957E529E37E45788F789C"
-    "aria2/BUILD-NOTES.md"                          = "293FDB38BCB9F113F3F4D8B255F5737FF0ECF122CAE6290BC884D79EDA994EE1"
-    # UUPMediaCreator 885f2e36 + the S.A.K. patch, self-contained single-file on .NET 10.0.14.
+    "aria2/build_aria2.sh"                          = "5E16F1803D6819DA3A177FE0D3C4C9E475126E5D68D1DC7326FF6A940515AA64"
+    "aria2/NOTICE"                                  = "184EA0430CA553EB4588B6FDC74A09C9167C286F8AC1E8C289C419DDF9F66376"
+    "aria2/BUILD-NOTES.md"                          = "5F7270D45393B03B286945B1B5B30153D0A9D0571DAABCC177DC4F0F80A4729B"
+    # UUPMediaCreator 885f2e36 + the S.A.K. patch, self-contained single-file on .NET 10.0.16.
     # Rebuilt bit for bit by scripts/build_uup_media_converter.ps1 (uupmc/BUILD-NOTES.md).
-    "uupmc/UUPMediaConverter.exe"                   = "D5C609FEA3A3F90AF5D119990E46CA7F5725726A8EFC690C8AE47DB63EFE8165"
+    "uupmc/UUPMediaConverter.exe"                   = "663E0A1EDE7BE6D4700ED20F689CEF256B8D7F38E34BF72BE4CB28EDB4A2A41E"
     "uupmc/UUPMediaCreator-885f2e36-sak.patch"      = "C4D3C17C2258A4C501EFE5E0DC8717B8D5356AF738CF95C387E61CD463457922"
-    "uupmc/BUILD-NOTES.md"                          = "08C263DF93285CDC598911FC2EEB55223C437C8EA8ED190C01381B04066D84EA"
+    "uupmc/BUILD-NOTES.md"                          = "DDDEB70B4D6676C4FA63EFBB2F4F0B9F3620DED88C93743760BA0EA08516C51B"
     # wimlib 1.14.5, the DLL from wimlib's wimlib-1.14.5-windows-x86_64-bin.zip (zip SHA-256
     # 2F446D6FA3866582175F1A22A7BE198EEEE0AEC7ABA5B4E04AD25C99EAE2D265), with its signed source
     # tarball and license files.

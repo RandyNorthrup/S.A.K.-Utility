@@ -78,8 +78,10 @@ QStringList aria2cArguments(const TransferAttempt& attempt) {
     }
     args << QStringLiteral("--max-tries=%1").arg(sak::kAria2MaxTries)
          << QStringLiteral("--retry-wait=%1").arg(sak::kAria2RetryWaitSec)
-         << QStringLiteral("--max-file-not-found=2") << QStringLiteral("--check-certificate=true")
-         << QStringLiteral("--follow-torrent=false") << QStringLiteral("--follow-metalink=false")
+         << QStringLiteral("--max-file-not-found=2")
+         << QStringLiteral("--check-certificate=true")
+         // The user's aria2.conf can name programs for aria2c to start, and S.A.K. may be elevated.
+         << QStringLiteral("--no-conf=true")
          << QStringLiteral("--user-agent=%1").arg(QString::fromLatin1(kUserAgent))
          // Resume: a partial file left by a dropped connection, or by another mirror, continues.
          << QStringLiteral("--continue=true") << QStringLiteral("--auto-file-renaming=false")

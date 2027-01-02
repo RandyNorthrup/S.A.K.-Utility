@@ -335,7 +335,10 @@ public sealed class RangeList {
         end = at + length;
     }
     void Close() { ranges.Add(start); ranges.Add(end - start); start = -1; }
-    public long[] ToArray() { if (start >= 0) Close(); return ranges.ToArray(); }
+    public long[] ToArray() {
+        if (start >= 0) Close();
+        return ranges.ToArray();
+    }
 }
 
 // What a copy read, kept so that the target can be checked against it afterwards. The source cannot be
@@ -405,7 +408,11 @@ public static class Copy {
         }
         return ranges.ToArray();
     }
-    static long Total(long[] ranges) { long total = 0; for (int i = 1; i < ranges.Length; i += 2) total += ranges[i]; return total; }
+    static long Total(long[] ranges) {
+        long total = 0;
+        for (int i = 1; i < ranges.Length; i += 2) total += ranges[i];
+        return total;
+    }
     public static void Run(SafeFileHandle source, long sourceBase, SafeFileHandle target, long targetBase, long[] ranges, string label, CopyCheck check) {
         byte[] buffer = new byte[BlockBytes];
         long total = Total(ranges), done = 0, block = 0; int shown = -5;

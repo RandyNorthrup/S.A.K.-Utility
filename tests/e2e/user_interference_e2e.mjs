@@ -106,7 +106,7 @@ async function main() {
     check(!found.isError && found.text.includes("Fixture text input"), "find reads the session's tab");
 
     // The technician opens a page of their own in front.
-    const user = await openTarget(browser.port, `${fixture.origin}/page2?user=tab`, {
+    await openTarget(browser.port, `${fixture.origin}/page2?user=tab`, {
       background: false,
     });
     await sleep(1500);

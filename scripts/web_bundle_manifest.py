@@ -217,17 +217,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--check-all", type=Path, metavar="ROOT")
     arguments = parser.parse_args(argv)
+    if arguments.check_all is None and (arguments.bundle is None or not arguments.prefix):
+        parser.error("give BUNDLE with --prefix, or --check-all ROOT")
     if arguments.check_all is not None:
         root = arguments.check_all
         bundles = sorted(path for path in root.iterdir() if path.is_dir()) if root.is_dir() else []
         problems = [problem for bundle in bundles
                     for problem in run(bundle, DEFAULT_ENTRY, "/web/%s/" % bundle.name, check=True)]
         checked = "%d bundle(s) under %s" % (len(bundles), root)
-    elif arguments.bundle is not None and arguments.prefix:
+    else:
         problems = run(arguments.bundle, arguments.entry, arguments.prefix, arguments.check)
         checked = str(arguments.bundle)
-    else:
-        parser.error("give BUNDLE with --prefix, or --check-all ROOT")
     for problem in problems:
         print("WEB BUNDLE: %s" % problem)
     if problems:

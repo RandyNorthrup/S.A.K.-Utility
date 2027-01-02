@@ -62,7 +62,7 @@ tool, so they hold only if a human notices.
 | Guideline | Target | Enforced by |
 |---|---|---|
 | Function body length | <=70 lines in C++ and JavaScript | `lizard-complexity` -- T1 changed files, T2 whole tree (`MAX_FUNC_LENGTH` in `scripts/run_lizard.py`) |
-| Cyclomatic complexity | CCN <=10 in C++ and JavaScript | `lizard-complexity` -- T1 changed files, T2 whole tree (`MAX_CCN`) |
+| Cyclomatic complexity | CCN <=10 in C++ and JavaScript | `lizard-complexity` -- T1 changed files, T2 whole tree (`MAX_COMPLEXITY`) |
 | Magic numbers | Named `constexpr` constants | `magic-numbers` -- T2 whole tree (`scripts/check_magic_numbers.py`); `0`, `1`, `-1` stay bare |
 | Line length | <=100 columns | `clang-format` -- T1 changed files, T2 whole tree |
 | Single-letter variables | Avoid, except tiny lambda predicates | `readability-identifier-naming`, held by the clang-tidy ratchet -- T2 / T4 |

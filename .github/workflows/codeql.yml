@@ -1,0 +1,260 @@
+name: CodeQL
+
+# GitHub's code scanning with the security-and-quality suite, over every language in the repository:
+# C++ (the program's own build, and the tests' sources without a build), C#, Python, JavaScript and
+# the workflows. It replaces CodeQL's default setup, which reads C++ without the project's build and
+# has no quality queries; GitHub refuses these uploads while default setup is on.
+
+on:
+  push:
+    branches: ['lane/sec*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # ==========================================================================================
+  # C++: the program, built for real. CodeQL watches the compiler, so it sees what ships: the
+  # same sources, defines, generated code and library headers. The targets are T2's base set
+  # (scripts/plan_ci_build_shards.ps1): sak_utility with the libraries and helpers it builds.
+  # Configuring happens before CodeQL starts, so CMake's own compiler probes are not analyzed.
+  # ==========================================================================================
+  cpp:
+    name: C++ (program, built)
+    runs-on: windows-2022
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
+
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        $configureExit = $LASTEXITCODE
+        "CONFIGURE EXIT: $configureExit"
+        exit $configureExit
+
+    - name: Plan the base set
+      id: plan
+      shell: pwsh
+      run: |
+        & scripts/plan_ci_build_shards.ps1 -BuildDir build -ShardCount 1 -ShardIndex 0 `
+          -LabelRegex '^(product|release-tooling|tooling|cert)$' -OutFile build/codeql-plan.json
+        $base = @((Get-Content -Raw build/codeql-plan.json | ConvertFrom-Json).base_targets)
+        if ($base.Count -eq 0) { throw "The plan names no base set" }
+        Write-Host "Base set: $($base -join ' ')"
+        "targets=$($base -join ';')" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+    - name: Start CodeQL
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        languages: c-cpp
+        build-mode: manual
+        config-file: ./.github/codeql/codeql-config.yml
+
+    - name: Build the program
+      shell: pwsh
+      env:
+        TARGETS: ${{ steps.plan.outputs.targets }}
+      run: |
+        # CodeQL reads the files of one compiler process one after another. MSBuild's MultiToolTask
+        # starts a process for each file, so as many are read at once as the runner has cores.
+        msbuild build/SAK_Utility.sln /m /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 `
+          /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true "/t:$env:TARGETS"
+        $buildExit = $LASTEXITCODE
+        "BUILD EXIT: $buildExit"
+        exit $buildExit
+
+    - name: Analyze
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        category: /language:c-cpp
+        upload: never
+        upload-database: false
+        output: ${{ runner.temp }}/codeql-sarif
+
+    - name: Keep the results
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: codeql-cpp
+        path: ${{ runner.temp }}/codeql-sarif
+        retention-days: 7
+
+  # ==========================================================================================
+  # Everything CodeQL reads without a build. The tests are C++ too, but each test program compiles
+  # its own copy of the sources it tests, so building them all would analyze the program many
+  # times over (CI T2 spreads that build over twelve runners).
+  # ==========================================================================================
+  source:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: C#
+            language: csharp
+            category: csharp
+          - name: Python
+            language: python
+            category: python
+          - name: JavaScript
+            language: javascript-typescript
+            category: javascript-typescript
+          - name: Workflows
+            language: actions
+            category: actions
+          - name: C++ (tests, not built)
+            language: c-cpp
+            category: c-cpp-tests
+            # In place of the configuration file: only the tests, the program is the job above, and
+            # only the security queries. Without a build there are no Qt headers, so the quality
+            # queries take `Q_SIGNALS:` for a bit field and a function's variables for globals:
+            # of 1135 results 17 were real.
+            config: |
+              queries:
+                - uses: security-extended
+              paths:
+                - tests
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Start CodeQL
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        languages: ${{ matrix.language }}
+        build-mode: none
+        config-file: ./.github/codeql/codeql-config.yml
+        config: ${{ matrix.config }}
+
+    - name: Analyze
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        category: /language:${{ matrix.category }}
+        upload: never
+        upload-database: false
+        output: ${{ runner.temp }}/codeql-sarif
+
+    - name: Keep the results
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: codeql-${{ matrix.category }}
+        path: ${{ runner.temp }}/codeql-sarif
+        retention-days: 7
+
+  types:
+    name: The partition scripts' native types, old and new
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - name: Both on a virtual disk
+      shell: pwsh
+      run: |
+        foreach ($f in 'sak_script_types.cs', 'os_migration_native.cs', 'dynamic_disk_probe.cs') {
+          New-Item -ItemType Directory -Force D:\old | Out-Null
+          git show "HEAD~1:src/core/partition_scripts/$f" | Set-Content "D:\old\$f"
+          if ($LASTEXITCODE -ne 0) { throw $f }
+        }
+        & .\cs_vhd.ps1 -OldDir D:\old -NewDir src\core\partition_scripts -Work D:\vhdproof
+        exit $LASTEXITCODE
+
+  units:
+    name: The partition scripts' own tests
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/windows-build-env
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        exit $LASTEXITCODE
+    - name: Build the base set and the tests
+      shell: pwsh
+      run: |
+        & scripts/plan_ci_build_shards.ps1 -BuildDir build -ShardCount 1 -ShardIndex 0 -LabelRegex '^(product|release-tooling|tooling|cert)$' -OutFile build/plan.json
+        $base = @((Get-Content -Raw build/plan.json | ConvertFrom-Json).base_targets)
+        $tests = 'test_script_types', 'test_fat_volumes', 'test_partition_manager_core', 'test_partition_os_migration', 'test_raw_partition_write', 'test_flows_panel', 'test_process_runner'
+        msbuild build/SAK_Utility.sln /m /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 "/t:$(($base + $tests) -join ';')"
+        exit $LASTEXITCODE
+    - name: Match a stock standard-user environment
+      shell: pwsh
+      run: |
+        Set-ItemProperty -Path HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock -Name AllowDevelopmentWithoutDevLicense -Value 0 -Type DWord
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        icacls $env:GITHUB_WORKSPACE /grant "*${sid}:(OI)(CI)F" /T /C /Q
+        exit $LASTEXITCODE
+    - name: The tests
+      shell: pwsh
+      run: |
+        & scripts/invoke_unelevated.ps1 -FilePath ctest -- --interactive-debug-mode 0 --test-dir build -C Release -V --no-tests=error -R '^(test_script_types|test_fat_volumes|test_partition_manager_core|test_partition_os_migration|test_partition_image_volume_lock_.*|test_flows_panel|test_process_runner|test_mutation_runner|test_remove_label_colons)$'
+        exit $LASTEXITCODE
+    - name: The tests that need administrator rights
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        ctest --interactive-debug-mode 0 --test-dir build -C Release -V -R '^(test_script_types|test_fat_volumes|test_raw_partition_write)$'
+        exit $LASTEXITCODE
+
+  review:
+    name: A vulnerable pin fails the review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - id: refs
+      run: echo "base=$(git rev-parse HEAD~1)" >> "$GITHUB_OUTPUT"
+    - name: Give the dependency graph time to read the push
+      run: sleep 90
+    - id: bad
+      continue-on-error: true
+      uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+      with:
+        fail-on-severity: low
+        fail-on-scopes: runtime, development, unknown
+        base-ref: ${{ steps.refs.outputs.base }}
+        head-ref: ${{ github.sha }}
+    - run: test "${{ steps.bad.outcome }}" = failure
+

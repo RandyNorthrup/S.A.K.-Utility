@@ -55,7 +55,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # Complexity thresholds -- hard gates, not preferences
 # ---------------------------------------------------------------------------
-MAX_CCN = 10            # Cyclomatic complexity (hard limit)
+MAX_COMPLEXITY = 10     # Cyclomatic complexity (hard limit)
 MAX_PARAMS = 5          # Parameter count (hard limit)
 MAX_FUNC_LENGTH = 70    # Function length in lines (hard limit)
 
@@ -132,7 +132,7 @@ def build_command(files: list[str], language: str, default_dirs: list[str]) -> l
     command = [
         lizard_exe,
         "-l", language,
-        f"-C{MAX_CCN}",
+        f"-C{MAX_COMPLEXITY}",
         f"-L{MAX_FUNC_LENGTH}",
         f"-a{MAX_PARAMS}",
         "-w",
@@ -543,7 +543,7 @@ def classify_warning(line: str) -> str | None:
     params = int(match.group(3))
     length = int(match.group(4))
 
-    if ccn > MAX_CCN or params > MAX_PARAMS or length > MAX_FUNC_LENGTH:
+    if ccn > MAX_COMPLEXITY or params > MAX_PARAMS or length > MAX_FUNC_LENGTH:
         return "hard"
     return None
 
@@ -558,7 +558,7 @@ def check_cpp(files: list[str]) -> int:
     hard_errors = run_lizard(files, "cpp", DEFAULT_DIRS)
     if hard_errors:
         print(f"=== {len(hard_errors)} C++ violation(s) "
-              f"(CCN>{MAX_CCN}, PARAM>{MAX_PARAMS}, or length>{MAX_FUNC_LENGTH}) ===")
+              f"(CCN>{MAX_COMPLEXITY}, PARAM>{MAX_PARAMS}, or length>{MAX_FUNC_LENGTH}) ===")
         for line in hard_errors:
             print(line)
         print(f"\nFAILED: {len(hard_errors)} violation(s) must be fixed.")

@@ -113,7 +113,7 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 import ctypes
-from ctypes import wintypes
+import ctypes.wintypes as wintypes
 from contextlib import contextmanager
 import hashlib
 import msvcrt

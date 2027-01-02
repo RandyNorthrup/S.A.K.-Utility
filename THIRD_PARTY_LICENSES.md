@@ -103,11 +103,14 @@ SOFTWARE.
 ## qrcodegen
 
 **License:** MIT
-**Version:** (bundled - Project Nayuki)
+**Version:** upstream commit `8329a7108fc22be3e1eec0a9f9318978579e3621` (2024-09-01, after v1.8.0)
 **Website:** https://www.nayuki.io/page/qr-code-generator-library
 **Source:** https://github.com/nayuki/QR-Code-generator
 **Used for:** QR code generation for the WiFi Manager panel
 **Bundled at:** `src/third_party/qrcodegen/qrcodegen.cpp`, `src/third_party/qrcodegen/qrcodegen.hpp`
+**Local changes:** formatting only (braces, digit separators, comments removed), a cast where a
+`uint8_t` is built, and in `applyMask` and `getPenaltyScore` a logical `&&` in place of `&` on two
+bools and five products widened to `long` before they are multiplied. Same QR codes as upstream.
 
 ```
 Copyright (c) Project Nayuki. (MIT License)
@@ -296,26 +299,23 @@ Software Foundation; either version 2 of the License, or (at your
 option) any later version.
 
 As required by GPLv2, the complete source code for aria2c.exe ships with it
-in `tools/uup/aria2/`: the unmodified release tarballs of aria2 (which
-includes wslay) and of zlib, c-ares, Expat, SQLite and libssh2, and
-`build_aria2.sh`, the script that compiles and links them
+in `tools/uup/aria2/`: the unmodified release tarballs of aria2, zlib and
+c-ares, and `build_aria2.sh`, the script that compiles and links them
 (`tools/uup/aria2/BUILD-NOTES.md` describes the build). The MinGW-w64 and
 GCC runtime pieces come from the compiler toolchain under licenses that do
 not ask for source. aria2 is also available at
 https://github.com/aria2/aria2/releases.
 
 `aria2c.exe` uses Windows' own TLS (Schannel) and certificate store; it
-contains no OpenSSL or GnuTLS. It statically links these libraries, whose
+contains no OpenSSL or GnuTLS. BitTorrent, Metalink, SFTP, XML-RPC, WebSocket
+and browser cookie support are not built in, so the libraries they need are not
+either. It statically links these libraries, whose
 license texts are reproduced in `tools/uup/aria2/NOTICE`:
 
 | Library | Version | License |
 |---|---|---|
-| wslay (bundled in the aria2 source) | 1.1.1 | MIT (Copyright (c) 2011, 2012, 2015 Tatsuhiro Tsujikawa) |
-| zlib | 1.3.2 | zlib License ((C) 1995-2026 Jean-loup Gailly and Mark Adler) |
+| zlib | 1.4 | zlib License ((C) 1995-2026 Jean-loup Gailly and Mark Adler) |
 | c-ares | 1.34.9 | MIT (Copyright (c) 1998 Massachusetts Institute of Technology, Copyright (c) 2007 - 2023 Daniel Stenberg with many contributors) |
-| Expat | 2.9.0 | MIT (Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c) 2001-2025 Expat maintainers) |
-| SQLite | 3.54.1 | Public domain |
-| libssh2 | 1.11.1 | BSD 3-Clause (Copyright (C) 2004-2007 Sara Golemon, 2009-2023 Daniel Stenberg, 2015 Microsoft Corp. and others) |
 | MinGW-w64 runtime and winpthreads | 14.0.0 | MinGW-w64 runtime licenses (ZPL 2.1, MIT, BSD-style, public domain) |
 | libgcc, libstdc++ | GCC 16.2.0 | GPL-3.0 with the GCC Runtime Library Exception 3.1 |
 
@@ -343,7 +343,7 @@ rebuilds the executable from them bit for bit, and
 `tools/uup/uupmc/BUILD-NOTES.md` records the build and its pins.
 
 The executable is a self-contained .NET 10 single-file bundle. Besides the
-UUPMediaCreator assemblies and the .NET 10.0.14 runtime (MIT, Microsoft), it
+UUPMediaCreator assemblies and the .NET 10.0.16 runtime (MIT, Microsoft), it
 contains these NuGet packages, each pinned by SHA-512 in the build script:
 CommandLineParser 2.9.1 (MIT), ini-parser-new 2.6.2 (MIT),
 JCRCI.LTRData.DiscUtils 1.0.31 (MIT), LTRData.Extensions 1.0.1 (MIT),
@@ -617,10 +617,15 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ## Chocolatey
 
 **License:** Apache License 2.0
-**Version:** 2.7.5
+**Version:** 2.8.0
 **Website:** https://chocolatey.org/
 **Used for:** Embedded portable package manager for application migration
 **Bundled at:** `tools/chocolatey/choco.exe`, `tools/chocolatey/bin/choco.exe`
+
+The program files are the ones in the Chocolatey 2.8.0 package except two: `tools/chocolatey/tools/7z.exe` and
+`tools/chocolatey/tools/7z.dll` are 7-Zip 26.07 from 7-Zip's own release, newer than the 26.06 in the package, which has
+CVE-2026-163903. Do not put the package's copies back. `scripts/bundle_7zip.ps1` pins both files and a test holds them.
+Their license text, `tools/chocolatey/tools/7zip.license.txt`, is the same in both releases.
 
 ```
 Copyright (c) 2017 Chocolatey Software, Inc.
@@ -668,11 +673,15 @@ https://github.com/smartmontools/smartmontools/releases
 ## iPerf3
 
 **License:** BSD 3-Clause
-**Version:** 3.22
+**Version:** 3.22.2
 **Website:** https://iperf.fr/
 **Source:** https://github.com/esnet/iperf
 **Used for:** LAN bandwidth testing in the Network Diagnostics panel
 **Bundled at:** `tools/iperf3/iperf3.exe`, `tools/iperf3/cygwin1.dll`
+
+`cygwin1.dll` 3.6.12 is the Cygwin runtime the executable links: LGPL-3.0-or-later
+with the Cygwin linking exception (the same terms as `tools/filesystem/hfsprogs/`
+`CYGWIN_LICENSE`; source at https://cygwin.com/git/newlib-cygwin.git).
 
 ```
 Copyright (c) 2014-2024, The Regents of the University of California,

@@ -1,7 +1,7 @@
 """Bounded Windows capture fixture; no network or device access."""
 
 import ctypes
-from ctypes import wintypes
+import ctypes.wintypes as wintypes
 import json
 import os
 from pathlib import Path

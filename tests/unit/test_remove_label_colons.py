@@ -296,7 +296,7 @@ class CppScanTests(unittest.TestCase):
             '    </widget>',
             '   </item>',
             '   <item row="2" column="0">',
-            '    <widget class="QLabel" name="note"><property name="text">'
+            '    <widget class="QLabel" name="note"><property name="text">' +
             '<string>Time 12:30:</string></property></widget>',
             '   </item>',
             '  </layout>',

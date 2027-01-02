@@ -1,0 +1,58 @@
+name: Shipped components
+
+# What a release ships from other projects (.github/supply-chain/components.json), sent to GitHub's
+# dependency graph on every push to main, and looked up every week at osv.dev and NVD. While the
+# lookup finds something, one issue is open and says what; a lookup that fails turns the run red.
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    # Mondays, 06:41 UTC. Clear of CodeQL's 05:17 and the nightly's 08:23.
+    - cron: '41 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    name: Dependency graph
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # the dependency submission API asks for it
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Send the components
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: python3 .github/supply-chain/supply_chain.py submit
+
+  check:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write  # opens, updates and closes the one issue
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Look every component up
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: python3 .github/supply-chain/supply_chain.py check --issue
